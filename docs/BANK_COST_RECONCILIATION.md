@@ -83,9 +83,9 @@ node scripts/pricing.mjs --example-provider-budget > "$PROVIDER_BUDGET"
 | `additionalBalanceCalls` | Maximum additional calls on the same invoice outside the measured Mintea reservations. Include legacy activity and commitments on the same budget. |
 | `rentCastMonthlyRequestCap` | Upper bound for Mintea estimate requests in any provider billing window. Include retained reservations, planned limits, retries and charges missing locally. |
 | `rentCastIncludedRequests`, `rentCastMonthlyFeeUsd`, `rentCastExtraRequestUsd` | Remaining included requests per provider month after other projects, base fee including any commitment, and cost per additional request. Round up for stepped pricing. If a price cannot be safely bounded, leave estimates off. |
-| `otherMonthlyCostUsd` | Other monthly commitments funded by the plan’s `otherProviderUsd`, excluding the charges above. |
+| `otherMonthlyCostUsd` | Other monthly commitments funded by the plan’s `otherProviderUsd`. Exclude bank, property and receipt charges already listed separately. |
 | `extraBankInvoices` | Additional bank bills due during the three-month launch reserve beyond the three already funded. Include even a partial extra invoice at the full maximum bill. |
-| `extraRentCastInvoices`, `otherAdvanceUsd` | Count additional estimate invoices beyond three and enter the total extra dollars due early to all remaining providers. Each extra estimate invoice includes the base fee and all maximum overages. Together these require at least that much in the plan’s `otherProviderAdvanceUsd`. |
+| `extraRentCastInvoices`, `otherAdvanceUsd` | Count additional estimate invoices beyond three and enter the total extra dollars due early to all remaining providers, excluding separate receipt payments. Each extra estimate invoice includes the base fee and all maximum overages. Together with extra receipt payments these require at least that much in the plan’s `otherProviderAdvanceUsd`. |
 | `outstandingCostsUsd` | Setup costs, prior unpaid invoices and other cash liabilities outside the monthly amounts. Fund these once through `pendingCostsUsd`. |
 
 Check the [payment dates](roadmap/P14-pricing.md#invoice-timing) separately
@@ -192,6 +192,42 @@ the funded household count and cash reserve or reduce future admissions.
 Do not restrict sign-in, recovery, Family exit, export or deletion. Monitor
 remaining capacity and recheck before adding seats or renewing a limit.
 
+### Budget for receipts
+
+Use the [capacity estimator and server allowance](RECEIPT_CAPACITY.md#limit-new-attachments).
+Check the provider’s meters against the same inventory. Keep file names,
+paths, object IDs, owners and invoice text out of this worksheet.
+
+```sh
+RECEIPT_BUDGET="$FREE_DIR/receipt-budget.json"
+node scripts/pricing.mjs --example-receipt-budget > "$RECEIPT_BUDGET"
+```
+
+| Field | What to enter |
+| --- | --- |
+| `snapshotUtc` | Copy the exact inventory timestamp after reconciling the provider meters. |
+| `plannedRemainingBytes` | Maximum additional bytes to permit over the runway, including any planned increase. Cover at least `max(0, lifetime_limit_bytes - used_bytes)`. A paused service can still review a funded increase. |
+| `outsideLedgerBytes` | Storage already used or promised outside the receipt rows. Include orphaned objects, unrecorded copies, commitments and other projects sharing this budget. |
+| `storageBudgetBytes` | Confirmed upper limit for all these stored bytes after reserving a safety buffer. |
+| `monthlyEgressBytes`, `monthlyEgressBudgetBytes` | Forecast peak receipt transfers for the largest funded library and the available provider-window budget after unrelated traffic and a buffer. Include repeat reads and all billed transfer legs. Use positive coverage whenever files can exist. |
+| `billableCopiesPerRead` | Count at least one full-file transfer per download. Use two when both Storage and Edge count against the same meter. The forecast must cover at least one read of the largest existing or permitted file across these legs. Review separate meters individually. |
+| `repeatReadsCovered` | Enter `true` only after confirming that repeat downloads cannot generate unfunded costs. Review provider limits, overages and access under load. An upload cap alone is insufficient. |
+| `monthlyCostUsd`, `extraPaymentsUsd` | Additional monthly storage and transfer charges at these limits, and additional upfront payments beyond three months. Include them once in `otherProviderUsd` and `otherProviderAdvanceUsd` respectively. Use zero only if already included in funded capacity. |
+
+The check adds stored and reserved bytes in every state, bytes outside
+the ledger, and the larger of current or proposed upload capacity.
+For example, 490 MB in the ledger, 10 MB elsewhere and 300 MB of new
+uploads need 800 MB of funded capacity after buffers. A separate 1 GB
+of lifetime usage can include removed files. Only its unspent allowance
+adds future exposure.
+
+For `unverified_receipt_policy`, check the active policy, release and
+trigger permissions. For `missing_receipt_budget` or `unreviewed_receipt_uploads`,
+check the worksheet against fresh counters. For `receipt_storage_exposure`,
+reduce future admissions or fund the additional bytes. For
+`receipt_egress_exposure` or `unbounded_receipt_reads`, resolve download
+capacity and cost before expansion. Preserve access and deletion.
+
 ### Compare the deployed limits
 
 Set `EXPECTED_REVISION` to the full independently verified Git SHA of
@@ -206,18 +242,18 @@ node scripts/pricing.mjs --sql-free-rollout > "$FREE_DIR/snapshot.sql"
 psql -XqAt -v ON_ERROR_STOP=1 -f "$FREE_DIR/snapshot.sql" > "$FREE_DIR/exposure.json"
 ```
 
-Verify the enrollment worksheet against that inventory. Then combine the
-four private files.
+Verify the enrollment and receipt worksheets against that inventory. Then
+combine the five private files.
 
 ```sh
 jq -s --arg revision "$EXPECTED_REVISION" \
-  '{plan: .[0], providerBudget: .[1], snapshot: .[2], enrollment: .[3], expectedRevision: $revision}' \
-  "$FREE_PLAN" "$PROVIDER_BUDGET" "$FREE_DIR/exposure.json" "$ENROLLMENT" > "$FREE_DIR/rollout-input.json"
+  '{plan: .[0], providerBudget: .[1], snapshot: .[2], enrollment: .[3], receiptBudget: .[4], expectedRevision: $revision}' \
+  "$FREE_PLAN" "$PROVIDER_BUDGET" "$FREE_DIR/exposure.json" "$ENROLLMENT" "$RECEIPT_BUDGET" > "$FREE_DIR/rollout-input.json"
 ```
 
 The read-only query collects the inventory, household count, policy limits,
 receipts and reservations for the current and two previous UTC months in one
-statement. Snapshot version 4 must match the published contract and revision,
+statement. Snapshot version 5 must match the published contract and revision,
 be from the current UTC month and be at most 15 minutes old. Missing policy
 migrations or an unpublished backend hold rollout. The original inventory
 query above remains available when its tables exist.
@@ -225,6 +261,7 @@ query above remains available when its tables exist.
 | Plan bound | Evidence checked |
 | --- | --- |
 | `households` | Stored households including inactive and Sandbox households, extra Family members who may leave, pending commitments and remaining allowed registrations. |
+| Receipt capacity | All recorded and outstanding stored bytes, other usage, remaining upload capacity, download coverage and associated costs. |
 | `legacyItems` | Saved and known detached Production Item candidates plus additional and removed billable Items. |
 | `pendingItems` | Unidentified Production exchanges, unattributed removal fences, additional uncertain exposures and pilot reservations whose costs are unresolved. |
 | `newItemsCap` | Planned lifetime units must fit provider capacity and the funded plan. The entire enabled global allowance must fit the plan and the reviewed units even if the household cap is smaller. |
@@ -258,7 +295,7 @@ node scripts/pricing.mjs --id-free-rollout < "$FREE_DIR/rollout-input.json"
 node scripts/pricing.mjs --check-free-rollout < "$FREE_DIR/rollout-input.json"
 ```
 
-The ID detects changes to the plan, enrollment, provider terms, deployment, snapshot or
+The ID detects changes to the plan, enrollment, receipt budget, provider terms, deployment, snapshot or
 reconciliation. It cannot establish the identity of the reviewer or confirm
 a provider invoice. The check prints only a decision and blocker names. It
 exits 0 on pass, 1 on hold and 2 on invalid CLI input. A pass changes no

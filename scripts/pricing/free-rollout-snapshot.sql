@@ -37,7 +37,7 @@ utc_month as (
   from monthly where months_ago > 0 group by provider
 )
 select jsonb_build_object(
-  'snapshot_schema', 4,
+  'snapshot_schema', 5,
   'backend_release', (select contract || '@' || revision from mintea_deploy.backend where singleton),
   'month_utc', to_char(utc_month.month_start, 'YYYY-MM'),
   'snapshot_utc', inventory.bank_cost_reconciliation->'snapshot_utc',
@@ -57,6 +57,20 @@ select jsonb_build_object(
       'lifetime_limit', p.lifetime_limit, 'used', p.used
     )
     from mintea_registration.policy p cross join registration_guard g where p.singleton
+  ),
+  -- All states reserve room, including uploads in progress and files
+  -- waiting for confirmed deletion. Never return object paths or owners.
+  'receipts', (
+    select jsonb_build_object(
+      'verified', g.verified, 'activated', p.activated,
+      'lifetime_limit_bytes', p.lifetime_limit_bytes, 'used_bytes', p.used_bytes,
+      'recorded_bytes', files.recorded_bytes, 'largest_bytes', files.largest_bytes
+    )
+    from mintea_receipt_budget.policy p cross join receipt_guard g cross join (
+      select case when count(*) filter (where size_bytes is null or size_bytes not between 1 and 5242880) = 0
+        then coalesce(sum(size_bytes), 0) end as recorded_bytes, coalesce(max(size_bytes), 0) as largest_bytes
+      from public.transaction_receipts
+    ) files where p.singleton
   ),
   'plaid_pilot', (select policy from pilot),
   'monthly', (select jsonb_object_agg(provider, jsonb_build_object(

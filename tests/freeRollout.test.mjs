@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { release } from '../scripts/verify-production-readiness.mjs';
 import { freeReviewExample, freeScenarioId } from '../scripts/pricing/decision.mjs';
-import { checkFreeRollout, enrollmentExample, freeRolloutId } from '../scripts/pricing/free-rollout.mjs';
+import { checkFreeRollout, enrollmentExample, freeRolloutId, receiptBudgetExample } from '../scripts/pricing/free-rollout.mjs';
 import { providerBudgetExample } from '../scripts/pricing/provider-exposure.mjs';
 import { freeExample } from '../scripts/pricing/households.mjs';
 
@@ -33,6 +33,11 @@ function inputFor(date = now, plan = scenario) {
     },
     expectedRevision: revision,
     enrollment: { snapshotUtc: stamp, mode: 'paused', remainingRegistrations: 0, pendingHouseholds: 0 },
+    receiptBudget: {
+      snapshotUtc: stamp, plannedRemainingBytes: 300, outsideLedgerBytes: 10, storageBudgetBytes: 800,
+      monthlyEgressBytes: 950, monthlyEgressBudgetBytes: 950, billableCopiesPerRead: 2, repeatReadsCovered: true,
+      monthlyCostUsd: 0, extraPaymentsUsd: 0,
+    },
     providerBudget: {
       inventoryReviewedOn: stamp.slice(0, 10),
       additionalBillableItems: 0, removedBillableItems: 0, additionalPendingItems: 0,
@@ -44,8 +49,10 @@ function inputFor(date = now, plan = scenario) {
       otherMonthlyCostUsd: 8.9101, outstandingCostsUsd: 0,
     },
     snapshot: {
-      snapshot_schema: 4, snapshot_utc: stamp, month_utc: stamp.slice(0, 7),
+      snapshot_schema: 5, snapshot_utc: stamp, month_utc: stamp.slice(0, 7),
       registration: { verified: true, activated: true, lifetime_limit: 0, used: 0 },
+      receipts: { verified: true, activated: true, lifetime_limit_bytes: 1300, used_bytes: 1000, recorded_bytes: 490,
+        largest_bytes: 250 },
       backend_release: release + '@' + revision,
       households: 31, family_separation_slots: 0, production_saved_items: 28, production_detached_items: 15,
       production_unidentified_exchanges: 12, unattributed_removal_fences: 2,
@@ -126,6 +133,77 @@ test('verified registration headroom and outstanding commitments cannot be hidde
     assert.deepEqual(score({ ...policy, ...change }), ['unverified_registration_policy']);
   }
   assert.deepEqual(score(null), ['unverified_registration_policy']);
+});
+
+test('receipt funding covers retained files and future uploads without charging spent lifetime bytes twice', () => {
+  const gate = inputFor();
+  const score = (patch, limits) => checked({
+    ...gate, snapshot: { ...gate.snapshot, receipts: { ...gate.snapshot.receipts, ...limits } },
+    receiptBudget: { ...gate.receiptBudget, ...patch },
+  }).blockers;
+  assert.deepEqual(score({}), []);
+  assert.deepEqual(score({ plannedRemainingBytes: 299 }), ['unreviewed_receipt_uploads']);
+  assert.deepEqual(score({ plannedRemainingBytes: 301 }), ['receipt_storage_exposure']);
+  assert.deepEqual(score({ outsideLedgerBytes: 11 }), ['receipt_storage_exposure']);
+  assert.deepEqual(score({ storageBudgetBytes: 799 }), ['receipt_storage_exposure']);
+  assert.deepEqual(score({}, { recorded_bytes: 491 }), ['receipt_storage_exposure']);
+  assert.deepEqual(score({}, { lifetime_limit_bytes: 1301 }), ['unreviewed_receipt_uploads', 'receipt_storage_exposure']);
+  // A committed reservation adds a row and consumes the same number of bytes.
+  assert.deepEqual(score({ plannedRemainingBytes: 270 }, { used_bytes: 1030, recorded_bytes: 520 }), []);
+  const paused = { lifetime_limit_bytes: 0 };
+  assert.deepEqual(score({}, paused), []);
+  assert.deepEqual(score({ plannedRemainingBytes: 0, storageBudgetBytes: 500 }, paused), []);
+  assert.deepEqual(score({ plannedRemainingBytes: 0, storageBudgetBytes: 499 }, paused), ['receipt_storage_exposure']);
+  // Pre-activation files can exceed lifetime usage. They still occupy storage.
+  assert.deepEqual(score({ plannedRemainingBytes: 0 }, { ...paused, used_bytes: 0 }), []);
+  const max = Number.MAX_SAFE_INTEGER;
+  assert.deepEqual(score({ storageBudgetBytes: max, outsideLedgerBytes: max - 789 }), ['receipt_storage_exposure']);
+  assert.deepEqual(score({ storageBudgetBytes: max, outsideLedgerBytes: max - 790 }), []);
+});
+
+test('receipt access needs its own download budget and recurring and advance cash even with uploads paused', () => {
+  const gate = inputFor();
+  gate.snapshot.receipts.lifetime_limit_bytes = 0;
+  gate.receiptBudget.plannedRemainingBytes = 0;
+  const score = (patch, changes) => checked({
+    ...gate, receiptBudget: { ...gate.receiptBudget, ...patch },
+    providerBudget: { ...gate.providerBudget, ...changes },
+  }).blockers;
+  assert.deepEqual(score({ monthlyEgressBytes: 951 }), ['receipt_egress_exposure']);
+  assert.deepEqual(score({ monthlyEgressBytes: 0 }), ['receipt_egress_exposure']);
+  assert.deepEqual(score({ monthlyEgressBytes: 499 }), ['receipt_egress_exposure']);
+  assert.deepEqual(score({ monthlyEgressBytes: 500 }), []);
+  assert.deepEqual(score({ monthlyEgressBytes: 500, plannedRemainingBytes: 251 }), ['receipt_egress_exposure']);
+  const space = { plannedRemainingBytes: 22_000_000, storageBudgetBytes: 23_000_000, monthlyEgressBudgetBytes: 11_000_000 };
+  assert.deepEqual(score({ ...space, monthlyEgressBytes: 10_485_760 }), []);
+  assert.deepEqual(score({ ...space, monthlyEgressBytes: 10_485_759 }), ['receipt_egress_exposure']);
+  assert.deepEqual(score({ repeatReadsCovered: false }), ['unbounded_receipt_reads']);
+  assert.deepEqual(score({ monthlyCostUsd: 0.0001 }), ['other_provider_funding']);
+  assert.deepEqual(score({ monthlyCostUsd: 1.0101 }, { otherMonthlyCostUsd: 7.9 }), []);
+  assert.deepEqual(score({ extraPaymentsUsd: 0.0001 }), ['other_provider_timing']);
+  gate.snapshot.receipts.recorded_bytes = 0;
+  gate.snapshot.receipts.largest_bytes = 0;
+  assert.deepEqual(score({ monthlyEgressBytes: 0, monthlyEgressBudgetBytes: 0 }), []);
+  assert.deepEqual(score({ monthlyEgressBytes: 0, plannedRemainingBytes: 1 }), ['receipt_egress_exposure']);
+});
+
+test('receipt verification rejects unrestricted uploads, stale or incomplete evidence and unreviewed edits', () => {
+  const gate = inputFor();
+  for (const patch of [{ activated: false }, { verified: false }, { recorded_bytes: null }, { used_bytes: -1 },
+    { largest_bytes: -1 }, { largest_bytes: 0 }, { largest_bytes: 491 }, { recorded_bytes: 6_000_000, largest_bytes: 5_242_881 },
+    { lifetime_limit_bytes: null }, { used_bytes: Number.MAX_SAFE_INTEGER + 1 }, { lifetime_limit_bytes: 1.5 }, { other: 1 }]) {
+    assert.deepEqual(checked({ ...gate, snapshot: { ...gate.snapshot, receipts: { ...gate.snapshot.receipts, ...patch } } }).blockers,
+      ['unverified_receipt_policy']);
+  }
+  assert.deepEqual(checked({ ...gate, snapshot: { ...gate.snapshot, receipts: null } }).blockers, ['unverified_receipt_policy']);
+  for (const patch of [{ snapshotUtc: '2026-12-27T16:52:50Z' }, { plannedRemainingBytes: 3.14 }, { outsideLedgerBytes: null },
+    { storageBudgetBytes: -1 }, { monthlyEgressBudgetBytes: '950' }, { monthlyEgressBytes: null }, { monthlyCostUsd: 0.00001 },
+    { extraPaymentsUsd: -5 }, { billableCopiesPerRead: 0 }, { repeatReadsCovered: 1 }, { unrelated: 0 }]) {
+    assert.deepEqual(checked({ ...gate, receiptBudget: { ...gate.receiptBudget, ...patch } }).blockers, ['missing_receipt_budget']);
+  }
+  assert.deepEqual(checked({ ...gate, receiptBudget: undefined }).blockers, ['missing_receipt_budget']);
+  assert.deepEqual(checkFreeRollout({ ...review(gate),
+    receiptBudget: { ...gate.receiptBudget, storageBudgetBytes: 801 } }, now).blockers, ['reviewedRollout']);
 });
 
 test('pausing or lowering the caps preserves prior usage and checks counter consistency', () => {
@@ -209,6 +287,7 @@ test('holds for absent, invalid, stale, future and cross-month evidence or a dif
     [{ snapshot_schema: 1 }, 'invalid_exposure_snapshot'],
     [{ snapshot_schema: 2 }, 'invalid_exposure_snapshot'],
     [{ snapshot_schema: 3 }, 'invalid_exposure_snapshot'],
+    [{ snapshot_schema: 4 }, 'invalid_exposure_snapshot'],
     [{ production_saved_items: -1 }, 'invalid_exposure_snapshot'],
     [{ snapshot_utc: '2026-12-27T16:37:50Z' }, 'stale_exposure_snapshot'],
     [{ snapshot_utc: '2026-12-27T16:52:52Z' }, 'stale_exposure_snapshot'],
@@ -219,7 +298,8 @@ test('holds for absent, invalid, stale, future and cross-month evidence or a dif
   ];
   for (const [change, blocker] of checks) {
     const snapshot = { ...gate.snapshot, ...change };
-    assert.deepEqual(checked({ ...gate, snapshot, enrollment: { ...gate.enrollment, snapshotUtc: snapshot.snapshot_utc } }).blockers, [blocker]);
+    assert.deepEqual(checked({ ...gate, snapshot, enrollment: { ...gate.enrollment, snapshotUtc: snapshot.snapshot_utc },
+      receiptBudget: { ...gate.receiptBudget, snapshotUtc: snapshot.snapshot_utc } }).blockers, [blocker]);
   }
   assert.deepEqual(checked(inputFor(new Date('2026-12-31T23:59:59Z')), new Date('2027-01-01T00:00:01Z')).blockers,
     ['stale_exposure_snapshot', 'stale_provider_inventory']);
@@ -299,6 +379,11 @@ test('rollout CLI prints just the decision and fixed blocker names', () => {
   assert.deepEqual(JSON.parse(enrollment.stdout), enrollmentExample);
   assert.ok(Object.values(enrollmentExample).every(value => value === null));
   assert.deepEqual(Object.keys(enrollmentExample).sort(), Object.keys(gate.enrollment).sort());
+  const receipts = cli('--example-receipt-budget');
+  assert.equal(receipts.status, 0);
+  assert.deepEqual(JSON.parse(receipts.stdout), receiptBudgetExample);
+  assert.ok(Object.values(receiptBudgetExample).every(value => value === null));
+  assert.deepEqual(Object.keys(receiptBudgetExample).sort(), Object.keys(gate.receiptBudget).sort());
   const id = cli('--id-free-rollout', gate);
   assert.equal(id.status, 0);
   assert.equal(id.stdout.trim(), freeRolloutId(gate));

@@ -12,7 +12,7 @@ export const providerBudgetExample = Object.freeze({
 });
 
 const count = value => Number.isSafeInteger(value) && value >= 0;
-const money = value => Number.isFinite(value) && value >= 0 && value <= 1e9 && Number(value.toFixed(4)) === value;
+export const providerAmount = value => Number.isFinite(value) && value >= 0 && value <= 1e9 && Number(value.toFixed(4)) === value;
 const units = value => BigInt(Math.round(value * 10000));
 const bucketCount = value => [1, 2, 3].includes(value);
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -25,7 +25,7 @@ export function validProviderBudget(budget) {
     if (key === 'inventoryReviewedOn') return typeof value === 'string';
     if (key === 'otherBankCallsCovered') return typeof value === 'boolean';
     if (key.endsWith('UtcMonths')) return bucketCount(value);
-    return key.endsWith('Usd') ? money(value) : count(value);
+    return key.endsWith('Usd') ? providerAmount(value) : count(value);
   });
 }
 
@@ -49,7 +49,7 @@ export function providerWindow(usage, months) {
   return worst;
 }
 
-export function providerIssues(scenario, budget, now) {
+export function providerIssues(scenario, budget, now, receipts) {
   const blockers = [];
   if (budget.inventoryReviewedOn !== now.toISOString().slice(0, 10)) blockers.push('stale_provider_inventory');
   if (!budget.otherBankCallsCovered) blockers.push('unbounded_bank_calls');
@@ -63,10 +63,10 @@ export function providerIssues(scenario, budget, now) {
   const rate = units(budget.rentCastExtraRequestUsd);
   if (extra > 0n && rate === 0n) blockers.push('unpriced_rentcast_requests');
   const property = units(budget.rentCastMonthlyFeeUsd) + extra * rate;
-  const commitments = property + units(budget.otherMonthlyCostUsd);
+  const commitments = property + units(budget.otherMonthlyCostUsd) + units(receipts?.monthlyCostUsd ?? 0);
   if (commitments > units(scenario.otherProviderUsd)) blockers.push('other_provider_funding');
   if (budget.extraBankInvoices > scenario.extraBankInvoices) blockers.push('bank_invoice_timing');
-  if (property * BigInt(budget.extraRentCastInvoices) + units(budget.otherAdvanceUsd) >
+  if (property * BigInt(budget.extraRentCastInvoices) + units(budget.otherAdvanceUsd) + units(receipts?.extraPaymentsUsd ?? 0) >
       units(scenario.otherProviderAdvanceUsd)) blockers.push('other_provider_timing');
   return blockers;
 }

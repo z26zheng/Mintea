@@ -45,7 +45,7 @@ work without a bank login.
 | Milestone | Evidence needed |
 |---|---|
 | [Competitive value](roadmap/P14-pricing.md#competitive-check) | Recheck US list prices and offers. Demonstrate the free workflows on web, iOS and Android. Spell out differences in bank connectivity. |
-| [Fund the free service](roadmap/P14-pricing.md#fund-the-free-launch) | Compare a private inventory snapshot with approved funding. Include Family exits, the [server signup limit](BANK_COST_RECONCILIATION.md#activate-a-funded-pilot), removed but billable connections, overlapping provider periods and early invoices. Verify three months of coverage at enforced limits. |
+| [Fund the free service](roadmap/P14-pricing.md#fund-the-free-launch) | Compare a private inventory snapshot with approved funding. Include Family exits, the [signup limit](BANK_COST_RECONCILIATION.md#activate-a-funded-pilot), [receipt uploads and downloads](BANK_COST_RECONCILIATION.md#budget-for-receipts), removed but billable connections, overlapping provider periods and early invoices. Verify three months of coverage at enforced limits. |
 | [Model the paid pilot](roadmap/P14-pricing.md#release-criteria) | Require 20% operating margin at expected use and 5% with full bills, 28 days of earnings, higher fees and deductions, and at most 12 paid months. Cover the larger of zero-sales and full-use costs for at least three months and through the first payout. |
 | [Prove profitability](PRICING_ACTUALS.md) | Reconcile both latest closed UTC months at 20% or better before credits in each. Fund current obligations, match invoices to billed quantities and test both margins at observed adoption, paid seconds, cadence mix, commissions and losses for the exact offer. Verify renewal and retention when due. |
 

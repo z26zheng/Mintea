@@ -543,6 +543,14 @@ pilot procedure](../BANK_COST_RECONCILIATION.md#activate-a-funded-pilot)
 sets an optional lifetime limit on new accounts. The inventory verifies
 the active policy and counts its remaining capacity. A default installation
 keeps signup open and cannot pass this bounded launch check.
+
+Fund [new receipt attachments](../BANK_COST_RECONCILIATION.md#budget-for-receipts)
+from verified spare storage. Count every existing file and pending upload,
+objects outside the ledger and the full planned byte allowance. Verify
+download costs separately. The [server allowance](../RECEIPT_CAPACITY.md#limit-new-attachments)
+can pause new uploads while keeping prior files accessible. Manual entry
+and on-device scanning remain free. Check that neither new registrations
+nor uploads can exhaust shared capacity before increasing either limit.
 Choose zero usage only after reconciling dormant, broken, pending and
 legacy connections and disabling any uncapped billable action. Any extra
 paid provider operation available to free households needs an enforced cap

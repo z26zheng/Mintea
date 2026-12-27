@@ -3,8 +3,10 @@ import { createHash } from 'node:crypto';
 import { release } from '../verify-production-readiness.mjs';
 import { migrationDigest } from '../release/migration-digest.mjs';
 import { registrationBudgetGuard } from '../release/registration-budget.mjs';
+import { receiptBudgetGuard } from '../release/receipt-budget.mjs';
 import { checkFreeLaunch } from './decision.mjs';
-import { validProviderBudget, providerIssues, providerWindow } from './provider-exposure.mjs';
+import { maxUploadBytes } from '../receipt-capacity.mjs';
+import { validProviderBudget, providerAmount, providerIssues, providerWindow } from './provider-exposure.mjs';
 
 const snapshotMaxAgeMs = 15 * 60 * 1000;
 const fullRevision = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
@@ -19,6 +21,14 @@ export const enrollmentExample = Object.freeze({
   snapshotUtc: null, mode: null, remainingRegistrations: null, pendingHouseholds: null,
 });
 
+// These totals apply to the same private snapshot. Keep already reserved
+// files out of outsideLedgerBytes, even if the object upload is pending.
+export const receiptBudgetExample = Object.freeze({
+  snapshotUtc: null, plannedRemainingBytes: null, outsideLedgerBytes: null, storageBudgetBytes: null,
+  monthlyEgressBytes: null, monthlyEgressBudgetBytes: null, billableCopiesPerRead: null, repeatReadsCovered: null,
+  monthlyCostUsd: null, extraPaymentsUsd: null,
+});
+
 export function freeRolloutSnapshotSql() {
   const read = path => readFileSync(new URL(path, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
   const inventorySql = read('../bank-cost-reconciliation.sql');
@@ -31,6 +41,7 @@ export function freeRolloutSnapshotSql() {
   }
   return begin + '\nwith inventory as (\n' + inventory.slice(0, -1) + '\n),\n' +
     'registration_guard as (select (' + registrationBudgetGuard(migrationDigest) + ') as verified),\n' +
+    'receipt_guard as (select (' + receiptBudgetGuard(migrationDigest) + ') as verified),\n' +
     read('./free-rollout-snapshot.sql') + end;
 }
 
@@ -74,11 +85,48 @@ function householdIssues(limit, snapshot, enrollment) {
   return blockers;
 }
 
-function exposureIssues(scenario, { expectedRevision, snapshot, providerBudget, pilotReconciliation, enrollment }, now) {
+function receiptIssues(snapshot, budget) {
+  const policy = snapshot.receipts;
+  const blockers = [];
+  const verified = hasFields(policy, ['verified', 'activated', 'lifetime_limit_bytes', 'used_bytes', 'recorded_bytes', 'largest_bytes']) &&
+    policy.verified === true && policy.activated === true && count(policy.lifetime_limit_bytes) &&
+    count(policy.used_bytes) && count(policy.recorded_bytes) && count(policy.largest_bytes) &&
+    policy.largest_bytes <= Math.min(policy.recorded_bytes, maxUploadBytes) &&
+    (policy.largest_bytes === 0) === (policy.recorded_bytes === 0);
+  if (!verified) blockers.push('unverified_receipt_policy');
+  if (!hasFields(budget, Object.keys(receiptBudgetExample)) || budget.snapshotUtc !== snapshot.snapshot_utc ||
+      ![budget.plannedRemainingBytes, budget.outsideLedgerBytes, budget.storageBudgetBytes,
+        budget.monthlyEgressBytes, budget.monthlyEgressBudgetBytes].every(count) ||
+      !count(budget.billableCopiesPerRead) || budget.billableCopiesPerRead === 0 ||
+      typeof budget.repeatReadsCovered !== 'boolean' || !providerAmount(budget.monthlyCostUsd) ||
+      !providerAmount(budget.extraPaymentsUsd)) {
+    return { blockers: [...blockers, 'missing_receipt_budget'] };
+  }
+  if (!budget.repeatReadsCovered) blockers.push('unbounded_receipt_reads');
+  // Lifetime usage includes deleted files and abandoned reservations. Only
+  // remaining allowance can create future objects. The ledger separately
+  // covers every current file, including those predating activation.
+  const remaining = verified ? Math.max(0, policy.lifetime_limit_bytes - policy.used_bytes) : 0;
+  if (remaining > budget.plannedRemainingBytes) blockers.push('unreviewed_receipt_uploads');
+  const planned = Math.max(remaining, budget.plannedRemainingBytes);
+  const files = total(verified ? policy.recorded_bytes : 0, planned);
+  if (files + BigInt(budget.outsideLedgerBytes) > BigInt(budget.storageBudgetBytes)) {
+    blockers.push('receipt_storage_exposure');
+  }
+  // Even a low average read rate must cover one download of the largest
+  // existing or permitted file across all billable transfer legs.
+  const largest = Math.max(verified ? policy.largest_bytes : 0, Math.min(maxUploadBytes, planned));
+  const minimumRead = BigInt(largest) * BigInt(budget.billableCopiesPerRead);
+  if (budget.monthlyEgressBytes > budget.monthlyEgressBudgetBytes ||
+      BigInt(budget.monthlyEgressBytes) < minimumRead) blockers.push('receipt_egress_exposure');
+  return { blockers, costs: budget };
+}
+
+function exposureIssues(scenario, { expectedRevision, snapshot, providerBudget, pilotReconciliation, enrollment, receiptBudget }, now) {
   if (snapshot == null) return ['missing_exposure_snapshot'];
   if (!hasFields(snapshot, ['snapshot_schema', 'snapshot_utc', 'month_utc', 'backend_release', 'monthly', 'plaid_pilot',
-    'registration', ...snapshotCounts]) ||
-      snapshot.snapshot_schema !== 4 || !snapshotCounts.every(key => count(snapshot[key]))) {
+    'registration', 'receipts', ...snapshotCounts]) ||
+      snapshot.snapshot_schema !== 5 || !snapshotCounts.every(key => count(snapshot[key]))) {
     return ['invalid_exposure_snapshot'];
   }
   const blockers = [];
@@ -93,8 +141,10 @@ function exposureIssues(scenario, { expectedRevision, snapshot, providerBudget, 
     blockers.push('unverified_backend_release');
   }
   blockers.push(...householdIssues(scenario.households, snapshot, enrollment));
+  const receipts = receiptIssues(snapshot, receiptBudget);
+  blockers.push(...receipts.blockers);
   if (!validProviderBudget(providerBudget)) return [...blockers, 'missing_provider_budget'];
-  blockers.push(...providerIssues(scenario, providerBudget, now));
+  blockers.push(...providerIssues(scenario, providerBudget, now, receipts.costs));
   if (total(snapshot.production_saved_items, snapshot.production_detached_items,
     providerBudget.additionalBillableItems, providerBudget.removedBillableItems) > BigInt(scenario.legacyItems)) {
     blockers.push('production_item_exposure');
@@ -148,12 +198,12 @@ function exposureIssues(scenario, { expectedRevision, snapshot, providerBudget, 
 // snapshot together. Like the plan ID, this is not an authentication token.
 export function freeRolloutId(input) {
   if (!record(input) || Object.keys(input).some(key =>
-    !['plan', 'expectedRevision', 'snapshot', 'providerBudget', 'enrollment', 'pilotReconciliation', 'reviewedRollout'].includes(key)) ||
+    !['plan', 'expectedRevision', 'snapshot', 'providerBudget', 'enrollment', 'receiptBudget', 'pilotReconciliation', 'reviewedRollout'].includes(key)) ||
       !hasFields(input.plan, ['scenario', 'evidence'])) {
     throw new Error('Provide the private free rollout inputs.');
   }
   const { reviewedRollout, ...evidence } = input;
-  const ordered = JSON.stringify(['free-rollout-5', evidence], (_key, value) =>
+  const ordered = JSON.stringify(['free-rollout-6', evidence], (_key, value) =>
     record(value) ? Object.fromEntries(Object.keys(value).sort().map(k => [k, value[k]])) : value);
   return createHash('sha256').update(ordered).digest('hex');
 }

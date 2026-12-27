@@ -152,6 +152,8 @@ test('free rollout snapshot adds verified policy and three ordered UTC reservati
     const revision = 'a'.repeat(40);
     const registration = await readFile(new URL(
       '../supabase/migrations/20261227140000_limit_new_registrations.sql', import.meta.url), 'utf8');
+    const receipts = await readFile(new URL(
+      '../supabase/migrations/20261227150000_limit_receipt_storage.sql', import.meta.url), 'utf8');
     await db.exec(`
       create role anon;
       create role authenticated;
@@ -163,7 +165,7 @@ test('free rollout snapshot adds verified policy and three ordered UTC reservati
         for each row execute function public.handle_new_user();
       create schema supabase_migrations;
       create table supabase_migrations.schema_migrations (version text);
-      insert into supabase_migrations.schema_migrations values ('20261227140000');
+      insert into supabase_migrations.schema_migrations values ('20261227140000'), ('20261227150000');
       create schema mintea_deploy;
       create table mintea_deploy.backend (singleton boolean, contract text, revision text);
       insert into mintea_deploy.backend values (true, '20261227130000', null);
@@ -171,6 +173,11 @@ test('free rollout snapshot adds verified policy and three ordered UTC reservati
         select contract from mintea_deploy.backend where singleton
       $$;
       ${registration}
+      create table public.transaction_receipts (
+        owner_user_id uuid, state text, size_bytes integer not null check (size_bytes between 1 and 5242880)
+      );
+      insert into public.transaction_receipts values ('${id(100)}', 'available', 750);
+      ${receipts}
       update mintea_deploy.backend set contract = '${release}', revision = '${revision}';
 
       create table public.households (id uuid, plaid_environment text);
@@ -229,7 +236,14 @@ test('free rollout snapshot adds verified policy and three ordered UTC reservati
 
     assert.deepEqual((await rolloutSnapshot()).registration,
       { verified: true, activated: false, lifetime_limit: null, used: 0 });
+    assert.deepEqual((await rolloutSnapshot()).receipts,
+      { verified: true, activated: false, lifetime_limit_bytes: null, used_bytes: 0, recorded_bytes: 750, largest_bytes: 750 });
     await db.exec('update mintea_registration.policy set activated = true, lifetime_limit = 9, used = 2;');
+    await db.exec(`
+      update mintea_receipt_budget.policy set activated = true, lifetime_limit_bytes = 400;
+      insert into public.transaction_receipts values
+        ('${id(101)}', 'uploading', 222), ('${id(102)}', 'deleting', 100);
+    `);
     const report = await rolloutSnapshot();
     const previous = [
       { service_reserved: 1000, household_reserved: 1000 },
@@ -237,8 +251,9 @@ test('free rollout snapshot adds verified policy and three ordered UTC reservati
     ];
     assert.match(report.snapshot_utc, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
     assert.deepEqual(report, {
-      snapshot_schema: 4,
+      snapshot_schema: 5,
       registration: { verified: true, activated: true, lifetime_limit: 9, used: 2 },
+      receipts: { verified: true, activated: true, lifetime_limit_bytes: 400, used_bytes: 322, recorded_bytes: 1072, largest_bytes: 750 },
       backend_release: release + '@' + revision,
       snapshot_utc: report.snapshot_utc,
       month_utc: report.snapshot_utc.slice(0, 7),
@@ -259,7 +274,12 @@ test('free rollout snapshot adds verified policy and three ordered UTC reservati
     assert.equal((await rolloutSnapshot()).registration.verified, false);
     await db.exec('alter table auth.users enable trigger on_auth_user_created;');
     await db.exec('update mintea_registration.policy set lifetime_limit = 0;');
+    await db.exec('alter table public.transaction_receipts disable trigger receipt_budget_charge_reservation;');
+    assert.equal((await rolloutSnapshot()).receipts.verified, false);
     await db.exec(`
+      alter table public.transaction_receipts enable trigger receipt_budget_charge_reservation;
+      update mintea_receipt_budget.policy set lifetime_limit_bytes = 0;
+      delete from public.transaction_receipts where state = 'deleting';
       update mintea_plaid_pilot.policy set enabled = false;
       update mintea_property_estimates.policy set enabled = false;
       update mintea_deploy.backend set revision = null;
@@ -267,6 +287,8 @@ test('free rollout snapshot adds verified policy and three ordered UTC reservati
     const paused = await rolloutSnapshot();
     assert.equal(paused.backend_release, null);
     assert.deepEqual(paused.registration, { verified: true, activated: true, lifetime_limit: 0, used: 2 });
+    assert.deepEqual(paused.receipts,
+      { verified: true, activated: true, lifetime_limit_bytes: 0, used_bytes: 322, recorded_bytes: 972, largest_bytes: 750 });
     assert.deepEqual(paused.plaid_pilot, { enabled_remaining: 0, spent: 2, receipt_count: 2 });
     assert.deepEqual(paused.monthly.rentcast, { enabled_service_cap: 0, service_reserved: 8, household_reserved: 8, previous });
 
