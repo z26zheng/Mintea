@@ -5,6 +5,7 @@
  * store and use this module only as an email delivery channel.
  */
 const RESEND_EMAILS_URL = 'https://api.resend.com/emails';
+type Environment = (name: string) => string | undefined;
 
 export type EmailMessage = {
   to: string | string[];
@@ -46,13 +47,13 @@ export class EmailDeliveryError extends Error {
   }
 }
 
-function required(name: string): string {
-  const value = Deno.env.get(name)?.trim();
+function required(env: Environment, name: string): string {
+  const value = env(name)?.trim();
   if (!value) throw new Error(`${name} is not configured`);
   return value;
 }
 
-function deliveryModeFromEnv(value: string | undefined): EmailDeliveryMode {
+export function parseEmailDeliveryMode(value: string | undefined): EmailDeliveryMode {
   const mode = value?.trim() || 'log';
   if (mode !== 'log' && mode !== 'send') {
     throw new Error('EMAIL_DELIVERY_MODE must be either "log" or "send"');
@@ -60,18 +61,50 @@ function deliveryModeFromEnv(value: string | undefined): EmailDeliveryMode {
   return mode;
 }
 
-export function emailConfigFromEnv(): EmailConfig {
-  const deliveryMode = deliveryModeFromEnv(Deno.env.get('EMAIL_DELIVERY_MODE'));
-
+export function emailConfigFromEnv(
+  env: Environment = (name) => Deno.env.get(name),
+  deliveryMode = parseEmailDeliveryMode(env('EMAIL_DELIVERY_MODE')),
+): EmailConfig {
   if (deliveryMode === 'log') {
     return { deliveryMode };
   }
 
   return {
     deliveryMode,
-    apiKey: required('RESEND_API_KEY'),
-    from: required('EMAIL_FROM'),
-    replyTo: Deno.env.get('EMAIL_REPLY_TO')?.trim() || undefined,
+    apiKey: required(env, 'RESEND_API_KEY'),
+    from: required(env, 'EMAIL_FROM'),
+    replyTo: env('EMAIL_REPLY_TO')?.trim() || undefined,
+  };
+}
+
+async function requestProvider(url: string, init: RequestInit, fetcher: typeof fetch, timeoutMs: number) {
+  let response: Response;
+  try {
+    response = await fetcher(url, {
+      ...init,
+      redirect: 'error',
+      cache: 'no-store',
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch {
+    throw new Error('Email provider request failed');
+  }
+  if (response.redirected || !response.ok) {
+    // Provider errors can echo the message or address. Retain only the HTTP status.
+    void response.body?.cancel().catch(() => {});
+    throw new EmailDeliveryError(`Email provider returned ${response.status}`, response.status);
+  }
+
+  const payload: unknown = await response.json().catch(() => null);
+  if (!payload || typeof payload !== 'object' || !('id' in payload) ||
+      typeof payload.id !== 'string' || !/^[a-zA-Z0-9_-]{1,256}$/.test(payload.id)) {
+    throw new Error('Email provider returned an invalid response');
+  }
+  return {
+    id: payload.id,
+    lastEvent: 'last_event' in payload && typeof payload.last_event === 'string' ? payload.last_event : null,
   };
 }
 
@@ -111,11 +144,8 @@ export async function sendEmail(
   const from = config.from?.trim();
   if (!from) throw new Error('EMAIL_FROM is not configured');
 
-  const fetcher = options.fetcher ?? fetch;
-  const response = await fetcher(RESEND_EMAILS_URL, {
+  const payload = await requestProvider(RESEND_EMAILS_URL, {
     method: 'POST',
-    redirect: 'error',
-    signal: AbortSignal.timeout(8_000),
     headers: {
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
@@ -132,20 +162,7 @@ export async function sendEmail(
         ? { reply_to: message.replyTo ?? config.replyTo }
         : {}),
     }),
-  });
-
-  const payload = (await response.json().catch(() => ({}))) as {
-    id?: string;
-    message?: string;
-    error?: string;
-  };
-
-  if (!response.ok || !payload.id) {
-    throw new EmailDeliveryError(
-      payload.message ?? payload.error ?? `Email provider returned ${response.status}`,
-      response.status,
-    );
-  }
+  }, options.fetcher ?? fetch, 8_000);
 
   console.info('[email:provider-accepted]');
 
@@ -176,35 +193,16 @@ export async function getEmailProviderStatus(
   const apiKey = config.apiKey?.trim();
   if (!apiKey) throw new Error('RESEND_API_KEY is not configured');
 
-  const fetcher = options.fetcher ?? fetch;
-  const response = await fetcher(
+  return await requestProvider(
     `${RESEND_EMAILS_URL}/${encodeURIComponent(providerId)}`,
     {
       method: 'GET',
-      redirect: 'error',
-      signal: AbortSignal.timeout(5_000),
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'User-Agent': 'Mintea/transactional-email',
       },
     },
+    options.fetcher ?? fetch,
+    5_000,
   );
-  const payload = (await response.json().catch(() => ({}))) as {
-    id?: string;
-    last_event?: string;
-    message?: string;
-    error?: string;
-  };
-
-  if (!response.ok || !payload.id) {
-    throw new EmailDeliveryError(
-      payload.message ?? payload.error ?? `Email provider returned ${response.status}`,
-      response.status,
-    );
-  }
-
-  return {
-    id: payload.id,
-    lastEvent: payload.last_event ?? null,
-  };
 }
