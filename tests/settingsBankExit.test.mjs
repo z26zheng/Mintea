@@ -534,6 +534,27 @@ test('Bank connections offers the exact pending confirmation and retires its act
   bank.queryClient.clear();
 });
 
+test('a lost Link issuance still needs explicit review when the authorization read finds none', async () => {
+  const bank = bankAction('BankSettings', 'BankSettings');
+  const props = { topic: 'connections', phoneDrafts: {} };
+  const action = (label) => bank.find(props, 'Button', label);
+  bank.reads.set('profile', { isSuccess: true, data: { id: 'reader', household_id: 'household' } });
+  bank.reads.set('plaid-items', { isSuccess: true, isFetchedAfterMount: true, data: [],
+    refetch: async () => ({ isSuccess: true, data: [] }) });
+  const review = { phase: 'link-issuance-review' };
+  bank.setExchangeReview(review);
+  assert.ok(bank.find(props, 'Text', /earlier Link attempt may have used a household connection slot/));
+  assert.equal(action('I’ve reviewed the connections'), undefined);
+  assert.equal(action('Retry this bank connection'), undefined);
+  action('Check bank connections').onPress();
+  await flush();
+  assert.equal(bank.exchangeReview(), review);
+  assert.ok(bank.find(props, 'Text', /no unfinished authorization.*earlier attempt may still count/));
+  action('I’ve reviewed the connections').onPress();
+  assert.equal(bank.exchangeReview(), null);
+  bank.queryClient.clear();
+});
+
 test('Bank Settings discovers pending evidence without a local operation and offers a reviewed different-bank launch', async () => {
   const bank = bankAction('BankSettings', 'BankSettings');
   const topics = [];

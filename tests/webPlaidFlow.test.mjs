@@ -387,7 +387,7 @@ function session(login = 'original', reader = 'reader') {
 function page({
   tab = storage(), shared = storage(), login = session(), home = 'family', enabled = true, site = origin,
   lock = async (operation) => operation(), echo = true, echoMode = true, exchangeError, exchangeReply, profileReply, syncReply, statusReply,
-  linkReply, linkLifetimeMs = 60_000, afterSync, afterInvalidate,
+  linkReply, linkLifetimeMs = 60_000, afterSync, afterInvalidate, plaidEnvironment = 'sandbox', environmentReply,
 } = {}) {
   const calls = [];
   const updates = [];
@@ -430,13 +430,19 @@ function page({
   };
   const client = {
     auth,
-    from: () => ({ select: () => ({ eq: () => ({
+    from: (table) => ({ select: (column) => ({ eq: (_, id) => ({
       setHeader: (_, bearer) => {
         const single = async (signal) => {
+          if (table === 'households') {
+            calls.push(['plaid environment', column, id, bearer === 'Bearer ' + current.access_token]);
+            return await environmentReply?.(signal) ?? { data: { plaid_environment: plaidEnvironment } };
+          }
           calls.push(['profile', bearer === 'Bearer ' + current.access_token]);
           return await profileReply?.(signal, launcher.getSnapshot()) ?? { data: { household_id: household } };
         };
-        return { single, abortSignal: (signal) => ({ single: () => single(signal) }) };
+        return { single, abortSignal: (signal) => ({
+          single: () => single(signal), maybeSingle: () => ({ overrideTypes: () => single(signal) }),
+        }) };
       },
     }) }) }),
   };
@@ -1220,6 +1226,78 @@ for (const step of ['token creation', 'post-token authorization']) {
     assert.equal(view.tab.entries.size + view.shared.entries.size, 0);
   });
 }
+
+test('a lost live Link issuance reply requires explicit review even when the authorization check finds none', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const link = Promise.withResolvers();
+  const view = page({ enabled: false, plaidEnvironment: 'production', linkReply: () => link.promise });
+  assert.equal(view.start(), true);
+  await flush();
+  assert.equal(view.precise('create').length, 1);
+  assert.deepEqual(view.precise('plaid environment'), []);
+  t.mock.timers.tick(15_000);
+  await flush();
+
+  const { review, store } = view.exchangeReview();
+  assert.equal(review.phase, 'link-issuance-review');
+  assert.match(view.connect().error, /may have used a household connection slot/);
+  assert.equal(view.start(), false);
+  assert.deepEqual(view.precise('plaid environment'), [['plaid environment', 'plaid_environment', 'family', true]]);
+  assert.equal(store.observe(review, 'none'), review);
+  assert.equal(view.start(), false, 'a read alone does not clear the review');
+  assert.equal(await view.connect().retryConfirmation(review, () => true), null);
+  assert.deepEqual(view.precise('exchange'), []);
+
+  link.resolve({ linkToken: 'link-production-late-fixture' });
+  await flush();
+  assert.equal(view.sdk(), undefined);
+  store.acknowledge(review, 'none');
+  assert.equal(store.read(), null);
+  assert.equal(view.connect().canLinkNewBank(), true);
+});
+
+test('an ambiguous issuance safely handles an unreadable environment and a changed reader', async () => {
+  const failure = new EdgeFunctionTransportError('private network details');
+  const offline = page({ enabled: false, linkReply: () => { throw failure; },
+    environmentReply: () => { throw failure; } });
+  assert.equal(offline.start(), true);
+  await flush();
+  assert.equal(offline.exchangeReview().review.phase, 'link-issuance-review');
+  assert.doesNotMatch(offline.connect().error, /private network details/);
+
+  for (const change of [(view) => view.replaceReader(session('replacement', 'different-reader')),
+    (view) => view.move('different-household'), (view) => view.reviseAccess()]) {
+    const environment = Promise.withResolvers();
+    const view = page({ enabled: false, linkReply: () => { throw failure; }, environmentReply: () => environment.promise });
+    assert.equal(view.start(), true);
+    await flush();
+    assert.equal(view.precise('plaid environment').length, 1);
+    const original = view.exchangeReview().store;
+    change(view);
+    environment.resolve({ data: { plaid_environment: 'production' } });
+    await flush();
+    assert.equal(original.read(), null);
+    assert.equal(view.exchangeReview().review, null);
+  }
+});
+
+test('pre-issuance failure, Sandbox, repair and a typed pause keep their original review behavior', async () => {
+  const failure = new EdgeFunctionTransportError('private fixture');
+  for (const [options, request, creates, checks, paused] of [
+    [{ statusReply: () => { throw failure; } }, {}, 0, 0, false],
+    [{ linkReply: () => { throw failure; } }, {}, 1, 1, false],
+    [{ linkReply: () => { throw failure; } }, { itemId: 'fixture-repair' }, 1, 0, false],
+    [{ linkReply: () => { throw pausedEnrollment(); } }, {}, 1, 0, true],
+  ]) {
+    const view = page({ enabled: false, ...options });
+    assert.equal(view.start(request), true);
+    await flush();
+    assert.equal(view.precise('create').length, creates);
+    assert.equal(view.precise('plaid environment').length, checks);
+    assert.equal(view.exchangeReview().review, null);
+    assert.equal(view.exchangeReview().enrollmentPaused, paused);
+  }
+});
 
 test('an intervening exchange invalidates a pending Link token even after the review settles', async () => {
   for (const enabled of [true, false]) {
