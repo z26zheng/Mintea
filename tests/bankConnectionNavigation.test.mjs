@@ -116,10 +116,12 @@ function bankPanel() {
     '../PlaidConnectOptions': { PlaidConnectOptions: 'PlaidConnectOptions', PlaidConnectionFeedback: 'ConnectionFeedback' },
     '../PlaidLink': {}, '../PlaidLinkFailure': { BankCoverageRequest: 'BankCoverageRequest', SimplefinBankOption: 'SimplefinBankOption',
       statementAccountGuidance: 'Choose the matching account.' },
+    '../BankAvailability': { BankAvailability: 'BankAvailability' },
     '../ConnectionHealth': {}, '../SimplefinConnection': { SimplefinConnection: 'SimplefinConnection' },
     '../../lib/usePlaidConnect': { plaidExchangeReviewBusy: (review) => ['exchanging', 'recovering'].includes(review?.phase),
       usePlaidConnect: () => ({ retryConfirmation: () => assert.fail('Navigation must not retry a bank exchange') }),
-      usePlaidExchangeReview: () => ({ review: data.exchangeReview, store: exchange }) },
+      usePlaidExchangeReview: () => ({ review: data.exchangeReview, store: exchange,
+        checkAvailability: () => assert.fail('Navigation must not request another bank availability check') }) },
     './SavedBankAuthorization': { SavedBankAuthorization: 'SavedBankAuthorization', bankConnectionSnapshot: JSON.stringify },
   };
   const loaded = {};
@@ -141,6 +143,7 @@ function bankPanel() {
         if (child.type.name === 'Bank') rows.push(child.props);
         if (child.type === 'View' && child.props.ref === targetRef) headingTarget = true;
         if (child.type === 'Button') buttons.set(child.props.label, child.props);
+        if (child.type === 'BankAvailability') buttons.set('Check availability', child.props);
         if (child.type === 'SimplefinBankOption') buttons.set(simplefinAccessLabel, child.props);
         if (child.type === 'SimplefinConnection') buttons.set('Manage SimpleFIN connection', child.props);
         visit(child.props.children);
@@ -156,6 +159,7 @@ test('Bank settings opens the SimpleFIN status shortcut without overlooking an u
   const panel = bankPanel();
   panel.data.items.isFetchedAfterMount = true;
   const { buttons } = panel.render();
+  assert.equal(buttons.has('Check availability'), false);
   const shortcut = buttons.get(simplefinAccessLabel);
   assert.equal(shortcut.disabled, false);
   const opener = {};
@@ -172,6 +176,9 @@ test('Bank settings opens the SimpleFIN status shortcut without overlooking an u
   panel.data.exchangeReview = pending;
   const review = panel.render().buttons;
   assert.equal(review.has(simplefinAccessLabel), false);
+  assert.equal(review.get('Check availability').scope, pending);
+  assert.equal(review.get('Check availability').reviewRequired, true);
+  assert.ok(!review.get('Check availability').automatic);
   assert.equal(review.get('Manage SimpleFIN connection').managementOnly, true);
   assert.equal(review.get('Manage SimpleFIN connection').disabled, false);
   assert.deepEqual(panel.modals, []);
