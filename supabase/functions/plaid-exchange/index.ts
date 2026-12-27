@@ -4,10 +4,11 @@ import { permitsNewPlaidEnrollment, PlaidEnrollmentPaused, plaidEnrollmentPaused
 import { householdPlaidEnvironment, loadItemForCaller, requireCaller, requireCallerSession } from '../_shared/supabase.ts';
 import { finishPlaidSetup } from '../_shared/plaidSetup.ts';
 import { beginOrResumeExchange, PlaidLinkConfirmationPending, PlaidLinkExchangeBusy } from './exchange.ts';
+import { scheduleInitialPlaidSync } from './initialSync.ts';
 import { recoverSavedAuthorization, recoveryAction } from './recovery.ts';
 import { isExchangeStatusRequest, isLinkAvailabilityRequest, readExchangeStatus, readLinkAvailability } from './status.ts';
 
-type Body = { action?: unknown; publicToken?: unknown; phoneNumber?: unknown };
+type Body = { action?: unknown; publicToken?: unknown; phoneNumber?: unknown; initialSync?: unknown };
 type Attached = { phase: string; saved_item_id: string | null };
 
 Deno.serve(handler(async (req) => {
@@ -62,9 +63,9 @@ Deno.serve(handler(async (req) => {
     p_owner_id: caller.userId, p_household_id: caller.householdId, p_environment: environment,
     ...session,
   };
-  let attempt;
+  let exchange;
   try {
-    attempt = await beginOrResumeExchange(caller.admin, scope, publicToken, req.signal, { checkOnce: continuing });
+    exchange = await beginOrResumeExchange(caller.admin, scope, publicToken, req.signal, { checkOnce: continuing });
   } catch (error) {
     if (error instanceof PlaidEnrollmentPaused) return plaidEnrollmentPausedResponse();
     if (error instanceof PlaidLinkConfirmationPending || error instanceof PlaidLinkExchangeBusy) {
@@ -76,14 +77,20 @@ Deno.serve(handler(async (req) => {
   }
 
   const { data: attached, error: attachError } = await caller.admin.rpc('attach_plaid_exchange', {
-    ...scope, ...attempt, p_phone: phoneNumber ?? null,
+    ...scope, ...exchange.attempt, p_phone: phoneNumber ?? null,
   }).single<Attached>();
   if (attachError || attached?.phase !== 'saved' || !attached.saved_item_id) {
     throw new HttpError(503, 'Could not finish saving the bank connection. Review Bank connections.');
   }
   const itemId = attached.saved_item_id;
-  if (continuing) {
-    const response = json({ itemId, institutionName: null, accountsLinked: 0 });
+  const saved = { itemId, institutionName: null, accountsLinked: 0 };
+  let initialSync: 'scheduled' | 'needs-refresh' | undefined;
+  if (!continuing && body?.initialSync === 'background') {
+    if (!exchange.stagedNewGrant) initialSync = 'needs-refresh';
+    else if (scheduleInitialPlaidSync(caller, itemId, environment)) initialSync = 'scheduled';
+  }
+  if (continuing || initialSync) {
+    const response = json(initialSync ? { ...saved, setupPending: true, initialSync } : saved);
     response.headers.set('Cache-Control', 'private, no-store');
     return response;
   }
@@ -98,6 +105,6 @@ Deno.serve(handler(async (req) => {
     if (failure instanceof HttpError && failure.status === 409) throw failure;
     // The Item and its token now belong to the workspace. The next Refresh
     // or same-token retry resumes setup without a second exchange.
-    return json({ itemId, institutionName: null, accountsLinked: 0, setupPending: true });
+    return json({ ...saved, setupPending: true });
   }
 }));
