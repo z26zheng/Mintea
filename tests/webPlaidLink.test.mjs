@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { EdgeFunctionResponseError } from '../packages/core/src/db/client.ts';
+import { EdgeFunctionResponseError, EdgeFunctionTransportError } from '../packages/core/src/db/client.ts';
 import { setImmediate as flush } from 'node:timers/promises';
 import test from 'node:test';
 import ts from 'typescript';
@@ -211,7 +211,7 @@ function connectFixture({ createLinkToken, platform = 'web', mfaStatus = 'ready'
       useQueryClient: () => ({}),
       useQuery: () => ({ data: { id: 'reader', household_id: 'household' } }),
     },
-    '@mintea/core': { EdgeFunctionResponseError, profileQuery: () => ({}), createLinkToken, fetchPlaidExchangeStatus: async () => 'none' },
+    '@mintea/core': { EdgeFunctionResponseError, EdgeFunctionTransportError, profileQuery: () => ({}), createLinkToken, fetchPlaidExchangeStatus: async () => 'none' },
     './auth': { useAuth: () => ({ client, session, sessionScope, mfaStatus, isCurrentSession: () => current }) },
     './authSession': { localSessionId: (candidate) => candidate.session_id },
     './requestDeadline': deadlines,
