@@ -39,14 +39,21 @@ const groups = [
   ['Store fees and losses', [
     ['iosMonthlyPct', 'iOS share of monthly plans (%)'], ['iosAnnualPct', 'iOS share of annual plans (%)'],
     ['iosFeePct', 'iOS fee (%)'],
-    ['androidFeePct', 'Android fee (%)'], ['lossesPct', 'Reserves and losses (%)'],
-  ], 'The rest of the paying households use Android. Include refunds, tax leakage and billing services as a share of gross revenue.'],
+    ['androidFeePct', 'Android fee (%)'], ['lossesPct', 'Average deductions (%)'],
+    ['worstLossesPct', 'Highest deductions (%)'],
+  ], 'Include refunds, tax leakage and billing services as a share of gross revenue. Check each store and billing period separately. Full use takes the higher deduction rate.'],
   ['Operating costs', [
     ['freeServiceUsd', 'Per free household ($)'], ['paidServiceUsd', 'Per paying household ($)'],
+    ['extraSupportUsd', 'Extra support per payer at full use ($)'],
     ['acquisitionUsd', 'Acquire one payer ($)'], ['retainedMonths', 'Paid lifetime (months)'],
-    ['fixedUsd', 'Fixed monthly costs ($)'], ['pendingCostsUsd', 'Unpaid one-time costs ($)'],
-    ['payoutLagMonths', 'Months until payout'], ['reserveBudgetUsd', 'Funded launch reserve ($)'],
-  ], 'Count hosting, payroll, compliance, support and overhead once. Round payout delays up to whole months. Budget for at least three months of service and the cost of acquiring the initial subscribers.'],
+    ['fixedUsd', 'Fixed monthly costs ($)'],
+  ], 'Count hosting, payroll, compliance, support and overhead once. Include extra support at full use above the ordinary cost. This also increases the cash reserve.'],
+  ['Cash before payouts', [
+    ['payoutLagMonths', 'Months until payout'], ['pendingCostsUsd', 'Unpaid one-time costs ($)'],
+    ['additionalPaidStarts', 'Extra paid starts before payouts'],
+    ['extraBankInvoices', 'Extra bank invoices'], ['otherProviderAdvanceUsd', 'Other provider advances ($)'],
+    ['reserveBudgetUsd', 'Funded launch reserve ($)'],
+  ], 'Allow at least three months. Enter all additional paid starts over the reserve period, including replacements after cancellations. Budget any overlapping billed logins separately. Include extra bank invoices and other advances due above one bill per month.'],
   ['Free launch costs and limits', [
     ['pendingItems', 'Pending bank logins'], ['newItemsCap', 'Most extra logins billed in a month'],
     ['monthlyCallCap', 'Total monthly billable calls'],
@@ -148,15 +155,121 @@ function plot(input, data) {
   svg.setAttribute('aria-label', 'Operating result by paying households. ' + note);
 }
 
-function validationMessage(id, error) {
+function validationMessage(id, error, fields = controls, labels = fieldLabels) {
   get(id).textContent = error?.message.replace(/^Check (\w+)\./,
-    (message, key) => fieldLabels.has(key) ? `Check ${fieldLabels.get(key)}.` : message) ?? '';
+    (message, key) => labels.has(key) ? `Check ${labels.get(key)}.` : message) ?? '';
   for (const key of error?.fields ?? []) {
-    const field = controls.get(key);
+    const field = fields.get(key);
+    if (!field) continue;
     field.setAttribute('aria-invalid', 'true');
     const description = field.getAttribute('aria-describedby');
     field.setAttribute('aria-describedby', description ? description + ' ' + id : id);
   }
+}
+
+const alternativeLabels = new Map([
+  ['includedItems', 'Smaller login allowance'],
+  ['paying', 'Expected paying households'],
+  ['avgItems', 'Average billed logins'],
+]);
+const alternativeFields = new Map();
+const changedAlternative = new Set();
+for (const [key, name] of alternativeLabels) {
+  const label = element('label', name);
+  const field = element('input');
+  const { min, precision } = fieldSpec(key);
+  field.id = 'alternative-' + key;
+  field.type = 'number';
+  field.required = true;
+  field.autocomplete = 'off';
+  field.min = String(min);
+  field.step = String(10 ** -precision);
+  field.addEventListener('input', () => {
+    changedAlternative.add(key);
+    render();
+  });
+  alternativeFields.set(key, field);
+  label.append(field);
+  get('alternativeFields').append(label);
+}
+get('resetAlternative').addEventListener('click', () => {
+  changedAlternative.clear();
+  render();
+});
+
+function compareDemand(input, data) {
+  const single = input.includedItems === 1;
+  get('oneLogin').hidden = !single;
+  get('alternatives').hidden = single;
+  get('resetAlternative').hidden = single;
+  if (single) {
+    changedAlternative.clear();
+    return;
+  }
+  const values = {};
+  const replacements = input.monthlyBillableItemsCap - input.includedItems;
+  // Track the main inputs until a field is edited. Never silently change
+  // the operator's alternative if a later edit makes it invalid.
+  for (const [key, field] of alternativeFields) {
+    const max = key === 'includedItems' ? input.includedItems - 1 : key === 'paying' ? input.households :
+      (Number.isInteger(values.includedItems) && values.includedItems > 0 && values.includedItems < input.includedItems
+        ? values.includedItems : input.includedItems - 1) + replacements;
+    field.max = String(max);
+    if (!changedAlternative.has(key)) field.value = Math.min(max, input[key]);
+    values[key] = field.valueAsNumber;
+    field.removeAttribute('aria-invalid');
+    field.setAttribute('aria-describedby', 'alternativeNote');
+  }
+  get('alternativeNote').textContent = (input.includedItems === 2 ? 'Compare one login' :
+    'Compare 1 to ' + count(input.includedItems - 1) + ' logins') +
+    ' with up to ' + count(input.households) + ' paying households. The average starts at current usage, capped at the smaller billing ceiling.';
+  let result;
+  try {
+    result = compareSmallerPlan(input, values);
+    if (result.reason) throw inputError('Enter all required costs in Assumptions.', []);
+  } catch (error) {
+    get('alternativeResults').hidden = true;
+    validationMessage('alternativeError', error, alternativeFields, alternativeLabels);
+    return;
+  }
+  validationMessage('alternativeError');
+  get('alternativeResults').hidden = false;
+  const loginText = n => count(n) + (n === 1 ? ' login' : ' logins');
+  get('currentPlan').textContent = loginText(input.includedItems);
+  get('smallerPlan').textContent = loginText(values.includedItems);
+  const rows = get('demandRows');
+  rows.replaceChildren();
+  const average = x => x.toLocaleString('en-US', { maximumFractionDigits:4 });
+  for (const [label, a, b, format] of [
+    ['Paying households', input.paying, values.paying, count],
+    ['Average billed logins', input.avgItems, values.avgItems, average],
+    ['Billing ceiling', input.monthlyBillableItemsCap, result.monthlyBillableItemsCap, count],
+    ['Monthly profit', data.base.profitUsd, result.profitUsd, money],
+    ['Heavy-use profit', data.stress.profitUsd, result.stressProfitUsd, money],
+    ['Launch reserve', data.base.launchReserveUsd, result.launchReserveUsd, money],
+  ]) {
+    const row = element('tr');
+    const title = element('th', label);
+    title.setAttribute('scope', 'row');
+    row.append(title, element('td', format(a)), element('td', format(b)));
+    rows.append(row);
+  }
+  get('marginFloor').textContent = count(result.marginPaying);
+  get('marginPolicy').textContent = percent(Math.max(input.minimumMarginPct, proposal.minimumMarginPct)) +
+    ' expected and ' + percent(stressPolicy.marginPct) + ' at heavy use.';
+  get('parityFloor').textContent = count(result.parityPaying);
+  const change = result.parityPaying === null ? null : result.parityPaying - input.paying;
+  get('parityChange').textContent = result.parityPaying === null ? 'Unattainable with this household count.' :
+    change === 0 ? 'Keep the current paying household count.' :
+      count(Math.abs(change)) + (change < 0 ? ' fewer' : ' more') +
+      (Math.abs(change) === 1 ? ' payer' : ' payers') + ' than the current plan.';
+  get('profitDifference').textContent = result.profitChangeUsd === 0 ? 'Expected monthly profit is unchanged.' :
+    'Expected monthly profit ' + (result.profitChangeUsd < 0 ? 'falls by ' : 'rises by ') +
+      money(Math.abs(result.profitChangeUsd)) + '.';
+  get('demandDecision').textContent = !result.meetsMargins ?
+    'The smaller plan falls short of at least one margin target.' :
+    result.preservesProfit ? 'The smaller plan meets both margins and keeps at least the current profit.' :
+      'The smaller plan meets both margins, but earns less than the current plan.';
 }
 
 function renderFree(input) {
@@ -173,42 +286,136 @@ function renderFree(input) {
   get('freeMonthly').textContent = result.fundedMonths === null ? 'Monthly costs are incomplete' :
     money(result.monthlyCostUsd) + ' per month at the entered limits';
   get('freeRunway').textContent = result.fundedMonths === null ? '' :
-    count(result.fundedMonths) + ' whole months funded after unpaid one-time costs.';
+    count(result.fundedMonths) + ' whole months funded after unpaid costs and ' +
+      money(result.providerAdvancesUsd) + ' in extra provider payments. Recheck timing beyond month three.';
   const logins = result.billableItems === 1 ? 'billable bank login' : 'billable bank logins';
   const calls = result.monthlyCallCap === 1 ? 'billable call' : 'billable calls';
   get('freeSpend').textContent = count(result.billableItems) + ' ' + logins + ' and up to ' + count(result.monthlyCallCap) +
     ' ' + calls + ' per month.' + (result.fundedMonths === null ? '' :
-      ' Three months plus unpaid costs require ' + money(result.launchReserveUsd) + '.');
+      ' Three months including unpaid costs and early payments require ' + money(result.launchReserveUsd) + '.');
   const explanations = {
     missing_operating_cost: 'Enter fixed overhead and the cost of serving a free household.',
     missing_unit_cost: 'Enter rates for every billable login and call.',
-    free_launch_reserve: money(result.shortfallUsd) + ' still to fund.',
   };
+  if (result.reserveCovered === false) explanations.free_launch_reserve = money(result.shortfallUsd) + ' still to fund.';
   get('freeFunding').textContent = result.blockers.length ? result.blockers.map(key => explanations[key]).join(' ') :
     'Modeled funding requirement met. Review evidence and verify the spending limits separately.';
 }
 
+function applyOffer(terms) {
+  for (const [key, value] of Object.entries(terms)) controls.get(key).value = value;
+  render();
+}
+
+function compareOffers(input) {
+  const selected = connectOffers.find(({ terms }) => matchesOffer(input, terms));
+  get('bundles').hidden = !selected;
+  get('offerHint').textContent = selected ?
+    'Compare monthly operating results at full use in a 28-day month. Choose a limit to update the entire forecast.' :
+    'Custom forecast. Changing a reviewed offer can alter the cost of existing bank connections.';
+  if (!selected) {
+    get('offerDetail').textContent = 'Keep these terms for your calculations. The three pilot options require matching prices and billing limits.';
+    return;
+  }
+  for (const { terms, code } of connectOffers) {
+    const { includedItems: items, includedCalls: calls } = terms;
+    const button = get('offer' + items + calls);
+    const active = code === selected.code;
+    const label = items + ' logins · ' + calls + (calls === 1 ? ' request' : ' requests');
+    button.replaceChildren();
+    button.append(element('span', label));
+    button.setAttribute('aria-pressed', String(active));
+    button.disabled = input.avgItems > items || input.avgCalls > calls;
+    if (button.disabled) {
+      button.append(element('small', 'Entered usage exceeds this allowance.'));
+      button.onclick = null;
+      continue;
+    }
+    const choice = { ...withMarginFloor(input), ...terms };
+    const base = scenario(choice);
+    const stress = stressScenario(choice);
+    const result = element('b', money(stress.profitUsd));
+    result.className = positive(stress.profitUsd);
+    const need = base.targetPaying === null || stress.targetPaying === null ? null :
+      Math.max(base.targetPaying, stress.targetPaying);
+    button.append(result, element('small', (active ? 'Selected · ' : '') +
+      (need === null ? 'Margins out of reach' : count(need) + ' payers needed')));
+    button.onclick = () => applyOffer(terms);
+    if (active) {
+      get('offerDetail').textContent = money(input.monthlyUsd) + ' monthly or ' + money(input.annualUsd) +
+        ' annually per household. ' + (base.meetsTarget && stress.meetsTarget ?
+          'Both margin targets met at the entered volume.' : 'One or both margins fall short at this volume.') +
+        ' Cash required before payouts is ' + money(base.launchReserveUsd) + '.';
+    }
+  }
+}
+
+function compareCohorts(input) {
+  const group = get('sizes');
+  group.replaceChildren();
+  get('sizeNote').textContent = 'Compare monthly profit at ' + percent(100 * input.paying / input.households) +
+    ' paid adoption and ' + money(input.fixedUsd) + ' in fixed costs. Payer counts round down. Other commitments stay in place.';
+  const sizes = cohortSensitivity(input);
+  for (const cohort of sizes) {
+    const chosen = cohort.households === input.households;
+    const row = element('div');
+    row.className = chosen ? 'size chosen' : 'size';
+    row.setAttribute('role', 'listitem');
+    const label = element('strong', count(cohort.households));
+    label.append(element('small', count(cohort.paying) + ' paying' + (chosen ? ' · Current' : '')));
+    row.append(label);
+    for (const [name, amount, style] of [
+      ['Expected', cohort.profitUsd, positive(cohort.profitUsd)],
+      ['Heavy use', cohort.stressProfitUsd, positive(cohort.stressProfitUsd)],
+      ['Fixed limit', cohort.maximumFixedUsd, cohort.meetsMargins ? 'up' : 'down'],
+      ['Cash needed', cohort.launchReserveUsd, ''],
+    ]) {
+      const field = element('b');
+      field.className = style;
+      field.append(element('small', name), element('span', amount === null ? 'None' : money(amount)));
+      row.append(field);
+    }
+    group.append(row);
+  }
+  const first = sizes.find(c => c.households === 100);
+  const allPay = stressScenario({ ...input, households: 100, paying: 100 });
+  const fixed = first.maximumFixedUsd === null ?
+    'Even zero fixed overhead cannot deliver both margins.' :
+    'Both margins allow up to ' + money(first.maximumFixedUsd) + ' in monthly fixed costs.';
+  get('firstHundred').textContent = 'At 100 households with ' + count(first.paying) + ' paying, ' +
+    (first.meetsMargins ? 'the model meets both margins. ' : 'a pilot needs separate funding. ') + fixed +
+    (allPay.coversCosts ? '' : ' Even with all 100 paying, heavy use loses ' + money(-allPay.profitUsd) + ' a month.');
+}
+
 function ratesAndAlternatives(input, data) {
-  const offer = affordableLoginLimit(input);
+  const offer = pilotAllowance(input);
   const trial = get('trial');
-  trial.hidden = !offer.includedItems || offer.includedItems === input.includedItems;
+  const fewerCalls = offer.includedCalls < input.includedCalls;
+  trial.hidden = !offer.includedItems || (offer.includedItems === input.includedItems && !fewerCalls);
   const allowanceAdvice = {
     missing_costs: 'Include the bank, store and operating costs to check the login allowance.',
     no_subscribers: 'Enter a paid household count to check the login allowance.',
+    unsupported_offer: 'Custom scenario. The pilot requires a supported price and matching login and live request limits. Keep any extra billing commitments in your budget.',
     base_margin: 'Reducing the limit alone cannot fix the expected margin at current average use.',
-    stress_margin: 'No smaller login allowance covers current average use and the full-use margin. Try better rates or a larger paying cohort.',
+    stress_margin: 'No supported allowance at or below these limits covers current average use and the full-use margin. Try better rates or a larger paying cohort.',
   };
   get('allowance').textContent = offer.reason ? allowanceAdvice[offer.reason] :
     (trial.hidden ? 'The full login allowance meets both margins. ' :
       'Test ' + count(offer.includedItems) + (offer.includedItems === 1 ? ' login' : ' logins') +
-      ' instead, with a monthly billing ceiling of ' + count(offer.monthlyBillableItemsCap) + '. ') +
-    'At full use that leaves ' + money(offer.stressProfitUsd) + ' per month (' + percent(offer.stressMarginPct) +
+      (fewerCalls ? ' and one live balance request per household each month. ' :
+        ' instead, with a monthly billing ceiling of ' + count(offer.monthlyBillableItemsCap) + '. ')) +
+    'At full use in a 28-day month that leaves ' + money(offer.stressProfitUsd) + ' (' + percent(offer.stressMarginPct) +
     '). The reserve target is ' + money(offer.launchReserveUsd) + '. Recheck demand before changing the offer.';
   if (!trial.hidden) {
-    trial.textContent = 'Model ' + count(offer.includedItems) + (offer.includedItems === 1 ? ' bank login' : ' bank logins');
+    trial.textContent = fewerCalls ? 'Model 2 logins and 1 live request' :
+      'Model ' + count(offer.includedItems) + (offer.includedItems === 1 ? ' bank login' : ' bank logins');
     trial.onclick = () => {
       controls.get('includedItems').value = offer.includedItems;
       controls.get('monthlyBillableItemsCap').value = offer.monthlyBillableItemsCap;
+      if (fewerCalls) {
+        controls.get('includedCalls').value = offer.includedCalls;
+        controls.get('monthlyBillableCallsCap').value = offer.monthlyBillableCallsCap;
+      }
       render();
       get('allowance').focus();
     };
@@ -233,11 +440,14 @@ function ratesAndAlternatives(input, data) {
   const rows = get('comparisons');
   rows.replaceChildren();
   const lifetime = Math.min(input.retainedMonths, stressPolicy.retainedMonths);
-  get('stressSummary').textContent = 'At full use with ' + count(lifetime) + (lifetime === 1 ? ' paid month' : ' paid months') +
-    ' · ' + money(data.stress.profitUsd) + ' per month · ' + marginText(data.stress, stressPolicy.marginPct) +
+  get('stressSummary').textContent = '28-day month at full use with ' + count(lifetime) + (lifetime === 1 ? ' paid month' : ' paid months') +
+    ' · ' + money(data.stress.profitUsd) + ' · ' + marginText(data.stress, stressPolicy.marginPct) +
     ' against a ' + stressPolicy.marginPct + '% target.';
   const comparisons = [
     ['Current assumptions', 'All included usage at the higher store fee.', data.stress],
+    ['Another $0.25 in support per payer', 'Five percent of payers need ten extra minutes at $30 per hour.',
+      input.extraSupportUsd <= fieldSpec('extraSupportUsd').max - 0.25 ?
+        stressScenario({ ...input, extraSupportUsd: Number((input.extraSupportUsd + 0.25).toFixed(4)) }) : null],
     ['One extra billed login', 'One replacement per paying household beyond the ceiling.',
       input.monthlyBillableItemsCap < fieldSpec('monthlyBillableItemsCap').max ?
         stressScenario({ ...input, monthlyBillableItemsCap: input.monthlyBillableItemsCap + 1 }) : null],
@@ -261,6 +471,11 @@ function ratesAndAlternatives(input, data) {
   }
 }
 
+function showPaidResults(visible) {
+  get('noResult').hidden = visible;
+  for (const id of ['results', 'offersLink', 'scaleLink', 'demandLink', 'ratesLink', 'costsLink']) get(id).hidden = !visible;
+}
+
 function render() {
   for (const field of controls.values()) {
     field.removeAttribute('aria-invalid');
@@ -280,13 +495,11 @@ function render() {
     }
   } catch (error) {
     validationMessage('error', error);
-    get('noResult').hidden = false;
-    get('results').hidden = true;
+    showPaidResults(false);
     return;
   }
   validationMessage('error');
-  get('results').hidden = false;
-  get('noResult').hidden = true;
+  showPaidResults(true);
   const main = data.base;
   get('profit').textContent = money(main.profitUsd);
   get('margin').textContent = marginText(main, input.minimumMarginPct);
@@ -318,7 +531,10 @@ function render() {
     'From ' + money(range.minimumUsd) + ' to ' + money(range.maximumUsd) + ' per year meets the ' +
     percent(range.minimumMarginPct) + ' expected and ' + percent(range.stressMarginPct) +
     ' heavy-use margin targets. Each price saves money over twelve monthly payments.';
+  compareOffers(input);
+  compareCohorts(input);
   ratesAndAlternatives(input, data);
+  compareDemand(input, data);
   plot(input, data);
   get('decision').textContent = main.targetPaying === null ?
     'The target margin is out of reach at this scale. Try lower costs or a different price.' :
@@ -370,9 +586,11 @@ function render() {
     '. Expected bank costs are ' + money(main.bankUsd) + '. ' + (main.bankHeadroomUsd >= 0 ?
       money(main.bankHeadroomUsd) + ' remains.' : 'Costs exceed that budget by ' + money(-main.bankHeadroomUsd) + '.');
   get('reserve').textContent = 'Reserve target of ' + money(main.launchReserveUsd) +
-    ' covers ' + count(main.reserveMonths) + ' months before payouts, initial acquisition and unpaid costs. ' +
+    ' covers ' + count(main.reserveMonths) + ' months before payouts, ' + money(main.launchAcquisitionUsd) +
+    ' in acquisition costs and any unpaid costs. ' +
     'Budget for the higher monthly cost of zero sales (' + money(main.noSalesCostUsd) +
-    ') or full use (' + money(main.fullUsageCostUsd) + '). ' +
+    ') or full use (' + money(main.fullUsageCostUsd) + '). Includes ' + money(main.providerAdvancesUsd) +
+      ' in extra provider payments. ' +
     (main.reserveCovered ? 'Covered by the entered budget.' :
       money(main.shortfallUsd) + ' still to fund.');
 }
@@ -383,6 +601,7 @@ if (isCustom) {
   get('intro').textContent = 'Illustrative rates and household counts. Change the assumptions to test a plan. This calculator cannot enable billing.';
 }
 get('reset').addEventListener('click', () => {
+  changedAlternative.clear();
   for (const [key, field] of controls) field.value = initial[key] ?? freeExample[key];
   render();
 });

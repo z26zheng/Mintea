@@ -372,11 +372,11 @@ Repeat with someone who has already rejoined the same Family.
 
 ### Later departure work
 
-- **Planned** — refusal to let the **billing owner** leave until the subscription
-  is transferred to a remaining member or cancelled. Otherwise the payer walks
-  out and the whole family silently drops to free, including members who
-  contributed the data. This mirrors the existing refusal to let the last owner
-  delete a shared household; see [P12.4](P12-subscriptions.md)
+- **Planned** — before a billing owner leaves, explain which household keeps
+  automation, how to manage renewal with the store and when paid coverage
+  ends. Preserve free access, private data boundaries and verified paid time.
+  Resolve competing subscriptions with their payers. A Family role change
+  cannot transfer a store purchase. See [P12.4](P12-subscriptions.md#p124--lifecycle-mechanics).
 - **Planned** — a departure preview showing which owned accounts, connections,
   transactions, properties, and history will move or stay before confirmation
 - **Planned** — Private accounts always move with their owner into a newly

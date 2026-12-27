@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { evaluate, evaluateFreeLaunch, budgetIssues, costIssues, annualPriceWindow, bankRateCeilings, affordableLoginLimit,
-  validateScenario, validateFreeScenario } from './households.mjs';
+import { evaluate, evaluateFreeLaunch, budgetIssues, costIssues, annualPriceWindow, bankRateCeilings, affordableLoginLimit, pilotAllowance,
+  cohortSensitivity, validateScenario, validateFreeScenario } from './households.mjs';
 
 // Deliberately separate the economic decision from store or provider access.
 // Dates describe private evidence reviewed by an operator. No contract,
@@ -8,6 +8,7 @@ import { evaluate, evaluateFreeLaunch, budgetIssues, costIssues, annualPriceWind
 export const reviewExample = Object.freeze({
   ratesReviewedOn: null, inventoryReconciledOn: null, overheadReviewedOn: null,
   cohortMeasuredOn: null, competitorPricesReviewedOn: null, limitsTestedOn: null, fundingReviewedOn: null,
+  supportStressReviewedOn: null,
   reviewedScenario: null,
 });
 
@@ -24,11 +25,11 @@ function idFor(input, model) {
 }
 
 export function scenarioId(input) {
-  return idFor(validateScenario(input), 'household-plan-4');
+  return idFor(validateScenario(input), 'household-plan-8');
 }
 
 export function freeScenarioId(input) {
-  return idFor(validateFreeScenario(input), 'free-household-launch-2');
+  return idFor(validateFreeScenario(input), 'free-household-launch-3');
 }
 
 function recent(value, today) {
@@ -59,6 +60,7 @@ export function checkEconomics(input, evidence, now = new Date()) {
   const blockers = [...reviewIssues(evidence, reviewExample, scenarioId(input), now), ...budgetIssues(input, result)];
   return { economicsPass: blockers.length === 0, blockers, annualPriceWindow: annualPriceWindow(input),
     bankRateCeilings: bankRateCeilings(input), affordableLoginLimit: affordableLoginLimit(input),
+    pilotAllowance: pilotAllowance(input), cohortSensitivity: cohortSensitivity(input),
     ...(costIssues(input).length ? {} : result) };
 }
 

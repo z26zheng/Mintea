@@ -1,22 +1,35 @@
 // USD, one calendar month, one subscription per household. No customer records.
 // The public example is invented. Keep contract prices and observed cohorts private.
-export const proposal = Object.freeze({
-  monthlyUsd: 4.99, annualUsd: 49.99, includedItems: 3, includedCalls: 2,
-  monthlyBillableItemsCap: 3, monthlyBillableCallsCap: 2,
-  minimumMarginPct: 20,
-});
-
 // These floors are release criteria. Scenario inputs can raise the expected
 // margin target but cannot reduce the protection against heavy use.
 export const stressPolicy = Object.freeze({ marginPct: 5, retainedMonths: 12 });
 
+// A reviewed offer fixes both consumer promises and provider billing limits.
+// Keep these independent of mutable scenario defaults and order them from
+// most to least generous for the pilot recommendation.
+export const connectOffers = Object.freeze([[3, 2], [2, 2], [2, 1]].map(([logins, calls]) =>
+  Object.freeze({
+    code: 'connect-us-499-4999-' + logins + '-logins-' + calls + (calls === 1 ? '-call' : '-calls'),
+    terms: Object.freeze({ monthlyUsd: 4.99, annualUsd: 49.99, includedItems: logins,
+      monthlyBillableItemsCap: logins, includedCalls: calls, monthlyBillableCallsCap: calls }),
+  })));
+
+export function matchesOffer(input, terms) {
+  return Object.entries(terms).every(([key, value]) => input[key] === value);
+}
+
+export const proposal = Object.freeze({ ...connectOffers.at(-1).terms, minimumMarginPct: 20 });
+
 export const example = Object.freeze({
   households: 10000, paying: 1000, ...proposal,
-  annualPct: 70, iosMonthlyPct: 60, iosAnnualPct: 60, iosFeePct: 30, androidFeePct: 15, lossesPct: 3,
+  annualPct: 70, iosMonthlyPct: 60, iosAnnualPct: 60, iosFeePct: 30, androidFeePct: 15,
+  lossesPct: 3, worstLossesPct: 3,
   avgItems: 2, avgCalls: 0.5, itemUsd: 0.40, callUsd: 0.08,
   legacyItems: 0, extraCalls: 0, minimumUsd: 0, itemMinimumUsd: 0, callMinimumUsd: 0, otherProviderUsd: 0,
-  freeServiceUsd: 0.04, paidServiceUsd: 0.15, acquisitionUsd: 4,
-  retainedMonths: 20, fixedUsd: 600, pendingCostsUsd: 0, reserveBudgetUsd: 0, payoutLagMonths: 2,
+  freeServiceUsd: 0.04, paidServiceUsd: 0.15, extraSupportUsd: 0, acquisitionUsd: 4,
+  additionalPaidStarts: 0,
+  retainedMonths: 20, fixedUsd: 600, pendingCostsUsd: 0, extraBankInvoices: 0, otherProviderAdvanceUsd: 0,
+  reserveBudgetUsd: 0, payoutLagMonths: 2,
 });
 
 export const freeExample = Object.freeze({
@@ -24,16 +37,18 @@ export const freeExample = Object.freeze({
   legacyItems: 0, pendingItems: 0, newItemsCap: 0, monthlyCallCap: 0,
   itemUsd: example.itemUsd, callUsd: example.callUsd, minimumUsd: 0, itemMinimumUsd: 0, callMinimumUsd: 0, otherProviderUsd: 0,
   freeServiceUsd: example.freeServiceUsd, fixedUsd: example.fixedUsd,
-  pendingCostsUsd: 0, reserveBudgetUsd: 0,
+  pendingCostsUsd: 0, extraBankInvoices: 0, otherProviderAdvanceUsd: 0, reserveBudgetUsd: 0,
 });
 
 const integerRanges = {
   households: [1, 100000000], paying: [0, 100000000], legacyItems: [0, 1000000000], extraCalls: [0, 1000000000],
   includedItems: [1, 100], monthlyBillableItemsCap: [1, 1000], includedCalls: [0, 1000], retainedMonths: [1, 240],
-  monthlyBillableCallsCap: [0, 100000], payoutLagMonths: [0, 24],
+  monthlyBillableCallsCap: [0, 100000], payoutLagMonths: [0, 24], extraBankInvoices: [0, 1000],
+  additionalPaidStarts: [0, 1000000000],
   pendingItems: [0, 1000000000], newItemsCap: [0, 1000000000], monthlyCallCap: [0, 1000000000],
 };
-const percentFields = ['annualPct', 'iosMonthlyPct', 'iosAnnualPct', 'iosFeePct', 'androidFeePct', 'lossesPct', 'minimumMarginPct'];
+const percentFields = ['annualPct', 'iosMonthlyPct', 'iosAnnualPct', 'iosFeePct', 'androidFeePct',
+  'lossesPct', 'worstLossesPct', 'minimumMarginPct'];
 const ticketFields = ['monthlyUsd', 'annualUsd'];
 const inputError = (message, fields) => Object.assign(new Error(message), { fields });
 
@@ -93,9 +108,10 @@ export function validateScenario(input) {
   if (input.avgCalls > input.monthlyBillableCallsCap) {
     throw inputError('Average paid calls cannot exceed the billed call ceiling.', ['avgCalls', 'monthlyBillableCallsCap']);
   }
-  if (max(pct(input.iosFeePct), pct(input.androidFeePct)) + pct(input.lossesPct) >= basis) {
+  const deductions = input.lossesPct >= input.worstLossesPct ? 'lossesPct' : 'worstLossesPct';
+  if (max(pct(input.iosFeePct), pct(input.androidFeePct)) + pct(input[deductions]) >= basis) {
     const fee = input.iosFeePct >= input.androidFeePct ? 'iosFeePct' : 'androidFeePct';
-    throw inputError('The highest store fee plus reserves and losses must be below 100%.', [fee, 'lossesPct']);
+    throw inputError('The highest store fee plus reserves and losses must be below 100%.', [fee, deductions]);
   }
   return input;
 }
@@ -127,6 +143,14 @@ function billing(input, dollars) {
 export function evaluateFreeLaunch(input) {
   validateFreeScenario(input);
   const billableItems = input.legacyItems + input.pendingItems + input.newItemsCap;
+  const exposure = { billableItems, monthlyCallCap: input.monthlyCallCap };
+  const blockers = [];
+  if (!input.freeServiceUsd || !input.fixedUsd) blockers.push('missing_operating_cost');
+  if ((billableItems > 0 && !input.itemUsd) || (input.monthlyCallCap > 0 && !input.callUsd)) {
+    blockers.push('missing_unit_cost');
+  }
+  if (blockers.length) return { ...exposure, reserveCovered: null, fundedMonths: null, blockers };
+
   const itemCost = BigInt(billableItems) * units(input.itemUsd);
   const callCost = BigInt(input.monthlyCallCap) * units(input.callUsd);
   const bank = billing(input, units).bill(itemCost, callCost);
@@ -134,23 +158,18 @@ export function evaluateFreeLaunch(input) {
   const fixed = units(input.fixedUsd) + units(input.otherProviderUsd);
   const monthly = bank + service + fixed;
   const pending = units(input.pendingCostsUsd);
+  const advances = bank * BigInt(input.extraBankInvoices) + units(input.otherProviderAdvanceUsd);
   const reserve = units(input.reserveBudgetUsd);
-  const required = 3n * monthly + pending;
+  const required = 3n * monthly + pending + advances;
   const display = amount => Number(amount) / Number(basis);
-  const blockers = [];
-  if (!input.freeServiceUsd || !input.fixedUsd) blockers.push('missing_operating_cost');
-  if ((billableItems > 0 && !input.itemUsd) || (input.monthlyCallCap > 0 && !input.callUsd)) {
-    blockers.push('missing_unit_cost');
-  }
-  const costsKnown = blockers.length === 0;
   if (reserve < required) blockers.push('free_launch_reserve');
   return {
-    billableItems, monthlyCallCap: input.monthlyCallCap,
+    ...exposure,
     itemUsd: display(itemCost), callUsd: display(callCost), minimumTopUpUsd: display(bank - itemCost - callCost),
     bankUsd: display(bank), serviceUsd: display(service), fixedUsd: display(fixed), monthlyCostUsd: display(monthly),
-    pendingCostsUsd: display(pending), launchReserveUsd: display(required),
-    shortfallUsd: display(max(0n, required - reserve)), reserveCovered: costsKnown ? reserve >= required : null,
-    fundedMonths: costsKnown ? Number(max(0n, reserve - pending) / monthly) : null, blockers,
+    pendingCostsUsd: display(pending), providerAdvancesUsd: display(advances), launchReserveUsd: display(required),
+    shortfallUsd: display(max(0n, required - reserve)), reserveCovered: reserve >= required,
+    fundedMonths: Number(max(0n, reserve - pending - advances) / monthly), blockers,
   };
 }
 
@@ -170,18 +189,27 @@ function payingRequired(total, afterCostsAt, minimumCount) {
   return Number(needed);
 }
 
-function scenario(input, { fullUse = false, freeBank = false } = {}) {
+function scenario(input, options) {
+  return scenarioModel(input, options).result;
+}
+
+function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = false, replacementStartRate } = {}) {
   const n = BigInt(input.households);
   const paid = BigInt(input.paying);
   const life = BigInt(input.retainedMonths);
-  // Denominator covers annualization, payer mix, blended commissions, unit
-  // quantities and acquisition amortization. Convert only for display.
-  const scale = 12n * basis ** 4n * life;
+  // The downside case earns only 28 UTC days against a full bill. Include
+  // the longest supported calendar terms and a clock change in each bound.
+  const hours = 28n * 24n;
+  const monthHours = 31n * 24n + 1n;
+  const yearHours = 366n * 24n + 1n;
+  // Exact across term length, commissions, payer mix, unit quantities and
+  // acquisition amortization. Convert only for display.
+  const scale = 12n * basis ** 4n * life * (shortMonth ? monthHours * yearHours : 1n);
   const dollars = value => units(value) * (scale / basis);
   const display = scaled => Number(scaled / scale) + Number(scaled % scale) / Number(scale);
   const annual = pct(input.annualPct);
-  const annualTicket = dollars(input.annualUsd) / 12n;
-  const monthlyTicket = dollars(input.monthlyUsd);
+  const annualTicket = shortMonth ? dollars(input.annualUsd) * hours / yearHours : dollars(input.annualUsd) / 12n;
+  const monthlyTicket = shortMonth ? dollars(input.monthlyUsd) * hours / monthHours : dollars(input.monthlyUsd);
   const gross = fullUse ? min(monthlyTicket, annualTicket) :
     (monthlyTicket * (basis - annual) + annualTicket * annual) / basis;
   // Apply each commission to the revenue on that platform. Annual and
@@ -190,10 +218,12 @@ function scenario(input, { fullUse = false, freeBank = false } = {}) {
   const stores = fullUse ? gross * max(pct(input.iosFeePct), pct(input.androidFeePct)) / basis :
     (monthlyTicket * (basis - annual) * fee(input.iosMonthlyPct)
       + annualTicket * annual * fee(input.iosAnnualPct)) / (basis ** 3n);
-  const losses = gross * pct(input.lossesPct) / basis;
+  const losses = gross * pct(fullUse ? Math.max(input.lossesPct, input.worstLossesPct) : input.lossesPct) / basis;
   const net = gross - stores - losses;
-  const acquisition = dollars(input.acquisitionUsd) / life;
-  const paidService = dollars(input.paidServiceUsd);
+  const startCost = dollars(input.acquisitionUsd);
+  const acquisition = startCost / life;
+  const heavyService = dollars(input.paidServiceUsd) + dollars(input.extraSupportUsd);
+  const paidService = fullUse ? heavyService : dollars(input.paidServiceUsd);
   const freeService = dollars(input.freeServiceUsd);
   const floors = billing(input, dollars);
   const fixed = dollars(input.fixedUsd) + dollars(input.otherProviderUsd);
@@ -212,14 +242,15 @@ function scenario(input, { fullUse = false, freeBank = false } = {}) {
   const profit = beforeBank - bank;
   const revenue = gross * paid;
   const target = pct(input.minimumMarginPct);
-  const thresholds = (margin, minimumCount) => payingRequired(n, count => {
-    const room = afterOperations(count) - gross * count * margin / basis;
+  const thresholds = (margin, minimumCount, minimumProfit = 0n) => payingRequired(n, count => {
+    const room = afterOperations(count) - gross * count * margin / basis - minimumProfit;
     const items = subscriptions(count);
     const calls = refreshes(count);
     return [room - floors.shared, room - items - calls, room - floors.items - calls,
       room - items - floors.calls, room - floors.items - floors.calls];
   }, minimumCount);
   const available = beforeBank - revenue * target / basis;
+  const overheadRoom = available - bank + dollars(input.fixedUsd);
   const room = available - linked - max(floors.calls, refreshed);
   const atTarget = profit * basis >= revenue * target && revenue > 0n;
   const meetingCost = profit >= 0n;
@@ -227,16 +258,27 @@ function scenario(input, { fullUse = false, freeBank = false } = {}) {
   // cannot fund those banks or the households using them. At fixed capacity
   // the monthly cash bill is convex in paying count (linear expenses plus
   // the maximum of provider minimums and usage). Either endpoint is worst.
-  const noSalesCost = -afterOperations(0n) + floors.bill(subscriptions(0n), refreshes(0n));
-  const fullUsageCost = fixed + (n - paid) * freeService + paid * paidService + floors.bill(
+  const noSalesBank = floors.bill(subscriptions(0n), refreshes(0n));
+  const noSalesCost = -afterOperations(0n) + noSalesBank;
+  const fullUsageBank = floors.bill(
     itemRate * (paid * BigInt(input.monthlyBillableItemsCap) + BigInt(input.legacyItems) + (freeBank ? n - paid : 0n)),
     callRate * (paid * BigInt(input.monthlyBillableCallsCap) + BigInt(input.extraCalls)),
   );
+  const fullUsageCost = fixed + (n - paid) * freeService + paid * heavyService + fullUsageBank;
   const reserveMonths = Math.max(3, input.payoutLagMonths);
+  // Cash timing is separate from monthly expense. A 30-day billing cycle
+  // can collect four times in three calendar months. Cover the largest bank
+  // invoice even if the highest total monthly spend occurs at zero sales.
+  const advances = max(noSalesBank, fullUsageBank) * BigInt(input.extraBankInvoices) + dollars(input.otherProviderAdvanceUsd);
+  // Acquisition is paid up front. Replacing a churned subscriber can
+  // spend another acquisition even if the peak paid count is unchanged.
+  const measuredReplacements = replacementStartRate ?
+    ceil(paid * BigInt(reserveMonths - 1) * replacementStartRate.numerator, replacementStartRate.denominator) : 0n;
+  const launchAcquisition = (paid + max(BigInt(input.additionalPaidStarts), measuredReplacements)) * startCost;
   const launchReserve = BigInt(reserveMonths) * max(noSalesCost, fullUsageCost)
-    + paid * dollars(input.acquisitionUsd) + dollars(input.pendingCostsUsd);
+    + launchAcquisition + dollars(input.pendingCostsUsd) + advances;
   const funded = dollars(input.reserveBudgetUsd);
-  return {
+  const result = {
     grossUsd: display(revenue), storeUsd: display(stores * paid),
     reserveUsd: display(losses * paid), netUsd: display(net * paid),
     itemUsd: display(linked), callUsd: display(refreshed),
@@ -246,15 +288,49 @@ function scenario(input, { fullUse = false, freeBank = false } = {}) {
     profitUsd: display(profit), marginPct: revenue > 0n ? 100 * Number(profit) / Number(revenue) : null,
     perPaidNetUsd: display(net), perPaidBankUsd: display((itemRate * billableItems + callRate * calls) / basis),
     bankBudgetUsd: display(available), bankHeadroomUsd: display(available - bank),
+    maximumFixedUsd: revenue > 0n && overheadRoom >= 0n ? Number(overheadRoom / (scale / 100n)) / 100 : null,
     // Extra Items can consume unused shared or Item commitments, but
     // never the unspent portion of a separate live-call commitment.
     additionalItemsAtTarget: !atTarget || itemRate === 0n || freeBank ? null : Number(min(room / itemRate, n - paid)),
     breakEvenPaying: thresholds(0n, 0n), targetPaying: thresholds(target, 1n),
-    reserveMonths, noSalesCostUsd: display(noSalesCost), fullUsageCostUsd: display(fullUsageCost),
-    launchReserveUsd: display(launchReserve), reserveCovered: funded >= launchReserve,
+    reserveMonths, launchAcquisitionUsd: display(launchAcquisition),
+    noSalesCostUsd: display(noSalesCost), fullUsageCostUsd: display(fullUsageCost),
+    providerAdvancesUsd: display(advances), launchReserveUsd: display(launchReserve), reserveCovered: funded >= launchReserve,
     shortfallUsd: display(max(0n, launchReserve - funded)),
     meetsTarget: atTarget, coversCosts: meetingCost,
   };
+  // Preserve earned service down to the second, including when paid
+  // capacity binds. Ordinary expenses still cover every household served.
+  function supportsPaidService(observed) {
+    const { factor, divisor, monthSeconds, monthlySeconds, annualSeconds, monthlyPrice, annualPrice,
+      grossCents, storeFeesCents, lossesCents, replacementStarts = 0n } = observed;
+    const seconds = monthlySeconds + annualSeconds;
+    const period = monthSeconds * divisor;
+    if (seconds <= 0n || seconds * factor > paid * period || grossCents <= 0n) return false;
+    // Cap projected revenue by the reviewed scenario, the observed
+    // cadence mix and the reconciled yield (including any discounts).
+    const priceScale = monthlyPrice.whole * annualPrice.whole;
+    const realizedMonthly = monthlyTicket * monthlyPrice.part * annualPrice.whole;
+    const realizedAnnual = annualTicket * annualPrice.part * monthlyPrice.whole;
+    const reviewed = fullUse ? min(realizedMonthly, realizedAnnual) :
+      (realizedMonthly * (basis - annual) + realizedAnnual * annual) / basis;
+    const cadence = realizedMonthly * monthlySeconds + realizedAnnual * annualSeconds;
+    const recognized = grossCents * (scale / 100n) * monthSeconds * priceScale;
+    const projected = factor * min(reviewed * seconds, min(cadence, recognized));
+    // Use the worse rate independently for each deduction. Across unlike
+    // cadences, keep the reviewed commission mix as a floor as well.
+    const rateScale = gross * grossCents;
+    const commission = max(stores * grossCents, storeFeesCents * gross);
+    const deductions = max(losses * grossCents, lossesCents * gross);
+    const room = (basis - target) * rateScale - basis * (commission + deductions);
+    // The measured pace per earned month times projected earned months
+    // equals observed replacements scaled by the same cohort ratio.
+    const forecastAcquisition = acquisition * paid;
+    const comparedExpenses = (net * paid - profit - forecastAcquisition) * divisor +
+      max(forecastAcquisition * divisor, startCost * replacementStarts * factor);
+    return projected * room * divisor >= comparedExpenses * basis * rateScale * period * priceScale;
+  }
+  return { result, profit, display, thresholds, supportsPaidService };
 }
 
 const monthlyCeiling = 7;
@@ -273,15 +349,94 @@ export function costIssues(input) {
   return Object.keys(required).filter(code => required[code].some(key => !input[key]));
 }
 
-function stressScenario(input) {
-  return scenario({
+function stressModel(input) {
+  return scenarioModel({
     ...input, retainedMonths: Math.min(input.retainedMonths, stressPolicy.retainedMonths),
     minimumMarginPct: stressPolicy.marginPct,
-  }, { fullUse: true });
+  }, { fullUse: true, shortMonth: true });
+}
+
+function stressScenario(input) {
+  return stressModel(input).result;
 }
 
 function withMarginFloor(input) {
   return { ...input, minimumMarginPct: Math.max(input.minimumMarginPct, proposal.minimumMarginPct) };
+}
+
+// Compare complete, alternative launch sizes at the same paying share.
+// Round new sales down to whole households and keep all fixed obligations.
+// Never infer demand from this comparison or reduce an existing cohort.
+export function cohortSensitivity(input) {
+  validateScenario(input);
+  if (costIssues(input).length) return [];
+  const sizes = [...new Set([100, 1000, 5000, 10000, input.households])].sort((a, b) => a - b);
+  return sizes.map(households => {
+    const paying = Number(BigInt(households) * BigInt(input.paying) / BigInt(input.households));
+    const plan = withMarginFloor({ ...input, households, paying });
+    const base = scenario(plan);
+    const stress = stressScenario(plan);
+    return {
+      households, paying, profitUsd: base.profitUsd, stressProfitUsd: stress.profitUsd,
+      launchReserveUsd: base.launchReserveUsd, reserveCovered: base.reserveCovered,
+      meetsMargins: base.meetsTarget && stress.meetsTarget,
+      maximumFixedUsd: base.maximumFixedUsd === null || stress.maximumFixedUsd === null ? null :
+        Math.min(base.maximumFixedUsd, stress.maximumFixedUsd),
+    };
+  });
+}
+
+// Check closed invoices at the observed volume before applying a rate to
+// more customers. A future discount is not evidence for the pilot price.
+// Allow a single final rounding up to cents, including for provider minimums.
+export function observedCostIssues(input, month) {
+  const { providerUsage: usage, payingHouseholds, households } = month;
+  if (!usage || Object.values(usage).includes(null)) return ['missing_provider_usage'];
+  const issues = [];
+  const paid = BigInt(payingHouseholds);
+  const free = BigInt(households) - paid;
+  const items = BigInt(usage.billedLogins);
+  const calls = BigInt(usage.billedCalls);
+  const cents = amount => ceil(amount, 100n);
+  const bank = billing(input, units).bill(items * units(input.itemUsd), calls * units(input.callUsd));
+  const bankCents = BigInt(usage.bankCents);
+  if (month.paidStarts == null) issues.push('missing_paid_starts');
+  else if (BigInt(month.acquisitionCents) > cents(BigInt(month.paidStarts) * units(input.acquisitionUsd))) {
+    issues.push('acquisition_cost');
+  }
+  if (bankCents > cents(bank) || bankCents > BigInt(month.providerCents) ||
+      BigInt(month.providerCents) - bankCents > cents(units(input.otherProviderUsd))) {
+    issues.push('provider_cost');
+  }
+  // Reforecast if either invoice includes more activity than the reviewed
+  // averages. Extra obligations count once, outside the per-payer amount.
+  if ((items - BigInt(input.legacyItems)) * basis > paid * units(input.avgItems) ||
+      (calls - BigInt(input.extraCalls)) * basis > paid * units(input.avgCalls)) {
+    issues.push('provider_volume');
+  }
+  if (BigInt(month.serviceCents) > cents(free * units(input.freeServiceUsd) + paid * units(input.paidServiceUsd)) ||
+      BigInt(month.overheadCents) > cents(units(input.fixedUsd))) issues.push('operating_cost');
+  return issues;
+}
+
+// The reconciled cohort supplies exact paid service time. Households that
+// incur costs round up, without increasing the funded capacity.
+export function observedMarginIssues(input, served, observed) {
+  if (!Number.isSafeInteger(served) || served < 0 || served > input.paying) {
+    throw new Error('Use paid service within the reviewed capacity.');
+  }
+  const plan = withMarginFloor({ ...validateScenario(input), paying: served });
+  const issues = [];
+  if (!scenarioModel(plan).supportsPaidService(observed)) issues.push('base_margin');
+  if (!stressModel(plan).supportsPaidService(observed)) issues.push('stress_margin');
+  return issues;
+}
+
+export function coversObservedAcquisitionReserve(input, { replacementStarts, monthSeconds, paidSeconds }) {
+  if (paidSeconds <= 0n) return false;
+  return scenario(input, { replacementStartRate: {
+    numerator: replacementStarts * monthSeconds, denominator: paidSeconds,
+  } }).reserveCovered;
 }
 
 // The two limits are independent negotiations. Raise one unit price at
@@ -337,6 +492,64 @@ export function affordableLoginLimit(input) {
   const stress = at(low);
   return { includedItems: low, monthlyBillableItemsCap: low + replacements,
     stressProfitUsd: stress.profitUsd, stressMarginPct: stress.marginPct, launchReserveUsd: stress.launchReserveUsd };
+}
+
+// Test a smaller live-call allowance only for the reviewed US offers.
+// Never erase the cost of overlapping resets, retries or replacements.
+// Leave the ordinary login-only sensitivity separate from this decision.
+export function pilotAllowance(input) {
+  validateScenario(input);
+  if (costIssues(input).length) return { reason: 'missing_costs' };
+  if (!input.paying) return { reason: 'no_subscribers' };
+  if (!connectOffers.some(({ terms }) => matchesOffer(input, terms))) return { reason: 'unsupported_offer' };
+  const plan = withMarginFloor(input);
+  if (!scenario(plan).meetsTarget) return { reason: 'base_margin' };
+  for (const { code, terms } of connectOffers) {
+    if (terms.includedItems > plan.includedItems || terms.includedCalls > plan.includedCalls ||
+        terms.monthlyBillableItemsCap < plan.avgItems || terms.monthlyBillableCallsCap < plan.avgCalls) continue;
+    const stress = stressScenario({ ...plan, ...terms });
+    if (stress.meetsTarget) return {
+      code, ...terms, stressProfitUsd: stress.profitUsd, stressMarginPct: stress.marginPct,
+      launchReserveUsd: stress.launchReserveUsd,
+    };
+  }
+  return { reason: 'stress_margin' };
+}
+
+export function compareSmallerPlan(input, overrides) {
+  validateScenario(input);
+  validateFields(overrides, { includedItems: 2, paying: example.paying, avgItems: example.avgItems }, 'smaller plan');
+  if (overrides.includedItems >= input.includedItems) {
+    throw inputError('Choose fewer included bank logins than in the current plan.', ['includedItems']);
+  }
+  const replacements = input.monthlyBillableItemsCap - input.includedItems;
+  const monthlyBillableItemsCap = overrides.includedItems + replacements;
+  const smaller = withMarginFloor({ ...input, ...overrides, monthlyBillableItemsCap });
+  validateScenario(smaller);
+  if (costIssues(input).length) return { reason: 'missing_costs' };
+
+  const current = scenarioModel(input);
+  const expected = scenarioModel(smaller);
+  const stress = stressScenario(smaller);
+  const expectedPaying = expected.result.targetPaying;
+  const stressPaying = stress.targetPaying;
+  // With positive operating costs, any applicable margin inequality starts
+  // below target at zero payers. Once both margins pass they continue to pass.
+  const marginPaying = expectedPaying === null || stressPaying === null ?
+    null : Math.max(expectedPaying, stressPaying);
+  // Both expected profits share the same scale because retention is unchanged.
+  // Search at or above the margin floor and test all provider commitments again.
+  const parityPaying = marginPaying === null ? null :
+    expected.thresholds(0n, BigInt(marginPaying), current.profit);
+  const profitChange = expected.profit - current.profit;
+  return {
+    marginPaying, parityPaying,
+    profitUsd: expected.result.profitUsd, profitChangeUsd: expected.display(profitChange),
+    stressProfitUsd: stress.profitUsd, stressMarginPct: stress.marginPct,
+    meetsMargins: expected.result.meetsTarget && stress.meetsTarget,
+    preservesProfit: profitChange >= 0n, launchReserveUsd: expected.result.launchReserveUsd,
+    monthlyBillableItemsCap,
+  };
 }
 
 // Hold demand and store mix fixed. Search whole cents, checking the exact

@@ -4,10 +4,10 @@ import { readFileSync } from 'node:fs';
 import { example, freeExample, validateScenario, validateFreeScenario } from './pricing/households.mjs';
 import { checkEconomics, checkFreeLaunch, reviewExample, freeReviewExample, scenarioId, freeScenarioId } from './pricing/decision.mjs';
 
-const usage = 'Use --example, --example-free, or --html. With a private scenario on standard input, use --check, --report, --id, --html-input, --check-free, --report-free, or --id-free.';
+const usage = 'Use --example, --example-free, or --html. With a private scenario on standard input, use --check, --report, --id, --html-input, --check-free, --report-free, or --id-free. For a deployed free rollout, use --example-provider-budget, --example-enrollment, --sql-free-rollout, --id-free-rollout and --check-free-rollout.';
 const sample = { scenario: example, evidence: reviewExample };
 
-async function privateInput(validate = validateScenario) {
+async function readPrivateJson() {
   if (process.stdin.isTTY) throw new Error('Provide the private scenario through standard input.');
   const parts = [];
   let size = 0;
@@ -16,12 +16,15 @@ async function privateInput(validate = validateScenario) {
     if (size > 16384) throw new Error('The scenario exceeds the 16 KiB limit.');
     parts.push(part);
   }
-  let data;
   try {
-    data = JSON.parse(Buffer.concat(parts).toString('utf8'));
+    return JSON.parse(Buffer.concat(parts).toString('utf8'));
   } catch {
     throw new Error('Enter the pricing example as valid JSON.');
   }
+}
+
+async function privateInput(validate = validateScenario) {
+  const data = await readPrivateJson();
   if (!data || Object.keys(data).sort().join(',') !== 'evidence,scenario' ||
       !Object.hasOwn(data, 'scenario') || !Object.hasOwn(data, 'evidence')) {
     throw new Error('Provide a scenario and evidence dates only.');
@@ -68,6 +71,33 @@ async function main() {
       process.exitCode = freeLaunchPass ? 0 : 1;
       return;
     }
+    case '--example-provider-budget': {
+      const { providerBudgetExample } = await import('./pricing/provider-exposure.mjs');
+      console.log(JSON.stringify(providerBudgetExample, null, 2));
+      return;
+    }
+    case '--example-enrollment': {
+      const { enrollmentExample } = await import('./pricing/free-rollout.mjs');
+      console.log(JSON.stringify(enrollmentExample, null, 2));
+      return;
+    }
+    case '--id-free-rollout': {
+      const { freeRolloutId } = await import('./pricing/free-rollout.mjs');
+      console.log(freeRolloutId(await readPrivateJson()));
+      return;
+    }
+    case '--sql-free-rollout': {
+      const { freeRolloutSnapshotSql } = await import('./pricing/free-rollout.mjs');
+      process.stdout.write(freeRolloutSnapshotSql());
+      return;
+    }
+    case '--check-free-rollout': {
+      const { checkFreeRollout } = await import('./pricing/free-rollout.mjs');
+      const result = checkFreeRollout(await readPrivateJson());
+      console.log(JSON.stringify(result, null, 2));
+      process.exitCode = result.freeRolloutPass ? 0 : 1;
+      return;
+    }
     case '--id':
       console.log(scenarioId((await privateInput()).scenario));
       return;
@@ -89,6 +119,9 @@ async function main() {
 }
 
 main().catch(error => {
-  console.error(error.message);
+  const mode = process.argv[2];
+  if (mode === '--check-free-rollout' || mode === '--id-free-rollout') console.error('Invalid private free rollout input. See the pricing runbook.');
+  else if (mode === '--sql-free-rollout') console.error('Could not prepare the free rollout snapshot query.');
+  else console.error(error.message);
   process.exitCode = 2;
 });

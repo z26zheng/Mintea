@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
+import { release } from '../scripts/verify-production-readiness.mjs';
+import { freeRolloutSnapshotSql } from '../scripts/pricing/free-rollout.mjs';
 
 const sql = await readFile(new URL('../scripts/bank-cost-reconciliation.sql', import.meta.url), 'utf8');
 
@@ -142,5 +144,108 @@ test('empty inventories are explicit and a scoped role cannot produce misleading
     `);
     await assert.rejects(snapshot(db), /would be affected by row-level security/);
     await db.exec('rollback; reset role;');
+  });
+});
+
+test('free rollout snapshot adds verified policy and three ordered UTC reservation months to Production inventory', async () => {
+  await scenario(async db => {
+    const revision = 'a'.repeat(40);
+    await db.exec(`
+      create schema mintea_deploy;
+      create table mintea_deploy.backend (singleton boolean, contract text, revision text);
+      insert into mintea_deploy.backend values (true, '${release}', '${revision}');
+
+      create table public.households (id uuid, plaid_environment text);
+      insert into public.households values ('${id(101)}', 'production'), ('${id(102)}', 'sandbox');
+      create table public.household_members (household_id uuid, user_id uuid);
+      insert into public.household_members values
+        ('${id(101)}', '${id(100)}'), ('${id(101)}', '${id(104)}'), ('${id(101)}', '${id(105)}');
+
+      insert into public.plaid_items (id, plaid_item_id, plaid_environment, owner_user_id, household_id, status)
+        values ('${id(1)}', 'fixture-production', 'production', '${id(100)}', '${id(101)}', 'good'),
+        ('${id(2)}', 'fixture-sandbox', 'sandbox', '${id(103)}', '${id(102)}', 'good');
+      insert into public.plaid_exchange_requests (environment, provider_item_id) values
+        ('production', 'fixture-detached'), ('production', null), ('sandbox', null);
+      insert into mintea_plaid_escrow.removed_items values (sha256(convert_to('fixture-unattributed', 'UTF8')), false);
+
+      create schema mintea_plaid_pilot;
+      create table mintea_plaid_pilot.policy (
+        singleton boolean, enabled boolean, reader_id uuid, household_id uuid,
+        lifetime_limit integer, household_lifetime_limit integer, spent integer
+      );
+      create table mintea_plaid_pilot.receipts (action text);
+      insert into mintea_plaid_pilot.policy values (true, true, '${id(100)}', '${id(101)}', 13, 3, 2);
+      insert into mintea_plaid_pilot.receipts values ('link'), ('exchange');
+    `);
+    for (const [schema, enabled, cap, reserved] of [
+      ['mintea_plaid_balance', false, 12, 7], ['mintea_property_estimates', true, 20, 8],
+    ]) {
+      await db.exec(`
+        create schema ${schema};
+        create table ${schema}.policy (
+          singleton boolean, enabled boolean, household_monthly_limit integer, service_monthly_limit integer
+        );
+        insert into ${schema}.policy values (true, ${enabled}, 5, ${cap});
+
+        create table ${schema}.service_usage (month_start date, requests integer);
+        create table ${schema}.household_usage (month_start date, requests integer);
+        insert into ${schema}.service_usage values
+          (date_trunc('month', now() at time zone 'UTC'), ${reserved}),
+          (date_trunc('month', now() at time zone 'UTC') - interval '1 month', 1000),
+          (date_trunc('month', now() at time zone 'UTC') - interval '2 months', 15),
+          (date_trunc('month', now() at time zone 'UTC') - interval '3 months', 2500);
+        insert into ${schema}.household_usage values
+          (date_trunc('month', now() at time zone 'UTC'), 3),
+          (date_trunc('month', now() at time zone 'UTC'), ${reserved - 3}),
+          (date_trunc('month', now() at time zone 'UTC') - interval '1 month', 999),
+          (date_trunc('month', now() at time zone 'UTC') - interval '1 month', 1),
+          (date_trunc('month', now() at time zone 'UTC') - interval '2 months', 15);
+      `);
+    }
+    const rolloutSql = freeRolloutSnapshotSql();
+    const rolloutSnapshot = async () => {
+      const rows = (await db.exec(rolloutSql)).flatMap(result => result.rows);
+      assert.equal(rows.length, 1);
+      return rows[0].free_rollout_snapshot;
+    };
+
+    const report = await rolloutSnapshot();
+    const previous = [
+      { service_reserved: 1000, household_reserved: 1000 },
+      { service_reserved: 15, household_reserved: 15 },
+    ];
+    assert.match(report.snapshot_utc, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+    assert.deepEqual(report, {
+      snapshot_schema: 3,
+      backend_release: release + '@' + revision,
+      snapshot_utc: report.snapshot_utc,
+      month_utc: report.snapshot_utc.slice(0, 7),
+      production_saved_items: 1,
+      production_detached_items: 1,
+      production_unidentified_exchanges: 1,
+      unattributed_removal_fences: 1,
+      households: 2,
+      family_separation_slots: 2,
+      plaid_pilot: { enabled_remaining: 11, spent: 2, receipt_count: 2 },
+      monthly: {
+        plaid_balance: { enabled_service_cap: 0, service_reserved: 7, household_reserved: 7, previous },
+        rentcast: { enabled_service_cap: 20, service_reserved: 8, household_reserved: 8, previous },
+      },
+    });
+    assert.doesNotMatch(JSON.stringify(report), /fixture-|c0130000|item_digest/);
+    await db.exec(`
+      update mintea_plaid_pilot.policy set enabled = false;
+      update mintea_property_estimates.policy set enabled = false;
+      update mintea_deploy.backend set revision = null;
+    `);
+    const paused = await rolloutSnapshot();
+    assert.equal(paused.backend_release, null);
+    assert.deepEqual(paused.plaid_pilot, { enabled_remaining: 0, spent: 2, receipt_count: 2 });
+    assert.deepEqual(paused.monthly.rentcast, { enabled_service_cap: 0, service_reserved: 8, household_reserved: 8, previous });
+
+    await db.exec('drop table mintea_property_estimates.policy;');
+    await assert.rejects(rolloutSnapshot(), /relation .* does not exist/);
+    await db.exec('rollback;');
+    assert.equal((await snapshot(db)).production.saved_item_candidates, 1);
   });
 });

@@ -33,12 +33,15 @@ nor bank, device, session, or Item identifiers.
    the [Link capacity check](../supabase/migrations/20261227120000_require_plaid_link_headroom.sql),
    and both Plaid enrollment workers. Verify the deployed versions and wait
    for workers that predate the budget to drain. Older Link workers only
-   check the Edge setting. Check the available trial quota and existing
-   provider inventory before enabling either gate.
+   check the Edge setting. Check existing provider inventory and
+   compare the planned remaining units with the trial quota and the
+   [funded free rollout](BANK_COST_RECONCILIATION.md#check-the-funded-free-rollout)
+   before enabling either setting.
 2. As the database owner, populate `mintea_plaid_pilot.policy` with the approved
    `reader_id`, Production `household_id`, positive `lifetime_limit`, and
    positive `household_lifetime_limit` no greater than the lifetime limit.
-   Set `enabled` to `true`, then set `MINTEA_PLAID_PRODUCTION_PILOT_USER_ID` to
+   Set `enabled` to `true` and repeat the funded rollout check on the actual
+   cap while Edge enrollment remains off. After a pass, set `MINTEA_PLAID_PRODUCTION_PILOT_USER_ID` to
    the same reader and `MINTEA_PLAID_PRODUCTION_ENROLLMENT` to `pilot` in the
    private Edge settings.
 3. To pause, set the database policy's `enabled` to `false` and set Edge

@@ -17,7 +17,7 @@ A Sandbox test qualifies only the tested flow.
 
 | Outcome | Prerequisites |
 |---|---|
-| Sustainable free access | Check actual provider costs, free service funding and adoption against the [household economics model](roadmap/P14-pricing.md). Verify free access after a lapse before turning on billing. |
+| Sustainable free access | [Fund the free service](roadmap/P14-pricing.md#fund-the-free-launch) first, including new signups, commitments and early bills. Size the [first group](roadmap/P14-pricing.md#start-with-a-funded-group) and test bank limits, support and short months. Verify free access after a lapse and [two months of paid service, invoices and margins](PRICING_ACTUALS.md) before expanding a paid pilot. |
 | Daily access | Keep sign-out and switching visible on Profile and on the native lock screen. Recover a password, return from a link and switch households without carrying over a previous reader’s work. [Session checks](roadmap/P0-data-trust.md#sign-in-and-recovery) |
 | Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Verify the [schema contract and migration counts](RELEASE.md) for the installed history and match the Edge revision before publishing a client. |
 | Recover from an interruption | Distinguish Retry from a read-only confirmation. Require the original session, current account access and a live receipt. [Recording checks](roadmap/P1-smart-transactions.md#check-an-interrupted-save) |

@@ -20,9 +20,15 @@ h1 { font-size:clamp(2rem,4vw,3.3rem); letter-spacing:-.055em; line-height:1.08;
 h2 { font-size:20px; letter-spacing:-.035em }
 small,.muted,footer { color:var(--quiet); font-size:13px }
 .lead { color:var(--quiet); max-width:78ch; font-size:16px }
+nav { display:flex; flex-wrap:wrap; gap:4px 20px; margin:12px 0 -10px }
+nav a { color:var(--green); font-size:14px; font-weight:600; text-underline-offset:4px; padding:6px 0 }
+[id] { scroll-margin-top:16px }
 .layout { display:grid; grid-template-columns:minmax(300px, .95fr) minmax(0,2fr); gap:22px; margin:26px 0 18px; align-items:start }
 .panel { background:white; border:1px solid var(--line); border-radius:22px; padding:23px; min-width:0 }
 .controls { padding:20px }
+@media(min-width:831px) and (min-height:560px) {
+  .controls { position:sticky; top:16px; max-height:calc(100vh - 32px); overflow:auto; scrollbar-gutter:stable }
+}
 button,input { color:var(--ink); font:inherit; font-variant-numeric:inherit }
 button { padding:9px 14px; border:0; color:white; background:var(--green); font-weight:600; border-radius:99px; cursor:pointer }
 button:hover { background:#004f39 }
@@ -70,10 +76,48 @@ input[type=range] { padding:4px 0; accent-color:var(--green); cursor:pointer }
 .insight div { padding:14px; background:#f3f7f3; border-radius:14px; min-width:0 }
 .insight b { display:block; font-size:21px; letter-spacing:-.03em; line-height:1.25; overflow-wrap:anywhere; margin:4px 0 }
 .insight b.down { font-size:17px }
+.bundles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:16px }
+.bundles button { display:grid; align-content:start; gap:4px; padding:13px; border:1px solid #c8d9ce; border-radius:15px; text-align:left; background:#fff; color:var(--ink); overflow-wrap:anywhere }
+.bundles button:hover:enabled { background:#f2f9f3 }
+.bundles button[aria-pressed=true] { border-color:var(--green); box-shadow:inset 0 0 0 1px var(--green); background:#ecf8ee }
+.bundles button:disabled { color:var(--quiet); cursor:default; background:#f4f6f5 }
+.bundles b { font-size:19px; letter-spacing:-.025em }
+.bundles small { font-weight:500 }
+#bundles[hidden] { display:none }
+.scale { margin-top:14px }
+.size { display:grid; grid-template-columns:1fr repeat(4,minmax(0,1fr)); align-items:baseline; padding:12px 6px; gap:6px; border-top:1px solid var(--line); font-size:14px; overflow-wrap:anywhere; text-align:right }
+.size strong { text-align:left }
+.size small { display:block; font-weight:400 }
+.size.chosen { background:#eff7f0; border-radius:10px; border-color:transparent }
+.size b { letter-spacing:-.025em; font-weight:600 }
+.size b small { letter-spacing:0 }
+.size-head { padding-top:0; border:0; color:var(--quiet); font-size:13px }
+.size b small { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+@media(max-width:1020px) and (min-width:831px), (max-width:650px) {
+  .size-head { display:none }
+  .size { grid-template-columns:repeat(2,minmax(0,1fr)); text-align:left; padding:12px; gap:10px }
+  .size strong { grid-column:1/-1 }
+  .size strong small { display:inline; margin-left:8px }
+  .size b small { position:static; width:auto; height:auto; overflow:visible; clip-path:none }
+}
 .compare { font-size:14px; padding:12px 0; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:12px; align-items:center }
 .compare:last-child { border:0; padding-bottom:0 }
 .compare b { text-align:right; overflow-wrap:anywhere }
 .compare small { display:block }
+.alternatives { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; margin:16px 0 4px }
+.alternatives label { display:flex; flex-direction:column; align-items:stretch; justify-content:end; gap:6px; margin:0; min-width:0 }
+.alternatives input { text-align:left; font-size:16px }
+.reset-link { padding:6px 0; background:none; color:var(--green); font-size:14px; text-decoration:underline; text-underline-offset:3px }
+.reset-link:hover { background:none; color:#003b2b }
+.compare-table { width:100%; border-collapse:collapse; table-layout:fixed; margin:14px 0; font-size:14px }
+.compare-table td,.compare-table th { padding:10px 6px; text-align:right; overflow-wrap:anywhere; vertical-align:top; border-bottom:1px solid var(--line) }
+.compare-table th:first-child { text-align:left; width:38%; padding-left:0 }
+.compare-table th[scope=row] { font-weight:500 }
+.compare-table td { font-weight:600 }
+.compare-table tr>:last-child { background:#f3f7f3 }
+.compare-table thead th:last-child { border-radius:12px 12px 0 0 }
+#alternativeNote { margin-top:6px }
+#alternativeResult p+p { margin-top:4px }
 footer { max-width:106ch }
 footer p+p { margin-top:9px }
 @media(max-width:830px) {
@@ -87,12 +131,24 @@ footer p+p { margin-top:9px }
   .panel { padding:17px; border-radius:18px }
   #fields { display:block }
   .insight { grid-template-columns:1fr }
+  .bundles { grid-template-columns:1fr }
+  .bundles button { grid-template-columns:1fr auto; align-items:center }
+  .bundles button small { grid-column:1/-1 }
+  .alternatives { grid-template-columns:1fr; gap:10px }
+  .alternatives label { display:grid; align-items:center; grid-template-columns:1fr minmax(0,6.5rem) }
+  .alternatives input { text-align:right }
+  .compare-table { font-size:13px }
+  .compare-table td,.compare-table th { padding:9px 4px }
   #scenarios>div { display:block }
   #scenarios b,#scenarios small { display:block; margin-top:3px }
   .stats { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
   .stats div:last-child { grid-column:1/-1 }
   h1 { margin-top:18px }
   #curve { min-height:110px }
+}
+@media(max-width:365px) {
+  .compare-table th:first-child { width:31% }
+  .compare-table td,.compare-table th { padding:9px 3px }
 }
 </style>
 </head>
@@ -104,6 +160,15 @@ footer p+p { margin-top:9px }
 </header>
 <h1>Can free stay free?</h1>
 <p class="lead" id="intro">Test one paid plan against the cost of serving every household. No purchases or bank connections happen here.</p>
+<nav aria-label="Model sections">
+<a href="#inputs">Assumptions</a>
+<a href="#freeTitle">Free launch</a>
+<a href="#offersTitle" id="offersLink">Bank limits</a>
+<a href="#scaleTitle" id="scaleLink">Pilot size</a>
+<a href="#demandTitle" id="demandLink">Demand</a>
+<a href="#ratesTitle" id="ratesLink">Provider rates</a>
+<a href="#costsTitle" id="costsLink">Monthly costs</a>
+</nav>
 <div class="layout">
 <section class="panel controls" aria-labelledby="inputs">
 <div class="heading"><h2 id="inputs">Assumptions</h2><button type="button" id="reset">Reset</button></div>
@@ -123,16 +188,36 @@ footer p+p { margin-top:9px }
 </div>
 <p class="flag" id="stressSummary"></p>
 </div>
+<section class="panel" aria-labelledby="offersTitle">
+<h2 id="offersTitle">Which bank allowance fits?</h2>
+<p class="muted" id="offerHint" style="margin-top:5px"></p>
+<div id="bundles" role="group" aria-label="Proposed Connect offers" class="bundles">
+<button type="button" id="offer21"></button>
+<button type="button" id="offer22"></button>
+<button type="button" id="offer32"></button>
+</div>
+<p id="offerDetail" aria-live="polite" class="note"></p>
+</section>
 <div class="panel">
 <div class="row"><h2>How many households need to pay?</h2><span class="muted" id="price"></span></div>
-<div class="legend"><span class="key">Expected use</span><span class="key alt">Full use, up to 12 paid months</span></div>
+<div class="legend"><span class="key">Expected use</span><span class="key alt">Full use in a 28-day month</span></div>
 <svg id="curve" role="img" aria-label="Monthly operating result by number of paying households"></svg>
 <p id="curveInfo" class="muted"></p>
 <p id="decision" class="note"></p>
 <p id="requiredPaying" class="muted" style="margin-top:10px"></p>
 </div>
+<section class="panel" aria-labelledby="scaleTitle">
+<h2 id="scaleTitle">Can the first 100 households cover costs?</h2>
+<p class="muted" id="sizeNote" style="margin-top:5px"></p>
+<div class="scale">
+<div aria-hidden="true" class="size size-head"><strong>Households</strong><span>Expected</span><span>Heavy use</span><span>Fixed limit</span><span>Cash needed</span></div>
+<div id="sizes" role="list" aria-label="Alternative household counts"></div>
+</div>
+<p class="note" id="firstHundred"></p>
+<p class="muted" style="margin-top:10px">The fixed limit is the most monthly overhead that keeps both margins. Cash covers full bills before payouts. These are separate launch sizes. Confirm actual demand, service capacity and rate changes before expanding.</p>
+</section>
 <div class="panel">
-<h2>How much can we pay the bank provider?</h2>
+<h2 id="ratesTitle">How much can we pay the bank provider?</h2>
 <p class="muted" style="margin-top:5px">Each limit holds the other rate fixed. Recalculate after changing either one.</p>
 <div class="insight">
 <div><small>Per billed login each month</small><b id="itemCeiling"></b><small id="itemRate"></small></div>
@@ -146,12 +231,38 @@ footer p+p { margin-top:9px }
 <div class="panel"><h2>Can we hold the price?</h2>
 <p id="allowance" class="note" tabindex="-1"></p>
 <button id="trial" type="button" hidden style="margin-top:12px"></button>
-<p class="muted" style="margin-top:6px">Monthly operating result at full use, with a shorter paid lifetime. Each row changes one assumption.</p>
+<p class="muted" style="margin-top:6px">Each row tests a 28-day month with full costs and up to 12 months of paid retention.</p>
 <div id="comparisons"></div></div>
-<div class="panel"><h2>What changes the result?</h2><div id="scenarios"></div>
-<p class="muted">Full paid usage uses the lower monthly yield, the higher store fee and both billing ceilings. A separate test limits the paid lifetime to 12 months.</p>
+<section class="panel" aria-labelledby="demandTitle">
+<div class="heading"><h2 id="demandTitle">Would fewer bank logins still pay off?</h2>
+<button id="resetAlternative" class="reset-link" type="button">Reset comparison</button></div>
+<p id="oneLogin" class="muted" hidden>The current plan includes one bank login. Choose at least two to compare a smaller allowance.</p>
+<div id="alternatives">
+<p class="muted">Estimate demand for a smaller allowance at the same price. The one-login case is illustrative. Editing this comparison leaves your main assumptions unchanged.</p>
+<div class="alternatives" id="alternativeFields"></div>
+<p id="alternativeNote" class="muted"></p>
+<p id="alternativeError" role="alert"></p>
+<div id="alternativeResults">
+<table class="compare-table" aria-label="Current and smaller plan at the same price">
+<thead><tr><th scope="col">Plan</th><th scope="col" id="currentPlan"></th><th scope="col" id="smallerPlan"></th></tr></thead>
+<tbody id="demandRows"></tbody>
+</table>
+<div class="insight">
+<div><small>Payers to meet both margins</small><b id="marginFloor"></b><small id="marginPolicy"></small></div>
+<div><small>Payers to also keep monthly profit</small><b id="parityFloor"></b><small id="parityChange"></small></div>
 </div>
-<div class="panel"><h2>Where each month’s money goes</h2><div id="waterfall"></div>
+<div class="note" id="alternativeResult" aria-live="polite" aria-atomic="true">
+<p><strong id="profitDifference"></strong></p>
+<p id="demandDecision"></p>
+</div>
+<p class="muted" style="margin-top:10px">This compares two possible launches with the same replacement slots, live calls, store mix and retention. Budget for earlier promises separately. Verify demand and funding before offering a plan.</p>
+</div>
+</div>
+</section>
+<div class="panel"><h2>What changes the result?</h2><div id="scenarios"></div>
+<p class="muted">Full paid usage uses the lower average yield, higher store fee, higher deductions and both billing ceilings. Heavy use also tests 28 days of earnings against a full bill and a paid lifetime of at most 12 months.</p>
+</div>
+<div class="panel"><h2 id="costsTitle">Where each month’s money goes</h2><div id="waterfall"></div>
 <p id="budget" class="note"></p></div>
 <div class="panel"><h2>Before a paid launch</h2><p id="reserve" class="note"></p><p id="review" class="muted" style="margin-top:14px"></p></div>
 </section>

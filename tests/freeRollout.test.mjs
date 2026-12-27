@@ -1,0 +1,289 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import test from 'node:test';
+import { release } from '../scripts/verify-production-readiness.mjs';
+import { freeReviewExample, freeScenarioId } from '../scripts/pricing/decision.mjs';
+import { checkFreeRollout, enrollmentExample, freeRolloutId } from '../scripts/pricing/free-rollout.mjs';
+import { providerBudgetExample } from '../scripts/pricing/provider-exposure.mjs';
+import { freeExample } from '../scripts/pricing/households.mjs';
+
+const now = new Date('2026-12-27T16:52:51Z');
+const scenario = {
+  ...freeExample, households: 31, legacyItems: 43, pendingItems: 17, newItemsCap: 123,
+  monthlyCallCap: 55, otherProviderUsd: 78.9101, reserveBudgetUsd: 2305.1234,
+};
+
+const reserved = count => ({ service_reserved: count, household_reserved: count });
+const usage = (cap, current, last = 0, earlier = 0) => ({
+  enabled_service_cap: cap, ...reserved(current), previous: [reserved(last), reserved(earlier)],
+});
+const review = input => ({ ...input, reviewedRollout: freeRolloutId(input) });
+const checked = (input, date = now) => checkFreeRollout(review(input), date);
+
+function inputFor(date = now, plan = scenario) {
+  const stamp = date.toISOString().replace(/\.\d+Z$/, 'Z');
+  const revision = 'a'.repeat(40);
+  return {
+    plan: {
+      scenario: plan,
+      evidence: {
+        ...Object.fromEntries(Object.keys(freeReviewExample).map(key => [key, stamp.slice(0, 10)])),
+        reviewedScenario: freeScenarioId(plan),
+      },
+    },
+    expectedRevision: revision,
+    enrollment: { snapshotUtc: stamp, mode: 'paused', remainingRegistrations: 0, pendingHouseholds: 0 },
+    providerBudget: {
+      inventoryReviewedOn: stamp.slice(0, 10),
+      additionalBillableItems: 0, removedBillableItems: 0, additionalPendingItems: 0,
+      remainingItemCapacity: 123, plannedPilotUnits: 123, otherBankCallsCovered: true,
+      balanceUtcMonths: 1, additionalBalanceCalls: 1,
+      rentCastUtcMonths: 1, rentCastMonthlyRequestCap: 56, rentCastIncludedRequests: 6,
+      rentCastMonthlyFeeUsd: 20, rentCastExtraRequestUsd: 1,
+      extraBankInvoices: 0, extraRentCastInvoices: 0, otherAdvanceUsd: 0,
+      otherMonthlyCostUsd: 8.9101, outstandingCostsUsd: 0,
+    },
+    snapshot: {
+      snapshot_schema: 3, snapshot_utc: stamp, month_utc: stamp.slice(0, 7),
+      backend_release: release + '@' + revision,
+      households: 31, family_separation_slots: 0, production_saved_items: 28, production_detached_items: 15,
+      production_unidentified_exchanges: 12, unattributed_removal_fences: 2,
+      plaid_pilot: { spent: 3, receipt_count: 3, enabled_remaining: 123 },
+      monthly: {
+        plaid_balance: usage(0, 54),
+        rentcast: usage(56, 54),
+      },
+    },
+  };
+}
+
+test('checks every exposure separately at the funded bounds in the same free scenario', () => {
+  const gate = inputFor();
+  const score = input => checked(input);
+  assert.deepEqual(score(gate), { freeRolloutPass: true, blockers: [] });
+  const checks = [
+    [{ households: 32 }, 'household_exposure'],
+    [{ production_detached_items: 16 }, 'production_item_exposure'],
+    [{ production_unidentified_exchanges: 13 }, 'pending_item_exposure'],
+    [{ unattributed_removal_fences: 3 }, 'pending_item_exposure'],
+  ];
+  for (const [change, blocker] of checks) {
+    assert.deepEqual(score({ ...gate, snapshot: { ...gate.snapshot, ...change } }), { freeRolloutPass: false, blockers: [blocker] });
+  }
+  const exceeded = { ...gate.snapshot.plaid_pilot, enabled_remaining: 124 };
+  assert.deepEqual(score({ ...gate, snapshot: { ...gate.snapshot, plaid_pilot: exceeded } }).blockers,
+    ['pilot_lifetime_exposure', 'unreviewed_pilot_units']);
+  assert.deepEqual(score({ ...gate, providerBudget: { ...gate.providerBudget, otherMonthlyCostUsd: 8.9102 } }).blockers,
+    ['other_provider_funding']);
+  assert.deepEqual(score(inputFor(now, { ...scenario, reserveBudgetUsd: 0 })).blockers, ['free_launch_reserve']);
+  assert.deepEqual(score(inputFor(now, { ...scenario, freeServiceUsd: 0, itemUsd: 0, reserveBudgetUsd: 0 })), {
+    freeRolloutPass: false, blockers: ['missing_operating_cost', 'missing_unit_cost'],
+  });
+});
+
+test('a funded free launch covers family separation, outstanding commitments and the entire verified signup allowance', () => {
+  const gate = inputFor();
+  const limited = { ...gate.enrollment, mode: 'limited', remainingRegistrations: 3, pendingHouseholds: 1 };
+  const snapshot = { ...gate.snapshot, households: 25, family_separation_slots: 2 };
+  const score = (enrollment, inventory = snapshot) => checked({ ...gate, snapshot: inventory, enrollment }).blockers;
+  assert.deepEqual(score(limited), []);
+  assert.deepEqual(score({ ...limited, remainingRegistrations: 4 }), ['unfunded_enrollment']);
+  assert.deepEqual(score({ ...limited, pendingHouseholds: 2 }), ['unfunded_enrollment']);
+  assert.deepEqual(score({ ...gate.enrollment, pendingHouseholds: 1 }, gate.snapshot), ['unfunded_enrollment']);
+  assert.deepEqual(score(gate.enrollment, { ...gate.snapshot, family_separation_slots: 1 }), ['household_exposure']);
+  assert.deepEqual(score(limited, { ...snapshot, family_separation_slots: -1 }), ['invalid_exposure_snapshot']);
+  for (const change of [{ mode: 'open' }, { mode: 'paused' }, { snapshotUtc: '2026-12-27T16:50:00Z' },
+    { remainingRegistrations: -1 }, { pendingHouseholds: 0.5 }, { pendingHouseholds: null }]) {
+    assert.deepEqual(score({ ...limited, ...change }), ['unverified_enrollment_limit']);
+  }
+  assert.deepEqual(score(undefined), ['unverified_enrollment_limit']);
+  assert.deepEqual(score({ ...limited, remainingRegistrations: Number.MAX_SAFE_INTEGER }), ['unfunded_enrollment']);
+  const approved = review({ ...gate, enrollment: limited, snapshot });
+  assert.deepEqual(checkFreeRollout({ ...approved, enrollment: gate.enrollment }, now).blockers, ['reviewedRollout']);
+});
+
+test('pausing or lowering the caps preserves prior usage and checks counter consistency', () => {
+  const gate = inputFor();
+  const score = (plaid_balance, rentcast, plaid_pilot = gate.snapshot.plaid_pilot) => checked({
+    ...gate, snapshot: { ...gate.snapshot, plaid_pilot, monthly: { plaid_balance, rentcast } },
+  }, now).blockers;
+  const retained = usage(0, 57);
+  assert.deepEqual(score(retained, retained), ['balance_exposure', 'rentcast_exposure']);
+  const empty = usage(0, 0);
+  assert.deepEqual(score({ ...empty, enabled_service_cap: 56 }, { ...empty, enabled_service_cap: 57 }),
+    ['live_balance_policy_enabled', 'balance_exposure', 'rentcast_exposure']);
+  assert.deepEqual(score({ ...empty, service_reserved: 1 }, null), ['inconsistent_balance_policy', 'inconsistent_rentcast_policy']);
+  assert.deepEqual(score(empty, empty, { spent: 4, receipt_count: 3, enabled_remaining: 0 }), ['inconsistent_pilot_policy']);
+  assert.deepEqual(score(empty, empty, { spent: 4, receipt_count: 4, enabled_remaining: 0 }), ['pending_item_exposure']);
+});
+
+test('estimate fees cover all requests outside the confirmed quota, even when the policy is paused', () => {
+  const gate = inputFor();
+  const score = override => checked({
+    ...gate, providerBudget: { ...gate.providerBudget, rentCastMonthlyFeeUsd: 0, rentCastExtraRequestUsd: 0, ...override },
+  }, now).blockers;
+  assert.deepEqual(score({}), ['unpriced_rentcast_requests']);
+  assert.deepEqual(score({ rentCastIncludedRequests: 55 }), ['unpriced_rentcast_requests']);
+  assert.deepEqual(score({ rentCastIncludedRequests: 56 }), []);
+  assert.deepEqual(score({ rentCastIncludedRequests: -1 }), ['missing_provider_budget']);
+  assert.deepEqual(score({ rentCastIncludedRequests: null }), ['missing_provider_budget']);
+  assert.deepEqual(score({ rentCastMonthlyFeeUsd: 0.0001 }), ['unpriced_rentcast_requests']);
+  assert.deepEqual(score({ rentCastExtraRequestUsd: 1.4 }), []);
+  assert.deepEqual(score({ rentCastExtraRequestUsd: 1.4001 }), ['other_provider_funding']);
+  gate.snapshot.monthly.rentcast = usage(0, 0);
+  assert.deepEqual(score({ rentCastMonthlyRequestCap: 0 }), []);
+  assert.deepEqual(score({ rentCastMonthlyRequestCap: 0, rentCastMonthlyFeeUsd: 70.0001 }), ['other_provider_funding']);
+});
+
+test('free launch covers four upfront invoices across three calendar months without inflating monthly expense', () => {
+  const date = new Date('2026-08-01T00:00:00Z');
+  const score = patch => {
+    const input = inputFor(date, { ...freeExample, households: 100, freeServiceUsd: 0.005, fixedUsd: 0.5,
+      otherProviderUsd: 20, reserveBudgetUsd: 63, ...patch });
+    Object.assign(input.snapshot, {
+      production_saved_items: 0, production_detached_items: 0, production_unidentified_exchanges: 0,
+      unattributed_removal_fences: 0, plaid_pilot: { spent: 0, receipt_count: 0, enabled_remaining: 0 },
+      monthly: { plaid_balance: usage(0, 0), rentcast: usage(0, 0) },
+    });
+    Object.assign(input.providerBudget, { plannedPilotUnits: 0, additionalBalanceCalls: 0, rentCastUtcMonths: 3,
+      rentCastMonthlyRequestCap: 0, otherMonthlyCostUsd: 0, extraRentCastInvoices: 1 });
+    return checked(input, date).blockers;
+  };
+  // The provider bills on Aug 1, Aug 31, Sep 30 and Oct 30.
+  assert.deepEqual(score({}), ['other_provider_timing']);
+  assert.deepEqual(score({ otherProviderAdvanceUsd: 19.9999, reserveBudgetUsd: 83 }), ['other_provider_timing']);
+  assert.deepEqual(score({ otherProviderAdvanceUsd: 20 }), ['free_launch_reserve']);
+  assert.deepEqual(score({ otherProviderAdvanceUsd: 20, reserveBudgetUsd: 83 }), []);
+  const input = inputFor();
+  const scoreWithTiming = patch => checked({ ...input, providerBudget: { ...input.providerBudget, ...patch } }).blockers;
+  assert.deepEqual(scoreWithTiming({ extraBankInvoices: 1 }), ['bank_invoice_timing']);
+  assert.deepEqual(scoreWithTiming({ otherAdvanceUsd: 0.0001 }), ['other_provider_timing']);
+  assert.deepEqual(scoreWithTiming({ extraBankInvoices: null }), ['missing_provider_budget']);
+  assert.deepEqual(scoreWithTiming({ extraRentCastInvoices: 0.1 }), ['missing_provider_budget']);
+  assert.deepEqual(scoreWithTiming({ otherAdvanceUsd: -1 }), ['missing_provider_budget']);
+});
+
+test('subtracts pilot units privately accounted for in this same snapshot', () => {
+  const gate = inputFor();
+  gate.snapshot.plaid_pilot = { spent: 5, receipt_count: 5, enabled_remaining: 0 };
+  assert.deepEqual(checked(gate).blockers, ['pending_item_exposure']);
+  const review = { snapshotUtc: gate.snapshot.snapshot_utc, spent: 5, accountedUnits: 2 };
+  assert.equal(checked({ ...gate, pilotReconciliation: review }).freeRolloutPass, true);
+  for (const patch of [{ spent: 4 }, { accountedUnits: 6 }, { snapshotUtc: '2026-12-27T16:52:49Z' }]) {
+    const result = checked({ ...gate, pilotReconciliation: { ...review, ...patch } });
+    assert.deepEqual(result.blockers, ['invalid_pilot_reconciliation', 'pending_item_exposure']);
+  }
+});
+
+test('holds for absent, invalid, stale, future and cross-month evidence or a different release', () => {
+  const gate = inputFor();
+  assert.deepEqual(checked({ ...gate, snapshot: undefined }).blockers, ['missing_exposure_snapshot']);
+  assert.deepEqual(checked({ ...gate, providerBudget: undefined }).blockers, ['missing_provider_budget']);
+  const checks = [
+    [{ snapshot_schema: 1 }, 'invalid_exposure_snapshot'],
+    [{ snapshot_schema: 2 }, 'invalid_exposure_snapshot'],
+    [{ production_saved_items: -1 }, 'invalid_exposure_snapshot'],
+    [{ snapshot_utc: '2026-12-27T16:37:50Z' }, 'stale_exposure_snapshot'],
+    [{ snapshot_utc: '2026-12-27T16:52:52Z' }, 'stale_exposure_snapshot'],
+    [{ snapshot_utc: '2026-11-31T16:52:51Z' }, 'stale_exposure_snapshot'],
+    [{ backend_release: release }, 'unverified_backend_release'],
+    [{ backend_release: release + '@' + 'b'.repeat(40) }, 'unverified_backend_release'],
+    [{ backend_release: '20261227100000@' + gate.expectedRevision }, 'unverified_backend_release'],
+  ];
+  for (const [change, blocker] of checks) {
+    const snapshot = { ...gate.snapshot, ...change };
+    assert.deepEqual(checked({ ...gate, snapshot, enrollment: { ...gate.enrollment, snapshotUtc: snapshot.snapshot_utc } }).blockers, [blocker]);
+  }
+  assert.deepEqual(checked(inputFor(new Date('2026-12-31T23:59:59Z')), new Date('2027-01-01T00:00:01Z')).blockers,
+    ['stale_exposure_snapshot', 'stale_provider_inventory']);
+});
+
+test('provider review includes removed, third-party and uncertain connections and the next pilot allowance', () => {
+  const gate = inputFor();
+  const score = changes => checked({ ...gate, providerBudget: { ...gate.providerBudget, ...changes } }).blockers;
+  assert.deepEqual(score({ removedBillableItems: 1 }), ['production_item_exposure']);
+  assert.deepEqual(score({ additionalBillableItems: 1 }), ['production_item_exposure']);
+  assert.deepEqual(score({ additionalPendingItems: 1 }), ['pending_item_exposure']);
+  assert.deepEqual(score({ additionalBalanceCalls: 2 }), ['balance_exposure']);
+  assert.deepEqual(score({ outstandingCostsUsd: 0.0001 }), ['outstanding_provider_costs']);
+  assert.deepEqual(score({ remainingItemCapacity: 122 }), ['provider_item_capacity']);
+  assert.deepEqual(score({ otherBankCallsCovered: false }), ['unbounded_bank_calls']);
+  assert.deepEqual(score({ plannedPilotUnits: 122 }), ['unreviewed_pilot_units']);
+  assert.deepEqual(score({ inventoryReviewedOn: '2026-12-26' }), ['stale_provider_inventory']);
+  assert.deepEqual(score({ inventoryReviewedOn: '2026-12-28' }), ['stale_provider_inventory']);
+  assert.deepEqual(score({ additionalPendingItems: undefined }), ['missing_provider_budget']);
+  assert.deepEqual(score({ rentCastUtcMonths: 0 }), ['missing_provider_budget']);
+  assert.deepEqual(score({ balanceUtcMonths: 4 }), ['missing_provider_budget']);
+  gate.snapshot.plaid_pilot.enabled_remaining = 0;
+  assert.deepEqual(score({ plannedPilotUnits: 124, remainingItemCapacity: 124 }), ['planned_pilot_exposure']);
+  assert.deepEqual(score({ plannedPilotUnits: 2, remainingItemCapacity: 1 }), ['provider_item_capacity']);
+  assert.deepEqual(score({ plannedPilotUnits: 0, remainingItemCapacity: 0 }), []);
+});
+
+test('provider windows include past reservations, future resets and lowered limits without double counting', () => {
+  const gate = inputFor();
+  const score = (months, balance, rentcast) => checked({
+    ...gate, providerBudget: { ...gate.providerBudget, balanceUtcMonths: months, rentCastUtcMonths: months },
+    snapshot: { ...gate.snapshot, monthly: { plaid_balance: balance, rentcast } },
+  }).blockers;
+  const both = ['balance_exposure', 'rentcast_exposure'];
+  assert.deepEqual(score(1, usage(0, 54, 500), usage(56, 40, 500)), []);
+  assert.deepEqual(score(2, usage(0, 53, 1), usage(28, 5, 28)), []);
+  assert.deepEqual(score(2, usage(0, 53, 2), usage(28, 5, 29)), both);
+  assert.deepEqual(score(2, usage(0, 54), usage(29, 5)), ['rentcast_exposure']);
+  assert.deepEqual(score(2, usage(0, 54), usage(20, 37)), ['rentcast_exposure']);
+  assert.deepEqual(score(3, usage(0, 51, 1, 2), usage(15, 10, 25, 16)), []);
+  assert.deepEqual(score(3, usage(0, 51, 1, 3), usage(15, 10, 25, 17)), both);
+  assert.deepEqual(score(3, usage(0, 0), usage(15, 10, 27, 0)), ['rentcast_exposure']);
+  const mismatched = usage(0, 0);
+  mismatched.previous[1].household_reserved++;
+  assert.deepEqual(score(3, mismatched, { ...usage(0, 0), previous: [] }),
+    ['inconsistent_balance_policy', 'inconsistent_rentcast_policy']);
+  assert.deepEqual(score(1, usage(1, 0), usage(0, 0)), ['live_balance_policy_enabled']);
+});
+
+test('review binds the funding evidence, provider terms, reconciliation and exact snapshot regardless of field order', () => {
+  const gate = review(inputFor());
+  const changed = input => checkFreeRollout(input, now).blockers;
+  assert.deepEqual(changed(inputFor()), ['reviewedRollout']);
+  assert.deepEqual(changed({ ...gate, providerBudget: Object.fromEntries(Object.entries(gate.providerBudget).reverse()) }), []);
+  assert.deepEqual(changed({ ...gate, providerBudget: { ...gate.providerBudget, remainingItemCapacity: 125 } }), ['reviewedRollout']);
+  assert.deepEqual(changed({ ...gate, snapshot: { ...gate.snapshot, households: 30 } }), ['reviewedRollout']);
+  assert.deepEqual(changed({ ...gate, pilotReconciliation: {
+    snapshotUtc: gate.snapshot.snapshot_utc, spent: 3, accountedUnits: 1,
+  } }), ['reviewedRollout']);
+  const plan = structuredClone(gate.plan);
+  plan.evidence.limitsTestedOn = '2026-12-26';
+  assert.deepEqual(changed({ ...gate, plan }), ['reviewedRollout']);
+});
+
+test('rollout CLI prints just the decision and fixed blocker names', () => {
+  const gate = inputFor(new Date());
+  const cli = (command, input) => spawnSync(process.execPath, ['scripts/pricing.mjs', command], {
+    input: JSON.stringify(input), encoding: 'utf8',
+  });
+  const template = cli('--example-provider-budget');
+  assert.equal(template.status, 0);
+  assert.deepEqual(JSON.parse(template.stdout), providerBudgetExample);
+  assert.ok(Object.values(providerBudgetExample).every(value => value === null));
+  assert.deepEqual(Object.keys(providerBudgetExample).sort(), Object.keys(gate.providerBudget).sort());
+  const enrollment = cli('--example-enrollment');
+  assert.equal(enrollment.status, 0);
+  assert.deepEqual(JSON.parse(enrollment.stdout), enrollmentExample);
+  assert.ok(Object.values(enrollmentExample).every(value => value === null));
+  assert.deepEqual(Object.keys(enrollmentExample).sort(), Object.keys(gate.enrollment).sort());
+  const id = cli('--id-free-rollout', gate);
+  assert.equal(id.status, 0);
+  assert.equal(id.stdout.trim(), freeRolloutId(gate));
+  const run = input => spawnSync(process.execPath, ['scripts/pricing.mjs', '--check-free-rollout'], {
+    input: JSON.stringify(input), encoding: 'utf8',
+  });
+  assert.equal(run(review(gate)).status, 0);
+  const hold = run(review({ ...gate, expectedRevision: 'PRIVATE' }));
+  assert.equal(hold.status, 1);
+  assert.deepEqual(JSON.parse(hold.stdout), { freeRolloutPass: false, blockers: ['unverified_backend_release'] });
+  const invalid = run({ ...gate, PRIVATE: 'secret' });
+  assert.equal(invalid.status, 2);
+  assert.equal(invalid.stdout, '');
+  assert.doesNotMatch(invalid.stderr, /PRIVATE|secret/);
+});

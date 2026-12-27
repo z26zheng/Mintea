@@ -8,16 +8,18 @@ allocation. The check requires at least 20% operating margin before credits
 in each month and revenue from paying households in both. It uses whole-cent
 arithmetic, even at the margin boundary.
 
-Both supported US Connect offers cost $4.99 monthly or $49.99 annually.
-Each allows two live balance requests per household per UTC month and at most
-two billed requests per household per provider month.
+Each US Connect proposal costs $4.99 monthly or $49.99 annually. The login
+limit applies both concurrently and to billed logins per provider month.
+The live request limit applies to both the household's UTC calendar month
+and its billed requests per provider month.
 
-| Plan code | Simultaneous bank logins per household | Billed logins per household per provider month |
+| Plan code | Bank logins | Live requests |
 |---|---:|---:|
+| `connect-us-499-4999-2-logins-1-call` | 2 | 1 |
 | `connect-us-499-4999-2-logins-2-calls` | 2 | 2 |
-| `connect-us-499-4999-3-logins-2-calls` | 3 | 3 |
+| `connect-us-499-4999-3-logins-2-calls` | 3 | 2 |
 
-A replacement counts toward that month's billed login limit. Neither offer
+A replacement counts toward that month's billed login limit. No offer
 includes extra billed slots for replacements. A change in price, login or
 call terms requires two new comparable closed months. If a cohort mixes
 offers, collect new evidence for the selected offer before expanding.
@@ -26,6 +28,8 @@ offers, collect new evidence for the selected offer before expanding.
 
 From the repository root, use Node 22. Create a private directory outside Git,
 shared folders and CI. The starter leaves all financial totals and counts blank.
+Generate a fresh template for the combined review. It includes billed bank
+quantities, operating cash totals and service time grouped by paid term duration.
 
 ```sh
 umask 077
@@ -37,7 +41,7 @@ Fill in aggregates from the closed records. Set the top-level `plan` to the
 offer selected for rollout. In each month, set `plan` to the offer actually
 sold that month after checking the terms against the closed records. The check
 holds if a month's plan differs from the selected rollout. Use `null` for an
-unverified total or a month with mixed or unverified terms. Keep `source`
+unverified total or a month with mixed or unverified offers. Keep `source`
 marked `illustration` while preparing the review. Once each month is
 reconciled, set its `reconciledOn` date and change `source` to `reconciled`.
 Leave a month unreconciled while a material invoice or expense is unresolved.
@@ -77,10 +81,95 @@ file above. Keep the command piped directly into the checker.
 The combined check reruns both reviews on the same UTC date. It matches
 the forecast's monthly and annual prices, simultaneous and monthly billed
 login limits, and included and billed call limits to the closed-month offer.
-`forecast_plan_mismatch` holds expansion when any term differs. Other codes
-start with `forecast_` or `actuals_` and identify the failing review. Only
-the decision and blocker codes are printed. This checks the economics.
-It grants no entitlement and cannot turn on purchases or bank access.
+`forecast_plan_mismatch` holds expansion when any term differs. The prefixes
+`forecast_` and `actuals_` identify the individual review that failed.
+
+Once those checks pass, the combined review tests the proposed population
+at **each month's observed demand and cost**. Expansion must fund at least
+as many households and subscribers as each closed pilot month. A cap on
+future sales cannot end existing paid terms. Reconcile current inventory,
+annual commitments and recent signups separately before each increase.
+
+Apply the observed paying share to all planned households, up to the funded
+number of subscribers. A household paying for a few days can still incur a
+full provider charge. Round households with costs up. Preserve the exact
+share of paid seconds, including when the cap binds. Use the lowest revenue
+supported by the forecast, the observed monthly and annual service mix and
+the actual recognized receipts. For each cadence, divide the recognized
+amount by its exact earnings at list price, capped at 100%. Apply this
+fraction to the forecast and the 28-day yields. A long pilot month can
+otherwise hide a discount that causes a short-month loss. This test
+cannot authorize a change of offer. For store commissions and losses separately,
+use the higher of the forecast and reconciled percentage of gross. A lower
+loss rate cannot cancel out a higher store fee. The ratios use integer
+arithmetic independently of displayed percentages.
+
+For example, in a plan for 10,000 households with capacity for 1,000
+subscribers, 200 subscribers who each paid for half a month in a
+1,000-household pilot support only 500 equivalent months at that capacity.
+The review still counts 1,000 paying households for expenses. With P14's
+example rates that fails the expected and heavy-use margins.
+
+The first month is the older one. Each code below has the prefix
+`observed_month_1_` or `observed_month_2_`.
+
+| Code | What to check before expanding |
+|---|---|
+| `capacity_exceeded` | Increase the funded household or subscriber count. Resolve past obligations before relying on a smaller cohort. |
+| `missing_paid_starts`, `acquisition_cost` | Reconcile acquisition spending to first or returning paid starts in the same cohort. Budget for the observed acquisition cost before expanding. |
+| `acquisition_reserve` | Fund the later month's replacement-start pace at full paid capacity over the remaining reserve period. |
+| `missing_provider_usage` | Supply both billed quantities and the bank subtotal. Earlier records without these totals can still produce a standalone margin report. |
+| `provider_cost` | Reconcile actual login, call and minimum charges at observed quantities and the remaining nonbank provider charges. Allow one rounding up to cents per subtotal. |
+| `provider_volume` | The forecast needs higher usage or extra commitments. Include retries, replacements and billed connections outside paid allowances. |
+| `operating_cost` | Compare actual service costs at observed household counts and the fixed overhead with the forecast. Escalate the forecast before relying on a saving. |
+| `base_margin`, `stress_margin` | Revisit adoption, paid time, recognized prices, commissions, refunds, service and provider limits. |
+
+The acquisition downside credits later-month starts toward any increase in
+the number of distinct households served. It treats the remaining starts as
+replacements and divides them by earned paid household-months across monthly
+and annual terms. Two months with the same paid headcount can have entirely
+different cohorts. Aggregate headcounts cannot distinguish churn, gaps in
+service, or growth alongside departures. Review renewal and retention separately.
+
+For the later month's margin checks, price those replacements at the reviewed
+acquisition cost per start and scale them with the projected paid service.
+Use the higher of this expense and the forecast's acquisition amortization.
+The launch reserve already funds an initial start for each paid household.
+For the rest of the runway, apply the observed replacement pace to the full
+funded paid capacity and round the cumulative start count up once. Use the
+higher of this count and the worksheet's additional paid starts.
+
+For example, 200 billed logins at $0.40 and 50 live requests at $0.08 cost
+$84 without minimums. A reconciled $124 invoice at those quantities requires a
+review even if the pilot earned 20%. A minimum can hide a higher unit rate.
+Check the per-product tariff and contract independently. Never replace
+observations with a desired cost to pass the review.
+
+Keep demand, retention and acquisition
+evidence current. These checks cannot establish demand beyond the pilot.
+The command prints only the decision and blocker codes. It grants no
+entitlement and cannot turn on purchases or bank access.
+
+### Compare reconciled cash draw
+
+For expansion, reconcile operating cash receipts and payments for both closed
+months. `observed_month_1_missing_cash_totals` and
+`observed_month_2_missing_cash_totals` identify missing or unverified amounts
+in date order. Standalone margin checks can still run without cash totals.
+
+The rollout compares the largest net cash draw across either month alone and
+the two months together with the committed `reserveBudgetUsd`. Two $4,000
+outflows without payouts require at least $8,000. A payout in one month leaves
+the other month’s standalone draw in the comparison. If the observed draw
+exceeds the reserve, the rollout holds with `observed_cash_draw_exceeds_reserve`.
+
+Use operating cash from the same cohort and scope as the reconciled periods.
+Exclude financing and internal transfers. Count refund payments when cash
+leaves and credits when they affect cash. If store receipts are net payouts,
+include separate debits in outflows and count withheld amounts once. Keep
+annual collections, delayed payouts and credits separate from earned margin.
+Month-end totals can miss an earlier cash shortfall within a month. Review the
+payment schedule, current obligations and the full modeled runway separately.
 
 ## Prepare the monthly totals
 
@@ -95,26 +184,63 @@ separate from the underlying expense.
 | `period`, `reconciledOn` | The UTC month as `YYYY-MM` and the reconciliation date as `YYYY-MM-DD`. Use `null` while the month is open or unverified. |
 | `plan` | The supported offer actually used by the paying cohort that month. Use `null` for mixed or unverified terms. |
 | `households`, `payingHouseholds` | All households with ongoing service costs and the subset receiving paid service that month. Count each household once. Include relevant inactive households and annual subscribers during their recognized service months. |
-| `grossCents` | Gross recognized Connect subscription revenue before store commissions and refunds. Allocate every charge to its service period, including annual and partial months. Exclude tax collected on behalf of governments. |
+| `grossCents` | Gross recognized Connect subscription revenue from the closed books before store commissions and refunds. Allocate every charge to its service period, including annual and partial months. Exclude tax collected on behalf of governments. |
+| `revenueByCadence.monthly`, `revenueByCadence.annual` | For each cadence, enter `households` served, `grossCents` recognized, and a `terms` array with one row per distinct paid term duration. Enter zero households, zero cents and `[]` for a verified unused cadence. Use `null` when a total or the term breakdown is still being reconciled. |
+| Each row in `terms` | `termSeconds` is the full duration from start to end of a store charge's paid term. `serviceSeconds` is the sum of the seconds of service in the closed UTC month from charges with that duration. Both are positive whole seconds. |
 | `storeFeesCents`, `lossesCents` | Recognized store and billing fees, plus refunds, chargebacks and other reconciled revenue deductions outside those fees. Record each deduction once. Enter expenses before credits. |
 | `providerCents` | Provider charges attributable to the month, including invoice minimums, calls, retained or replaced connections, legacy items and other charges. Reconcile recurring obligations to the period and enter expenses before credits. |
+| `providerUsage` | For expansion, include whole `billedLogins` and `billedCalls` from the invoices within the same reporting period and `bankCents` for those products including applicable minimums. Count every billed login-month and call, including charges for prior commitments. Use `null` for each missing value. The bank subtotal is included in `providerCents` and is never deducted twice. Enter additional commitments in the remainder. |
 | `acquisitionCents` | Actual acquisition costs assigned to the month. Include each expense once. Exclude this amount from service and overhead and leave modeled lifetime amortization out of the actuals. |
+| `paidStarts` | For expansion, count distinct households that began paid service or returned after a lapse during the month. Exclude simple renewals. Match the acquisition spend to those starts. Count each household once and include any repeated acquisition expense. Keep the field null until timing differences and campaign costs are reconciled. |
 | `serviceCents`, `overheadCents` | Direct costs of serving both free and paying households, and business overhead. Include support, infrastructure and labor. Exclude the amounts already entered in other fields. |
 | Optional `creditsCents` | Documented credits against expenses in the closed records. Enter the aggregate once. The reported operating result includes these credits. The expansion threshold uses the margin before credits. |
-| Optional `cash` | `receivedCents` and `paidCents` are nonnegative operating cash totals for the month. Enter both or omit the object. If receipts reflect net payouts, record only additional cash payments in the outflow. |
+| `cash` | `receivedCents` and `paidCents` are nonnegative whole cents of operating cash for the month. Both are required for expansion. Use `null` while a value is unverified. For standalone margin reporting, the object can be omitted. |
 
-The revenue check bounds recognized gross by the paying household count
-times the largest plausible daily yield. It spreads $4.99 over 28 days,
-multiplies by the number of days in the closed month and rounds up to a
-whole cent per household. For a 31-day month this permits up to $5.53 per
-paying household. Annual subscribers and households with partial service
-months can yield less. Counting annual cash collections as a single month's
-revenue or including another offer can exceed this ceiling.
+Use the store charge's service start and end timestamps to compute the full
+term duration. Clip the same interval to the closed UTC month to compute the
+earned seconds in that month. Count each second of a household's paid access
+once, even when store periods overlap or the household never opens Mintea. If
+the cadence changes, assign each second to its corresponding term. Count the
+household once per applicable cadence and once in `payingHouseholds`.
+Group the clipped seconds by cadence and full term duration. A day has
+86,400 seconds.
+
+For example, a $4.99 term from October 20 to November 20 at midnight UTC
+lasts 31 days. It contributes 19 days to November, so add 1,641,600 to
+`serviceSeconds` in the November monthly row with `termSeconds` 2,678,400.
+A renewal from November 20 to December 20 contributes the remaining 11 days
+to November in the 30-day row. Together those portions earn about $4.89
+in November before rounding. A $49.99 charge with 365 paid days uses a
+31,536,000-second row. A charge whose paid term spans 366 days uses a
+31,622,400-second row. Record payouts in `cash` and allocate annual revenue
+over the earned service period.
+
+For each cadence, the checker adds the ticket price times the fraction of
+service earned in each term group using exact arithmetic. The total is a
+revenue ceiling with an allowance of less than one cent of rounding per
+household and cadence. Sum each household's earned revenue for the cadence
+before allocating whole cents. The reported cadence gross must add to the
+independently reconciled month gross. The check also holds when the reported
+household counts or service seconds do not fit.
+
+`invalid_cadence_term` indicates that a duration or the claimed service time
+cannot fit a calendar term intersecting the reporting month. The calendar
+check allows month-end billing anchors, leap years, adjacent UTC dates and
+up to one hour for daylight changes. Duration groups within each billing
+cadence share the same hours when their possible dates overlap. A household
+cannot claim five days of service across two groups confined to the same
+three dates. The aggregate is a reasonableness check.
+Keep charge-level records private and reconcile actual service windows,
+rounding and any atypical store extension or nonstandard offer against those
+records. Leave that month unverified if you cannot prepare a supported
+breakdown.
 
 Operating result subtracts the six cost totals from recognized gross revenue
 and adds documented credits. Operating margin divides that result by gross.
 The report also shows the margin before applying credits, which must reach
 20% in each month. Adoption divides paying households by total households.
+`paidServicePct` divides paid service seconds by all household seconds
+in the month. Two half-month subscriptions contribute one household-month.
 Percentages round down to two decimal places. Cash movement subtracts cash
 paid from cash received and stays outside the margin decision. Annual
 collections and delayed payouts can make cash movement and recognized profit

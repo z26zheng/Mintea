@@ -1,0 +1,153 @@
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { release } from '../verify-production-readiness.mjs';
+import { checkFreeLaunch } from './decision.mjs';
+import { validProviderBudget, providerIssues, providerWindow } from './provider-exposure.mjs';
+
+const snapshotMaxAgeMs = 15 * 60 * 1000;
+const fullRevision = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const snapshotCounts = [
+  'production_saved_items', 'production_detached_items', 'production_unidentified_exchanges',
+  'unattributed_removal_fences', 'households', 'family_separation_slots',
+];
+
+// Auth signup settings, outside commitments and enrollment limits aren't
+// visible in the database inventory. Require a separate operator review.
+export const enrollmentExample = Object.freeze({
+  snapshotUtc: null, mode: null, remainingRegistrations: null, pendingHouseholds: null,
+});
+
+export function freeRolloutSnapshotSql() {
+  const read = path => readFileSync(new URL(path, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+  const inventorySql = read('../bank-cost-reconciliation.sql');
+  const startMarker = '\n-- begin inventory query\n';
+  const endMarker = '\n-- end inventory query\n';
+  const [begin, body, ...extra] = inventorySql.split(startMarker);
+  const [inventory, end, ...more] = (body ?? '').split(endMarker);
+  if (end === undefined || extra.length || more.length || !inventory.endsWith(';')) {
+    throw new Error('Could not prepare the inventory query.');
+  }
+  return begin + '\nwith inventory as (\n' + inventory.slice(0, -1) + '\n),\n' +
+    read('./free-rollout-snapshot.sql') + end;
+}
+
+const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const hasFields = (value, fields) => record(value) &&
+  Object.keys(value).length === fields.length && fields.every(key => Object.hasOwn(value, key));
+const count = value => Number.isSafeInteger(value) && value >= 0;
+const total = (...counts) => counts.reduce((sum, value) => sum + BigInt(value), 0n);
+
+function utcStamp(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value)) return NaN;
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed) || new Date(parsed).toISOString().replace('.000Z', 'Z') !== value) return NaN;
+  return parsed;
+}
+
+function householdIssues(limit, snapshot, enrollment) {
+  const existing = total(snapshot.households, snapshot.family_separation_slots);
+  const funded = BigInt(limit);
+  const blockers = existing > funded ? ['household_exposure'] : [];
+  if (!hasFields(enrollment, Object.keys(enrollmentExample)) ||
+      enrollment.snapshotUtc !== snapshot.snapshot_utc || !count(enrollment.pendingHouseholds) ||
+      !count(enrollment.remainingRegistrations) ||
+      !['paused', 'limited'].includes(enrollment.mode) ||
+      (enrollment.mode === 'paused' && enrollment.remainingRegistrations !== 0)) {
+    blockers.push('unverified_enrollment_limit');
+  } else if (existing <= funded && existing + total(enrollment.pendingHouseholds, enrollment.remainingRegistrations) > funded) {
+    blockers.push('unfunded_enrollment');
+  }
+  return blockers;
+}
+
+function exposureIssues(scenario, { expectedRevision, snapshot, providerBudget, pilotReconciliation, enrollment }, now) {
+  if (snapshot == null) return ['missing_exposure_snapshot'];
+  if (!hasFields(snapshot, ['snapshot_schema', 'snapshot_utc', 'month_utc', 'backend_release', 'monthly', 'plaid_pilot', ...snapshotCounts]) ||
+      snapshot.snapshot_schema !== 3 || !snapshotCounts.every(key => count(snapshot[key]))) {
+    return ['invalid_exposure_snapshot'];
+  }
+  const blockers = [];
+  const stamp = utcStamp(snapshot.snapshot_utc);
+  const age = now.getTime() - stamp;
+  if (!(age >= 0 && age <= snapshotMaxAgeMs) || snapshot.month_utc !== snapshot.snapshot_utc.slice(0, 7) ||
+      snapshot.month_utc !== now.toISOString().slice(0, 7)) {
+    blockers.push('stale_exposure_snapshot');
+  }
+  if (typeof expectedRevision !== 'string' || !fullRevision.test(expectedRevision) ||
+      snapshot.backend_release !== `${release}@${expectedRevision}`) {
+    blockers.push('unverified_backend_release');
+  }
+  blockers.push(...householdIssues(scenario.households, snapshot, enrollment));
+  if (!validProviderBudget(providerBudget)) return [...blockers, 'missing_provider_budget'];
+  blockers.push(...providerIssues(scenario, providerBudget, now));
+  if (total(snapshot.production_saved_items, snapshot.production_detached_items,
+    providerBudget.additionalBillableItems, providerBudget.removedBillableItems) > BigInt(scenario.legacyItems)) {
+    blockers.push('production_item_exposure');
+  }
+
+  const pilot = snapshot.plaid_pilot;
+  if (!hasFields(pilot, ['spent', 'receipt_count', 'enabled_remaining']) ||
+      !Object.values(pilot).every(count) || pilot.spent !== pilot.receipt_count) {
+    blockers.push('inconsistent_pilot_policy');
+  } else {
+    let unaccounted = pilot.spent;
+    if (pilotReconciliation != null) {
+      const review = pilotReconciliation;
+      if (hasFields(review, ['snapshotUtc', 'spent', 'accountedUnits']) && review.snapshotUtc === snapshot.snapshot_utc &&
+          review.spent === pilot.spent && count(review.accountedUnits) && review.accountedUnits <= pilot.spent) {
+        unaccounted -= review.accountedUnits;
+      } else {
+        blockers.push('invalid_pilot_reconciliation');
+      }
+    }
+    if (total(snapshot.production_unidentified_exchanges, snapshot.unattributed_removal_fences, unaccounted,
+      providerBudget.additionalPendingItems) >
+        BigInt(scenario.pendingItems)) {
+      blockers.push('pending_item_exposure');
+    }
+    if (pilot.enabled_remaining > scenario.newItemsCap) blockers.push('pilot_lifetime_exposure');
+    if (pilot.enabled_remaining > providerBudget.plannedPilotUnits) blockers.push('unreviewed_pilot_units');
+  }
+
+  const usage = snapshot.monthly;
+  if (!hasFields(usage, ['plaid_balance', 'rentcast'])) {
+    blockers.push('inconsistent_monthly_policy');
+    return blockers;
+  }
+  const balanceCap = providerWindow(usage.plaid_balance, providerBudget.balanceUtcMonths);
+  const propertyCap = providerWindow(usage.rentcast, providerBudget.rentCastUtcMonths);
+  if (balanceCap === null) blockers.push('inconsistent_balance_policy');
+  else {
+    // The free client has no explicit live balance purchase or request.
+    if (usage.plaid_balance.enabled_service_cap > 0) blockers.push('live_balance_policy_enabled');
+    if (balanceCap + BigInt(providerBudget.additionalBalanceCalls) > BigInt(scenario.monthlyCallCap)) {
+      blockers.push('balance_exposure');
+    }
+  }
+  if (propertyCap === null) blockers.push('inconsistent_rentcast_policy');
+  else if (propertyCap > BigInt(providerBudget.rentCastMonthlyRequestCap)) blockers.push('rentcast_exposure');
+  return blockers;
+}
+
+// Detect edits after an operator reviews the private provider evidence and
+// snapshot together. Like the plan ID, this is not an authentication token.
+export function freeRolloutId(input) {
+  if (!record(input) || Object.keys(input).some(key =>
+    !['plan', 'expectedRevision', 'snapshot', 'providerBudget', 'enrollment', 'pilotReconciliation', 'reviewedRollout'].includes(key)) ||
+      !hasFields(input.plan, ['scenario', 'evidence'])) {
+    throw new Error('Provide the private free rollout inputs.');
+  }
+  const { reviewedRollout, ...evidence } = input;
+  const ordered = JSON.stringify(['free-rollout-4', evidence], (_key, value) =>
+    record(value) ? Object.fromEntries(Object.keys(value).sort().map(k => [k, value[k]])) : value);
+  return createHash('sha256').update(ordered).digest('hex');
+}
+
+export function checkFreeRollout(input, now = new Date()) {
+  const reviewed = freeRolloutId(input) === input.reviewedRollout;
+  const { scenario, evidence } = input.plan;
+  const model = checkFreeLaunch(scenario, evidence, now);
+  const blockers = [...model.blockers, ...exposureIssues(scenario, input, now)];
+  if (!reviewed) blockers.push('reviewedRollout');
+  return { freeRolloutPass: blockers.length === 0, blockers };
+}
