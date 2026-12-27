@@ -1,4 +1,5 @@
 export const familyVisibilityRelease = '20261228065000';
+const applied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${familyVisibilityRelease}')`;
 const audienceMigration = `${familyVisibilityRelease}_bind_family_visibility_to_memberships.sql`;
 const reviewMigration = '20261221005400_review_family_account_visibility.sql';
 const audienceFields = ['other_members', 'audience_key'];
@@ -20,9 +21,8 @@ export function familyVisibilityGuard(migrationDigest) {
   });
 
   return `
-  exists (select 1 from supabase_migrations.schema_migrations where version = '${familyVisibilityRelease}')
-  and split_part(public.mintea_release_version(), '@', 1) >= '${familyVisibilityRelease}'
-  and not exists (
+  (split_part(public.mintea_release_version(), '@', 1) < '${familyVisibilityRelease}' or ${applied})
+  and (not ${applied} or not exists (
     select 1 from (values ${functions.join(',\n      ')}) expected(signature, language, volatility, digest, callable, names, modes)
     where not exists (
       select 1 from pg_catalog.pg_proc routine
@@ -45,5 +45,5 @@ export function familyVisibilityGuard(migrationDigest) {
             and other.proname = routine.proname and other.oid <> routine.oid
         )
     )
-  )`;
+  ))`;
 }

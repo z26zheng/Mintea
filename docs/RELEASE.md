@@ -17,9 +17,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261228064000` and the exact build
-revision on the schema and Edge Functions. A clean database has 315 migration
-records. A project with the [Family preview](#family-preview-history) has 318.
+The current candidate requires contract `20261228065000` and the exact build
+revision on the schema and Edge Functions. A clean database has 316 migration
+records. A project with the [Family preview](#family-preview-history) has 319.
 
 Track [each integration's production approval](PRODUCTION_INTEGRATIONS.md)
 separately from the release revision. A deployed worker can be disabled,
@@ -847,7 +847,10 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    Verify worker-only preparation, the Auth deletion cascade and an anonymous
    POST with a private receipt. Check a lost response, rollback, expiry and
    [same-device recovery](DELETION_RECEIPTS.md). Disable request body logging.
-   Require `20261228064000` and a cleared deployment revision before
+   Apply the [membership-bound sharing review](../supabase/migrations/20261228065000_bind_family_visibility_to_memberships.sql).
+   A preview from before the upgrade or a member's departure and return
+   must fail. Review again with the current audience to change sharing.
+   Require `20261228065000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -1062,7 +1065,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    all 20 Edge preflights. The push scheduler and email feedback handler
    return the release header on an empty response without reading credentials,
    processing an event or sending anything. Each result must equal
-   `20261228064000@<full commit SHA>` for the exact build.
+   `20261228065000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait

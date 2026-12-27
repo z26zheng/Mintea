@@ -102,8 +102,12 @@ the original opaque query token and the one-click marker. Configure gateway
 and proxy logs to exclude query strings. The 45-day link stops the recipient's
 alert subscriptions active when issued and preserves later opt-ins. Replays
 cannot undo a subsequent choice. GET and OPTIONS never change consent.
-The worker stores only a digest of the token. Dispatch prunes expired
-receipts in bounded batches. Deleting the Auth identity removes its history.
+The worker stores only a digest of the token. New reservations prune old
+evidence in bounded batches. After 45 days, remove the token digest,
+consent snapshot and message fingerprint. Retain the provider reference
+and destination binding to match complaints while the sent delivery exists
+and for at least 90 days from handoff if replaced or removed. Unconfirmed
+rows expire after 45 days. Deleting the Auth identity removes its history.
 Keep this route available when alert sending is paused. In received mail,
 verify the sending domain signs both List-Unsubscribe headers with DKIM.
 The visible preference link works independently of inbox support.
