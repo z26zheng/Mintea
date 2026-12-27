@@ -14,11 +14,13 @@ export const legacyFunctions = [
   'notification-evaluate', 'plaid-exchange', 'plaid-link-token', 'plaid-remove',
   'plaid-sync', 'plaid-webhook', 'property-value',
 ];
+export const connectFunctions = ['connect-billing', 'connect-billing-webhook', 'connect-balance'];
 // Include indirect dependencies. A working dispatch endpoint with a stale
 // complaint handler could keep sending to a recipient who opted out.
 export const clientFunctions = [
   ...legacyFunctions, 'transaction-receipt', 'credit-report', 'savings-transfer-worker',
   'simplefin-connect', 'native-push-dispatch', 'notification-email-feedback',
+  ...connectFunctions,
 ];
 
 export function releaseRevision(env) {
@@ -39,6 +41,21 @@ async function probe(request, url, options) {
   }
 }
 
+async function rejectsUntrustedConnectRequests(name, url, request, region) {
+  const headers = { 'content-type': 'application/json', ...(region ? { 'x-region': region } : {}) };
+  const requests = name === 'connect-billing-webhook'
+    ? [headers, { ...headers, authorization: 'Bearer mintea-release-probe-invalid' }]
+    : [headers];
+  const statuses = await Promise.all(requests.map(async (requestHeaders) => {
+    const response = await probe(request, url, {
+      method: 'POST', credentials: 'omit', headers: requestHeaders, body: '{}',
+    });
+    await response?.body?.cancel().catch(() => {});
+    return response?.status;
+  }));
+  return statuses.every((status) => status === 401);
+}
+
 export async function checkWorkers(names, expected, request = fetch, region, { plaidIosLink, plaidAndroidPackage } = {}) {
   const states = await Promise.all(names.map(async (name) => {
     const url = new URL(origin + '/functions/v1/' + name);
@@ -50,12 +67,15 @@ export async function checkWorkers(names, expected, request = fetch, region, { p
     });
     if (!result) return false;
     await result.body?.cancel().catch(() => {});
-    return result.ok && result.headers.get('x-mintea-release') === expected &&
+    const ready = result.ok && result.headers.get('x-mintea-release') === expected &&
       (!region || result.headers.get('x-sb-edge-region') === region) &&
       (name !== 'plaid-link-token' || (
         (plaidIosLink === undefined || result.headers.get('x-mintea-plaid-ios') === plaidIosLink) &&
         (plaidAndroidPackage === undefined || result.headers.get('x-mintea-plaid-android') === plaidAndroidPackage)
       ));
+    if (!ready) return false;
+    if (connectFunctions.includes(name)) return rejectsUntrustedConnectRequests(name, url.href, request, region);
+    return true;
   }));
   return states.every(Boolean);
 }
