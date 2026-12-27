@@ -834,10 +834,12 @@ test('free launch reserves fund legacy, pending, and maximum new provider usage 
   assert.equal(exact.monthlyCostUsd, 20);
   assert.equal(exact.launchReserveUsd, 67.1234);
   assert.equal(exact.fundedMonths, 3);
+  assert.equal(exact.maxFundedHouseholds, 100);
   assert.equal(exact.freeLaunchPass, true);
   const short = score({ ...fundedFree, reserveBudgetUsd: 67.1233 });
   assert.equal(short.fundedMonths, 2);
   assert.equal(short.shortfallUsd, 0.0001);
+  assert.equal(short.maxFundedHouseholds, 99);
   assert.deepEqual(short.blockers, ['free_launch_reserve']);
   assert.equal(score({ ...fundedFree, pendingCostsUsd: 70 }).fundedMonths, 0);
 
@@ -851,6 +853,7 @@ test('free launch reserves fund legacy, pending, and maximum new provider usage 
   assert.deepEqual(unknownPendingRate.blockers, ['missing_unit_cost']);
   assert.equal(unknownPendingRate.fundedMonths, null);
   assert.equal(unknownPendingRate.reserveCovered, null);
+  assert.equal(unknownPendingRate.maxFundedHouseholds, null);
   assert.deepEqual(score({ ...manualOnly, monthlyCallCap: 1 }).blockers, ['missing_unit_cost']);
   assert.ok(score({ ...fundedFree, fixedUsd: 0 }).blockers.includes('missing_operating_cost'));
   assert.ok(score({ ...fundedFree, freeServiceUsd: 0 }).blockers.includes('missing_operating_cost'));
@@ -868,7 +871,11 @@ test('invoice timing funds the maximum bill without reducing earned profit twice
   assert.equal(projected.fundedMonths, 1);
   assert.equal(projected.launchReserveUsd, 91.1234);
   assert.equal(projected.shortfallUsd, 24);
-  assert.equal(evaluateFreeLaunch({ ...free, reserveBudgetUsd: 91.1234 }).fundedMonths, 3);
+  assert.equal(projected.maxFundedHouseholds, 0);
+  assert.equal(projected.reserveCoversFixedObligations, false);
+  const exact = evaluateFreeLaunch({ ...free, reserveBudgetUsd: 91.1234 });
+  assert.equal(exact.fundedMonths, 3);
+  assert.equal(exact.maxFundedHouseholds, 100);
   assert.notEqual(freeScenarioId(free), freeScenarioId(fundedFree));
   const paid = { ...example, extraBankInvoices: 1, otherProviderAdvanceUsd: 20 };
   const ordinary = evaluate(example).base;
@@ -885,6 +892,22 @@ test('invoice timing funds the maximum bill without reducing earned profit twice
     assert.throws(() => evaluate({ ...paid, ...patch }));
     assert.throws(() => evaluateFreeLaunch({ ...free, ...patch }));
   }
+});
+
+test('free launch capacity rounds down at the modeled precision and distinguishes missing costs from a short reserve', () => {
+  const plan = { ...freeExample, households: 2, fixedUsd: 0.0001, freeServiceUsd: 0.0001, pendingCostsUsd: 0.0002 };
+  for (const [reserveBudgetUsd, householdCount, coversFixed] of [
+    [0.0004, 0, false], [0.0005, 0, true], [0.0007, 0, true], [0.0008, 1, true], [0.001, 1, true],
+    [0.0011, 2, true], [1_000_000_000, 3_333_333_333_331, true],
+  ]) {
+    const result = evaluateFreeLaunch({ ...plan, reserveBudgetUsd });
+    assert.equal(result.maxFundedHouseholds, householdCount);
+    assert.equal(result.reserveCoversFixedObligations, coversFixed);
+  }
+  const unknown = evaluateFreeLaunch({ ...plan, reserveBudgetUsd: 100, freeServiceUsd: 0 });
+  assert.equal(unknown.maxFundedHouseholds, null);
+  assert.equal(unknown.reserveCoversFixedObligations, null);
+  assert.deepEqual(unknown.blockers, ['missing_operating_cost']);
 });
 
 test('free launch uses its own fresh evidence and holds when the reviewed numbers change', () => {
@@ -910,7 +933,9 @@ test('free launch CLI needs no prices, shows the reserve privately, and rejects 
   const green = cli('--check-free', input);
   assert.equal(green.status, 0);
   assert.deepEqual(JSON.parse(green.stdout), { freeLaunchPass: true, blockers: [] });
-  assert.equal(JSON.parse(cli('--report-free', input).stdout).launchReserveUsd, 67.1234);
+  const report = JSON.parse(cli('--report-free', input).stdout);
+  assert.equal(report.launchReserveUsd, 67.1234);
+  assert.equal(report.maxFundedHouseholds, 100);
   const underfunded = { ...fundedFree, reserveBudgetUsd: 67.1233 };
   assert.equal(cli('--check-free', { scenario: underfunded, evidence: freeEvidence(underfunded, today) }).status, 1);
   const incompleteScenario = { ...fundedFree, freeServiceUsd: 0, itemUsd: 0, reserveBudgetUsd: 0 };
@@ -923,6 +948,7 @@ test('free launch CLI needs no prices, shows the reserve privately, and rejects 
   assert.equal(incompleteReport.status, 1);
   assert.deepEqual(JSON.parse(incompleteReport.stdout), {
     ...expectedHold, billableItems: 6, monthlyCallCap: 10, reserveCovered: null, fundedMonths: null,
+    maxFundedHouseholds: null, reserveCoversFixedObligations: null,
   });
   assert.equal(cli('--check-free', { scenario: example, evidence: reviews }).status, 2);
   assert.equal(cli('--check-free', { ...input, evidence: { label: 'PRIVATE' } }).status, 2);
@@ -1015,10 +1041,14 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.equal(get('bundles').hidden, true);
   get('reset').handlers.get('click')();
   assert.match(get('freeFunding').textContent, /\$3,000.00 still to fund/);
+  assert.match(get('freeCapacity').textContent, /even before serving households/);
+  set('reserveBudgetUsd', 3000);
+  assert.match(get('freeCapacity').textContent, /up to 10,000 households in total for three months/);
   set('freeServiceUsd', 0);
   assert.equal(get('freeMonthly').textContent, 'Monthly costs are incomplete');
   assert.equal(get('freeRunway').textContent, '');
   assert.equal(get('freeFunding').textContent, 'Enter fixed overhead and the cost of serving a free household.');
+  assert.equal(get('freeCapacity').textContent, '');
   assert.doesNotMatch(get('freeSpend').textContent, /\$/);
   set('freeServiceUsd', freeExample.freeServiceUsd);
   set('newItemsCap', 1);

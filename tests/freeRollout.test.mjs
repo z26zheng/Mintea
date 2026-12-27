@@ -19,6 +19,7 @@ const usage = (cap, current, last = 0, earlier = 0) => ({
 });
 const review = input => ({ ...input, reviewedRollout: freeRolloutId(input) });
 const checked = (input, date = now) => checkFreeRollout(review(input), date);
+const reported = (input, date = now) => checkFreeRollout(review(input), date, { includeCapacity: true });
 
 function inputFor(date = now, plan = scenario) {
   const stamp = date.toISOString().replace(/\.\d+Z$/, 'Z');
@@ -133,6 +134,77 @@ test('verified registration headroom and outstanding commitments cannot be hidde
     assert.deepEqual(score({ ...policy, ...change }), ['unverified_registration_policy']);
   }
   assert.deepEqual(score(null), ['unverified_registration_policy']);
+});
+
+test('private rollout capacity accounts for Family splits, outside commitments and the larger signup allowance', () => {
+  const gate = inputFor();
+  const snapshot = { ...gate.snapshot, households: 25, family_separation_slots: 2,
+    registration: { ...gate.snapshot.registration, lifetime_limit: 21, used: 20 } };
+  const enrollment = { ...gate.enrollment, mode: 'limited', remainingRegistrations: 2, pendingHouseholds: 1 };
+  const report = reported({ ...gate, snapshot, enrollment });
+  assert.deepEqual(report, { freeRolloutPass: true, blockers: [], capacity: {
+    maxFundedHouseholds: 296, reviewedHouseholdLimit: 31,
+    existingHouseholds: 25, familySeparationSlots: 2, pendingHouseholds: 1,
+    reserveCoversFixedObligations: true, existingObligationsCovered: true,
+    liveRemainingRegistrations: 1, plannedRemainingRegistrations: 2,
+    cashFundedRemainingRegistrations: 268, remainingRegistrationsWithinPlan: 3,
+    additionalRegistrationSlots: 1, liveSlotsToCut: 0, plannedSlotsToCut: 0,
+  } });
+
+  snapshot.registration.lifetime_limit = 23;
+  const liveAhead = reported({ ...gate, snapshot, enrollment });
+  assert.deepEqual(liveAhead.blockers, ['unreviewed_registrations']);
+  assert.equal(liveAhead.capacity.liveRemainingRegistrations, 3);
+  assert.equal(liveAhead.capacity.additionalRegistrationSlots, 0);
+
+  snapshot.registration.lifetime_limit = 0;
+  const paused = reported({ ...gate, snapshot, enrollment });
+  assert.equal(paused.freeRolloutPass, true);
+  assert.equal(paused.capacity.liveRemainingRegistrations, 0);
+  assert.equal(paused.capacity.additionalRegistrationSlots, 1);
+});
+
+test('private rollout capacity shows reductions for an underfunded plan and separates existing obligations', () => {
+  const gate = inputFor(now, { ...scenario, reserveBudgetUsd: 2273.0103 });
+  const snapshot = { ...gate.snapshot, households: 25, family_separation_slots: 2,
+    registration: { ...gate.snapshot.registration, lifetime_limit: 23, used: 20 } };
+  const enrollment = { ...gate.enrollment, mode: 'limited', remainingRegistrations: 4, pendingHouseholds: 1 };
+  const report = reported({ ...gate, snapshot, enrollment });
+  assert.deepEqual(report.blockers, ['free_launch_reserve', 'unfunded_enrollment']);
+  assert.equal(report.capacity.maxFundedHouseholds, 29);
+  assert.equal(report.capacity.existingObligationsCovered, true);
+  assert.equal(report.capacity.remainingRegistrationsWithinPlan, 1);
+  assert.equal(report.capacity.additionalRegistrationSlots, 0);
+  assert.equal(report.capacity.liveSlotsToCut, 2);
+  assert.equal(report.capacity.plannedSlotsToCut, 3);
+
+  const commitments = reported({ ...gate, snapshot, enrollment: { ...enrollment, pendingHouseholds: 3 } });
+  assert.equal(commitments.capacity.existingObligationsCovered, false);
+  assert.equal(commitments.capacity.cashFundedRemainingRegistrations, 0);
+  assert.equal(commitments.capacity.liveSlotsToCut, 3);
+  assert.equal(commitments.capacity.plannedSlotsToCut, 4);
+
+  const noCash = reported(inputFor(now, { ...scenario, reserveBudgetUsd: 0 }));
+  assert.equal(noCash.capacity.reserveCoversFixedObligations, false);
+  assert.equal(noCash.capacity.existingObligationsCovered, false);
+});
+
+test('private rollout capacity requires fresh verified evidence and a reviewed digest', () => {
+  const gate = inputFor();
+  const reviewed = review(gate);
+  for (const [input, blocker, date = now] of [
+    [gate, 'reviewedRollout'],
+    [reviewed, 'stale_exposure_snapshot', new Date('2026-12-27T17:07:52Z')],
+    [review({ ...gate, snapshot: { ...gate.snapshot, households: -1 } }), 'invalid_exposure_snapshot'],
+    [review({ ...gate, snapshot: null }), 'missing_exposure_snapshot'],
+    [review({ ...gate, snapshot: { ...gate.snapshot, registration: null } }), 'unverified_registration_policy'],
+    [review({ ...gate, receiptBudget: { ...gate.receiptBudget, repeatReadsCovered: false } }), 'unbounded_receipt_reads'],
+    [review(inputFor(now, { ...scenario, freeServiceUsd: 0 })), 'missing_operating_cost'],
+  ]) {
+    assert.deepEqual(checkFreeRollout(input, date, { includeCapacity: true }), {
+      freeRolloutPass: false, blockers: [blocker], capacity: null,
+    });
+  }
 });
 
 test('receipt funding covers retained files and future uploads without charging spent lifetime bytes twice', () => {
@@ -387,15 +459,23 @@ test('rollout CLI prints just the decision and fixed blocker names', () => {
   const id = cli('--id-free-rollout', gate);
   assert.equal(id.status, 0);
   assert.equal(id.stdout.trim(), freeRolloutId(gate));
-  const run = input => spawnSync(process.execPath, ['scripts/pricing.mjs', '--check-free-rollout'], {
-    input: JSON.stringify(input), encoding: 'utf8',
-  });
-  assert.equal(run(review(gate)).status, 0);
-  const hold = run(review({ ...gate, expectedRevision: 'PRIVATE' }));
+  const check = cli('--check-free-rollout', review(gate));
+  assert.equal(check.status, 0);
+  assert.deepEqual(JSON.parse(check.stdout), { freeRolloutPass: true, blockers: [] });
+  const report = cli('--report-free-rollout', review(gate));
+  assert.equal(report.status, 0);
+  assert.equal(JSON.parse(report.stdout).capacity.maxFundedHouseholds, 296);
+  assert.doesNotMatch(report.stdout, new RegExp(gate.expectedRevision));
+  const unreviewed = cli('--report-free-rollout', gate);
+  assert.equal(unreviewed.status, 1);
+  assert.deepEqual(JSON.parse(unreviewed.stdout), { freeRolloutPass: false, blockers: ['reviewedRollout'], capacity: null });
+  const hold = cli('--check-free-rollout', review({ ...gate, expectedRevision: 'PRIVATE' }));
   assert.equal(hold.status, 1);
   assert.deepEqual(JSON.parse(hold.stdout), { freeRolloutPass: false, blockers: ['unverified_backend_release'] });
-  const invalid = run({ ...gate, PRIVATE: 'secret' });
-  assert.equal(invalid.status, 2);
-  assert.equal(invalid.stdout, '');
-  assert.doesNotMatch(invalid.stderr, /PRIVATE|secret/);
+  for (const mode of ['--check-free-rollout', '--report-free-rollout']) {
+    const invalid = cli(mode, { ...gate, PRIVATE: 'secret' });
+    assert.equal(invalid.status, 2);
+    assert.equal(invalid.stdout, '');
+    assert.doesNotMatch(invalid.stderr, /PRIVATE|secret/);
+  }
 });

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { example, freeExample, validateScenario, validateFreeScenario } from './pricing/households.mjs';
 import { checkEconomics, checkFreeLaunch, reviewExample, freeReviewExample, scenarioId, freeScenarioId } from './pricing/decision.mjs';
 
-const usage = 'Use --example, --example-free, or --html. With a private scenario on standard input, use --check, --report, --id, --html-input, --check-free, --report-free, or --id-free. For a deployed free rollout, use --example-provider-budget, --example-enrollment, --example-receipt-budget, --sql-free-rollout, --id-free-rollout and --check-free-rollout.';
+const usage = 'Use --example, --example-free, or --html. With a private scenario on standard input, use --check, --report, --id, --html-input, --check-free, --report-free, or --id-free. For a deployed free rollout, use --example-provider-budget, --example-enrollment, --example-receipt-budget, --sql-free-rollout, --id-free-rollout, --check-free-rollout or --report-free-rollout.';
 const sample = { scenario: example, evidence: reviewExample };
 
 async function readPrivateJson() {
@@ -96,9 +96,11 @@ async function main() {
       process.stdout.write(freeRolloutSnapshotSql());
       return;
     }
-    case '--check-free-rollout': {
+    case '--check-free-rollout':
+    case '--report-free-rollout': {
       const { checkFreeRollout } = await import('./pricing/free-rollout.mjs');
-      const result = checkFreeRollout(await readPrivateJson());
+      const input = await readPrivateJson();
+      const result = checkFreeRollout(input, new Date(), { includeCapacity: mode === '--report-free-rollout' });
       console.log(JSON.stringify(result, null, 2));
       process.exitCode = result.freeRolloutPass ? 0 : 1;
       return;
@@ -125,7 +127,7 @@ async function main() {
 
 main().catch(error => {
   const mode = process.argv[2];
-  if (mode === '--check-free-rollout' || mode === '--id-free-rollout') console.error('Invalid private free rollout input. See the pricing runbook.');
+  if (['--check-free-rollout', '--report-free-rollout', '--id-free-rollout'].includes(mode)) console.error('Invalid private free rollout input. See the pricing runbook.');
   else if (mode === '--sql-free-rollout') console.error('Could not prepare the free rollout snapshot query.');
   else console.error(error.message);
   process.exitCode = 2;

@@ -166,18 +166,22 @@ export function evaluateFreeLaunch(input) {
   if ((billableItems > 0 && !input.itemUsd) || (input.monthlyCallCap > 0 && !input.callUsd)) {
     blockers.push('missing_unit_cost');
   }
-  if (blockers.length) return { ...exposure, reserveCovered: null, fundedMonths: null, blockers };
+  if (blockers.length) return { ...exposure, reserveCovered: null, fundedMonths: null,
+    maxFundedHouseholds: null, reserveCoversFixedObligations: null, blockers };
 
   const itemCost = BigInt(billableItems) * units(input.itemUsd);
   const callCost = BigInt(input.monthlyCallCap) * units(input.callUsd);
   const bank = billing(input, units).bill(itemCost, callCost);
-  const service = BigInt(input.households) * units(input.freeServiceUsd);
+  const householdCost = units(input.freeServiceUsd);
+  const service = BigInt(input.households) * householdCost;
   const fixed = units(input.fixedUsd) + units(input.otherProviderUsd);
   const monthly = bank + service + fixed;
   const pending = units(input.pendingCostsUsd);
   const advances = bank * BigInt(input.extraBankInvoices) + units(input.otherProviderAdvanceUsd);
   const reserve = units(input.reserveBudgetUsd);
-  const required = 3n * monthly + pending + advances;
+  const fixedObligations = 3n * (bank + fixed) + pending + advances;
+  const required = fixedObligations + 3n * service;
+  const availableForHouseholds = reserve - fixedObligations;
   const display = amount => Number(amount) / Number(basis);
   if (reserve < required) blockers.push('free_launch_reserve');
   return {
@@ -186,7 +190,9 @@ export function evaluateFreeLaunch(input) {
     bankUsd: display(bank), serviceUsd: display(service), fixedUsd: display(fixed), monthlyCostUsd: display(monthly),
     pendingCostsUsd: display(pending), providerAdvancesUsd: display(advances), launchReserveUsd: display(required),
     shortfallUsd: display(max(0n, required - reserve)), reserveCovered: reserve >= required,
-    fundedMonths: Number(max(0n, reserve - pending - advances) / monthly), blockers,
+    fundedMonths: Number(max(0n, reserve - pending - advances) / monthly),
+    maxFundedHouseholds: Number(max(0n, availableForHouseholds) / (3n * householdCost)),
+    reserveCoversFixedObligations: availableForHouseholds >= 0n, blockers,
   };
 }
 

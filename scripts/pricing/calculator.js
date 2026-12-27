@@ -294,6 +294,10 @@ function renderFree(input) {
   get('freeRunway').textContent = result.fundedMonths === null ? '' :
     count(result.fundedMonths) + ' whole months funded after unpaid costs and ' +
       money(result.providerAdvancesUsd) + ' in extra provider payments. Recheck timing beyond month three.';
+  get('freeCapacity').textContent = result.maxFundedHouseholds === null ? '' :
+    !result.reserveCoversFixedObligations ? 'The reserve falls short of three months of fixed obligations, even before serving households.' :
+      'Cash funds up to ' + count(result.maxFundedHouseholds) +
+      (result.maxFundedHouseholds === 1 ? ' household' : ' households') + ' in total for three months at these costs.';
   const logins = result.billableItems === 1 ? 'billable bank login' : 'billable bank logins';
   const calls = result.monthlyCallCap === 1 ? 'billable call' : 'billable calls';
   get('freeSpend').textContent = count(result.billableItems) + ' ' + logins + ' and up to ' + count(result.monthlyCallCap) +
