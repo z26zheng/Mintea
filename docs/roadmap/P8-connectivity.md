@@ -728,10 +728,27 @@ Mintea skips explicitly pending, voided, and unfamiliar posting statuses.
 The importer recognizes Status, Transaction Status, Posting Status, Pending
 and Is Pending. Duplicate status or pending columns require review in the
 source file before importing.
-These rows stay out of date and decimal format detection. Transfer categories
-appear as review cues. Review and link transfer pairs in Activity after
-importing the relevant accounts. Notes, tags and report exclusions stay in
+These rows stay out of date and decimal format detection. Notes, tags and report exclusions stay in
 the source file. Importing a statement does not recalculate a manual balance.
+
+### Review transfer labels from a CSV
+
+A label such as **Credit Card Payment** in a regular CSV can describe a
+transfer or an expense. Check the warning in the preview and the receipt.
+Visible entries still count toward income or spending until classified.
+For example, a $100 payment imported on both sides can add $100 to both
+income and spending, even when the net total looks right.
+
+Choose **Review account in Activity** and open the entry. If only one side
+is available, check the statement and choose a category in a transfer group
+for a confirmed transfer. If both sides are present, verify the amount, dates
+and accounts before choosing **Match transfer** under **Actions**. If the
+label was wrong, categorize the purchase or income normally. No entry is
+hidden or paired from the CSV label alone.
+
+[Apple Card payments](#apple-card-monthly-csv) and
+[bank-marked transfers](#review-a-bank-statement) in structured files have
+their own checks.
 
 An amount header such as `Amount CAD`, `EUR Amount` or `Amount (€)` must
 agree with the destination, row currency and cell symbol. A dollar sign alone
