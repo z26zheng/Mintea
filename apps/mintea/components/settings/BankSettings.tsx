@@ -437,6 +437,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
   const exchangeBusy = plaidExchangeReviewBusy(exchangeReview);
   const pausedReview = enrollmentPaused && !!exchangeReview;
   const awaitingConfirmation = exchangeReview?.phase === 'awaiting-confirmation';
+  const reviewingIssuance = exchangeReview?.phase === 'link-issuance-review';
   useLayoutEffect(() => {
     confirmationView.current = focused && topic === 'connections' && exchange ? {} : null;
     return () => { confirmationView.current = null; };
@@ -477,7 +478,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
       const revision = exchange.getRevision();
       const refreshed = await readSavedConnections();
       if (!sameCheck() || review === undefined || exchange.read() !== review || exchange.getRevision() !== revision) return;
-      const saved = status === 'pending' && review?.phase === 'pending'
+      const saved = status === 'pending' && (review?.phase === 'pending' || review?.phase === 'link-issuance-review')
         ? { store: exchange, review, revision, snapshot: bankConnectionSnapshot(refreshed) } : null;
       setCheckedExchange({ store: exchange, review, status, saved });
     } catch {
@@ -610,6 +611,9 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
           {exchangeReview?.phase !== 'recovering' ? <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-600 dark:text-ink-300">
             {exchangeReview?.phase === 'exchanging' ? 'Mintea is checking the result with your bank.'
               : exchangeReview?.phase === 'saved' ? 'The bank connection was saved. Find it above, then use Refresh banks to import available accounts and activity.'
+                : reviewingIssuance ? (checked?.review === exchangeReview && checked.status === 'none'
+                  ? 'This check found no unfinished authorization. The earlier attempt may still count toward your household connection limit.'
+                  : 'The earlier Link attempt may have used a household connection slot. Check your saved connections before starting again.')
                 : awaitingConfirmation ? enrollmentPaused
                   ? 'New live bank connections are paused. You can retry this same connection here. Mintea will check whether it can finish.'
                   : 'This connection is unconfirmed. Keep Mintea open and retry here to check or finish the same setup.'

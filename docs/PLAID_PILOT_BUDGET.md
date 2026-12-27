@@ -151,9 +151,15 @@ authorize the first exchange. A pause still blocks new exchanges.
 A successful retry saves the authorization locally. Use **Refresh banks**
 to import available accounts and activity. If the retry expires or the
 outcome needs review, use **Check bank connections** and, where available,
-**Finish saved authorization**. If the Link token reply was lost before
-bank sign-in, there is no public token to retry. Inspect unresolved attempts
-before starting another Link.
+**Finish saved authorization**.
+
+If the Link token reply was lost before bank sign-in, there is no public
+token to retry. Mintea asks the reader to check Bank connections before
+starting again. A result with no pending authorization cannot clear an
+unregistered reservation. It only describes available authorization
+evidence. Acknowledging that review allows a new request, which can spend
+another slot. Inspect unresolved attempts first. A verified Sandbox
+household can restart without spending any live allowance.
 
 A fresh exchange marks its own start used, spends another dispatch
 unit and records a recovery lease in the same transaction. Exact retries
