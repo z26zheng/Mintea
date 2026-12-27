@@ -2,7 +2,7 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const maxUploadBytes = 5 * 1024 * 1024;
+export const maxUploadBytes = 5 * 1024 * 1024;
 const decimalScale = 10_000n;
 const bytesPerGb = 1_000_000_000n;
 const integerMinimums = {

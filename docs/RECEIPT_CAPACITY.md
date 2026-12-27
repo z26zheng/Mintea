@@ -23,4 +23,37 @@ The synthetic example forecasts 4,800 retained 1 MiB files for 100 households. I
 
 Additional monthly cost prices only forecast bytes above already funded capacity. Omit a rate if it is unknown. The total will be `null` if an exceeded pool is missing a rate. Recalculate after any plan upgrade using its included capacity and marginal rates. Add any incremental plan fee separately, then include the estimated receipt cost once in the free-service budget. Leave costs already included in existing overhead out of the increment.
 
-The estimate does not enforce a server quota or retention policy. Any future guard should govern new uploads while preserving authorized access to prior attachments and the ability to delete them. Retention months are a planning assumption, never a scheduled deletion. Android and iOS can read receipt images locally for OCR, and scanning a new local image does not require attaching it. OCR on an existing saved image can reuse the downloaded preview. [Native receipt reader](../apps/mintea/lib/receiptScan.native.ts), [receipt dialog](../apps/mintea/components/TransactionReceipt.tsx), [Android receipt workflow](ANDROID_RECEIPTS.md), [object removal and retry](../supabase/functions/_shared/receiptStorage.ts)
+Retention months are a planning assumption. Mintea never schedules deletion based on this estimate. Android and iOS can read receipt images locally for OCR. A local scan does not require an attachment. OCR on an existing saved image can reuse the downloaded preview. [Native receipt reader](../apps/mintea/lib/receiptScan.native.ts) · [Receipt dialog](../apps/mintea/components/TransactionReceipt.tsx) · [Android receipt workflow](ANDROID_RECEIPTS.md) · [Object removal and retry](../supabase/functions/_shared/receiptStorage.ts)
+
+## Limit new attachments
+
+The [server allowance](../supabase/migrations/20261227150000_limit_receipt_storage.sql) covers new uploads across the service. It starts inactive to preserve ordinary upgrades. Once activated, each new reservation spends the file’s actual byte count, up to 5 MiB, when its database transaction commits. Both upload paths use the same limit. Two simultaneous uploads cannot spend the same bytes. An exact retry of a gallery reservation uses no additional bytes.
+
+An interrupted upload and a later deletion do not restore the allowance. A new reservation may still need space while Storage reconciles a previous attempt. Existing files remain readable and removable by authorized owners. A pause leaves local scanning, price entry and transaction editing available. The app preserves an unsaved selection while the dialog stays open and offers an explicit retry.
+
+### Set a funded limit
+
+Reconcile the provider’s actual storage and transfer meters first. Cover files outside Mintea, orphaned objects, work in progress and a safety buffer. Check costs over the full retention horizon. The allowance limits new stored bytes. It cannot cap repeated reads, authentication, rejected traffic or other provider charges. Verify these independently.
+
+For a bounded pilot, an authorized operator can activate a closed allowance in a private owner session. **Activation is permanent.** Rehearse on a disposable installation before changing a deployed policy.
+
+```sql
+update mintea_receipt_budget.policy
+set activated = true, lifetime_limit_bytes = 0
+where singleton and not activated
+returning activated, lifetime_limit_bytes, used_bytes;
+```
+
+Run the [funded rollout check](BANK_COST_RECONCILIATION.md#budget-for-receipts) with the proposed additional bytes. After approval, use that worksheet’s `plannedRemainingBytes` for `approved_remaining` and the same snapshot’s counters for the reviewed values.
+
+```sql
+update mintea_receipt_budget.policy
+set lifetime_limit_bytes = used_bytes + :'approved_remaining'::bigint
+where singleton and activated
+  and used_bytes = :'reviewed_used'::bigint
+  and lifetime_limit_bytes = :'reviewed_limit'::bigint
+  and :'approved_remaining'::bigint >= 0
+returning activated, lifetime_limit_bytes, used_bytes;
+```
+
+If no row changes, review fresh evidence. Repeat the check against the new limits. To pause new reservations, set the active limit to zero and leave the policy row and usage intact. An already reserved file can finish. Reconcile files, costs and remaining capacity before each increase. There is no monthly reset.

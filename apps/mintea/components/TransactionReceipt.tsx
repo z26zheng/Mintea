@@ -57,10 +57,11 @@ const receiptUploadInstructions = new Set([
   'Verify your authenticator to access Mintea.',
 ]);
 
-function receiptUploadFailure(error: unknown, offline: boolean, reviewing: boolean, retired: boolean) {
+function receiptUploadFailure(error: unknown, offline: boolean, reviewing: boolean, condition: 'retired' | 'paused' | null) {
   const message = error instanceof Error ? error.message : '';
   const kept = reviewing ? 'Your selected file and item edits are still here.' : 'Your selected file is still here.';
-  if (retired) return `The upload was cleared. Choose Save receipt to start a new upload. ${kept}`;
+  if (condition === 'retired') return `The upload was cleared. Choose Save receipt to start a new upload. ${kept}`;
+  if (condition === 'paused') return `Adding new receipt attachments is paused. You can still open existing receipts. ${kept}`;
   if (receiptUploadInstructions.has(message)) return `${message} ${kept}`;
   if (offline) return `We couldn’t confirm the upload. Reconnect and choose Save receipt again. ${kept}`;
   if (message === 'Failed to send a request to the Edge Function') {
@@ -187,9 +188,10 @@ function Preview({ receipt, file, onBack, backDisabled, busy, sharing, scanning,
 
 // Retain the file selection above the browser file-picker portal. A financial
 // access recheck can suspend the portal without losing the selection.
-export function TransactionReceipt({ transactionId, initiallyAdding = false, canAttach = true, scanTarget, scanCategoryStatus, onClose }: {
+export function TransactionReceipt({ transactionId, initiallyAdding = false, canAttach = true, canEnterReceiptItems = false,
+  scanTarget, scanCategoryStatus, onClose }: {
   transactionId: string; initiallyAdding?: boolean; canAttach?: boolean; scanTarget?: ReceiptScanTarget;
-  scanCategoryStatus?: ReceiptScanCategoryStatus; onClose: () => void;
+  canEnterReceiptItems?: boolean; scanCategoryStatus?: ReceiptScanCategoryStatus; onClose: () => void;
 }) {
   const { client, session, sessionScope, isCurrentSession } = useAuth();
   const navigation = useNavigation();
@@ -574,9 +576,13 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   const receiptUploadError = currentUpload?.selection === picked ? upload.error : null;
   const retired = receiptUploadError instanceof EdgeFunctionResponseError && receiptUploadError.status === 409 &&
     receiptUploadError.code === 'receipt_upload_retired';
+  const paused = receiptUploadError instanceof EdgeFunctionResponseError && receiptUploadError.status === 503 &&
+    receiptUploadError.code === 'receipt_upload_paused';
   const uploadableFile = useRef<{ selection: StagedReceipt; retired: boolean } | null>(null);
   uploadableFile.current = canUpload && adding && !busy && !discard && picked ? { selection: picked, retired } : null;
-  const uploadError = receiptUploadError != null ? receiptUploadFailure(receiptUploadError, offline, reviewIsCurrent, retired) : null;
+  const uploadError = receiptUploadError != null
+    ? receiptUploadFailure(receiptUploadError, offline, reviewIsCurrent, retired ? 'retired' : paused ? 'paused' : null)
+    : null;
   const error = fileError ?? (reviewIsCurrent ? null : uploadError) ?? open.error?.message ?? share.error?.message ?? rename.error?.message;
   const progress = scanning ? 'Reading item prices on this device…' : uploading ? 'Uploading receipt…' :
     open.isPending ? 'Opening receipt…' : share.isPending ? 'Preparing receipt to share…' :
@@ -695,7 +701,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     if (!scanIsCurrent(session)) return;
     const work: LocalWork = { kind: 'scan' };
     localWork.current = work;
-    clearActionErrors({ keepUpload: retired });
+    clearActionErrors({ keepUpload: retired || paused });
     setScanning(true);
     try {
       const image = typeof source === 'function' ? await source() : source;
@@ -769,8 +775,9 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   ) : null;
   const verifyReceiptAccess = !offline && receipts.isError;
   const unsavedScanFile = reviewTarget && !scanReview?.preview ? picked : null;
+  const saveReceiptLabel = paused ? 'Try saving again' : 'Save receipt';
   const primaryAction = adding && picked ? (
-    <Button label="Save receipt" loading={uploading} disabled={busy || !canUpload}
+    <Button label={saveReceiptLabel} loading={uploading} disabled={busy || !canUpload}
       onPress={() => savePickedReceipt(picked, retired)} />
   ) : galleryReady && canAttach ? (
     <Button label="Add a receipt" disabled={busy} onPress={() => { clearActionErrors(); setAdding(true); }} />
@@ -781,12 +788,14 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
       initialScannedText={scanReview.text} sourcePicture={scanReview.picture} existingCount={0} existingSubtotal={0n} incompleteDraft={false}
       attachmentAction={unsavedScanFile ? (
         <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
-          <Text className={detail}>Adding items clears the selected file. To keep it on this purchase, save the receipt first.</Text>
-          {offline ? <Text className={detail}>Reconnect to save the receipt.</Text> : verifyReceiptAccess ? (
+          <Text className={detail}>{paused
+            ? 'You can add these items without an attachment. Adding items clears the selected file.'
+            : 'Adding items clears the selected file. To keep it on this purchase, save the receipt first.'}</Text>
+          {offline ? <Text className={detail}>{paused ? 'Reconnect to check if uploads have resumed.' : 'Reconnect to save the receipt.'}</Text> : verifyReceiptAccess ? (
             <ErrorNotice message="Could not verify receipt access." onRetry={() => { void receipts.refetch(); }} />
           ) : !canUpload ? <Text accessibilityLiveRegion="polite" className={detail}>Checking receipt access…</Text> : null}
           {uploadError ? <ErrorNotice message={uploadError} /> : null}
-          <Button label="Save receipt" variant="secondary" className="self-start" loading={uploading}
+          <Button label={saveReceiptLabel} variant="secondary" className="self-start" loading={uploading}
             disabled={busy || !canUpload} onPress={() => savePickedReceipt(unsavedScanFile, retired)} />
         </View>
       ) : null}
@@ -820,7 +829,9 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
       {scanning ? <ReceiptEntryControl>
         <Button label="Cancel reading" variant="secondary" onPress={cancelLocalWork} />
       </ReceiptEntryControl> : null}
-      {offline ? <ErrorNotice message={adding ? 'You can choose a receipt now. Reconnect to save it.' : 'Reconnect to check your receipts.'} /> : null}
+      {offline ? <ErrorNotice message={adding ? (paused
+        ? 'Reconnect to check if uploads have resumed.'
+        : 'You can choose a receipt now. Reconnect to save it.') : 'Reconnect to check your receipts.'} /> : null}
       {!adding && offline ? (canAttach ? <Button label="Choose a receipt" variant="secondary" disabled={busy}
         onPress={() => { setPanel(null); setAdding(true); }} /> : null) :
         !adding && receipts.isPending ? <Text accessibilityLiveRegion="polite" className={detail}>Checking receipts…</Text> :
@@ -905,13 +916,18 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
                 </View>
                 {canReadSelectedFile ? (
                   <View className="gap-2">
-                    <Text className={detail}>Reading prices is optional. Mintea reads the picture offline and shows you the results to review. To upload the file, choose Save receipt.</Text>
+                    <Text className={detail}>{paused
+                      ? 'You can still read item prices on this device and review them without attaching the file.'
+                      : 'Reading prices is optional. Mintea reads the picture offline and shows you the results to review. To upload the file, choose Save receipt.'}</Text>
                     <ReceiptEntryControl>
                       <Button label="Read item prices on this device" variant="secondary" disabled={busy} loading={scanning}
                         onPress={() => { void readImage(selectedImage); }} />
                     </ReceiptEntryControl>
                   </View>
                 ) : null}
+                {paused && canEnterReceiptItems ? <Text className={detail}>
+                  You can also close Receipts and choose Calculate from receipt under Actions to enter prices by hand.
+                </Text> : null}
                 {selectedImage ? scanCategoryNotice : null}
                 {verifyReceiptAccess ? <ErrorNotice message="Could not verify receipt access." onRetry={() => { void receipts.refetch(); }} /> : null}
                 <ReceiptEntryControl first={!canReadSelectedFile && !verifyReceiptAccess}>
@@ -932,7 +948,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
                 <Button ref={filePicker} label="Choose a file" variant="secondary" disabled={busy} onPress={() => { void choose(); }} />
               </>
             )}
-            {!scanning ? <Button label="Cancel" variant="ghost" disabled={busy} onPress={() => {
+            {!scanning ? <Button label={paused ? 'Back to receipts' : 'Cancel'} variant="ghost" disabled={busy} onPress={() => {
               if (picked) setDiscard('receipt');
               else { clearActionErrors(); setAdding(false); }
             }} /> : null}

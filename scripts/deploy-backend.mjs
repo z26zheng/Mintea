@@ -2,7 +2,6 @@
 // Run from the project root on the main branch deployment job. Never install
 // old-schema workers after starting an upgrade, including on a failed retry.
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { appendFileSync, copyFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -12,8 +11,11 @@ import project from './production-supabase.json' with { type: 'json' };
 import { balanceCoverageGuard, plaidBalanceCostGuard, propertyEstimateGuard, propertyEstimateRelease } from './release/balance-coverage.mjs';
 import { categorySuggestionGuard } from './release/category-suggestion.mjs';
 import { manualCaptureSkipApplied, manualRuleGuard, manualRulesApplied, withManualRules } from './release/manual-account-rules.mjs';
+import { migrationDigest } from './release/migration-digest.mjs';
 import { checkMigrationHistory, pushMigrations } from './release/migration-history.mjs';
 import { plaidExchangeGuard, plaidPilotGuard } from './release/plaid-exchange.mjs';
+import { receiptBudgetGuard } from './release/receipt-budget.mjs';
+import { registrationBudgetGuard } from './release/registration-budget.mjs';
 import { serviceConsentGuard } from './release/service-consent.mjs';
 import { subscriptionRateReviewGuard } from './release/subscription-rate-review.mjs';
 import { transactionMoveGuard } from './release/transaction-move.mjs';
@@ -247,15 +249,6 @@ export function confirmRevision(run, env) {
   }
 }
 
-// Check each stored body without invoking it as the deployment role. Match
-// by name because earlier migrations can define several functions.
-function migrationDigest(filename, name, schema = 'public', transform = (body) => body) {
-  const source = readFileSync(new URL('../supabase/migrations/' + filename, import.meta.url), 'utf8');
-  const definitions = [...source.matchAll(/create (?:or replace )?function (\w+)\.(\w+)\([\s\S]*?as \$\$([\s\S]*?)\$\$;/gi)]
-    .filter(([, namespace, candidate]) => namespace === schema && candidate === name);
-  if (definitions.length !== 1 || !definitions[0][3]) throw new Error('Expected one body for ' + name + ' in ' + filename);
-  return createHash('sha256').update(transform(definitions[0][3].replaceAll('\r\n', '\n'))).digest('hex');
-}
 const previousCaptureRpc = 'public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text)';
 const skipRulesCaptureRpc = 'public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text,boolean)';
 const skipRulesCaptureDigest = migrationDigest('20261227130000_skip_manual_rules_for_capture.sql', 'capture_manual_transaction');
@@ -439,6 +432,8 @@ const deletionRecoveryMigration = '20261226231500_fence_interrupted_native_accou
 export const releasedSchemaSql = `
   select public.mintea_release_version() as contract,
     to_regprocedure('public.mintea_hold_upgrade_writes()') is null as released,
+    (${registrationBudgetGuard(migrationDigest)}) as registration_budget_guard,
+    (${receiptBudgetGuard(migrationDigest)}) as receipt_budget_guard,
     exists (
       select 1 from pg_catalog.pg_trigger
       where tgrelid = 'public.recurring_bill_plans'::regclass
@@ -1972,6 +1967,12 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   if (schema.length !== 1 || schema[0]?.contract !== release || schema[0]?.released !== true
       || schema[0]?.bill_guard !== true || schema[0]?.deletion_guard !== true || schema[0]?.capture_guard !== true) {
     throw new DeploymentError('The expected Mintea schema was not released. Keep the current workers in place.');
+  }
+  if (schema[0].registration_budget_guard !== true) {
+    throw new DeploymentError('Could not verify the registration allowance and status permissions. Keep the current workers in place.');
+  }
+  if (schema[0].receipt_budget_guard !== true) {
+    throw new DeploymentError('Could not verify the receipt storage allowance and reservation guards. Keep the current workers in place.');
   }
   if (schema[0].deletion_recovery_guard !== true) {
     throw new DeploymentError('Could not verify interrupted account deletion recovery. Keep the current workers in place.');

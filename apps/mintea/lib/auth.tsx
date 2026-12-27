@@ -62,7 +62,7 @@ export type SignUpResult = { status: 'signed-in' } | { status: 'confirmation-req
 export class AuthActionError extends Error {
   readonly needsConfirmation: boolean;
 
-  constructor(message: string, needsConfirmation = false) {
+  constructor(message: string, needsConfirmation = false, readonly checkRegistration = false) {
     super(message);
     this.needsConfirmation = needsConfirmation;
   }
@@ -501,7 +501,7 @@ async function requestConfirmation(email: string, password: string | null, invit
               [[NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, null], [INTENT_KEY, null]], matches()).catch(() => false)) {
           await writeAuthTaskIntent(null, current);
         }
-        throw friendlyAuthError(error, message);
+        throw friendlyAuthError(error, message, password !== null);
       }
       if (data.session) {
         const next = data.session;
@@ -2602,7 +2602,7 @@ function invalidCredentials({ code, message }: { code?: string; message: string 
   return code === 'invalid_credentials' || message.toLowerCase().includes('invalid login credentials');
 }
 
-function friendlyAuthError({ code, message }: { code?: string; message: string }, fallback: string): AuthActionError {
+function friendlyAuthError({ code, message }: { code?: string; message: string }, fallback: string, checkRegistration = false): AuthActionError {
   const lower = message.toLowerCase();
   if (invalidCredentials({ code, message })) {
     return new AuthActionError('That email and password combination is not right.');
@@ -2632,7 +2632,7 @@ function friendlyAuthError({ code, message }: { code?: string; message: string }
   if (lower.includes('failed to fetch') || lower.includes('network')) {
     return new AuthActionError('Check your internet connection and try again.');
   }
-  return new AuthActionError(fallback);
+  return new AuthActionError(fallback, false, checkRegistration);
 }
 
 /** Public routes also render in a demo-only build without an auth provider. */

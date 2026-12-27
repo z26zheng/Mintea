@@ -1256,11 +1256,12 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   }, [bankRequestIsCurrent, dialog, focused, loadError, pending]);
   const receiptCategory = categories.data?.find(({ id }) => id === candidate?.category_id);
   const receiptCategoryGroup = categoryTree.data?.find((group) => group.id === receiptCategory?.group_id);
-  const canScanReceipt = receiptTextReader.available && receiptEligible && suggestionAccount && session && candidate &&
+  const canEnterReceiptItems = receiptEligible && suggestionAccount && session && candidate &&
     accounts.isSuccess && transaction.isSuccess &&
     suggestionAccount.household_id === candidate.household_id && !suggestionAccount.deleted_at &&
     !pending && review && !review.dirty && !staleSnapshot &&
     canCalculateReceiptItems(candidate, receiptCategoryGroup?.type ?? null);
+  const canScanReceipt = receiptTextReader.available && canEnterReceiptItems;
   const receiptCategoriesReady = categories.isSuccess && categoryTree.isSuccess &&
     !categories.isPlaceholderData && !categoryTree.isPlaceholderData && (!candidate?.category_id || receiptCategoryGroup);
   const receiptScanScope = canScanReceipt && receiptCategoriesReady
@@ -2724,6 +2725,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
           <DialogFocusReturn fallback={receiptsTrigger} />
           <TransactionReceipt key={record.id} transactionId={record.id} initiallyAdding={addReceiptOnOpen}
             canAttach={receiptEligible}
+            canEnterReceiptItems={Boolean(canEnterReceiptItems && receiptCategoriesReady && focused && !splitOpen)}
             scanCategoryStatus={scanCategoryStatus}
             scanTarget={receiptScanScope && focused && !splitOpen ? {
               key: receiptScanScope, currency: record.currency, postedCents: record.amount_cents,

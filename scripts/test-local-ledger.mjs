@@ -8,6 +8,8 @@ import { categorySuggestionFixtureSql, checkReviewedCategorySuggestions } from '
 import { checkManualAccountRules } from './local-ledger-manual-rules.mjs';
 import { checkPlaidPilotBudget, plaidPilotFixtureSql } from './local-ledger-plaid-pilot.mjs';
 import { propertyBudgetFixtureSql, checkPropertyBudget } from './local-ledger-property-budget.mjs';
+import { checkReceiptBudget, receiptBudgetFixtureSql } from './local-ledger-receipt-budget.mjs';
+import { checkRegistrationBudget, registrationBudgetFixtureSql } from './local-ledger-registration-budget.mjs';
 import { checkSubscriptionRates, subscriptionRateFixtureSql } from './local-ledger-subscription-rates.mjs';
 
 const core = new URL('../packages/core/src/', import.meta.url);
@@ -175,6 +177,8 @@ const fixtureSql = `
   ${categorySuggestionFixtureSql}
   ${plaidPilotFixtureSql}
   ${propertyBudgetFixtureSql}
+  ${receiptBudgetFixtureSql}
+  ${registrationBudgetFixtureSql}
   ${subscriptionRateFixtureSql}
   ${readFileSync(new URL('pilot.sql', bankFeedFixtures), 'utf8')}
   ${readFileSync(new URL('postgrest.sql', bankFeedFixtures), 'utf8')}
@@ -2409,6 +2413,14 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   await checkPlaidPilotBudget({ client, readers, service, householdId, outsiderHome,
     setGate: setVisibilityGate, waitForLock: waitForVisibilityLock, loseReply, signal });
   await checkPropertyBudget({ client, readers, service, householdId, outsiderHome, signal, loseReply });
+  await checkRegistrationBudget({ client, readers, service, householdId, signal,
+    setGate: setVisibilityGate, waitForLock: waitForVisibilityLock });
+  const receiptAccount = await account(owner, householdId, 'Receipt allowance fixture checking', 'private');
+  const { transaction_id: galleryTransaction } = await expense(owner, receiptAccount, 'Fixture gallery receipt');
+  const { transaction_id: legacyTransaction } = await expense(owner, receiptAccount, 'Fixture legacy receipt');
+  await checkReceiptBudget({ service, householdId, userId: readers.owner.id,
+    transactionIds: [galleryTransaction, legacyTransaction], signal,
+    setGate: setVisibilityGate, waitForLock: waitForVisibilityLock });
 }
 
 async function checkPlaidBalanceCosts({ client, readers, service, householdId, outsiderHome, setGate, waitForLock, signal }) {
