@@ -252,19 +252,20 @@ and returns a status of `suppressed`, `log-only` or `accepted`. Provider accepta
 cannot confirm inbox delivery. Delivery logs omit message text, addresses,
 provider IDs and retry keys.
 
-Product alerts require email opt-in in Alerts. The dispatcher rechecks
-preferences and active conditions before sending. The server uses the durable
+In **Alerts → Preferences**, the four optional email topics start off.
+They share one allowance per recipient of one message in any 24 hours
+and three in any seven days. Auth email and sensitive Family access notices
+are independent. Keep standalone welcome mail off for launch.
+The dispatcher rechecks preferences and active conditions before sending. The server uses the durable
 `notifications` and `notification_deliveries` tables. The local browser fixture
 for the first alert paths is available at `/dev/notifications`: trigger the
 over-budget/unallocated-income path, trigger family-member joined and left, then
 queue the unread alerts. The page uses mock data and reports the outbox keys in
-log-only mode; it does not contact Resend or deliver to Gmail. Real alert email
-requires the notification migration and Edge Functions to be deployed in a
-controlled environment with `MINTEA_NOTIFICATION_EMAIL_ENABLED=true` and
-`EMAIL_DELIVERY_MODE=send` set on the Edge runtime. The live dispatcher returns
-a retryable pause and preserves queued alerts when either setting disables
-sending. The local mock queue and the live condition evaluator remain
-available with delivery paused.
+log-only mode. It does not contact Resend. Follow the [delivery settings](docs/RELEASE.md#delivery-settings)
+for the two independent switches, unsubscribe secret, signed feedback and
+cleanup. Keep sending paused until each [release check](docs/roadmap/P11-notifications.md#customer-email-release-plan)
+passes. Paused dispatchers preserve the queue while the local fixture and
+live condition evaluator remain available.
 
 ### 6. Run it
 

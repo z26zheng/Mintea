@@ -512,5 +512,6 @@ revocation separately on the configured release build.
 - Every *needs attention* condition in the product appears in exactly one place.
 - No notification names an account, institution, amount or count the recipient
   is not entitled to see.
-- A user who reads something in-app does not then receive it by email.
+- Reading a routine alert before handoff prevents its optional email.
+  Required account and Family access notices follow their own rules.
 - A daily evaluation that runs twice does not notify twice.
