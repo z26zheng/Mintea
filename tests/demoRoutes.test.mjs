@@ -1042,7 +1042,7 @@ test('a signed-out removed-account deep link returns to Accounts without carryin
   assert.equal(authFlow.nativeAccountReturnPath('mintea://accounts?reviewRemoved=1'), '/accounts');
 });
 
-test('deletion information renders with accessible headings and routes only into account review', () => {
+test('deletion information offers account review and a private status check in configured builds', () => {
   const { layout, AccountAccessScene, ReportingTimeZoneBoundary } = loadRoot('web', {});
   const route = layout({ children: createElement('p', null, 'public resource'), route: { name: 'delete-account' } });
   assert.equal(findElement(route, AccountAccessScene), undefined);
@@ -1053,7 +1053,10 @@ test('deletion information renders with accessible headings and routes only into
     const authTask = authFlow.createAuthTask();
     authTask.suppress();
     const { default: DeletionInformation } = loadRoute('app/delete-account.tsx', {
-      'expo-router': { useFocusEffect: empty },
+      'expo-router': { useFocusEffect: empty, useIsFocused: () => true },
+      '../components/ui': { Button: ({ label }) => createElement('button', null, label) },
+      '../lib/deletionReceipt': { deletionReceiptLogin: () => null },
+      '../lib/requestDeadline': { withRequestDeadline },
       'react-native': { Platform: { OS: platform }, ScrollView: pass, View: pass,
         useWindowDimensions: () => ({ width: 320, fontScale: 2 }), Text: ({ accessibilityRole, 'aria-level': level, children }) =>
           createElement(accessibilityRole === 'header' ? `h${level}` : 'p', null, children) },
@@ -1080,6 +1083,7 @@ test('deletion information renders with accessible headings and routes only into
     assert.doesNotMatch(html, /<form|<input|confirm=true|mailto:/);
     const review = links.find(({ href }) => href === '/security/delete-account');
     assert.equal(Boolean(review), configured);
+    assert.equal(html.includes('<button>Check deletion status</button>'), configured);
     assert.equal(authTask.peek(), null);
     if (review) {
       review.onPress();
@@ -1121,6 +1125,7 @@ test('the signed-out public guides show the configured contact on web and native
       '../lib/supabase': { isSupabaseConfigured: false }, '../lib/theme': theme, '../lib/useDismiss': { useDismiss: () => empty },
       '../lib/workspaceCommands': { workspaceCommands: [] }, './PublicResources': resources,
       '../components/PublicResources': resources, './ui': { DecorativeIcon: empty }, ...billGuideComponents,
+      '../components/ui': { Button: empty }, '../lib/deletionReceipt': {}, '../lib/requestDeadline': { withRequestDeadline },
     };
     const { Guide } = loadRoute('components/Guide.tsx', modules);
     const { default: DeleteAccount } = loadRoute('app/delete-account.tsx', modules);

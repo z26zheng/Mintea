@@ -11,6 +11,7 @@ import { settingsAccountDeletionKey } from '../../components/settings/settingsMu
 import { Button, Card, ErrorNotice, Field, ModalHeader, Screen } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
 import { canConfirmDeletion, deletionBlocked, deletionScopeMatches, isDeletionStatus } from '../../lib/deletionReview';
+import { checkDeletionReceipt, deletionReceiptLogin, forgetDeletionReceipt, readDeletionReceipt, rememberDeletionReceipt } from '../../lib/deletionReceipt';
 import { withRequestDeadline } from '../../lib/requestDeadline';
 import { useRouteModal } from '../../lib/routeModal';
 import { useDismiss } from '../../lib/useDismiss';
@@ -66,8 +67,10 @@ export default function DeleteAccountRoute() {
             <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-700 dark:text-ink-200">
               {title}{' '}{deviceDeletion.cleared ? deviceCopiesRemoved : 'Removal of device plans hasn’t been confirmed.'}
             </Text>
-            {deviceDeletion.status === 'unconfirmed' || !deviceDeletion.cleared ?
-              <Button label="Get help with deletion" onPress={() => router.push('/delete-account')} /> : null}
+            {deviceDeletion.status === 'unconfirmed' || !deviceDeletion.cleared ? (
+              <Button label={deviceDeletion.status === 'unconfirmed' ? 'Check deletion status' : 'Get help with deletion'}
+                onPress={() => router.push('/delete-account')} />
+            ) : null}
             <Button label="Go to sign in" variant="secondary" onPress={() => router.replace('/(auth)/sign-in')} />
           </Card>
         </ScrollView>
@@ -129,7 +132,7 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
   deviceDeletionStatus?: DeletionStatus;
   clearDeviceDeletion: () => void;
 }) {
-  const { client, session, sessionScope, signOut } = useAuth();
+  const { client, session, sessionScope, isCurrentSession, signOut } = useAuth();
   const focused = useIsFocused();
   const router = useRouter();
   const openRouteModal = useRouteModal();
@@ -326,14 +329,22 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
         await deletionCredential();
         requireCurrentReview(reviewed);
 
+        const login = deletionReceiptLogin(session);
+        const receipt = login ? await withRequestDeadline(
+          (signal) => rememberDeletionReceipt(login, () => !signal.aborted && sameSessionScope() && active.current && isCurrentSession()),
+          'Could not save a deletion receipt.', 3_000,
+        ).catch(() => null) : null;
+        if (receipt) await deletionCredential();
+        requireCurrentReview(reviewed);
         if (reportDeletion) reportDeletion('pending');
-        else if (Platform.OS !== 'web') reportDeletion = trackDeviceDeletion('pending', removedDeviceCopies);
+        else if (receipt || Platform.OS !== 'web') reportDeletion = trackDeviceDeletion('pending', removedDeviceCopies);
         const { reviewRevision } = reviewed.preview;
         dispatched = true;
-        const result = await withRequestDeadline((signal) => deleteAccount(client, credential, reviewRevision, signal),
+        const result = await withRequestDeadline((signal) => deleteAccount(client, credential, reviewRevision, signal, receipt ?? undefined),
           'Mintea stopped waiting for account deletion. Check its status before retrying.', deletionDeadlineMs);
         if (result.deleted !== true) throw new Error('Deletion couldn’t be confirmed. Review the current status before retrying.');
         confirmedDeleted = true;
+        if (receipt) void forgetDeletionReceipt(receipt).catch(() => {});
         reportDeletion?.('deleted');
         return { userId: user, householdId: cleanupHouseholdId, deviceCopiesRemoved: Boolean(deviceRemoval), report: reportDeletion };
       } catch (error) {
@@ -410,6 +421,24 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
     setConfirmation(null);
     setStatusUnverified(false);
     try {
+      const login = deletionReceiptLogin(session);
+      const receipt = login ? await readDeletionReceipt(login).catch(() => null) : null;
+      if (!stillCurrent(before)) return;
+      if (receipt) {
+        const verified = await withRequestDeadline((signal) => checkDeletionReceipt(receipt, signal), reviewTimeout).catch(() => false);
+        if (!stillCurrent(before)) return;
+        if (verified) {
+          const householdId = await devicePlanHousehold(user) ?? (Platform.OS === 'web'
+            ? undefined : await readDevicePlanCleanup(user).catch(() => undefined));
+          if (await readDeletionReceipt(login).catch(() => null) !== receipt || !stillCurrent(before)) return;
+          const report = trackDeviceDeletion('deleted', removedDeviceCopies);
+          const deletion = { userId: user, householdId, deviceCopiesRemoved: removedDeviceCopies, report };
+          void forgetDeletionReceipt(receipt).catch(() => {});
+          setCompleted(deletion);
+          await finish(deletion);
+          return;
+        }
+      }
       if (generation) {
         const recoveryCurrent = () => stillCurrent(before) && getUnconfirmedDeviceRemovalGeneration(user) === generation;
         const credential = await deletionCredential();

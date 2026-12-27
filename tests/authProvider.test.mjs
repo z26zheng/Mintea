@@ -244,6 +244,7 @@ function authProvider(path, first, callback, {
       return openBrowser ? openBrowser() : browserOpen.promise;
     } },
     '@mintea/core': { authenticatorErrorMessage, isAuthenticatorCode, parseAuthLink, readMfaStatus: readAssurance ? readMfaStatus : async () => mfaStatus, getDeviceTimeZone: () => 'UTC' },
+    './deletionReceipt': { retireOtherDeletionReceipt: async () => {} },
     './authFlow': flow, './authSession': boundaries, './assuranceState': assurance, './signInEmailChange': signInEmail,
     './nativeAuth': native,
     './webAuthStartup': loadWebAuthStartup(platform === 'web' ? browser : undefined),

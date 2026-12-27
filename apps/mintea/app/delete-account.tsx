@@ -1,10 +1,13 @@
-import { useCallback, useRef, type ReactNode } from 'react';
-import { useFocusEffect } from 'expo-router';
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useFocusEffect, useIsFocused } from 'expo-router';
 import { AccessibilityInfo, Platform, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { PublicResourceHeader, PublicResourceLink, PublicSupportContact, publicMuted } from '../components/PublicResources';
+import { Button } from '../components/ui';
 import { useAuth } from '../lib/auth';
+import { checkDeletionReceipt, deletionReceiptLogin, forgetDeletionReceipt, readDeletionReceipt } from '../lib/deletionReceipt';
+import { withRequestDeadline } from '../lib/requestDeadline';
 import { deletionSections, publicResources } from '../lib/publicResources';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { useDismiss } from '../lib/useDismiss';
@@ -26,6 +29,62 @@ function DeletionSection({ title, children }: { title: string; children: ReactNo
 
 function Paragraph({ children }: { children: ReactNode }) {
   return <Text selectable className={`text-base leading-6 ${publicMuted}`}>{children}</Text>;
+}
+
+function DeletionReceiptCheck() {
+  const { session, sessionScope, isLoading, signInRestore } = useAuth();
+  const focused = useIsFocused();
+  const login = deletionReceiptLogin(session);
+  const allowed = focused && !isLoading && !signInRestore && (!session || login !== null);
+  const view = useMemo(() => ({}), [allowed, sessionScope]);
+  const current = useRef(view);
+  current.current = view;
+  const pending = useRef<object | null>(null);
+  const [result, setResult] = useState<{ view: object; message: string; verified?: boolean } | null>(null);
+
+  useFocusEffect(useCallback(() => () => {
+    pending.current = null;
+  }, []));
+
+  async function check() {
+    if (!allowed || current.current !== view || pending.current === view) return;
+    pending.current = view;
+    const isCurrent = () => current.current === view && pending.current === view;
+    setResult({ view, message: 'Checking deletion status…' });
+    try {
+      const token = await readDeletionReceipt(login);
+      if (!isCurrent()) return;
+      if (!token) {
+        setResult({ view, message: 'There’s no recent deletion receipt saved here. Check from the tab or device you used to request deletion.' });
+        return;
+      }
+      const verified = await withRequestDeadline((signal) => checkDeletionReceipt(token, signal), 'Could not check deletion status.');
+      const stillSaved = !verified || await readDeletionReceipt(login) === token;
+      if (!isCurrent()) return;
+      if (!stillSaved) {
+        setResult({ view, message: 'This deletion receipt is no longer available.' });
+        return;
+      }
+      setResult({ view, verified, message: verified ? 'Your Mintea account was deleted.'
+        : 'Mintea hasn’t verified that your deletion finished. Check again later. If you can still sign in, open your deletion review.' });
+      if (verified) void forgetDeletionReceipt(token).catch(() => {});
+    } catch {
+      if (isCurrent()) setResult({ view, message: 'Couldn’t check deletion status. Try again.' });
+    } finally {
+      if (isCurrent()) pending.current = null;
+    }
+  }
+
+  if (!allowed) return null;
+  const status = result?.view === view ? result : null;
+  return (
+    <DeletionSection title="Check a recent deletion">
+      <Paragraph>Use the same browser tab or device where you requested deletion.</Paragraph>
+      {status ? <Text accessibilityLiveRegion="polite" className={`text-base leading-6 ${publicMuted}`}>{status.message}</Text> : null}
+      {!status?.verified ? <Button label="Check deletion status" variant="secondary" className="self-start"
+        loading={pending.current === view} onPress={() => { void check(); }} /> : null}
+    </DeletionSection>
+  );
 }
 
 export default function DeleteAccountInformation() {
@@ -73,6 +132,7 @@ export default function DeleteAccountInformation() {
                 {paragraphs.map((paragraph) => <Paragraph key={paragraph}>{paragraph}</Paragraph>)}
               </DeletionSection>
             ))}
+            {isSupabaseConfigured ? <DeletionReceiptCheck /> : null}
             <PublicSupportContact kind="delete-account" />
           </View>
         </View>

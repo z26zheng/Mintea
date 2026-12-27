@@ -35,9 +35,12 @@ const preview = {
 };
 const changed = { ...preview, reviewRevision: 'b'.repeat(64) };
 
-function deletionScreen({ resume, initial = preview, platform = 'web', profile = null } = {}) {
+function deletionScreen({ resume, initial = preview, platform = 'web', profile = null, token = null } = {}) {
   const cache = new QueryClient();
   const requests = [];
+  const receiptChecks = [];
+  let verifiedReceipt = async () => false;
+  let savedReceipt = null;
   const finishes = [];
   const cleanupMarkers = [];
   const deviceRemovals = [];
@@ -150,8 +153,23 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
     '../../components/Switch': { Switch: 'Switch' },
     '../../components/settings/settingsMutations': mutations,
     '../../components/ui': Object.fromEntries(['Button', 'Card', 'ErrorNotice', 'Field', 'ModalHeader', 'Screen'].map((type) => [type, type])),
-    '../../lib/auth': { useAuth: () => ({ client, session, sessionScope, signOut: async () => { finishes.push('sign-out'); } }) },
+    '../../lib/auth': { useAuth: () => ({ client, session, sessionScope, isCurrentSession: () => stored === session, signOut: async () => { finishes.push('sign-out'); } }) },
     '../../lib/deletionReview': reviewHelpers,
+    '../../lib/deletionReceipt': {
+      deletionReceiptLogin: (active) => token && active?.access_token,
+      rememberDeletionReceipt: async (login, current) => {
+        if (!current()) return null;
+        savedReceipt = { login, token };
+        return token;
+      },
+      readDeletionReceipt: async (login) => savedReceipt?.login === login ? token : null,
+      checkDeletionReceipt: async (receipt, signal) => {
+        assert.ok(signal instanceof AbortSignal);
+        receiptChecks.push(receipt);
+        return verifiedReceipt();
+      },
+      forgetDeletionReceipt: async (receipt) => { if (savedReceipt?.token === receipt) savedReceipt = null; },
+    },
     '../../lib/requestDeadline': requestDeadline,
     '../../lib/routeModal': { useRouteModal: () => (destination, opener, fallback) => {
       destinations.push(destination);
@@ -222,7 +240,8 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
       (typeof match === 'function' ? match(item.props) : !match || item.props.label === match))?.props;
   }
   return {
-    cache, requests, finishes, replies, recoveryReplies, destinations, routeOpeners, profileReads, cleanupMarkers, cleanupMarkerReads, deviceRemovals,
+    cache, requests, finishes, replies, recoveryReplies, destinations, routeOpeners, profileReads, cleanupMarkers, cleanupMarkerReads, deviceRemovals, receiptChecks,
+    setReceiptCheck(next) { verifiedReceipt = next; },
     render, clearedGenerations, finishedDevicePauses, setPreview(next) { currentPreview = next; },
     setPrepareDispatch(next) { prepareDispatch = next; },
     setRestorePause(next) { restorePause = next; },
@@ -747,7 +766,7 @@ test('consented device removal finishes before dispatch and remains visible afte
   assert.deepEqual(screen.deviceRemovals, [['begin', 'reader', planHousehold], ['release', 'unconfirmed']]);
   assert.equal(screen.render()('ModalHeader').title, 'Account deletion unconfirmed');
   assert.ok(screen.render()('Text', ({ children }) => String(children).includes('were removed from this device')));
-  screen.render()('Button', 'Get help with deletion').onPress();
+  screen.render()('Button', 'Check deletion status').onPress();
   assert.deepEqual(screen.destinations, ['/delete-account']);
 });
 
@@ -1178,4 +1197,51 @@ test('offline confirmation settles without queuing a request and requires retypi
   } finally {
     onlineManager.setOnline(wasOnline);
   }
+});
+
+
+test('a lost web deletion reply can be verified without the expired login or a second deletion', async () => {
+  const token = 'c'.repeat(64);
+  const screen = deletionScreen({ token });
+  screen.render();
+  await screen.read();
+  screen.confirm();
+  screen.setDeleteReply(() => {
+    screen.expireDeletedSession();
+    throw new Error('Response lost after deletion committed');
+  });
+  screen.render()('Button', 'Delete permanently').onPress();
+  await screen.mutation();
+  await screen.read();
+  assert.deepEqual(screen.writes.map(({ body }) => body.receiptToken), [token]);
+  screen.setReceiptCheck(async () => true);
+  screen.render()('Button', 'Check deletion status').onPress();
+  await screen.checkedStatus();
+  assert.deepEqual(screen.receiptChecks, [token]);
+  assert.equal(screen.render()('ModalHeader').title, 'Account deleted');
+  assert.deepEqual(screen.finishes, [['plans', 'reader'],
+    ['replace', { pathname: '/(auth)/sign-in', params: { status: 'signed-out' } }]]);
+  assert.equal(screen.writes.length, 1);
+});
+
+test('a delayed deletion receipt cannot confirm or clean up the next sign-in', async () => {
+  const screen = deletionScreen({ token: 'd'.repeat(64) });
+  screen.render();
+  await screen.read();
+  screen.confirm();
+  screen.setDeleteReply(() => { throw new Error('Response lost'); });
+  screen.render()('Button', 'Delete permanently').onPress();
+  await screen.mutation();
+  await screen.read();
+  const started = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  screen.setReceiptCheck(() => { started.resolve(); return reply.promise; });
+  screen.render()('Button', 'Check deletion status').onPress();
+  await started.promise;
+  screen.replaceStorage('next-reader');
+  screen.publishReplacement();
+  reply.resolve(true);
+  await screen.checkedStatus();
+  assert.notEqual(screen.render()('ModalHeader').title, 'Account deleted');
+  assert.deepEqual(screen.finishes, []);
 });

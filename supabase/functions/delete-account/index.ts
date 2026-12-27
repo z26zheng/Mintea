@@ -19,6 +19,7 @@ type Body = {
   confirm?: boolean;
   recoverDevicePlanSaving?: boolean;
   reviewRevision?: unknown;
+  receiptToken?: unknown;
 };
 
 Deno.serve(
@@ -55,11 +56,21 @@ Deno.serve(
       throw new HttpError(400, 'Update Mintea and review your account before confirming deletion.');
     }
 
+    let receiptDigest: string | undefined;
+    if (body.receiptToken !== undefined) {
+      if (typeof body.receiptToken !== 'string' || body.receiptToken.length !== 64 || !/^[a-f0-9]{64}$/.test(body.receiptToken)) {
+        throw new HttpError(400, 'Invalid deletion receipt');
+      }
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body.receiptToken));
+      receiptDigest = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    }
+
     const result = await runAccountDeletion({
       prepare: async () => {
-        const { data, error } = await admin.rpc('prepare_reviewed_account_deletion', {
-          ...args, p_review_revision: revision,
-        });
+        const reviewed = { ...args, p_review_revision: revision };
+        const { data, error } = receiptDigest
+          ? await admin.rpc('prepare_account_deletion_with_receipt', { ...reviewed, p_receipt_digest: receiptDigest })
+          : await admin.rpc('prepare_reviewed_account_deletion', reviewed);
         if (error) throw new HttpError(503, 'Could not prepare deletion. Try again.');
         return data;
       },
@@ -98,11 +109,14 @@ Deno.serve(
           if (finishError) throw new HttpError(503, 'Receipt cleanup is pending. Retry deletion.');
         }
         const { data, error } = await admin.rpc('finish_account_deletion', args);
-        if (error) throw new HttpError(409, 'Could not complete the household change. Retry deletion.');
+        if (error || (data?.outcome !== 'household-deleted' && data?.outcome !== 'left-household') ||
+            !Number.isSafeInteger(data.connectionsRemoved) || data.connectionsRemoved < 0) {
+          throw new HttpError(409, 'Could not complete the household change. Retry deletion.');
+        }
         return data;
       },
       deleteIdentity: async () => {
-        const { error } = await admin.auth.admin.deleteUser(userId);
+        const { error } = await admin.auth.admin.deleteUser(userId, false);
         if (error && error.code !== 'user_not_found') {
           throw new HttpError(503, 'Your financial data was removed. Retry to finish deleting your sign-in.');
         }
@@ -112,6 +126,8 @@ Deno.serve(
     if ('blockedReason' in result) {
       throw new HttpError(409, deletionBlockedMessage[result.blockedReason]);
     }
-    return json(result);
+    const response = json(result);
+    response.headers.set('Cache-Control', 'no-store');
+    return response;
   }),
 );

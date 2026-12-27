@@ -13,6 +13,7 @@ import {
 
 import { nativeExitWarning, sessionStorage } from './sessionStorage';
 import { commitSessionExit } from './commitSessionExit';
+import { retireOtherDeletionReceipt } from './deletionReceipt';
 import { authSessionKey, sessionDataClient, withSignInEmailClient, withSignInMfaClient, withWebOAuthClient, type MfaOperation } from './supabase';
 import { emailChangeEligible, signInEmailChangeRedirect, type SignInEmailStatus } from './signInEmailChange';
 import {
@@ -1143,6 +1144,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       }
       sessionEvent = next;
       const scope = boundary.record(event, next);
+      if (next && (!previous.session || previous.scope !== scope)) {
+        void retireOtherDeletionReceipt(localSessionId(next)).catch(() => {});
+      }
       const changedUser = authTask.setUser(next?.user.id ?? null);
       if (next && !previous.session && !signingInForFamily.current) setFamilySwitch(null);
       if (Platform.OS === 'web' && next) clearWebSignInRecovery();
