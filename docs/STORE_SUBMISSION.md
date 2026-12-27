@@ -357,14 +357,14 @@ and public web publisher. The Google Play developer display name can differ
 if a brand name is taken. Use **Mintea** for both app listings. Keep the
 legal organization and developer display name in their respective fields.
 
-As of December 26, Apple acknowledged the organization application and
-is processing it. Google Play matched the same legal entity. Resume the
-existing draft instead of repeating a limited lookup. Confirm whether
-the payments profile is shared before making changes. Neither check
-establishes store membership or approval to distribute the app.
+On December 27, Apple was still processing the organization application.
+Google Play matched the same entity and added a separate organization
+payments profile. Both contact mailboxes passed verification. The draft
+reached the agreements and registration fee. Resume it in Play Console
+and confirm membership before treating either platform as ready for uploads.
 
 Google publishes an organization’s developer email and telephone number.
-Use a separately approved public line and verify it in Play Console.
+Use the approved public contact line and verify it in Play Console.
 Keep the representative’s private verification number out of those
 fields. Review which organization details will be public before paying.
 [Google Play developer contact requirements](https://support.google.com/googleplay/android-developer/answer/13628312)

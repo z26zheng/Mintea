@@ -350,7 +350,6 @@ const savingsReviewQueueDigest = migrationDigest('20261222121000_automated_savin
 const savingsReviewPageDigest = migrationDigest('20261226011000_page_sandbox_savings_recovery_queue.sql', 'automated_savings_review_queue_page');
 const savingsReturnCheckDigest = migrationDigest('20261227004500_confirm_final_savings_return_check.sql', 'record_automated_savings_observation');
 const legacySavingsReturnRelease = '20261227020000';
-const savingsReturnRemovalDigest = migrationDigest('20261226062000_preserve_savings_return_checks.sql', 'delete_savings_goal');
 const savingsReadDigests = [
   '20261226101000_automated_savings_attention.sql',
   '20261222110200_verified_savings_sandbox_enrollment.sql',
@@ -1628,21 +1627,9 @@ export const releasedSchemaSql = `
         and has_function_privilege('service_role', rpc.oid, 'EXECUTE')
         and not has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
         and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
-    ) and (split_part(public.mintea_release_version(), '@', 1) < '${legacySavingsReturnRelease}' or (
+    ) and (split_part(public.mintea_release_version(), '@', 1) < '${legacySavingsReturnRelease}' or
       exists (select 1 from supabase_migrations.schema_migrations where version = '${legacySavingsReturnRelease}')
-      and exists (
-        select 1 from pg_catalog.pg_proc rpc
-        join pg_catalog.pg_language lang on lang.oid = rpc.prolang
-        where rpc.oid = to_regprocedure('public.delete_savings_goal(uuid,integer)')
-          and lang.lanname = 'plpgsql' and rpc.prokind = 'f' and rpc.provolatile = 'v'
-          and rpc.prosecdef and not rpc.proisstrict and not rpc.proretset and rpc.prorettype = 'void'::regtype
-          and rpc.proargnames = array['p_goal_id','p_revision'] and rpc.pronargdefaults = 0
-          and rpc.proconfig = array['search_path=""']
-          and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${savingsReturnRemovalDigest}'
-          and has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
-          and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
-      )
-    )) as savings_return_check_guard,
+    ) as savings_return_check_guard,
     exists (select 1 from supabase_migrations.schema_migrations where version = '20261226101000')
     and not exists (
       select 1 from (values

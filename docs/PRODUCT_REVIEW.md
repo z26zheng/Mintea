@@ -13,6 +13,19 @@ The baseline passed both workspace typechecks and 297 tests. A local staging ins
 Unless stated otherwise, these results came from synthetic fixtures in a local
 development environment. Hosted release checks remain separate.
 
+### Corrections after the first review
+
+In an imported Rocket Money file, two accounts had the same name,
+institution and masked number. One was checking and one was savings.
+The new review blocks the conflicting source even when a row with missing
+details names one of those types. An independent account still imports.
+
+In the credit form, **Other or unknown** survives a brief browser tab
+switch. The reader must still choose a supported model to save. Returning
+online after an interrupted deletion clears the reconnect message and
+keeps the manual check available. A network connection alone cannot
+resume device plan saving.
+
 ### Session search, device storage and monthly plans
 
 A search for “sign out of another browser” used to select this browser.

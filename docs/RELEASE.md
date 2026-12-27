@@ -8,9 +8,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261227010000` and the exact build
-revision on the schema and Edge Functions. A clean database has 283 migration
-records. A project with the [Family preview](#family-preview-history) has 286.
+The current candidate requires contract `20261227021000` and the exact build
+revision on the schema and Edge Functions. A clean database has 285 migration
+records. A project with the [Family preview](#family-preview-history) has 288.
 
 ## Backend deployment credentials
 
@@ -229,7 +229,7 @@ corrupt file and a revoked Storage grant.
 
 The final restore checks the owner's Auth identity link, owner and Family
 visibility, denial for an unrelated reader and the bytes behind the Storage
-metadata. The upgrade to 286 records must preserve the original migration
+metadata. The upgrade to 288 records must preserve the original migration
 versions, names and SQL. Each fixture migration uses one statement array
 entry containing the full SQL file. Use the CLI rehearsal to check its own
 statement splitting. The test discards both clusters, files, archives and
@@ -641,7 +641,15 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    Change a linked hold’s amount and date in Activity and confirm the bank
    values still defer its SimpleFIN match. Verify that a repeat provider add
    preserves the original observation and settlement uses the posted evidence.
-   Require `20261227010000` and a cleared deployment revision before
+   Apply the [legacy Sandbox recheck](../supabase/migrations/20261227020000_recheck_legacy_dwolla_returns.sql).
+   Previously closed, authorized Dwolla Sandbox settlements with no scheduled
+   check need one more observation. Confirm that the worker reconciles the
+   existing transfer and that an unclear outcome still prevents goal removal.
+   Apply the [SimpleFIN review update](../supabase/migrations/20261227021000_bind_simplefin_changed_preview_evidence.sql).
+   Settle a matching hold during review. Verify the updated choices can
+   be approved once. A different type of account must not block an import
+   because of a pending charge. Check posted matches across both types.
+   Require `20261227021000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -855,7 +863,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    The readiness probe checks the anonymous version RPC before and after
    15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261227010000@<full commit SHA>` for the exact build.
+   `20261227021000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait

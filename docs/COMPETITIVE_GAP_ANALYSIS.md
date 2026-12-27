@@ -25,9 +25,9 @@ evidence. The [product review](PRODUCT_REVIEW.md) lists concrete test cases.
   A synced goal retains a receipt for a new, unacknowledged contribution.
   The statement preview checks posted bank purchase dates as well as
   posting dates. A reader can check a delayed import or payment update
-  before trying to save again. A detailed Rocket Money CSV leaves rows
-  with incomplete account details out of the selected source. Review the
-  exclusions before moving the rest of a ledger. A bank or card statement
+  before trying to save again. Detailed Rocket Money CSV imports allow
+  individual verification when two account fields identify one source.
+  Conflicting types or card details block that source. A bank or card statement
   with no matching account can start a [manual account](roadmap/P8-connectivity.md#review-a-bank-statement)
   in the file’s currency. Creating it still requires a separate destination
   review before any charge posts.

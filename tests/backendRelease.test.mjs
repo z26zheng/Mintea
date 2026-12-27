@@ -88,6 +88,8 @@ const finalReturnCheckRelease = '20261227004500';
 const finalReturnCheckMigration = 'supabase/migrations/20261227004500_confirm_final_savings_return_check.sql';
 const pendingFactsRelease = '20261227010000';
 const pendingFactsMigration = 'supabase/migrations/20261227010000_preserve_simplefin_pending_bank_facts.sql';
+const legacySavingsReturnRelease = '20261227020000';
+const legacySavingsReturnMigration = 'supabase/migrations/20261227020000_recheck_legacy_dwolla_returns.sql';
 const simplefinReviewBindingRelease = '20261227021000';
 const simplefinReviewBindingMigration = 'supabase/migrations/20261227021000_bind_simplefin_changed_preview_evidence.sql';
 const finalReturnCheckRpc = 'public.record_automated_savings_observation(uuid,uuid,text,text,boolean,boolean)';
@@ -266,7 +268,7 @@ test('the release check recognizes the changed SimpleFIN review and rejects over
   }));
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, pendingFactsRelease);
+  assert.equal(release, simplefinReviewBindingRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -487,7 +489,8 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       for (const marker of [playbookRelease, returnChecksRelease, recentMatchRelease, plannedUndoRelease, chargeReadRelease,
         savingsAttentionRelease, publicationRelease, simplefinPostingRelease, simplefinReceiptRelease, simplefinRecheckRelease,
         simplefinLedgerLockRelease, versionedUndoRelease, scheduleReviewRelease, plannedOutcomeRelease, rateRelease, suggestionRelease,
-        suggestionLockRelease, simplefinOverlapRelease, finalReturnCheckRelease, pendingFactsRelease, simplefinReviewBindingRelease]) {
+        suggestionLockRelease, simplefinOverlapRelease, finalReturnCheckRelease, pendingFactsRelease, legacySavingsReturnRelease,
+        simplefinReviewBindingRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -910,28 +913,6 @@ test('failures and unclear remote state stop before the next deployment step', a
   }
 });
 
-test('the release verifies the legacy Dwolla recheck migration and the goal removal guard', () =>
-  scenario(async (db) => {
-    await db.exec('create schema supabase_migrations; create table supabase_migrations.schema_migrations (version text primary key)');
-    await db.query('insert into supabase_migrations.schema_migrations select unnest($1::text[])', [canonicalVersions]);
-    const readGuard = async () => (await rows(db, `select savings_return_check_guard from (${releasedSchemaSql}) release`))[0]
-      .savings_return_check_guard;
-    assert.equal(await readGuard(), true);
-    for (const drift of [
-      "delete from supabase_migrations.schema_migrations where version = '20261227020000'",
-      'alter function public.delete_savings_goal(uuid,integer) reset search_path',
-      'grant execute on function public.delete_savings_goal(uuid,integer) to anon',
-    ]) {
-      await db.exec('begin');
-      try {
-        await db.exec(drift);
-        assert.equal(await readGuard(), false, drift);
-      } finally {
-        await db.exec('rollback');
-      }
-    }
-  }));
-
 test('a populated upgrade pauses direct, service and security-definer writes until the last migration', () =>
   scenario(async (db, applyRemaining) => {
     const hold = readFileSync('scripts/release/hold-writes.sql', 'utf8');
@@ -1032,7 +1013,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= pendingFactsRelease ? pendingFactsRelease
+        const expected = step >= legacySavingsReturnRelease ? legacySavingsReturnRelease
+          : step >= pendingFactsRelease ? pendingFactsRelease
           : step >= finalReturnCheckRelease ? finalReturnCheckRelease
           : step >= simplefinOverlapRelease ? simplefinOverlapRelease
           : step >= suggestionLockRelease ? suggestionLockRelease
@@ -1210,7 +1192,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [suggestionLockRelease, simplefinOverlapMigration, subscriptionTransferEvidenceRelease],
           [simplefinOverlapRelease, finalReturnCheckMigration, suggestionLockRelease],
           [finalReturnCheckRelease, pendingFactsMigration, simplefinOverlapRelease],
-          [pendingFactsRelease, simplefinReviewBindingMigration, finalReturnCheckRelease],
+          [pendingFactsRelease, legacySavingsReturnMigration, finalReturnCheckRelease],
+          [legacySavingsReturnRelease, simplefinReviewBindingMigration, pendingFactsRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -1514,6 +1497,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     const finalCheckBody = readFileSync(finalReturnCheckMigration, 'utf8').split('do $release$')[0];
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${finalReturnCheckRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${legacySavingsReturnRelease}'`,
       `grant execute on function ${finalReturnCheckRpc} to authenticated`,
       finalCheckBody.replace('or final_check_pending', ''),
     ]) {
@@ -1769,6 +1753,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       `drop index public.savings_contribution_active_match_idx;
         create index savings_contribution_active_match_idx on public.savings_goal_contributions
           (goal_id, amount_cents, created_at, id desc) where reversed_at is null`,
+      'alter function public.delete_savings_goal(uuid,integer) reset search_path',
+      'grant execute on function public.delete_savings_goal(uuid,integer) to anon',
       readFileSync(returnChecksMigration, 'utf8').split('do $release$')[0].replace('work.check_after is not null', 'false'),
       'drop function public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date)',
       'drop function public.delete_scoped_savings_goal(uuid,uuid,uuid,integer)',

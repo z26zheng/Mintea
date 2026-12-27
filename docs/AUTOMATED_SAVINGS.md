@@ -95,6 +95,14 @@ conflict still requires operator review before removal. Simulator schedules
 have no settled return checks. Full Mintea account deletion retains its
 unresolved-transfer protection and removes settled records with the account.
 
+An older worker could close a return check without recording whether it
+got a conclusive reply. The [upgrade](../supabase/migrations/20261227020000_recheck_legacy_dwolla_returns.sql)
+schedules one read-only check for each previously closed, authorized Dwolla
+Sandbox settlement. Even a successful check from the older worker can run
+again because the stored outcomes look the same. The transfer stays settled
+and the schedule stays in its prior state. The worker never resends a
+transfer for this check.
+
 ## Execution and recovery
 
 - A scheduler calls the `savings-transfer-worker` Edge Function with an
