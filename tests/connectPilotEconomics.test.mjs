@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
-import { example, evaluate, connectionCapacity, bankRateCeilings, connectPilot } from '../scripts/pricing/households.mjs';
+import { example, evaluate, connectionCapacity, bankRateCeilings, connectPilot, pilotAllowance, connectPilotCode } from '../scripts/pricing/households.mjs';
 import { checkConnectPilot, scenarioId, reviewExample } from '../scripts/pricing/decision.mjs';
 
 const plan = { ...example, ...connectPilot, lossesPct: 4, worstLossesPct: 4, extraSupportUsd: 0.25 };
@@ -52,4 +52,22 @@ test('a reviewed, funded scenario only passes the Connect check for the actual o
   assert.ok(checkConnectPilot({ ...input, callUsd: 0.10 }, evidence(input), new Date(), days).blockers.includes('reviewedScenario'));
   assert.ok(checkConnectPilot(input, evidence(input), new Date(), { ...days, minimumPaidServiceDays: 1 })
     .blockers.includes('opening_margin'));
+});
+
+test('neither the full opening nor the calculator can forget a funded retry', () => {
+  for (const monthlyBillableCallsCap of [2, 3, 4]) {
+    const input = { ...plan, monthlyBillableCallsCap, avgCalls: 0, itemUsd: 0.05, iosFeePct: 15, reserveBudgetUsd: 20000 };
+    const selected = pilotAllowance(input);
+    assert.equal(selected.code, connectPilotCode);
+    assert.equal(selected.includedCalls, 1);
+    assert.equal(selected.monthlyBillableCallsCap, monthlyBillableCallsCap);
+    assert.equal(selected.stressProfitUsd, evaluate(input).stress.profitUsd);
+    const light = connectionCapacity(input, days);
+    const all = connectionCapacity({ ...input, avgCalls: monthlyBillableCallsCap }, days);
+    assert.deepEqual(light.allNewMinimum, all.allNewMinimum);
+    assert.equal(light.allNewBaseProfitUsd, all.allNewBaseProfitUsd);
+    assert.equal(light.allNewBaseProfitUsd, evaluate({ ...input, avgCalls: monthlyBillableCallsCap,
+      unsettledItemCap: light.allNewCap }).base.profitUsd);
+  }
+  assert.deepEqual(pilotAllowance(plan), { reason: 'stress_margin' });
 });
