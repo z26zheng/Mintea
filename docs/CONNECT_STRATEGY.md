@@ -78,7 +78,7 @@ In the original illustrative case, moving 40% of both logins and calls to a prov
 
 ## Reproduce and release
 
-Use Node 22. The [offline calculator](roadmap/P14-pricing.md#what-the-numbers-mean) uses public examples by default. Choose the two-login, one-check, two-attempt comparison. Keep private quotes, usage, review dates and reports outside Git and CI. Do not place identifiers or secrets in the inputs.
+Use Node 22. Generate the [offline calculator](roadmap/P14-pricing.md#run-the-model-privately) with `--html-connect` to start with the same fictional two-login, one-check, two-attempt offer as the CLI. Its combined cash illustration assumes one possible checkout for each projected paying household. Use the full approved checkout limit in the operator budget. Keep private quotes, usage, review dates and reports outside Git and CI. Do not place identifiers or secrets in the inputs.
 
 ```sh
 node scripts/pricing.mjs --example-refresh-pack | node scripts/pricing.mjs --report-refresh-pack

@@ -166,14 +166,21 @@ test('mixed earnings keep exact route shares and cash funds whole web households
   assert.equal(mixed.blended.paidServiceUsd, 400.40); // Earnings allocate 500.5 web households.
   assert.equal(mixed.blended.fullUsageCostUsd, 2241.49); // Cash funds 501.
   assert.equal(mixed.blended.stressFundingUsd, 10728.47);
-  assert.deepEqual(mixed.funding, { requiredUsd: 10728.47, shortfallUsd: 0.75, covered: false });
-  const funded = compareBlendedChannels({ ...plan, reserveBudgetUsd: 10728.47 }, options);
-  assert.deepEqual(funded.funding, { requiredUsd: 10728.47, shortfallUsd: 0, covered: true });
+  assert.equal(mixed.blended.stressFundingGapUsd, 0.75);
+  // Every household can choose web. The highest web bill covers another
+  // 500 households at $0.50 each for three months beyond the assumed mix.
+  assert.deepEqual(mixed.funding, { requiredUsd: 11478.47, shortfallUsd: 750.75, covered: false });
+  const limited = compareBlendedChannels({ ...plan, reserveBudgetUsd: 10728.47 }, options);
+  assert.equal(limited.blended.stressReserveCovered, true);
+  assert.deepEqual(limited.funding, { requiredUsd: 11478.47, shortfallUsd: 750, covered: false });
+  const funded = compareBlendedChannels({ ...plan, reserveBudgetUsd: 11478.47 }, options);
+  assert.deepEqual(funded.funding, { requiredUsd: 11478.47, shortfallUsd: 0, covered: true });
 
   const byCadence = compareBlendedChannels(plan, { ...options, monthlyWebPct: 80, annualWebPct: 20 });
   assert.equal(byCadence.blended.paidServiceUsd, 340.34);
   assert.equal(byCadence.blended.launchReserveUsd, 10548.47); // Combined share funds 381 web households.
-  assert.equal(byCadence.funding.requiredUsd, 11178.47); // All monthly funds 801 web households.
+  assert.equal(byCadence.blended.stressFundingUsd, 11178.47); // All monthly funds 801 web households.
+  assert.equal(byCadence.funding.requiredUsd, 11478.47); // Unrestricted web sales can still reach all 1,001.
 });
 
 test('the private research CLI handles no sales, holds incomplete costs and rejects unexpected fields without echo', () => {

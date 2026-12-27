@@ -417,7 +417,8 @@ function compareOffers(input) {
       get('offerDetail').textContent = money(input.monthlyUsd) + ' monthly or ' + money(input.annualUsd) +
         ' annually per household. ' + (base.meetsTarget && stress.meetsTarget ?
           'Both margin targets met at the entered volume.' : 'One or both margins fall short at this volume.') +
-        ' Cash required before payouts is ' + fundingAmount(base.launchReserveUsd) + '.';
+        ' Cash required before payouts is ' + fundingAmount(base.launchReserveUsd) +
+        (code === connectPilotCode ? ' before simultaneous linking and late approvals.' : '.');
     }
   }
 }
@@ -1006,10 +1007,24 @@ for (const [key, field] of openingFields) {
   field.addEventListener('input', render);
 }
 
-function compareConnections(input, result) {
+// Match the server budget's separate provision for a late native approval.
+// The calculator models one possible purchase per paying household. The
+// private operator budget uses its independently verified checkout limit.
+function openingCash(input, result) {
+  if (result.reason || !matchesConnectPilot(withMarginFloor(input))) return null;
+  const late = connectionCapacity(input, {
+    ...result.openingAssumptions, minimumPaidServiceDays: 0,
+  }).allNewStressLossFundingUsd;
+  const required = units(result.allNewReserveUsd) + units(late);
+  const shortfall = max(0n, required - units(input.reserveBudgetUsd));
+  return { late, total: Number(required) / 10000, shortfall: Number(shortfall) / 10000 };
+}
+
+function compareConnections(input, result, cash = null) {
   const unavailable = get('connectionUnavailable');
   const action = get('modelConnectionCap');
   get('connectionResults').hidden = Boolean(result.reason);
+  for (const name of ['connectionLateRow', 'connectionTotalRow', 'connectionTotalNote']) get(name).hidden = !cash;
   unavailable.hidden = !result.reason;
   action.hidden = true;
   action.onclick = null;
@@ -1026,7 +1041,8 @@ function compareConnections(input, result) {
   get('openingMinimum').textContent = first ? count(first.paying) + ' of ' + count(input.households) : 'Out of reach';
   get('openingMinimumCash').textContent = first ?
     'Both margins require ' + possibleLogins(first.unsettledItemCap) + ' and ' + fundingAmount(first.launchReserveUsd) +
-      ' in cash at that count. ' + (first.reserveCovered ? 'Cash covered.' : 'More cash needed.') :
+      (cash ? ' before the separate late approval provision at that count.' :
+        ' in cash at that count. ' + (first.reserveCovered ? 'Cash covered.' : 'More cash needed.')) :
     'Even if every household paid, at least one margin would fall short.';
   get('connectionCurrent').textContent = 'The current forecast models ' + possibleLogins(result.unsettledItemCap) + ' across the service, including canceled plans.';
   get('connectionMarginLimit').textContent = result.marginLimit === null ? 'No fit, even at zero' : count(result.marginLimit);
@@ -1042,7 +1058,17 @@ function compareConnections(input, result) {
       marginText({ marginPct: result.allNewStressMarginPct, meetsTarget: result.allNewStressMeetsTarget }, stressPolicy.marginPct));
   get('connectionMargins').textContent = result.allNewMeetsMargins ? 'Both margins met.' : 'At least one margin falls short.';
   get('connectionCash').textContent = fundingAmount(result.allNewReserveUsd);
-  get('connectionCashStatus').textContent = result.allNewReserveCovered ? 'Covered by entered cash.' : 'More cash is needed.';
+  get('connectionCashStatus').textContent = cash ? 'Excludes late approvals.' :
+    result.allNewReserveCovered ? 'Covered by entered cash.' : 'More cash is needed.';
+  if (cash) {
+    get('connectionLate').textContent = fundingAmount(cash.late);
+    get('connectionTotal').textContent = fundingAmount(cash.total);
+    get('connectionTotalStatus').textContent = cash.shortfall > 0 ?
+      fundingAmount(cash.shortfall) + ' still to fund.' : 'Both cash amounts are covered at this volume.';
+    get('connectionTotalNote').textContent = 'This example allows ' + count(input.paying) +
+      (input.paying === 1 ? ' checkout' : ' checkouts') + ', one per paying household. The other cash limits above exclude late approvals. ' +
+      'Verify the full checkout cap, store fees, web costs, turnover and renewal funding in the private launch review.';
+  }
   get('connectionRate').textContent = result.allNewRateCeilingUsd === null ? 'No rate fits' : quote(result.allNewRateCeilingUsd);
 
   action.hidden = result.unsettledItemCap === result.allNewCap || result.allNewCap > fieldSpec('unsettledItemCap').max;
@@ -1075,10 +1101,12 @@ function renderOpening(input, issues) {
   }
   validationMessage('openingError');
   const openingIssues = openingCostIssues(input, opening);
-  summary.className = issues.length || openingIssues.length ? 'warn' : '';
+  const cash = openingCash(input, opening);
+  summary.className = issues.length || openingIssues.length || cash?.shortfall ? 'warn' : '';
   summary.textContent = opening.reason ? 'Enter a paying household count to check costs.' :
     !opening.allNewMeetsMargins ? 'Hold. If everyone connects at once, the ' + opening.earnedDays + '-day result is ' +
       money(opening.allNewStressProfitUsd) + ' and at least one margin falls short.' :
+    cash?.shortfall ? 'Hold. Opening and late approvals together need ' + fundingAmount(cash.total) + ' in cash.' :
     !opening.allNewReserveCovered ? 'Hold. Connecting everyone needs ' + fundingAmount(opening.allNewReserveUsd) + ' in cash.' :
     openingIssues.includes('unreviewed_offer') ? 'Use a proposed Connect offer to check opening costs.' :
     openingIssues.includes('opening_exceeds_reviewed_cap') ? 'Allow for ' + possibleLogins(opening.allNewCap) + ' before opening.' :
@@ -1086,7 +1114,7 @@ function renderOpening(input, issues) {
     openingIssues.includes('opening_assumptions_unverified') ?
       'Modeled costs covered in the illustration. Enter service days and other possible charges before review.' :
       'Modeled costs covered. Verify actual provider terms and limits.';
-  compareConnections(input, opening);
+  compareConnections(input, opening, cash);
 }
 
 function compareCohorts(input) {

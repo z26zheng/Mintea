@@ -549,7 +549,23 @@ test('holding the price keeps replacement room, measured usage and live calls in
   }
 });
 
-test('the private template and calculator start on the supported two-login, one-request pilot', () => {
+test('the offline Connect calculator and CLI share the public launch example without evidence or storage', () => {
+  const input = JSON.parse(cli('--example-connect').stdout);
+  const built = cli('--html-connect');
+  assert.equal(built.status, 0);
+  const code = built.stdout.match(/<script type="module">([\s\S]+?)<\/script>/)[1];
+  const digest = createHash('sha256').update(code).digest('base64');
+  assert.ok(built.stdout.includes("default-src 'none'; script-src 'sha256-" + digest + "'"));
+  assert.ok(code.includes('const initial = ' + JSON.stringify(input.scenario) + ';'));
+  assert.ok(code.includes('const initialOpening = ' + JSON.stringify(input.opening) + ';'));
+  assert.match(code, /const isCustom = false/);
+  assert.equal(input.scenario.monthlyBillableCallsCap, 2);
+  assert.equal(input.scenario.includedCalls, 1);
+  assert.equal(evaluate(input.scenario).base.profitUsd.toFixed(2), '1027.42');
+  assert.doesNotMatch(built.stdout, /ratesReviewedOn|fetch\(|localStorage|sessionStorage|XMLHttpRequest|<script src/);
+});
+
+test('the original comparison template keeps the one-request bank allowance', () => {
   const input = JSON.parse(cli('--example').stdout);
   assert.deepEqual(input.scenario, pilotExample);
   assert.equal(pilotAllowance(input.scenario).code, 'connect-us-499-4999-2-logins-1-call');
@@ -1619,6 +1635,7 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.match(get('openingMinimumCash').textContent, /8,082.*\$40,864\.17.*More cash needed/);
   assert.equal(get('connectionCash').textContent, '$12,370.00');
   assert.equal(get('connectionRate').textContent, '$0.2118');
+  assert.equal(get('connectionLateRow').hidden, true);
   assert.equal(get('connectionMargins').textContent, 'At least one margin falls short.');
   set('reserveBudgetUsd', 9970);
   assert.equal(get('connectionFundedLimit').textContent, '0');
@@ -1688,4 +1705,33 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.equal(get('openingMinimum').textContent, 'Out of reach');
   assert.match(get('openingSummary').textContent, /Hold/);
   assert.equal(get('modelConnectionCap').hidden, true);
+
+  get('reset').handlers.get('click')();
+  get('offerCheck').onclick();
+  set('lossesPct', 4);
+  set('worstLossesPct', 4);
+  set('extraSupportUsd', 0.25);
+  assert.equal(get('connectionLateRow').hidden, false);
+  assert.equal(get('connectionTotalRow').hidden, false);
+  assert.equal(get('connectionCash').textContent, '$13,360.00');
+  assert.equal(get('connectionLate').textContent, '$3,453.34');
+  assert.equal(get('connectionTotal').textContent, '$16,813.34');
+  assert.match(get('connectionTotalNote').textContent, /1,000 checkouts/);
+  assert.match(get('connectionTotalStatus').textContent, /\$16,813\.34 still to fund/);
+  set('iosFeePct', 15);
+  set('itemUsd', 0.10);
+  set('unsettledItemCap', 2000);
+  set('reserveBudgetUsd', 12013.3399);
+  assert.match(get('openingSummary').textContent, /Hold.*late approvals.*\$12,013\.34/);
+  assert.equal(get('openingSummary').className, 'warn');
+  assert.equal(get('connectionTotalStatus').textContent, '$0.0001 still to fund.');
+  set('reserveBudgetUsd', 12013.34);
+  assert.match(get('connectionTotalStatus').textContent, /Both cash amounts are covered/);
+  assert.match(get('openingSummary').textContent, /Enter service days/);
+  set('monthlyBillableCallsCap', 4);
+  assert.equal(get('connectionTotalRow').hidden, false);
+  assert.equal(get('openingSummary').className, 'warn');
+  get('reset').handlers.get('click')();
+  assert.equal(get('connectionTotalRow').hidden, true);
+  assert.equal(get('connectionTotalNote').hidden, true);
 });

@@ -210,12 +210,18 @@ after checking the new inputs.
 ```sh
 umask 077
 mkdir -p .artifacts
-node scripts/pricing.mjs --html > .artifacts/household-pricing.html
+node scripts/pricing.mjs --html-connect > .artifacts/household-pricing.html
 node --test tests/householdPricing.test.mjs tests/webPricing.test.mjs tests/blendedChannels.test.mjs
 ```
 
+The Connect example includes two billed attempts for one delivered check.
+Its opening table adds a separate provision for late store approvals. It
+assumes one possible checkout per projected subscriber. Use the full approved
+checkout limit for a real launch. The older `--html` and `--example` commands
+retain the one-attempt comparison.
+
 For real assumptions, set `PLAN` to a private file **outside** source
-control, shared folders and CI. Start from `node scripts/pricing.mjs --example`
+control, shared folders and CI. Start from `node scripts/pricing.mjs --example-connect`
 and replace all illustrative inputs. No account identifiers or credentials
 belong in the scenario. Store provider agreements separately. A custom HTML
 file embeds its starting assumptions. Keep the file and reports private.

@@ -331,11 +331,14 @@ footer p+p { margin-top:9px }
 <table class="compare-table" aria-label="Cost of simultaneous linking">
 <tbody>
 <tr><th scope="row">Opening profit and margin at full use</th><td><span id="connectionStress"></span><small id="connectionMargins"></small></td></tr>
-<tr><th scope="row">Cash needed before payouts</th><td><span id="connectionCash"></span><small id="connectionCashStatus"></small></td></tr>
+<tr><th scope="row">Opening cash before payouts</th><td><span id="connectionCash"></span><small id="connectionCashStatus"></small></td></tr>
+<tr id="connectionLateRow" hidden><th scope="row">Separate provision for late store approvals</th><td><span id="connectionLate"></span><small>One opening window with zero earned days</small></td></tr>
+<tr id="connectionTotalRow" hidden><th scope="row">Combined opening cash</th><td><strong id="connectionTotal"></strong><small id="connectionTotalStatus"></small></td></tr>
 <tr><th scope="row">Paying households needed if all start together</th><td><span id="openingMinimum"></span><small id="openingMinimumCash"></small></td></tr>
 <tr><th scope="row">Maximum login rate for both margins</th><td><span id="connectionRate"></span><small>Per month with other rates fixed</small></td></tr>
 </tbody>
 </table>
+<p class="muted" id="connectionTotalNote" hidden></p>
 <button type="button" id="modelConnectionCap" hidden></button>
 <p class="muted">Cost illustration only. Verify actual charges and provider limits separately.</p>
 </div>
