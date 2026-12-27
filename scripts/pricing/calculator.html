@@ -102,7 +102,8 @@ input[type=range] { padding:4px 0; accent-color:var(--green); cursor:pointer }
 }
 .compare { font-size:14px; padding:12px 0; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:12px; align-items:center }
 .compare:last-child { border:0; padding-bottom:0 }
-.compare b { text-align:right; overflow-wrap:anywhere }
+.compare b { text-align:right; overflow-wrap:anywhere; flex-shrink:0; max-width:46% }
+.panel a { color:var(--green); text-underline-offset:3px }
 .compare small { display:block }
 .alternatives { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; margin:16px 0 4px }
 .alternatives label { display:flex; flex-direction:column; align-items:stretch; justify-content:end; gap:6px; margin:0; min-width:0 }
@@ -134,6 +135,35 @@ input[type=range] { padding:4px 0; accent-color:var(--green); cursor:pointer }
 .web-offers td small { font-size:12px }
 #webCash { margin-top:8px; font-weight:550; font-size:14px }
 #webCostNotes { margin-top:8px }
+#mixTitle { margin-bottom:5px }
+#mixError:empty,#mixConditions:empty { display:none }
+#mixAssumptions h3 { margin:14px 0 4px }
+#mixAssumptions input::placeholder { color:var(--quiet); opacity:1 }
+#mixConditions { font-size:14px; margin-top:10px }
+#mixConditions.hold { color:#704010 }
+#mixVerdict.hold { color:#704010; background:#fff4e6 }
+#mixCash,#mixRanges p+p,#mixDetail,#mixFirstFees { margin-top:8px }
+#mixDownside { margin-top:18px }
+#mixDownside h3 { margin-bottom:4px }
+#mixDetail .compare-table { margin:5px 0 8px }
+#mixDetail th:first-child { width:29% }
+@media(max-width:465px) {
+  #mixDetail .compare-table, #mixDetail thead, #mixDetail tbody { display:block }
+  #mixDetail tr { display:grid; grid-template-columns:23% 41% 36%; align-items:baseline }
+  #mixDetail tr>:first-child { grid-column:1/-1; width:100%; padding:9px 0 0; border-bottom:0 }
+  #mixDetail tr>:nth-child(2) { text-align:left; padding-left:0 }
+  #mixDetail thead th:first-child { position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%) }
+  #mixDetail td { padding-top:4px }
+}
+#mixTrack { display:flex; height:13px; overflow:hidden; border-radius:9px; margin:15px 0 10px; background:var(--line) }
+#mixTrack span { transition:width .18s ease-out }
+#mixTrack span:nth-child(1),.appleDot:before { background:#2f4852 }
+#mixTrack span:nth-child(2),.playDot:before { background:#958159 }
+#mixTrack span:nth-child(3),.webDot:before { background:#008665 }
+#mixLegend { display:flex; gap:6px 14px; flex-wrap:wrap; font-size:13px }
+#mixLegend span:before { content:""; display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px }
+#mixChart[hidden] { display:none }
+@media(prefers-reduced-motion:reduce) { #mixTrack span { transition:none } }
 @media(max-width:950px) and (min-width:831px), (max-width:540px) {
   .web-offers tr { display:grid; grid-template-columns:repeat(var(--offers,3),minmax(0,1fr)) }
   .web-offers,.web-offers thead,.web-offers tbody { display:block }
@@ -195,6 +225,7 @@ footer p+p { margin-top:9px }
 <a href="#connectionTitle" id="connectionLink">Simultaneous linking</a>
 <a href="#priceTitle" id="priceLink">Price test</a>
 <a href="#webChannelTitle" id="webChannelLink">Web pricing</a>
+<a href="#mixTitle" id="mixLink">Sales mix</a>
 <a href="#scaleTitle" id="scaleLink">Pilot size</a>
 <a href="#demandTitle" id="demandLink">Demand</a>
 <a href="#ratesTitle" id="ratesLink">Provider rates</a>
@@ -210,7 +241,7 @@ footer p+p { margin-top:9px }
 <p id="noResult" hidden>Fix the indicated assumptions to recalculate the paid scenarios.</p>
 <section class="summary" id="results" aria-label="Monthly economics">
 <div class="panel hero">
-<p class="muted">Estimated monthly operating result</p>
+<p class="muted">Estimated monthly operating result · App stores only</p>
 <div class="row" aria-live="polite" aria-atomic="true"><b id="profit"></b><span id="result"></span></div>
 <div class="stats">
 <div><small>Operating margin</small><b id="margin"></b></div>
@@ -308,7 +339,7 @@ footer p+p { margin-top:9px }
 <label for="webPerPayer">Extra monthly cost per subscriber ($)
 <input id="webPerPayer" type="number" min="0" max="1000000000" step="0.01" inputmode="decimal" value="0" required autocomplete="off">
 </label>
-<label for="webSetupCost">One-time web launch cost ($)
+<label for="webSetupCost">Web setup and cash due before payout ($)
 <input id="webSetupCost" type="number" min="0" max="1000000000" step="0.01" inputmode="decimal" value="0" required autocomplete="off">
 </label>
 <label for="webSalesTax">Sales tax added at checkout (%)
@@ -326,6 +357,70 @@ footer p+p { margin-top:9px }
 </table>
 <p id="webCash"></p>
 <p class="muted" id="webCostNotes">Domestic US cards. Estimate 2.9% + $0.30 per charge, 0.7% for billing and 0.5% for tax software on the full charge. Pass sales tax through and spread annual fees over 12 months. Test actual fees, funding and demand separately.</p>
+</div>
+</section>
+<section class="panel" aria-labelledby="mixTitle">
+<div class="heading">
+<h2 id="mixTitle" tabindex="-1">What if people pay in different places?</h2>
+<button type="button" id="resetMix" class="reset-link">Reset mix</button>
+</div>
+<p class="muted">Use the <a href="#webChannelTitle">web costs above</a> to compare web and app store sales at the same total demand. Shared costs count once. Fixed web costs stay even with no web sales.</p>
+<div class="alternatives web-cost-fields">
+<label for="webMonthlyUsd">Web price per month ($)
+<input id="webMonthlyUsd" type="number" min="0.50" max="6.99" step="0.01" inputmode="decimal" value="4.49" required autocomplete="off">
+</label>
+<label for="webAnnualUsd">Web price per year ($)
+<input id="webAnnualUsd" type="number" min="0.50" max="59.99" step="0.01" inputmode="decimal" value="44.99" required autocomplete="off">
+</label>
+<label for="monthlyWebPct">Monthly plans paid on web (%)
+<input id="monthlyWebPct" type="number" min="0" max="100" step="0.01" inputmode="decimal" value="50" required autocomplete="off">
+</label>
+<label for="annualWebPct">Annual plans paid on web (%)
+<input id="annualWebPct" type="number" min="0" max="100" step="0.01" inputmode="decimal" value="50" required autocomplete="off">
+</label>
+</div>
+<details id="mixAssumptions">
+<summary>Who switches to the web, and what do those customers cost?</summary>
+<p id="mixDefaults" class="muted">Blank fields use the values in Assumptions. Changes here affect only this comparison. The stores-only forecast stays the same.</p>
+<h3>Who stays in the stores?</h3>
+<p class="muted">Enter Apple’s share of the subscribers who still pay through an app store. The rest pay through Google Play.</p>
+<div class="alternatives web-cost-fields" id="mixRemaining"></div>
+<h3>How much does a web customer cost?</h3>
+<p class="muted">Include refunds, chargebacks and taxes you absorb in losses. Keep web processing fees and the cost of attracting subscribers separate.</p>
+<div class="alternatives web-cost-fields" id="mixWebCosts"></div>
+<button type="button" class="reset-link" id="resetChannelCosts">Use the main assumptions</button>
+</details>
+<p id="mixError" role="alert"></p>
+<div id="mixResults" hidden>
+<div id="mixChart">
+<div id="mixTrack" aria-hidden="true"></div>
+<div id="mixLegend" aria-label="Projected subscribers by billing channel"></div>
+</div>
+<p id="mixVerdict" class="note" role="status"></p>
+<p id="mixConditions" class="muted"></p>
+<div class="insight">
+<div><small>Expected monthly profit</small><b id="mixProfit"></b><small id="mixChange"></small></div>
+<div><small>Full use in 28 days at forecast volume</small><b id="mixStress"></b><small id="mixMargin"></small></div>
+<div><small>Cash needed before payouts</small><b id="mixReserve"></b><small id="mixCash"></small></div>
+<div><small>Monthly cost with no sales</small><b id="mixNoSales"></b><small id="mixNoSalesCash"></small></div>
+</div>
+<p id="mixTarget"></p>
+<p id="mixThreshold" class="muted" style="margin-top:6px"></p>
+<div id="mixDownside" hidden>
+<h3>What if demand falls short?</h3>
+<p class="muted">Profit in a 28-day month at full use. Web overhead stays in every case. Keep the full launch reserve above.</p>
+<div id="mixDownsideRows"></div>
+</div>
+<details id="mixDetail">
+<summary>See subscribers, revenue and fees by channel</summary>
+<table class="compare-table" role="table" aria-label="Projected subscribers, monthly gross revenue and fees">
+<thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Plan</th><th role="columnheader" scope="col">Payers</th><th role="columnheader" scope="col">Gross</th><th role="columnheader" scope="col">Fees</th></tr></thead>
+<tbody role="rowgroup" id="mixRows"></tbody>
+</table>
+<p class="muted">Monthly amounts before refunds, service costs and bank charges. Expected counts can be fractional. Annual payments and fees are spread over 12 months.</p>
+<p class="muted" id="mixFirstFees"></p>
+<div class="muted" id="mixRanges"></div>
+</details>
 </div>
 </section>
 <div class="panel"><h2>Can we hold the price?</h2>
@@ -381,6 +476,20 @@ footer p+p { margin-top:9px }
 <div id="freeResults">
 <div class="note" aria-live="polite"><strong id="freeMonthly"></strong><p id="freeRunway"></p><p id="freeCapacity"></p><p id="freeFunding"></p></div>
 <p id="freeSpend" class="muted" style="margin-top:10px"></p>
+<details>
+<summary>How many extra bank logins can this cohort fund?</summary>
+<p class="muted" style="margin-top:8px">Hold the household count and call limit fixed. Include earlier and pending logins. Budget for one possible charge per request. A new bank connection normally uses two requests. Interruptions and outstanding work can reduce capacity.</p>
+<label for="freeRemainingItemCapacity">Remaining provider capacity for billed logins
+<input id="freeRemainingItemCapacity" type="number" min="0" max="1000000000" step="1" autocomplete="off"></label>
+<label for="freeDispatchUnitsCap">Remaining lifetime requests
+<input id="freeDispatchUnitsCap" type="number" min="0" max="1000000000" step="1" autocomplete="off"></label>
+<p id="freeBankCapacityError" role="alert"></p>
+<div id="freeBankCapacityResults" class="note" aria-live="polite">
+<p><strong id="freeBankFinancial"></strong></p>
+<p id="freeBankWithinLimits"></p>
+</div>
+<p class="muted" style="margin-top:10px">Use the larger of the planned and enabled remaining dispatch allowances. Verify both limits against the reviewed provider inventory and deployed policy before enabling links. Keep live Balance off for the free launch.</p>
+</details>
 </div>
 <p class="muted" style="margin-top:10px">Uses shared service costs, bank rates and funded reserve with the free launch limits. Enforce every paid provider limit separately.</p>
 </section>

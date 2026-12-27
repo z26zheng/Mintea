@@ -59,7 +59,7 @@ const groups = [
     ['additionalPaidStarts', 'Other paid starts during the reserve period'],
     ['extraBankInvoices', 'Extra bank invoices'], ['otherProviderAdvanceUsd', 'Other provider advances ($)'],
     ['reserveBudgetUsd', 'Funded launch reserve ($)'],
-  ], 'Allow at least three months. Enter other paid starts beyond the initial cohort and the monthly replacements. The reserve adds all three. Budget any overlapping billed logins separately. Include extra bank invoices and other advances due above one bill per month.'],
+  ], 'Use the slowest payout across all active channels, including web. Allow at least three months. Enter other paid starts beyond the initial cohort and the monthly replacements. The reserve adds all three. Budget any overlapping billed logins separately. Include extra bank invoices and other advances due above one bill per month.'],
   ['Free launch costs and limits', [
     ['pendingItems', 'Pending bank logins'], ['newItemsCap', 'Most extra logins billed in a month'],
     ['monthlyCallCap', 'Total monthly billable calls'],
@@ -278,6 +278,65 @@ function compareDemand(input, data) {
       'The smaller plan meets both margins, but earns less than the current plan.';
 }
 
+const freeBankLimitFields = new Map([
+  ['remainingItemCapacity', get('freeRemainingItemCapacity')],
+  ['dispatchUnitsCap', get('freeDispatchUnitsCap')],
+]);
+const freeBankLimitLabels = new Map([
+  ['remainingItemCapacity', 'remaining provider Item capacity'],
+  ['dispatchUnitsCap', 'remaining lifetime dispatch allowance'],
+]);
+for (const field of freeBankLimitFields.values()) {
+  field.value = '';
+  field.addEventListener('input', render);
+}
+
+function renderFreeBankCapacity(input) {
+  const limits = {};
+  for (const [key, field] of freeBankLimitFields) {
+    field.removeAttribute('aria-invalid');
+    field.removeAttribute('aria-describedby');
+    limits[key] = field.value === '' && !field.validity?.badInput ? null : field.valueAsNumber;
+  }
+  let result;
+  try {
+    result = evaluateFreeBankCapacity(input, limits);
+  } catch (error) {
+    validationMessage('freeBankCapacityError', error, freeBankLimitFields, freeBankLimitLabels);
+    get('freeBankCapacityResults').hidden = true;
+    return;
+  }
+  validationMessage('freeBankCapacityError');
+  get('freeBankCapacityResults').hidden = false;
+  const cash = get('freeBankFinancial');
+  const constrained = get('freeBankWithinLimits');
+  const { financial, withinEnteredLimits, baseline } = result;
+  if (!financial) {
+    cash.textContent = baseline.reserveCovered === false ?
+      fundingAmount(baseline.shortfallUsd) + ' still to fund with zero new logins.' :
+      result.blockers.includes('missing_item_rate') ? 'Enter a confirmed per-login rate to size new connections.' :
+        'Complete the free operating costs and applicable bank rates to size new connections.';
+    constrained.textContent = '';
+    return;
+  }
+  const costText = estimate => fundingAmount(estimate.monthlyCostUsd) + ' per month and ' +
+    fundingAmount(estimate.launchReserveUsd) + ' for three months including early and unpaid bills.';
+  cash.textContent = 'Cash covers ' + possibleLogins(financial.newItemsCap) +
+    ' for ' + count(input.households) + ' households at ' + costText(financial);
+  if (!withinEnteredLimits) {
+    constrained.textContent = 'Enter both provider and dispatch limits to apply them to this estimate.';
+    return;
+  }
+  const cap = withinEnteredLimits.newItemsCap;
+  const pairs = withinEnteredLimits.maxFreshPairs;
+  constrained.textContent = 'Together the entered limits cover ' + possibleLogins(cap) +
+    (cap === financial.newItemsCap ? '.' : ' at ' + costText(withinEnteredLimits)) +
+    ' At two requests per setup, that funds at most ' + count(pairs) + (pairs === 1 ? ' new connection.' : ' new connections.');
+  if (withinEnteredLimits.dispatchUnitsAboveCap > 0) {
+    constrained.textContent += ' The entered dispatch allowance exceeds that cap by ' + count(withinEnteredLimits.dispatchUnitsAboveCap) + '.';
+  }
+}
+
 function renderFree(input) {
   let result;
   try {
@@ -310,6 +369,7 @@ function renderFree(input) {
   if (result.reserveCovered === false) explanations.free_launch_reserve = fundingAmount(result.shortfallUsd) + ' still to fund.';
   get('freeFunding').textContent = result.blockers.length ? result.blockers.map(key => explanations[key]).join(' ') :
     'Modeled funding requirement met. Review evidence and verify the spending limits separately.';
+  renderFreeBankCapacity(input);
 }
 
 function applyOffer(terms) {
@@ -426,6 +486,219 @@ for (const [, field] of webCostControls) {
   field.addEventListener('input', render);
 }
 
+const mixControls = ['webMonthlyUsd', 'webAnnualUsd', 'monthlyWebPct', 'annualWebPct'].map(key => [key, get(key)]);
+const mixAssumptions = [
+  ['remainingIosMonthlyPct', 'Apple share of monthly store plans (%)'],
+  ['remainingIosAnnualPct', 'Apple share of annual store plans (%)'],
+  ['webLossesPct', 'Expected web losses (%)'],
+  ['webWorstLossesPct', 'Web losses at full use (%)'],
+  ['webAcquisitionUsd', 'Cost per new web subscriber ($)'],
+  ['webMonthlyReplacementPct', 'Web subscribers replaced each month (%)'],
+  ['webRetainedMonths', 'Average paid months on web'],
+].map(([key, title]) => {
+  const source = channelDownsideFields[key];
+  const { min, max, precision } = fieldSpec(source);
+  const label = element('label', title);
+  const field = element('input');
+  Object.assign(field, {
+    id: key, type: 'number', inputMode: precision ? 'decimal' : 'numeric',
+    min, max, step: (1 / 10 ** precision).toFixed(precision), autocomplete: 'off',
+  });
+  field.addEventListener('input', render);
+  label.append(field);
+  get(key.startsWith('remaining') ? 'mixRemaining' : 'mixWebCosts').append(label);
+  return { key, source, title, field };
+});
+function resetChannelCosts() {
+  for (const { field } of mixAssumptions) field.value = '';
+}
+get('resetChannelCosts').addEventListener('click', () => { resetChannelCosts(); render(); });
+function resetMix() {
+  resetChannelCosts();
+  for (const [key, field] of mixControls) field.value = String(blendedChannelExample[key]);
+}
+resetMix();
+for (const [, field] of mixControls) field.addEventListener('input', render);
+get('resetMix').addEventListener('click', () => { resetMix(); render(); });
+
+function formatMixRange(range) {
+  if (!range) return 'no share works';
+  const { minimumPct: low, maximumPct: high } = range;
+  if (low === high) return 'only ' + percent(low);
+  if (low === 0 && high === 100) return 'any share works';
+  if (low === 0) return 'at most ' + percent(high);
+  if (high === 100) return 'at least ' + percent(low);
+  return percent(low) + ' to ' + percent(high);
+}
+
+function compareSalesMix(input, webCosts) {
+  const results = get('mixResults');
+  const error = get('mixError');
+  const rows = get('mixRows');
+  const ranges = get('mixRanges');
+  const downsideRows = get('mixDownsideRows');
+  const track = get('mixTrack');
+  const legend = get('mixLegend');
+  results.hidden = true;
+  for (const node of [rows, ranges, track, legend, downsideRows]) node.replaceChildren();
+  const options = { webCosts };
+  const invalid = new Set();
+  for (const [key, field] of mixControls) {
+    const value = field.valueAsNumber;
+    const price = key.endsWith('Usd');
+    const ceiling = key === 'webMonthlyUsd' ? 6.99 : price ? 59.99 : 100;
+    if (!Number.isFinite(value) || value < (price ? 0.50 : 0) || value > ceiling || Number(value.toFixed(2)) !== value) {
+      invalid.add(key);
+    }
+    options[key] = value;
+  }
+  if (!invalid.size && units(options.webMonthlyUsd) * 12n <= units(options.webAnnualUsd)) {
+    invalid.add('webMonthlyUsd');
+    invalid.add('webAnnualUsd');
+  }
+  for (const [key, field] of mixControls) {
+    if (invalid.has(key)) {
+      field.setAttribute('aria-invalid', 'true');
+      field.setAttribute('aria-describedby', 'mixError');
+    } else {
+      field.removeAttribute('aria-invalid');
+      field.removeAttribute('aria-describedby');
+    }
+  }
+  const overrides = { ...channelDownsideExample };
+  const conditions = get('mixConditions');
+  conditions.textContent = '';
+  let channelError = '';
+  for (const { key, source, title, field } of mixAssumptions) {
+    field.placeholder = String(input[source]);
+    field.removeAttribute('aria-invalid');
+    field.setAttribute('aria-describedby', 'mixDefaults');
+    if (field.value === '' && !field.validity?.badInput) continue;
+    try {
+      validateField(key, field.valueAsNumber, source);
+      overrides[key] = field.valueAsNumber;
+    } catch {
+      const { min, max, precision } = fieldSpec(source);
+      channelError ||= title + ' must be ' + (precision ?
+        'between ' + min + ' and ' + count(max) + ' with up to ' + precision + ' decimal places.' :
+        'a whole number from ' + min + ' to ' + max + '.');
+      field.setAttribute('aria-invalid', 'true');
+      field.setAttribute('aria-describedby', 'mixError');
+    }
+  }
+  error.textContent = invalid.size ? 'Use 0–100% and prices of at least $0.50, below $7 monthly and $60 yearly. The annual price must save money. Use up to two decimals.' :
+    !webCosts ? 'Correct the web costs above to see the combined result.' : channelError;
+  if (error.textContent) return;
+  const changed = Object.values(overrides).some(value => value !== null);
+  const report = changed ? compareChannelDownside(input, options, overrides) : compareBlendedChannels(input, options);
+  if (report.reason) {
+    error.textContent = report.reason === 'unsupported_price'
+      ? 'Check that app prices are below $7 monthly and $60 annually, with a saving for the year.'
+      : 'Complete the paid plan costs to see the combined result.';
+    return;
+  }
+  const { blended: mix, store, noSales, parity, channels, downside, firstWebFeesUsd } = report;
+  const labels = { apple: 'Apple', play: 'Play', web: 'Web' };
+  get('mixChart').hidden = !input.paying;
+  if (input.paying) {
+    for (const [key, label] of Object.entries(labels)) {
+      const payers = channels.filter(row => row.channel === key).reduce((total, row) => total + row.paying, 0);
+      const share = 100 * payers / input.paying;
+      const part = element('span');
+      part.style.width = share + '%';
+      track.append(part);
+      const item = element('span', label + ' ' + percent(share));
+      item.className = key + 'Dot';
+      legend.append(item);
+    }
+  }
+  const verdict = get('mixVerdict');
+  const requiresNewDemand = input.paying > 0 && changed && Object.values(report.migrationFeasible).includes(false);
+  conditions.className = requiresNewDemand ? 'hold' : 'muted';
+  if (changed) {
+    conditions.textContent = (requiresNewDemand ?
+      'This mix needs a different audience. Moving existing subscribers to web alone cannot produce it. ' :
+      'Using separate channel assumptions. ') +
+      'The profit comparison holds the remaining Apple share fixed as web adoption changes. ' +
+      'The all-store downside uses the original store shares.';
+  }
+  verdict.className = !requiresNewDemand && mix.meetsMargins && mix.preservesStoreProfit && mix.stressReserveCovered ? 'note' : 'note hold';
+  const comparison = !input.paying ? 'No subscriptions. Fixed costs and existing obligations still apply.' :
+    mix.profitChangeUsd === 0 ? 'Monthly profit matches selling through stores alone.' :
+      money(Math.abs(mix.profitChangeUsd)) + (mix.preservesStoreProfit ? ' more' : ' less') +
+      ' monthly profit than stores alone at ' + money(store.profitUsd) + '.';
+  verdict.textContent = comparison + (input.paying ? (mix.meetsMargins ?
+    ' Both margin targets are met.' : ' At least one margin falls short.') : '') +
+    (mix.stressReserveCovered ? ' Cash target covered.' : ' Cash target unfunded.');
+  get('mixProfit').textContent = money(mix.profitUsd);
+  get('mixProfit').className = positive(mix.profitUsd);
+  get('mixChange').textContent = input.paying ?
+    marginText(mix, Math.max(proposal.minimumMarginPct, input.minimumMarginPct)) + ' margin after ' + money(mix.storeUsd) + ' in channel fees' :
+    'No revenue or margin';
+  get('mixStress').textContent = money(mix.stressProfitUsd);
+  get('mixStress').className = positive(mix.stressProfitUsd);
+  get('mixMargin').textContent = input.paying ? 'Lowest margin across both plans is ' +
+    marginText({ marginPct: mix.stressMarginPct, meetsTarget: mix.meetsStressMargin }, stressPolicy.marginPct) + '.' :
+    'No paying households';
+  get('mixReserve').textContent = fundingAmount(mix.stressFundingUsd);
+  get('mixCash').textContent = mix.stressReserveCovered ? 'Covered for the forecast and both full-use cases.' :
+    fundingAmount(mix.stressFundingGapUsd) + ' still to fund across ' + count(mix.reserveMonths) + ' months';
+  get('mixNoSales').textContent = fundingAmount(noSales.noSalesCostUsd);
+  get('mixNoSalesCash').textContent = fundingAmount(noSales.launchReserveUsd) + ' needed at launch if nobody pays';
+  get('mixTarget').textContent = mix.marginPaying === null ? 'The current audience cannot meet both margins.' :
+    count(mix.marginPaying) + ' of ' + count(input.households) + ' households need to subscribe to reach ' +
+    percent(Math.max(input.minimumMarginPct, proposal.minimumMarginPct)) + ' expected margin and ' +
+    percent(stressPolicy.marginPct) + ' at full use.';
+  get('mixThreshold').textContent = parity ?
+    'Web share needed to match store profit at this volume, assuming the same share for both plans — ' +
+      formatMixRange(parity.sameShare) + '.' :
+    'Enter a paying household count to find the web share that matches store profit.';
+  get('mixDownside').hidden = !input.paying;
+  get('mixFirstFees').textContent = input.paying ?
+    'Fees on the first web payments are about ' + money(firstWebFeesUsd.expected) +
+    ' at this mix, ' + money(firstWebFeesUsd.allMonthly) + ' with only monthly plans or ' +
+    money(firstWebFeesUsd.allAnnual) + ' with only annual plans. For separately debited fees, use whole payments and include every collection before the first payout once in web setup.' : '';
+  if (input.paying) {
+    for (const [label, result] of [
+      ['Half as many subscribers', downside.halfAdoption],
+      ['Everyone pays through stores', downside.noWebSales],
+      ['Half subscribe, all through stores', downside.halfAdoptionNoWebSales],
+    ]) {
+      const row = element('div');
+      row.className = 'compare';
+      const description = element('div', label);
+      description.append(element('small', count(result.paying) + (result.paying === 1 ? ' paying household' : ' paying households')));
+      const amount = element('b', money(result.stressProfitUsd));
+      amount.className = positive(result.stressProfitUsd);
+      row.append(description, amount);
+      downsideRows.append(row);
+    }
+  }
+  if (parity) {
+    for (const [name, share, bound] of [['monthly', options.monthlyWebPct, parity.annualShare],
+      ['annual', options.annualWebPct, parity.monthlyShare]]) {
+      const other = name === 'monthly' ? 'annual' : 'monthly';
+      ranges.append(element('p', 'Match store profit with ' + percent(share) + ' of ' + name +
+        ' plans on web. For the ' + other + ' group, ' + formatMixRange(bound) + '.'));
+    }
+  }
+  for (const row of channels) {
+    const line = element('tr');
+    const heading = element('th', labels[row.channel] + ' · ' + row.cadence);
+    line.setAttribute('role', 'row');
+    heading.setAttribute('scope', 'row');
+    heading.setAttribute('role', 'rowheader');
+    line.append(heading);
+    for (const text of [count(row.paying), money(row.grossUsd), money(row.feesUsd)]) {
+      const cell = element('td', text);
+      cell.setAttribute('role', 'cell');
+      line.append(cell);
+    }
+    rows.append(line);
+  }
+  results.hidden = false;
+}
+
 function compareWebPrices(input) {
   const results = get('webComparisonResults');
   const metrics = get('webOffers');
@@ -455,6 +728,7 @@ function compareWebPrices(input) {
   decision.textContent = '';
   status.textContent = '';
   error.textContent = valid ? '' : 'Enter costs from $0 to $1,000,000,000 in whole cents and a tax rate of 0–100% with up to two decimals.';
+  compareSalesMix(input, valid ? costs : null);
   if (!valid) return;
   const comparison = compareWebChannel(input, costs);
   const unavailable = {
@@ -687,9 +961,10 @@ function ratesAndAlternatives(input, data) {
 
 function showPaidResults(visible) {
   get('noResult').hidden = visible;
-  for (const id of ['results', 'offersLink', 'connectionLink', 'priceLink', 'webChannelLink', 'scaleLink', 'demandLink', 'ratesLink', 'costsLink']) get(id).hidden = !visible;
+  for (const id of ['results', 'offersLink', 'connectionLink', 'priceLink', 'webChannelLink', 'mixLink', 'scaleLink', 'demandLink', 'ratesLink', 'costsLink']) get(id).hidden = !visible;
   if (!visible) {
     get('webComparisonResults').hidden = true;
+    get('mixResults').hidden = true;
     const action = get('modelConnectionCap');
     action.hidden = true;
     action.onclick = null;
@@ -830,8 +1105,10 @@ if (isCustom) {
 }
 get('reset').addEventListener('click', () => {
   changedAlternative.clear();
+  for (const field of freeBankLimitFields.values()) field.value = '';
   for (const [key, field] of controls) field.value = initial[key] ?? freeExample[key];
   for (const [, field] of webCostControls) field.value = '0';
+  resetMix();
   render();
 });
 window.addEventListener('resize', render);

@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { compareWebChannel, example, freeExample, validateScenario, validateFreeScenario, webCostExample, webRates } from './pricing/households.mjs';
+import {
+  blendedChannelExample, channelDownsideExample, compareBlendedChannels, compareChannelDownside, compareWebChannel, evaluateFreeBankCapacity,
+  example, freeBankLimitsExample, freeExample, validateScenario, validateFreeScenario, webCostExample, webRates,
+} from './pricing/households.mjs';
 import { checkEconomics, checkFreeLaunch, reviewExample, freeReviewExample, scenarioId, freeScenarioId } from './pricing/decision.mjs';
 
-const usage = 'Use --example, --example-free, --example-web or --html. For web pricing research, pipe the private web scenario to --report-web. With a private scenario on standard input, use --check, --report, --id, --html-input, --check-free, --report-free, or --id-free. For a deployed free rollout, use --example-provider-budget, --example-enrollment, --example-receipt-budget, --sql-free-rollout, --id-free-rollout, --check-free-rollout or --report-free-rollout.';
+const usage = 'Use --example, --example-free, --example-web or --html. For web pricing research, pipe the private web scenario to --report-web. To combine Apple, Play and web, use --example-mix and --report-mix. To test separate channel assumptions, use --example-channel-downside and --report-channel-downside. With a private scenario on standard input, use --check, --report, --id, --html-input, --check-free, --report-free, or --id-free. To size free bank linking, use --example-free-bank-capacity and --report-free-bank-capacity. For a deployed free rollout, use --example-provider-budget, --example-enrollment, --example-receipt-budget, --sql-free-rollout, --id-free-rollout, --check-free-rollout or --report-free-rollout.';
 const sample = { scenario: example, evidence: reviewExample };
 
 async function readPrivateJson() {
@@ -69,9 +72,48 @@ async function main() {
       if (comparison.reason) process.exitCode = 1;
       return;
     }
+    case '--example-mix':
+      console.log(JSON.stringify({ scenario: example, channels: blendedChannelExample }, null, 2));
+      return;
+    case '--report-mix': {
+      const input = await readPrivateJson();
+      if (!input || Object.keys(input).sort().join(',') !== 'channels,scenario') {
+        throw new Error('Use the mixed channel example with just a paid scenario and channel assumptions.');
+      }
+      const comparison = compareBlendedChannels(input.scenario, input.channels);
+      console.log(JSON.stringify({ researchOnly: true, assumedRates: webRates, ...comparison }, null, 2));
+      if (comparison.reason) process.exitCode = 1;
+      return;
+    }
+    case '--example-channel-downside':
+      console.log(JSON.stringify({ scenario: example, channels: blendedChannelExample, assumptions: channelDownsideExample }, null, 2));
+      return;
+    case '--report-channel-downside': {
+      const input = await readPrivateJson();
+      if (!input || Object.keys(input).sort().join(',') !== 'assumptions,channels,scenario') {
+        throw new Error('Use the channel downside example with a paid scenario, channels and downside assumptions.');
+      }
+      const comparison = compareChannelDownside(input.scenario, input.channels, input.assumptions);
+      console.log(JSON.stringify({ researchOnly: true, assumedRates: webRates, ...comparison }, null, 2));
+      if (comparison.reason) process.exitCode = 1;
+      return;
+    }
     case '--example-free':
       console.log(JSON.stringify({ scenario: freeExample, evidence: freeReviewExample }, null, 2));
       return;
+    case '--example-free-bank-capacity':
+      console.log(JSON.stringify({ scenario: freeExample, limits: freeBankLimitsExample }, null, 2));
+      return;
+    case '--report-free-bank-capacity': {
+      const input = await readPrivateJson();
+      if (!input || Object.keys(input).sort().join(',') !== 'limits,scenario') {
+        throw new Error('Use the free bank capacity example with just a free scenario and bank limits.');
+      }
+      const capacity = evaluateFreeBankCapacity(input.scenario, input.limits);
+      console.log(JSON.stringify({ researchOnly: true, ...capacity }, null, 2));
+      if (!capacity.financial) process.exitCode = 1;
+      return;
+    }
     case '--id-free':
       console.log(freeScenarioId((await privateInput(validateFreeScenario)).scenario));
       return;
