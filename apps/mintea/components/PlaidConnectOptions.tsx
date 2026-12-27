@@ -159,12 +159,13 @@ export function PlaidConnectionFeedback() {
   const router = useRouter();
   const { feedback, isPending, dismiss, retry } = usePlaidConnectionFeedback();
   if (!feedback) return null;
-  const { notice, linked } = feedback;
+  const { notice, linked, initialImport } = feedback;
   return (
     <View className="mb-3 gap-3 rounded-2xl border border-mint-200 bg-mint-50 p-4 dark:border-mint-900 dark:bg-mint-950/60">
       <View accessibilityLiveRegion="polite" aria-live="polite" className="gap-1">
         <Text className="font-semibold text-ink-900 dark:text-ink-50">
-          {linked && notice.kind !== 'unsupported' && notice.kind !== 'setup' ? 'Bank connected' : 'Bank connection'}
+          {initialImport ? 'Bank connection saved'
+            : linked && notice.kind !== 'unsupported' && notice.kind !== 'setup' ? 'Bank connected' : 'Bank connection'}
         </Text>
         <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">{notice.message}</Text>
       </View>

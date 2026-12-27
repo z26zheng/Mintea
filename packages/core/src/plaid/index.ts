@@ -58,6 +58,7 @@ export type ExchangeResponse = {
   institutionName: string | null;
   accountsLinked: number;
   setupPending?: boolean;
+  initialSync?: 'scheduled' | 'needs-refresh';
 };
 
 export type SyncResponse = {
@@ -97,11 +98,12 @@ export {
 } from '../domain/phone';
 
 
-/** Exchanges the public token Link hands back, then imports the accounts. */
+/** Exchanges the public token Link hands back and initiates account setup. */
 export const exchangePublicToken = (
   client: MinteaClient,
   input: {
     action?: 'continue-link';
+    initialSync?: 'background';
     publicToken: string;
     phoneNumber?: string;
     institutionId?: string;
