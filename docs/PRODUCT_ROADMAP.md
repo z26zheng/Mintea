@@ -43,6 +43,11 @@ sales. At 500 subscribers split evenly across web and stores, a full-use
 28-day month would lose $477.91. Verify the timing of web fees before
 committing that cost.
 
+Check [which households switch to web](roadmap/P14-pricing.md#which-subscribers-would-switch).
+At $100 in example monthly web costs, a 50% web share could gain $75.86
+or lose $56.53 per month depending on the store mix left behind. Measure
+refunds, acquisition costs and turnover separately before offering a discount.
+
 Before selling Connect, [fund uncertain bank charges](roadmap/P14-pricing.md#fund-new-bank-connections).
 Verify both logins can be completed and confirm the cost of starting and
 finishing a connection. At the example rates, 118 possible additional

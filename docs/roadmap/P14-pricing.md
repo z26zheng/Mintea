@@ -503,6 +503,49 @@ retention, refunds and payout dates against actual settlements. Keep an
 offer on hold if the forecast requires an unsupported channel shift, if
 two services bill one household or if any applicable release check fails.
 
+#### Which subscribers would switch?
+
+**Test who would buy on the web before offering a discount.** The savings
+depend on the fees Mintea would otherwise pay. Use the calculator’s **Who
+switches to the web** section, or start with the private example below.
+Each blank field in the calculator or `null` in the example follows the main
+scenario. Changing the web forecast keeps the original store forecast intact.
+
+```sh
+node scripts/pricing.mjs --example-channel-downside
+node scripts/pricing.mjs --report-channel-downside < "$CHANNEL_PLAN"
+```
+
+Here is a separate experiment with 1,000 paying households, 50% of each
+billing group on the web and **$100 in monthly web costs**. Hold the other
+example inputs fixed. The original stores-only profit is $1,071.55 per
+month. Each row changes one assumption from the first row.
+
+| Assumption | Monthly operating profit | Change from stores alone |
+|---|---:|---:|
+| 60% Apple among remaining store buyers, same losses and retention | $1,147.41 | +$75.86 |
+| 400 Google Play buyers and 100 Apple buyers switch, leaving only Apple buyers in stores | $1,015.02 | −$56.53 |
+| Losses average 8% on web sales and 3% in stores | $1,048.13 | −$23.42 |
+| Web subscriptions cost $10 to acquire and 20% need replacement each month | $247.41 | −$824.14 |
+
+Use `remainingIosMonthlyPct` and `remainingIosAnnualPct` for the Apple
+share of **remaining store sales** within each billing period. Check the
+`migrationFeasible` flags. For example, if 600 Apple buyers and 400 Play
+buyers start in stores and 500 move to the web, at least 100 Apple buyers
+must remain. Zero Apple buyers in stores would require a different
+audience. The projected break-even ranges hold the remaining store mix
+fixed. Verify that mix is possible at the web share under consideration.
+
+Use `webLossesPct` and `webWorstLossesPct` for expected and high-use web
+deductions. Count each refund, chargeback and tax absorbed once. Enter
+`webAcquisitionUsd`, `webRetainedMonths` and `webMonthlyReplacementPct`
+separately. A high acquisition cost concentrated among people who leave
+quickly can disappear in an average. In the final row, replacing 100 web
+subscriptions costs $1,000 a month. The three-month launch funding
+requirement rises to $15,270. Recheck channel terms, retention by billing
+period, support needs and actual bank usage before selecting a price.
+Both channels still share the same bank usage model.
+
 ### Fund new bank connections
 
 The illustration above assumes **no extra unresolved charges**. A bank

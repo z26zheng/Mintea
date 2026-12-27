@@ -1100,6 +1100,42 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.match(get('mixTarget').textContent, /734 of 10,000/);
   assert.equal(get('mixRows').children.length, 6);
   assert.deepEqual(get('mixLegend').children.map(part => part.textContent), ['Apple 30.00%', 'Play 20.00%', 'Web 50.00%']);
+  setWebCost('webMonthlyOverhead', 100);
+  assert.match(get('mixVerdict').textContent, /\$75\.86 more/);
+  assert.equal(field('remainingIosMonthlyPct').placeholder, '60');
+  set('remainingIosMonthlyPct', 100);
+  set('remainingIosAnnualPct', 100);
+  assert.match(get('mixVerdict').textContent, /\$56\.53 less/);
+  assert.match(get('mixConditions').textContent, /remaining Apple share fixed/);
+  assert.deepEqual(get('mixLegend').children.map(part => part.textContent), ['Apple 50.00%', 'Play 0.00%', 'Web 50.00%']);
+  assert.equal(get('profit').textContent, '$1,071.55');
+  set('remainingIosMonthlyPct', 0);
+  assert.match(get('mixConditions').textContent, /needs a different audience/);
+  assert.equal(get('mixVerdict').className, 'note hold');
+  get('resetChannelCosts').handlers.get('click')();
+  assert.equal(field('remainingIosMonthlyPct').value, '');
+  assert.equal(get('mixConditions').textContent, '');
+  set('webLossesPct', 8);
+  assert.match(get('mixVerdict').textContent, /\$23\.42 less/);
+  set('webLossesPct', '');
+  set('webAcquisitionUsd', 10);
+  set('webMonthlyReplacementPct', 20);
+  assert.equal(get('mixReserve').textContent, '$15,270.00');
+  assert.equal(get('mixProfit').textContent, '$247.41');
+  for (const [key, invalid] of [['webRetainedMonths', 0], ['webRetainedMonths', 1.5],
+    ['webMonthlyReplacementPct', -1], ['webAcquisitionUsd', 1.00111], ['webWorstLossesPct', 100.01]]) {
+    set(key, invalid);
+    assert.equal(get('mixResults').hidden, true);
+    assert.equal(field(key).getAttribute('aria-invalid'), 'true');
+    assert.equal(field(key).getAttribute('aria-describedby'), 'mixError');
+    set(key, '');
+    assert.equal(get('mixResults').hidden, false);
+    assert.equal(field(key).getAttribute('aria-invalid'), null);
+  }
+  set('webLossesPct', 65);
+  get('resetMix').handlers.get('click')();
+  assert.equal(field('webLossesPct').value, '');
+  assert.match(get('mixVerdict').textContent, /\$75\.86 more/);
   setWebCost('webMonthlyOverhead', 250);
   assert.equal(get('mixProfit').textContent, '$997.41');
   assert.equal(get('mixDownside').hidden, false);

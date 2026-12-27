@@ -487,7 +487,34 @@ for (const [, field] of webCostControls) {
 }
 
 const mixControls = ['webMonthlyUsd', 'webAnnualUsd', 'monthlyWebPct', 'annualWebPct'].map(key => [key, get(key)]);
+const mixAssumptions = [
+  ['remainingIosMonthlyPct', 'Apple share of monthly store plans (%)'],
+  ['remainingIosAnnualPct', 'Apple share of annual store plans (%)'],
+  ['webLossesPct', 'Expected web losses (%)'],
+  ['webWorstLossesPct', 'Web losses at full use (%)'],
+  ['webAcquisitionUsd', 'Cost per new web subscriber ($)'],
+  ['webMonthlyReplacementPct', 'Web subscribers replaced each month (%)'],
+  ['webRetainedMonths', 'Average paid months on web'],
+].map(([key, title]) => {
+  const source = channelDownsideFields[key];
+  const { min, max, precision } = fieldSpec(source);
+  const label = element('label', title);
+  const field = element('input');
+  Object.assign(field, {
+    id: key, type: 'number', inputMode: precision ? 'decimal' : 'numeric',
+    min, max, step: (1 / 10 ** precision).toFixed(precision), autocomplete: 'off',
+  });
+  field.addEventListener('input', render);
+  label.append(field);
+  get(key.startsWith('remaining') ? 'mixRemaining' : 'mixWebCosts').append(label);
+  return { key, source, title, field };
+});
+function resetChannelCosts() {
+  for (const { field } of mixAssumptions) field.value = '';
+}
+get('resetChannelCosts').addEventListener('click', () => { resetChannelCosts(); render(); });
 function resetMix() {
+  resetChannelCosts();
   for (const [key, field] of mixControls) field.value = String(blendedChannelExample[key]);
 }
 resetMix();
@@ -538,10 +565,32 @@ function compareSalesMix(input, webCosts) {
       field.removeAttribute('aria-describedby');
     }
   }
+  const overrides = { ...channelDownsideExample };
+  const conditions = get('mixConditions');
+  conditions.textContent = '';
+  let channelError = '';
+  for (const { key, source, title, field } of mixAssumptions) {
+    field.placeholder = String(input[source]);
+    field.removeAttribute('aria-invalid');
+    field.setAttribute('aria-describedby', 'mixDefaults');
+    if (field.value === '' && !field.validity?.badInput) continue;
+    try {
+      validateField(key, field.valueAsNumber, source);
+      overrides[key] = field.valueAsNumber;
+    } catch {
+      const { min, max, precision } = fieldSpec(source);
+      channelError ||= title + ' must be ' + (precision ?
+        'between ' + min + ' and ' + count(max) + ' with up to ' + precision + ' decimal places.' :
+        'a whole number from ' + min + ' to ' + max + '.');
+      field.setAttribute('aria-invalid', 'true');
+      field.setAttribute('aria-describedby', 'mixError');
+    }
+  }
   error.textContent = invalid.size ? 'Use 0–100% and prices of at least $0.50, below $7 monthly and $60 yearly. The annual price must save money. Use up to two decimals.' :
-    !webCosts ? 'Correct the web costs above to see the combined result.' : '';
+    !webCosts ? 'Correct the web costs above to see the combined result.' : channelError;
   if (error.textContent) return;
-  const report = compareBlendedChannels(input, options);
+  const changed = Object.values(overrides).some(value => value !== null);
+  const report = changed ? compareChannelDownside(input, options, overrides) : compareBlendedChannels(input, options);
   if (report.reason) {
     error.textContent = report.reason === 'unsupported_price'
       ? 'Check that app prices are below $7 monthly and $60 annually, with a saving for the year.'
@@ -564,7 +613,16 @@ function compareSalesMix(input, webCosts) {
     }
   }
   const verdict = get('mixVerdict');
-  verdict.className = mix.meetsMargins && mix.preservesStoreProfit && mix.stressReserveCovered ? 'note' : 'note hold';
+  const requiresNewDemand = input.paying > 0 && changed && Object.values(report.migrationFeasible).includes(false);
+  conditions.className = requiresNewDemand ? 'hold' : 'muted';
+  if (changed) {
+    conditions.textContent = (requiresNewDemand ?
+      'This mix needs a different audience. Moving existing subscribers to web alone cannot produce it. ' :
+      'Using separate channel assumptions. ') +
+      'The profit comparison holds the remaining Apple share fixed as web adoption changes. ' +
+      'The all-store downside uses the original store shares.';
+  }
+  verdict.className = !requiresNewDemand && mix.meetsMargins && mix.preservesStoreProfit && mix.stressReserveCovered ? 'note' : 'note hold';
   const comparison = !input.paying ? 'No subscriptions. Fixed costs and existing obligations still apply.' :
     mix.profitChangeUsd === 0 ? 'Monthly profit matches selling through stores alone.' :
       money(Math.abs(mix.profitChangeUsd)) + (mix.preservesStoreProfit ? ' more' : ' less') +
@@ -599,7 +657,7 @@ function compareSalesMix(input, webCosts) {
   get('mixFirstFees').textContent = input.paying ?
     'Fees on the first web payments are about ' + money(firstWebFeesUsd.expected) +
     ' at this mix, ' + money(firstWebFeesUsd.allMonthly) + ' with only monthly plans or ' +
-    money(firstWebFeesUsd.allAnnual) + ' with only annual plans. If fees are withdrawn separately before payout, include those cash needs once with web setup.' : '';
+    money(firstWebFeesUsd.allAnnual) + ' with only annual plans. For separately debited fees, use whole payments and include every collection before the first payout once in web setup.' : '';
   if (input.paying) {
     for (const [label, result] of [
       ['Half as many subscribers', downside.halfAdoption],

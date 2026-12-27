@@ -136,7 +136,11 @@ input[type=range] { padding:4px 0; accent-color:var(--green); cursor:pointer }
 #webCash { margin-top:8px; font-weight:550; font-size:14px }
 #webCostNotes { margin-top:8px }
 #mixTitle { margin-bottom:5px }
-#mixError:empty { display:none }
+#mixError:empty,#mixConditions:empty { display:none }
+#mixAssumptions h3 { margin:14px 0 4px }
+#mixAssumptions input::placeholder { color:var(--quiet); opacity:1 }
+#mixConditions { font-size:14px; margin-top:10px }
+#mixConditions.hold { color:#704010 }
 #mixVerdict.hold { color:#704010; background:#fff4e6 }
 #mixCash,#mixRanges p+p,#mixDetail,#mixFirstFees { margin-top:8px }
 #mixDownside { margin-top:18px }
@@ -360,7 +364,7 @@ footer p+p { margin-top:9px }
 <h2 id="mixTitle" tabindex="-1">What if people pay in different places?</h2>
 <button type="button" id="resetMix" class="reset-link">Reset mix</button>
 </div>
-<p class="muted">Split the same subscribers across web and stores. Use the <a href="#webChannelTitle">web costs above</a> and the iOS share of each remaining store group. Shared costs count once. Fixed web costs stay even with no web sales.</p>
+<p class="muted">Use the <a href="#webChannelTitle">web costs above</a> to compare web and app store sales at the same total demand. Shared costs count once. Fixed web costs stay even with no web sales.</p>
 <div class="alternatives web-cost-fields">
 <label for="webMonthlyUsd">Web price per month ($)
 <input id="webMonthlyUsd" type="number" min="0.50" max="6.99" step="0.01" inputmode="decimal" value="4.49" required autocomplete="off">
@@ -375,6 +379,17 @@ footer p+p { margin-top:9px }
 <input id="annualWebPct" type="number" min="0" max="100" step="0.01" inputmode="decimal" value="50" required autocomplete="off">
 </label>
 </div>
+<details id="mixAssumptions">
+<summary>Who switches to the web, and what do those customers cost?</summary>
+<p id="mixDefaults" class="muted">Blank fields use the values in Assumptions. Changes here affect only this comparison. The stores-only forecast stays the same.</p>
+<h3>Who stays in the stores?</h3>
+<p class="muted">Enter Apple’s share of the subscribers who still pay through an app store. The rest pay through Google Play.</p>
+<div class="alternatives web-cost-fields" id="mixRemaining"></div>
+<h3>How much does a web customer cost?</h3>
+<p class="muted">Include refunds, chargebacks and taxes you absorb in losses. Keep web processing fees and the cost of attracting subscribers separate.</p>
+<div class="alternatives web-cost-fields" id="mixWebCosts"></div>
+<button type="button" class="reset-link" id="resetChannelCosts">Use the main assumptions</button>
+</details>
 <p id="mixError" role="alert"></p>
 <div id="mixResults" hidden>
 <div id="mixChart">
@@ -382,6 +397,7 @@ footer p+p { margin-top:9px }
 <div id="mixLegend" aria-label="Projected subscribers by billing channel"></div>
 </div>
 <p id="mixVerdict" class="note" role="status"></p>
+<p id="mixConditions" class="muted"></p>
 <div class="insight">
 <div><small>Expected monthly profit</small><b id="mixProfit"></b><small id="mixChange"></small></div>
 <div><small>Full use in 28 days at forecast volume</small><b id="mixStress"></b><small id="mixMargin"></small></div>
