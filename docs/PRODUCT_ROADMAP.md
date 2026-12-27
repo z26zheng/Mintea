@@ -590,8 +590,8 @@ before importing again.
 The [Teller rehearsal](roadmap/P8-connectivity.md) now separates preview,
 confirmation and read-only recovery. It uses fictional responses.
 
-The release contains 291 migrations plus three earlier records on a Family
-preview installation. In an earlier rehearsal, a local database restored an encrypted
+Check the [current release counts](RELEASE.md) for a fresh installation or
+an upgrade from the Family preview. In an earlier rehearsal, a local database restored an encrypted
 22-record Family fixture and upgraded it to 272 records. The local checks
 passed 35 ledger and six account-deletion scenarios. Both preview and
 replay withheld SimpleFIN details after the test session expired under lock. The previous PostgreSQL

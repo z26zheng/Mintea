@@ -16,8 +16,8 @@ after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
 The current candidate requires contract `20261227110000` and the exact build
-revision on the schema and Edge Functions. A clean database has 291 migration
-records. A project with the [Family preview](#family-preview-history) has 294.
+revision on the schema and Edge Functions. A clean database has 292 migration
+records. A project with the [Family preview](#family-preview-history) has 295.
 
 Track [each integration's production approval](PRODUCTION_INTEGRATIONS.md)
 separately from the release revision. A deployed worker can be disabled,
@@ -267,7 +267,7 @@ corrupt file and a revoked Storage grant.
 
 The final restore checks the owner's Auth identity link, owner and Family
 visibility, denial for an unrelated reader and the bytes behind the Storage
-metadata. The upgrade to 294 records must preserve the original migration
+metadata. The upgrade must preserve the original migration
 versions, names and SQL. Each fixture migration uses one statement array
 entry containing the full SQL file. Use the CLI rehearsal to check its own
 statement splitting. The test discards both clusters, files, archives and

@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { canonicalVersions, historyCatalogSql } from '../scripts/release/migration-history.mjs';
-import { initial, standard } from './support/hostedHistory.mjs';
+import { completed, initial, standard } from './support/hostedHistory.mjs';
 import { FunctionRegion } from '@supabase/supabase-js';
 import { ignoreLegacyProduction } from '../scripts/ignore-legacy-production.mjs';
 import { ledgerReadySql } from '../scripts/local-ledger-fixture.mjs';
@@ -192,6 +192,13 @@ const revision = '01234567'.repeat(5);
 const version = release + '@' + revision;
 const env = { GITHUB_SHA: revision, EXPO_PUBLIC_SUPABASE_URL: origin, EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture' };
 const clientHeaders = { 'X-Mintea-Release': version };
+
+test('release instructions match the current backend contract and both supported migration histories', () => {
+  const summary = readFileSync(new URL('../docs/RELEASE.md', import.meta.url), 'utf8').split(/^## /m)[0];
+  assert.equal(summary.match(/contract `(\d{14})`/)?.[1], release);
+  assert.equal(Number(summary.match(/clean database has (\d+) migration/)?.[1]), canonicalVersions.length);
+  assert.equal(Number(summary.match(/\[Family preview\]\([^)]+\) has (\d+)/)?.[1]), completed.length);
+});
 
 test('Vercel defers only a main production Git build with a missing release RPC', async () => {
   assert.equal(JSON.parse(readFileSync('vercel.json')).ignoreCommand, 'node scripts/ignore-legacy-production.mjs');
