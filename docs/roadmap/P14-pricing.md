@@ -203,7 +203,7 @@ applicable bank rates, household service costs and overhead first.
 
 | Input | Meaning |
 |---|---|
-| `households`, `paying` | All households with costs and the subset paying. Count each once. Include dormant households carrying ongoing expense. |
+| `households`, `paying` | All households with costs and the subset receiving paid service in the month. Count distinct households across the whole period, including those that leave or join partway through. Include dormant households carrying ongoing expense. |
 | `monthlyUsd`, `annualUsd`, `annualPct` | US ticket prices and the percentage of subscribers billed annually. |
 | `iosMonthlyPct`, `iosAnnualPct` | iOS percentage **within each billing period**. Android receives the remaining share in that group. Web checkout needs its own model. |
 | `iosFeePct`, `androidFeePct`, `lossesPct`, `worstLossesPct` | Store commissions and additional gross revenue deductions. Enter the weighted average and highest deductions across each billing period and store. Use realized statements for taxes, refunds, billing fees and reserves. Full use takes the higher deduction rate. |
@@ -216,6 +216,7 @@ applicable bank rates, household service costs and overhead first.
 | `freeServiceUsd`, `paidServiceUsd`, `fixedUsd` | Monthly operating cost per household of each kind and fixed overhead for the entire business. Exclude amounts counted elsewhere. |
 | `extraSupportUsd` | Additional monthly support and service cost per paying household at full use. Include it in the heavy-use margin and launch reserve. Use zero only when `paidServiceUsd` already covers that load. Budget the busy month for free households in `freeServiceUsd`. |
 | `acquisitionUsd`, `retainedMonths` | Cost to acquire one paying household and expected paid lifetime. Amortize for operating results. Recheck after churn changes. |
+| `additionalPaidStarts` | Additional paid starts to fund over the reserve window beyond the initial subscriber count, including replacement and reactivation costs. Set zero only with an enforceable cap on cumulative starts or no further acquisition expense. |
 | `payoutLagMonths` | Months from first sale to available store proceeds, rounded up. Use the slower store and include settlement delays and holds. |
 | `extraBankInvoices`, `otherProviderAdvanceUsd` | Extra full bank invoices and additional cash due to other providers above one month of expense per month of runway. See [invoice timing](#invoice-timing). |
 | `minimumMarginPct`, `reserveBudgetUsd` | Proposed minimum operating margin and separately committed cash reserve. A reserve is funding, never revenue. |
@@ -286,8 +287,8 @@ Select **Model 2 logins and 1 live request** to try the recommended pilot.
 The report's `affordableLoginLimit` tests the largest allowance up to the
 entered proposal while preserving average billed use, live calls and extra
 replacement slots. This sensitivity analysis can include a single login.
-`pilotAllowance` recommends only the three [supported offers](../PRICING_ACTUALS.md):
-three logins and two requests, two and two, or two and one. It preserves
+`pilotAllowance` recommends only the three [supported offers](../PRICING_ACTUALS.md).
+It tests three logins and two requests, two and two, or two and one. It preserves
 measured use and never drops extra commitments from the billing ceilings.
 An unsupported custom offer gets no recommendation. Neither calculation
 verifies funding, contracts or demand.
@@ -326,15 +327,25 @@ Use actual paid retention and costs before expanding.
 
 **Cash before the first payout.** Hold at least three months of operating
 costs, or more if the payout delay is longer. Use the higher monthly cost
-of zero sales and maximum usage by the planned cohort. Add acquisition
-for the initial cohort and outstanding cash obligations once. In this
+of zero sales and maximum usage by the planned cohort. Fund acquisition
+for all starts over that window and include outstanding cash obligations once. In this
 example the two-login, one-request pilot needs **$9,970** at 1,000 payers,
 including three months at $1,990 and $4,000 in initial acquisition.
 Two requests need $10,210. A third login with two requests needs $11,410.
-This assumes commissions and revenue deductions come
-from payouts, and further acquisition can pause. Include cash refunds,
-extra customer acquisition commitments and any separate debits due before
-settlement in outstanding costs. Never count unpaid store proceeds as cash.
+This assumes commissions and revenue deductions come from payouts and
+no additional starts incur acquisition costs. Include cash refunds and any
+separate debits due before settlement in outstanding costs. Never count
+unpaid store proceeds as cash.
+
+**Replacing subscribers costs money.** If 80 paying households leave and
+80 new ones join at each of the next two monthly resets, enter 160 extra
+starts. At $4 each, the reserve rises by $640 to $10,610. Count all
+households served within each month. A cancellation must never restore a
+billed login slot. If 160 additional logins can remain billable across a
+provider reset, fund them as extra exposure at $64 monthly, bringing this
+three-month requirement to $10,802. Count each charge only once.
+Track starts cumulatively through the reserve window and count logins
+per provider billing period. Pause new sales when either budget runs out.
 
 ### Invoice timing
 
@@ -459,7 +470,8 @@ The following thresholds apply to introducing or expanding paid services.
    Require 20% operating margin before credits in each. Also require both
    forecast margins to hold at each month's observed adoption and earned
    service time, with full connection costs for partial subscribers. Fund
-   existing obligations. Match observed invoices, service costs, cadence mix,
+   existing obligations. Match acquisition expense to observed paid starts.
+   Compare invoices, service costs, cadence mix,
    realized revenue and gross deductions to the forecast. Compare household
    retention, conversion, support time, store proceeds,
    API costs and cash spending to the model. Match monthly and annual revenue

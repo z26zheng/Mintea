@@ -95,7 +95,11 @@ number of subscribers. A household paying for a few days can still incur a
 full provider charge. Round households with costs up. Preserve the exact
 share of paid seconds, including when the cap binds. Use the lowest revenue
 supported by the forecast, the observed monthly and annual service mix and
-the actual recognized receipts. For store commissions and losses separately,
+the actual recognized receipts. For each cadence, divide the recognized
+amount by its exact earnings at list price, capped at 100%. Apply this
+fraction to the forecast and the 28-day yields. A long pilot month can
+otherwise hide a discount that causes a short-month loss. This test
+cannot authorize a change of offer. For store commissions and losses separately,
 use the higher of the forecast and reconciled percentage of gross. A lower
 loss rate cannot cancel out a higher store fee. The ratios use integer
 arithmetic independently of displayed percentages.
@@ -112,6 +116,7 @@ The first month is the older one. Each code below has the prefix
 | Code | What to check before expanding |
 |---|---|
 | `capacity_exceeded` | Increase the funded household or subscriber count. Resolve past obligations before relying on a smaller cohort. |
+| `missing_paid_starts`, `acquisition_cost` | Reconcile acquisition spending to first or returning paid starts in the same cohort. Budget for the observed acquisition cost before expanding. |
 | `missing_provider_usage` | Supply both billed quantities and the bank subtotal. Earlier records without these totals can still produce a standalone margin report. |
 | `provider_cost` | Reconcile actual login, call and minimum charges at observed quantities and the remaining nonbank provider charges. Allow one rounding up to cents per subtotal. |
 | `provider_volume` | The forecast needs higher usage or extra commitments. Include retries, replacements and billed connections outside paid allowances. |
@@ -149,6 +154,7 @@ separate from the underlying expense.
 | `providerCents` | Provider charges attributable to the month, including invoice minimums, calls, retained or replaced connections, legacy items and other charges. Reconcile recurring obligations to the period and enter expenses before credits. |
 | `providerUsage` | For expansion, include whole `billedLogins` and `billedCalls` from the invoices within the same reporting period and `bankCents` for those products including applicable minimums. Count every billed login-month and call, including charges for prior commitments. Use `null` for each missing value. The bank subtotal is included in `providerCents` and is never deducted twice. Enter additional commitments in the remainder. |
 | `acquisitionCents` | Actual acquisition costs assigned to the month. Include each expense once. Exclude this amount from service and overhead and leave modeled lifetime amortization out of the actuals. |
+| `paidStarts` | For expansion, count distinct households that began paid service or returned after a lapse during the month. Exclude simple renewals. Match the acquisition spend to those starts. Count each household once and include any repeated acquisition expense. Keep the field null until timing differences and campaign costs are reconciled. |
 | `serviceCents`, `overheadCents` | Direct costs of serving both free and paying households, and business overhead. Include support, infrastructure and labor. Exclude the amounts already entered in other fields. |
 | Optional `creditsCents` | Documented credits against expenses in the closed records. Enter the aggregate once. The reported operating result includes these credits. The expansion threshold uses the margin before credits. |
 | Optional `cash` | `receivedCents` and `paidCents` are nonnegative operating cash totals for the month. Enter both or omit the object. If receipts reflect net payouts, record only additional cash payments in the outflow. |

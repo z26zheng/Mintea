@@ -25,7 +25,7 @@ function idFor(input, model) {
 }
 
 export function scenarioId(input) {
-  return idFor(validateScenario(input), 'household-plan-7');
+  return idFor(validateScenario(input), 'household-plan-8');
 }
 
 export function freeScenarioId(input) {

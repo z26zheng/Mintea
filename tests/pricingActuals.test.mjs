@@ -297,14 +297,14 @@ function closedMonth({ period, reconciledOn }, { selected = pilotPlan, paying = 
   const monthly = paying - annual;
   const monthlySeconds = monthly * monthSeconds - missingSeconds;
   const annualSeconds = annual * monthSeconds;
-  const monthlyGross = Math.floor(499 * monthlySeconds / monthSeconds);
+  const monthlyGross = Math.round(499 * monthlySeconds / monthSeconds);
   const annualGross = Math.floor(4999 * annualSeconds / (365 * secondsPerDay));
   const grossCents = monthlyGross + annualGross;
   const billedLogins = 2 * paying;
   const billedCalls = Math.floor(paying / 2);
   const bankCents = loginCents * billedLogins + 8 * billedCalls;
   return {
-    period, reconciledOn, households, payingHouseholds: paying, plan: selected,
+    period, reconciledOn, households, payingHouseholds: paying, paidStarts: Math.ceil(paying / 20), plan: selected,
     providerCents: bankCents, providerUsage: { billedLogins, billedCalls, bankCents },
     acquisitionCents: 10 * paying, serviceCents: 4 * (households - paying) + 15 * paying, overheadCents: fixedCents,
     grossCents, storeFeesCents: Math.floor(fee * grossCents / 100), lossesCents: Math.floor(losses * grossCents / 100),
@@ -376,7 +376,7 @@ test('overlapping term windows share one service allowance per household', () =>
   const january = {
     ...november, period: '2027-01', reconciledOn: '2027-02-02', households: 1, payingHouseholds: 1,
     storeFeesCents: 15, providerCents: 15, serviceCents: 20, overheadCents: 10, lossesCents: 0, acquisitionCents: 0,
-    providerUsage: { billedLogins: 1, billedCalls: 0, bankCents: 15 },
+    providerUsage: { billedLogins: 1, billedCalls: 0, bankCents: 15 }, paidStarts: 0,
   };
   const february = withCadence({ ...january, period: '2027-02', reconciledOn: '2027-03-02', grossCents: 499 });
   const reviewed = forecast({ paidServiceUsd: 0.2 }, now);
@@ -513,7 +513,39 @@ test('a forecast with more monthly buyers or higher recognized yield cannot over
   discounted.months[1].revenueByCadence.monthly.grossCents = 39000;
   assert.equal(evaluatePricingActuals(discounted, day).actualsPass, true);
   assert.deepEqual(checkPricingRollout({ forecast: reviewed, actuals: discounted }, day).blockers,
-    ['observed_month_2_base_margin']);
+    ['observed_month_2_base_margin', 'observed_month_2_stress_margin']);
+});
+
+test('a discount hidden by two 31-day months carries into the 28-day downside case', () => {
+  const now = new Date('2027-09-07T00:00:00Z');
+  const actuals = { source: 'reconciled', plan: pilotPlan,
+    months: ['2027-07', '2027-08'].map(period => {
+      const month = closedMonth({ period, reconciledOn: '2027-09-05' }, { annual: 100 });
+      month.grossCents = month.revenueByCadence.annual.grossCents = Math.round(4499 * 31 * 100 / 365);
+      month.storeFeesCents = Math.floor(month.grossCents * 0.15);
+      month.lossesCents = Math.floor(month.grossCents * 0.03);
+      return month;
+    }) };
+  const reviewed = forecast({ ...pilotScenario, iosAnnualPct: 0, iosMonthlyPct: 0 }, now);
+  assert.equal(evaluatePricingActuals(actuals, now).actualsPass, true);
+  assert.deepEqual(checkPricingRollout({ forecast: reviewed, actuals }, now).blockers,
+    ['observed_month_1_stress_margin', 'observed_month_2_stress_margin']);
+});
+
+test('reconciles acquisition spend against attributable paid starts rather than renewals', () => {
+  const run = (paidStarts, acquisitionCents = 6000) => {
+    const actuals = actualPair({ annual: 70 });
+    Object.assign(actuals.months[0], { acquisitionCents, paidStarts });
+    assert.equal(evaluatePricingActuals(actuals, day).actualsPass, true);
+    return checkPricingRollout({ forecast: forecast(pilotScenario), actuals }, day);
+  };
+  assert.deepEqual(run(3).blockers, ['observed_month_1_acquisition_cost']);
+  assert.deepEqual(run(null).blockers, ['observed_month_1_missing_paid_starts']);
+  assert.deepEqual(run(0).blockers, ['observed_month_1_acquisition_cost']);
+  assert.deepEqual(run(15, 6001).blockers, ['observed_month_1_acquisition_cost']);
+  assert.equal(run(15).rolloutPass, true);
+  assert.equal(run(0, 0).rolloutPass, true);
+  for (const value of [-1, 101, '3', 2.5]) assert.throws(() => run(value), /paid starts/);
 });
 
 test('one lost second in a ten-payer pilot is not a lost household-month', () => {

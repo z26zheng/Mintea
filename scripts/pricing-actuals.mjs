@@ -56,7 +56,7 @@ function validTerms(terms) {
 }
 
 function checkMonthShape(month) {
-  if (!hasFields(month, required, ['creditsCents', 'cash', 'providerUsage'])) throw new Error('Use the monthly fields in the example.');
+  if (!hasFields(month, required, ['creditsCents', 'cash', 'providerUsage', 'paidStarts'])) throw new Error('Use the monthly fields in the example.');
   if (!validPlan(month.plan)) throw new Error('Use a supported US Connect plan code or null for each month.');
   if (typeof month.period !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month.period)) {
     throw new Error('Use YYYY-MM for each UTC month.');
@@ -68,6 +68,10 @@ function checkMonthShape(month) {
   if ((households !== null && (!count(households) || households === 0)) ||
       (payingHouseholds !== null && (!count(payingHouseholds) || (households !== null && payingHouseholds > households)))) {
     throw new Error('Use a positive total household count and a paying count within that total, or null while preparing.');
+  }
+  if (Object.hasOwn(month, 'paidStarts') && month.paidStarts !== null && (!count(month.paidStarts) ||
+      (payingHouseholds !== null && month.paidStarts > payingHouseholds))) {
+    throw new Error('Enter a count of paid starts within the paying household count, or null while preparing.');
   }
   if (['grossCents', ...costs].some(key => month[key] !== null && !cents(month[key]))) {
     throw new Error('Use nonnegative whole USD cents for revenue and each cost, or null while preparing.');
@@ -166,23 +170,37 @@ function fitsCadenceWindows(period, { termMonths, terms, households }) {
   }));
 }
 
-function grossCeiling({ households, priceCents, terms }, monthSeconds) {
-  if (households === 0n) return 0n;
-  const roundUp = (numerator, denominator) => (numerator + denominator - 1n) / denominator;
+function catalogEarnings(terms, priceCents) {
   let numerator = 0n;
   let denominator = 1n;
-  let shortest = BigInt(terms[0].termSeconds);
   for (const term of terms) {
     const duration = BigInt(term.termSeconds);
     numerator = numerator * duration + BigInt(term.serviceSeconds) * denominator;
     denominator *= duration;
-    if (duration < shortest) shortest = duration;
   }
+  return { numerator: priceCents * numerator, denominator };
+}
+
+function grossCeiling({ households, priceCents, terms }, monthSeconds) {
+  if (households === 0n) return 0n;
+  const roundUp = (numerator, denominator) => (numerator + denominator - 1n) / denominator;
+  const { numerator, denominator } = catalogEarnings(terms, priceCents);
+  const shortest = terms.reduce((value, t) => value < BigInt(t.termSeconds) ? value : BigInt(t.termSeconds),
+    BigInt(terms[0].termSeconds));
   // Round after summing all durations. Each household may round its own
   // cadence subtotal up, but can receive at most one month of service.
-  const byService = roundUp(priceCents * numerator, denominator) + households - 1n;
+  const byService = roundUp(numerator, denominator) + households - 1n;
   const byHousehold = households * roundUp(priceCents * monthSeconds, shortest);
   return byService < byHousehold ? byService : byHousehold;
+}
+
+// A long month can otherwise mask a discount in a short month. Keep the
+// observed fraction of sticker price by cadence. Never increase a price
+// because of rounding or assign discounts from a cadence with no sales.
+function realizedPrice(cadence, priceCents) {
+  const { numerator, denominator } = catalogEarnings(cadence.terms, priceCents);
+  const realized = BigInt(cadence.grossCents) * denominator;
+  return realized < numerator ? { part: realized, whole: numerator } : { part: 1n, whole: 1n };
 }
 
 function secondsInMonth(period) {
@@ -304,6 +322,8 @@ function checkObservedDemand(scenario, month) {
     divisor: limited ? subscribers : population,
     monthSeconds: secondsInMonth(month.period),
     monthlySeconds: seconds('monthly'), annualSeconds: seconds('annual'),
+    monthlyPrice: realizedPrice(month.revenueByCadence.monthly, monthlyPriceCents),
+    annualPrice: realizedPrice(month.revenueByCadence.annual, annualPriceCents),
     grossCents: BigInt(month.grossCents), storeFeesCents: BigInt(month.storeFeesCents),
     lossesCents: BigInt(month.lossesCents),
   });
@@ -337,7 +357,7 @@ function example(now = new Date()) {
     source: 'illustration',
     plan: null,
     months: [2, 1].map(prior => ({
-      period: utcMonth(now, prior), plan: null, reconciledOn: null,
+      period: utcMonth(now, prior), plan: null, reconciledOn: null, paidStarts: null,
       ...Object.fromEntries(totals.map(key => [key, null])),
       providerUsage: Object.fromEntries(providerFields.map(key => [key, null])),
       revenueByCadence: Object.fromEntries(cadenceNames.map(name => [name,

@@ -50,9 +50,10 @@ const groups = [
   ], 'Count hosting, payroll, compliance, support and overhead once. Include extra support at full use above the ordinary cost. This also increases the cash reserve.'],
   ['Cash before payouts', [
     ['payoutLagMonths', 'Months until payout'], ['pendingCostsUsd', 'Unpaid one-time costs ($)'],
+    ['additionalPaidStarts', 'Extra paid starts before payouts'],
     ['extraBankInvoices', 'Extra bank invoices'], ['otherProviderAdvanceUsd', 'Other provider advances ($)'],
     ['reserveBudgetUsd', 'Funded launch reserve ($)'],
-  ], 'Allow at least three months, rounding payout delays up. One bill per month is already funded. Enter additional full bank invoices and early payments to other providers above that amount. The free check shares these inputs for its first three months.'],
+  ], 'Allow at least three months. Enter all additional paid starts over the reserve period, including replacements after cancellations. Budget any overlapping billed logins separately. Include extra bank invoices and other advances due above one bill per month.'],
   ['Free launch costs and limits', [
     ['pendingItems', 'Pending bank logins'], ['newItemsCap', 'Most extra logins billed in a month'],
     ['monthlyCallCap', 'Total monthly billable calls'],
@@ -495,7 +496,8 @@ function render() {
     '. Expected bank costs are ' + money(main.bankUsd) + '. ' + (main.bankHeadroomUsd >= 0 ?
       money(main.bankHeadroomUsd) + ' remains.' : 'Costs exceed that budget by ' + money(-main.bankHeadroomUsd) + '.');
   get('reserve').textContent = 'Reserve target of ' + money(main.launchReserveUsd) +
-    ' covers ' + count(main.reserveMonths) + ' months before payouts, initial acquisition and unpaid costs. ' +
+    ' covers ' + count(main.reserveMonths) + ' months before payouts, ' + money(main.launchAcquisitionUsd) +
+    ' in acquisition costs and any unpaid costs. ' +
     'Budget for the higher monthly cost of zero sales (' + money(main.noSalesCostUsd) +
     ') or full use (' + money(main.fullUsageCostUsd) + '). Includes ' + money(main.providerAdvancesUsd) +
       ' in extra provider payments. ' +

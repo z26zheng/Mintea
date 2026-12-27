@@ -317,6 +317,23 @@ test('additional heavy-use support reduces stress profit and increases cash need
   assert.throws(() => evaluate({ ...ordinary, extraSupportUsd: -1 }), /extraSupportUsd/);
 });
 
+test('replacement starts need cash before the first payout even at constant paid capacity', () => {
+  const pilot = { ...example, includedItems: 2, monthlyBillableItemsCap: 2, includedCalls: 1,
+    monthlyBillableCallsCap: 1, reserveBudgetUsd: 9970, additionalPaidStarts: 160 };
+  const { base, stress } = evaluate(pilot);
+  assert.equal(base.launchReserveUsd, 10610);
+  assert.equal(base.shortfallUsd, 640);
+  assert.equal(base.launchAcquisitionUsd, 4640);
+  assert.equal(base.profitUsd, evaluate(example).base.profitUsd);
+  assert.equal(stress.launchReserveUsd, base.launchReserveUsd);
+  const overlap = evaluate({ ...pilot, legacyItems: 160 });
+  assert.equal(overlap.stress.bankUsd - stress.bankUsd, 64);
+  assert.equal(overlap.base.launchReserveUsd, 10802);
+  for (const invalid of [-1, 0.5, Infinity]) {
+    assert.throws(() => evaluate({ ...pilot, additionalPaidStarts: invalid }), /additionalPaidStarts/);
+  }
+});
+
 test('holding the price keeps replacement room, measured usage and live calls intact', () => {
   assert.equal(affordableLoginLimit(example).reason, 'stress_margin');
   const affordable = affordableLoginLimit({ ...example, itemUsd: 0.38 });

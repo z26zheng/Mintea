@@ -31,6 +31,7 @@ export const example = Object.freeze({
   avgItems: 2, avgCalls: 0.5, itemUsd: 0.40, callUsd: 0.08,
   legacyItems: 0, extraCalls: 0, minimumUsd: 0, itemMinimumUsd: 0, callMinimumUsd: 0, otherProviderUsd: 0,
   freeServiceUsd: 0.04, paidServiceUsd: 0.15, extraSupportUsd: 0, acquisitionUsd: 4,
+  additionalPaidStarts: 0,
   retainedMonths: 20, fixedUsd: 600, pendingCostsUsd: 0, extraBankInvoices: 0, otherProviderAdvanceUsd: 0,
   reserveBudgetUsd: 0, payoutLagMonths: 2,
 });
@@ -47,6 +48,7 @@ const integerRanges = {
   households: [1, 100000000], paying: [0, 100000000], legacyItems: [0, 1000000000], extraCalls: [0, 1000000000],
   includedItems: [1, 100], monthlyBillableItemsCap: [1, 1000], includedCalls: [0, 1000], retainedMonths: [1, 240],
   monthlyBillableCallsCap: [0, 100000], payoutLagMonths: [0, 24], extraBankInvoices: [0, 1000],
+  additionalPaidStarts: [0, 1000000000],
   pendingItems: [0, 1000000000], newItemsCap: [0, 1000000000], monthlyCallCap: [0, 1000000000],
 };
 const percentFields = ['annualPct', 'iosMonthlyPct', 'iosAnnualPct', 'iosFeePct', 'androidFeePct',
@@ -268,8 +270,11 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
   // can collect four times in three calendar months. Cover the largest bank
   // invoice even if the highest total monthly spend occurs at zero sales.
   const advances = max(noSalesBank, fullUsageBank) * BigInt(input.extraBankInvoices) + dollars(input.otherProviderAdvanceUsd);
+  // Acquisition is paid up front. Replacing a churned subscriber can
+  // spend another acquisition even if the peak paid count is unchanged.
+  const launchAcquisition = (paid + BigInt(input.additionalPaidStarts)) * dollars(input.acquisitionUsd);
   const launchReserve = BigInt(reserveMonths) * max(noSalesCost, fullUsageCost)
-    + paid * dollars(input.acquisitionUsd) + dollars(input.pendingCostsUsd) + advances;
+    + launchAcquisition + dollars(input.pendingCostsUsd) + advances;
   const funded = dollars(input.reserveBudgetUsd);
   const result = {
     grossUsd: display(revenue), storeUsd: display(stores * paid),
@@ -285,7 +290,8 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
     // never the unspent portion of a separate live-call commitment.
     additionalItemsAtTarget: !atTarget || itemRate === 0n || freeBank ? null : Number(min(room / itemRate, n - paid)),
     breakEvenPaying: thresholds(0n, 0n), targetPaying: thresholds(target, 1n),
-    reserveMonths, noSalesCostUsd: display(noSalesCost), fullUsageCostUsd: display(fullUsageCost),
+    reserveMonths, launchAcquisitionUsd: display(launchAcquisition),
+    noSalesCostUsd: display(noSalesCost), fullUsageCostUsd: display(fullUsageCost),
     providerAdvancesUsd: display(advances), launchReserveUsd: display(launchReserve), reserveCovered: funded >= launchReserve,
     shortfallUsd: display(max(0n, launchReserve - funded)),
     meetsTarget: atTarget, coversCosts: meetingCost,
@@ -293,16 +299,21 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
   // Apply the observed fraction of a month to earnings only. Preserve
   // fractions down to the second, including when paid capacity binds.
   function supportsPaidService(observed) {
-    const { factor, divisor, monthSeconds, monthlySeconds, annualSeconds,
+    const { factor, divisor, monthSeconds, monthlySeconds, annualSeconds, monthlyPrice, annualPrice,
       grossCents, storeFeesCents, lossesCents } = observed;
     const seconds = monthlySeconds + annualSeconds;
-    const denominator = monthSeconds * divisor;
-    if (seconds <= 0n || seconds * factor > paid * denominator || grossCents <= 0n) return false;
+    const period = monthSeconds * divisor;
+    if (seconds <= 0n || seconds * factor > paid * period || grossCents <= 0n) return false;
     // Cap projected revenue by the reviewed scenario, the observed
     // cadence mix and the reconciled yield (including any discounts).
-    const cadence = monthlyTicket * monthlySeconds + annualTicket * annualSeconds;
-    const recognized = grossCents * (scale / 100n) * monthSeconds;
-    const projected = factor * min(gross * seconds, min(cadence, recognized));
+    const priceScale = monthlyPrice.whole * annualPrice.whole;
+    const realizedMonthly = monthlyTicket * monthlyPrice.part * annualPrice.whole;
+    const realizedAnnual = annualTicket * annualPrice.part * monthlyPrice.whole;
+    const reviewed = fullUse ? min(realizedMonthly, realizedAnnual) :
+      (realizedMonthly * (basis - annual) + realizedAnnual * annual) / basis;
+    const cadence = realizedMonthly * monthlySeconds + realizedAnnual * annualSeconds;
+    const recognized = grossCents * (scale / 100n) * monthSeconds * priceScale;
+    const projected = factor * min(reviewed * seconds, min(cadence, recognized));
     // Use the worse rate independently for each deduction. Across unlike
     // cadences, keep the reviewed commission mix as a floor as well.
     const rateScale = gross * grossCents;
@@ -310,7 +321,7 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
     const deductions = max(losses * grossCents, lossesCents * gross);
     const room = (basis - target) * rateScale - basis * (commission + deductions);
     const expenses = net * paid - profit;
-    return projected * room >= expenses * basis * rateScale * denominator;
+    return projected * room >= expenses * basis * rateScale * period * priceScale;
   }
   return { result, profit, display, thresholds, supportsPaidService };
 }
@@ -360,6 +371,10 @@ export function observedCostIssues(input, month) {
   const cents = amount => ceil(amount, 100n);
   const bank = billing(input, units).bill(items * units(input.itemUsd), calls * units(input.callUsd));
   const bankCents = BigInt(usage.bankCents);
+  if (month.paidStarts == null) issues.push('missing_paid_starts');
+  else if (BigInt(month.acquisitionCents) > cents(BigInt(month.paidStarts) * units(input.acquisitionUsd))) {
+    issues.push('acquisition_cost');
+  }
   if (bankCents > cents(bank) || bankCents > BigInt(month.providerCents) ||
       BigInt(month.providerCents) - bankCents > cents(units(input.otherProviderUsd))) {
     issues.push('provider_cost');
