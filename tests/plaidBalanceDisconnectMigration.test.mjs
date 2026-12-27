@@ -347,10 +347,38 @@ test('Production coverage retains live evidence and only reports recovery from c
   for (const rpc of readers) assert.deepEqual(await visible(owner, rpc), [{ status: 'good', error_code: null }]);
 
   const noDenial = await observe(db, false);
-  assert.deepEqual(await writeCached(db, noDenial, [quote('checking', 0), quote('card', 100, 'USD'), quote('archived', 500)]),
-    { ...full, accounts_updated: 1 });
+  // The webhook uses the established generic write, while a foreground
+  // refresh can read the same receipt and its account coverage.
+  assert.deepEqual(await write(db, noDenial, false, [quote('checking', 0), quote('card', 100, 'USD'), quote('archived', 500)]),
+    { applied: true, accounts_updated: 1 });
   assert.deepEqual(await writeCached(db, noDenial, complete), { ...full, accounts_updated: 1 });
+  assert.equal((await amounts(db)).find(({ id }) => id === card).current_balance_cents, -4000);
+  for (const rpc of readers) {
+    assert.deepEqual(await visible(owner, rpc), [{ status: 'good', error_code: 'BALANCE_REFRESH_INCOMPLETE' }]);
+    assert.deepEqual(await visible(member, rpc), [{ status: 'good', error_code: 'BANK_UPDATES_INCOMPLETE' }]);
+  }
+  await asAccountReader(db, member, async () => {
+    assert.deepEqual(await rows(db, 'select cached_balance_incomplete from plaid_items'), []);
+  });
+  await asAccountReader(db, owner, () => assert.rejects(
+    rows(db, 'update plaid_items set cached_balance_incomplete=false where id=$1', [item]), /permission denied/));
+  const changeVisibility = (visibility) => asAccountReader(db, owner, async () => {
+    const [review] = await rows(db,
+      'select audience_key, visibility, updated_at::text from preview_family_account_visibility($1,$2::uuid[])',
+      [household, [cash]]);
+    await rows(db, 'select * from apply_family_account_visibility($1,$2,$3::jsonb)', [
+      household, review.audience_key, JSON.stringify([{
+        account_id: cash, expected_visibility: review.visibility, expected_updated_at: review.updated_at, visibility,
+      }]),
+    ]);
+  });
+  await changeVisibility('private');
+  for (const rpc of readers) assert.deepEqual(await visible(member, rpc), []);
+  await changeVisibility('family');
 
+  await db.query("update plaid_items set status='login_required', error_code='ITEM_LOGIN_REQUIRED' where id=$1", [item]);
+  assert.deepEqual(await visible(owner, readers[0]), [{ status: 'login_required', error_code: 'ITEM_LOGIN_REQUIRED' }]);
+  await db.query("update plaid_items set status='good', error_code=null where id=$1", [item]);
   await db.query("update plaid_items set cached_balance_error_code='INSTITUTION_NO_LONGER_SUPPORTED' where id=$1", [item]);
   for (const rpc of readers) {
     assert.deepEqual(await visible(owner, rpc), [{ status: 'error', error_code: 'BALANCE_REFRESH_UNSUPPORTED' }]);
@@ -368,6 +396,21 @@ test('Production coverage retains live evidence and only reports recovery from c
   for (const rpc of readers) assert.deepEqual(await visible(owner, rpc), [{ status: 'good', error_code: null }]);
   assert.deepEqual(await rows(db, 'select realtime_balance_error_code, last_balance_refreshed_at from plaid_items where id=$1', [item]),
     [{ realtime_balance_error_code: 'ITEM_NOT_SUPPORTED', last_balance_refreshed_at: null }]);
+
+  const oldComplete = await observe(db, false);
+  const empty = await observe(db, false);
+  assert.deepEqual(await write(db, empty, false, []), { applied: true, accounts_updated: 0 });
+  assert.deepEqual(await writeCached(db, oldComplete, complete),
+    { applied: false, accounts_updated: 0, accounts_expected: null, cached_unsupported: null });
+  assert.deepEqual(await visible(owner, readers[0]), [{ status: 'good', error_code: 'BALANCE_REFRESH_INCOMPLETE' }]);
+
+  // A separately granted live result uses different health evidence.
+  await db.exec('update mintea_plaid_balance.policy set enabled=true, household_monthly_limit=1, service_monthly_limit=1');
+  const [live] = await rows(db, 'select started_at::text from claim_plaid_production_balance($1,$2)', [item, household]);
+  assert.ok(live.started_at);
+  assert.deepEqual(await writeCovered(db, live.started_at, complete),
+    { applied: true, accounts_updated: 2, accounts_expected: 2 });
+  assert.deepEqual(await visible(owner, readers[0]), [{ status: 'good', error_code: 'BALANCE_REFRESH_INCOMPLETE' }]);
 }));
 
 test('a removal before the save is excluded from paid coverage', () => scenario(async (db) => {

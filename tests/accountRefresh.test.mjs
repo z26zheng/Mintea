@@ -24,9 +24,16 @@ function accountRefresh(t, hasConnections = true) {
   let running;
   let reply;
   let bankCalls = 0;
+  let focused = true;
+  const spoken = [];
+  const platform = { OS: 'web' };
+  const jsx = (type, props) => ({ type, props });
   const modules = {
-    'expo-router': {},
-    'react-native': {},
+    react: { useEffect: (callback) => callback() },
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    'expo-router': { useRouter: () => ({}), useIsFocused: () => focused },
+    'react-native': { Text: 'Text', View: 'View', Pressable: 'Pressable', Platform: platform,
+      AccessibilityInfo: { announceForAccessibility: (message) => spoken.push(message) } },
     '@mintea/core': { plaidAccountRefreshFeedback, syncPlaidItem: () => { bankCalls++; return reply(); } },
     '../lib/auth': { useAuth: () => ({ client: {}, sessionScope }) },
     '@tanstack/react-query': {
@@ -41,12 +48,17 @@ function accountRefresh(t, hasConnections = true) {
   };
   const exports = {};
   new Function('require', 'exports', outputText)((name) => modules[name] ?? require(name), exports);
-  const render = () => {
-    observerIndex = 0;
+  const render = (surface = 0) => {
+    observerIndex = surface * 2;
     return exports.useAccountRefresh(hasConnections, householdId);
   };
   return {
-    render, queries,
+    render, queries, spoken,
+    feedback(state, os = 'web', active = true) {
+      platform.OS = os;
+      focused = active;
+      return exports.RefreshFeedback({ state });
+    },
     get bankCalls() { return bankCalls; },
     reload() {
       render().reload();
@@ -84,6 +96,44 @@ test('refreshing a manual household only reloads saved data', async (t) => {
   await refresh.refresh(() => { throw new Error('A manual refresh cannot call Plaid.'); });
   assert.equal(refresh.bankCalls, 0);
   assert.equal(refresh.queries.getQueryState(['accounts']).isInvalidated, true);
+});
+
+test('another surface can reload saved data while a bank refresh is running', async (t) => {
+  const refresh = accountRefresh(t);
+  const bankResult = Promise.withResolvers();
+  const syncing = refresh.refresh(() => bankResult.promise);
+  const secondSurface = refresh.render(1);
+  assert.equal(secondSurface.syncingBanks, true);
+  assert.equal(secondSurface.reloading, false);
+  secondSurface.refresh();
+  const progress = refresh.feedback(secondSurface);
+  assert.equal(progress.props.children[0].props.role, 'status');
+  assert.match(progress.props.children[0].props.children, /You can keep using Mintea/);
+
+  refresh.queries.setQueryData(['accounts'], []);
+  await refresh.reload();
+  assert.equal(refresh.queries.getQueryState(['accounts']).isInvalidated, true);
+  assert.equal(refresh.bankCalls, 1);
+  assert.equal(refresh.render(1).syncingBanks, true);
+  bankResult.resolve({ connectionsAttempted: 1, refreshDeferrals: [] });
+  await syncing;
+  assert.equal(refresh.render(1).syncingBanks, false);
+});
+
+test('iOS announces a server deferral on the active screen and offers no immediate retry', async (t) => {
+  const refresh = accountRefresh(t);
+  await refresh.refresh(() => ({
+    connectionsAttempted: 0, errors: ['Bank refresh deferred'],
+    refreshDeferrals: [{ itemId: 'private', reason: 'recent', retryAfterSeconds: 60 }],
+  }));
+  const state = refresh.render();
+  const background = refresh.feedback(state, 'ios', false);
+  assert.equal(background, null);
+  assert.deepEqual(refresh.spoken, []);
+  const shown = refresh.feedback(state, 'ios');
+  assert.equal(state.notice.action, null);
+  assert.match(refresh.spoken[0], /started no bank updates.*about 1 minute/);
+  assert.equal(shown.props.children[1].props.children[0], null);
 });
 
 test('an interrupted bank refresh retains the unsupported balance warning through an incomplete retry', async (t) => {

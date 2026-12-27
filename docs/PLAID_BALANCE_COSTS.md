@@ -4,6 +4,28 @@ Ordinary Production refreshes sync transactions and can read Plaid’s cached ba
 
 A complete cached observation resolves a saved balance warning for that Production connection. A partial, empty, skipped or superseded observation can leave the warning in place. The freshness notice still advises checking the bank for current balances.
 
+## Separate reading data from contacting a bank
+
+Pulling down on Overview or Accounts reloads saved Mintea records. Only
+**Refresh banks** asks for available transactions and cached Production
+balances. Mintea records the observation time, which can be later than
+the bank's underlying update. It never calls the paid Transactions
+Refresh add-on in this flow.
+
+The candidate keeps one manual refresh in progress per bank login,
+including across devices and single-bank or bulk requests. Success
+sets a 60-second cooldown. A failed request sets a 10-second backoff.
+A repair can retry immediately after an ordinary failure. A lost worker
+can leave a lease for up to 420 seconds. Only the original lease can
+release its slot. Each skipped connection reports its own reason and
+retry time. Other banks can still finish. A verified webhook follows
+its existing independent path.
+
+Use the disposable ledger and Edge tests to verify contention,
+recovery, current owner access, and the absence of paid calls before
+any rollout. Pacing these requests reduces duplicate work. It cannot
+end a provider subscription or reduce the number of billed logins.
+
 ## Production balance policy
 
 Migration `20261227070000` creates a disabled policy in `mintea_plaid_balance.policy`. Keep it disabled for the free release, including during deployment while earlier workers may still serve requests. The current `plaid-sync` worker serves cached Production balances regardless of the policy setting.

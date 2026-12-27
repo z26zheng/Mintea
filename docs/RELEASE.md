@@ -15,9 +15,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261227190000` and the exact build
-revision on the schema and Edge Functions. A clean database has 300 migration
-records. A project with the [Family preview](#family-preview-history) has 303.
+The current candidate requires contract `20261227230000` and the exact build
+revision on the schema and Edge Functions. A clean database has 304 migration
+records. A project with the [Family preview](#family-preview-history) has 307.
 
 Track [each integration's production approval](PRODUCTION_INTEGRATIONS.md)
 separately from the release revision. A deployed worker can be disabled,
@@ -776,7 +776,33 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    before setup or disconnecting leaves the same remaining allowance, even
    after repeated checks. Test the latest client against the earlier worker.
    A rejected preview cannot create a bank login or block a disconnection.
-   Require `20261227190000` and a cleared deployment revision before
+   Apply the [cached balance advisory](../supabase/migrations/20261227200000_warn_incomplete_cached_plaid_balances.sql).
+   The first accepted cached observation after the migration establishes
+   the advisory for an existing connection. Rehearse a Production webhook
+   with a cached amount missing for one account.
+   Reopen Bank connections and verify the owner sees the balance advisory
+   and a Family reader sees a generic warning. A complete cached reply clears
+   it. Replaying an earlier observation or committing a live one cannot clear
+   it. Verify that the webhook and ordinary refresh only use cached balances.
+   Apply the [CSV posting review lock](../supabase/migrations/20261227210000_stabilize_csv_override_postings.sql).
+   During a blocked CSV review, edit a different posting so it becomes a
+   possible match, then verify that both plain and categorized saves require
+   fresh approval even when the possible file lines stay the same. Move the
+   only matching posting outside the date range during a preview and a save
+   and verify the returned classification and evidence agree.
+   Apply the [Plaid Item read permissions](../supabase/migrations/20261227220000_revoke_anonymous_plaid_item_reads.sql).
+   Verify on a database with platform default table grants that an anonymous
+   session cannot read `plaid_items`. Verify that the authenticated owner
+   can still read their connection and that a Family reader gets only the
+   scoped connection summary.
+   Apply the [manual Plaid refresh limit](../supabase/migrations/20261227230000_limit_manual_plaid_refreshes.sql).
+   From two signed-in clients, refresh the same bank and verify that one request
+   proceeds. With several banks, confirm another eligible bank can still
+   refresh. Verify a brief retry delay after failure, immediate repair after
+   an ordinary failure, and recovery after an abandoned lease. Confirm signed
+   webhooks still use the existing automatic sync path and Production keeps
+   serving cached balances.
+   Require `20261227230000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -991,7 +1017,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    all 17 Edge preflights. The push scheduler and email feedback handler
    return the release header on an empty response without reading credentials,
    processing an event or sending anything. Each result must equal
-   `20261227190000@<full commit SHA>` for the exact build.
+   `20261227230000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait

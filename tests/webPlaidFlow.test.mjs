@@ -589,7 +589,7 @@ test('the returning page reuses exactly one original Link token and never reques
   next.sdk().onSuccess('public-sandbox-example');
   next.sdk().onSuccess('duplicate');
   await flush();
-  assert.deepEqual(next.precise('exchange'), [['exchange', { publicToken: 'public-sandbox-example' }]]);
+  assert.deepEqual(next.precise('exchange'), [['exchange', { initialSync: 'background', publicToken: 'public-sandbox-example' }]]);
   assert.deepEqual(next.precise('sync'), [['sync', 'created-item', { transactionsOnly: true }]]);
   assert.equal(next.precise('linked').length, 1);
   assert.ok(next.precise('profile').length >= 3);
@@ -810,7 +810,7 @@ test('an unconfirmed exchange offers saved connections without reopening the ban
   sdk.onSuccess('late-public-token');
   await flush();
   assert.equal(returned.phase(), 'idle');
-  assert.deepEqual(returned.precise('exchange'), [['exchange', { publicToken: 'public-sandbox-example' }]]);
+  assert.deepEqual(returned.precise('exchange'), [['exchange', { initialSync: 'background', publicToken: 'public-sandbox-example' }]]);
   assert.deepEqual(returned.precise('create'), []);
   assert.deepEqual(returned.precise('sync'), []);
   assert.deepEqual(returned.precise('linked'), []);
@@ -876,7 +876,10 @@ test('explicit unleased confirmation permits a single exact retry after navigati
   assert.equal(store.read(), null);
   assert.equal(view.precise('create').length, 1);
   const exact = { publicToken: 'fictional-public-token', phoneNumber: '+15555550123' };
-  assert.deepEqual(view.precise('exchange'), [['exchange', exact], ['exchange', { action: 'continue-link', ...exact }]]);
+  assert.deepEqual(view.precise('exchange'), [
+    ['exchange', { initialSync: 'background', ...exact }],
+    ['exchange', { action: 'continue-link', ...exact }],
+  ]);
   assert.deepEqual(view.precise('sync'), [], 'attachment after explicit recovery leaves bank refresh manual');
   assert.equal(view.tab.entries.size + view.shared.entries.size, 0);
   assert.doesNotMatch(JSON.stringify(view.updates), /fictional-public-token|private fixture details/);
@@ -927,7 +930,7 @@ test('ambiguous transport, response deadline, busy receipt and enrollment pause 
     assert.equal(sent, 1, 'uncertain reply never retries by itself');
     assert.equal((await view.connect().retryConfirmation(review, () => true)).itemId, 'sample-item');
     assert.deepEqual(view.precise('exchange').map(([, request]) => request), [
-      { publicToken: 'fictional-public-token', phoneNumber: '+15555550123' },
+      { initialSync: 'background', publicToken: 'fictional-public-token', phoneNumber: '+15555550123' },
       { action: 'continue-link', publicToken: 'fictional-public-token', phoneNumber: '+15555550123' },
     ]);
     assert.deepEqual(view.precise('sync'), []);
@@ -1040,7 +1043,7 @@ test('a paused exchange after browser Link still requires review and never repea
   assert.equal(review.phase, 'unconfirmed');
   assert.equal(returned.connect().error, 'New live bank connections are paused.');
   assert.equal(returned.connect().reviewConnections, true);
-  assert.deepEqual(returned.precise('exchange'), [['exchange', { publicToken: 'first-public-token' }]]);
+  assert.deepEqual(returned.precise('exchange'), [['exchange', { initialSync: 'background', publicToken: 'first-public-token' }]]);
   assert.deepEqual(returned.precise('sync'), []);
   assert.deepEqual(returned.precise('linked'), []);
   store.acknowledge(review, 'none');
@@ -1533,7 +1536,7 @@ test('ordinary and phone-based Link requests do not write a return record', asyn
     view.sdk().onSuccess('public-sandbox-example');
     await flush();
     assert.deepEqual(view.precise('exchange'), [
-      ['exchange', { publicToken: 'public-sandbox-example', ...(phoneNumber ? { phoneNumber } : {}) }],
+      ['exchange', { initialSync: 'background', publicToken: 'public-sandbox-example', ...(phoneNumber ? { phoneNumber } : {}) }],
     ]);
     assert.ok(view.disposed());
   }

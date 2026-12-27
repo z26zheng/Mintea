@@ -61,7 +61,7 @@ export function LinkAccountButton({
     reviewConnections={reviewConnections} differentBank={differentBank} showAlternativeActions={!showSetupActions}
     preferImport={preferImport} enrollmentPaused={paused} hasStatementImport={hasStatementImport} onImportStatement={reconnectImport} /> : null;
   const bankSection = beforeLink ? 'min-w-0 gap-1.5 border-t border-ink-100 pt-3 dark:border-ink-800' : undefined;
-  const link = bankStatus !== undefined ? (
+  const link = bankStatus === null && !savingConnection ? null : bankStatus !== undefined ? (
     <View className={bankSection}>
       {savingConnection ? <PlaidConnectionSaving /> : null}
       {bankStatus}

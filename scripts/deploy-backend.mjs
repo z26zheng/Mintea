@@ -422,6 +422,10 @@ const csvOverrideMigration = `${csvOverrideRelease}_bind_csv_override_evidence.s
 const csvOverrideApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${csvOverrideRelease}')`;
 const csvOverrideEvidenceDigest = migrationDigest(csvOverrideMigration, 'csv_override_evidence', 'mintea_statement_import');
 const csvOverrideImportDigest = migrationDigest(csvOverrideMigration, 'import_reviewed_csv_transactions_v5');
+const csvPostingLockRelease = '20261227210000';
+const csvPostingLockMigration = `${csvPostingLockRelease}_stabilize_csv_override_postings.sql`;
+const csvPostingLockApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${csvPostingLockRelease}')`;
+const csvPostingLockDigest = migrationDigest(csvPostingLockMigration, 'import_reviewed_csv_transactions_v5');
 
 const ruleCategoryDigest = migrationDigest('20261221051000_review_csv_import_categories.sql', 'import_reviewed_csv_transactions_v4',
   'public', withManualRules);
@@ -842,7 +846,7 @@ export const releasedSchemaSql = `
           select 1 from pg_catalog.pg_proc other
           where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
         )
-    )) and (
+    )) and (split_part(public.mintea_release_version(), '@', 1) < '${csvPostingLockRelease}' or ${csvPostingLockApplied}) and (
       (not ${csvOverrideApplied} and split_part(public.mintea_release_version(), '@', 1) < '${csvOverrideRelease}')
       or (${csvOverrideApplied} and not exists (
         select 1 from (values
@@ -852,7 +856,8 @@ export const releasedSchemaSql = `
             'plpgsql', 6, true, 'record'::regtype, array['p_account_id','p_currency','p_rows','p_approved_lines',
               'p_reviewed_possible_lines','p_override_lines','p_reviewed_pending_lines','p_category_review','p_override_evidence',
               'new_lines','exact_match_lines','possible_match_lines','pending_match_lines','pending_match_deadlines',
-              'inserted_count','preview_changed','possible_match_evidence'], '${csvOverrideImportDigest}')
+              'inserted_count','preview_changed','possible_match_evidence'],
+            case when ${csvPostingLockApplied} then '${csvPostingLockDigest}' else '${csvOverrideImportDigest}' end)
         ) expected(signature, language, defaults, returns_set, return_type, argnames, digest)
         left join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(expected.signature)
         left join pg_catalog.pg_language lang on lang.oid = rpc.prolang

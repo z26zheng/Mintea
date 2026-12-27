@@ -92,6 +92,23 @@ test('a balance-only warning keeps consent renewal available when access is expi
   assert.match(active.detail, /Transactions may still update/);
 });
 
+test('reports incomplete cached balances independently of a successful transaction sync', () => {
+  const incomplete = item({ error_code: 'BALANCE_REFRESH_INCOMPLETE' });
+  const health = assessConnection(incomplete, NOW);
+  assert.equal(health.label, 'Some balances may be out of date');
+  assert.equal(health.severity, 'warning');
+  assert.equal(health.action, null);
+  assert.match(health.detail, /Transactions may still update/);
+  assert.match(summarizeConnections([incomplete], NOW).message, /check your bank/i);
+
+  const shared = assessConnection({ ...incomplete, error_code: 'BANK_UPDATES_INCOMPLETE' }, NOW);
+  assert.equal(shared.label, 'Needs attention');
+  assert.equal(shared.action, null);
+  assert.doesNotMatch(shared.detail, /balance|Plaid|reconnect/i);
+  assert.deepEqual(assessConnection(incomplete, NOW, false), shared);
+  assert.equal(assessConnection({ ...incomplete, consent_expires_at: NOW.toISOString() }, NOW).label, 'Access expired');
+});
+
 test('expired consent does not override an explicit connection failure', () => {
   const expiry = { consent_expires_at: NOW.toISOString() };
   for (const [status, error_code, label, action] of [

@@ -982,6 +982,38 @@ test('CSV override evidence rejects a replacement posting on both save paths and
     /destination account not found/i);
 }));
 
+test('CSV override evidence refreshes after ordinary owner edits add or remove a match', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  const [original, candidate] = [id(719), id(720)];
+  await db.query(`insert into transactions (id, household_id, account_id, date, amount_cents, description, currency)
+    values ($1,$3,$4,'2026-12-20',-2410,'Coffee Shop','CAD'), ($2,$3,$4,'2026-12-22',-2411,'Coffee Shop','CAD')`,
+  [original, candidate, household, statementDestination]);
+  await asOwner(db);
+  await db.query("select set_config('request.path', '/transactions', false), set_config('request.headers', $1, false)",
+    [JSON.stringify({ 'x-client-info': 'mintea/ledger-v2' })]);
+
+  const target = { target: statementDestination };
+  const file = [{ ...statementRow(2, -2410, 'Coffee Shop'), date: '2026-12-21' }];
+  const opening = await applyV5(db, file, target);
+  assert.deepEqual(opening.possible_match_lines, [2]);
+  const approved = { ...target, approved: [2], possible: [2], pending: [], overrides: [2],
+    evidence: { 2: opening.possible_match_evidence[2] } };
+  assert.equal((await db.query('update transactions set amount_cents = -2410 where id = $1', [candidate])).affectedRows, 1);
+  const rejected = await applyV5(db, file, approved);
+  assert.equal(rejected.preview_changed, true);
+  assert.equal(rejected.inserted_count, 0);
+  assert.deepEqual(rejected.possible_match_lines, [2]);
+  assert.notEqual(rejected.possible_match_evidence[2], opening.possible_match_evidence[2]);
+
+  assert.equal((await db.query("update transactions set date = '2026-12-17' where id = any($1::uuid[])",
+    [[original, candidate]])).affectedRows, 2);
+  const newPreview = { new_lines: [2], exact_match_lines: [], possible_match_lines: [], pending_match_lines: [],
+    pending_match_deadlines: {}, inserted_count: 0, preview_changed: false, possible_match_evidence: {} };
+  assert.deepEqual(await applyV5(db, file, target), newPreview);
+  assert.deepEqual(await applyV5(db, file, approved), { ...newPreview, preview_changed: true });
+  assert.equal((await db.query('select count(*)::int as count from transactions where account_id = $1', [statementDestination])).rows[0].count, 2);
+}));
+
 test('CSV override evidence covers same-day amounts and bank authorization dates', () => withDb(async (db) => {
   await db.query(`insert into transactions (household_id,account_id,date,authorized_date,amount_cents,description,currency,plaid_transaction_id)
     values ($1,$2,'2026-12-23','2026-12-20',-475,'Coffee shop','CAD','synthetic-authorization')`, [household, account]);

@@ -64,7 +64,7 @@ function CurrencyUsage({ group, onOpenCard, register, qualifiers, paymentDraft }
             <UsageMeter owed={group.owedCents} limit={group.limitCents} />
             <Text className={muted}>
               {included < cards.length ? `${included} of ${cards.length} cards included · ` : ''}
-              {sharedDate ? `${included === 1 ? 'Balance' : 'Balances'} dated ${formatFullDate(sharedDate)}` : 'Balance dates vary by card'}
+              {sharedDate ? `${included === 1 ? 'Balance' : 'Balances'} recorded ${formatFullDate(sharedDate)}` : 'Recording dates vary by card'}
             </Text>
             {group.overLimit > 0 ? <Text className="text-sm font-medium text-negative dark:text-red-300 web:[overflow-wrap:anywhere]">
               {group.overLimit === 1 ? '1 card' : `${group.overLimit} cards`} over limit by {money(group.excessCents)}
@@ -84,7 +84,7 @@ function CurrencyUsage({ group, onOpenCard, register, qualifiers, paymentDraft }
           case 'missing-limit': detail = 'No limit on file'; break;
           case 'unavailable-connection': detail = 'Connection unavailable'; break;
           case 'unverified-balance': detail = 'Balance date or amount couldn’t be verified'; break;
-          case 'stale-balance': detail = `Balance out of date · ${formatFullDate(card.date)}`; break;
+          case 'stale-balance': detail = `Older balance · recorded ${formatFullDate(card.date)}`; break;
           case 'included':
             if (included > 1) {
               const balance = card.creditCents > 0n ? `${money(card.creditCents)} credit` : `${money(card.owedCents)} owed`;
@@ -101,7 +101,7 @@ function CurrencyUsage({ group, onOpenCard, register, qualifiers, paymentDraft }
                 <Text className={strong}>{label}</Text>
                 {detail ? <Text className={muted}>{detail}</Text> : null}
                 {card.state === 'included' && !sharedDate ? <Text className={muted}>
-                  {card.manual ? 'Manual balance dated' : 'Balance dated'} {formatFullDate(card.date)}
+                  {card.manual ? 'Manual balance recorded' : 'Balance recorded'} {formatFullDate(card.date)}
                 </Text> : null}
               </View>
               <DecorativeIcon name="chevron-forward" size={16} color={colors.textMuted} />

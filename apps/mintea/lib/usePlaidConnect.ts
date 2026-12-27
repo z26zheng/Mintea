@@ -14,8 +14,10 @@ import {
   EdgeFunctionTransportError,
   exchangePublicToken,
   fetchPlaidExchangeStatus,
+  fetchPlaidItems,
   fetchPlaidLinkAvailability,
   finishSavedPlaidAuthorization,
+  isPlaidSetupPending,
   plaidConnectionRefreshFeedback,
   profileQuery,
   queryKeys,
@@ -91,6 +93,7 @@ type ConnectionFeedback = PlaidBalanceRefreshState & {
   notice: PlaidSyncNotice;
   linked: boolean;
   afterReconnect?: boolean;
+  initialImport?: boolean;
 };
 
 type PlaidLoginScope = { userId: string; householdId: string; sessionId: string };
@@ -380,12 +383,146 @@ export function useSavedPlaidAuthorization(access: ReturnType<typeof useAccountA
 const feedbackKey = (userId?: string, householdId?: string) =>
   ['plaid-connection-feedback', userId, householdId] as const;
 
+const initialImports = new WeakMap<object, { itemId: string; stop: () => void }>();
+const initialImportPending: PlaidSyncNotice = {
+  kind: 'setup', severity: 'info', action: 'connections',
+  message: 'Accounts and activity are still importing. They’ll appear here as they’re ready.',
+};
+const initialImportRefresh: PlaidSyncNotice = {
+  kind: 'setup', severity: 'warning', action: 'refresh',
+  message: 'The import may still be finishing. If your accounts or activity are missing, try syncing again.',
+};
+
 async function invalidateBankData(queryClient: QueryClient) {
   // A newly discovered account can also affect planning, saved reports,
   // alerts and recurring estimates. Include derived and viewer-scoped keys.
   await withRequestDeadline(() => queryClient.invalidateQueries({
     predicate: (query) => query.queryKey[0] !== 'plaid-connection-feedback',
   }), 'Bank data is still refreshing.').catch(() => {});
+}
+
+function observeInitialImport({
+  client, itemId, initialSync, login, sessionScope, isCurrentSession, monitor, queryClient,
+}: {
+  client: ReturnType<typeof useAuth>['client'];
+  itemId: string;
+  initialSync: NonNullable<ExchangeResponse['initialSync']>;
+  login: PlaidLoginScope;
+  sessionScope: object;
+  isCurrentSession: () => boolean;
+  monitor: AccountAccess['monitor'] | undefined;
+  queryClient: QueryClient;
+}) {
+  initialImports.get(sessionScope)?.stop();
+  const controller = new AbortController();
+  const observation = { itemId, stop: () => {
+    if (initialImports.get(sessionScope) === observation) initialImports.delete(sessionScope);
+    controller.abort();
+  } };
+  initialImports.set(sessionScope, observation);
+  const { userId, householdId, sessionId } = login;
+  const key = feedbackKey(userId, householdId);
+  let cache = monitor?.getSnapshot().cache ?? queryClient;
+  const pending = initialSync === 'scheduled';
+  const feedback = { sessionScope, itemId, linked: true, initialImport: true, balancesUnresolved: false,
+    notice: pending ? initialImportPending : initialImportRefresh };
+  let published = cache.setQueryData<ConnectionFeedback | null>(key, feedback);
+  const sameScope = () => isCurrentSession() && (!monitor || monitor.lastVerifiedHousehold() === householdId);
+  const unsubscribe = monitor?.subscribe(() => {
+    if (!sameScope()) observation.stop();
+    else if (monitor.getSnapshot().status === 'ready' && published) publish(published.notice);
+  });
+  const { data: { subscription } } = client.auth.onAuthStateChange((event, session) => {
+    if (event === 'SIGNED_OUT' || event === 'PASSWORD_RECOVERY' || session?.user.id !== userId ||
+        localSessionId(session) !== sessionId) observation.stop();
+  });
+
+  function publish(notice: PlaidSyncNotice | null) {
+    if (!sameScope()) return;
+    const latest = monitor?.getSnapshot().cache ?? queryClient;
+    // A verified account addition can replace the cache while Link is closed.
+    // Preserve other feedback if a later connection or manual retry already wrote it.
+    const existing = latest.getQueryData<ConnectionFeedback | null>(key);
+    if (latest === cache ? existing !== published : existing != null) return;
+    if (latest === cache && notice === published?.notice) return;
+    cache = latest;
+    published = cache.setQueryData<ConnectionFeedback | null>(key, notice ? { ...feedback, notice } : null);
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let foundConnection = false;
+  let foundAccounts = false;
+  const observe = async (signal: AbortSignal) => {
+    // Delays give the worker time to save accounts and transactions, with a
+    // bounded fallback to the same explicit Refresh used for other connections.
+    for (const delay of pending ? [1_000, 2_000, 4_000, 8_000, 12_000, 15_000] : [0]) {
+      await new Promise<void>((resolve) => {
+        const finish = () => {
+          clearTimeout(timer);
+          signal.removeEventListener('abort', finish);
+          resolve();
+        };
+        signal.addEventListener('abort', finish, { once: true });
+        timer = setTimeout(finish, delay);
+      });
+      if (signal.aborted || !sameScope()) return;
+      if (monitor && monitor.getSnapshot().status !== 'ready') continue;
+      try {
+        const items = await fetchPlaidItems(client, signal);
+        if (signal.aborted || !sameScope()) return;
+        const item = items.find((row) => row.id === itemId && row.owner_user_id === userId && row.household_id === householdId);
+        if (!item) {
+          if (!foundConnection) continue;
+          publish(null);
+          void (monitor?.getSnapshot().cache ?? queryClient).invalidateQueries({ queryKey: queryKeys.plaidItems }).catch(() => {});
+          return;
+        }
+        if (!foundConnection) {
+          // The connection row is visible even before any account rows are saved.
+          foundConnection = true;
+          void (monitor?.getSnapshot().cache ?? queryClient).invalidateQueries({ queryKey: queryKeys.plaidItems }).catch(() => {});
+        }
+        let hasAccounts = false;
+        if (!isPlaidSetupPending(item)) {
+          const { data, error } = await client.from('accounts').select('id')
+            .eq('plaid_item_id', itemId).eq('owner_user_id', userId).eq('household_id', householdId)
+            .is('deleted_at', null).limit(1).abortSignal(signal);
+          hasAccounts = !error && Boolean(data?.length);
+        }
+        if (signal.aborted || !sameScope()) return;
+        const finished = hasAccounts && Boolean(item.last_synced_at);
+        if (hasAccounts && (!foundAccounts || finished)) {
+          await monitor?.verify();
+          if (signal.aborted || !sameScope()) return;
+          if (monitor && monitor.getSnapshot().status !== 'ready') continue;
+          foundAccounts = true;
+          publish(finished ? null : feedback.notice);
+          void invalidateBankData(monitor?.getSnapshot().cache ?? queryClient);
+        }
+        if (finished) return;
+      } catch {
+        // A failed saved-data read can recover on the next check.
+      }
+    }
+    if (!signal.aborted) publish(initialImportRefresh);
+  };
+
+  void withRequestDeadline(observe, 'Bank import is still pending.', 60_000, controller)
+    .catch(() => {
+      // Only a still-current observer owns the fallback notice on timeout.
+      if (initialImports.get(sessionScope) === observation) publish(initialImportRefresh);
+    }).finally(() => {
+      subscription.unsubscribe();
+      unsubscribe?.();
+      if (initialImports.get(sessionScope) === observation) initialImports.delete(sessionScope);
+    });
+}
+
+function stopInitialImport(feedback: ConnectionFeedback | null) {
+  if (!feedback?.initialImport) return;
+  const observation = initialImports.get(feedback.sessionScope);
+  if (observation?.itemId !== feedback.itemId) return;
+  observation.stop();
 }
 
 async function refreshConnection(
@@ -448,10 +585,13 @@ export function usePlaidConnectionFeedback() {
   return {
     feedback: current,
     isPending,
-    dismiss: () => queryClient.setQueryData<ConnectionFeedback | null>(queryKey,
-      (existing) => existing === current ? null : existing),
+    dismiss: () => {
+      stopInitialImport(current);
+      queryClient.setQueryData<ConnectionFeedback | null>(queryKey, (existing) => existing === current ? null : existing);
+    },
     retry: () => {
       if (current && isCurrentSession() && !queryClient.isMutating({ mutationKey })) {
+        stopInitialImport(current);
         retry.mutate(current);
       }
     },
@@ -775,7 +915,7 @@ export function usePlaidConnect(access?: AccountAccess | null) {
           if (resumed && !retryReady()) throw new Error('This bank connection review ended. Check Bank connections.');
           if (verifyNativeAccess && !nativeScopeReady()) throw new Error(verifyConnectionCopy);
           return exchangePublicToken(client, {
-            ...(resumed ? { action: 'continue-link' } : {}),
+            ...(resumed ? { action: 'continue-link' } : { initialSync: 'background' }),
             publicToken: token,
             ...(options.phoneNumber ? { phoneNumber: options.phoneNumber } : {}),
           }, accessToken, signal);
@@ -802,10 +942,12 @@ export function usePlaidConnect(access?: AccountAccess | null) {
       }
     }
 
-    if (!resumed) setStatus('syncing');
-    if (authorize && !options.itemId) {
+    const initialSync = !resumed && !options.itemId &&
+      (result.initialSync === 'scheduled' || result.initialSync === 'needs-refresh') ? result.initialSync : undefined;
+    if (!resumed && !initialSync) setStatus('syncing');
+    if ((authorize || initialSync) && !options.itemId) {
       try {
-        accessToken = await withRequestDeadline(authorize, verifyConnectionCopy);
+        accessToken = await withRequestDeadline(authorize ?? ((signal) => readActiveToken(true, undefined, signal)), verifyConnectionCopy);
         if (!isCurrentSession()) throw new Error('Your sign-in changed. Review Bank connections.');
       } catch {
         if (attempt) exchange?.settle(attempt, 'saved');
@@ -823,6 +965,21 @@ export function usePlaidConnect(access?: AccountAccess | null) {
         setStatus('idle');
         return null;
       }
+      if (attempt) exchange?.settle(attempt);
+      setStatus('done');
+      return result;
+    }
+    if (initialSync) {
+      if (setupRevision.current !== revision || !userId || !householdId || !loginId ||
+          !isCurrentSession() || (monitor && monitor.lastVerifiedHousehold() !== householdId)) {
+        if (attempt) exchange?.settle(attempt, 'saved');
+        setStatus('idle');
+        return null;
+      }
+      observeInitialImport({
+        client, itemId: result.itemId, initialSync, login: { userId, householdId, sessionId: loginId },
+        sessionScope, isCurrentSession, monitor, queryClient,
+      });
       if (attempt) exchange?.settle(attempt);
       setStatus('done');
       return result;
@@ -858,7 +1015,7 @@ export function usePlaidConnect(access?: AccountAccess | null) {
     setStatus('done');
     return result;
   }, [client, confirmationIsCurrent, confirmationLoginMatches, confirmationMatches, exchange, householdId, isCurrentSession,
-    queryClient, readActiveToken, sessionScope, userId]);
+    loginId, monitor, queryClient, readActiveToken, sessionScope, userId]);
 
   const isBusy = status === 'creating-token' || status === 'awaiting-user' ||
     status === 'exchanging' || status === 'syncing';
