@@ -51,6 +51,7 @@ export function notificationEmailGuard(migrationDigest) {
             ('CHECK ((payload_digest ~ ''^[a-f0-9]{64}$''::text))'),
             ('CHECK ((token_digest ~ ''^[a-f0-9]{64}$''::text))'),
             ('CHECK (((token_digest IS NULL) = (consents IS NULL)))'),
+            ('CHECK (((NOT access_notice) OR (token_digest IS NULL)))'),
             ('CHECK ((((address_binding IS NULL) = ((payload_digest IS NULL) AND (provider_id IS NULL))) AND ((token_digest IS NULL) OR (payload_digest IS NOT NULL))))')
           ) expected(definition) where not exists (
             select 1 from pg_catalog.pg_constraint c where c.conrelid = t.oid and c.contype in ('c','u')
@@ -58,6 +59,10 @@ export function notificationEmailGuard(migrationDigest) {
           and exists (select 1 from pg_catalog.pg_constraint c
             where c.conrelid = t.oid and c.contype = 'f' and c.convalidated
               and c.confrelid = to_regclass('auth.users') and c.confdeltype = 'c' and c.conkey = array[1]::smallint[])
+          and exists (select 1 from pg_catalog.pg_attribute a join pg_catalog.pg_attrdef d
+            on d.adrelid = a.attrelid and d.adnum = a.attnum
+            where a.attrelid = t.oid and a.attname = 'access_notice' and a.atttypid = 'boolean'::regtype
+              and a.attnotnull and not a.attisdropped and pg_get_expr(d.adbin, d.adrelid) = 'false')
           and not exists (select 1 from (values ('recipient_id','uuid',true), ('delivery_id','uuid',true),
               ('version','integer',true), ('attempt','integer',true), ('first_at','timestamptz',true),
               ('last_at','timestamptz',true), ('token_digest','text',false), ('address_binding','bytea',false),

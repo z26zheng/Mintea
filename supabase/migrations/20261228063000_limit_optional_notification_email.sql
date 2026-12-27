@@ -17,7 +17,9 @@ create table mintea_mail.handoffs (
   provider_id uuid unique,
   bounced_at timestamptz,
   complained_at timestamptz,
+  access_notice boolean not null default false,
   primary key (recipient_id, delivery_id, version),
+  constraint mail_access_notice check (not access_notice or token_digest is null),
   constraint mail_consent check ((token_digest is null) = (consents is null)),
   constraint mail_evidence check ((address_binding is null) = (payload_digest is null and provider_id is null)
     and (token_digest is null or payload_digest is not null))
@@ -176,7 +178,9 @@ begin
   where d.id = p_delivery_id and p.id = p_recipient_user_id and n.household_id = p_household_id
     and d.channel = 'email' and d.status = 'sending' and d.attempts = p_attempt
     and d.notification_version = p_version and d.available_at <= moment and n.version = p_version
-    and lower(u.email) = p_email and pref.email_enabled and pref.email_consent_id = d.email_consent_id
+    and lower(u.email) = p_email and u.email_confirmed_at is not null and u.deleted_at is null
+    and (u.banned_until is null or u.banned_until <= moment)
+    and pref.email_enabled and pref.email_consent_id = d.email_consent_id
     and not exists (select 1 from public.account_deletion_requests r where r.user_id = p.id)
     and not exists (select 1 from public.notification_email_suppressions s where s.email = p_email)
     and n.resolved_at is null and state.read_at is null and state.dismissed_at is null
@@ -201,7 +205,7 @@ begin
   if found then
     -- The key, address, sender, headers and body must describe the original
     -- message. A confirmed acceptance, consumed link or changed body is final.
-    if prior.first_at <= moment - interval '23 hours' or prior.attempt >= p_attempt or prior.provider_id is not null
+    if prior.access_notice or prior.first_at <= moment - interval '23 hours' or prior.attempt >= p_attempt or prior.provider_id is not null
       or prior.token_digest is distinct from p_token_digest or prior.address_binding is distinct from binding
       or prior.payload_digest is distinct from p_payload_digest
     then return 'suppressed'; end if;
@@ -213,7 +217,7 @@ begin
 
   if happened <= moment - interval '24 hours' then return 'expired'; end if;
   if exists (
-    select 1 from mintea_mail.handoffs where recipient_id = p_recipient_user_id
+    select 1 from mintea_mail.handoffs where recipient_id = p_recipient_user_id and not access_notice
       and last_at > moment - interval '168 hours'
     having count(*) >= 3 or max(last_at) > moment - interval '24 hours'
   ) then return 'limited'; end if;
@@ -309,6 +313,7 @@ begin
   perform pg_advisory_xact_lock(hashtextextended('mintea-mail:' || p_recipient_user_id::text, 0));
   update mintea_mail.handoffs set provider_id = p_provider_id
     where recipient_id = p_recipient_user_id and delivery_id = p_delivery_id and version = p_version
+      and not access_notice
       and attempt = p_attempt and (provider_id = p_provider_id or (provider_id is null and payload_digest is not null));
   if not found then return false; end if;
   update public.notification_deliveries

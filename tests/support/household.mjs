@@ -13,7 +13,8 @@ async function scenario(run, { deferFrom } = {}) {
     await db.exec("create role anon; create role authenticated; create role service_role bypassrls; create schema auth; grant usage on schema auth to anon, authenticated; "
       + "create table auth.mfa_factors (user_id uuid not null, status text not null); "
       + "create table auth.sessions (id uuid primary key, user_id uuid not null, aal text); "
-      + "create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}'); "
+      + "create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}', "
+      + "email_confirmed_at timestamptz default now(), deleted_at timestamptz, banned_until timestamptz); "
       + "create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;");
     const paths = (await readdir(dir)).filter((file) => file.endsWith('.sql')).sort();
     async function install(path) {

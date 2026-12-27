@@ -2545,6 +2545,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       'alter table public.notification_deliveries disable trigger notification_deliveries_bind_consent',
       'alter table public.notification_preferences disable trigger notification_preferences_cancel_email',
       'alter table mintea_mail.handoffs drop constraint mail_window',
+      'alter table mintea_mail.handoffs drop constraint mail_access_notice',
+      'alter table mintea_mail.handoffs alter column access_notice set default true',
       'alter table mintea_mail.handoffs drop constraint mail_payload',
       'alter table mintea_mail.handoffs drop constraint handoffs_provider_id_key',
       'grant execute on function mintea_mail.reserve(uuid,uuid,uuid,integer,integer,text,text,text) to service_role',

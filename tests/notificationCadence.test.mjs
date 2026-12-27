@@ -304,3 +304,15 @@ test('unsubscribe evidence expires while sent versions and recent deleted delive
     assert.deepEqual(await rows(db, 'select delivery_id from mintea_mail.handoffs where delivery_id in ($1,$2)',
       [sent.id, deleted.id]), [{ delivery_id: sent.id }]);
   }));
+
+test('the final reservation refuses a lost verification, deleted account or active suspension after address lookup', () =>
+  scenario(async db => {
+    await optIn(db);
+    const delivery = await prepare(db);
+    for (const change of ['email_confirmed_at = null', 'deleted_at = now()', "banned_until = now() + interval '1 hour'"]) {
+      await db.query(`update auth.users set ${change} where id = $1`, [owner]);
+      assert.equal(await reserve(db, delivery, digest(1)), 'suppressed');
+      await db.query("update auth.users set email_confirmed_at = now(), deleted_at = null, banned_until = now() - interval '1 hour' where id = $1", [owner]);
+    }
+    assert.equal(await reserve(db, delivery, digest(1)), 'ready');
+  }));

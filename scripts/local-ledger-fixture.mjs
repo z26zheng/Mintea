@@ -32,7 +32,8 @@ const bootstrap = `
   grant anon, authenticated to fixture_api;
   create schema auth;
   grant usage on schema auth to anon, authenticated, service_role;
-  create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}');
+  create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}',
+    email_confirmed_at timestamptz default now(), deleted_at timestamptz, banned_until timestamptz);
   create table auth.sessions (id uuid primary key, user_id uuid not null, aal text);
   create table auth.mfa_factors (user_id uuid not null, status text not null);
   create function auth.uid() returns uuid language sql stable as $$

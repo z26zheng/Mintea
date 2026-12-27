@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import { notificationEmail, welcomeEmail } from '../supabase/functions/_shared/emailTemplates.ts';
+import { accessNoticeEmail, notificationEmail, welcomeEmail } from '../supabase/functions/_shared/emailTemplates.ts';
 import { weeklyReviewEmail } from '../supabase/functions/_shared/weeklyReviewEmail.ts';
 import { authEmailTemplatePatch } from './sync-auth-email-templates.mjs';
 
@@ -60,6 +60,8 @@ export async function renderEmailGallery() {
     html: fillAuthPreview(patch[`mailer_templates_${name}_content`]),
   }));
   messages.push(
+    { label: 'Family role changed', ...accessNoticeEmail(fixtureOrigin, 'role') },
+    { label: 'New reader of shared accounts', ...accessNoticeEmail(fixtureOrigin, 'shared-reader') },
     { label: 'Welcome', ...welcomeEmail(fixtureOrigin) },
     { label: 'Connection alert', ...notificationEmail(fixtureOrigin, '/settings?section=banks&task=connections') },
     { label: 'Budget update', ...notificationEmail(fixtureOrigin, '/budget') },
