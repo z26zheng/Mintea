@@ -948,6 +948,11 @@ async function creditRoute({ platform = 'ios', timezone, initialRead } = {}) {
   };
   const browserDocument = Object.defineProperty(Object.assign(new EventTarget(), {
     body: { appendChild() {} },
+    removeEventListener(type, listener, options) {
+      // Match the DOM's boolean capture handling in Node's EventTarget fixture.
+      const normalized = typeof options === 'boolean' ? { capture: options } : options;
+      EventTarget.prototype.removeEventListener.call(this, type, listener, normalized);
+    },
     createElement(tag) {
       assert.equal(tag, 'a');
       return {
@@ -1564,6 +1569,54 @@ test('a brief web tab switch restores only manual fields after a fresh journal r
   assert.deepEqual(screen.reads, ['reader', 'reader']);
   assert.deepEqual(screen.writes, []);
   screen.close();
+});
+
+test('a brief web tab switch restores the explicit unknown model in score drafts', async () => {
+  for (const editing of [false, true]) {
+    const screen = await creditRoute({ platform: 'web' });
+    try {
+      const continuity = { rememberDraft: value => screen.scores().rememberDraft(value) };
+      const scores = workspace(initial, continuity);
+      const open = editing ? 'Edit score 700 on 2026-12-01' : 'Add another score for Experian · FICO Score 8';
+      const save = editing ? 'Save changes' : 'Save score';
+      await scores.press('Pressable', open);
+      scores.query('CreditOptions', 'Scoring model').change('other');
+      scores.query('Field', 'Credit score').onChangeText('735');
+      scores.query('DateInput', 'Score date').onChange('2026-12-18');
+      assert.equal(scores.query('Button', save).disabled, true);
+
+      screen.changeVisibility(false);
+      assert.equal(screen.render(), null);
+      screen.changeVisibility(true);
+      assert.equal(screen.scores(), undefined);
+      await new Promise(setImmediate);
+      const reopened = workspace(initial, { ...continuity, restored: screen.scores().restored });
+      assert.equal(reopened.query('CreditOptions', 'Credit bureau').current, 'Experian');
+      assert.equal(reopened.query('Field', 'Credit score').value, '735');
+      assert.equal(reopened.query('DateInput', 'Score date').value, '2026-12-18');
+      assert.equal(reopened.query('CreditOptions', 'Scoring model').current, 'other');
+      assert.ok(reopened.query('Text',
+        'Check the score details on your statement or on another device. If the exact model or range is missing, ask the provider that showed you the score.'));
+      assert.equal(reopened.query('Button', save).disabled, true);
+      await reopened.press('Button', save);
+      assert.deepEqual(reopened.writes, []);
+
+      reopened.query('CreditOptions', 'Scoring model').change('VANTAGE_SCORE_4_0');
+      screen.changeVisibility(false);
+      screen.render();
+      screen.changeVisibility(true);
+      screen.render();
+      await new Promise(setImmediate);
+      const supported = workspace(initial, { restored: screen.scores().restored });
+      assert.equal(supported.query('CreditOptions', 'Scoring model').current, 'VANTAGE_SCORE_4_0');
+      assert.equal(supported.query('Button', save).disabled, false);
+      await supported.press('Button', save);
+      assert.deepEqual(supported.writes, [{ action: 'save', original: editing ? original : null,
+        input: { bureau: 'Experian', model: 'VANTAGE_SCORE_4_0', asOf: '2026-12-18', score: 735 } }]);
+    } finally {
+      screen.close();
+    }
+  }
 });
 
 test('a read started before a tab switch cannot claim the held manual draft', async () => {
@@ -2454,7 +2507,7 @@ test('an unsupported or unknown model clears the preselection and keeps the scor
     await screen.press('Button', 'Save score');
     assert.deepEqual(screen.writes, []);
     assert.deepEqual(drafts.at(-1), { kind: 'score', original: null,
-      fields: { bureau: 'Experian', model: null, date: '2026-12-19', score: '744' } });
+      fields: { bureau: 'Experian', model: 'other', date: '2026-12-19', score: '744' } });
     assert.equal(screen.query('Field', 'Credit score').value, '744');
     assert.equal(screen.query('DateInput', 'Score date').value, '2026-12-19');
 

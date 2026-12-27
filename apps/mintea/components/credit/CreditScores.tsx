@@ -48,7 +48,7 @@ function ScoreForm({ journal, original, initial, change, save, busy, close, reco
   const { bureau, model, date, score } = fields;
   const value = useRef<TextInput>(null);
   const [issue, setIssue] = useState('');
-  const [otherModel, setOtherModel] = useState(false);
+  const otherModel = model === 'other';
   const comparing = recoveryKind === 'duplicate';
   const readOnly = busy || recoveryKind === 'check' || comparing || finished;
   const reviewedRecovery = recoveryKind === 'ready' || recoveryKind === 'occupied';
@@ -71,14 +71,14 @@ function ScoreForm({ journal, original, initial, change, save, busy, close, reco
 
   function chooseModel(selection: CreditModel | 'other') {
     if (readOnly) return;
-    setOtherModel(selection === 'other');
-    edit({ model: selection === 'other' ? null : selection });
+    edit({ model: selection });
     setIssue('');
   }
 
   const submit = () => {
-    if (busy || blocked || otherModel) return;
+    if (busy || blocked) return;
     const { bureau, model, date, score, usesToday } = current.current;
+    if (model === 'other') return;
     if (!bureau || !model) { setIssue('Choose the bureau and model printed with your score.'); return; }
     if (!date.trim()) { setIssue('Enter the date shown with the score. Choose Today only if the score is dated today.'); return; }
     const input = { bureau, model, asOf: date, score: /^\d{3}$/.test(score) ? Number(score) : NaN };
@@ -96,7 +96,7 @@ function ScoreForm({ journal, original, initial, change, save, busy, close, reco
           placeholder="300–850" maxLength={4} autoComplete="off" keyboardType="number-pad" />
         <CreditOptions label="Credit bureau" options={bureauChoices} current={bureau} disabled={readOnly} change={(bureau) => edit({ bureau })} />
         <View>
-          <CreditOptions label="Scoring model" options={modelChoices} current={otherModel ? 'other' : model} disabled={readOnly}
+          <CreditOptions label="Scoring model" options={modelChoices} current={model} disabled={readOnly}
             instructions={modelInstructions} change={chooseModel} />
           <Text accessibilityLiveRegion="polite" aria-live="polite" className={otherModel ? `mt-2 ${detail}` : undefined}>
             {otherModel ? verifyModel : ''}

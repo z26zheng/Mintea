@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { Platform, ScrollView, Text, View } from 'react-native';
 import { useIsFocused, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -90,6 +90,8 @@ class UnverifiedDevicePlanCleanup extends Error {}
 const changedReview = 'Your deletion details changed. Review them again before confirming.';
 const changedSession = 'Your session changed. Open the deletion review again.';
 const offline = 'Connect to the internet to check your deletion status.';
+const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener);
+const readOnline = () => onlineManager.isOnline();
 // Transport, storage and response parsing errors can contain private details.
 // Keep explicit instructions, otherwise let the fresh review guide the next step.
 const publicDeletionErrors = new Set([
@@ -138,6 +140,7 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
   const exportOpener = useRef<View>(null);
   const dismiss = useDismiss('/(tabs)/settings?section=access');
   const queries = useQueryClient();
+  const online = useSyncExternalStore(subscribeOnline, readOnline, readOnline);
   const user = session?.user.id;
   const reviewKey = ['deletion-review', user, useId()] as const;
   const active = useRef(false);
@@ -152,7 +155,7 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
   const [confirmation, setRenderedConfirmation] = useState<Confirmation | null>(null);
   const [completed, setCompleted] = useState<CompletedDeletion | null>(null);
   const [removedDeviceCopies, setRemovedDeviceCopies] = useState(false);
-  const [statusError, setStatusError] = useState<'offline' | 'unverified' | null>(null);
+  const [statusUnverified, setStatusUnverified] = useState(false);
   const [statusPending, setStatusPending] = useState(false);
   const [finishError, setFinishError] = useState<'plans' | 'session' | null>(null);
   const [finishing, setFinishing] = useState(false);
@@ -366,11 +369,10 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
   const cleanupUnconfirmed = Platform.OS !== 'web' && !!user && hasUnconfirmedDeviceRemoval(user);
   const hasStatusAction = deviceDeletionStatus === 'unconfirmed' || cleanupUnconfirmed;
   const removalMessage = remove.isError ? deletionErrorMessage(remove.error, hasStatusAction) : null;
-  const reviewOffline = review.isError && review.error?.message === offline;
-  const statusOffline = statusError === 'offline' || (!statusError && hasStatusAction && reviewOffline);
+  const reviewOffline = !online && review.isError && review.error?.message === offline;
   const unverifiedStatus = cleanupUnconfirmed ? 'Device plan saving is still paused. Check deletion status again.'
     : 'Mintea couldn’t verify the result. Check deletion status again.';
-  const statusMessage = statusOffline ? offline : statusError ? unverifiedStatus : null;
+  const statusMessage = hasStatusAction && !online ? offline : statusUnverified ? unverifiedStatus : null;
 
   function editConfirmation(text: string, cleanup: CleanupChoice, choiceChanged = false) {
     if (!active.current || !sameSessionScope() || submitting.current || checkingStatus.current || busy || !review.data ||
@@ -403,10 +405,10 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
       queries.getQueryState(reviewKey) === state;
     const reportFailure = (error?: unknown) => {
       const disconnected = !onlineManager.isOnline() || (error instanceof Error && error.message === offline);
-      setStatusError(disconnected ? 'offline' : 'unverified');
+      setStatusUnverified(!disconnected);
     };
     setConfirmation(null);
-    setStatusError(null);
+    setStatusUnverified(false);
     try {
       if (generation) {
         const recoveryCurrent = () => stillCurrent(before) && getUnconfirmedDeviceRemovalGeneration(user) === generation;
@@ -516,7 +518,8 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
               {review.data?.pauseUnreadable && !review.isFetching ? (
                 <ErrorNotice message="Couldn’t check device plan saving. Unlock your device and try again." onRetry={refreshReview} />
               ) : null}
-              {removalMessage && removalMessage !== statusMessage ? <ErrorNotice message={removalMessage} /> : null}
+              {removalMessage && removalMessage !== statusMessage && (!online || removalMessage !== offline)
+                ? <ErrorNotice message={removalMessage} /> : null}
               {review.isFetching ? (
                 <Text className="text-sm text-ink-600 dark:text-ink-300">Checking your deletion status and bank connections…</Text>
               ) : review.isError || !preview ? (

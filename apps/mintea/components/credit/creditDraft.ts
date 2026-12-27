@@ -1,6 +1,6 @@
 import type { CreditBureau, CreditJournal, CreditModel } from '@mintea/core';
 
-export type ScoreFields = { bureau: CreditBureau | null; model: CreditModel | null; date: string; score: string; usesToday?: true | undefined };
+export type ScoreFields = { bureau: CreditBureau | null; model: CreditModel | 'other' | null; date: string; score: string; usesToday?: true | undefined };
 export type CreditManualDraft =
   | { kind: 'score'; fields: ScoreFields; original: { id: string; revision: number } | null }
   | { kind: 'review'; bureau: CreditBureau; date: string; revision: number; usesToday?: true };
