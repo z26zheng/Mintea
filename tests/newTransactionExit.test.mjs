@@ -1842,9 +1842,11 @@ test('a manual rule exception remains opt-in and retries the exact recording', (
   let form = screen.render();
   const checkbox = get => get('Pressable', label);
   assert.equal(checkbox(form).accessibilityState.checked, false);
+  assert.equal(checkbox(form)['aria-checked'], false);
   checkbox(form).onPress();
   form = screen.render();
   assert.equal(checkbox(form).accessibilityState.checked, true);
+  assert.equal(checkbox(form)['aria-checked'], true);
   form('Field', 'Description').onChangeText('Tea');
   form('Field', 'Amount (USD)').onChangeText('12.34');
   screen.render()('Header').onSave();
@@ -1855,10 +1857,12 @@ test('a manual rule exception remains opt-in and retries the exact recording', (
   screen.failed(new Error('Lost reply'));
   form = screen.render();
   assert.equal(checkbox(form).disabled, true);
+  assert.equal(checkbox(form)['aria-checked'], true);
   form('Button', 'Retry recording').onPress();
   assert.equal(screen.requests[1].input, first.input);
   screen.failed(Object.assign(new Error('No matching RPC'), { code: 'PGRST202' }));
   assert.ok(screen.render()('Button', 'Retry recording'));
+  assert.match(screen.render()('ErrorNotice').message, /can’t confirm the earlier recording.*Check Transactions/);
 });
 
 test('the rule exception is scoped to the selected eligible manual account and entry kind', () => {

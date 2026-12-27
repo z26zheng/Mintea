@@ -839,7 +839,9 @@ function NewTransaction() {
         {connectionMessage ? <ErrorNotice message={connectionMessage} /> : null}
         {recordingIssue === 'unconfirmed' ? (
           <View className="gap-2">
-            <ErrorNotice message="Couldn’t confirm this recording. Retrying uses the original details and avoids a duplicate." />
+            <ErrorNotice message={create.variables?.input.skipSavedRules && (create.error as { code?: string } | null)?.code === 'PGRST202'
+              ? 'This server can’t confirm the earlier recording with rules skipped. Check Transactions before entering it again. Retry keeps the original details.'
+              : 'Couldn’t confirm this recording. Retrying uses the original details and avoids a duplicate.'} />
             <View className="flex-row flex-wrap gap-2">
               <Button label="Retry recording" onPress={checkRecording} loading={recording} />
               <Button label="Close" variant="secondary" disabled={recording} onPress={exit.close} />
@@ -984,6 +986,7 @@ function NewTransaction() {
               <View className="gap-1">
                 <Text className="text-xs leading-5 text-ink-600 dark:text-ink-400">Matching rules can fill in missing details when you save.</Text>
                 <Pressable accessibilityRole="checkbox" accessibilityLabel="Skip saved rules for this entry"
+                  aria-checked={skipSavedRules}
                   accessibilityState={{ checked: skipSavedRules, disabled: busy }} disabled={busy}
                   onPress={() => setSkipRulesAccount(skipSavedRules ? null : skipRulesAccountId)}
                   className={`min-h-11 self-start flex-row items-center gap-2 rounded-lg px-2 ${FOCUS}`}>
