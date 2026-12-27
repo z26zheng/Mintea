@@ -293,6 +293,15 @@ test('wide Overview keeps visual grid placement in card reading order', () => {
   assert.match(gridStyles, /data-overview-grid="summary"[^\n]*data-overview-card="spending"[\s\S]*?grid-column: 1 \/ -1;/);
 });
 
+test('the default desktop grid stacks Goal and Top spending below Cash flow and ends the right column with Bills', () => {
+  const css = readFileSync(new URL('../apps/mintea/global.css', import.meta.url), 'utf8');
+  const rightColumn = css.match(/([^{}]+)\{ grid-column: 2; \}/)?.[1] ?? '';
+  assert.match(rightColumn, /\[data-overview-grid\] :is\([^\n]*data-overview-card="bills"/);
+  assert.match(rightColumn, /\[data-overview-grid="summary"\] \[data-overview-card="goal"\]/);
+  assert.doesNotMatch(rightColumn, /(?:data-overview-grid\]|data-overview-grid="default"\])[^\n]*data-overview-card="(?:cash|goal|spending)"/);
+  assert.match(css, /\[data-overview-grid="default"\] :is\(\[data-overview-card="spending"\], \[data-overview-card="bills"\]\) \{ padding-block-end: 0; \}/);
+});
+
 test('only a complete default Overview uses the web grid', () => {
   const visible = visibleOverviewCards(DEFAULT_OVERVIEW);
   const customized = moveOverviewCard(DEFAULT_OVERVIEW, 'cash', -1);
