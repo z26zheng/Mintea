@@ -21,8 +21,8 @@ const settings: Record<string, string> = {
 };
 
 function dependencies({ operatorAttested = true, accountEligible = true, fundsFresh = true, uncertain = 0, unsuccessful = 0,
-  accountPin }: { operatorAttested?: boolean; accountEligible?: boolean; fundsFresh?: boolean; uncertain?: number;
-    unsuccessful?: number; accountPin?: string } = {}) {
+  accountPin, balanceDenied }: { operatorAttested?: boolean; accountEligible?: boolean; fundsFresh?: boolean; uncertain?: number;
+    unsuccessful?: number; accountPin?: string; balanceDenied?: { status: number; code: string } } = {}) {
   const observed = new Array<{ path: string; method: string; body: Record<string, unknown> | null }>();
   const href = (path: string) => ({ href: sandbox + path });
   const bank = (funding: string, bankAccountType: string) => ({
@@ -77,11 +77,15 @@ function dependencies({ operatorAttested = true, accountEligible = true, fundsFr
           _links: { customer: href(`/customers/${customer}`), self: href(`/funding-sources/${id(11)}`) },
         }, bank(from, 'checking'), bank(to, 'savings')] },
       });
-      if (path === `/funding-sources/${from}/balance`) return Response.json({
-        _links: { 'funding-source': href(`/funding-sources/${from}`), self: href(path) },
-        available: { currency: 'USD', value: '0.00' },
-        lastUpdated: new Date(Date.now() - (fundsFresh ? 1000 : 400_000)).toISOString(),
-      });
+      if (path === `/funding-sources/${from}/balance`) {
+        if (balanceDenied) return Response.json({ code: balanceDenied.code, message: 'private fixture diagnostic' },
+          { status: balanceDenied.status });
+        return Response.json({
+          _links: { 'funding-source': href(`/funding-sources/${from}`), self: href(path) },
+          available: { currency: 'USD', value: '0.00' },
+          lastUpdated: new Date(Date.now() - (fundsFresh ? 1000 : 400_000)).toISOString(),
+        });
+      }
       throw new Error('Unexpected network operation');
     },
   };
@@ -178,6 +182,25 @@ Deno.test('a missing attestation, incompatible local accounts or stale Sandbox b
   const stale = dependencies({ fundsFresh: false });
   await assert.rejects(runSavingsOperator(argv, stale), /checking availability/);
   assert.ok(!stale.observed.some(({ body }) => body?.p_record === true));
+});
+
+Deno.test('an explicit Bank Balance Check scope denial gives an actionable message and records no enrollment', async () => {
+  const argv = ['enroll', ...customerArgs, ...accountArgs];
+  for (const [status, code, message] of [
+    [401, 'InvalidScope', /Bank Balance Check permission/],
+    [403, 'InvalidScope', /Bank Balance Check permission/],
+    [401, 'InvalidAccessToken', /checking availability/],
+    [503, 'InvalidScope', /checking availability/],
+  ] as const) {
+    const network = dependencies({ balanceDenied: { status, code } });
+    await assert.rejects(runSavingsOperator(argv, network), (error: Error) => {
+      assert.match(error.message, message);
+      assert.doesNotMatch(error.message, /private fixture diagnostic/);
+      return true;
+    });
+    assert.equal(network.observed.at(-1)?.path, `/funding-sources/${from}/balance`);
+    assert.ok(!network.observed.some(({ body }) => body?.p_record === true));
+  }
 });
 
 Deno.test('the operator can revoke enrollment without provider calls and run exactly one authorized worker tick', async () => {

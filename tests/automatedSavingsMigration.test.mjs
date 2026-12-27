@@ -387,12 +387,18 @@ test('the Sandbox operator and worker reconcile a lost Dwolla reply through link
     const amount = { currency: 'USD', value: '50.00' };
     let correlationId;
     let creditStatus = 'pending';
+    let creditUnavailable = false;
+    let duplicateCorrelation = false;
+    let debitReturnedWithoutCredit = false;
     const transferPosts = [];
     const dwollaCalls = [];
-    const debitLeg = () => ({ id: debit, status: 'processed', correlationId, amount, _links: {
-      self: link(transferPath(debit)), source: link(fundingPath(checkingFunding)), destination: link(customerPath),
-      'funded-transfer': link(transferPath(credit)),
-    } });
+    const debitLeg = () => ({
+      id: debit, status: debitReturnedWithoutCredit ? 'failed' : 'processed', correlationId, amount,
+      _links: {
+        self: link(transferPath(debit)), source: link(fundingPath(checkingFunding)), destination: link(customerPath),
+        ...(debitReturnedWithoutCredit ? {} : { 'funded-transfer': link(transferPath(credit)) }),
+      },
+    });
     const creditLeg = () => ({ id: credit, status: creditStatus, correlationId, amount, _links: {
       self: link(transferPath(credit)), source: link(customerPath), destination: link(fundingPath(savingsFunding)),
       'funding-transfer': link(transferPath(debit)),
@@ -428,10 +434,13 @@ test('the Sandbox operator and worker reconcile a lost Dwolla reply through link
       }
       assert.ok(correlationId, 'Only accepted transfers can be looked up');
       if (call === `GET ${customerPath}/transfers?correlationId=${correlationId}`) {
-        return Response.json({ total: 2, _embedded: { transfers: [debitLeg(), creditLeg()] } });
+        return Response.json({ total: 2, _embedded: { transfers: [debitLeg(), duplicateCorrelation ? debitLeg() : creditLeg()] } });
       }
       if (call === `GET ${transferPath(debit)}`) return Response.json(debitLeg());
-      if (call === `GET ${transferPath(credit)}`) return Response.json(creditLeg());
+      if (call === `GET ${transferPath(debit)}/failure`) return Response.json({ code: 'R03' });
+      if (call === `GET ${transferPath(credit)}`) {
+        return creditUnavailable ? new Response(null, { status: 503 }) : Response.json(creditLeg());
+      }
       throw new Error('Unexpected fixture provider request');
     }
 
@@ -466,7 +475,8 @@ test('the Sandbox operator and worker reconcile a lost Dwolla reply through link
     const summary = async () => {
       const { rows: [row] } = await db.query(`select work.id, work.status, work.provider_transfer_id,
         work.provider_id_verified, work.credit_leg_seen, rule.committed_cents::int
-        from automated_savings_occurrences work join automated_savings_rules rule on work.rule_id = rule.id`);
+        from automated_savings_occurrences work join automated_savings_rules rule on work.rule_id = rule.id
+        where work.id = $1`, [correlationId]);
       return row;
     };
     const checkAgain = async () => {
@@ -502,7 +512,22 @@ test('the Sandbox operator and worker reconcile a lost Dwolla reply through link
       occurrence: correlationId, status: 'unknown', providerIdVerified: false,
     });
 
+    duplicateCorrelation = true;
+    assert.equal((await checkAgain()).exitCode, 2);
+    assert.equal((await summary()).provider_id_verified, false);
+    duplicateCorrelation = false;
+
+    // Move the original synthetic date back to exercise another due date
+    // against the same source and mandate while the first debit is unresolved.
+    await db.query('update automated_savings_occurrences set due_on = current_date - 7 where id = $1', [correlationId]);
+    await setDue(db, rule.id);
+    const blocked = await tick();
+    assert.deepEqual(JSON.parse(blocked.output), { staged: 1, submitted: 0, reconciled: 0, skipped: 1, uncertain: 0, unsuccessful: 0 });
+    assert.deepEqual((await db.query('select status, reason from automated_savings_occurrences where id <> $1',
+      [correlationId])).rows, [{ status: 'skipped', reason: 'another-transfer' }]);
+
     assert.equal((await operator(['revoke', ...proof])).exitCode, 0);
+    creditUnavailable = true;
     const pending = await checkAgain();
     assert.equal(pending.exitCode, 0);
     assert.equal(JSON.parse(pending.output).reconciled, 1);
@@ -510,8 +535,25 @@ test('the Sandbox operator and worker reconcile a lost Dwolla reply through link
     assert.deepEqual(await summary(), { id: correlationId, status: 'pending', provider_transfer_id: debit,
       provider_id_verified: true, credit_leg_seen: true, committed_cents: 5000 });
 
+    // The provider next omits its credit link and reports a debit return.
+    // The earlier verified link prevents closing a potentially stranded debit.
+    debitReturnedWithoutCredit = true;
+    assert.equal((await checkAgain()).exitCode, 3);
+    const [conflict] = JSON.parse((await operator(['review'])).output);
+    assert.equal(conflict.occurrence, correlationId);
+    assert.equal(conflict.requiresReview, true);
+    assert.equal((await summary()).status, 'unknown');
+    assert.equal(await rpc(db, 'automated_savings_deletion_blocked', alice), true);
+    await assert.rejects(operator(['resolve', '--occurrence', correlationId, '--evidence', fixtureId(9),
+      '--resolution', 'no-transfer', '--confirm-provider-evidence']), /Could not record provider evidence/);
+
+    // A corrected provider disposition can be rechecked without another debit.
+    assert.equal((await operator(['resolve', '--occurrence', correlationId, '--evidence', fixtureId(9),
+      '--resolution', 'recheck', '--confirm-provider-evidence'])).exitCode, 0);
+    debitReturnedWithoutCredit = false;
+    creditUnavailable = false;
     creditStatus = 'processed';
-    const settled = await checkAgain();
+    const settled = await tick();
     assert.equal(settled.exitCode, 0);
     assert.equal(JSON.parse(settled.output).reconciled, 1);
     assert.deepEqual(await summary(), { id: correlationId, status: 'settled', provider_transfer_id: debit,
@@ -1057,6 +1099,37 @@ test('a failure inside the adapter before a provider write counts as an unsucces
     lookup: async () => { assert.fail('The authorized call has not reached reconciliation'); },
   }));
   assert.deepEqual(result, { staged: 0, submitted: 1, reconciled: 0, skipped: 0, uncertain: 0, unsuccessful: 1 });
+});
+
+test('revocation during a balance check stops authorization and preserves a replacement draft', async () => {
+  await withDatabase(async (db, household) => {
+    const source = await seedAccount(db, household, 'Test checking', 'checking', alice, 50000);
+    const destination = await seedAccount(db, household, 'Test savings', 'savings', alice, 1000);
+    const goal = await privateGoal(db, destination, 'revoke-during-balance');
+    await enableProgram(db, household);
+    const rule = await activate(db, household, goal, source);
+    await setDue(db, rule.id);
+    const pipeline = store(db);
+    const service = (execute) => asRole(db, 'service_role', null, execute);
+    assert.equal(await service(() => pipeline.stage('simulator')), 1);
+    const claim = await service(() => pipeline.claim('simulator'));
+    assert.equal(claim.kind, 'evaluate');
+    const availability = await service(() => simulator(db, claim).readAvailability());
+    assert.ok(availability.availableCents >= 7500);
+
+    const revoked = await asRole(db, 'authenticated', alice, () =>
+      rpc(db, 'change_automated_savings', household, goal.id, rule.id, rule.revision, 'revoke'));
+    assert.equal(revoked.status, 'revoked');
+    assert.equal(await service(() => pipeline.authorize(claim, availability)), null);
+    assert.deepEqual((await db.query(`select status, authorized_at, provider_transfer_id
+      from automated_savings_occurrences where id = $1`, [claim.intent.id])).rows,
+    [{ status: 'skipped', authorized_at: null, provider_transfer_id: null }]);
+    assert.deepEqual((await db.query('select * from automated_savings_simulator_entries')).rows, []);
+    const replacement = await asRole(db, 'authenticated', alice, () => preview(db, household, goal, source));
+    assert.notEqual(replacement.id, rule.id);
+    assert.deepEqual((await db.query(`select status, committed_cents::int from automated_savings_rules where goal_id = $1`,
+      [goal.id])).rows, [{ status: 'revoked', committed_cents: 0 }]);
+  });
 });
 
 test('Expired leases, a paused schedule, and a lost worker cannot create another debit or extend the cap', async () => {

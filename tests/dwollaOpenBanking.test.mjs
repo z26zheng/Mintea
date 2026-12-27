@@ -136,6 +136,37 @@ test('a denied scope differs from a lost reply and no outcome retries a session 
   }
 });
 
+test('the exchange session deadline covers interrupted headers and denial bodies without another POST', async (t) => {
+  let deadline;
+  t.mock.method(AbortSignal, 'timeout', (milliseconds) => {
+    assert.equal(milliseconds, 6500);
+    deadline = new AbortController();
+    return deadline.signal;
+  });
+  for (const stallBody of [false, true]) {
+    const { request } = service();
+    let posts = 0;
+    let cancelled = false;
+    const interrupted = (url, init) => {
+      if (url !== origin + customerPath + '/exchange-sessions') return request(url, init);
+      const controller = deadline;
+      posts += 1;
+      if (!stallBody) {
+        setTimeout(() => controller.abort(), 0);
+        return new Promise(() => {});
+      }
+      return Promise.resolve(new Response(new ReadableStream({
+        pull() { setTimeout(() => controller.abort(), 0); },
+        cancel() { cancelled = true; },
+      }), { status: 401, headers: { 'Content-Type': hal } }));
+    };
+    assert.deepEqual(await checkDwollaOpenBanking(['--request-session', 'plaid'], env, interrupted),
+      { error: 'sandbox_session_unconfirmed' });
+    assert.equal(posts, 1);
+    assert.equal(cancelled, stallBody);
+  }
+});
+
 test('invalid content, oversized bodies, redirected reads and partial catalogs block session creation', async () => {
   const wrongUrl = halResponse(profile);
   Object.defineProperty(wrongUrl, 'url', { value: origin + '/unexpected' });
