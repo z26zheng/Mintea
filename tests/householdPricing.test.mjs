@@ -1542,6 +1542,9 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.equal(get('connectionFundedLimit').textContent, 'No fit, even at zero');
   assert.match(get('connectionCohort').textContent, /all 1,000 paying households.*2,000 extra possible billed logins/);
   assert.equal(get('connectionStress').textContent, '-$561.30 · -14.68%');
+  assert.match(get('openingSummary').textContent, /Hold.*everyone connects.*-\$561\.30/);
+  assert.equal(get('openingMinimum').textContent, '4,041 of 10,000');
+  assert.match(get('openingMinimumCash').textContent, /8,082.*\$40,864\.17.*More cash needed/);
   assert.equal(get('connectionCash').textContent, '$12,370.00');
   assert.equal(get('connectionRate').textContent, '$0.2118');
   assert.equal(get('connectionMargins').textContent, 'At least one margin falls short.');
@@ -1585,5 +1588,17 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   get('reset').handlers.get('click')();
   set('paying', 0);
   assert.match(get('connectionUnavailable').textContent, /Enter a paying household count/);
+  assert.match(get('openingSummary').textContent, /Enter a paying household count/);
+  set('paying', 1000);
+  get('offer21').onclick();
+  set('itemUsd', 0.2118);
+  assert.match(get('openingSummary').textContent, /needs \$10,111\.60/);
+  set('reserveBudgetUsd', 10111.60);
+  assert.match(get('openingSummary').textContent, /Allow for 2,000 extra possible billed logins/);
+  get('modelConnectionCap').onclick();
+  assert.match(get('openingSummary').textContent, /Modeled costs covered/);
+  set('fixedUsd', 20000);
+  assert.equal(get('openingMinimum').textContent, 'Out of reach');
+  assert.match(get('openingSummary').textContent, /Hold/);
   assert.equal(get('modelConnectionCap').hidden, true);
 });

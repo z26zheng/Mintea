@@ -599,6 +599,50 @@ most 59 two-bank starts before reconciliation, assuming no other pending
 charges. That is a ceiling on new attempts under those assumptions. It
 does not establish that a 59-subscriber business is profitable.
 
+### Check the first provider month
+
+**Can the first paying group use everything we sell?** Run both checks
+against the same private file. The ordinary check covers monthly operations.
+The second assumes every paying household uses its entire billed login
+allowance in one provider month. Start with no unresolved requests and
+allow one extra possible charge per new login. Keep any larger reviewed
+ceiling. Add earlier unresolved requests, abandoned attempts and retries
+to that total before you review it.
+
+```sh
+node scripts/pricing.mjs --check < "$PLAN"
+node scripts/pricing.mjs --check-opening < "$PLAN"
+```
+
+The opening check requires the ordinary check to pass, a supported offer,
+a reviewed ceiling large enough for that volume, both margins and enough
+cash. It prints only a decision and blocker names. The private report
+includes `openingCostPass`, `openingBlockers` and
+`connectionCapacity.allNewMinimum`. In the calculator, follow **First
+month of linking** to see the change in operating result, cash and the
+maximum affordable rate. Modeling a different ceiling invalidates the
+prior review. Verify the new cost exposure before recording a new ID.
+
+| Fictional two-login offer, 10,000 households | Ongoing service with no extra charges | Everyone starts together |
+|---|---:|---:|
+| 28-day operating result at 1,000 paying households | +$238.70 | −$561.30 |
+| Cash needed at 1,000 paying households | $9,970 | $12,370 |
+| Paying households needed for both margins | 955 | 4,041 |
+
+The opening threshold grows the number of possible charges with the
+number of payers. At 4,041 payers, the estimate includes 8,082 possible
+additional charges and requires $40,864.17 in cash. It would be risky to
+plan on that level of adoption. Seek a lower rate or verified pairing of
+requests before expanding. More cash alone cannot repair a negative
+operating margin.
+
+This is a financial check for a simultaneous opening. It cannot verify
+the provider's real billing rules, available inventory, transaction limits
+or customer demand. Any different launch schedule needs its own evidence
+for the maximum number of overlapping requests. Recheck each offer at
+the lower paid volume before using a smaller group. Keep the current
+free service and all checkout controls unchanged.
+
 Use `node scripts/pricing/connect-login-example.mjs` to rehearse the
 following with fictional records. This exercise neither communicates with
 a provider nor grants access.
@@ -961,6 +1005,7 @@ The following thresholds apply to introducing or expanding paid services.
    to the service delivered in each month. Keep cash from annual prepayments
    separate from earned revenue. Check annual renewals separately
    when due. Recheck after any provider, price, feature
-   or commission change. Keep [billing infrastructure](P12-subscriptions.md)
+   or commission change. Check [the first provider month](#check-the-first-provider-month)
+   before offering a simultaneous start. Keep [billing infrastructure](P12-subscriptions.md)
    and [customer experience](P13-subscription-experience.md) disabled until
    their separate purchase and disclosure requirements pass.

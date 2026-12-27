@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
 import {
   connectionCapacity, evaluate, example, observedCostIssues,
 } from '../scripts/pricing/households.mjs';
@@ -106,4 +107,62 @@ test('uncertain bank exposure needs a whole, explicitly reviewed service ceiling
   }
   assert.deepEqual(connectionCapacity({ ...funded, paying: 0 }), { reason: 'no_subscribers' });
   assert.deepEqual(connectionCapacity({ ...funded, itemUsd: 0 }), { reason: 'missing_costs' });
+});
+
+test('the first funded month has to cover every new bank even as the paying share changes', () => {
+  const cap = connectionCapacity(funded);
+  assert.deepEqual(cap.allNewMinimum, {
+    paying: 4041, unsettledItemCap: 8082, launchReserveUsd: 40864.17, reserveCovered: false,
+  });
+  for (const patch of [
+    {}, { reserveBudgetUsd: 40864.17 }, { itemMinimumUsd: 2200, callMinimumUsd: 200 },
+    { unsettledItemCap: 5000, itemUsd: 0.22 }, { avgItems: 0.5, avgCalls: 0.1, legacyItems: 110 },
+    { monthlyBillableItemsCap: 3, minimumUsd: 300 }, { itemUsd: 0.2118, extraBankInvoices: 1 },
+    { minimumMarginPct: 45 }, { households: 100, paying: 60 }, { monthlyReplacementPct: 8 },
+    { paying: 1, households: 100000000, monthlyBillableItemsCap: 1000, itemUsd: 0.0001 },
+  ]) {
+    const input = { ...funded, ...patch };
+    const minimum = connectionCapacity(input).allNewMinimum;
+    const at = paying => evaluate({ ...input, paying,
+      unsettledItemCap: Math.max(input.unsettledItemCap, paying * input.monthlyBillableItemsCap) });
+    const passes = result => result.base.meetsTarget && result.stress.meetsTarget;
+    if (!minimum) {
+      assert.equal(passes(at(input.households)), false);
+      continue;
+    }
+    const checked = at(minimum.paying);
+    assert.equal(passes(checked), true);
+    assert.equal(passes(at(minimum.paying - 1)), false);
+    assert.equal(minimum.launchReserveUsd, checked.base.launchReserveUsd);
+    assert.equal(minimum.reserveCovered, checked.base.reserveCovered);
+    assert.equal(minimum.unsettledItemCap, Math.max(input.unsettledItemCap, minimum.paying * input.monthlyBillableItemsCap));
+  }
+});
+
+test('an ordinary pass cannot clear a simultaneous opening with underfunded or unreviewed charges', () => {
+  const day = new Date().toISOString().slice(0, 10);
+  const input = scenario => ({ scenario, evidence: {
+    ...Object.fromEntries(Object.keys(reviewExample).map(key => [key, day])), reviewedScenario: scenarioId(scenario),
+  } });
+  const check = (review, expected, status = 1) => {
+    const result = spawnSync(process.execPath, ['scripts/pricing.mjs', '--check-opening'], {
+      input: JSON.stringify(review), encoding: 'utf8',
+    });
+    assert.equal(result.status, status, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { openingCostPass: status === 0, blockers: expected });
+  };
+  const reviewed = input(funded);
+  assert.equal(checkEconomics(funded, reviewed.evidence).economicsPass, true);
+  check(reviewed, ['opening_exceeds_reviewed_cap', 'opening_margin', 'opening_reserve']);
+  check(input({ ...funded, reserveBudgetUsd: 12370 }), ['opening_exceeds_reviewed_cap', 'opening_margin']);
+  const negotiated = { ...funded, itemUsd: 0.2118 };
+  check(input(negotiated), ['opening_exceeds_reviewed_cap']);
+  const covered = { ...negotiated, unsettledItemCap: 2000 };
+  check({ ...input(negotiated), scenario: covered }, ['reviewedScenario']);
+  check(input(covered), [], 0);
+  check(input({ ...covered, monthlyUsd: 4.98 }), ['unreviewed_offer']);
+  check(input({ ...covered, reserveBudgetUsd: 10111.5999 }), ['launch_reserve', 'opening_reserve']);
+  const missing = input(covered);
+  missing.evidence.connectionExposureReviewedOn = null;
+  check(missing, ['connectionExposureReviewedOn']);
 });

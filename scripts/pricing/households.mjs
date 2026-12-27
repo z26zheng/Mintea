@@ -745,12 +745,35 @@ export function connectionCapacity(input) {
   // Start with an empty contingency pool and one extra possible charge
   // per paid login. Keep a larger entered ceiling. Prior unsettled holds,
   // retries and abandoned flows can require a still larger ceiling.
-  const allNewCap = Math.max(input.unsettledItemCap, input.paying * input.monthlyBillableItemsCap);
-  const allNew = at(allNewCap);
+  const opening = paying => ({
+    ...plan, paying,
+    unsettledItemCap: Math.max(input.unsettledItemCap, paying * input.monthlyBillableItemsCap),
+  });
+  const allNew = opening(input.paying);
+  const allNewCap = allNew.unsettledItemCap;
   const stress = stressScenario(allNew);
+  // An ordinary threshold holds the number of unresolved charges fixed.
+  // An opening has one more possible charge for EACH new billed login.
+  // The provider floors and the entered cap are maxima of linear costs.
+  // Every margin constraint must pay for positive overhead at zero sales,
+  // so a feasible payer count remains feasible at all higher counts.
+  let minimum = null;
+  if (meets(opening(input.households), false)) {
+    let low = 1;
+    let high = input.households;
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2);
+      if (meets(opening(middle), false)) high = middle;
+      else low = middle + 1;
+    }
+    const planAtMinimum = opening(low);
+    const cost = scenario(planAtMinimum);
+    minimum = { paying: low, unsettledItemCap: planAtMinimum.unsettledItemCap,
+      launchReserveUsd: cost.launchReserveUsd, reserveCovered: cost.reserveCovered };
+  }
   return {
     unsettledItemCap: input.unsettledItemCap, marginLimit, fundedLimit, allNewCap,
-    allNewStressProfitUsd: stress.profitUsd, allNewStressMarginPct: stress.marginPct,
+    allNewMinimum: minimum, allNewStressProfitUsd: stress.profitUsd, allNewStressMarginPct: stress.marginPct,
     allNewReserveUsd: stress.launchReserveUsd, allNewMeetsMargins: meets(allNew, false),
     allNewStressMeetsTarget: stress.meetsTarget,
     allNewReserveCovered: stress.reserveCovered, allNewRateCeilingUsd: bankRateCeiling(allNew, 'itemUsd'),
@@ -778,6 +801,20 @@ export function affordableLoginLimit(input) {
   const stress = at(low);
   return { includedItems: low, monthlyBillableItemsCap: low + replacements,
     stressProfitUsd: stress.profitUsd, stressMarginPct: stress.marginPct, launchReserveUsd: stress.launchReserveUsd };
+}
+
+// Check the first provider month separately from ordinary operations.
+// This models one Link and one exchange per new login from an empty
+// opening pool. Earlier unresolved charges and extra attempts still need
+// an explicit allowance on top of that floor.
+export function openingCostIssues(input, capacity) {
+  if (capacity.reason) return [capacity.reason];
+  const issues = [];
+  if (!connectOffers.some(({ terms }) => matchesOffer(input, terms))) issues.push('unreviewed_offer');
+  if (input.unsettledItemCap < capacity.allNewCap) issues.push('opening_exceeds_reviewed_cap');
+  if (!capacity.allNewMeetsMargins) issues.push('opening_margin');
+  if (!capacity.allNewReserveCovered) issues.push('opening_reserve');
+  return issues;
 }
 
 // Test a smaller live-call allowance only for the reviewed US offers.

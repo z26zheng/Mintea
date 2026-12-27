@@ -56,6 +56,10 @@ finishing a connection. At the example rates, 118 possible additional
 charges fit both margin targets. The 2,000 extra charges possible if
 everyone connects at once would produce a loss. Keep paid enrollment
 closed until the cost and the server limits are verified.
+Run the [opening cost check](roadmap/P14-pricing.md#check-the-first-provider-month)
+for a simultaneous start. With 10,000 households and the example costs,
+the two margin targets take 955 paying households in ordinary use and
+4,041 if every login starts together with a second possible charge.
 
 Set the [free signup limit](roadmap/P14-pricing.md#how-many-free-households-can-we-support)
 from three months of cash before counting any subscription sales. At the
@@ -91,7 +95,7 @@ work without a bank login.
 | [Fund the free service](roadmap/P14-pricing.md#fund-the-free-launch) | Compare a private inventory snapshot with approved funding. Include Family exits, the [signup limit](BANK_COST_RECONCILIATION.md#activate-a-funded-pilot), [receipt uploads and downloads](BANK_COST_RECONCILIATION.md#budget-for-receipts), removed but billable connections, overlapping provider periods and early invoices. Verify three months of coverage at enforced limits. |
 | [Select a price and channel](roadmap/P14-pricing.md#compare-direct-web-pricing) | Compare fees at each billing period, test affordable price points with volunteers and verify cash at the actual volume. Prevent double subscriptions. |
 | [Model the paid pilot](roadmap/P14-pricing.md#release-criteria) | Require 20% operating margin at expected use and 5% with full bills, 28 days of earnings, higher fees and deductions, and at most 12 paid months. Cover the larger of zero-sales and full-use costs for at least three months and through the first payout. |
-| [Prove profitability](PRICING_ACTUALS.md) | Reconcile both latest closed UTC months at 20% or better before credits in each. Fund current obligations and the [largest cash draw between payouts](PRICING_ACTUALS.md#compare-reconciled-cash-draw). Match invoices to billed quantities and test both margins at each month's observed adoption, replacement starts, paid seconds, cadence mix, commissions and losses for the exact offer. Verify renewal and retention when due. |
+| [Prove profitability](PRICING_ACTUALS.md) | Reconcile both latest closed UTC months at 20% or better before credits in each. Fund current obligations and the [largest cash draw between payouts](PRICING_ACTUALS.md#compare-reconciled-cash-draw). Reconcile separate free and paid service costs, match invoices to billed quantities and test both margins at each month's observed adoption, replacement starts, paid seconds, cadence mix, commissions and losses for the exact offer. Verify renewal and retention when due. |
 
 ## Release priority · Verify every production integration
 
