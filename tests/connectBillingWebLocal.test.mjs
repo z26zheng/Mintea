@@ -4,6 +4,10 @@ import test from 'node:test';
 import { withConnectStripeSnapshot, withConnectStripeWorker } from './support/connectStripeWorker.mjs';
 
 const fixtureSql = `
+  -- Billing action fixtures isolate provider work. The separate operator
+  -- rehearsal verifies queue monitoring and its default closed state.
+  create or replace function mintea_billing.closure_sales_ready() returns boolean
+    language sql set search_path = '' as $$ select true $$;
   update public.households set plaid_environment = 'production';
 
   create function public.qa_fund_web_connect(p_first_home uuid, p_second_home uuid, p_pilot_reader uuid, p_pilot_home uuid)

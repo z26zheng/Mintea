@@ -1,6 +1,9 @@
 export const connectBillingRelease = '20261228010000';
 export const connectBillingMigration = `${connectBillingRelease}_connect_billing_boundary.sql`;
 const applied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${connectBillingRelease}')`;
+const closureRelease = '20261228040000';
+const closureMigration = `${closureRelease}_reconcile_connect_departures.sql`;
+const closureApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${closureRelease}')`;
 const scope = [['p_user_id', 'uuid'], ['p_household_id', 'uuid'], ['p_session_id', 'uuid'], ['p_aal', 'text']];
 const source = ['p_source', 'text'];
 const functions = [
@@ -35,15 +38,25 @@ const functions = [
   ['keep_policy', [], 'trigger', 'mintea_billing'],
   ['keep_budget', [], 'trigger', 'mintea_billing'],
 ];
+const closures = [
+  ['queue_departure', [['p_subject', 'uuid'], ['p_token', 'uuid']], 'void', 'mintea_billing'],
+  ['observe_departure', [], 'trigger', 'mintea_billing'],
+  ['closure_sales_ready', [], 'boolean', 'mintea_billing'],
+  ['close_departure', [['p_checkout', 'uuid'], ['p_review_digest', 'text']], 'void', 'mintea_billing'],
+  ['resolve_reviewed_checkout', [['p_checkout', 'uuid'], ['p_review_digest', 'text']], 'boolean', 'mintea_billing'],
+  ['connect_closure_work', [['p_action', 'text'], ['p_lease', 'uuid']], 'jsonb'],
+];
 const array = (values, type) => `array[${values.map(value => `'${value}'`).join(',')}]::${type}[]`;
 
 export function connectBillingGuard(migrationDigest) {
-  const expected = functions.map(([name, inputs, result, schema = 'public', volatility = 'v']) => {
+  const expected = [...functions, ...closures].map(([name, inputs, result, schema = 'public', volatility = 'v']) => {
     const outputs = Array.isArray(result) ? result : [];
     const params = [...inputs, ...outputs];
     const signature = `${schema}.${name}(${inputs.map(([, type]) => type).join(',')})`;
+    const later = closures.some(([key]) => key === name);
     return `('${signature}', '${outputs.length ? 'record' : result}'::regtype, ${schema === 'public'},
-      ${outputs.length > 0}, '${volatility}', '${migrationDigest(connectBillingMigration, name, schema)}',
+      ${schema === 'public' || name === 'observe_departure'}, ${later}, ${outputs.length > 0}, '${volatility}',
+      '${migrationDigest(later ? closureMigration : connectBillingMigration, name, schema)}',
       ${inputs.length ? array(params.map(([key]) => key), 'text') : 'null::text[]'},
       ${outputs.length ? array(params.map(([, type]) => type), 'regtype') : 'null::regtype[]'},
       ${outputs.length ? array(params.map((_, index) => index < inputs.length ? 'i' : 't'), 'pg_catalog."char"') :
@@ -51,13 +64,15 @@ export function connectBillingGuard(migrationDigest) {
   }).join(',\n      ');
   return `
     (split_part(public.mintea_release_version(), '@', 1) < '${connectBillingRelease}' or ${applied})
+    and (split_part(public.mintea_release_version(), '@', 1) < '${closureRelease}' or ${closureApplied})
     and (not ${applied} or (
       exists (
         select 1 from pg_catalog.pg_namespace n where n.nspname = 'mintea_billing'
           and not exists (select 1 from (values ('anon'), ('authenticated'), ('service_role')) client(role)
             where has_schema_privilege(client.role, n.oid, 'USAGE,CREATE'))
           and not exists (select 1 from (values ('policy'), ('budget'), ('pacing'), ('subjects'), ('checkouts'),
-            ('restores'), ('subscriptions'), ('events')) expected(name) where not exists (
+            ('restores'), ('subscriptions'), ('events'), ('departures'), ('monitor')) expected(name)
+              where (expected.name not in ('departures','monitor') or ${closureApplied}) and not exists (
               select 1 from pg_catalog.pg_class r where r.relnamespace = n.oid and r.relname = expected.name
                 and r.relkind = 'r' and r.relrowsecurity and r.relowner = n.nspowner
                 and not exists (select 1 from pg_catalog.pg_policy p where p.polrelid = r.oid)
@@ -66,12 +81,12 @@ export function connectBillingGuard(migrationDigest) {
                     or has_any_column_privilege(client.role, r.oid, 'SELECT,INSERT,UPDATE,REFERENCES'))))
       )
       and not exists (select 1 from (values ${expected})
-        expected(signature, return_type, worker, returns_table, volatility, digest, names, types, modes)
-        where not exists (select 1 from pg_catalog.pg_proc p
+        expected(signature, return_type, worker, definer, later, returns_table, volatility, digest, names, types, modes)
+        where (not expected.later or ${closureApplied}) and not exists (select 1 from pg_catalog.pg_proc p
           where p.oid = to_regprocedure(expected.signature) and p.prokind = 'f'
             and p.proowner = (select n.nspowner from pg_catalog.pg_namespace n where n.nspname = 'mintea_billing')
             and p.prorettype = expected.return_type and p.proretset = expected.returns_table
-            and p.provolatile::text = expected.volatility and p.prosecdef = expected.worker
+            and p.provolatile::text = expected.volatility and p.prosecdef = expected.definer
             and p.proconfig = array['search_path=""'] and p.pronargdefaults = 0 and p.provariadic = 0 and not p.proisstrict
             and p.proargnames is not distinct from expected.names and p.proallargtypes::regtype[] is not distinct from expected.types
             and p.proargmodes is not distinct from expected.modes
@@ -80,12 +95,15 @@ export function connectBillingGuard(migrationDigest) {
               where has_function_privilege(client.role, p.oid, 'EXECUTE') <> (expected.worker and client.role = 'service_role')
                 or has_function_privilege(client.role, p.oid, 'EXECUTE WITH GRANT OPTION'))))
       and not exists (select 1 from (values
+          ('mintea_billing.subjects', 'connect_before_billing_detach', 'mintea_billing.observe_departure()', 19),
+          ('public.household_members', 'connect_before_family_departure', 'mintea_billing.observe_departure()', 27),
           ('mintea_billing.subjects', 'connect_keep_billing_subject', 'mintea_billing.keep_subject()', 19),
           ('mintea_billing.policy', 'connect_keep_billing_policy', 'mintea_billing.keep_policy()', 31),
           ('mintea_billing.policy', 'connect_keep_billing_policy_on_truncate', 'mintea_billing.keep_policy()', 34),
           ('mintea_billing.budget', 'connect_keep_billing_budget', 'mintea_billing.keep_budget()', 27),
           ('mintea_billing.budget', 'connect_keep_billing_budget_on_truncate', 'mintea_billing.keep_budget()', 34)
-        ) expected(relation, name, handler, trigger_type) where not exists (
+        ) expected(relation, name, handler, trigger_type)
+        where (expected.name not like 'connect_before_%' or ${closureApplied}) and not exists (
           select 1 from pg_catalog.pg_trigger t where t.tgrelid = to_regclass(expected.relation)
             and t.tgname = expected.name and t.tgfoid = to_regprocedure(expected.handler)
             and t.tgtype = expected.trigger_type and t.tgenabled in ('O','A')

@@ -415,8 +415,12 @@ create function public.connect_sales_funded(
   p_user_id uuid, p_household_id uuid, p_session_id uuid, p_aal text, p_model text
 ) returns boolean language plpgsql security definer set search_path = '' as $$
 declare member public.household_members%rowtype;
+  operations_ready boolean;
 begin
   member := mintea_billing.current_membership(p_user_id, p_household_id, p_session_id, p_aal);
+  if to_regprocedure('mintea_billing.closure_sales_ready()') is null then return false; end if;
+  execute 'select mintea_billing.closure_sales_ready()' into operations_ready;
+  if operations_ready is not true then return false; end if;
   if member.role <> 'owner' or p_model is null or p_model !~ '^[0-9a-f]{64}$' then return false; end if;
   return exists (
     select 1 from mintea_billing.policy p cross join mintea_billing.budget b

@@ -137,6 +137,8 @@ const paidConnectRelease = '20261228020000';
 const paidConnectMigration = 'supabase/migrations/20261228020000_guard_paid_plaid_connect.sql';
 const connectBalanceRelease = '20261228030000';
 const connectBalanceMigration = 'supabase/migrations/20261228030000_connect_current_balance.sql';
+const closureRelease = '20261228040000';
+const closureMigration = 'supabase/migrations/20261228040000_reconcile_connect_departures.sql';
 const initialHistoryRelease = '20261228033000';
 const initialHistoryMigration = 'supabase/migrations/20261228033000_record_plaid_initial_history.sql';
 const csvMatcherRpc = 'mintea_statement_import.review_csv_rows(uuid,text,jsonb,boolean,integer[],integer[],integer[],integer[])';
@@ -1242,7 +1244,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         propertyEstimateRelease, cachedCoverageRelease, pilotAdmissionRelease, skipCaptureRelease, registrationRelease,
         receiptBudgetRelease, adjacentCsvRelease, connectSeatsRelease, csvOverrideRelease, linkPreviewRelease, incompleteCoverageRelease,
         csvPostingLockRelease, privatePlaidItemsRelease, manualRefreshRelease, connectBillingRelease, connectBalanceRelease,
-        initialHistoryRelease]) {
+        initialHistoryRelease, closureRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1842,7 +1844,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= initialHistoryRelease ? initialHistoryRelease
+        const expected = step >= closureRelease ? closureRelease
+          : step >= initialHistoryRelease ? initialHistoryRelease
           : step >= connectBalanceRelease ? connectBalanceRelease
           : step >= paidConnectRelease ? paidConnectRelease
           : step >= connectBillingRelease ? connectBillingRelease
@@ -2072,6 +2075,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [connectBillingRelease, paidConnectMigration, manualRefreshRelease],
           [paidConnectRelease, connectBalanceMigration, connectBillingRelease],
           [connectBalanceRelease, initialHistoryMigration, paidConnectRelease],
+          [initialHistoryRelease, closureMigration, connectBalanceRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -2402,7 +2406,13 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     }
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${connectBillingRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${closureRelease}'`,
       'alter table mintea_billing.policy disable trigger connect_keep_billing_policy',
+      'alter table mintea_billing.subjects disable trigger connect_before_billing_detach',
+      'alter table public.household_members disable trigger connect_before_family_departure',
+      'grant select (stripe_session) on mintea_billing.departures to service_role',
+      'grant execute on function public.connect_closure_work(text,uuid) to anon',
+      'grant execute on function mintea_billing.resolve_reviewed_checkout(uuid,text) to service_role',
       'alter table mintea_billing.events disable row level security',
       'grant select (source_reference) on mintea_billing.subscriptions to authenticated',
       'grant execute on function public.read_connect_billing(uuid,uuid,uuid,text) to anon',
