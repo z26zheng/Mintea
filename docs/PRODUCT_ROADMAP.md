@@ -4,9 +4,23 @@ Updated December 27, 2026. [Product and design review](PRODUCT_REVIEW.md) · [Co
 
 ## What a household should be able to do
 
-**Mintea is free for now.** A person should be able to try it, track accounts, review a week of spending, plan for bills and export their own history without buying a subscription. No trial, card collection or purchase gate belongs in the current release. P12 and P13 preserve earlier design work in case that decision changes.
+**Mintea is free for now.** A household should be able to import statements, track accounts, set budgets, share a plan and export its history for free. The current release collects no card and starts no trial. [Pricing and profitability](roadmap/P14-pricing.md) is an active production requirement.
 
 The weekly check-in is the test. Can I tell what changed, whether I have room in my plan and what needs attention before the next payday? Can I open the rows behind each answer, correct a mistake and see all affected totals update? Does the answer stay correct for a partner with different account access?
+
+## Release priority · Fund the free tier
+
+The proposed **Connect** plan covers one household for **$4.99 monthly or
+$44.99 annually**, with up to three automatic bank logins and two live balance
+requests per month. Keep manual accounts, imports, transaction rules and
+splits, custom budgets, goals, net worth, household sharing and exports free.
+Preserve existing connections during review. No price or purchase is live.
+
+| Milestone | Evidence needed |
+|---|---|
+| [Competitive value](roadmap/P14-pricing.md#competitive-check) | Recheck US list prices and offers. Demonstrate the free workflows on web, iOS and Android. Spell out differences in bank connectivity. |
+| [Fund the free service](roadmap/P14-pricing.md#fund-the-free-launch) | Reconcile active and pending connections, billable calls, support and hosting. Cover three months of service at enforced limits plus unpaid costs before expanding access. |
+| [Verify profitability](roadmap/P14-pricing.md#release-criteria) | Run the [offline calculator](roadmap/P14-pricing.md#run-the-model-privately) on private evidence. Target at least 20% operating margin, no loss at full paid use and a funded downside plan. Check actual performance for two billing cycles before broad rollout. |
 
 ## Release priority · Verify every production integration
 
@@ -646,7 +660,8 @@ before release. Physical testing is deferred.
 | [P9 · Planning and usability](roadmap/P9-advanced-planning.md) | Linked sample decisions with Back and focus recovery, reduced-motion scrolling, web pages loaded on demand with per-page recovery, responsive navigation, sign-in return to requested pages, keyboard search and a skip link, Settings with private draft search and conflict review, a configurable Overview with a per-reader detail switch, first-day history guidance and dated changes by account, cash-flow bars and the 30-day bill total by currency, weekly review, purchase tests with a daily shortfall breakdown and alternative amounts and dates against a minimum cash balance, a before-payday low balance, manual pay dates, explicit forecast omissions and custom cash cushions, unlinked bills in Weekly review even without a matching account, five local scenarios, native shortcuts and launcher widgets | Inspect widget links and locked-app behavior on hardware and test with assistive technology |
 | [P10 · Currency](roadmap/P10-multi-currency.md) | Optional current and recent net worth in 25 display currencies with source-history links and separate changes for original balances, exchange rates and newly represented accounts | Hosted rate imports, longer history, freshness monitoring and a household planning currency |
 | [P11 · Notifications](roadmap/P11-notifications.md) | Recipient-specific alerts that reconcile bank corrections on splits, private preferences, in-app budget deadlines, weekly review reminders, optional email with signed bounce and complaint handling, and separately authorized native push | Hosted schedule, real delivery and suppression checks, and consent on physical devices |
-| [P12 · Billing infrastructure](roadmap/P12-subscriptions.md) and [P13 · Billing screens](roadmap/P13-subscription-experience.md) | Deferred | Keep free access independent of purchases |
+| [P14 · Pricing and profitability](roadmap/P14-pricing.md) | Free feature list, competitor prices, household proposal, cost simulator and economic review check | Reconcile contracts, inventory, adoption, cash, cap enforcement and downside before launch |
+| [P12 · Billing infrastructure](roadmap/P12-subscriptions.md) and [P13 · Billing screens](roadmap/P13-subscription-experience.md) | Charging remains off | Verify entitlement, renewal, restore, cancellation and free access after lapse before enabling purchases |
 | [Credit center](CREDIT_CENTER.md) | Score guidance, private manual scores with an explicit date, bureau and model, confirmed bureau review dates, a private JSON export, an optional check-in calendar file and links to official U.S. reports, dispute, freeze and fraud resources. Enrolled testers can authorize one fictional report with MFA | Verify external Sandbox recovery and cleanup when available. Live reports, supplied scores and ongoing monitoring require provider and operational approval |
 
 ## Mobile progress
@@ -706,6 +721,7 @@ distribution requirements.
 7. **Validate the weekly review.** Inspect both entries behind a possible duplicate charge or a purchase above the earlier high. Repeat with too little history, repeated amounts, shared accounts and unequal access.
 8. **Check route recovery.** Interrupt a page download and keep a draft open on a different tab. Confirm the other tab still works before reloading. Verify the signed-out homepage, preview, sign-in and private deep links after upgrading a cached deployment.
 9. **Check the assumptions behind comparisons.** Try a cost before and after payday with the same cash minimum. Compare two time-weighted returns over the same dates and currency. Verify that missing or changed evidence clears an earlier result.
+10. **Fund free access and validate the proposed price.** Apply the [economic release checks](roadmap/P14-pricing.md#release-criteria). Keep any provider operation without a verified budget closed. Check the free workflows with no subscription and after cancellation.
 
 ## Upgrade checks
 

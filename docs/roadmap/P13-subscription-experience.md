@@ -2,9 +2,9 @@
 
 # P13 — Subscription experience
 
-**Deferred for the free release, December 2026.** The following proposal is
-retained for future planning. No purchase, subscription, entitlement or paid
-feature gate is part of the current product direction.
+**Purchases remain off, December 2026.** [P14](P14-pricing.md) describes
+the proposed free and Connect plans. Keep the billing screens below
+deferred until the cost, purchase and disclosure checks pass.
 
 Billing is the part of a product where a bad experience costs trust rather than
 just conversion. A user who cannot find how to cancel, cannot tell what they are
@@ -34,8 +34,8 @@ both an owner's and a non-owner member's point of view.
 | **Active** | Paying | Everything | Next renewal date and amount |
 | **Cancelling** | Cancelled, still inside the paid period | Everything | The date access ends, and how to undo |
 | **Past due** | A payment failed, retries pending | Everything | That payment failed, what to fix, and when access ends if it is not |
-| **Lapsed** | Grace expired, or trial ended unpaid | Read and export only | What is gated now, and that nothing was deleted |
-| **Refunded** | Refund or chargeback | Read and export only | Plainly, without accusation |
+| **Lapsed** | Grace expired, or a future trial ended unpaid | Full free tier, including new entries and exports | When automatic updates stop and how to use statement import |
+| **Refunded** | Refund or chargeback | Full free tier, including new entries and exports | Confirm the change and show how to get help |
 
 Two rules cut across the table. **A gate is never a dead end** — a gated feature
 explains what it is and offers the upgrade, rather than vanishing or erroring.
@@ -44,11 +44,11 @@ your data out is a trust guarantee rather than a paid feature.
 
 ## P13.1 — What paid buys, and the paywall
 
-**The free-versus-paid list is the blocking decision for both packages.** Nothing
-in P13 can be drawn and nothing in P12 can be gated until it exists. It belongs
-here rather than in P12 because it is a product judgement about what a person
-gets, not a property of the mechanism — P12's helper answers only whether a
-household is entitled.
+Use the [free and Connect proposal](P14-pricing.md#what-a-household-gets).
+Show the free path first. Describe a bank login, how live balance requests
+work and which updates stop if the household cancels. The price covers
+everyone in the household. Show the full annual renewal next to any monthly
+equivalent. Keep free imports and manual updates available after a lapse.
 
 Three constraints on whatever the list becomes:
 
@@ -61,13 +61,12 @@ Three constraints on whatever the list becomes:
 - **A gate must be visible before it is hit**, or the product reads as broken
   rather than as having a paid tier.
 
-- **Planned** — the free-versus-paid list itself, written down and agreed
+- **Proposed** — the free feature list and the Connect allowance in [P14](P14-pricing.md)
 - **Planned** — a plan comparison showing monthly and annual with the annual
   saving stated in money, not just a percentage
 - **Planned** — gated features that explain themselves in place rather than
   disappearing, so the product never appears broken to a free household
-- **Planned** — a trial with the first charge date and amount stated before it
-  starts, not buried in a confirmation email
+- **Deferred** — introductory trial. The current plan keeps a permanent free tier.
 - **Planned** — the auto-renewal disclosure Apple requires adjacent to the
   purchase control, with price, period, and how to cancel
 - **Planned** — no upgrade prompt anywhere for a member of an already-entitled
@@ -79,8 +78,8 @@ household that is already covered.
 
 ## P13.2 — Subscribing
 
-- **Planned** — plan selection, then checkout: Stripe on web, native purchase in
-  the apps
+- **Planned** — native checkout after plan selection. Web checkout remains
+  deferred under [P12](P12-subscriptions.md).
 - **Planned** — a confirmation that names what changed and what the household now
   has, rather than a bare success toast
 - **Planned** — entitlement visible to every other member without them

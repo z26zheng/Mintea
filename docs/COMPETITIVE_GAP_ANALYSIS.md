@@ -65,8 +65,12 @@ found one fictional USD checking account and seven posted credits in
   Concierge intake starts disabled. Provider credit reports and automated
   transfers are restricted to enrolled test households. Live services require
   separate authorization and verification. [Release roadmap](PRODUCT_ROADMAP.md)
-- **The current Mintea product is free.** Earlier subscription designs are
-  deferred. Neither account access nor roadmap sequencing depends on them.
+- **The current Mintea product is free.** The [December pricing review](roadmap/P14-pricing.md#competitive-check)
+  compares Monarch Core at $99.99 annually and Rocket Money Premium typically
+  at $7–$14 monthly with a proposed $44.99 annual or $4.99 monthly household
+  plan. Preserve rules, splits, custom budgets, net worth, Family and exports
+  for free. Rocket Money also offers free bank linking. Verify each claim
+  separately and keep the proposed prices out of purchase flows.
 
 ## The matrix
 
@@ -235,6 +239,9 @@ features easy to find and distinguish derived values from observed snapshots.
   are historical research.
 
 ## Sources
+
+- [December comparison and profitability review](roadmap/P14-pricing.md)
+- [Monarch prices](https://www.monarch.com/pricing)
 
 - [Monarch features](https://www.monarch.com/)
 - [Rocket Money free and premium comparison](https://www.rocketmoney.com/)

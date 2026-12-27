@@ -1,0 +1,66 @@
+import { createHash } from 'node:crypto';
+import { evaluate, evaluateFreeLaunch, budgetIssues, validateScenario, validateFreeScenario } from './households.mjs';
+
+// Deliberately separate the economic decision from store or provider access.
+// Dates describe private evidence reviewed by an operator. No contract,
+// payment record, customer identifier or approval token belongs in this file.
+export const reviewExample = Object.freeze({
+  ratesReviewedOn: null, inventoryReconciledOn: null, overheadReviewedOn: null,
+  cohortMeasuredOn: null, competitorPricesReviewedOn: null, limitsTestedOn: null,
+  reviewedScenario: null,
+});
+
+export const freeReviewExample = Object.freeze({
+  ratesReviewedOn: null, inventoryReconciledOn: null, overheadReviewedOn: null,
+  limitsTestedOn: null, fundingReviewedOn: null, reviewedScenario: null,
+});
+
+// Bind the operator's review to the exact scenario, independent of JSON key
+// order. This change detector does not authenticate or authorize the reviewer.
+function idFor(input, model) {
+  const ordered = Object.keys(input).sort().map(key => [key, input[key]]);
+  return createHash('sha256').update(JSON.stringify([model, ordered])).digest('hex');
+}
+
+export function scenarioId(input) {
+  return idFor(validateScenario(input), 'household-plan-1');
+}
+
+export function freeScenarioId(input) {
+  return idFor(validateFreeScenario(input), 'free-household-launch-1');
+}
+
+function recent(value, today) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const stamp = Date.parse(value + 'T00:00:00Z');
+  if (!Number.isFinite(stamp) || new Date(stamp).toISOString().slice(0, 10) !== value) return false;
+  const days = (Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()) - stamp) / 86400000;
+  return days >= 0 && days <= 30;
+}
+
+function reviewIssues(evidence, template, id, now) {
+  if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence) ||
+      Object.keys(evidence).some(k => !Object.hasOwn(template, k))) {
+    throw new Error('Supply only the fields in the private review example.');
+  }
+  const blockers = [];
+  for (const key of Object.keys(template).filter(k => k !== 'reviewedScenario')) {
+    if (!Object.hasOwn(evidence, key) || !recent(evidence[key], now)) blockers.push(key);
+  }
+  if (!Object.hasOwn(evidence, 'reviewedScenario') || evidence.reviewedScenario !== id) {
+    blockers.push('reviewedScenario');
+  }
+  return blockers;
+}
+
+export function checkEconomics(input, evidence, now = new Date()) {
+  const result = evaluate(input);
+  const blockers = [...reviewIssues(evidence, reviewExample, scenarioId(input), now), ...budgetIssues(input, result)];
+  return { economicsPass: blockers.length === 0, blockers, ...result };
+}
+
+export function checkFreeLaunch(input, evidence, now = new Date()) {
+  const { blockers: fundingIssues, ...result } = evaluateFreeLaunch(input);
+  const blockers = [...reviewIssues(evidence, freeReviewExample, freeScenarioId(input), now), ...fundingIssues];
+  return { freeLaunchPass: blockers.length === 0, blockers, ...result };
+}

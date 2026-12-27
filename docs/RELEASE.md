@@ -1,5 +1,10 @@
 # Releasing Mintea
 
+Before public rollout, confirm the [free service budget and spending limits](roadmap/P14-pricing.md#release-criteria).
+Before charging, also verify the household economics check against current
+private evidence, the store products and the free experience after lapse.
+An economic pass cannot activate billing or unlock provider access.
+
 Production runs the public site and the Supabase project named in
 [production-supabase.json](../scripts/production-supabase.json). A pull request
 to main runs tests and builds. On a populated installation without a

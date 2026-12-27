@@ -1,0 +1,273 @@
+// Embedded in one local, network-disabled document by scripts/pricing.mjs.
+const get = id => document.getElementById(id);
+const currency = Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+const compact = Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 1 });
+const count = x => x === null ? 'Out of reach' : x.toLocaleString('en-US');
+const percent = x => x === null ? 'No sales' : x.toFixed(2) + '%';
+function money(value) {
+  if (value === 0) return currency.format(0);
+  if (Math.abs(value) < 0.005) return (value < 0 ? '−' : '') + '<$0.01';
+  return currency.format(value);
+}
+
+function marginText(result, target) {
+  if (result.marginPct !== null && !result.meetsTarget && Number(result.marginPct.toFixed(2)) >= target) {
+    return '<' + percent(target);
+  }
+  return percent(result.marginPct);
+}
+const positive = value => value >= 0 ? 'up' : 'down';
+
+const groups = [
+  ['Households', [
+    ['households', 'All households'], ['paying', 'Paying households'],
+    ['monthlyUsd', 'Monthly price ($)'], ['annualUsd', 'Annual price ($)'],
+    ['annualPct', 'Paying annually (%)'], ['minimumMarginPct', 'Target margin (%)'],
+  ], 'Count every household you pay to serve, including inactive ones. One subscription covers the household.'],
+  ['Bank connections', [
+    ['includedItems', 'Included bank logins'], ['avgItems', 'Average paid logins'],
+    ['itemUsd', 'Per login per month ($)'], ['legacyItems', 'Extra billable logins'],
+    ['includedCalls', 'Included live calls'], ['avgCalls', 'Average paid calls'],
+    ['callUsd', 'Per live call ($)'], ['extraCalls', 'Extra live calls'],
+    ['minimumUsd', 'Creditable minimum ($)'], ['otherProviderUsd', 'Additional monthly fees ($)'],
+  ], 'Averages are per paying household. Add legacy or sponsored logins and calls once in the extra counts. Only use the minimum if it offsets both usage charges. Enter additive fees separately.'],
+  ['Store fees and losses', [
+    ['iosMonthlyPct', 'iOS share of monthly plans (%)'], ['iosAnnualPct', 'iOS share of annual plans (%)'],
+    ['iosFeePct', 'iOS fee (%)'],
+    ['androidFeePct', 'Android fee (%)'], ['lossesPct', 'Reserves and losses (%)'],
+  ], 'The rest of the paying households use Android. Include refunds, tax leakage and billing services as a share of gross revenue.'],
+  ['Operating costs', [
+    ['freeServiceUsd', 'Per free household ($)'], ['paidServiceUsd', 'Per paying household ($)'],
+    ['acquisitionUsd', 'Acquire one payer ($)'], ['retainedMonths', 'Paid lifetime (months)'],
+    ['fixedUsd', 'Fixed monthly costs ($)'], ['reserveBudgetUsd', 'Funded launch reserve ($)'],
+  ], 'Count hosting, payroll, compliance, support and overhead once. Acquisition spend is spread over the expected paid lifetime. The reserve is a separate funding check.'],
+  ['Free launch costs and limits', [
+    ['pendingItems', 'Pending bank logins'], ['newItemsCap', 'Most extra logins billed in a month'],
+    ['monthlyCallCap', 'Total monthly billable calls'], ['pendingCostsUsd', 'Unpaid one-time costs ($)'],
+  ], 'Include pending and new logins separately from legacy logins. Count all additional logins that could be billed in the busiest month, including replacements. Include retries in the free service call cap. Count unpaid invoices and setup once.'],
+];
+const controls = new Map();
+const fieldLabels = new Map(groups.flatMap(([, entries]) => entries));
+function element(tag, text) {
+  const el = document.createElement(tag);
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+for (const [title, entries, note] of groups) {
+  const group = element('details');
+  group.open = title === 'Households';
+  group.append(element('summary', title));
+  for (const [key, name] of entries) {
+    const label = element('label', name);
+    const field = element('input');
+    field.type = 'number';
+    field.autocomplete = 'off';
+    field.id = key;
+    const { min, max, precision } = fieldSpec(key);
+    field.min = String(min);
+    field.max = String(max);
+    field.step = String(10 ** -precision);
+    field.required = true;
+    field.value = initial[key] ?? freeExample[key];
+    field.addEventListener('input', render);
+    controls.set(key, field);
+    label.append(field);
+    group.append(label);
+  }
+  group.append(element('small', note));
+  get('fields').append(group);
+}
+
+function plot(input, data) {
+  const svg = get('curve');
+  svg.replaceChildren();
+  const mobile = svg.clientWidth < 475;
+  const width = mobile ? 372 : 650;
+  const height = mobile ? 190 : 208;
+  svg.style.aspectRatio = width + '/' + height;
+  svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+  const graphNode = (tag, attrs, label) => {
+    const item = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [k, v] of Object.entries(attrs)) item.setAttribute(k, v);
+    if (label !== undefined) item.textContent = label;
+    svg.append(item);
+  };
+  const left = 76;
+  const right = width - 32;
+  const edge = Math.min(input.households, Math.max(1, Math.ceil(input.paying * 1.45),
+    Math.ceil((data.base.targetPaying ?? data.base.breakEvenPaying ?? input.households) * 1.2),
+    Math.ceil((data.full.breakEvenPaying ?? 0) * 1.1)));
+  const steps = Math.min(60, edge);
+  const xs = new Set(Array.from({ length: steps + 1 }, (_, i) => Math.round(i * edge / steps)));
+  xs.add(input.paying);
+  const points = [...xs].sort((a, b) => a - b).map(paying => {
+    const values = evaluate({ ...input, paying });
+    return [paying, values.base.profitUsd, values.full.profitUsd];
+  });
+  const ys = points.flatMap(p => p.slice(1));
+  const high = Math.max(0.01, ...ys);
+  const low = Math.min(0, ...ys);
+  const x = k => left + (right - left) * k / edge;
+  const y = value => 17 + (height - 48) * (high - value) / (high - low);
+  for (const value of [high, (high + low) / 2, low]) {
+    graphNode('line', { x1:left, x2:right, y1:y(value), y2:y(value), stroke:'#e3ebe4' });
+    graphNode('text', { x:left - 8, y:y(value) + 4, 'text-anchor':'end' }, compact.format(value));
+  }
+  graphNode('line', { x1:left, x2:right, y1:y(0), y2:y(0), class:'zero' });
+  for (const k of new Set([0, Math.round(edge / 2), edge])) {
+    graphNode('text', { x:x(k), y:height-7, 'text-anchor':k === edge ? 'end' : 'middle' }, count(k));
+  }
+  for (const column of [1, 2]) {
+    graphNode('polyline', { points:points.map(p => x(p[0]) + ',' + y(p[column])).join(' '),
+      class:column === 1 ? 'forecast' : 'stress' });
+  }
+  const xNow = x(input.paying);
+  graphNode('line', { x1:xNow, x2:xNow, y1:15, y2:height-30, stroke:'#264f40', 'stroke-dasharray':'2 3' });
+  for (const [value, color] of [[data.base.profitUsd, '#008964'], [data.full.profitUsd, '#996132']]) {
+    graphNode('circle', { cx:xNow, cy:y(value), r:5, fill:color, stroke:'white', 'stroke-width':2 });
+  }
+  const note = count(input.paying) + ' paying households shown. ' + (data.full.breakEvenPaying === null ?
+    'Full use cannot break even at this scale.' : 'Full use breaks even at ' + count(data.full.breakEvenPaying) + ' paying households.');
+  get('curveInfo').textContent = note;
+  svg.setAttribute('aria-label', 'Operating result by paying households. ' + note);
+}
+
+function validationMessage(id, error) {
+  get(id).textContent = error?.message.replace(/^Check (\w+)\./,
+    (message, key) => fieldLabels.has(key) ? `Check ${fieldLabels.get(key)}.` : message) ?? '';
+  for (const key of error?.fields ?? []) {
+    const field = controls.get(key);
+    field.setAttribute('aria-invalid', 'true');
+    const description = field.getAttribute('aria-describedby');
+    field.setAttribute('aria-describedby', description ? description + ' ' + id : id);
+  }
+}
+
+function renderFree(input) {
+  let result;
+  try {
+    result = evaluateFreeLaunch(input);
+  } catch (error) {
+    validationMessage('freeError', error);
+    get('freeResults').hidden = true;
+    return;
+  }
+  validationMessage('freeError');
+  get('freeResults').hidden = false;
+  get('freeMonthly').textContent = result.fundedMonths === null ? 'Monthly costs are incomplete' :
+    money(result.monthlyCostUsd) + ' per month at the entered limits';
+  get('freeRunway').textContent = result.fundedMonths === null ? '' :
+    count(result.fundedMonths) + ' whole months funded after unpaid one-time costs.';
+  const logins = result.billableItems === 1 ? 'billable bank login' : 'billable bank logins';
+  const calls = result.monthlyCallCap === 1 ? 'billable call' : 'billable calls';
+  get('freeSpend').textContent = count(result.billableItems) + ' ' + logins + ' and up to ' + count(result.monthlyCallCap) +
+    ' ' + calls + ' per month.' + (result.fundedMonths === null ? '' :
+      ' Three months plus unpaid costs require ' + money(result.launchReserveUsd) + '.');
+  const explanations = {
+    missing_operating_cost: 'Enter fixed overhead and the cost of serving a free household.',
+    missing_unit_cost: 'Enter rates for every billable login and call.',
+    free_launch_reserve: money(result.shortfallUsd) + ' still to fund.',
+  };
+  get('freeFunding').textContent = result.blockers.length ? result.blockers.map(key => explanations[key]).join(' ') :
+    'Modeled funding requirement met. Review evidence and verify the spending limits separately.';
+}
+
+function render() {
+  for (const field of controls.values()) {
+    field.removeAttribute('aria-invalid');
+    field.removeAttribute('aria-describedby');
+  }
+  const readings = Object.fromEntries([...controls].map(([key, field]) => [key, field.valueAsNumber]));
+  const fromControls = template => Object.fromEntries(Object.keys(template).map(key => [key, readings[key]]));
+  renderFree(fromControls(freeExample));
+  const input = fromControls(example);
+  let data;
+  try {
+    data = evaluate(input);
+  } catch (error) {
+    validationMessage('error', error);
+    get('noResult').hidden = false;
+    get('results').hidden = true;
+    return;
+  }
+  validationMessage('error');
+  get('results').hidden = false;
+  get('noResult').hidden = true;
+  const main = data.base;
+  get('profit').textContent = money(main.profitUsd);
+  get('margin').textContent = marginText(main, input.minimumMarginPct);
+  get('breakEven').textContent = count(main.breakEvenPaying);
+  get('conversion').textContent = percent(data.conversionPct);
+  const issues = budgetIssues(input, data);
+  const explanations = {
+    competitive_price_or_annual_discount: 'Review prices and the annual discount',
+    missing_unit_cost: 'Confirm bank rates',
+    missing_operating_cost: 'Include operating costs',
+    base_margin: input.minimumMarginPct < proposal.minimumMarginPct ?
+      'The required target is at least ' + percent(proposal.minimumMarginPct) : 'Below the margin requirement',
+    full_allowance_loss: 'A loss at full use',
+    launch_reserve: 'The launch reserve needs funding',
+  };
+  get('result').className = issues.length ? 'warn' : '';
+  get('result').textContent = issues.length ? explanations[issues[0]] : 'Cost targets met · Review still required';
+  get('review').textContent = (issues.length ? issues.map(code => explanations[code]).join('. ') + '. ' : '') +
+    'Review the plan separately. This calculator does not verify contracts, enrollment, evidence dates or customer demand.';
+  get('price').textContent = money(input.monthlyUsd) + ' monthly · ' + money(input.annualUsd) + ' yearly';
+  plot(input, data);
+  get('decision').textContent = main.targetPaying === null ?
+    'The target margin is out of reach at this scale. Try lower costs or a different price.' :
+    'At ' + percent(input.minimumMarginPct) + ' margin, you need ' + count(main.targetPaying) +
+    ' paying households at expected usage. Annual billing ' + (data.annualSavingUsd > 0 ?
+      'saves each household ' + money(data.annualSavingUsd) + ' a year.' : 'has no discount.');
+  const scenarios = get('scenarios');
+  scenarios.replaceChildren();
+  for (const [label, scenarioData, detail] of [
+    ['Zero subscribers', data.noSales, 'Paid plan with no sales. Includes extra logins and calls. See Fund the free launch for the separate free service limits.'],
+    ['Expected paid use', main, 'Typical month with the selected plan and store mix.'],
+    ['Half the subscribers at full use', data.slow, count(Math.floor(input.paying / 2)) + ' paying households. Others use the free tier.'],
+    ['Full paid allowance', data.full, 'Each paying household uses ' + input.includedItems +
+      ' bank logins and ' + input.includedCalls + ' live calls.'],
+    ['Sponsor a login for every free household', data.freeBank, 'Adds one bank login per free household on top of all other commitments.'],
+  ]) {
+    const row = element('div');
+    const value = element('b', money(scenarioData.profitUsd));
+    value.className = positive(scenarioData.profitUsd);
+    row.append(element('strong', label), value, element('small', detail));
+    scenarios.append(row);
+  }
+  const waterfall = get('waterfall');
+  waterfall.replaceChildren();
+  for (const [label, value] of [
+    ['Subscription revenue', main.grossUsd], ['Store fees', -main.storeUsd],
+    ['Refunds and reserves', -main.reserveUsd], ['Bank logins', -main.itemUsd],
+    ['Real-time balance calls', -main.callUsd], ['Unused minimum commitment', -main.minimumTopUpUsd],
+    ['Free household service', -main.freeServiceUsd], ['Paid household service', -main.paidServiceUsd],
+    ['Acquisition', -main.acquisitionUsd], ['Fixed and other providers', -main.fixedUsd],
+    ['Monthly result', main.profitUsd],
+  ]) {
+    const row = element('div');
+    row.append(element('span', label), element('b', money(value)));
+    waterfall.append(row);
+  }
+  get('budget').textContent = main.bankBudgetUsd < 0 ?
+    'Other costs already exceed the margin budget. Bank discounts alone cannot close the gap.' :
+    'Monthly bank budget at the target margin is ' + money(main.bankBudgetUsd) +
+    '. Expected bank costs are ' + money(main.bankUsd) + '. ' + (main.bankHeadroomUsd >= 0 ?
+      money(main.bankHeadroomUsd) + ' remains.' : 'Costs exceed that budget by ' + money(-main.bankHeadroomUsd) + '.');
+  get('reserve').textContent = 'Reserve target of ' + money(main.launchReserveUsd) +
+    ' covers three months without sales and initial acquisition spending. ' +
+    (main.reserveCovered ? 'Covered by the entered budget.' :
+      money(main.launchReserveUsd - input.reserveBudgetUsd) + ' still to fund.');
+}
+
+if (isCustom) {
+  get('intro').textContent = 'Private scenario. This file contains the initial rates and costs. Keep it private. Household counts and usage are assumptions until verified.';
+} else {
+  get('intro').textContent = 'Illustrative rates and household counts. Change the assumptions to test a plan. This calculator cannot enable billing.';
+}
+get('reset').addEventListener('click', () => {
+  for (const [key, field] of controls) field.value = initial[key] ?? freeExample[key];
+  render();
+});
+window.addEventListener('resize', render);
+render();
