@@ -86,7 +86,7 @@ the UI or a scheduler can leave billable connections open. Review older
 connections with their owners and budget for them separately. Never convert
 a current reader into a subscriber without a deliberate purchase.
 
-Do not include bureau reports, automated transfers, staffed cancellation,
+Do not include bureau reports, [automated transfers](../AUTOMATED_SAVINGS.md#price-automated-savings-separately), staffed cancellation,
 bill negotiation or unlimited third-party calls in this price. Price each
 service from its own terms, expected use and complaint costs before offering
 it. Keep the free alternatives available. A bank provider's approval grants

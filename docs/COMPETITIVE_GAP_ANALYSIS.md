@@ -23,8 +23,9 @@ evidence. The [product review](PRODUCT_REVIEW.md) lists concrete test cases.
 Three new developer checks separate access from customer availability.
 The [credit check](CREDIT_CENTER.md#check-spinwheel-setup-without-sending-a-text)
 reads setup and enrollment status without sending an SMS. The [Dwolla
-check](AUTOMATED_SAVINGS.md#verify-dwolla-sandbox-api-access) verified
-application access without moving money. The [FinBank checks](INSTITUTION_COVERAGE.md#verify-mastercard-testing-access)
+check](AUTOMATED_SAVINGS.md#verify-open-banking-access) verified a fictional
+customer. Open Banking access is disabled for both listed partners tested.
+No money moved. The [FinBank checks](INSTITUTION_COVERAGE.md#verify-mastercard-testing-access)
 found one fictional USD checking account and seven posted credits in
 30 days. Live credit, transfers and additional bank coverage remain open.
 

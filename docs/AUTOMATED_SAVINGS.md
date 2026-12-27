@@ -169,9 +169,9 @@ an eligible Bank Balance Check result for the checking source.
 ## Verify Dwolla Sandbox API access
 
 On December 27, Mintea obtained an application token and verified the
-authenticated Sandbox root. The check stopped there. Customer eligibility,
-account ownership, balance checks and the transfer lifecycle remain untested
-against the external Sandbox.
+authenticated Sandbox root. A [separate check](#verify-open-banking-access)
+confirmed a fictional customer and identified a missing permission before
+any bank was linked.
 
 An authorized operator can check a Dwolla Sandbox application key and secret
 before enrolling a workspace. Supply `MINTEA_DWOLLA_SANDBOX_KEY` and
@@ -198,6 +198,60 @@ failure or a pinned account mismatch. Customer eligibility, funding
 verification and transfer behavior require separate verification.
 [Dwolla application token](https://developers.dwolla.com/docs/api-reference/tokens/create-an-application-access-token) ·
 [Dwolla API root](https://developers.dwolla.com/docs/api-reference/root)
+
+## Verify Open Banking access
+
+On December 27 the pinned Sandbox application verified one
+[fictional personal customer](https://developers.dwolla.com/docs/testing).
+The partner directory listed Plaid and MX as active. A request for an
+exchange session with each returned HTTP 401 `InvalidScope`. The Sandbox
+dashboard showed Open Banking disabled. Access to the customer's Dwolla
+Balance does not establish the available balance of a checking account.
+No bank was linked, no bank balance was checked and no transfer was sent.
+
+Use the key and secret above, require the independently verified
+`MINTEA_DWOLLA_SANDBOX_ACCOUNT_ID` and supply the matching
+`MINTEA_DWOLLA_SANDBOX_CUSTOMER_ID` in the private process environment.
+Use a disposable personal customer created with the documented
+`verified` first name. Never use consumer details. Inspect either partner
+without creating a session.
+
+```sh
+MINTEA_DWOLLA_SANDBOX_CHECK=1 node scripts/check-dwolla-open-banking.mjs --inspect plaid
+MINTEA_DWOLLA_SANDBOX_CHECK=1 node scripts/check-dwolla-open-banking.mjs --inspect mx
+```
+
+`session: untested` confirms only customer and directory checks.
+Wait for Dwolla to enable the intended partner, Instant Account
+Verification and [Bank Balance Check](https://developers.dwolla.com/docs/open-banking/bank-balance-check)
+on the Sandbox application. Then request **one** disposable session
+for the approved partner. Substitute `mx` for `plaid` when testing MX.
+
+```sh
+MINTEA_DWOLLA_SANDBOX_CHECK=1 node scripts/check-dwolla-open-banking.mjs --request-session plaid
+```
+
+The script never retrieves a session token, follows a provider link,
+links a bank or starts a transfer. It prints fixed findings only.
+
+| Result | Next step |
+|---|---|
+| `sandbox_open_banking_scope_missing` | Confirm permissions with Dwolla before another request. Listing a partner in the directory is insufficient. |
+| `sandbox_session_denied` | Check the account, application and access privately. |
+| `sandbox_session_unconfirmed` | Check the provider's history first. A lost response may have created a session. Each invocation uses a new request key. |
+| `session: created` | Test the [bank verification flow](https://developers.dwolla.com/docs/open-banking/plaid) separately with two distinct same-owner synthetic funding sources. Verify checking availability through the processor before enrollment. Micro-deposit verification alone cannot establish available funds. |
+
+### Price automated savings separately
+
+Obtain an [itemized quote](https://support.dwolla.com/s/article/How-much-do-Dwolla-s-Open-Banking-Services-cost)
+before a live pilot. Include setup, minimums, identity and bank verification,
+enrollment checks, and at least two source availability observations per
+scheduled submission. Check pricing for each ACH leg, failed attempts,
+returns, repeated status reads and 65 days of settlement monitoring. Price
+support, reconciliation and losses as well. Check whether each item is
+included, metered or covered by a minimum. Keep these costs out of the
+[Connect offer](roadmap/P14-pricing.md#what-a-household-gets) while transfers
+are disabled. Budget any existing contractual commitments even with zero usage.
 
 ## Operator enrollment and one-time invocation
 
