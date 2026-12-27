@@ -29,7 +29,7 @@ test('cached-only balance feedback distinguishes saved amounts from a real-time 
     balanceRefreshesSkipped: 1, balanceRefreshCooldownSeconds: 3600 };
   const notice = {
     kind: 'balances', severity: 'info', action: null,
-    message: 'Real-time balances were unavailable for some banks. Those accounts show the last available balances. Check your bank for current balances.',
+    message: 'Some accounts show the last available balances. Check your bank for current amounts.',
   };
   const feedback = plaidAccountRefreshFeedback(result);
   assert.deepEqual(feedback.notice, notice);

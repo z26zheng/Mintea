@@ -62,8 +62,9 @@ free statement import and manual entry before a new Link session. If a
 bank authorization already started, open **Bank connections** to check
 it before another attempt. Keep existing sync, repairs and removal available.
 The [pilot budget](PLAID_PILOT_BUDGET.md) limits new production work.
-[Real-time balances](PLAID_BALANCE_COSTS.md) default to cached data until
-both monthly budgets are approved. These changes require the new backend.
+Ordinary refreshes use cached balances. Reconnecting spends no [live balance
+request](PLAID_BALANCE_COSTS.md). A future live request needs per-bank
+confirmation and both monthly budgets. These changes require the new backend.
 
 **Can Mintea connect a real bank through Mastercard?** No. On December 27,
 the Open Finance project showed **Sandbox ready** and **Production not

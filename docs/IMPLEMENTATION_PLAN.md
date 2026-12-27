@@ -324,7 +324,7 @@ delivery and provider operations separately. [Readiness probe](../scripts/verify
 |---|---|
 | `plaid-link-token` | Create `link_token` (also update-mode for re-auth) |
 | `plaid-exchange` | Exchange the public token, stage the access token and attach the Item. Return scoped status and accept an explicit review confirmation in the original live session. Normal Link success can start sync. Reviewed recovery leaves import to **Refresh banks**. [Recovery flow](roadmap/P8-connectivity.md#finish-a-saved-authorization) |
-| `plaid-sync` | `/transactions/sync` + throttled real-time balances → Postgres |
+| `plaid-sync` | Transaction sync with cached Production balances. Live Sandbox reads have an hourly limit. |
 | `plaid-webhook` | Transactions + free cached balances on Plaid notifications |
 | `plaid-remove` | Revoke an Item, retain or archive history, and resume an interrupted disconnect |
 | `address-search` | Optional address lookup using Photon and the US Census Geocoder |

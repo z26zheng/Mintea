@@ -15,6 +15,7 @@ import {
   currentConnectionFailure,
   recordItemError,
   refreshRealtimeBalancesIfDue,
+  syncCachedBalances,
   syncFailureInfo,
   syncTransactions,
   type SyncResult,
@@ -171,19 +172,24 @@ Deno.serve(
           console.warn('Bank transaction refresh was deferred', issue);
         }
         // An unsuccessful transaction sync has no usable fresh provider data.
-        // Leave the paid balance request for a later refresh of this Item.
         continue;
       }
 
-      if (transactionsOnly === true || recoveringSetup) continue;
+      if (transactionsOnly === true || afterReconnect === true || recoveringSetup) continue;
       try {
+        // Reserve live Production balances for a future action with explicit
+        // consent. Ordinary refreshes use the cached observation path.
+        if (context.plaidEnvironment === 'production') {
+          totals.cachedBalanceFallback = true;
+          totals.accountsUpdated += await syncCachedBalances(caller.admin, context);
+          continue;
+        }
         const balances = await refreshRealtimeBalancesIfDue(caller.admin, context);
         totals.accountsUpdated += balances.accountsUpdated;
         totals.balanceRefreshes += Number(balances.refreshed);
         totals.balanceRefreshesSkipped += Number(balances.skipped);
         totals.balanceRefreshesWithoutData += Number(balances.missingObservation === true);
         totals.balanceRefreshesPartial += Number(balances.partialObservation === true);
-        totals.cachedBalanceFallback ||= balances.cachedOnly === true;
       } catch (failure) {
         const issue = syncFailureInfo(failure);
         totals.balanceRefreshesFailed += 1;

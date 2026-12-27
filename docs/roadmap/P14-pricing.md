@@ -50,6 +50,10 @@ when requests run out. Verify how the provider month lines up with UTC.
 If one invoice can include two resets, budget both allowances or align the
 limits before advertising this price.
 
+The current free worker uses cached balances for every ordinary Production
+refresh and skips live requests during repairs. Funding the limits alone
+cannot activate this proposed benefit.
+
 Charging **$49.99 once per year** saves **$9.89** against twelve monthly
 payments of $4.99. Show the full renewal amount and date alongside the
 roughly $4.17 monthly equivalent. Keep the permanent free tier as the way

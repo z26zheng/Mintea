@@ -1,13 +1,10 @@
 /**
  * Plaid transaction and balance sync primitives.
  *
- * The billing boundary is deliberate:
- * - webhooks call `syncTransactions` and `syncCachedBalances`;
- * - authenticated user refreshes may call `refreshRealtimeBalancesIfDue`.
- *
- * Keeping `/accounts/balance/get` behind a separately named, atomically
- * throttled function prevents a transaction webhook from creating a billable
- * Balance request. Production calls also require a monthly reservation.
+ * Webhooks and ordinary Production refreshes use cached balances. The live
+ * helper is used by Sandbox refreshes. Its Production path is reserved for a
+ * future request that explicitly authorizes the live call and requires a
+ * monthly reservation before dispatch.
  */
 import {
   isAssetAccount,
@@ -265,7 +262,7 @@ export async function syncTransactions(
 }
 
 /**
- * Writes cached Plaid balances after a transaction webhook.
+ * Writes cached Plaid balances after a transaction sync.
  *
  * `/accounts/get` is free and does not trigger a real-time institution
  * extraction. It preserves automatic daily balance snapshots without coupling

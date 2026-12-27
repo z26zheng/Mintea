@@ -177,8 +177,8 @@ export async function finishSavedPlaidAuthorization(client: MinteaClient, select
 }
 
 /**
- * Pulls new transactions and refreshes real-time balances when the server-side
- * cooldown and production policy permit it. Omit `itemId` to sync every Item.
+ * Pulls new transactions and uses cached balances for Production Items.
+ * Sandbox can refresh live balances when due. Omit `itemId` to sync every Item.
  */
 export async function syncPlaidItem(
   client: MinteaClient,

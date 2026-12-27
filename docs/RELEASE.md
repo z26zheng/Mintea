@@ -1119,6 +1119,12 @@ Verify a phone and desktop layout before promotion.
 
 ### Partial balance refreshes
 
+- With fictional provider responses and a test policy that would grant
+  a live Production claim, refresh one connection and then all connections.
+  Verify cached observations, the balance freshness notice and zero paid
+  claims. Repeat after reconnecting without the transaction-only flag.
+  Require consent verification and transaction sync alone. Exercise
+  live results with Sandbox or the isolated helper tests below.
 - In a disposable household, prepare four active linked accounts and one
   archived account. Return a zero balance in the right currency, a missing
   amount, a wrong currency and one omitted row. Require one observation

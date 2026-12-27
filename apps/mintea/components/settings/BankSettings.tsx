@@ -248,8 +248,8 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
           </Text>
         ) : <ConnectionDetail health={health} />}
         <Text className="text-sm text-ink-600 dark:text-ink-400">
-          {refreshedOn ? `At least one balance refreshed on ${formatFullDate(refreshedOn)}.`
-            : date ? 'Balance refresh date unavailable.' : 'No balances have been updated in real time yet.'}
+          {refreshedOn ? `At least one balance updated in real time on ${formatFullDate(refreshedOn)}.`
+            : date ? 'Real-time update date unavailable.' : 'Balances may lag behind your bank. Check your bank for current amounts.'}
         </Text>
       </View>
       {expanded && owner && showOwnerDetails ? <LinkedBankAccounts item={item} fallback={linkedAccountsFallback} /> : null}

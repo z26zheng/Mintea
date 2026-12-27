@@ -143,7 +143,7 @@ export function syncIssueNotice(result: PlaidSyncProgress): PlaidSyncNotice | nu
   }
 
   const cachedBalanceMessage = result.cachedBalanceFallback
-    ? 'Real-time balances were unavailable for some banks. Those accounts show the last available balances. Check your bank for current balances.'
+    ? 'Some accounts show the last available balances. Check your bank for current amounts.'
     : '';
   const cachedBalanceSuffix = cachedBalanceMessage && ` ${cachedBalanceMessage}`;
 
