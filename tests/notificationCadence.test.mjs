@@ -316,3 +316,77 @@ test('the final reservation refuses a lost verification, deleted account or acti
     }
     assert.equal(await reserve(db, delivery, digest(1)), 'ready');
   }));
+
+// These checks deliberately separate a provider POST from an Auth lookup.
+// A late success can only confirm a POST admitted with the original payload.
+test('late positive receipts survive a recovered lease without accepting lookup failures or overriding an earlier receipt', () =>
+  scenario(async db => {
+    await optIn(db);
+    const id = await prepare(db);
+    const provider = randomUUID();
+    const call = async (sql, params) => (await asWorker(db, () => rows(db, sql, params)))[0].value;
+    const accept = (attempt, receipt = provider) => call(
+      'select public.accept_notification_email_handoff($1,$2,1,$3,$4) as value', [id, owner, attempt, receipt]);
+    assert.equal(await reserve(db, id, digest(1)), 'ready');
+    // The second claim reported an unavailable address. No send was admitted.
+    await db.query('update public.notification_deliveries set attempts = 3 where id = $1', [id]);
+    assert.equal(await reserve(db, id, digest(1), owner, 3), 'ready');
+    assert.equal(await accept(2), false);
+    assert.equal(await accept(4), false);
+    assert.equal(await accept(1), true);
+    assert.equal(await accept(3), true);
+    assert.equal(await accept(3, randomUUID()), false);
+    assert.deepEqual(await rows(db, 'select status, attempts, provider_id from public.notification_deliveries where id = $1', [id]),
+      [{ status: 'sent', attempts: 3, provider_id: provider }]);
+
+    await asUser(db, owner, () => rows(db, "select * from public.update_family_member_role($1,'owner')", [member]));
+    const [{ id: access }] = await rows(db, 'select id from mintea_mail.access_outbox');
+    const claim = (attempt, email) => call(
+      "select public.begin_access_notice_handoff($1,$2,$3,'role',$4,$5,$6) as value",
+      [access, member, home, attempt, email, email && digest(5)]);
+    const finish = (attempt, receipt) => call(
+      'select public.finish_access_notice_handoff($1,$2,$3,$4) as value', [access, member, attempt, receipt]);
+    const release = () => db.query('update mintea_mail.access_outbox set available_at = now() where id = $1', [access]);
+    const accepted = randomUUID();
+    assert.equal(await claim(1, addresses[member]), 'ready');
+    await release();
+    assert.equal(await claim(2, null), 'failed');
+    await release();
+    assert.equal(await claim(3, addresses[member]), 'ready');
+    assert.equal(await finish(1, null), false);
+    assert.equal(await finish(2, accepted), false);
+    assert.equal(await finish(1, accepted), true);
+    assert.equal(await finish(3, null), false);
+    assert.equal(await finish(3, randomUUID()), false);
+    assert.equal(await finish(3, accepted), true);
+    assert.deepEqual(await rows(db, 'select state, attempts from mintea_mail.access_outbox'),
+      [{ state: 'sent', attempts: 3 }]);
+  }));
+
+test('the scheduler can purge bounded batches while all senders are off, leaving current work and inbox history intact', () =>
+  scenario(async db => {
+    await optIn(db);
+    const prune = () => rows(db, 'select public.prune_notification_email_history() as maintenance');
+    for (const role of ['anon', 'authenticated']) {
+      await db.exec('set role ' + role);
+      try {
+        await assert.rejects(prune(), { code: '42501' });
+        await assert.rejects(rows(db, 'select public.record_tagged_notification_email_feedback(null,null,null,null)'), { code: '42501' });
+      } finally { await db.exec('reset role'); }
+    }
+    await db.query(`select mintea_mail.queue_access($1,$2,m.membership_token,'role','Fixture')
+      from public.household_members m cross join generate_series(1,101)
+      where m.household_id = $1 and m.user_id = $2`, [home, member]);
+    await db.exec("update mintea_mail.access_outbox set created_at = now() - interval '46 days'");
+    await asUser(db, owner, () => rows(db, "select * from public.update_family_member_role($1,'owner')", [member]));
+    const delivery = await prepare(db);
+    assert.equal(await reserve(db, delivery, digest(3)), 'ready');
+    await db.exec("update mintea_mail.handoffs set first_at = now() - interval '46 days', last_at = now() - interval '46 days'");
+    const run = () => asWorker(db, prune).then(([row]) => row.maintenance);
+    assert.deepEqual(await run(), { jobs_removed: 100, receipts_changed: 1 });
+    assert.deepEqual(await run(), { jobs_removed: 1, receipts_changed: 0 });
+    assert.deepEqual(await run(), { jobs_removed: 0, receipts_changed: 0 });
+    assert.deepEqual(await rows(db, 'select state, attempts from mintea_mail.access_outbox'), [{ state: 'pending', attempts: 0 }]);
+    assert.deepEqual(await rows(db, 'select * from mintea_mail.handoffs'), []);
+    assert.equal((await rows(db, "select id from public.notifications where notification_kind = 'family-access'")).length, 102);
+  }));
