@@ -27,6 +27,7 @@ const coreCosts = ['storeFeesCents', 'providerCents', 'serviceCents', 'overheadC
 const totals = ['households', 'payingHouseholds', 'grossCents', ...costs];
 const required = ['period', 'plan', 'reconciledOn', 'revenueByCadence', ...totals];
 const cashFields = ['receivedCents', 'paidCents'];
+const cashDayFields = ['day', ...cashFields];
 const providerFields = ['billedLogins', 'billedCalls', 'bankCents'];
 const usage = 'Use --example or provide private JSON on standard input with --report, --check or --check-rollout.';
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -58,6 +59,23 @@ function validTerms(terms) {
   return Array.isArray(terms) && terms.every(term => hasFields(term, termFields) &&
     positiveCount(term.termSeconds) && positiveCount(term.serviceSeconds)) &&
     new Set(terms.map(term => term.termSeconds)).size === terms.length;
+}
+
+function validCash(cash, period) {
+  if (!hasFields(cash, cashFields, ['daily']) ||
+      !cashFields.every(key => cash[key] === null || cents(cash[key]))) return false;
+  if (cash.daily == null) return true;
+  const days = Number(secondsInMonth(period)) / secondsPerDay;
+  if (!Array.isArray(cash.daily) || cash.daily.length > days) return false;
+  let last = 0;
+  const totals = { receivedCents: 0, paidCents: 0 };
+  for (const row of cash.daily) {
+    if (!hasFields(row, cashDayFields) || !positiveCount(row.day) || row.day <= last || row.day > days ||
+        !cashFields.every(key => cents(row[key]))) return false;
+    last = row.day;
+    for (const key of cashFields) totals[key] += row[key];
+  }
+  return cashFields.every(key => cash[key] === totals[key]);
 }
 
 function checkMonthShape(month) {
@@ -101,9 +119,8 @@ function checkMonthShape(month) {
       throw new Error('Enter whole billed login and call counts and a bank subtotal within provider costs, or null while preparing.');
     }
   }
-  if (Object.hasOwn(month, 'cash') && (!hasFields(month.cash, cashFields) ||
-      !cashFields.every(key => month.cash[key] === null || cents(month.cash[key])))) {
-    throw new Error('Use nonnegative whole USD cents or null for each cash total. Omit cash for a standalone margin report.');
+  if (Object.hasOwn(month, 'cash') && !validCash(month.cash, month.period)) {
+    throw new Error('Use whole USD cents for cash totals or null while preparing. Optional daily rows must be in date order and reconcile to the totals.');
   }
 }
 
@@ -145,9 +162,18 @@ function possibleTermService(period, termMonths) {
       const last = Math.min(monthEnd.getTime(), end.getTime() + dayMs + maxHoursBehindUtc * hourMs);
       if (first >= last) continue;
       const duration = (end.getTime() - start.getTime()) / 1000;
-      const prior = coverage.get(duration);
-      coverage.set(duration, prior ?
-        { first: Math.min(prior.first, first), last: Math.max(prior.last, last) } : { first, last });
+      let window = coverage.get(duration);
+      if (!window) {
+        window = { first, last, repeats: false, priorEnds: new Map() };
+        coverage.set(duration, window);
+      }
+      window.first = Math.min(window.first, first);
+      window.last = Math.max(window.last, last);
+      // UTC offsets can stretch the union of possible local dates beyond
+      // one term. Extra service needs a renewal of the same duration at
+      // the same billing anchor, as in July and August.
+      if (window.priorEnds.get(anchor) === start.getTime()) window.repeats = true;
+      window.priorEnds.set(anchor, end.getTime());
     }
   }
   return coverage;
@@ -156,18 +182,25 @@ function possibleTermService(period, termMonths) {
 function fitsCadenceWindows(period, { termMonths, terms, households }) {
   if (!terms.length) return true;
   const windows = [...possibleTermService(period, termMonths)].map(([duration, window]) => ({
-    duration, ...window, serviceSeconds: 0n,
+    duration, ...window, serviceSeconds: 0n, terms: [],
   }));
   for (const { termSeconds, serviceSeconds } of terms) {
     const window = windows.find(({ duration }) => Math.abs(termSeconds - duration) <= secondsPerHour);
     if (!window) return false;
     window.serviceSeconds += BigInt(serviceSeconds);
+    window.terms.push({ termSeconds, serviceSeconds });
   }
 
   // Service confined to an interval shares the household capacity in that
   // interval. Only the endpoints of windows with reported service can tighten
   // this bound. The duration mapping also groups daylight-time variants.
   const usedWindows = windows.filter(({ serviceSeconds }) => serviceSeconds > 0n);
+  for (const window of usedWindows) {
+    if (window.repeats) continue;
+    // Count fractions of the precise paid term, even for mixed DST lengths.
+    const { numerator, denominator } = catalogEarnings(window.terms, 1n);
+    if (numerator > households * denominator) return false;
+  }
   return usedWindows.every(({ first }) => usedWindows.every(({ last }) => {
     if (last <= first) return true;
     const service = usedWindows.reduce((seconds, window) => {
@@ -292,11 +325,14 @@ function summarizeMonth(month, position, rolloutPlan, today, blockers) {
 }
 
 export function evaluatePricingActuals(input, now = new Date()) {
-  if (!hasFields(input, ['source', 'plan', 'months']) || !['illustration', 'reconciled'].includes(input.source) ||
+  if (!hasFields(input, ['source', 'plan', 'months'], ['priorPayingHouseholds']) || !['illustration', 'reconciled'].includes(input.source) ||
       !Array.isArray(input.months) || input.months.length > 2) {
     throw new Error('Use the example format with up to two months.');
   }
   if (!validPlan(input.plan)) throw new Error('Use a supported US Connect plan code or null for the review.');
+  if (input.priorPayingHouseholds != null && !count(input.priorPayingHouseholds)) {
+    throw new Error('Use a nonnegative whole previous paid household count or null while preparing.');
+  }
   const expectedPeriods = [utcMonth(now, 2), utcMonth(now, 1)];
   const today = now.toISOString().slice(0, 10);
   for (const month of input.months) checkMonthShape(month);
@@ -308,13 +344,15 @@ export function evaluatePricingActuals(input, now = new Date()) {
   else if (ordered[0].period === ordered[1].period) blockers.push('duplicate_periods');
   else if (ordered.some((month, index) => month.period !== expectedPeriods[index])) blockers.push('latest_closed_periods_required');
   const months = ordered.map((month, index) => summarizeMonth(month, index + 1, input.plan, today, blockers));
+  const peakCashDrawCents = months.length && months.every(month => month.netCashMovementCents !== null) ?
+    peakOperatingDraw(months) : null;
   return { actualsPass: blockers.length === 0, blockers, plan: input.plan,
-    minimumMarginPct: Number(minimumMarginPct), expectedPeriods, months };
+    minimumMarginPct: Number(minimumMarginPct), expectedPeriods, peakCashDrawCents, months };
 }
 
 // Apply each observed rate to the planned population. Limit projected new
 // sales, but never treat that cap as a release from existing obligations.
-function checkObservedDemand(scenario, month, precedingMonth, offer) {
+function checkObservedDemand(scenario, month, priorPaying, offer) {
   if (month.households > scenario.households || month.payingHouseholds > scenario.paying) {
     return ['capacity_exceeded'];
   }
@@ -329,10 +367,14 @@ function checkObservedDemand(scenario, month, precedingMonth, offer) {
   const monthlySeconds = seconds('monthly');
   const annualSeconds = seconds('annual');
   const monthSeconds = secondsInMonth(month.period);
-  const growth = precedingMonth ? Math.max(0, month.payingHouseholds - precedingMonth.payingHouseholds) : 0;
-  const replacementStarts = precedingMonth && month.paidStarts != null ?
-    BigInt(Math.max(0, month.paidStarts - growth)) : 0n;
   const costs = observedCostIssues(scenario, month);
+  // The first closed month can already be replacing an established cohort.
+  // Give credit for growth only against a reconciled preceding headcount.
+  const growth = priorPaying == null ? 0 : Math.max(0, month.payingHouseholds - priorPaying);
+  if (month.paidStarts > 0 && priorPaying == null) costs.push('missing_prior_paying');
+  if (month.paidStarts != null && month.paidStarts < growth) costs.push('starts_below_growth');
+  const replacementStarts = priorPaying != null && month.paidStarts != null ?
+    BigInt(Math.max(0, month.paidStarts - growth)) : 0n;
   if (replacementStarts > 0n && !coversObservedAcquisitionReserve(scenario, {
     replacementStarts, monthSeconds, paidSeconds: monthlySeconds + annualSeconds,
   })) costs.push('acquisition_reserve');
@@ -348,17 +390,29 @@ function checkObservedDemand(scenario, month, precedingMonth, offer) {
   return [...costs, ...margins];
 }
 
-function observedCashIssues(scenario, months) {
+// Largest possible cash draw from a peak to a later trough. Receipts
+// cannot fund an earlier payment. Within a day (or an undated month),
+// payments may lead receipts, or follow them just before the next day.
+// Keep both possibilities. Two months of whole cents fit in a safe integer.
+function peakOperatingDraw(months) {
+  let peak = 0;
+  let trailing = 0;
+  for (const { cash } of months) {
+    for (const { paidCents, receivedCents } of cash.daily ?? [cash]) {
+      peak = Math.max(peak, trailing + paidCents);
+      trailing = Math.max(paidCents, trailing + paidCents - receivedCents);
+    }
+  }
+  return peak;
+}
+
+function observedCashIssues(scenario, { months, peakCashDrawCents }) {
   const missing = months.flatMap(({ netCashMovementCents }, i) =>
     netCashMovementCents === null ? ['observed_month_' + (i + 1) + '_missing_cash_totals'] : []);
   if (missing.length) return missing;
 
-  // For two consecutive months the possible draws are either month alone
-  // and the pair together. Whole cents remain exact at the input bounds.
-  const [earlier, later] = months.map(({ netCashMovementCents }) => -netCashMovementCents);
-  const drawCents = Math.max(0, earlier, later, earlier + later);
   const fundedUnits = BigInt(Math.round(scenario.reserveBudgetUsd * 10000));
-  return BigInt(drawCents) * 100n > fundedUnits ? ['observed_cash_draw_exceeds_reserve'] : [];
+  return BigInt(peakCashDrawCents) * 100n > fundedUnits ? ['observed_cash_draw_exceeds_reserve'] : [];
 }
 
 // Re-evaluate the original inputs together. Neither two passing reports nor
@@ -378,10 +432,11 @@ export function checkPricingRollout(input, now = new Date()) {
   if (actuals.plan === comparisonPlan) blockers.push('comparison_offer_analysis_only');
   if (blockers.length === 0) {
     for (const [i, month] of actuals.months.entries()) {
-      blockers.push(...checkObservedDemand(scenario, month, actuals.months[i - 1], terms)
+      const priorPaying = i === 0 ? input.actuals.priorPayingHouseholds : actuals.months[i - 1].payingHouseholds;
+      blockers.push(...checkObservedDemand(scenario, month, priorPaying, terms)
         .map(code => 'observed_month_' + (i + 1) + '_' + code));
     }
-    blockers.push(...observedCashIssues(scenario, actuals.months));
+    blockers.push(...observedCashIssues(scenario, actuals));
   }
   return { rolloutPass: blockers.length === 0, blockers };
 }
@@ -390,10 +445,11 @@ function example(now = new Date()) {
   return {
     source: 'illustration',
     plan: null,
+    priorPayingHouseholds: null,
     months: [2, 1].map(prior => ({
       period: utcMonth(now, prior), plan: null, reconciledOn: null, paidStarts: null,
       ...Object.fromEntries(totals.map(key => [key, null])),
-      cash: Object.fromEntries(cashFields.map(key => [key, null])),
+      cash: { receivedCents: null, paidCents: null, daily: null },
       providerUsage: Object.fromEntries(providerFields.map(key => [key, null])),
       revenueByCadence: Object.fromEntries(cadenceNames.map(name => [name,
         Object.fromEntries(cadenceFields.map(key => [key, null])),

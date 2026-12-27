@@ -35,7 +35,8 @@ records marked `illustration`.
 From the repository root, use Node 22. Create a private directory outside Git,
 shared folders and CI. The starter leaves all financial totals and counts blank.
 Generate a fresh template for the combined review. It includes billed bank
-quantities, operating cash totals and service time grouped by paid term duration.
+quantities, operating cash totals, the prior paid household count and service
+time grouped by paid term duration.
 
 ```sh
 umask 077
@@ -61,7 +62,8 @@ node scripts/pricing-actuals.mjs --report < "$ACTUALS_DIR/input.json" > "$ACTUAL
 node scripts/pricing-actuals.mjs --check < "$ACTUALS_DIR/input.json"
 ```
 
-`--report` shows both monthly results in date order. `--check` returns only
+`--report` shows both monthly results in date order and the cash draw to fund.
+`--check` returns only
 the decision and fixed blocker codes. Each exits 0 on pass, 1 on hold and 2
 for invalid input. Blocker positions count from the older supplied month.
 The script runs offline. Keep names, account or provider identifiers,
@@ -134,21 +136,28 @@ The first month is the older one. Each code below has the prefix
 |---|---|
 | `capacity_exceeded` | Increase the funded household or subscriber count. Resolve past obligations before relying on a smaller cohort. |
 | `missing_paid_starts`, `acquisition_cost` | Reconcile acquisition spending to first or returning paid starts in the same cohort. Budget for the observed acquisition cost before expanding. |
-| `acquisition_reserve` | Fund the later month's replacement-start pace at full paid capacity over the remaining reserve period. |
+| `missing_prior_paying`, `starts_below_growth` | Provide the previous paid headcount if the older month includes starts. Verify that recorded starts cover every net increase in the number served. |
+| `acquisition_reserve` | Fund that month's replacement pace at full paid capacity over the remaining reserve period. |
 | `missing_provider_usage` | Supply both billed quantities and the bank subtotal. Earlier records without these totals can still produce a standalone margin report. |
 | `provider_cost` | Reconcile actual login, call and minimum charges at observed quantities and the remaining nonbank provider charges. Allow one rounding up to cents per subtotal. |
 | `provider_volume` | The forecast needs higher usage or extra commitments. Include retries, replacements and billed connections outside paid allowances. |
 | `operating_cost` | Compare actual service costs at observed household counts and the fixed overhead with the forecast. Escalate the forecast before relying on a saving. |
 | `base_margin`, `stress_margin` | Revisit adoption, paid time, recognized prices, commissions, refunds, service and provider limits. |
 
-The acquisition downside credits later-month starts toward any increase in
-the number of distinct households served. It treats the remaining starts as
-replacements and divides them by earned paid household-months across monthly
-and annual terms. Two months with the same paid headcount can have entirely
-different cohorts. Aggregate headcounts cannot distinguish churn, gaps in
-service, or growth alongside departures. Review renewal and retention separately.
+Set `priorPayingHouseholds` at the top level of the actuals file to the
+distinct households served on that offer in the month immediately before
+the two closed months. Enter zero only for a confirmed empty cohort. Leave
+it null during reconciliation. The older month needs the count for expansion
+if it includes paid starts. The newer month uses the older month's headcount.
 
-For the later month's margin checks, price those replacements at the reviewed
+For **each** month, count starts up to the increase in distinct paying households
+as growth. The rest replace customers who left. Divide replacements by
+earned paid household-months across monthly and annual terms. For example,
+1,000 households served and 100 starts represent 100 replacements with an
+unchanged headcount, or 40 after growth from 940 to 1,000. Check renewal,
+lapses and retention separately against the underlying records.
+
+For each month's margin checks, price those replacements at the reviewed
 acquisition cost per start and scale them with the projected paid service.
 Use the highest of this expense, [planned replacement costs](roadmap/P14-pricing.md#pay-for-subscriber-turnover)
 and acquisition spread over the paid lifetime. Count the expense once.
@@ -176,19 +185,43 @@ months. `observed_month_1_missing_cash_totals` and
 `observed_month_2_missing_cash_totals` identify missing or unverified amounts
 in date order. Standalone margin checks can still run without cash totals.
 
-The rollout compares the largest net cash draw across either month alone and
-the two months together with the committed `reserveBudgetUsd`. Two $4,000
-outflows without payouts require at least $8,000. A payout in one month leaves
-the other month’s standalone draw in the comparison. If the observed draw
-exceeds the reserve, the rollout holds with `observed_cash_draw_exceeds_reserve`.
+The private report shows `peakCashDrawCents`, the largest potential decline
+from a cash high to a later low across the review period. It is null if a
+month lacks cash totals. The rollout holds with
+`observed_cash_draw_exceeds_reserve` if the draw exceeds `reserveBudgetUsd`.
+Use the higher of this amount and the separate forecast requirement.
+
+By default, the check assumes payments could all fall together before a
+payout, even across a month boundary. To show when money arrived, add
+`cash.daily` with one aggregate per active UTC day in ascending order.
+Include both amounts in whole cents on every row. Leave out days with no
+movement. Rows must match both monthly totals. Payouts and bills on the
+same day are tested in the more expensive order. No account details belong
+in the file.
+
+```json
+{
+  "receivedCents": 800000,
+  "paidCents": 800000,
+  "daily": [
+    { "day": 1, "receivedCents": 0, "paidCents": 400000 },
+    { "day": 10, "receivedCents": 800000, "paidCents": 0 },
+    { "day": 20, "receivedCents": 0, "paidCents": 400000 }
+  ]
+}
+```
+
+This example needs $4,000 if the other month has no cash movements.
+The same books with both bills before the payout need $8,000. The
+month ends with no net change in either case.
 
 Use operating cash from the same cohort and scope as the reconciled periods.
 Exclude financing and internal transfers. Count refund payments when cash
 leaves and credits when they affect cash. If store receipts are net payouts,
 include separate debits in outflows and count withheld amounts once. Keep
 annual collections, delayed payouts and credits separate from earned margin.
-Month-end totals can miss an earlier cash shortfall within a month. Review the
-payment schedule, current obligations and the full modeled runway separately.
+Reconcile the next payment dates, outstanding obligations and the full
+modeled runway separately. A historical draw cannot establish future liquidity.
 
 ## Prepare the monthly totals
 
@@ -213,7 +246,7 @@ separate from the underlying expense.
 | `paidStarts` | For expansion, count distinct households that began paid service or returned after a lapse during the month. Exclude simple renewals. Match the acquisition spend to those starts. Count each household once and include any repeated acquisition expense. Keep the field null until timing differences and campaign costs are reconciled. |
 | `serviceCents`, `overheadCents` | Direct costs of serving both free and paying households, and business overhead. Include support, infrastructure and labor. Exclude the amounts already entered in other fields. |
 | Optional `creditsCents` | Documented credits against expenses in the closed records. Enter the aggregate once. The reported operating result includes these credits. The expansion threshold uses the margin before credits. |
-| `cash` | `receivedCents` and `paidCents` are nonnegative whole cents of operating cash for the month. Both are required for expansion. Use `null` while a value is unverified. For standalone margin reporting, the object can be omitted. |
+| `cash` | `receivedCents` and `paidCents` are nonnegative whole cents of operating cash for the month. Both are required for expansion. Use `null` while a value is unverified. The optional `daily` breakdown can refine the [cash requirement](#compare-reconciled-cash-draw). For standalone margin reporting, the object can be omitted. |
 
 Use the store charge's service start and end timestamps to compute the full
 term duration. Clip the same interval to the closed UTC month to compute the
@@ -248,7 +281,11 @@ cannot fit a calendar term intersecting the reporting month. The calendar
 check allows month-end billing anchors, leap years and up to one hour for
 daylight changes. Each local billing date can extend into its adjacent UTC
 dates within the UTC+14 and UTC−12 offset limits. For example, a 28-day
-monthly term starting in February cannot earn 29 full UTC days in March.
+monthly term starting in February cannot earn more than its 28 days in March.
+Different local time zones can shift the possible dates without adding paid
+time. With a stable monthly billing anchor, the check permits more than one
+term of a given length only when a renewal of that length can also overlap
+the month. Review changes of billing anchor separately.
 Duration groups within each billing cadence share the same hours when their
 possible dates overlap. A household cannot claim five days of service across
 two groups confined to the same three dates. The aggregate is a reasonableness
