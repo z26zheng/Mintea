@@ -279,7 +279,7 @@ test('sharing a manual account leaves both old and current rule editors private 
 }));
 
 test('CSV, reviewed bank files and Apple Card apply only to their newly inserted rows', () => withLedger(async (db) => {
-  await createRule(db);
+  const cashRule = await createRule(db);
   await createRule(db, { tx: walletSource, account: card, raw: 'Wallet Store', merchant: null });
   const csvRows = [line(2, '2026-03-05'), line(3, '2026-03-06', 'Hidden', 'Cafe Example', { hidden: true }),
     line(4, '2026-03-08', 'Transfer', 'Cafe Example', { transfer_candidate: true })];
@@ -296,6 +296,24 @@ test('CSV, reviewed bank files and Apple Card apply only to their newly inserted
   assert.equal(result.inserted_count, 2);
   assert.deepEqual(await getPosted(db, cash, '2026-03-07'), { ...entry, category_id: otherCategory, category_overridden: true });
   assert.deepEqual(await getPosted(db, cash, '2026-03-09'), { ...unchanged, needs_review: true });
+
+  const matchedRule = (transaction) => rows(db, 'select * from read_manual_account_rule($1,$2)',
+    [transaction.id, transaction.updated_at]);
+  const snapshot = async (date) => {
+    const { id: transactionId } = await one(db, 'select id from transactions where account_id = $1 and date = $2', [cash, date]);
+    return (await one(db, 'select * from read_reviewed_transaction_edit_snapshot($1)', [transactionId])).transaction;
+  };
+  for (const date of ['2026-03-08', '2026-03-09']) {
+    const transaction = await snapshot(date);
+    assert.equal(transaction.source_transfer, true);
+    assert.equal(transaction.transfer_pair_id, null);
+    assert.deepEqual(await matchedRule(transaction), []);
+    await assert.rejects(createRule(db, { tx: transaction.id, revision: transaction.updated_at,
+      raw: 'Cafe Example', merchant: null, category: null }), { code: '40001', message: /saved transaction changed/ });
+  }
+  const regularEntry = await snapshot('2026-03-05');
+  assert.equal(regularEntry.source_transfer, false);
+  assert.deepEqual(await matchedRule(regularEntry), [{ id: cashRule, manual_account_only: true }]);
 
   const statement = { request: id(200), data: [line(2, '2026-03-11')], approved: [2] };
   assert.equal((await file(db, statement)).inserted_count, 1);
@@ -332,6 +350,8 @@ test('both CSV writers accept the transfer marker before upgrade and retry witho
   assert.equal((await categorizedCsv(db, categorized, reviewed, [2, 3])).inserted_count, 0);
   for (const date of ['2026-03-15', '2026-03-17']) {
     assert.deepEqual(await getPosted(db, cash, date), { ...unchanged, needs_review: true });
+    assert.deepEqual(await one(db, 'select source_transfer from transactions where account_id = $1 and date = $2',
+      [cash, date]), { source_transfer: false });
   }
   assert.deepEqual(await getPosted(db, cash, '2026-03-16'), {
     ...unchanged, category_id: otherCategory, category_overridden: true, needs_review: true,

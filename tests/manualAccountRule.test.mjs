@@ -26,7 +26,7 @@ test('manual rule scope uses the saved description and rejects unsupported trans
     currency: 'CAD', direction: 'outflow', merchantId: 'saved-merchant', categoryId: 'saved-category',
   });
   assert.equal(manualAccountRuleSource({ ...transaction, original_description: '   ', amount_cents: 750 }, account, 'owner', 'income').description, 'Edited label');
-  for (const change of [{ plaid_transaction_id: 'provider' }, { transfer_pair_id: 'pair' }, { has_splits: true },
+  for (const change of [{ plaid_transaction_id: 'provider' }, { transfer_pair_id: 'pair' }, { source_transfer: true }, { has_splits: true },
     { parent_id: 'parent' }, { is_pending: true }, { is_hidden: true }, { deleted_at: 'removed' }, { amount_cents: 0 }]) {
     assert.equal(manualAccountRuleSource({ ...transaction, ...change }, account, 'owner', 'expense'), null);
   }

@@ -1,6 +1,9 @@
 -- Manual-account rules are a distinct opt-in using the existing rule editor.
 alter table public.transaction_rules add column manual_account_only boolean not null default false;
 
+-- Retain the file's transfer marker for rule review without classifying or pairing the entry.
+alter table public.transactions add column source_transfer boolean not null default false;
+
 create schema mintea_manual_rules;
 revoke all on schema mintea_manual_rules from public, anon, authenticated, service_role;
 
@@ -125,6 +128,7 @@ language sql stable security invoker set search_path = '' as $$
   join public.household_members member on member.user_id = profile.id and member.household_id = profile.household_id
   where entry.id = p_transaction_id and entry.updated_at = p_source_revision
     and entry.deleted_at is null and not entry.is_hidden and not entry.is_pending and not entry.has_splits
+    and not entry.source_transfer
     and entry.parent_id is null and entry.transfer_pair_id is null and entry.amount_cents <> 0
     and entry.plaid_transaction_id is null and entry.currency = account.currency
     and public.transaction_rule_allowed_category(entry.category_id)
@@ -169,6 +173,7 @@ begin
   select t.* into source from public.transactions t
   where t.id = p_transaction_id and t.account_id = account.id and t.household_id = account.household_id
     and t.deleted_at is null and not t.is_hidden and not t.is_pending and not t.has_splits
+    and not t.source_transfer
     and t.parent_id is null and t.transfer_pair_id is null and t.amount_cents <> 0
     and t.plaid_transaction_id is null and t.currency = account.currency
     and public.transaction_rule_allowed_category(t.category_id)
@@ -341,9 +346,9 @@ begin
       on not proposed.is_hidden and not proposed.source_transfer
   ), saved as (
     insert into public.transactions (id, household_id, account_id, date, amount_cents, currency, description,
-      original_description, is_hidden, needs_review, merchant_id, category_id, category_overridden)
+      original_description, is_hidden, needs_review, merchant_id, category_id, category_overridden, source_transfer)
     select id, household_id, account_id, date, amount_cents, currency, description, original_description,
-      is_hidden, assigned_review, merchant_id, assigned_category_id, category_overridden
+      is_hidden, assigned_review, merchant_id, assigned_category_id, category_overridden, source_transfer
     from planned returning id
   )
   select count(*)::integer,

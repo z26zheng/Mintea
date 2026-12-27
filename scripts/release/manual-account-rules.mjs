@@ -143,6 +143,13 @@ export function manualRuleGuard(migrationDigest) {
       and not has_column_privilege('authenticated', rules.oid, col.attnum, 'INSERT,UPDATE')
       and not has_column_privilege('anon', rules.oid, col.attnum, 'SELECT,INSERT,UPDATE')
   )
+  and exists (
+    select 1 from pg_catalog.pg_attribute col
+    join pg_catalog.pg_attrdef d on d.adrelid = col.attrelid and d.adnum = col.attnum
+    where col.attrelid = to_regclass('public.transactions') and col.attname = 'source_transfer'
+      and not col.attisdropped and col.attnotnull
+      and col.atttypid = 'boolean'::regtype and pg_get_expr(d.adbin, d.adrelid) = 'false'
+  )
   and not exists (
     select 1 from (values
       ('public.transaction_rules', 'transaction_rules_guard_manual_scope', 'guard_rule', 27, '{}'::text[]),

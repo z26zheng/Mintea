@@ -456,8 +456,11 @@ CSV, OFX, QFX, CAMT and supported Apple Card files. A category or tag
 you choose takes priority. The description must match after normalizing
 case and spacing. Transfers, including CSV rows marked as transfers in
 the source file, hidden activity, pending entries, splits, linked feeds
-and SimpleFIN posting are excluded. Existing entries keep
-their classifications, including after a retry.
+and SimpleFIN posting are excluded. New file imports retain the source
+transfer marker so these rows cannot be used to create a rule later.
+Older imports did not keep this marker. Check the original statement
+before creating rules from them. Existing entries keep their classifications,
+including after a retry.
 
 **Manage saved rule** opens its settings. Adjust conditions, change a tag,
 pause, resume or delete. If the save reply is missing, check Transaction

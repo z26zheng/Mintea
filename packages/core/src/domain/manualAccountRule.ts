@@ -21,7 +21,8 @@ export function manualAccountRuleSource(transaction: TransactionRow, account: Ac
       account.deleted_at || account.merged_into_account_id || (account.type !== 'depository' && account.type !== 'credit') ||
       account.currency !== transaction.currency || transaction.plaid_transaction_id != null || transaction.plaid_split_adjustment ||
       transaction.deleted_at || transaction.is_pending || transaction.is_hidden || transaction.has_splits ||
-      transaction.parent_id || transaction.transfer_pair_id || !Number.isSafeInteger(transaction.amount_cents) ||
+      transaction.parent_id || transaction.transfer_pair_id || transaction.source_transfer ||
+      !Number.isSafeInteger(transaction.amount_cents) ||
       !transaction.amount_cents || (transaction.category_id && (!categoryType || categoryType === 'transfer'))) return null;
   const trimSpaces = (value: string) => value.replace(/^ +| +$/g, '');
   const description = trimSpaces(transaction.original_description ?? '') || trimSpaces(transaction.description);

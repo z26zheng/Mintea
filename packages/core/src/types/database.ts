@@ -534,6 +534,8 @@ export type TransactionRow = {
   /** Bank-generated reconciliation entry for a changed split total. */
   plaid_split_adjustment: boolean;
   transfer_pair_id: string | null;
+  /** The import source identified this entry as a transfer. */
+  source_transfer: boolean;
   plaid_category: Json | null;
   created_at: string;
   updated_at: string;
@@ -1350,6 +1352,7 @@ export type Database = {
         | 'category_overridden'
         | 'review_overridden'
         | 'merchant_overridden'
+        | 'source_transfer'
         | 'deleted_at'
         | 'parent_id'
         | 'has_splits'
