@@ -51,6 +51,46 @@ provider from receiving request URLs, including callback queries.
   [Terms](https://www.cloudflare.com/terms/) ·
   [Pages custom domains](https://developers.cloudflare.com/pages/configuration/custom-domains/)
 
+## Estimate the monthly traffic budget
+
+Run the estimator on an output directory from either packager. It reads the
+local files and never serves or fetches them. The packager remains the check
+for approved configuration and revision.
+
+```sh
+node scripts/static-traffic.mjs /tmp/mintea-netlify-review --publishes 2 --reserve-credits 30
+node scripts/static-traffic.mjs /tmp/mintea-netlify-review --page app --publishes 2 --reserve-credits 30 --visits 1000
+```
+
+The default entry is Home. Choose `app` for the signed-in shell or `help`,
+`privacy` or `delete-account` for a public document. Set `--publishes` to the
+planned monthly production publishes and `--reserve-credits` to the allowance
+you want to keep for other sites, background traffic or usage outside the
+estimate. Both default to zero. Add `--visits` to model a particular monthly
+visit count.
+
+The JSON measures three cases. `entryReferences` adds the selected HTML and
+its explicitly linked same-origin assets and CSS references. For Home,
+`entryWithLandingAssets` also includes the packaged landing artwork.
+`entirePackage` counts every public package file once as a heavier comparison,
+including lazy bundles. `_headers` and `_redirects` are host configuration.
+Each case reports raw, gzip and Brotli body bytes and budgets one request per
+unique file for every modeled visit. The gzip and Brotli figures use local
+compression of eligible file types. Actual host compression, browser caching,
+responsive variants, JavaScript-chosen assets, repeated URLs and traffic from
+bots or probes can change bytes and requests. The estimator excludes off-site
+requests and does not execute the app or collect analytics. Use actual billing
+summaries to refine the plan when available.
+
+The Netlify Free assumptions dated December 27, 2026 are 300 credits per
+month, 15 per production publish, 20 per decimal GB of bandwidth and 2 per
+10,000 requests. The estimator deducts publishes and reserved credits before
+calculating the largest modeled visit count that fits. It assumes prorated
+traffic credits. Recheck the current rates, metering and allowance before
+relying on the result. The plan can pause at its hard cap. Commercial and
+financial-data eligibility still depend on the intended deployment and plan
+terms. [Pricing](https://www.netlify.com/pricing/)
+
 Before cutover, check the actual host for exact public paths, no-JavaScript
 Help and deletion documents, app and callback URLs with their query strings
 and privacy headers, and the correct asset bodies and content types. Confirm
