@@ -123,6 +123,8 @@ const csvOverrideRelease = '20261227180000';
 const csvOverrideMigration = 'supabase/migrations/20261227180000_bind_csv_override_evidence.sql';
 const linkPreviewRelease = '20261227190000';
 const linkPreviewMigration = 'supabase/migrations/20261227190000_preview_plaid_pilot_availability.sql';
+const incompleteCoverageRelease = '20261227200000';
+const incompleteCoverageMigration = 'supabase/migrations/20261227200000_warn_incomplete_cached_plaid_balances.sql';
 const csvMatcherRpc = 'mintea_statement_import.review_csv_rows(uuid,text,jsonb,boolean,integer[],integer[],integer[],integer[])';
 const csvOverrideEvidenceRpc = 'mintea_statement_import.csv_override_evidence(uuid,text,jsonb,integer[])';
 const csvOverrideImportRpc = 'public.import_reviewed_csv_transactions_v5(uuid,text,jsonb,integer[],integer[],integer[],integer[],jsonb,jsonb)';
@@ -815,7 +817,7 @@ test('each deployed Edge entry point has exactly one release probe', () => {
 });
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, linkPreviewRelease);
+  assert.equal(release, incompleteCoverageRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -869,7 +871,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
     balanceCostRelease + '@' + revision, plaidPilotRelease + '@' + revision, manualRuleRelease + '@' + revision,
     propertyEstimateRelease + '@' + revision, cachedCoverageRelease + '@' + revision, pilotAdmissionRelease + '@' + revision,
     skipCaptureRelease + '@' + revision, adjacentCsvRelease + '@' + revision, connectSeatsRelease + '@' + revision,
-    release, release + '@' + 'a'.repeat(40)]) {
+    linkPreviewRelease + '@' + revision, release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
   }
@@ -1044,7 +1046,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         suggestionLockRelease, simplefinOverlapRelease, finalReturnCheckRelease, pendingFactsRelease, legacySavingsReturnRelease,
         simplefinReviewBindingRelease, creditSandboxRelease, simplefinStopRelease, balanceCostRelease, plaidPilotRelease, manualRuleRelease,
         propertyEstimateRelease, cachedCoverageRelease, pilotAdmissionRelease, skipCaptureRelease, registrationRelease,
-        receiptBudgetRelease, adjacentCsvRelease, connectSeatsRelease, csvOverrideRelease, linkPreviewRelease]) {
+        receiptBudgetRelease, adjacentCsvRelease, connectSeatsRelease, csvOverrideRelease, linkPreviewRelease, incompleteCoverageRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1631,7 +1633,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= csvOverrideRelease ? csvOverrideRelease
+        const expected = step >= linkPreviewRelease ? linkPreviewRelease
+          : step >= csvOverrideRelease ? csvOverrideRelease
           : step >= connectSeatsRelease ? connectSeatsRelease
           : step >= adjacentCsvRelease ? adjacentCsvRelease
           : step >= receiptBudgetRelease ? receiptBudgetRelease
@@ -1844,6 +1847,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [adjacentCsvRelease, connectSeatsMigration, receiptBudgetRelease],
           [connectSeatsRelease, csvOverrideMigration, adjacentCsvRelease],
           [csvOverrideRelease, linkPreviewMigration, connectSeatsRelease],
+          [linkPreviewRelease, incompleteCoverageMigration, csvOverrideRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -3361,6 +3365,13 @@ $$;
         execute replace(pg_get_functiondef('${visibleBankConnectionsRpc}'::regprocedure),
           'coalesce(item.realtime_balance_error_code, item.cached_balance_error_code)',
           'coalesce(item.cached_balance_error_code, item.realtime_balance_error_code)');
+      end; $drift$`,
+      'alter table public.plaid_items alter column cached_balance_incomplete set default true',
+      'grant update (cached_balance_incomplete) on public.plaid_items to authenticated',
+      `delete from supabase_migrations.schema_migrations where version = '${incompleteCoverageRelease}'`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${balanceObservationRpc}'::regprocedure),
+          'then written < expected else target.cached_balance_incomplete end', 'then false else target.cached_balance_incomplete end');
       end; $drift$`,
       'alter table public.plaid_items alter column last_balance_observation_expected_count set default 0',
       'alter table public.plaid_items alter column last_balance_observation_expected_count type bigint',

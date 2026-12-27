@@ -130,6 +130,14 @@ balance update clears only the warning for
 the endpoint that supplied the update. An older response, an empty or
 partial observation, or a replay cannot clear a newer warning.
 A rejected balance request never changes a balance or creates a snapshot.
+
+When Plaid’s cached data omits a balance, Bank connections shows
+**Some balances may be out of date** for the owner even after reloading.
+A Family reader sees a generic bank update warning. Mintea keeps the last
+amount for the missing balance and continues to update activity as available.
+A complete current cached observation clears the warning. Check balances at
+your bank while the warning is present.
+
 Repairing access also retires every outstanding balance request. An
 earlier reply cannot write to the ledger after a new refresh begins.
 Open **Review bank connection** from the account for the affected bank.
