@@ -22,6 +22,7 @@ import { CsvImportCategories } from '../../components/CsvImportCategories';
 import { CsvImportChecklist } from '../../components/CsvImportChecklist';
 import { CsvPurchaseOverlaps } from '../../components/CsvPurchaseOverlaps';
 import { CsvSourceAccountPicker } from '../../components/CsvSourceAccountPicker';
+import { PersonalCheckInCalendar } from '../../components/PersonalCheckInCalendar';
 import { RequireAuth } from '../../components/RequireAuth';
 import { WalletActivityReview } from '../../components/WalletActivityReview';
 import {
@@ -91,7 +92,8 @@ type DestinationSuggestion = Pick<StatementDestinationSuggestion, 'accountId' | 
 };
 type DescriptionChoice = 'skip-rows' | 'full-text';
 type ImportReview = { plan: ImportPlan; key: string; input: CsvImportInput; verification?: string | undefined };
-type ImportScope = { key: string; destination: CsvImportDestination; sourceKey?: string; sourceName?: string; skipped: number; appleSkipped?: number };
+type ImportScope = { key: string; destination: CsvImportDestination; sourceKey?: string; sourceName?: string;
+  skipped: number; appleSkipped?: number; statementCheckIn: boolean };
 type ImportRequest = { input: CsvImportInput; scope: ImportScope; approval?: CsvImportApproval; simplefinMatches?: string;
   attempt: string; controller: AbortController };
 type SimplefinMatches = Awaited<ReturnType<typeof fetchSimplefinDestinationMatches>>;
@@ -1603,6 +1605,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       scope: { key: reviewKey, destination: { id: selected.id, name: selected.name, currency: selected.currency,
         identity: csvImportDestinationIdentity(selected) }, sourceKey: resolvedSourceValue,
         sourceName, skipped: parsed.problems.length - (appleExcluded?.size ?? 0),
+        // Account-scoped CSV exports and provider feeds have their own import workflows.
+        statementCheckIn: input.bankStatement?.format !== 'simplefin' && !fromMintea && !sourceAccounts &&
+          (selected.type === 'depository' || selected.type === 'credit'),
         ...(appleExcluded?.size ? { appleSkipped: appleExcluded.size } : {}) },
       ...(commit && bridge && simplefinMatches ? { simplefinMatches: simplefinMatches.signature } : {}),
       ...(commit && plan && kept ? { approval: {
@@ -1650,6 +1655,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     </View>
   ) : null;
   const otherSkipped = Math.max(0, (done?.outcome.skipped ?? 0) - excludedTransfers);
+  const canPlanNextImport = done?.scope.statementCheckIn && done.totals && done.count > 0 &&
+    !(done.outcome.possible || done.outcome.pendingBank || done.outcome.changedPostings || done.outcome.skipped || done.scope.appleSkipped);
 
   if (headerReview) {
     const { line, file } = headerReview;
@@ -1778,6 +1785,11 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                 ) : null}
                 {bridgeActions ?? <Button ref={pickerFocus} label="Import another file" variant="secondary" onPress={chooseFile} loading={choosingFile} disabled={busy || exitBusy} />}
               </View>
+              {canPlanNextImport ? (
+                <PersonalCheckInCalendar purpose="statement" viewer={readerId} sessionScope={sessionScope}
+                  disabled={exitBusy || profileUnavailable || confirmingDiscard}
+                  isCurrentSession={() => isCurrentSession() && !activeRequest.current && currentReview.current === reviewAttempt} />
+              ) : null}
             </Card>
           ) : (
             <>

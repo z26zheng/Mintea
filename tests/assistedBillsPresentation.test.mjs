@@ -170,7 +170,7 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
       }),
     },
     'expo-crypto': { randomUUID: () => {
-      if (file !== 'AssistedBillIntake') return file === 'BillFollowUpCalendar' ? calendarUid : 'fixture-request-id';
+      if (file !== 'AssistedBillIntake') return file === 'PersonalCheckInCalendar' ? calendarUid : 'fixture-request-id';
       const id = calls.uuids.length ? `fixture-request-id-${calls.uuids.length + 1}` : 'fixture-request-id';
       calls.uuids.push(id);
       return id;
@@ -1041,12 +1041,17 @@ test('each guide passes the current session to its calendar control and keeps pu
   }
 });
 
-function calendarView({ platform = 'web', signedIn = true, configured = true, ...options } = {}) {
-  const fixture = harness('BillFollowUpCalendar', { platform, configured, ...options });
-  const render = () => fixture.render('BillFollowUpCalendar', {
+function calendarView({ platform = 'web', signedIn = true, configured = true, purpose, ...options } = {}) {
+  const fixture = harness('PersonalCheckInCalendar', { platform, configured, ...options });
+  const nextImport = purpose === 'statement';
+  const trigger = nextImport ? 'Plan next import' : 'Plan a calendar follow-up';
+  const cancel = nextImport ? 'Cancel check-in' : 'Cancel follow-up';
+  let disabled = false;
+  const render = () => fixture.render('PersonalCheckInCalendar', {
     viewer: signedIn ? fixture.viewer.id : null,
     sessionScope: configured ? fixture.viewer.scope : undefined,
     isCurrentSession: signedIn ? () => fixture.viewer.current : undefined,
+    purpose, disabled,
   });
   const button = label => render().get('Button', label);
   const press = label => {
@@ -1055,15 +1060,16 @@ function calendarView({ platform = 'web', signedIn = true, configured = true, ..
     assert.equal(Boolean(control.disabled || control.loading), false, label);
     control.onPress();
   };
-  const date = () => render().get('DateInput', 'Follow-up date');
-  const open = () => press('Plan a calendar follow-up');
+  const date = () => render().get('DateInput', nextImport ? 'Next import date' : 'Follow-up date');
+  const open = () => press(trigger);
   const review = (day = '2027-01-03') => {
     open();
     date().onChange(day);
     press('Review check-in');
   };
   const action = platform === 'web' ? 'Download calendar file' : 'Save or share calendar file';
-  return { ...fixture, render, button, press, date, open, review, save: () => press(action), action };
+  return { ...fixture, render, button, press, date, open, review, save: () => press(action), action, trigger, cancel,
+    setDisabled(value) { disabled = value; render(); } };
 }
 
 test('a public calendar follow-up needs a future date, review, and explicit download', async () => {
@@ -1127,6 +1133,64 @@ test('a calendar draft can be changed or canceled and must still be in the futur
   await flush();
   assert.deepEqual(screen.calls.saves, []);
   screen.unmount();
+});
+
+test('the optional import check-in suggests next month and saves only one generic event after review', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const screen = calendarView({ platform, purpose: 'statement' });
+    screen.clock.day = '2027-01-31';
+    assert.equal(screen.button(screen.trigger).variant, 'ghost');
+    assert.equal(screen.button(screen.trigger).expanded, false);
+    assert.equal(screen.date(), undefined);
+    assert.deepEqual(screen.calls.focus, []);
+    screen.open();
+    assert.equal(screen.date().min, '2027-02-01');
+    assert.equal(screen.date().value, '2027-02-28');
+    assert.equal(screen.button(screen.action), undefined);
+    screen.date().onChange('2027-03-01');
+    screen.press('Review check-in');
+    assert.match(screen.render().text, /Review calendar event.*Personal check-in.*All day on March 1, 2027/);
+    assert.deepEqual(screen.calls.saves, []);
+    screen.press(screen.cancel);
+    assert.deepEqual(screen.calls.focus, ['date', 'review', 'trigger']);
+    screen.open();
+    assert.equal(screen.date().value, '2027-02-28');
+    screen.press('Review check-in');
+    screen.save();
+    await flush();
+    const [[filename, contents, mime]] = screen.calls.saves;
+    assert.equal(screen.calls.saves.length, 1);
+    assert.equal(filename, 'mintea-personal-check-in.ics');
+    assert.equal(mime, 'text/calendar');
+    assert.deepEqual(contents.split('\r\n').filter((line) => !line.startsWith('DTSTAMP:')), [
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Mintea//Calendar//EN', 'CALSCALE:GREGORIAN', 'BEGIN:VEVENT',
+      `UID:${calendarUid}`, 'DTSTART;VALUE=DATE:20270228', 'SUMMARY:Personal check-in',
+      'CLASS:PRIVATE', 'TRANSP:TRANSPARENT', 'END:VEVENT', 'END:VCALENDAR', '',
+    ]);
+    screen.press('Done');
+    screen.unmount();
+  }
+});
+
+test('an import check-in retires an unfinished handoff when the receipt becomes unavailable', async () => {
+  for (const platform of ['web', 'android']) {
+    const preparation = Promise.withResolvers();
+    let signal;
+    const screen = calendarView({ platform, purpose: 'statement', prepareSave: (options) => {
+      signal = options.signal;
+      return preparation.promise;
+    } });
+    screen.review();
+    screen.save();
+    screen.setDisabled(true);
+    assert.equal(signal.aborted, true);
+    preparation.resolve();
+    await flush();
+    assert.deepEqual(screen.calls.saves, []);
+    assert.equal(screen.button(screen.trigger).disabled, true);
+    assert.equal(screen.button(screen.action), undefined);
+    screen.unmount();
+  }
 });
 
 test('a canceled, blurred, backgrounded, locked, or stale calendar preparation cannot hand off', async () => {

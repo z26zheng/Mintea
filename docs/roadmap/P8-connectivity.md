@@ -244,6 +244,13 @@ purchase. A pending match must wait. Cancel and choose a smaller export to
 leave out a new transaction. Importing adds activity and leaves balances as
 recorded.
 
+After an eligible single-account bank or card file import completes,
+**Plan next import** offers a date one month ahead, using the last day
+when that month is shorter. Choose a date, review the event and save the
+one-time calendar file. Its event is titled **Personal check-in** and
+contains no statement or account details. Import the file into your own
+calendar to use it. Mintea needs no calendar permission.
+
 The OFX reader skips well-formed XML comments. Text resembling a bank
 transaction inside a comment never becomes an entry.
 QBO uses the same OFX reader and duplicate checks as QFX. Opening the same
