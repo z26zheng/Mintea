@@ -19,6 +19,8 @@ export const settingsTopics = {
   name: { label: 'Display name', detail: 'Your Family can see your name and sign-in email.', section: 'profile', icon: 'person-outline', keywords: 'edit profile identity change remove clear' },
   timezone: { label: 'Reporting time zone', detail: 'Set the reporting day for your household.', section: 'profile', icon: 'time-outline', keywords: 'timezone calendar day city location' },
   appearance: { label: 'Appearance', detail: 'Choose a theme for this device.', section: 'profile', icon: 'contrast-outline', keywords: 'theme dark light mode system display' },
+  'household-plan': { label: 'Household plan', detail: 'See what’s included and manage your plan.', section: 'profile',
+    icon: 'leaf-outline', keywords: '' },
   session: { label: 'Sign out or switch account', detail: 'Manage your session on this device.', section: 'access', icon: 'log-out-outline',
     keywords: 'logout log off signout logoff change accounts user users another different profile session end sign in mintea shared computer browser phone this device here on',
     exactAliases: ['switch to another account', 'switch user without signing out'] },
@@ -53,8 +55,6 @@ export type SettingsDestination = {
 };
 
 export const profileLinks = [
-  { id: 'mintea-free', label: 'Mintea Free', detail: 'See what’s included for your household. No trial or renewal.',
-    icon: 'leaf-outline', path: { pathname: '/help', params: { topic: 'pricing' } }, keywords: '' },
   { id: 'family', label: 'Family sharing', detail: 'Invite members and choose which accounts to share.', path: '/family', icon: 'people-outline', keywords: 'household partner invite account visibility permissions separation leave family stop sharing' },
   { id: 'notifications', label: 'Notifications', detail: 'Review alerts and choose how you hear from Mintea.', path: '/(tabs)/notifications', icon: 'notifications-outline', keywords: 'alerts emails reminders inbox' },
 ] as const satisfies readonly SettingsDestination[];
@@ -154,7 +154,7 @@ export function searchSettings(query: string, native: boolean, drafts?: Settings
   return searchIndex.flatMap((entry) => {
     if ((entry.nativeOnly && !native) || (entry.webOnly && native)) return [];
     // Keep subscription bills and bank fees separate from Mintea's own price.
-    if (entry.id === 'mintea-free') return pricing || text === 'free' ? [{ entry, rank: -1 }] : [];
+    if (entry.id === 'household-plan') return pricing || text === 'free' || text === 'plan' ? [{ entry, rank: -1 }] : [];
     if (signOut && (entry.id === 'session' || entry.id === 'other-sessions')) {
       return entry.id === signOut ? [{ entry, rank: -1 }] : [];
     }

@@ -146,6 +146,7 @@ function renderAppearance(theme, platform = 'web') {
     '../overview/MonthlyCards': { LeafContours: empty },
     '../ui': { Card: pass },
     './SessionSettings': { SessionSettings: pass },
+    './HouseholdPlanSettings': { HouseholdPlanSettings: empty },
     './SettingsLinks': {
       SettingsHeading: pass, SettingsLinks: empty,
       SettingsDisclosure: ({ expanded, children }) => expanded ? children : null,

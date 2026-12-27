@@ -14,7 +14,7 @@ const cancelSubscription = { topic: 'subscriptions', command: 'bill-cancellation
 const negotiateBill = { topic: 'negotiate-bills', command: 'bill-negotiation' };
 const bankAlternatives = { topic: 'unsupported-bank', command: 'bank-alternatives-guide' };
 const simplefin = { topic: 'simplefin', command: 'simplefin-access' };
-const pricing = { topic: 'pricing', command: 'pricing-guide' };
+const pricing = { topic: 'pricing', command: 'household-plan' };
 const noBank = { topic: 'manual', command: 'no-bank-guide' };
 const manualRules = { topic: 'manual-rules', command: 'manual-rules-guide' };
 const editRules = { topic: 'manual-rules', command: 'rules' };
@@ -22,6 +22,8 @@ const statementImport = { topic: 'import', command: 'import' };
 const splitPurchase = { topic: 'split-purchase', command: 'split-purchase-guide' };
 const organizePurchase = { topic: 'organize-purchase', command: 'organize-purchase-guide' };
 const pricingRequests = new Set([
+  'household plan', 'household plans', 'manage household plan', 'connect plan', 'connect subscription', 'mintea connect', 'mintea connect pricing',
+  'restore purchase', 'restore mintea purchase', 'restore connect purchase', 'manage connect', 'cancel mintea connect',
   'billing', 'billing plan', 'billing details', 'billing settings', 'manage billing', 'plan and billing',
   'pricing', 'mintea pricing', 'mintea price', 'price mintea', 'cost mintea', 'mintea cost',
   'mintea subscription', 'mintea subscription cost', 'mintea subscription price',

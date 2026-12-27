@@ -11,6 +11,7 @@ import { useTheme } from '../../lib/theme';
 import { LeafContours } from '../overview/MonthlyCards';
 import { Button, Card, Divider, ErrorNotice, Field, Skeleton } from '../ui';
 import { SessionSettings } from './SessionSettings';
+import { HouseholdPlanSettings } from './HouseholdPlanSettings';
 import { SettingsDisclosure, SettingsHeading, SettingsLinks, type SettingsPanelProps } from './SettingsLinks';
 import { profileLinks, settingsTopics } from './settingsCatalog';
 import { sameSettingsProfile, type NameDraft, type TimeZoneDraft } from './settingsDrafts';
@@ -323,6 +324,7 @@ export function ProfileSettings({ topic, onTopic, targetRef, revealSession, iden
       </View>
       <View className="gap-2">
         <SettingsHeading>Plan, sharing and alerts</SettingsHeading>
+        <HouseholdPlanSettings topic={topic} targetRef={targetRef} onTopic={onTopic} busy={busy} />
         <SettingsLinks items={profileLinks} disabled={busy} />
       </View>
     </View>

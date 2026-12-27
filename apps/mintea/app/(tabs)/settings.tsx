@@ -151,8 +151,9 @@ function SettingsWorkspace() {
       return;
     }
     const node = destination as unknown as HTMLElement;
-    const control = node.querySelector<HTMLElement>('input, [aria-pressed="true"]')
-      ?? node.querySelector<HTMLElement>('[aria-expanded="true"]');
+    const disclosure = () => node.querySelector<HTMLElement>('[aria-expanded="true"]');
+    const control = currentTopic === 'household-plan' ? disclosure()
+      : node.querySelector<HTMLElement>('input, [aria-pressed="true"]') ?? disclosure();
     const visibleControl = control ?? node;
     visibleControl.focus({ preventScroll: true });
     if (currentTopic === 'identity') {
