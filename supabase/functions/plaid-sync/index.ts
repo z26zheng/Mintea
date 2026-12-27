@@ -7,6 +7,7 @@ import { handler, HttpError, json, readJson } from '../_shared/http.ts';
 import { requireCaller } from '../_shared/supabase.ts';
 import { parsePlaidEnvironment } from '../_shared/plaidEnvironment.ts';
 import { plaid, PlaidApiError } from '../_shared/plaid.ts';
+import { plaidAutomationSignal } from '../_shared/plaidAutomation.ts';
 import { isPermanentPlaidCoverageError, readPlaidConsent, readPlaidItemErrorCode } from '../_shared/plaidConsent.ts';
 import { finishPlaidSetup } from '../_shared/plaidSetup.ts';
 import { readDatabasePages } from '../_shared/readDatabasePages.ts';
@@ -75,6 +76,7 @@ Deno.serve(
     let pendingSetup = 0;
     let unsupportedConnections = 0;
     let unsupportedBalanceConnections = 0;
+    let pausedConnections = 0;
 
     for (const item of items) {
       const observation: SyncResult['balanceObservations'][number] = { itemId: item.id as string, outcome: 'unchanged' };
@@ -111,6 +113,7 @@ Deno.serve(
         };
         const recoveringSetup = item.setup_pending === true;
         let finishingSetup = false;
+        let dispatchSignal: AbortSignal | undefined;
         try {
           context = {
             id: item.id as string,
@@ -154,9 +157,15 @@ Deno.serve(
             // The transaction commit still rejects a concurrent revocation or
             // disconnect, even if it happened after Plaid verified the Item.
           }
+          const automationSignal = await plaidAutomationSignal(caller.admin, caller.householdId, context, syncSignal);
+          if (automationSignal === null) {
+            pausedConnections += 1;
+            continue;
+          }
+          dispatchSignal = automationSignal;
           if (recoveringSetup) {
             finishingSetup = true;
-            const setup = await finishPlaidSetup(caller.admin, { ...context, ownerId: caller.userId }, syncSignal);
+            const setup = await finishPlaidSetup(caller.admin, { ...context, ownerId: caller.userId }, dispatchSignal);
             finishingSetup = false;
             totals.accountsImported += setup.accounts_imported;
             if (setup.setup_pending) {
@@ -164,7 +173,7 @@ Deno.serve(
               continue;
             }
           }
-          const transactions = await syncTransactions(caller.admin, context, syncSignal);
+          const transactions = await syncTransactions(caller.admin, context, dispatchSignal);
           succeeded = (transactions.applied || transactions.superseded) && !transactions.historyPending && !transactions.reviewRequired;
           totals.added += transactions.added;
           totals.modified += transactions.modified;
@@ -205,7 +214,7 @@ Deno.serve(
           // consent. Ordinary refreshes use the cached observation path.
           if (context.plaidEnvironment === 'production') {
             totals.cachedBalanceFallback = true;
-            const cached = await syncCachedBalancesWithCoverage(caller.admin, context, syncSignal);
+            const cached = await syncCachedBalancesWithCoverage(caller.admin, context, dispatchSignal);
             if (!cached?.applied) continue;
             totals.accountsUpdated += cached.accounts_updated;
             if (cached.accounts_expected != null && cached.accounts_updated < cached.accounts_expected) {
@@ -224,7 +233,7 @@ Deno.serve(
             }
             continue;
           }
-          const balances = await refreshRealtimeBalancesIfDue(caller.admin, context, new Date(), syncSignal);
+          const balances = await refreshRealtimeBalancesIfDue(caller.admin, context, new Date(), dispatchSignal);
           totals.accountsUpdated += balances.accountsUpdated;
           totals.balanceRefreshes += Number(balances.refreshed);
           totals.balanceRefreshesSkipped += Number(balances.skipped);
@@ -257,6 +266,7 @@ Deno.serve(
     const errors = [
       ...(totals.transactionsFailed ? ['Some bank transactions could not refresh.'] : []),
       ...(totals.balanceRefreshesFailed ? ['Some bank balances could not refresh.'] : []),
+      ...(pausedConnections ? ['Refresh is paused for some bank connections.'] : []),
       ...(!totals.connectionsAttempted && refreshDeferrals.length ? ['A bank refresh is already running or only just finished.'] : []),
     ];
     const allFailed = !refreshDeferrals.length && totals.transactionsFailed > 0 && totals.transactionsFailed === totals.connectionsAttempted;
@@ -265,6 +275,7 @@ Deno.serve(
       ...(afterReconnect === true ? { reconnectVerified } : {}),
       ...(refreshDeferrals.length ? { refreshDeferrals } : {}),
       ...(pendingSetup ? { pendingSetup } : {}),
+      ...(pausedConnections ? { pausedConnections } : {}),
       ...(unsupportedConnections ? { unsupportedConnections } : {}),
       ...(unsupportedBalanceConnections ? { unsupportedBalanceConnections } : {}),
       ...(errors.length ? { errors } : {}),

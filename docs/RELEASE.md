@@ -15,9 +15,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261227230000` and the exact build
-revision on the schema and Edge Functions. A clean database has 304 migration
-records. A project with the [Family preview](#family-preview-history) has 307.
+The current candidate requires contract `20261228020000` and the exact build
+revision on the schema and Edge Functions. A clean database has 305 migration
+records. A project with the [Family preview](#family-preview-history) has 308.
 
 Track [each integration's production approval](PRODUCTION_INTEGRATIONS.md)
 separately from the release revision. A deployed worker can be disabled,
@@ -802,7 +802,17 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    an ordinary failure, and recovery after an abandoned lease. Confirm signed
    webhooks still use the existing automatic sync path and Production keeps
    serving cached balances.
-   Require `20261227230000` and a cleared deployment revision before
+   Apply the [Connect billing boundary](../supabase/migrations/20261228010000_connect_billing_boundary.sql)
+   and [paid bank admission guard](../supabase/migrations/20261228020000_guard_paid_plaid_connect.sql).
+   Keep `MINTEA_PLAID_PAID_CONNECT_ENABLED` unset through the worker rollout.
+   Verify Link, exchange, Refresh and signed webhooks against the new schema
+   before setting it to `true` for an approved rollout.
+   Rehearse checkout for an explicitly managed household with an enabled bank
+   policy, a reconciled provider window and enough audited global dispatch units
+   to fund every enabled paid window. The provider window includes carried
+   logins. Verify both Link and exchange recheck coverage, an expired plan pauses
+   Refresh and automatic sync, and an exact saved authorization can still attach.
+   Require `20261228020000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -1017,7 +1027,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    all 17 Edge preflights. The push scheduler and email feedback handler
    return the release header on an empty response without reading credentials,
    processing an event or sending anything. Each result must equal
-   `20261227230000@<full commit SHA>` for the exact build.
+   `20261228020000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
