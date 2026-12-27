@@ -129,7 +129,7 @@ Deno.test('only authoritative provider authentication and validation rejections 
 
 Deno.test('a lost stage response retries just the database write and does not request removal', async () => {
   const saved = fixture({ stageFailures: 1 });
-  await saved.run();
+  assert.equal((await saved.run()).stagedNewGrant, true);
   assert.deepEqual(names(saved.calls), ['prepare', 'begin_plaid_exchange', 'dispatch', 'stage_plaid_exchange', 'stage_plaid_exchange']);
   assert.deepEqual(saved.calls[3][1], saved.calls[4][1]);
 
@@ -138,7 +138,7 @@ Deno.test('a lost stage response retries just the database write and does not re
   assert.deepEqual(names(uncertain.calls), ['prepare', 'begin_plaid_exchange', 'dispatch', 'stage_plaid_exchange', 'stage_plaid_exchange']);
 
   const existing = fixture({ phase: 'resume' });
-  await existing.run();
+  assert.equal((await existing.run()).stagedNewGrant, false);
   assert.deepEqual(names(existing.calls), ['prepare', 'begin_plaid_exchange']);
 });
 
@@ -164,7 +164,7 @@ Deno.test('live saved receipts resume while paused and busy or uncertain receipt
   const live = { ...scope, p_environment: 'production' } as const;
   const permitsEnrollment = () => assert.fail('Recovery must not consult the new enrollment policy');
   const saved = fixture({ exchangeScope: live, permitsEnrollment, phase: 'resume', prepareError: new Error('missing key') });
-  assert.equal((await saved.run()).p_attempt_id, 'synthetic-exchange');
+  assert.equal((await saved.run()).attempt.p_attempt_id, 'synthetic-exchange');
   assert.deepEqual(names(saved.calls), ['begin_plaid_exchange']);
   for (const phase of ['busy', 'review']) {
     const worker = fixture({ exchangeScope: live, permitsEnrollment, phase });

@@ -10,7 +10,7 @@ import { plaid, PlaidApiError } from '../_shared/plaid.ts';
 import { isPermanentPlaidCoverageError, readPlaidConsent, readPlaidItemErrorCode } from '../_shared/plaidConsent.ts';
 import { finishPlaidSetup } from '../_shared/plaidSetup.ts';
 import { readDatabasePages } from '../_shared/readDatabasePages.ts';
-import { claimManualRefresh, type RefreshDeferral } from './manualRefresh.ts';
+import { claimManualRefresh, type RefreshDeferral } from '../_shared/manualPlaidRefresh.ts';
 import {
   balanceRefreshCooldownSeconds,
   currentConnectionFailure,

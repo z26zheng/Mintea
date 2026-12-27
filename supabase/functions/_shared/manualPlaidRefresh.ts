@@ -1,4 +1,4 @@
-import type { Caller } from '../_shared/supabase.ts';
+import type { Caller } from './supabase.ts';
 
 export type RefreshDeferral = {
   itemId: string;
