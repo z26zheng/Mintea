@@ -14,6 +14,7 @@ import { Arrow, MoneyStories } from './MoneyStories.web';
 import { HowItWorks } from './HowItWorks.web';
 import { FinalTeaScene } from './FinalTeaScene.web';
 import { LandingLink } from './LandingLink.web';
+import { PurchasePlanner } from './PurchasePlanner.web';
 import { PublicCompany } from './PublicCompany.web';
 
 function Brand() {
@@ -273,7 +274,7 @@ const questions = [
 const demoQuestions = [
   ['What can I try?', 'Explore a fictional household. Categorize a purchase, adjust a budget, mark bills paid and compare dates for a savings goal.'],
   ['Will my changes be saved?', 'Your changes stay in the demo. Select Reset to start over or Exit demo to leave without saving them.'],
-  ['Can I use my own data?', 'This preview only uses sample data. Personal accounts, bank connections and imports are unavailable here.'],
+  ['Can I use my own data?', 'You can plan a purchase on this page with your own totals. The demo uses sample data. Personal accounts, bank connections and imports are unavailable here.'],
 ] as const;
 
 type AccountAction = 'open-app' | 'finish-sign-out';
@@ -331,7 +332,7 @@ function matchesReturnLink(node: HTMLAnchorElement | undefined, link: Omit<Retur
 
 function landingFragment() {
   const section = window.location.hash.slice(1);
-  return ['top', 'features', 'how', 'questions', 'main-content', 'about'].includes(section)
+  return ['top', 'features', 'how', 'questions', 'main-content', 'about', 'purchase'].includes(section)
     ? document.getElementById(section) : null;
 }
 
@@ -553,12 +554,13 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
                 <AccountActionSlot labels={['Create account']} className="mt-plain" arrow>
                   {showAccountActions ? <LandingLink href={primary} className="mt-plain">Create account<Arrow /></LandingLink> : null}
                 </AccountActionSlot>
-              ) : <a className="mt-plain" href="#how">Take a tour<Arrow /></a>}
+              ) : <a className="mt-plain" href="#purchase">Plan a purchase<Arrow /></a>}
             </div>
             {!signedIn ? <small id="demo-note" className="mt-demo-note">No sign-up or bank login needed for the demo.</small> : null}
           </div>
           {resumeExit ? null : <BalanceStory />}
         </section>
+        {!signedIn && !authPending && !failedHomeLink ? <PurchasePlanner /> : null}
         {resumeExit ? null : <><MoneyStories returnHref={initialReturn.current?.link.href} /><HowItWorks /></>}
         <section className="mt-shell mt-faq" id="questions" tabIndex={-1} aria-labelledby="faq-title">
           <h2 id="faq-title">Common questions.</h2>
