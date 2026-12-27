@@ -9,37 +9,57 @@ const { outputText } = ts.transpileModule(
   readFileSync(new URL('../apps/mintea/components/BillProviderDirectory.tsx', import.meta.url), 'utf8'),
   { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } },
 );
+const { outputText: inlineFocusSource } = ts.transpileModule(
+  readFileSync(new URL('../apps/mintea/lib/useInlineFocus.ts', import.meta.url), 'utf8'),
+  { compilerOptions: { module: ts.ModuleKind.CommonJS } },
+);
 
 function directory(platform, { fail = false } = {}) {
   const state = [];
   const opens = [];
+  const focused = [];
+  const body = {};
+  const document = { body, activeElement: body, visibilityState: 'visible' };
+  const elementsByLabel = new Map();
   const node = (type, props) => ({ type, props });
   let cursor = 0;
+  let effects = [];
+  function useState(initial) {
+    const slot = cursor++;
+    if (!(slot in state)) state[slot] = initial;
+    return [state[slot], (value) => { state[slot] = value; }];
+  }
   const modules = {
-    react: { useState(initial) {
-      const slot = cursor++;
-      if (!(slot in state)) state[slot] = initial;
-      return [state[slot], (value) => { state[slot] = value; }];
-    } },
+    react: { useState, useRef: (value) => useState({ current: value })[0],
+      useCallback: (callback) => callback, useEffect: (callback) => effects.push(callback) },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View', Platform: { OS: platform }, Linking: {
-      async openURL(url) {
-        opens.push(url);
-        if (fail) throw new Error('open denied');
-      },
-    } },
+    'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View', Platform: { OS: platform },
+      AccessibilityInfo: { sendAccessibilityEvent(control) { focused.push(control.label); } },
+      Keyboard: { dismiss() {} },
+      Linking: {
+        async openURL(url) {
+          opens.push(url);
+          if (fail) throw new Error('open denied');
+        },
+      } },
     '@mintea/core': guideCatalog,
     '../lib/choiceKeyboard': { moveInlineRadio() {} },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './ui': { Button: 'Button', DecorativeIcon: 'DecorativeIcon', ErrorNotice: 'ErrorNotice', Field: 'Field' },
   };
-  const exports = {};
-  new Function('require', 'exports', outputText)((name) => {
-    assert.ok(Object.hasOwn(modules, name), name);
-    return modules[name];
-  }, exports);
+  function load(source) {
+    const exports = {};
+    new Function('require', 'exports', 'document', source)((name) => {
+      assert.ok(Object.hasOwn(modules, name), name);
+      return modules[name];
+    }, exports, document);
+    return exports;
+  }
+  modules['../lib/useInlineFocus'] = load(inlineFocusSource);
+  const exports = load(outputText);
   function render(kind) {
     cursor = 0;
+    effects = [];
     const elements = [];
     const text = [];
     function visit(element) {
@@ -48,9 +68,18 @@ function directory(platform, { fail = false } = {}) {
       if (!element?.props) return;
       if (typeof element.type === 'function') return visit(element.type(element.props));
       elements.push(element);
+      const label = element.props.label ?? element.props.children?.[0]?.props?.children;
+      if (typeof label === 'string') {
+        if (!elementsByLabel.has(label)) elementsByLabel.set(label, { label, focus() {
+          document.activeElement = this;
+          focused.push(label);
+        } });
+        if (typeof element.props.ref === 'function') element.props.ref(elementsByLabel.get(label));
+      }
       visit(element.props.children);
     }
     visit(exports.BillProviderDirectory({ kind }));
+    effects.forEach((effect) => effect());
     function contains(children, match) {
       if (Array.isArray(children)) return children.some((child) => contains(child, match));
       return children === match || Boolean(children?.props && contains(children.props.children, match));
@@ -61,7 +90,7 @@ function directory(platform, { fail = false } = {}) {
         entry.props.label === id || entry.props.accessibilityRole === id || contains(entry.props.children, id)))?.props,
     };
   }
-  return { opens, render };
+  return { opens, focused, render, setActive(label) { document.activeElement = elementsByLabel.get(label) ?? body; } };
 }
 
 test('the catalog distinguishes the customer’s direct biller, app store, internet provider, and wireless service', () => {
@@ -209,5 +238,61 @@ test('native billing support opens only the expressly selected public document a
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(opens, ['https://www.xfinity.com/support/articles/new-bill-design']);
     assert.match(screen().get('ErrorNotice').message, /bill(er)’s official help center/);
+  }
+});
+
+test('a wrong provider category offers a direct recovery without losing the search', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    for (const [kind, opener, category, query, provider] of [
+      ['cancel', 'Find official cancellation guides', 'App stores and devices', 'Netflix', 'Netflix'],
+      ['negotiate', 'Find official billing support', 'Wireless', 'Xfinity', 'Xfinity'],
+    ]) {
+      const fixture = directory(platform);
+      const screen = () => fixture.render(kind);
+      screen().get('Pressable', opener).onPress();
+      screen().get('Pressable', category).onPress();
+      screen().get('Field', 'Search billers').onChangeText(query);
+      const filtered = screen();
+      assert.match(filtered.text, /No guides in this category/);
+      assert.doesNotMatch(filtered.text, /No verified guide found/);
+      assert.equal(filtered.get('Pressable', provider), undefined);
+      fixture.setActive('Search all categories');
+      filtered.get('Button', 'Search all categories').onPress();
+      const recovered = screen();
+      assert.equal(recovered.get('Field', 'Search billers').value, query);
+      assert.equal(recovered.get('Pressable', 'All categories')['aria-checked'], true);
+      assert.ok(recovered.get('Pressable', provider));
+      assert.match(recovered.get('Pressable', provider).className, /ios:min-h-\[44px\] android:min-h-\[48px\]/);
+      assert.deepEqual(fixture.focused, [provider]);
+      assert.deepEqual(fixture.opens, []);
+      recovered.get('Field', 'Search billers').onChangeText('Unlisted provider fixture');
+      const unmatched = screen();
+      assert.equal(unmatched.get('Button', 'Search all categories'), undefined);
+      assert.match(unmatched.text, kind === 'cancel' ? /the app store that billed you/ : /billing or retention support/);
+    }
+  }
+});
+
+test('Show more guides focuses the first new provider, including on the final page', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    for (const [kind, opener] of [
+      ['cancel', 'Find official cancellation guides'], ['negotiate', 'Find official billing support'],
+    ]) {
+      const fixture = directory(platform);
+      const screen = () => fixture.render(kind);
+      const matches = searchBillProviderGuides(kind);
+      screen().get('Pressable', opener).onPress();
+      for (let offset = 6; offset < matches.length; offset += 6) {
+        const before = screen();
+        assert.equal(before.get('Pressable', matches[offset].name), undefined);
+        fixture.setActive('Show more guides');
+        before.get('Button', 'Show more guides').onPress();
+        const after = screen();
+        assert.ok(after.get('Pressable', matches[offset].name));
+        assert.equal(fixture.focused.at(-1), matches[offset].name);
+      }
+      assert.equal(screen().get('Button', 'Show more guides'), undefined);
+      assert.deepEqual(fixture.opens, []);
+    }
   }
 });

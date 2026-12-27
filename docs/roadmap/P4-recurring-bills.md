@@ -324,6 +324,9 @@ Choose **Open cancellation guide** under Bills → Subscriptions for the
 provider directory and a private request template. You can also open it
 in Help while signed out. Use the biller or app store on your receipt and
 ask for written confirmation of when access ends and any final charge.
+If your search finds the biller outside the selected category, choose
+**Search all categories** to keep the search and reach the first match.
+**Show more guides** moves focus to the first newly visible biller.
 
 From a repeating payment estimate in **Subscriptions**, choose **Find
 cancellation steps** to see the last posted charge, choose the biller, and
@@ -504,7 +507,8 @@ You can reject a match or mark payment yourself.
 Choose **Open negotiation guide** under Bills → Manage for the provider's
 official billing channel and a private lower-price request template. The
 guide is also in Help while signed out. Ask the biller for a written quote
-and confirm any change directly with them.
+and confirm any change directly with them. The same provider directory
+searches across categories and reveals more billers without opening a link.
 
 **Compare prices** models a tracked recurring bill against terms you
 enter. Check **Next charge on current plan** and **First charge under offer**
