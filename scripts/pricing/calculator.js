@@ -597,7 +597,7 @@ function compareSalesMix(input, webCosts) {
       : 'Complete the paid plan costs to see the combined result.';
     return;
   }
-  const { blended: mix, store, noSales, parity, channels, downside, firstWebFeesUsd } = report;
+  const { blended: mix, store, funding, noSales, parity, channels, downside, firstWebFeesUsd } = report;
   const labels = { apple: 'Apple', play: 'Play', web: 'Web' };
   get('mixChart').hidden = !input.paying;
   if (input.paying) {
@@ -622,14 +622,14 @@ function compareSalesMix(input, webCosts) {
       'The profit comparison holds the remaining Apple share fixed as web adoption changes. ' +
       'The all-store downside uses the original store shares.';
   }
-  verdict.className = !requiresNewDemand && mix.meetsMargins && mix.preservesStoreProfit && mix.stressReserveCovered ? 'note' : 'note hold';
+  verdict.className = !requiresNewDemand && mix.meetsMargins && mix.preservesStoreProfit && funding.covered ? 'note' : 'note hold';
   const comparison = !input.paying ? 'No subscriptions. Fixed costs and existing obligations still apply.' :
     mix.profitChangeUsd === 0 ? 'Monthly profit matches selling through stores alone.' :
       money(Math.abs(mix.profitChangeUsd)) + (mix.preservesStoreProfit ? ' more' : ' less') +
       ' monthly profit than stores alone at ' + money(store.profitUsd) + '.';
   verdict.textContent = comparison + (input.paying ? (mix.meetsMargins ?
     ' Both margin targets are met.' : ' At least one margin falls short.') : '') +
-    (mix.stressReserveCovered ? ' Cash target covered.' : ' Cash target unfunded.');
+    (funding.covered ? ' Cash target covered.' : ' Cash target unfunded.');
   get('mixProfit').textContent = money(mix.profitUsd);
   get('mixProfit').className = positive(mix.profitUsd);
   get('mixChange').textContent = input.paying ?
@@ -640,9 +640,12 @@ function compareSalesMix(input, webCosts) {
   get('mixMargin').textContent = input.paying ? 'Lowest margin across both plans is ' +
     marginText({ marginPct: mix.stressMarginPct, meetsTarget: mix.meetsStressMargin }, stressPolicy.marginPct) + '.' :
     'No paying households';
-  get('mixReserve').textContent = fundingAmount(mix.stressFundingUsd);
-  get('mixCash').textContent = mix.stressReserveCovered ? 'Covered for the forecast and both full-use cases.' :
-    fundingAmount(mix.stressFundingGapUsd) + ' still to fund across ' + count(mix.reserveMonths) + ' months';
+  const allStoreFunding = downside.noWebSales.funding;
+  const cashScope = allStoreFunding.requiredUsd > mix.stressFundingUsd ? ' if everyone pays through stores.' :
+    ' across ' + count(mix.reserveMonths) + ' months.';
+  get('mixReserve').textContent = fundingAmount(funding.requiredUsd);
+  get('mixCash').textContent = funding.covered ? 'Covers the forecast, full use and all-store sales.' :
+    fundingAmount(funding.shortfallUsd) + ' still to fund' + cashScope;
   get('mixNoSales').textContent = fundingAmount(noSales.noSalesCostUsd);
   get('mixNoSalesCash').textContent = fundingAmount(noSales.launchReserveUsd) + ' needed at launch if nobody pays';
   get('mixTarget').textContent = mix.marginPaying === null ? 'The current audience cannot meet both margins.' :
@@ -668,6 +671,7 @@ function compareSalesMix(input, webCosts) {
       row.className = 'compare';
       const description = element('div', label);
       description.append(element('small', count(result.paying) + (result.paying === 1 ? ' paying household' : ' paying households')));
+      if (result.funding) description.append(element('small', fundingAmount(result.funding.requiredUsd) + ' cash needed'));
       const amount = element('b', money(result.stressProfitUsd));
       amount.className = positive(result.stressProfitUsd);
       row.append(description, amount);
@@ -798,8 +802,7 @@ function compareWebPrices(input) {
   results.hidden = false;
 }
 
-function compareConnections(input) {
-  const result = connectionCapacity(input);
+function compareConnections(input, result) {
   const unavailable = get('connectionUnavailable');
   const action = get('modelConnectionCap');
   get('connectionResults').hidden = Boolean(result.reason);
@@ -814,6 +817,12 @@ function compareConnections(input) {
   }
   unavailable.textContent = '';
 
+  const first = result.allNewMinimum;
+  get('openingMinimum').textContent = first ? count(first.paying) + ' of ' + count(input.households) : 'Out of reach';
+  get('openingMinimumCash').textContent = first ?
+    'Both margins require ' + possibleLogins(first.unsettledItemCap) + ' and ' + fundingAmount(first.launchReserveUsd) +
+      ' in cash at that count. ' + (first.reserveCovered ? 'Cash covered.' : 'More cash needed.') :
+    'Even if every household paid, at least one margin would fall short.';
   const cohortCap = input.paying * input.monthlyBillableItemsCap;
   get('connectionCurrent').textContent = 'The current forecast models ' + possibleLogins(result.unsettledItemCap) + ' across the service, including canceled plans.';
   get('connectionMarginLimit').textContent = result.marginLimit === null ? 'No fit, even at zero' : count(result.marginLimit);
@@ -1009,15 +1018,26 @@ function render() {
     stress_margin: 'Heavy use falls below the safety margin',
     launch_reserve: 'The launch reserve needs funding',
   };
+  const opening = connectionCapacity(input);
+  const openingIssues = openingCostIssues(input, opening);
+  const summary = get('openingSummary');
+  summary.className = issues.length || openingIssues.length ? 'warn' : '';
+  summary.textContent = opening.reason ? 'Enter a paying household count to check costs.' :
+    !opening.allNewMeetsMargins ? 'Hold. If everyone connects at once, the 28-day result is ' +
+      money(opening.allNewStressProfitUsd) + ' and at least one margin falls short.' :
+    !opening.allNewReserveCovered ? 'Hold. Connecting everyone needs ' + fundingAmount(opening.allNewReserveUsd) + ' in cash.' :
+    openingIssues.includes('unreviewed_offer') ? 'Use a proposed Connect offer to check opening costs.' :
+    openingIssues.includes('opening_exceeds_reviewed_cap') ? 'Allow for ' + possibleLogins(opening.allNewCap) + ' before opening.' :
+    issues.length ? 'Check the monthly plan before opening.' : 'Modeled costs covered. Verify actual provider terms and limits.';
   get('result').className = issues.length ? 'warn' : '';
-  get('result').textContent = issues.length ? explanations[issues[0]] : 'Cost targets met · Review still required';
+  get('result').textContent = issues.length ? explanations[issues[0]] : 'Monthly cost targets met · Review still required';
   get('review').textContent = (issues.length ? issues.map(code => explanations[code]).join('. ') + '. ' : '') +
     'Review the plan separately. This calculator does not verify contracts, enrollment, evidence dates or customer demand.';
   get('price').textContent = money(input.monthlyUsd) + ' monthly · ' + money(input.annualUsd) + ' yearly';
   comparePrices(input);
   compareWebPrices(input);
   compareOffers(input);
-  compareConnections(input);
+  compareConnections(input, opening);
   compareCohorts(input);
   ratesAndAlternatives(input, data);
   compareDemand(input, data);

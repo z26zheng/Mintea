@@ -174,7 +174,12 @@ export async function withLedgerFixture(run, signal, { fixtureSql = '', serviceA
       insert into supabase_migrations.schema_migrations (version) values ('${name.slice(0, 14)}');`)];
     stages.push(`do $$ begin
       if not exists (${ledgerReadySql}) then
-        raise exception 'The disposable ledger does not satisfy the release schema and RPC permissions';
+        raise exception 'The disposable ledger failed release checks: %', coalesce((
+          select string_agg(checks.key, ', ' order by checks.key)
+          from (${releasedSchemaSql}) as probe, lateral jsonb_each(to_jsonb(probe)) as checks
+          where case when checks.key = 'contract' then checks.value is distinct from to_jsonb('${release}'::text)
+            else checks.value is distinct from 'true'::jsonb end
+        ), 'missing release probe');
       end if;
     end $$;`, seed(readers, memberAgain));
     if (serviceAccess) stages.push('grant service_role to fixture_api;');

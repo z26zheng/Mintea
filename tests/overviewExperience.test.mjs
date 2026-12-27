@@ -1746,7 +1746,9 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   let historyDismissal;
   let dismissOptions;
   let refreshing = false;
-  let refreshCalls = 0;
+  let reloadCalls = 0;
+  let bankSyncCalls = 0;
+  let pullRefresh;
   let editCalls = 0;
   let editorReturnSection;
   let slot = 0;
@@ -1861,9 +1863,10 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       if (className === 'gap-3 sm:gap-5 ') return createElement('section', { 'data-overview-row': 'stacked' }, children);
       return children;
     },
-    ScrollView: ({ children, ref }) => {
+    ScrollView: ({ children, ref, refreshControl }) => {
       const viewport = { measureInWindow: (complete) => complete(0, 0, width, height - 56) };
       if (ref) ref.current = { getNativeScrollRef: () => viewport, scrollTo: (options) => scrolled.push(options) };
+      if (refreshControl) pullRefresh = refreshControl.props.onRefresh;
       return children;
     }, RefreshControl: empty,
     AccessibilityInfo: { sendAccessibilityEvent: (target, event) => focused.push([target.name, event]) },
@@ -2028,7 +2031,9 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/UncategorizedIncomeReview': incomeReview,
     '../../components/SpendingTransactions': { SpendingEvidenceAccounts: ({ accounts, children }) => { evidenceAccounts = accounts; return children; } },
     '../../components/overview/Activity': actualActivity,
-    '../../components/AccountRefresh': { useAccountRefresh: () => ({ refreshing, refresh: () => { refreshCalls++; } }), RefreshFeedback: empty },
+    '../../components/AccountRefresh': { useAccountRefresh: () => ({
+      refreshing, reloading: refreshing, syncingBanks: refreshing, reload: () => { reloadCalls++; }, refresh: () => { bankSyncCalls++; },
+    }), RefreshFeedback: empty },
     '../../components/PlaidConnectOptions': { PlaidConnectionFeedback: empty }, '../../components/overview/Welcome': setup,
   }, { ...frames, document, HTMLElement: Control });
   function render() {
@@ -2771,6 +2776,38 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     reads.activity = previousActivity;
   });
 
+  await context.test('Overview labels an explicit bank sync separately from the pull gesture', () => {
+    const previousAccounts = reads.accounts;
+    const previousWidth = width;
+    const [manual] = previousAccounts.data;
+    reads.accounts = successful([{ ...manual, id: 'linked-checking', is_manual: false, plaid_item_id: 'bank' }]);
+    const initialReloads = reloadCalls;
+    const initialSyncs = bankSyncCalls;
+    try {
+      width = 390;
+      render();
+      pullRefresh();
+      assert.equal(reloadCalls, initialReloads + 1);
+      assert.equal(bankSyncCalls, initialSyncs);
+      actions.get('Tools')();
+      assert.match(render(), /Refresh banks/);
+      assert.ok(!actions.has('Refresh overview'));
+      actions.get('Refresh banks')();
+      assert.equal(bankSyncCalls, initialSyncs + 1);
+      actions.get('Tools')();
+
+      width = 1100;
+      assert.match(render(), /Refresh banks/);
+      actions.get('Refresh banks')();
+      assert.equal(bankSyncCalls, initialSyncs + 2);
+      assert.equal(reloadCalls, initialReloads + 1);
+    } finally {
+      reads.accounts = previousAccounts;
+      width = previousWidth;
+      render();
+    }
+  });
+
   await context.test('native statement import restores focus to the verified Overview return target', () => {
     const previous = { ...reads };
     const [manual] = previous.accounts.data;
@@ -3057,9 +3094,10 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   actions.get('Tools')();
   render();
   actions.get('Edit overview')();
+  const previousReloads = reloadCalls;
   actions.get('Refresh overview')();
   assert.equal(editCalls, 1);
-  assert.equal(refreshCalls, 1);
+  assert.equal(reloadCalls, previousReloads + 1);
   refreshing = true;
   assert.match(render(), /Refreshing overview…/);
   assert.equal(buttons.get('Refreshing overview…').disabled, true);
@@ -4126,6 +4164,8 @@ test('Overview shows one amount before and after the first balance date, with ra
   const recorded = (data, overrides = {}) => render({ data, noBalanceHistory: false, todayBalance: undefined, ...overrides });
   const withHistory = recorded([firstObservation]);
   assert.match(withHistory, /Up to five years of history.*Recorded December 21, 2026.*\$4,321\.98.*A second balance date starts the trend.*Add earlier balances.*View accounts/);
+  const fromBank = recorded([firstObservation], { includesBankBalances: true });
+  assert.match(fromBank, /Recorded December 21, 2026.*Bank balance dates show when Mintea recorded the amounts/);
   assert.equal(withHistory.match(/\$4,321\.98/g).length, 1);
   assert.doesNotMatch(withHistory, /Update today’s balance|Current total|Latest assets|data-chart/);
   assert.ok(actionKeys.get(todayTrigger));

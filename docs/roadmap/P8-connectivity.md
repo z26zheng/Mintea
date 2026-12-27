@@ -677,6 +677,12 @@ accounts in the file still need review and puts **Choose another account
 from this file** first. You can close the importer with **Done**. Repeat
 an import to check duplicate handling before accepting any additional entries.
 
+Choose **View period in Reports** on a confirmed file receipt to see activity
+in that currency across your accessible accounts. The dates span the saved
+rows visible in Activity. Skipped rows and possible matches left out of the
+import do not extend the range. If another source has an unfinished mapping,
+choose whether to keep editing before leaving for Reports.
+
 Account and card numbers are masked in the review. An account identifier
 or name takes priority over an optional card column. A row without a card
 can still belong to an identified account. If a name points to conflicting

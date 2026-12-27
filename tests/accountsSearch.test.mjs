@@ -30,6 +30,7 @@ function accountsPage(rows, width = 390, fontScale = 1) {
   const scrolls = [];
   const layoutEffects = [];
   const refetches = [];
+  const refreshActions = [];
   const reads = {};
   let receipt = { outcome: null, revision: 0 };
   let enrollmentPaused = false;
@@ -92,7 +93,9 @@ function accountsPage(rows, width = 390, fontScale = 1) {
     '../../lib/overview': overview,
     '../../components/AppNavigation': types('ProfileShortcut'),
     '../../components/ui': types('Badge Button Card Divider ErrorNotice IconBadge IconButton Loading Money PageHeader Row Screen'),
-    '../../components/AccountRefresh': { ...types('RefreshFeedback'), useAccountRefresh: () => ({}) },
+    '../../components/AccountRefresh': { ...types('RefreshFeedback'), useAccountRefresh: () => ({
+      reload: () => refreshActions.push('saved'), refresh: () => refreshActions.push('banks'),
+    }) },
     '../../components/RecentManualAccountRecovery': types('RecentManualAccountRecovery'),
     '../../components/accounts/AccountOutcomeNotice': types('AccountOutcomeNotice'),
     '../../components/accounts/CardUsageSummary': types('CardUsageSummary'),
@@ -137,7 +140,7 @@ function accountsPage(rows, width = 390, fontScale = 1) {
     };
   }
   return {
-    data, render, visits, scrolls, reads, refetches,
+    data, render, visits, scrolls, reads, refetches, refreshActions,
     setEnrollmentPause(review) { enrollmentPaused = true; exchangeReview = review; },
     confirm(outcome, revision) { receipt = { outcome, revision }; },
     setOnline(value) { online = value; },
@@ -146,6 +149,23 @@ function accountsPage(rows, width = 390, fontScale = 1) {
     openRecovery(request) { params = { ...params, ...request }; },
   };
 }
+
+test('Accounts can request bank sync explicitly while the pull gesture reloads saved data', () => {
+  for (const owner of ['reader', 'family-reader']) {
+    const page = accountsPage([account('checking', 'USD', {
+      is_manual: false, plaid_item_id: 'bank', owner_user_id: owner, visibility: 'family',
+    })]);
+    const { tree } = page.render();
+    const scroll = tree.find(({ type }) => type === 'ScrollView');
+    scroll.props.refreshControl.props.onRefresh();
+    assert.deepEqual(page.refreshActions, ['saved']);
+    const hasOwner = owner === 'reader';
+    const action = tree.find(({ props }) => props.label === (hasOwner ? 'Refresh banks' : 'Refresh accounts'));
+    assert.ok(action);
+    action.props.onPress();
+    assert.deepEqual(page.refreshActions, ['saved', hasOwner ? 'banks' : 'saved']);
+  }
+});
 
 test('Accounts uses the fitted balance for signed net worth and both subtotals', () => {
   const page = accountsPage([
