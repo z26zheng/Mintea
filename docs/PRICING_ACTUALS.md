@@ -26,7 +26,8 @@ offers, collect new evidence for the selected offer before expanding.
 
 From the repository root, use Node 22. Create a private directory outside Git,
 shared folders and CI. The starter leaves all financial totals and counts blank.
-Regenerate any older input that lacks the monthly and annual revenue breakdown.
+Regenerate inputs that contain a single `serviceSeconds` total per cadence.
+The checker now requires service time grouped by the duration of the paid term.
 
 ```sh
 umask 077
@@ -38,7 +39,7 @@ Fill in aggregates from the closed records. Set the top-level `plan` to the
 offer selected for rollout. In each month, set `plan` to the offer actually
 sold that month after checking the terms against the closed records. The check
 holds if a month's plan differs from the selected rollout. Use `null` for an
-unverified total or a month with mixed or unverified terms. Keep `source`
+unverified total or a month with mixed or unverified offers. Keep `source`
 marked `illustration` while preparing the review. Once each month is
 reconciled, set its `reconciledOn` date and change `source` to `reconciled`.
 Leave a month unreconciled while a material invoice or expense is unresolved.
@@ -97,7 +98,8 @@ separate from the underlying expense.
 | `plan` | The supported offer actually used by the paying cohort that month. Use `null` for mixed or unverified terms. |
 | `households`, `payingHouseholds` | All households with ongoing service costs and the subset receiving paid service that month. Count each household once. Include relevant inactive households and annual subscribers during their recognized service months. |
 | `grossCents` | Gross recognized Connect subscription revenue from the closed books before store commissions and refunds. Allocate every charge to its service period, including annual and partial months. Exclude tax collected on behalf of governments. |
-| `revenueByCadence.monthly`, `revenueByCadence.annual` | For each cadence, enter `households` served, `serviceSeconds` of earned paid time in the UTC month, and `grossCents` recognized from that time. Enter three zeros for a verified unused cadence. Use `null` for a total still being reconciled. |
+| `revenueByCadence.monthly`, `revenueByCadence.annual` | For each cadence, enter `households` served, `grossCents` recognized, and a `terms` array with one row per distinct paid term duration. Enter zero households, zero cents and `[]` for a verified unused cadence. Use `null` when a total or the term breakdown is still being reconciled. |
+| Each row in `terms` | `termSeconds` is the full duration from start to end of a store charge's paid term. `serviceSeconds` is the sum of the seconds of service in the closed UTC month from charges with that duration. Both are positive whole seconds. |
 | `storeFeesCents`, `lossesCents` | Recognized store and billing fees, plus refunds, chargebacks and other reconciled revenue deductions outside those fees. Record each deduction once. Enter expenses before credits. |
 | `providerCents` | Provider charges attributable to the month, including invoice minimums, calls, retained or replaced connections, legacy items and other charges. Reconcile recurring obligations to the period and enter expenses before credits. |
 | `acquisitionCents` | Actual acquisition costs assigned to the month. Include each expense once. Exclude this amount from service and overhead and leave modeled lifetime amortization out of the actuals. |
@@ -105,28 +107,41 @@ separate from the underlying expense.
 | Optional `creditsCents` | Documented credits against expenses in the closed records. Enter the aggregate once. The reported operating result includes these credits. The expansion threshold uses the margin before credits. |
 | Optional `cash` | `receivedCents` and `paidCents` are nonnegative operating cash totals for the month. Enter both or omit the object. If receipts reflect net payouts, record only additional cash payments in the outflow. |
 
-Build the cadence totals from store charges and paid service intervals. Clip
-each interval to the closed UTC month and count each elapsed second of a
-household's paid service once, even if store periods overlap. One day is
-86,400 seconds. If a household changes cadence during the month, assign the
-service time to the corresponding terms. Count that household once in each
-applicable cadence and once in `payingHouseholds`. Include paid access even
-when the household does not use the app. The checker holds for inconsistent
-household counts or service time beyond what the reported households can fit
-in the month. The cadence revenue totals must add to the independently
-reconciled `grossCents`.
+Use the store charge's service start and end timestamps to compute the full
+term duration. Clip the same interval to the closed UTC month to compute the
+earned seconds in that month. Count each second of a household's paid access
+once, even when store periods overlap or the household never opens Mintea. If
+the cadence changes, assign each second to its corresponding term. Count the
+household once per applicable cadence and once in `payingHouseholds`.
+Group the clipped seconds by cadence and full term duration. A day has
+86,400 seconds.
 
-The revenue ceiling uses the highest daily yield for each supported ticket,
-spreading $4.99 over 28 days and $49.99 over 365 days. The calculation uses
-the exact reported service seconds and allows each household's cadence
-subtotal to round up to a whole cent. Group each household's recognized
-revenue by cadence before allocating it to whole cents. For 31 complete days
-the ceiling per household is $5.53 on monthly billing or $4.25 on annual
-billing. Partial service yields a smaller ceiling. This check expects
-recognition over actual elapsed service time. Reconcile any schedule or
-rounding differences against the books before submitting the review. Record
-actual payouts in cash receipts and recognize annual charges over the earned
-service period.
+For example, a $4.99 term from October 20 to November 20 at midnight UTC
+lasts 31 days. It contributes 19 days to November, so add 1,641,600 to
+`serviceSeconds` in the November monthly row with `termSeconds` 2,678,400.
+A renewal from November 20 to December 20 contributes the remaining 11 days
+to November in the 30-day row. Together those portions earn about $4.89
+in November before rounding. A $49.99 charge with 365 paid days uses a
+31,536,000-second row. A charge whose paid term spans 366 days uses a
+31,622,400-second row. Record payouts in `cash` and allocate annual revenue
+over the earned service period.
+
+For each cadence, the checker adds the ticket price times the fraction of
+service earned in each term group using exact arithmetic. The total is a
+revenue ceiling with an allowance of less than one cent of rounding per
+household and cadence. Sum each household's earned revenue for the cadence
+before allocating whole cents. The reported cadence gross must add to the
+independently reconciled month gross. The check also holds when the reported
+household counts or service seconds do not fit.
+
+`invalid_cadence_term` indicates that a duration or the claimed service time
+cannot fit a calendar term intersecting the reporting month. The calendar
+check allows month-end billing anchors, leap years, adjacent UTC dates and
+up to one hour for daylight changes. The aggregate is a reasonableness check.
+Keep charge-level records private and reconcile actual service windows,
+rounding and any atypical store extension or nonstandard offer against those
+records. Leave that month unverified if you cannot prepare a supported
+breakdown.
 
 Operating result subtracts the six cost totals from recognized gross revenue
 and adds documented credits. Operating margin divides that result by gross.

@@ -10,28 +10,35 @@ const day = new Date('2027-01-07T01:00:00Z');
 const twoLoginPlan = 'connect-us-499-4999-2-logins-2-calls';
 const plan = 'connect-us-499-4999-3-logins-2-calls';
 const secondsPerDay = 86400;
-const noService = Object.freeze({ households: 0, serviceSeconds: 0, grossCents: 0 });
+const noService = Object.freeze({ households: 0, grossCents: 0, terms: [] });
 
 function daysInMonth(period) {
   const [year, month] = period.split('-').map(Number);
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }
 
-function withCadence(month, name = 'monthly', serviceSeconds = month.payingHouseholds * daysInMonth(month.period) * secondsPerDay) {
+function term(days, serviceSeconds) {
+  return { termSeconds: days * secondsPerDay, serviceSeconds };
+}
+
+function withCadence(month, name = 'monthly', terms) {
+  const days = daysInMonth(month.period);
+  const serviceSeconds = month.payingHouseholds * days * secondsPerDay;
   return {
     ...month,
     revenueByCadence: {
       monthly: noService,
       annual: noService,
-      [name]: { households: month.payingHouseholds, serviceSeconds, grossCents: month.grossCents },
+      [name]: { households: month.payingHouseholds, grossCents: month.grossCents,
+        terms: terms ?? (serviceSeconds ? [term(name === 'annual' ? 365 : days, serviceSeconds)] : []) },
     },
   };
 }
 
 const november = withCadence({
   period: '2026-11', plan, reconciledOn: '2026-12-06', households: 10000, payingHouseholds: 1000,
-  grossCents: 500000, storeFeesCents: 125000, lossesCents: 7500, providerCents: 100000,
-  acquisitionCents: 12500, serviceCents: 25000, overheadCents: 100000,
+  grossCents: 499000, storeFeesCents: 125000, lossesCents: 7500, providerCents: 100000,
+  acquisitionCents: 12500, serviceCents: 25000, overheadCents: 99260,
 });
 const december = withCadence({ ...november, period: '2026-12', reconciledOn: '2027-01-07', payingHouseholds: 1100 });
 const score = (...months) => evaluatePricingActuals({ source: 'reconciled', plan, months }, day);
@@ -43,17 +50,17 @@ test('orders the two latest UTC months and keeps recognized profit separate from
   assert.deepEqual(result.expectedPeriods, ['2026-11', '2026-12']);
   assert.deepEqual(result.months.map(month => month.period), result.expectedPeriods);
   assert.equal(result.months[0].adoptionPct, '10.00');
-  assert.equal(result.months[0].totalCostCents, 370000);
-  assert.equal(result.months[0].operatingResultCents, 130000);
+  assert.equal(result.months[0].totalCostCents, 369260);
+  assert.equal(result.months[0].operatingResultCents, 129740);
   assert.equal(result.months[0].operatingMarginPct, '26.00');
   assert.equal(result.months[0].netCashMovementCents, null);
   assert.equal(result.months[1].adoptionPct, '11.00');
   assert.equal(result.months[1].netCashMovementCents, -120000);
-  assert.equal(result.months[1].operatingResultCents, 130000);
+  assert.equal(result.months[1].operatingResultCents, 129740);
 });
 
 test('each month must reach the exact margin independently', () => {
-  const edge = { ...november, overheadCents: 130000 };
+  const edge = { ...november, overheadCents: 129200 };
   const exact = score(edge, december);
   assert.equal(exact.actualsPass, true);
   assert.equal(exact.months[0].operatingMarginPct, '20.00');
@@ -122,7 +129,10 @@ test('requires all cost totals and rejects malformed numbers or dates', () => {
     { ...november, providerCents: -100 }, { ...november, creditsCents: -100 },
     { ...november, creditsCents: null }, { ...november, creditsCents: 100.5 },
     { ...november, revenueByCadence: null }, { ...november, revenueByCadence: [revenueByCadence.monthly] },
-    ...[{ serviceSeconds: -1 }, { serviceSeconds: 1.5 }, { serviceSeconds: Number.MAX_SAFE_INTEGER + 1 },
+    ...[{ terms: {} }, { terms: [term(30, -1)] }, { terms: [term(30, 0)] },
+      { terms: [term(30, 1.5)] }, { terms: [term(30, Number.MAX_SAFE_INTEGER + 1)] },
+      { terms: [term(30, 1), term(30, 2)] }, { terms: [term(0, 1)] },
+      { terms: [{ ...term(30, 1), PRIVATE: true }] }, { terms: [null] },
       { households: '1000' }, { grossCents: 1_000_000_000_001 }, { expectedAnnual: 100 }].map(change => ({
       ...november, revenueByCadence: { ...revenueByCadence, monthly: { ...revenueByCadence.monthly, ...change } },
     })),
@@ -133,7 +143,7 @@ test('requires all cost totals and rejects malformed numbers or dates', () => {
   const incomplete = score({ ...november, providerCents: null }, december);
   assert.deepEqual(incomplete.blockers, ['month_1_missing_totals']);
   assert.equal(incomplete.months[0].operatingMarginPct, null);
-  for (const key of ['households', 'serviceSeconds', 'grossCents']) {
+  for (const key of ['households', 'terms', 'grossCents']) {
     const incompleteCadence = score({ ...november, revenueByCadence: { ...revenueByCadence, annual: {
       ...revenueByCadence.annual, [key]: null,
     } } }, december);
@@ -143,11 +153,11 @@ test('requires all cost totals and rejects malformed numbers or dates', () => {
 });
 
 test('reports documented credits separately from the margin needed to expand', () => {
-  const result = score({ ...november, overheadCents: 130001, creditsCents: 50000 }, december);
+  const result = score({ ...november, overheadCents: 129201, creditsCents: 49900 }, december);
   assert.deepEqual(result.blockers, ['month_1_below_margin']);
   assert.equal(result.months[0].operatingMarginPct, '29.99');
   assert.equal(result.months[0].marginBeforeCreditsPct, '19.99');
-  assert.equal(result.months[0].operatingResultCents, 149999);
+  assert.equal(result.months[0].operatingResultCents, 149699);
   assert.equal(score({ ...november, lossesCents: 0, acquisitionCents: 0, creditsCents: 100 }, december).actualsPass, true);
 });
 
@@ -157,54 +167,97 @@ test('bounds recognized revenue by service time and price for each cadence', () 
     providerCents: 1, acquisitionCents: 0, serviceCents: 1, overheadCents: 1,
   };
   const february = { ...onePayer, period: '2027-02', reconciledOn: '2027-03-05', grossCents: 499 };
-  const march = { ...onePayer, period: '2027-03', reconciledOn: '2027-04-05', grossCents: 553 };
+  const march = { ...onePayer, period: '2027-03', reconciledOn: '2027-04-05', grossCents: 546 };
   const aprilReview = (...months) => evaluatePricingActuals({
     source: 'reconciled', plan, months,
   }, new Date('2027-04-05T01:00:00Z'));
-  const monthly = month => withCadence(month);
+  const closedFebruary = withCadence(february);
   const annual = month => withCadence(month, 'annual');
-  assert.equal(aprilReview(monthly(february), monthly(march)).actualsPass, true);
-  const partial = withCadence({ ...march, grossCents: 8 }, 'monthly', 10 * 3600);
-  assert.equal(aprilReview(monthly(february), partial).actualsPass, true);
-  assert.deepEqual(aprilReview(monthly(february), withCadence({ ...march, grossCents: 9 }, 'monthly', 10 * 3600)).blockers,
+  const marchMonthly = (grossCents, terms) => withCadence({ ...march, grossCents }, 'monthly', terms);
+  // The term from February 28 ends on March 28, then a 31-day term starts.
+  const marchTerms = [term(28, 27 * secondsPerDay), term(31, 4 * secondsPerDay)];
+  assert.equal(aprilReview(closedFebruary, marchMonthly(546, marchTerms)).actualsPass, true);
+  assert.deepEqual(aprilReview(closedFebruary, marchMonthly(546, [term(28, 31 * secondsPerDay)])).blockers,
+    ['month_2_invalid_cadence_term']);
+  const partial = [term(28, 10 * 3600)];
+  assert.equal(aprilReview(closedFebruary, marchMonthly(8, partial)).actualsPass, true);
+  assert.deepEqual(aprilReview(closedFebruary, marchMonthly(9, partial)).blockers,
     ['month_2_gross_above_plan_ceiling']);
   const threePaying = { ...march, households: 3, payingHouseholds: 3, grossCents: 24 };
-  const theirService = 30 * 3600;
+  const theirTerms = [term(28, 30 * 3600)];
   // Three individually rounded eight-cent subtotals can exceed aggregate rounding.
-  assert.equal(aprilReview(monthly(february), withCadence(threePaying, 'monthly', theirService)).actualsPass, true);
-  assert.deepEqual(aprilReview(monthly(february), withCadence({ ...threePaying, grossCents: 26 }, 'monthly', theirService)).blockers,
+  assert.equal(aprilReview(closedFebruary, withCadence(threePaying, 'monthly', theirTerms)).actualsPass, true);
+  assert.deepEqual(aprilReview(closedFebruary, withCadence({ ...threePaying, grossCents: 26 }, 'monthly', theirTerms)).blockers,
+    ['month_2_gross_above_plan_ceiling']);
+  const roundedOnce = [term(28, 15 * 3600), term(31, 15 * 3600)];
+  assert.equal(aprilReview(closedFebruary, marchMonthly(22, roundedOnce)).actualsPass, true);
+  assert.deepEqual(aprilReview(closedFebruary, marchMonthly(23, roundedOnce)).blockers,
     ['month_2_gross_above_plan_ceiling']);
   const cash = { receivedCents: 4999, paidCents: 4 };
-  assert.equal(aprilReview(monthly(february), annual({ ...march, cash, grossCents: 425 })).actualsPass, true);
-  assert.deepEqual(aprilReview(monthly(february), annual({ ...march, cash, grossCents: 426 })).blockers,
+  assert.equal(aprilReview(closedFebruary, annual({ ...march, cash, grossCents: 425 })).actualsPass, true);
+  assert.deepEqual(aprilReview(closedFebruary, annual({ ...march, cash, grossCents: 426 })).blockers,
     ['month_2_gross_above_plan_ceiling']);
-  assert.deepEqual(aprilReview(monthly(february), annual({ ...march, cash, grossCents: 4999 })).blockers,
+  assert.deepEqual(aprilReview(closedFebruary, annual({ ...march, cash, grossCents: 4999 })).blockers,
     ['month_2_gross_above_plan_ceiling']);
-  assert.deepEqual(aprilReview(monthly({ ...february, grossCents: 500 }), monthly({ ...march, grossCents: 554 })).blockers, [
+  assert.deepEqual(aprilReview(withCadence({ ...february, grossCents: 500 }), marchMonthly(547, marchTerms)).blockers, [
     'month_1_gross_above_plan_ceiling', 'month_2_gross_above_plan_ceiling',
   ]);
 });
 
+test('allows leap-year renewals, restored billing anchors and daylight changes', () => {
+  const now = new Date('2028-04-05T01:00:00Z');
+  const aprilReview = (...months) => evaluatePricingActuals({ source: 'reconciled', plan, months }, now);
+  const small = {
+    ...november, households: 1, payingHouseholds: 1, storeFeesCents: 1, lossesCents: 0, providerCents: 1,
+    acquisitionCents: 0, serviceCents: 1, overheadCents: 1,
+  };
+  const february = { ...small, period: '2028-02', reconciledOn: '2028-03-05', grossCents: 397 };
+  const march = { ...small, period: '2028-03', reconciledOn: '2028-04-05', grossCents: 425 };
+  // March 1, 2027 to March 1, 2028 earns February's 29 days at the 366-day rate.
+  const leapTerm = [term(366, 29 * secondsPerDay)];
+  assert.equal(aprilReview(withCadence(february, 'annual', leapTerm), withCadence(march, 'annual')).actualsPass, true);
+  assert.deepEqual(aprilReview(withCadence({ ...february, grossCents: 398 }, 'annual', leapTerm), withCadence(march, 'annual')).blockers,
+    ['month_1_gross_above_plan_ceiling']);
+  // A March renewal and a prior April renewal can have different lengths.
+  const annualMix = [term(365, 31 * secondsPerDay), term(366, 31 * secondsPerDay)];
+  const twoAnnual = { ...march, households: 2, payingHouseholds: 2, grossCents: 849 };
+  assert.equal(aprilReview(withCadence(february, 'annual', leapTerm), withCadence(twoAnnual, 'annual', annualMix)).actualsPass, true);
+  assert.deepEqual(aprilReview(withCadence(february, 'annual', leapTerm),
+    withCadence({ ...twoAnnual, grossCents: 850 }, 'annual', annualMix)).blockers, ['month_2_gross_above_plan_ceiling']);
+  // An original 31st anchor renews on February 29, then resumes on March 31.
+  const restored = [term(31, 30 * secondsPerDay), term(30, secondsPerDay)];
+  const daylight = [{ termSeconds: 31 * secondsPerDay - 3600, serviceSeconds: 30 * secondsPerDay },
+    term(30, secondsPerDay)];
+  const monthlyFebruary = withCadence({ ...february, grossCents: 499 });
+  assert.equal(aprilReview(monthlyFebruary, withCadence({ ...march, grossCents: 500 }, 'monthly', restored)).actualsPass, true);
+  assert.equal(aprilReview(monthlyFebruary, withCadence({ ...march, grossCents: 501 }, 'monthly', daylight)).actualsPass, true);
+});
+
 test('reconciles cadence cents to total gross and bounds combined service for plan switches', () => {
   const mixed = {
-    ...november, payingHouseholds: 1, grossCents: 517,
+    ...november, payingHouseholds: 1, grossCents: 487,
     storeFeesCents: 1, providerCents: 1, serviceCents: 1, overheadCents: 1, lossesCents: 0, acquisitionCents: 0,
     revenueByCadence: {
-      monthly: { households: 1, serviceSeconds: 25.5 * secondsPerDay, grossCents: 455 },
-      annual: { households: 1, serviceSeconds: 4.5 * secondsPerDay, grossCents: 62 },
+      monthly: { households: 1, grossCents: 425, terms: [term(30, 25.5 * secondsPerDay)] },
+      annual: { households: 1, grossCents: 62, terms: [term(365, 4.5 * secondsPerDay)] },
     },
   };
   assert.equal(score(mixed, december).actualsPass, true);
-  assert.deepEqual(score({ ...mixed, grossCents: 518 }, december).blockers, ['month_1_gross_cadence_mismatch']);
+  assert.deepEqual(score({ ...mixed, grossCents: 488 }, december).blockers, ['month_1_gross_cadence_mismatch']);
   const annual = mixed.revenueByCadence.annual;
-  for (const change of [{ serviceSeconds: annual.serviceSeconds + 1 }, { households: 2 }, { serviceSeconds: 0 }]) {
+  for (const change of [{ terms: [term(365, 4.5 * secondsPerDay + 1)] }, { households: 2 }, { terms: [] }]) {
     const over = { ...mixed, revenueByCadence: { ...mixed.revenueByCadence, annual: { ...annual, ...change } } };
     assert.deepEqual(score(over, december).blockers, ['month_1_inconsistent_cadence_service']);
   }
   assert.deepEqual(score({ ...mixed, payingHouseholds: 3 }, december).blockers, ['month_1_inconsistent_cadence_service']);
+  const noTimeToSwitch = { ...mixed, payingHouseholds: 2, revenueByCadence: {
+    monthly: { ...mixed.revenueByCadence.monthly, terms: [term(30, 30 * secondsPerDay)] },
+    annual: { ...annual, households: 2 },
+  } };
+  assert.deepEqual(score(noTimeToSwitch, december).blockers, ['month_1_inconsistent_cadence_service']);
   const allMonthly = withCadence(mixed);
   const allGrossAssignedMonthly = { ...mixed, revenueByCadence: { ...mixed.revenueByCadence,
-    monthly: { ...mixed.revenueByCadence.monthly, grossCents: 517 }, annual: { ...annual, grossCents: 0 },
+    monthly: { ...mixed.revenueByCadence.monthly, grossCents: 487 }, annual: { ...annual, grossCents: 0 },
   } };
   assert.equal(score(allMonthly, december).actualsPass, true);
   assert.deepEqual(score(allGrossAssignedMonthly, december).blockers, ['month_1_gross_above_plan_ceiling']);
@@ -213,13 +266,14 @@ test('reconciles cadence cents to total gross and bounds combined service for pl
 test('preserves second-level bounds when sums exceed safe Number integers', () => {
   const households = 4_000_000_000;
   const serviceSeconds = households * 15 * secondsPerDay;
-  const cadence = { households, serviceSeconds, grossCents: 250000 };
+  const monthly = { households, terms: [term(30, serviceSeconds)], grossCents: 249000 };
+  const annual = { households, terms: [term(365, serviceSeconds)], grossCents: 250000 };
   const mixed = { ...november, households, payingHouseholds: households, revenueByCadence: {
-    monthly: cadence, annual: cadence,
+    monthly, annual,
   } };
   assert.equal(score(mixed, december).actualsPass, true);
   assert.deepEqual(score({ ...mixed, revenueByCadence: {
-    monthly: cadence, annual: { ...cadence, serviceSeconds: serviceSeconds + 1 },
+    monthly, annual: { ...annual, terms: [term(365, serviceSeconds + 1)] },
   } }, december).blockers, ['month_1_inconsistent_cadence_service']);
 });
 
@@ -257,6 +311,30 @@ test('annual prepayments below the old monthly ceiling cannot pass a rollout bel
   const recognized = evaluatePricingActuals(actuals, now);
   assert.deepEqual(recognized.months.map(month => month.marginBeforeCreditsPct), ['8.14', '5.08']);
   assert.deepEqual(recognized.blockers, ['month_1_below_margin', 'month_2_below_margin']);
+});
+
+test('overstated monthly revenue cannot turn two under-margin months into a passing rollout', () => {
+  const now = new Date('2026-12-27T16:52:51Z');
+  const monthlyPilotMonth = (period, reconciledOn, grossCents, termDays) => withCadence({
+    ...november, period, reconciledOn, plan: twoLoginPlan, grossCents,
+    lossesCents: 12000, acquisitionCents: 28000, serviceCents: 60000, overheadCents: 100000,
+  }, 'monthly', [term(termDays, 1000 * daysInMonth(period) * secondsPerDay)]);
+  const run = (october, novemberMonth) => checkPricingRollout({
+    forecast: forecast({ paying: 1000, includedItems: 2, monthlyBillableItemsCap: 2, reserveBudgetUsd: 10210 }, now),
+    actuals: { source: 'reconciled', plan: twoLoginPlan, months: [october, novemberMonth] },
+  }, now);
+  assert.deepEqual(run(
+    monthlyPilotMonth('2026-10', '2026-11-02', 499000, 31),
+    monthlyPilotMonth('2026-11', '2026-12-02', 499000, 30),
+  ), { rolloutPass: false, blockers: ['actuals_month_1_below_margin', 'actuals_month_2_below_margin'] });
+  assert.deepEqual(run(
+    monthlyPilotMonth('2026-10', '2026-11-02', 553000, 31),
+    monthlyPilotMonth('2026-11', '2026-12-02', 535000, 30),
+  ), { rolloutPass: false, blockers: ['actuals_month_1_gross_above_plan_ceiling', 'actuals_month_2_gross_above_plan_ceiling'] });
+  assert.deepEqual(run(
+    monthlyPilotMonth('2026-10', '2026-11-02', 553000, 28),
+    monthlyPilotMonth('2026-11', '2026-12-02', 535000, 28),
+  ), { rolloutPass: false, blockers: ['actuals_month_1_invalid_cadence_term', 'actuals_month_2_invalid_cadence_term'] });
 });
 
 test('expansion checks every reviewed price and allowance against the reconciled cohort', () => {
@@ -327,7 +405,11 @@ test('both CLI checks hold on annual prepayments and reject the old input form',
       prefix + 'month_1_gross_above_plan_ceiling', prefix + 'month_2_gross_above_plan_ceiling',
     ] });
   }
-  for (const month of actuals.months) delete month.revenueByCadence;
+  for (const month of actuals.months) {
+    const annual = month.revenueByCadence.annual;
+    annual.serviceSeconds = annual.terms[0].serviceSeconds;
+    delete annual.terms;
+  }
   for (const { mode, payload } of checks) {
     const result = cli(mode, JSON.stringify(payload));
     assert.equal(result.status, 2);
@@ -347,7 +429,7 @@ test('CLI refuses its example and limits check output to a decision and blocker 
   });
   const starter = JSON.parse(printed.stdout);
   for (const month of starter.months) {
-    const blank = { households: null, serviceSeconds: null, grossCents: null };
+    const blank = { households: null, grossCents: null, terms: null };
     assert.deepEqual(month.revenueByCadence, { monthly: blank, annual: blank });
   }
   starter.source = 'reconciled';

@@ -8,13 +8,15 @@ const maxCents = 1_000_000_000_000;
 // must not change the meaning of previously collected evidence.
 const monthlyPriceCents = 499n;
 const annualPriceCents = 4999n;
-const secondsPerDay = 86_400n;
+const secondsPerDay = 86_400;
+const secondsPerHour = 3_600;
 const cadenceTerms = {
-  monthly: { priceCents: monthlyPriceCents, shortestTermSeconds: 28n * secondsPerDay },
-  annual: { priceCents: annualPriceCents, shortestTermSeconds: 365n * secondsPerDay },
+  monthly: { priceCents: monthlyPriceCents, termMonths: 1 },
+  annual: { priceCents: annualPriceCents, termMonths: 12 },
 };
 const cadenceNames = Object.keys(cadenceTerms);
-const cadenceFields = ['households', 'serviceSeconds', 'grossCents'];
+const cadenceFields = ['households', 'grossCents', 'terms'];
+const termFields = ['termSeconds', 'serviceSeconds'];
 const plans = new Map([2, 3].map(logins => [
   'connect-us-' + monthlyPriceCents + '-' + annualPriceCents + '-' + logins + '-logins-2-calls',
   { monthlyUsd: Number(monthlyPriceCents) / 100, annualUsd: Number(annualPriceCents) / 100,
@@ -32,6 +34,7 @@ const record = value => value !== null && typeof value === 'object' && !Array.is
 const hasFields = (value, keys, optional = []) => record(value) &&
   keys.every(key => Object.hasOwn(value, key)) && Object.keys(value).every(key => keys.includes(key) || optional.includes(key));
 const count = value => Number.isSafeInteger(value) && value >= 0;
+const positiveCount = value => count(value) && value > 0;
 const cents = value => count(value) && value <= maxCents;
 const validPlan = value => value === null || plans.has(value);
 
@@ -46,6 +49,12 @@ function calendarDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const stamp = Date.parse(value + 'T00:00:00Z');
   return Number.isFinite(stamp) && new Date(stamp).toISOString().slice(0, 10) === value;
+}
+
+function validTerms(terms) {
+  return Array.isArray(terms) && terms.every(term => hasFields(term, termFields) &&
+    positiveCount(term.termSeconds) && positiveCount(term.serviceSeconds)) &&
+    new Set(terms.map(term => term.termSeconds)).size === terms.length;
 }
 
 function checkMonthShape(month) {
@@ -69,10 +78,10 @@ function checkMonthShape(month) {
     const cadence = month.revenueByCadence[name];
     return !hasFields(cadence, cadenceFields) ||
       (cadence.households !== null && !count(cadence.households)) ||
-      (cadence.serviceSeconds !== null && !count(cadence.serviceSeconds)) ||
-      (cadence.grossCents !== null && !cents(cadence.grossCents));
+      (cadence.grossCents !== null && !cents(cadence.grossCents)) ||
+      (cadence.terms !== null && !validTerms(cadence.terms));
   })) {
-    throw new Error('Provide the monthly and annual household counts, service seconds and recognized cents, or null totals while preparing.');
+    throw new Error('Provide monthly and annual household counts, recognized cents and distinct term durations with service seconds, or null totals while preparing.');
   }
   if (Object.hasOwn(month, 'creditsCents') && !cents(month.creditsCents)) {
     throw new Error('Use nonnegative whole USD cents for credits, or omit the field.');
@@ -93,36 +102,90 @@ function percent(numerator, denominator) {
   return (rounded < 0n ? '-' : '') + absolute / 100n + '.' + String(absolute % 100n).padStart(2, '0');
 }
 
-function grossCeiling({ households, serviceSeconds, priceCents, shortestTermSeconds }, monthSeconds) {
+// At month end a billing anchor may have been clamped to the last available
+// date. Let the next term recover that anchor when its month has room.
+function possibleTermService(period, termMonths) {
+  const monthStart = new Date(period + '-01T00:00:00Z');
+  const monthEnd = new Date(monthStart);
+  monthEnd.setUTCMonth(monthEnd.getUTCMonth() + 1);
+  const start = new Date(monthStart);
+  start.setUTCMonth(start.getUTCMonth() - termMonths, 0);
+  const dayMs = secondsPerDay * 1000;
+  const coverage = new Map();
+  for (; start <= monthEnd; start.setUTCDate(start.getUTCDate() + 1)) {
+    const startMonthEnd = new Date(start);
+    startMonthEnd.setUTCMonth(start.getUTCMonth() + 1, 0);
+    const startDay = start.getUTCDate();
+    const lastAnchor = startDay === startMonthEnd.getUTCDate() ? 31 : startDay;
+    const end = new Date(start);
+    end.setUTCMonth(start.getUTCMonth() + termMonths + 1, 0);
+    const endMonthLastDay = end.getUTCDate();
+    for (let anchor = startDay; anchor <= lastAnchor; anchor++) {
+      end.setUTCDate(Math.min(anchor, endMonthLastDay));
+      // Any local billing time may land on the adjacent UTC date. Keep
+      // that allowance and bound the coverage within the reporting month.
+      const first = Math.max(monthStart.getTime(), start.getTime() - dayMs);
+      const last = Math.min(monthEnd.getTime(), end.getTime() + 2 * dayMs);
+      if (first >= last) continue;
+      const duration = (end.getTime() - start.getTime()) / 1000;
+      const prior = coverage.get(duration);
+      coverage.set(duration, prior ?
+        { first: Math.min(prior.first, first), last: Math.max(prior.last, last) } : { first, last });
+    }
+  }
+  return coverage;
+}
+
+function grossCeiling({ households, priceCents, terms }, monthSeconds) {
   if (households === 0n) return 0n;
-  const roundUp = seconds => (priceCents * seconds + shortestTermSeconds - 1n) / shortestTermSeconds;
-  // Each household's cadence subtotal may round up by less than one cent.
-  // Also enforce the largest possible whole-month subtotal per household.
-  const byService = roundUp(serviceSeconds) + households - 1n;
-  const byHousehold = households * roundUp(monthSeconds);
+  const roundUp = (numerator, denominator) => (numerator + denominator - 1n) / denominator;
+  let numerator = 0n;
+  let denominator = 1n;
+  let shortest = BigInt(terms[0].termSeconds);
+  for (const term of terms) {
+    const duration = BigInt(term.termSeconds);
+    numerator = numerator * duration + BigInt(term.serviceSeconds) * denominator;
+    denominator *= duration;
+    if (duration < shortest) shortest = duration;
+  }
+  // Round after summing all durations. Each household may round its own
+  // cadence subtotal up, but can receive at most one month of service.
+  const byService = roundUp(priceCents * numerator, denominator) + households - 1n;
+  const byHousehold = households * roundUp(priceCents * monthSeconds, shortest);
   return byService < byHousehold ? byService : byHousehold;
 }
 
 function checkRecognizedRevenue(month, prefix, blockers) {
   const lastDay = new Date(month.period + '-01T00:00:00Z');
   lastDay.setUTCMonth(lastDay.getUTCMonth() + 1, 0);
-  const monthSeconds = BigInt(lastDay.getUTCDate()) * secondsPerDay;
+  const monthSeconds = BigInt(lastDay.getUTCDate() * secondsPerDay);
   const paying = BigInt(month.payingHouseholds);
   const cadences = cadenceNames.map(name => {
-    const { households, serviceSeconds, grossCents } = month.revenueByCadence[name];
+    const { households, terms, grossCents } = month.revenueByCadence[name];
     return {
-      ...cadenceTerms[name],
-      households: BigInt(households), serviceSeconds: BigInt(serviceSeconds), grossCents: BigInt(grossCents),
+      ...cadenceTerms[name], terms, households: BigInt(households), grossCents: BigInt(grossCents),
+      serviceSeconds: terms.reduce((sum, term) => sum + BigInt(term.serviceSeconds), 0n),
     };
   });
   const [monthly, annual] = cadences;
   if (monthly.grossCents + annual.grossCents !== BigInt(month.grossCents)) {
     blockers.push(prefix + '_gross_cadence_mismatch');
   }
-  if (monthly.households + annual.households < paying || monthly.serviceSeconds + annual.serviceSeconds > paying * monthSeconds ||
+  const sharedHouseholds = monthly.households + annual.households - paying;
+  if (sharedHouseholds < 0n || monthly.serviceSeconds + annual.serviceSeconds > paying * monthSeconds ||
       cadences.some(({ households, serviceSeconds }) => households > paying ||
-        serviceSeconds < households || serviceSeconds > households * monthSeconds)) {
+        serviceSeconds < households || serviceSeconds > households * monthSeconds - sharedHouseholds)) {
     blockers.push(prefix + '_inconsistent_cadence_service');
+    return;
+  }
+  const implausibleDuration = cadences.some(({ termMonths, terms, households }) => {
+    if (!terms.length) return false;
+    const possible = [...possibleTermService(month.period, termMonths)];
+    return terms.some(({ termSeconds, serviceSeconds }) => !possible.some(([duration, { first, last }]) =>
+      Math.abs(termSeconds - duration) <= secondsPerHour && BigInt(serviceSeconds) <= households * BigInt((last - first) / 1000)));
+  });
+  if (implausibleDuration) {
+    blockers.push(prefix + '_invalid_cadence_term');
     return;
   }
   if (cadences.some(cadence => cadence.grossCents > grossCeiling(cadence, monthSeconds))) {
