@@ -127,6 +127,7 @@ test('requests to import a file or edit a saved rule lead to the action and its 
 test('the public import guide explains what a migration CSV brings over', () => {
   const topic = guideTopic('help', 'import');
   const answer = topic.paragraphs.join(' ');
+  assert.match(answer, /Plan next import.*Monthly for 6 months.*Review the dates and import the calendar file yourself/);
   assert.match(answer, /File imports are free and work without bank linking.*transaction CSV from your bank, Monarch Money or Rocket Money/);
   assert.match(answer, /review one account at a time.*keep matching categories after preview.*Notes and tags stay in your file.*Enter balances separately/);
   assert.equal(workspaceCommands.find(({ id }) => id === topic.command)?.href, '/import');

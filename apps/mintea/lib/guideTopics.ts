@@ -59,6 +59,7 @@ const help: readonly GuideTopic[] = [
       'Imported card payments count as transfers even if you have no checking account in Mintea. You can link each card payment to its bank withdrawal in Activity. Refunds and credits reduce spending. Choose the original purchase category in Activity to reduce spending in that category. The import does not update your balance.',
       'If a bank posts a second copy, choose Review overlaps in Import transactions. You can compare purchases, refunds and card payments, plus some deposits and refunds in linked checking and savings accounts. If no match appears, check Activity. Compare both entries with your statement before hiding an extra copy. The bank entry stays visible. You can undo a hide.',
       'Choose the original account in the statement’s currency. For CSV, match the columns and check the dates and amount signs. Review possible duplicates and charges that may still be pending before importing.',
+      'When Plan next import appears after a completed statement import, choose one check-in or Monthly for 6 months. Review the dates and import the calendar file yourself. You still need to download and import each statement.',
     ], command: 'import',
   },
   {
