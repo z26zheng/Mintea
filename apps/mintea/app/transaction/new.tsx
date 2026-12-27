@@ -971,6 +971,11 @@ function NewTransaction() {
               error={attempted ? descriptionError : undefined}
             />
 
+            {!isTransfer && source?.is_manual && source.owner_user_id === ownerId && source.visibility === 'private' &&
+            (source.type === 'depository' || source.type === 'credit') ? (
+              <Text className="text-xs leading-5 text-ink-600 dark:text-ink-400">Matching rules can fill in missing details when you save.</Text>
+            ) : null}
+
             {!isTransfer && !isRefund ? categoryField : null}
 
             <Pressable

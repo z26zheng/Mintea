@@ -53,8 +53,11 @@ export function RuleSettingsPanel({ rule, currency, disabled, onBusyChange, onCl
   const highInvalid = Boolean(maximum.trim()) && (high === null || high < 0);
   const reversed = low !== null && high !== null && low > high;
   const suppliedCurrency = currencyInput.trim().toUpperCase();
-  const unit = suppliedCurrency || (wantsRange ? currency : undefined);
-  const invalidCurrency = Boolean(suppliedCurrency) && !/^[A-Z]{3}$/.test(suppliedCurrency);
+  // Manual entries and reviewed statement rows always use the account currency.
+  const unit = rule.manual_account_only ? currency : suppliedCurrency || (wantsRange ? currency : undefined);
+  const invalidCurrency = rule.manual_account_only
+    ? !unit || !/^[A-Z]{3}$/.test(unit)
+    : Boolean(suppliedCurrency) && !/^[A-Z]{3}$/.test(suppliedCurrency);
   const hasAction = flagForReview || rule.merchant_id || rule.category_id || rule.tag_id;
   const changed = direction !== rule.match_direction || low !== rule.match_min_cents ||
     high !== rule.match_max_cents || (unit ?? null) !== rule.match_currency || flagForReview !== Boolean(rule.flag_for_review);
@@ -77,12 +80,23 @@ export function RuleSettingsPanel({ rule, currency, disabled, onBusyChange, onCl
 
   return (
     <View className={panelClass}>
-      <Text className={bodyClass}>Narrow the exact bank-description match. These settings apply to future transactions.</Text>
+      <Text className={bodyClass}>{rule.manual_account_only
+        ? 'Narrow the exact description match for future manual entries and file imports on this private account.'
+        : 'Narrow the exact bank-description match. These settings apply to future transactions.'}</Text>
       <Text className="text-sm font-medium text-ink-800 dark:text-ink-200">Direction</Text>
       <SegmentedControl options={DIRECTIONS} value={direction} disabled={locked} onChange={setDirection} />
-      <Field label="Currency code (optional)" value={currencyInput} onChangeText={(value) => setCurrencyInput(value.toUpperCase())}
-        autoCapitalize="characters" autoCorrect={false} maxLength={3} editable={!locked}
-        placeholder={(wantsRange && currency) || 'Any currency'} error={invalidCurrency ? 'Enter a three-letter currency code.' : undefined} />
+      {rule.manual_account_only ? (
+        <Text className={bodyClass} accessibilityRole={invalidCurrency ? 'alert' : undefined}>
+          {invalidCurrency ? 'Refresh this account to verify its currency before saving.'
+            : rule.match_currency && unit !== rule.match_currency
+              ? `This account uses ${unit}. Review the amounts before saving. They won’t be converted from ${rule.match_currency}.`
+              : `This account uses ${unit}.`}
+        </Text>
+      ) : (
+        <Field label="Currency code (optional)" value={currencyInput} onChangeText={(value) => setCurrencyInput(value.toUpperCase())}
+          autoCapitalize="characters" autoCorrect={false} maxLength={3} editable={!locked}
+          placeholder={(wantsRange && currency) || 'Any currency'} error={invalidCurrency ? 'Enter a three-letter currency code.' : undefined} />
+      )}
       <View className="flex-row flex-wrap gap-3">
         <Field label={unit ? 'Minimum (' + unit + ')' : 'Minimum amount'} value={minimum} onChangeText={setMinimum}
           className="min-w-[110px] flex-1" maxLength={24} inputMode="decimal" editable={!locked} placeholder="Any"
@@ -159,7 +173,8 @@ export function RuleTagPanel({ target, tags, disabled, onBusyChange, onClose, on
           <Text className={bodyClass}>{target.source.account_name}</Text>
         </View>
       ) : null}
-      <Text className={bodyClass}>{originalRule ? 'Add one existing tag to matching posted activity on this account.'
+      <Text className={bodyClass}>{originalRule?.manual_account_only ? 'Add one existing tag to future matching manual entries and file imports on this account.'
+        : originalRule ? 'Add one existing tag to matching posted activity on this account.'
         : 'Add a tag or flag matching posted transactions for review on this account.'}</Text>
       {tags.length > 8 ? <Field label="Find a tag" value={search} onChangeText={setSearch} editable={!locked} /> : null}
       <View accessibilityRole="radiogroup" accessibilityLabel="Rule tag"

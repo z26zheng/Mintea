@@ -539,7 +539,8 @@ test('a failed security-check exit cannot restore access from the old credential
   assert.equal(view.render().session, null);
 });
 
-test('a failed browser exit covers active, restored and new tabs for the same login only', async () => {
+test('a failed browser exit covers active, restored and new tabs for the same login only', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const status of ['signed-out', 'switch-account']) {
     const sharedItems = new Map();
     const login = randomUUID();
@@ -591,6 +592,12 @@ test('a failed browser exit covers active, restored and new tabs for the same lo
     await assert.rejects(fresh.render().signOut(), /session changed/);
     assert.equal(JSON.parse(sharedItems.get(fresh.key)).access_token, replacement.render().session.access_token);
     assert.equal(fresh.render().queryViewer, null);
+    // Run each tab's deferred storage check before the next fixture can
+    // arm its own document-wide recovery after sign-out.
+    t.mock.timers.tick(150);
+    await tick();
+    assert.equal(replacement.render().queryViewer, 'first');
+    assert.equal(replacement.render().isCurrentSession(), true);
   }
 });
 
@@ -1370,8 +1377,10 @@ test('only a confirmed web sign-out arms recovery, including when only shared st
     if (signal === 'storage') {
       view.store(null);
       view.storageChanged();
-      t.mock.timers.tick(150);
-      await tick();
+      // A removed credential covers the old reader synchronously, before
+      // the SDK or a delayed cross-tab reconciliation could run.
+      assert.equal(view.exitCommits, 1);
+      assert.equal(view.render().session, null);
     } else if (signal !== 'cold') {
       view.receive('SIGNED_OUT', null);
       await tick();

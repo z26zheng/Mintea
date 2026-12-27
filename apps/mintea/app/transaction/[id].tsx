@@ -10,7 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   accountsQuery, applyReviewedTransactionAction, BUDGET_CURRENCY, canCalculateReceiptItems, canUndoTransactionDateEdit, categoriesQuery, categoryTreeQuery, checkManualTransactionMove, editedTransferDisposition,
   fetchManualDescriptionReview, fetchManualTransactionMoveTargets, fetchManualTransferRemovalPreview, fetchPlaidRestorePreview, fetchTransactionCategorySuggestion, fetchTransactionEditorSnapshot, fetchTransactionMerchantOptions, fetchTransactionRemovalPreview, formatFullDate, formatMoney,
-  inverseTransactionEdit, isValidIsoDate, manualAccountAmountInput,
+  inverseTransactionEdit, isValidIsoDate, manualAccountAmountInput, manualAccountRuleSource,
   moveManualTransaction, parseManualAccountAmount, prepareManualTransactionMove, profileQuery, removeManualTransactionWithUndo, removeReviewedManualTransfer, replaceManualDescription, restorePlaidField, sameTransactionEditorSnapshot, sameTransactionTags,
   saveTransactionEdit, tagsQuery, transactionQuery, transferCandidatesQuery, undoManualTransactionRemoval,
   type AccountRow, type CategoryRow, type ManualDescriptionReview, type PlaidRestoreField, type PlaidRestorePreview, type ReviewedCategorySuggestion, type ReviewedManualTransactionMove, type ReviewedTransactionAction, type TagRow, type TransactionEditPatch, type TransactionEditorSnapshot,
@@ -48,6 +48,7 @@ import { TagPicker } from '../../components/TagPicker';
 import { TagList } from '../../components/TagChip';
 import { TransferMatchPanel } from '../../components/DataTrust';
 import { MerchantPicker, TransactionAutomationCard } from '../../components/SmartTransactions';
+import { ManualAccountRuleAction } from '../../components/ManualAccountRuleAction';
 import { TransactionSplitEditor, type ReceiptSplitSeed } from '../../components/TransactionSplitEditor';
 import { TransactionReceipt } from '../../components/TransactionReceipt';
 import { transactionCategoryLabel } from '../../components/transactionPresentation';
@@ -2096,6 +2097,21 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
 
   const account = accounts.data?.find((entry) => entry.id === record.account_id);
   const accountName = account ? accountChoiceLabel(account, accountQualifiers) : undefined;
+  const ruleCategoryGroup = record.category_id && categoryTree.isSuccess && !categoryTree.isPaused && !categoryTree.isPlaceholderData
+    ? categoryTree.data?.find(({ categories }) => categories.some(({ id }) => id === record.category_id)) : undefined;
+  const manualRule = isProviderTransfer(record) ? null : manualAccountRuleSource(record, account, session?.user.id, ruleCategoryGroup?.type);
+  const manualRuleReady = profile.isSuccess && !profile.isPaused && !profile.isFetching && !profile.isPlaceholderData &&
+    profile.data?.id === session?.user.id && profile.data?.household_id === record.household_id &&
+    accounts.isSuccess && !accounts.isPaused && !accounts.isFetching && !accounts.isPlaceholderData &&
+    transaction.isSuccess && !transaction.isPaused && !transaction.isFetching && !transaction.isPlaceholderData &&
+    (!record.category_id || !categoryTree.isFetching) && focused && online && !busy && !dirty && !stale && !staleSnapshot && !activeDialog && !picker;
+  function canReviewManualRule() {
+    if (!form || !account || !manualRuleReady || !isCurrentSession() || !editorAccessIsCurrent(accountAccess) || latestForm.current !== form) return false;
+    const verified = queryClient.getQueryState<AccountRow[]>(accountQuery.queryKey);
+    return verified?.status === 'success' && verified.fetchStatus === 'idle' && !verified.isInvalidated &&
+      Boolean(verified.data?.some((candidate) => candidate.id === account.id && candidate.updated_at === account.updated_at)) &&
+      canCommit(form.baseline);
+  }
   // The allocation read already requires a visible parent in the same account.
   // The original editor independently checks its own snapshot and split revisions.
   const splitParentId = session && account && account.household_id === record.household_id && !account.deleted_at &&
@@ -2591,6 +2607,13 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
                 onPress={() => setPicker('tags')} disabled={busy}>
                 {selectedTags.length && selectedTags.length === draft.tags.length ? <TagList tags={selectedTags} size="base" /> : null}
               </EditorChoice>
+              {manualRule && account && accountName ? <ManualAccountRuleAction key={`${record.id}:${record.updated_at}`}
+                source={manualRule} accountName={accountName} accountRevision={account.updated_at}
+                merchant={merchants.isSuccess && !merchants.isPaused && !merchants.isFetching && !merchants.isPlaceholderData
+                  ? merchants.data?.find(({ id }) => id === record.merchant_id)?.name : undefined}
+                category={ruleCategoryGroup?.categories.find(({ id }) => id === record.category_id)?.name}
+                tags={tags.isSuccess && !tags.isPaused && !tags.isFetching && !tags.isPlaceholderData ? tags.data ?? [] : []}
+                disabled={!manualRuleReady} hasUnsavedEdits={review.unsaved} canContinue={canReviewManualRule} /> : null}
               {account?.visibility === 'family' && session && !record.is_hidden && !record.transfer_pair_id ? (
                 <FamilyTransactionAttribution key={record.id} client={client} transactionId={record.id} readerId={session.user.id}
                   direction={record.amount_cents < 0 ? 'out' : record.amount_cents > 0 ? 'in' : null} disabled={busy || dirty || staleSnapshot} />

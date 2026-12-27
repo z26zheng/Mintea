@@ -15,9 +15,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261227080000` and the exact build
-revision on the schema and Edge Functions. A clean database has 289 migration
-records. A project with the [Family preview](#family-preview-history) has 292.
+The current candidate requires contract `20261227090000` and the exact build
+revision on the schema and Edge Functions. A clean database has 290 migration
+records. A project with the [Family preview](#family-preview-history) has 293.
 
 Track [each integration's production approval](PRODUCTION_INTEGRATIONS.md)
 separately from the release revision. A deployed worker can be disabled,
@@ -267,7 +267,7 @@ corrupt file and a revoked Storage grant.
 
 The final restore checks the owner's Auth identity link, owner and Family
 visibility, denial for an unrelated reader and the bytes behind the Storage
-metadata. The upgrade to 292 records must preserve the original migration
+metadata. The upgrade to 293 records must preserve the original migration
 versions, names and SQL. Each fixture migration uses one statement array
 entry containing the full SQL file. Use the CLI rehearsal to check its own
 statement splitting. The test discards both clusters, files, archives and
@@ -702,7 +702,11 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    revisions. Check [recurring exposure](BANK_COST_RECONCILIATION.md)
    before approving a separate [pilot](PLAID_PILOT_BUDGET.md). A local
    count cannot establish the provider’s remaining quota.
-   Require `20261227080000` and a cleared deployment revision before
+   Apply [private manual rules](../supabase/migrations/20261227090000_manual_account_rules.sql).
+   Check a lost save reply, a matching manual entry and QFX import, and
+   an explicitly chosen CSV category. Recheck owner-only access from both
+   old and current rule editors after sharing. Verify the four file writers.
+   Require `20261227090000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -917,7 +921,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    all 17 Edge preflights. The push scheduler and email feedback handler
    return the release header on an empty response without reading credentials,
    processing an event or sending anything. Each result must equal
-   `20261227080000@<full commit SHA>` for the exact build.
+   `20261227090000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait

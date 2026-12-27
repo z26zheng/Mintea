@@ -35,10 +35,10 @@ function conditionLabel(rule: TransactionRuleRow): string {
 }
 
 function TransactionRules() {
-  const { client, session } = useAuth();
+  const { client, session, isCurrentSession } = useAuth();
   const focused = useIsFocused();
   const router = useRouter();
-  const { tagSource } = useLocalSearchParams<{ tagSource?: string }>();
+  const { tagSource, ruleId } = useLocalSearchParams<{ tagSource?: string; ruleId?: string }>();
   const dismiss = useDismiss('/(tabs)/settings');
   const cache = useQueryClient();
   const { isLarge } = useBreakpoint();
@@ -89,11 +89,16 @@ function TransactionRules() {
     networkMode: 'always',
     mutationFn: async (input: { rule: TransactionRuleRow; action: 'delete'; panelId: number }
       | { rule: TransactionRuleRow; action: 'toggle'; enabled: boolean }) => {
+      if (!isCurrentSession()) throw new Error('Your sign-in changed. Reopen the rule before making changes.');
       if (input.action === 'delete') await deleteTransactionRule(client, input.rule.id, input.rule.updated_at);
       else await setTransactionRuleEnabled(client, input.rule.id, input.enabled, input.rule.updated_at);
     },
     onSuccess: async (_, input) => {
-      if (input.action === 'delete') closePanel(input.panelId, true);
+      if (!isCurrentSession()) return;
+      if (input.action === 'delete') {
+        closePanel(input.panelId, true);
+        if (input.rule.id === ruleId) router.setParams({ ruleId: undefined });
+      }
       await refresh();
     },
     onSettled: (_, _error, input) => {
@@ -111,14 +116,17 @@ function TransactionRules() {
   const needle = search.trim().toLowerCase();
   const activeRules = (rules.data ?? []).filter((rule) => {
     const account = accountById.get(rule.account_id ?? '');
-    return account && !account.is_hidden && !account.deleted_at && !account.merged_into_account_id;
+    return account && !account.is_hidden && !account.deleted_at && !account.merged_into_account_id &&
+      (!rule.manual_account_only || account.owner_user_id === session?.user.id);
   });
-  const filtered = activeRules.filter((rule) => !needle ||
+  const filtered = activeRules.filter((rule) => ruleId ? rule.id === ruleId : !needle ||
     [rule.match_description, rule.name, rule.tag_id ? tagById.get(rule.tag_id)?.name : undefined, accountById.get(rule.account_id ?? '')?.name]
       .some((value) => value?.toLowerCase().includes(needle)));
   const queryError = rules.error ?? merchants.error ?? categories.error ?? accounts.error ?? tags.error;
   const isPending = rules.isPending || merchants.isPending || categories.isPending || accounts.isPending || tags.isPending;
   const unavailable = accounts.isError || rules.isError || accounts.isPaused || rules.isPaused;
+  const manualRuleReady = focused && checked && !unavailable && rules.isSuccess && !rules.isFetching && !rules.isPlaceholderData &&
+    accounts.isSuccess && !accounts.isFetching && !accounts.isPlaceholderData && isCurrentSession();
   const sourceReady = !tagSource || Boolean(source && (!source.rule_id || sourceRule));
 
   function showPanel(panel: RulePanel, source?: OpenRulePanel['source']) {
@@ -157,7 +165,7 @@ function TransactionRules() {
   const currentRule = open && 'rule' in open ? activeRules.find((rule) => rule.id === open.rule.id) : undefined;
   const panelMatchesRoute = Boolean(open && (!open.source || tagSource === open.source.transactionId));
   const panelVerified = checked && !unavailable && !isPending && (!open?.source || sourceReady)
-    && (open?.section === 'new' || Boolean(currentRule));
+    && (open?.section === 'new' || Boolean(currentRule && (!currentRule.manual_account_only || manualRuleReady)));
   const stale = Boolean(open && (open.source && source?.source_revision !== open.source.revision
     || 'rule' in open && currentRule?.updated_at !== open.rule.updated_at
     || open.section === 'conditions' && open.currency !== accountById.get(open.rule.account_id ?? '')?.currency));
@@ -187,10 +195,12 @@ function TransactionRules() {
                 }} />
               ) : <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">Checking this transaction…</Text>
           ) : null}
-          <View className={isLarge && suggestions.data?.length ? 'flex-row items-start gap-4' : 'gap-4'}>
+          <View className={isLarge && !ruleId && suggestions.data?.length ? 'flex-row items-start gap-4' : 'gap-4'}>
             <View className="min-w-0 flex-1 gap-3">
-              {activeRules.length ? <Field label="Find a rule" value={search} onChangeText={setSearch}
-                placeholder="Account, bank description, or rule name" autoCorrect={false} /> : null}
+              {ruleId ? <Button label="Show all rules" variant="secondary" className="self-start"
+                onPress={() => { setSearch(''); router.setParams({ ruleId: undefined }); }} />
+                : activeRules.length ? <Field label="Find a rule" value={search} onChangeText={setSearch}
+                  placeholder="Account, description, or rule name" autoCorrect={false} /> : null}
               {filtered.length ? filtered.map((rule) => {
                 const merchant = rule.merchant_id ? merchantById.get(rule.merchant_id) : undefined;
                 const category = rule.category_id ? categoryById.get(rule.category_id) : undefined;
@@ -204,20 +214,27 @@ function TransactionRules() {
                     tagLabel={rule.tag_id ? tagById.get(rule.tag_id)?.name : undefined}
                     accountName={account?.name ?? 'Account'}
                     conditionLabel={conditionLabel(rule)}
-                    busy={change.isPending || panelMatchesRoute}
-                    onToggle={(enabled) => change.mutate({ rule, enabled, action: 'toggle' })}
+                    unavailableManualScope={Boolean(rule.manual_account_only &&
+                      (account?.visibility !== 'private' || !account.is_manual || account.plaid_item_id || account.plaid_account_id))}
+                    busy={change.isPending || panelMatchesRoute || (rule.manual_account_only && !manualRuleReady)}
+                    onToggle={(enabled) => {
+                      if ((!rule.manual_account_only || manualRuleReady) && isCurrentSession()) change.mutate({ rule, enabled, action: 'toggle' });
+                    }}
                     onRequestDelete={() => showPanel({ section: 'delete', rule })}
                     onEditConditions={() => showPanel({ section: 'conditions', rule, currency: account?.currency })}
                     onEditTag={() => showPanel({ section: 'tag', rule })}
-                    onPreviewHistory={() => showPanel({ section: 'history', rule })}
+                    onPreviewHistory={() => { if (!rule.manual_account_only) showPanel({ section: 'history', rule }); }}
                   />
                 );
               }) : <Card>
-                <EmptyState icon="flash-outline" title={needle ? 'No matching rules' : 'No saved rules'}
-                  message={needle ? 'Try a different account or bank description.' : 'Open a posted bank transaction to set up a rule for future matches.'} />
+                <EmptyState icon="flash-outline" title={ruleId ? 'Saved rule unavailable' : needle ? 'No matching rules' : 'No saved rules'}
+                  message={ruleId ? 'Open all rules to see the ones you can manage.' : needle ? 'Try a different account or description.' :
+                    'Open a saved purchase or deposit in a private manual cash or credit card account and choose Set up a rule. For a linked account, open a posted bank transaction.'}
+                  action={ruleId || needle ? undefined : <Button label="Open Activity" variant="secondary"
+                    onPress={() => router.navigate('/(tabs)/transactions')} />} />
               </Card>}
             </View>
-            {suggestions.isSuccess && !suggestions.isPaused && !suggestions.isFetching && suggestions.data.length ? (
+            {!ruleId && suggestions.isSuccess && !suggestions.isPaused && !suggestions.isFetching && suggestions.data.length ? (
               <View className={isLarge ? 'w-[320px] shrink-0 gap-3' : 'gap-3'}>
                 <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-100">Repeated cleanups</Text>
                 {suggestions.data.map((suggestion) => (
@@ -253,7 +270,8 @@ function TransactionRules() {
             showPanel({ section: 'conditions', rule: open.rule, currency: accountById.get(open.rule.account_id ?? '')?.currency });
           } : undefined}
           onDelete={() => {
-            if (open.section !== 'delete' || stale || !panelVerified || busyPanel.current !== null) return;
+            if (open.section !== 'delete' || stale || !panelVerified || currentPanel.current?.id !== open.id ||
+                busyPanel.current !== null || !isCurrentSession()) return;
             busyPanel.current = open.id;
             change.mutate({ rule: open.rule, panelId: open.id, action: 'delete' });
           }} />

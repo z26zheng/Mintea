@@ -2052,6 +2052,14 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   {plan && selected?.is_manual ? (
                     <Text className={detailText}>Importing transactions won’t change your balance. Update it separately in Accounts.</Text>
                   ) : null}
+                  {plan && bankStatement?.format !== 'simplefin' && selected?.is_manual &&
+                    selected.visibility === 'private' && selected.owner_user_id === readerId &&
+                    !selected.plaid_item_id && !selected.plaid_account_id &&
+                    (selected.type === 'depository' || selected.type === 'credit') ? (
+                    <Text className={detailText}>{bankStatement
+                      ? 'Saved rules can fill in missing details on new transactions.'
+                      : 'Saved rules can fill in missing details on new transactions. Categories you choose here take priority.'}</Text>
+                  ) : null}
                   {selected?.visibility === 'family' ? (
                     <Text className={detailText}>Family members with access to this account can see the new transactions and their categories.</Text>
                   ) : null}

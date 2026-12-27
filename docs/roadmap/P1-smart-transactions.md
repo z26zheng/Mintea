@@ -443,6 +443,37 @@ populated household in the migration rehearsal.
 
 ## Product requirements: Smart transaction workflow
 
+### Free rules for manual accounts
+
+Save a posted purchase or deposit in your private manual bank or card
+account. Open it in Activity and select **Set up a rule**. Review the
+original description, account, direction and currency. Keep the saved
+merchant or category, choose one existing tag or flag the transaction for
+review. Select **Create rule**. No bank login is required.
+
+Rules fill missing details on future entries and new rows approved from
+CSV, OFX, QFX, CAMT and supported Apple Card files. A category or tag
+you choose takes priority. The description must match after normalizing
+case and spacing. Transfers, including marked CSV rows and Apple Card
+payments, hidden activity, pending entries, splits, linked feeds
+and SimpleFIN posting are excluded. New file imports retain the source
+transfer marker so these rows cannot be used to create a rule later.
+Older imports did not keep this marker. Check the original statement
+before creating rules from them. Existing entries keep their classifications,
+including after a retry.
+
+**Manage saved rule** opens Transaction rules. Adjust conditions, change a tag,
+pause, resume or delete. Amount limits on manual rules always use the account
+currency. Linked accounts still support foreign-currency conditions.
+If the save reply is missing, check Transaction
+rules before retrying. If an earlier rule uses this description on the
+account, manage it there before creating a rule for manual entries and
+file imports. Sharing the account pauses matching while it is
+shared. The owner retains the rule and other household members cannot see
+or edit it. Already applied details follow their transaction’s visibility.
+Accounts with saved rules do not qualify for 30-day removal recovery.
+[Database changes](../../supabase/migrations/20261227090000_manual_account_rules.sql)
+
 ### First vertical slice: merchant cleanup rules — shipped
 
 The first P1 slice makes a repeated transaction correction reusable without

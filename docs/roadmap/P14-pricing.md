@@ -104,8 +104,10 @@ or payment method. Rocket Money also offers free bank linking. Mintea
 should make that difference clear. Never advertise blanket parity or a
 guaranteed lowest price. Verify a full week on web, iOS and Android before
 publishing individual feature comparisons.
-Include a statement, a manual purchase, a future rule and an explicit
-category override in that test. Automatic bank linking must stay optional.
+The development client now supports [future rules on a private manual
+account](P1-smart-transactions.md#free-rules-for-manual-accounts).
+Include a file, a manual purchase and an explicit category override in that
+test. Automatic bank linking must stay optional.
 
 ## Where money goes
 

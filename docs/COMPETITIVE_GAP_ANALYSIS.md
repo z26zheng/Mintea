@@ -119,7 +119,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Tags | Shipped | Core | Premium |
 | Manual entry and removal | Implemented — single-account prefill, positive refund entry with an expense preview, session-bound lookup after an interrupted save, reviewed moves between eligible private manual accounts and ten-minute Undo for the latest eligible removal from Activity | Undo scope unverified | Undo scope unverified |
 | Transaction splits | Implemented — fixed, percentage and receipt items with revision checks. Allocations stay at the original purchase’s recorded time | Core | Premium |
-| Categorization rules | Implemented — merchant, category, tag and flag actions with account, text, amount, currency and direction. Review proposed changes before applying them to history | Core | Premium |
+| Categorization rules | Implemented — merchant, category, tag and review actions. [Free private account rules](roadmap/P1-smart-transactions.md#free-rules-for-manual-accounts) cover new manual entries and reviewed files. Eligible linked history has a separate preview. | Core | Premium |
 | Merchant normalization | Shipped | Core | Premium |
 | Transfer detection and pairing | Implemented — reviewed pairing, revision checks and recovery after an eligible exact bank repost | Core | Premium |
 | Bulk editing | Implemented — reviewed batches and selective undo, including tag behavior and eligible review assignments | Core | Premium |

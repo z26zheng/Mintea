@@ -1849,6 +1849,7 @@ test('a narrow Refund form previews the incoming credit and requires a verified 
   let form = screen.render();
   assert.equal(form('SegmentedControl').value, 'refund');
   assert.ok(form('Text', ({ children, accessibilityRole }) => children === 'Refund preview' && accessibilityRole === 'header'));
+  assert.ok(form('Text', ({ children }) => children === 'Matching rules can fill in missing details when you save.'));
   assert.ok(form('Text', ({ children }) => /original expense category/.test(children)));
   form('Field', 'Amount (USD)').onChangeText('5.78');
   form('Field', 'Description').onChangeText('Returned lunch');

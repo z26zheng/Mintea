@@ -257,8 +257,10 @@ test('CSV adapter uses v4 only for reviewed choices and never falls back after a
     calls.push({ name, args });
     return { single: async () => name.endsWith('_v4') ? { error: { code: 'PGRST202' } } : { data: preview } };
   } };
-  const input = { accountId: account, currency: 'CAD', rows: [{ line: 2, date, description: 'Purchase', amountCents: -1000,
-    notes: 'private', tags: ['private'], sourceCategory: 'private' }] };
+  const input = { accountId: account, currency: 'CAD', rows: [
+    { line: 2, date, description: 'Purchase', amountCents: -1000, notes: 'private', tags: ['private'], sourceCategory: 'private' },
+    { line: 3, date, description: 'Transfer', amountCents: -2000, transferCandidate: true },
+  ] };
   const approval = { approved: [2], reviewedPossible: [], reviewedPending: [], overrides: [] };
   await prepareCsvImport(client, input);
   await prepareCsvImport(client, input, { ...approval, categoryReview: { destination: reviewedDestination, assignments: [] } });
@@ -270,6 +272,10 @@ test('CSV adapter uses v4 only for reviewed choices and never falls back after a
   ]);
   assert.doesNotMatch(JSON.stringify(calls).replace('"visibility":"private"', ''), /private/);
   assert.equal(calls[2].args.p_category_review.assignments[0].category_id, categoryId);
+  for (const { args } of calls) {
+    assert.equal(args.p_rows[0].transfer_candidate, undefined);
+    assert.equal(args.p_rows[1].transfer_candidate, true);
+  }
 });
 
 test('one multi-account file can be reviewed and retried independently on each existing destination', () => withDb(async (db) => {

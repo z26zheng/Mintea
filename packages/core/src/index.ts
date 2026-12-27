@@ -10,6 +10,7 @@ export * from './types/database';
 
 export * from './domain/money';
 export * from './domain/manualAccounts';
+export * from './domain/manualAccountRule';
 export * from './domain/statementReconciliation';
 export * from './domain/balanceHistory';
 export * from './domain/splits';

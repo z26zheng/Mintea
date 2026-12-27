@@ -534,6 +534,8 @@ export type TransactionRow = {
   /** Bank-generated reconciliation entry for a changed split total. */
   plaid_split_adjustment: boolean;
   transfer_pair_id: string | null;
+  /** The import source identified this entry as a transfer. */
+  source_transfer: boolean;
   plaid_category: Json | null;
   created_at: string;
   updated_at: string;
@@ -577,6 +579,7 @@ export type TransactionRuleRow = {
   enabled: boolean;
   historical_application_count: number;
   last_applied_at: string | null;
+  manual_account_only: boolean;
   created_at: string;
   updated_at: string;
 };
@@ -1349,6 +1352,7 @@ export type Database = {
         | 'category_overridden'
         | 'review_overridden'
         | 'merchant_overridden'
+        | 'source_transfer'
         | 'deleted_at'
         | 'parent_id'
         | 'has_splits'
@@ -1375,6 +1379,7 @@ export type Database = {
         | 'flag_for_review'
         | 'historical_application_count'
         | 'last_applied_at'
+        | 'manual_account_only'
         | Timestamps
       >;
       saved_reports: TableDef<SavedReportRow, 'id' | Timestamps>;
@@ -2340,6 +2345,17 @@ export type Database = {
           p_apply_to_existing?: boolean;
         };
         Returns: TransactionRuleApplyResultRow[];
+      };
+      read_manual_account_rule: {
+        Args: { p_transaction_id: string; p_source_revision: string };
+        Returns: Pick<TransactionRuleRow, 'id' | 'manual_account_only'>[];
+      };
+      create_manual_account_rule: {
+        Args: {
+          p_transaction_id: string; p_source_revision: string; p_account_id: string; p_match_description: string;
+          p_merchant_id: string | null; p_category_id: string | null; p_tag_id: string | null; p_flag_for_review: boolean;
+        };
+        Returns: string;
       };
       create_manual_account: {
         Args: {
