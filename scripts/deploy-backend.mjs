@@ -9,7 +9,7 @@ import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import project from './production-supabase.json' with { type: 'json' };
-import { balanceCoverageGuard, plaidBalanceCostGuard } from './release/balance-coverage.mjs';
+import { balanceCoverageGuard, plaidBalanceCostGuard, propertyEstimateGuard } from './release/balance-coverage.mjs';
 import { categorySuggestionGuard } from './release/category-suggestion.mjs';
 import { manualRuleGuard, manualRulesApplied, withManualRules } from './release/manual-account-rules.mjs';
 import { checkMigrationHistory, pushMigrations } from './release/migration-history.mjs';
@@ -1683,6 +1683,7 @@ export const releasedSchemaSql = `
     ) as balance_history_export_guard,
     (${balanceCoverageGuard(migrationDigest)}) as balance_coverage_guard,
     (${plaidBalanceCostGuard(migrationDigest)}) as plaid_balance_cost_guard,
+    (${propertyEstimateGuard(migrationDigest)}) as property_estimate_guard,
     (${transactionMoveGuard(migrationDigest)}) as transaction_move_check_guard,
     exists (select 1 from supabase_migrations.schema_migrations where version = '20261226011000')
     and not exists (
@@ -1994,6 +1995,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].plaid_balance_cost_guard !== true) {
     throw new DeploymentError('Could not verify the production Plaid balance limits and private usage records. Keep the current workers in place.');
+  }
+  if (schema[0].property_estimate_guard !== true) {
+    throw new DeploymentError('Could not verify the property estimate limits and private usage records. Keep the current workers in place.');
   }
   if (schema[0].transaction_move_check_guard !== true) {
     throw new DeploymentError('Could not verify the transaction move recovery migrations and RPCs. Keep the current workers in place.');

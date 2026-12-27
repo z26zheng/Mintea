@@ -2,11 +2,15 @@
  * refresh owned properties with saved consent and a stale valuation. */
 import { handler, json, HttpError } from '../_shared/http.ts';
 import { privatePropertyResponse, readPropertyRequest } from '../_shared/propertyProviderHttp.ts';
-import { fetchValueEstimate, requireRentCast, type ValueEstimateRequest } from '../_shared/rentcast.ts';
-import { requireCaller } from '../_shared/supabase.ts';
+import {
+  fetchValueEstimate, requireRentCast, reserveRentCastEstimate, RentCastReservationError,
+  type RentCastEstimateScope, type ValueEstimateRequest,
+} from '../_shared/rentcast.ts';
+import { requireCaller, requireCallerSession } from '../_shared/supabase.ts';
 
 type Body = {
   accountId?: unknown;
+  expectedRevision?: unknown;
   address?: unknown;
   propertyType?: unknown;
   bedrooms?: unknown;
@@ -71,7 +75,7 @@ export type PropertyValueResult = {
   errors: Array<{ accountId: string; message: string }>;
 };
 
-Deno.serve(privatePropertyResponse(handler(async (req) => {
+async function propertyValue(req: Request) {
   if (req.method !== 'POST') throw new HttpError(405, 'Use POST to request a property estimate.');
   const caller = await requireCaller(req);
   const body: Body = await readPropertyRequest(req);
@@ -79,15 +83,27 @@ Deno.serve(privatePropertyResponse(handler(async (req) => {
     .select('user_id').eq('household_id', caller.householdId).eq('user_id', caller.userId).maybeSingle();
   if (memberError || !member) throw new HttpError(403, 'Could not verify this household.');
 
+  const session = await requireCallerSession(req, caller);
+  const requestEstimate = (input: ValueEstimateRequest, scope: RentCastEstimateScope) => fetchValueEstimate(input, {
+    signal: req.signal,
+    reserve: () => reserveRentCastEstimate(caller, session, scope, req.signal),
+  });
+
   if (body.address !== undefined) {
+    if (body.accountId !== undefined || body.expectedRevision !== undefined || body.monthly !== undefined) {
+      throw new HttpError(400, 'Choose a preview or a saved property.');
+    }
     const input = previewInput(body);
-    return json({ preview: await fetchValueEstimate(input, { signal: req.signal }) });
+    return json({ preview: await requestEstimate(input, { p_mode: 'preview', p_account_id: null, p_expected_updated_at: null }) });
   }
 
   let accountId: string | undefined;
   if (body.accountId !== undefined) {
     if (typeof body.accountId !== 'string' || !UUID.test(body.accountId)) throw new HttpError(400, 'Choose a property to refresh.');
     if (body.providerConsent !== true) throw new HttpError(400, 'Confirm sharing the address with RentCast to get an estimate.');
+    if (typeof body.expectedRevision !== 'string' || !body.expectedRevision) {
+      throw new HttpError(409, 'Reopen this property in the current app before sending its address.');
+    }
     if (body.monthly !== undefined && typeof body.monthly !== 'boolean') throw new HttpError(400, 'Choose how to refresh the estimate.');
     accountId = body.accountId;
   } else if (Object.keys(body).length > 0) {
@@ -115,6 +131,11 @@ Deno.serve(privatePropertyResponse(handler(async (req) => {
   const { data, error } = await query;
   if (error) throw new HttpError(500, 'Could not load property details.');
   if (accountId && !data?.length) throw new HttpError(404, 'Property details are unavailable.');
+  // The browser and this worker read the same PostgREST timestamp. Keep
+  // microseconds so a change cannot silently reuse an earlier confirmation.
+  if (accountId && (data?.length !== 1 || data[0].updated_at !== body.expectedRevision)) {
+    throw new HttpError(409, 'The property changed before sending. Review the current details first.');
+  }
   if (!data?.length) return json(result);
 
   let processed = 0;
@@ -132,30 +153,18 @@ Deno.serve(privatePropertyResponse(handler(async (req) => {
     processed += 1;
 
     try {
-      if (!accountId) {
-        // An earlier lookup may have taken seconds. Check this property's
-        // consent and details again before disclosing its address.
-        const { data: current, error: currentError } = await caller.admin.from('property_details')
-          .select('account_id').eq('household_id', caller.householdId).eq('account_id', property.account_id)
-          .eq('updated_at', property.updated_at).not('rentcast_consent_at', 'is', null).maybeSingle();
-        if (currentError) throw new HttpError(503, 'Could not recheck consent for the estimate.');
-        if (!current) {
-          result.skipped += 1;
-          continue;
-        }
-      }
       const address = [property.address_line, property.city, property.state, property.postal_code]
         .map((part) => part?.trim()).filter(Boolean).join(', ');
       if (address.length < 7 || address.length > 300 || /[\u0000-\u001f\u007f]/.test(address)) {
         throw new HttpError(400, 'The saved address is unavailable for an estimate.');
       }
-      const estimate = await fetchValueEstimate({
+      const estimate = await requestEstimate({
         address,
         propertyType: property.property_type,
         bedrooms: property.bedrooms,
         bathrooms: property.bathrooms,
         squareFootage: property.square_footage,
-      }, { signal: req.signal });
+      }, { p_mode: accountId ? 'single' : 'bulk', p_account_id: property.account_id, p_expected_updated_at: property.updated_at });
       const { error: saveError } = await caller.admin.rpc('save_rentcast_property_value', {
         p_household_id: caller.householdId,
         p_account_id: property.account_id,
@@ -179,6 +188,14 @@ Deno.serve(privatePropertyResponse(handler(async (req) => {
         result.deferred += 1;
         continue;
       }
+      if (failure instanceof RentCastReservationError) {
+        if (failure.reason === 'scope_changed') result.skipped += 1;
+        else {
+          if (failure.reason !== 'in_progress') throttled = true;
+          result.deferred += 1;
+        }
+        continue;
+      }
       if (failure.status === 429) throttled = true;
       result.failed += 1;
       result.errors.push({ accountId: property.account_id, message: failure.message });
@@ -189,4 +206,15 @@ Deno.serve(privatePropertyResponse(handler(async (req) => {
   }
 
   return json(result);
+}
+
+Deno.serve(privatePropertyResponse(handler(async (req) => {
+  try {
+    return await propertyValue(req);
+  } catch (error) {
+    if (error instanceof RentCastReservationError) {
+      return json({ error: error.message, code: error.reason }, error.status);
+    }
+    throw error;
+  }
 })));

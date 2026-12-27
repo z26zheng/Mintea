@@ -24,8 +24,8 @@ needed before a paid pilot. The current app has no checkout.
 
 ## What the development candidate includes
 
-The current development candidate requires schema contract `20261227090000`
-after 290 migrations and the matching Edge revision before publication.
+The current development candidate requires schema contract `20261227100000`
+after 291 migrations and the matching Edge revision before publication.
 The [Activity search migration](supabase/migrations/20261225060000_find_activity_by_words.sql)
 uses PostgreSQL 17's built-in Unicode support. Hosted verification,
 physical-device checks and signed store distribution are pending.

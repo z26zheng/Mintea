@@ -3,6 +3,7 @@ import { Text, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   disablePropertyAutoValuation,
+  EdgeFunctionResponseError,
   equityGain,
   formatFullDate,
   formatMoney,
@@ -21,9 +22,11 @@ import {
 
 import { normalizeOpeningBalance } from '../lib/manualAccountEntry';
 import { useAuth } from '../lib/auth';
+import { withRequestDeadline } from '../lib/requestDeadline';
 import { Badge, Button, Card, Field, IconBadge, Money } from './ui';
 
-type ValueAction = { type: 'manual'; cents: number; version: string } | { type: 'estimate'; monthly: boolean } | { type: 'disable' };
+type ValueAction = { type: 'manual'; cents: number; version: string } |
+  { type: 'estimate'; monthly: boolean; version: string } | { type: 'disable' };
 
 export function PropertyCard({ account, disabled, onState, confirmReset }: {
   account: AccountRow;
@@ -37,27 +40,44 @@ export function PropertyCard({ account, disabled, onState, confirmReset }: {
   const profile = useQuery(profileQuery(client));
   const changing = useRef(false);
   const [edit, setEdit] = useState<{ amount: string; original: string; version: string } | null>(null);
-  const [showConsent, setShowConsent] = useState(false);
+  const [consent, setConsent] = useState<{ id: string; version: string } | null>(null);
+  const showConsent = consent?.id === account.id;
+  const [estimateRecovery, setEstimateRecovery] = useState<{ id: string; message: string } | null>(null);
+  const recovery = estimateRecovery?.id === account.id ? estimateRecovery : null;
+  const [reloading, setReloading] = useState(false);
+  const reloadInProgress = useRef(false);
+  const [reloadError, setReloadError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
   const change = useMutation({
-    networkMode: 'always',
+    networkMode: 'always', retry: false,
     mutationFn: async (action: ValueAction) => {
       const scope = { accountId: account.id, householdId: account.household_id };
       if (action.type === 'manual') {
         await setPropertyValue(client, { ...scope, valueCents: action.cents, expectedUpdatedAt: action.version });
       } else if (action.type === 'estimate') {
-        await refreshPropertyValue(client, account.id, action.monthly);
+        const unclear = 'Could not confirm this estimate. Reload the property before requesting another one.';
+        const result = await withRequestDeadline((signal) => refreshPropertyValue(client, {
+          accountId: account.id, expectedRevision: action.version, monthly: action.monthly,
+        }, signal), unclear);
+        if (result.refreshed !== 1 || result.failed || result.deferred) throw new Error(unclear);
       } else {
         await disablePropertyAutoValuation(client, scope);
       }
     },
     onSuccess: async (_result, action) => {
       setEdit(null);
-      setShowConsent(false);
+      setConsent(null);
+      if (action.type !== 'disable') setEstimateRecovery(null);
+      setReloadError(null);
       setStatus(action.type === 'disable' ? 'Monthly RentCast estimates turned off.' : 'Property value saved.');
-      await queryClient.invalidateQueries();
+      await withRequestDeadline(() => queryClient.invalidateQueries(), 'Could not refresh Accounts.', 5_000).catch(() => {});
+    },
+    onError: (error, action) => {
+      if (action.type !== 'estimate') return;
+      const declined = error instanceof EdgeFunctionResponseError && ['paused', 'limited', 'unavailable'].includes(error.code);
+      if (!declined) setEstimateRecovery({ id: account.id, message: error.message });
     },
     onSettled: () => { changing.current = false; },
   });
@@ -70,7 +90,9 @@ export function PropertyCard({ account, disabled, onState, confirmReset }: {
   }, [change.isPending, dirty, editing, onState]);
 
   function submit(action: ValueAction) {
-    if (!isOwner || disabled || changing.current) return;
+    if (!isOwner || disabled || changing.current || reloadInProgress.current) return;
+    if (action.type === 'estimate' && (!showConsent || !canEstimate || estimateBlocked ||
+        action.version !== details?.updated_at)) return;
     changing.current = true;
     setFormError(null);
     setStatus(null);
@@ -80,7 +102,7 @@ export function PropertyCard({ account, disabled, onState, confirmReset }: {
   const details = property.data;
   const isOwner = account.owner_user_id === session?.user.id;
   if (property.isPending) return <Card className="mb-5 p-4"><Text className="text-sm text-ink-600 dark:text-ink-400">Loading property details…</Text></Card>;
-  if (property.isError) return (
+  if (property.isError && !details) return (
     <Card className="mb-5 gap-3 p-4">
       <Text accessibilityRole="alert" className="text-sm text-red-700 dark:text-red-300">Could not load property details.</Text>
       <Button label="Try again" variant="secondary" onPress={() => void property.refetch()} />
@@ -94,7 +116,42 @@ export function PropertyCard({ account, disabled, onState, confirmReset }: {
   const monthly = Boolean(details.rentcast_consent_at);
   const canSetValue = isOwner && isManualAccountCurrency(account.currency);
   const canEstimate = isOwner && account.currency === 'USD' && Boolean(details.address_line.trim());
-  const busy = disabled || change.isPending;
+  const busy = disabled || change.isPending || reloading;
+  const estimateChanged = showConsent && consent.version !== details.updated_at;
+  const estimateBlocked = recovery !== null || estimateChanged || change.isError;
+  const changeError = change.error?.message ?? recovery?.message;
+
+  async function reloadProperty() {
+    if (reloadInProgress.current || changing.current) return;
+    reloadInProgress.current = true;
+    setReloading(true);
+    setReloadError(null);
+    try {
+      const latest = await withRequestDeadline(() => property.refetch({ throwOnError: true }), 'Could not reload the property.', 5_000);
+      if (!latest.data) throw new Error('The property is unavailable.');
+      setEdit(null);
+      setConsent(null);
+      setEstimateRecovery(null);
+      change.reset();
+      void queryClient.invalidateQueries();
+    } catch {
+      setReloadError('Could not reload the property. Try again.');
+    } finally {
+      reloadInProgress.current = false;
+      setReloading(false);
+    }
+  }
+
+  function editValue() {
+    if (!details || !canSetValue || busy || changing.current) return;
+    setFormError(null);
+    setStatus(null);
+    setConsent(null);
+    change.reset();
+    const current = details.last_valuation_cents ?? account.current_balance_cents;
+    const amount = Number.isSafeInteger(current) ? manualAccountAmountInput(current, true) : '';
+    setEdit({ amount, original: amount, version: details.updated_at });
+  }
   const valuedOn = details.last_valued_at && profile.data
     ? tryToIsoDateInTimeZone(new Date(details.last_valued_at), profile.data.timezone)
     : null;
@@ -152,46 +209,40 @@ export function PropertyCard({ account, disabled, onState, confirmReset }: {
           <Button label="Cancel value edit" variant="ghost" disabled={busy}
             onPress={() => confirmReset(() => { setEdit(null); change.reset(); })} />
         </View>
-      ) : showConsent ? (
+      ) : showConsent && isOwner ? (
         <View className="gap-3 rounded-xl bg-ink-50 p-3 dark:bg-ink-950">
           <Text className="text-sm leading-5 text-ink-700 dark:text-ink-300">
             RentCast receives this address and any saved property measurements. A successful estimate becomes the current value.
           </Text>
+          {estimateChanged ? <Text accessibilityRole="alert" className="text-sm text-red-700 dark:text-red-300">
+            The property changed. Close this request and review the current details.
+          </Text> : null}
           <Button label={monthly ? 'Send address once and stop monthly estimates' : 'Send address for one estimate'}
-            variant="secondary" disabled={busy}
-            onPress={() => submit({ type: 'estimate', monthly: false })} />
+            variant="secondary" disabled={busy || !canEstimate || estimateBlocked}
+            onPress={() => submit({ type: 'estimate', monthly: false, version: consent.version })} />
           <Button label={monthly ? 'Send address and keep monthly estimates' : 'Send address and allow monthly estimates'}
-            variant="secondary" disabled={busy}
-            onPress={() => submit({ type: 'estimate', monthly: true })} />
-          <Button label="Cancel RentCast request" variant="ghost" disabled={busy} onPress={() => { setShowConsent(false); change.reset(); }} />
+            variant="secondary" disabled={busy || !canEstimate || estimateBlocked}
+            onPress={() => submit({ type: 'estimate', monthly: true, version: consent.version })} />
+          {canSetValue && change.isError ? <Button label="Set value manually" variant="secondary" disabled={busy} onPress={editValue} /> : null}
+          <Button label="Cancel RentCast request" variant="ghost" disabled={busy} onPress={() => { setConsent(null); change.reset(); }} />
         </View>
       ) : isOwner ? (
         <View className="gap-2">
-          {canSetValue ? <Button label="Set value manually" variant="secondary" disabled={busy} onPress={() => {
-            setFormError(null);
-            setStatus(null);
-            change.reset();
-            const current = details.last_valuation_cents ?? account.current_balance_cents;
-            const amount = Number.isSafeInteger(current) ? manualAccountAmountInput(current, true) : '';
-            setEdit({ amount, original: amount, version: details.updated_at });
-          }} /> : null}
-          {canEstimate ? <Button label="Get a RentCast estimate" variant="secondary" disabled={busy}
-            onPress={() => { setShowConsent(true); setStatus(null); change.reset(); }} /> : null}
+          {canSetValue ? <Button label="Set value manually" variant="secondary" disabled={busy} onPress={editValue} /> : null}
+          {canEstimate ? <Button label="Get a RentCast estimate" variant="secondary" disabled={busy || recovery !== null}
+            onPress={() => { setConsent({ id: account.id, version: details.updated_at }); setStatus(null); change.reset(); }} /> : null}
           {monthly ? <Button label="Turn off monthly estimates" variant="ghost" disabled={disabled} loading={change.isPending} onPress={() => submit({ type: 'disable' })} /> : null}
         </View>
       ) : null}
 
       {change.isPending && showConsent ? <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-400">Getting a RentCast estimate…</Text> : null}
-      {change.error ? (
+      {changeError || reloadError || estimateChanged ? (
         <View className="gap-2">
-          <Text accessibilityRole="alert" accessibilityLiveRegion="polite" className="text-sm text-red-700 dark:text-red-300">{change.error.message}</Text>
-          {change.error.message.includes('changed while') || change.error.message.includes('changed before') ? (
-            <Button label="Reload property" variant="secondary" disabled={busy} onPress={() => confirmReset(() => {
-              setEdit(null);
-              setShowConsent(false);
-              change.reset();
-              void queryClient.invalidateQueries();
-            })} />
+          {changeError ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" className="text-sm text-red-700 dark:text-red-300">{changeError}</Text> : null}
+          {reloadError ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" className="text-sm text-red-700 dark:text-red-300">{reloadError}</Text> : null}
+          {recovery || reloadError || estimateChanged || changeError?.includes('changed while') || changeError?.includes('changed before') ? (
+            <Button label="Reload property" variant="secondary" disabled={disabled || change.isPending} loading={reloading}
+              onPress={() => confirmReset(() => void reloadProperty())} />
           ) : null}
         </View>
       ) : null}

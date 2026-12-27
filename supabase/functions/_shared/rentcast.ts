@@ -1,8 +1,47 @@
 import { HttpError } from './http.ts';
 import { PropertyProviderError, propertyProviderEnabled, requestPropertyProviderJson } from './propertyProviderHttp.ts';
+import type { Caller } from './supabase.ts';
 
 const BASE_URL = 'https://api.rentcast.io/v1';
 const ESTIMATE_UNAVAILABLE = 'RentCast estimates are unavailable. Enter the property value manually.';
+const RESERVATION_TIMEOUT_MS = 3_000;
+
+const reservationFailures = {
+  scope_changed: [409, 'The property or account access changed. Review it before refreshing.'],
+  in_progress: [409, 'An estimate is already in progress. Reload the property before requesting another estimate, or enter a value manually.'],
+  paused: [503, ESTIMATE_UNAVAILABLE],
+  limited: [429, 'The property estimate allowance is exhausted. Enter the property value manually.'],
+  unavailable: [503, ESTIMATE_UNAVAILABLE],
+} as const;
+
+export class RentCastReservationError extends HttpError {
+  constructor(readonly reason: keyof typeof reservationFailures) {
+    const [status, message] = reservationFailures[reason];
+    super(status, message);
+  }
+}
+
+export type RentCastEstimateScope = { p_mode: 'preview'; p_account_id: null; p_expected_updated_at: null } |
+  { p_mode: 'single' | 'bulk'; p_account_id: string; p_expected_updated_at: string };
+
+export async function reserveRentCastEstimate(
+  { userId, householdId, admin }: Caller,
+  session: { p_session_id: string; p_aal: string },
+  scope: RentCastEstimateScope,
+  signal: AbortSignal,
+): Promise<number> {
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(RESERVATION_TIMEOUT_MS)]);
+  if (deadline.aborted) throw new RentCastReservationError('unavailable');
+  const { data, error } = await admin.rpc('claim_rentcast_estimate', {
+    p_owner_id: userId, p_household_id: householdId, ...session, ...scope,
+  }).abortSignal(deadline).single<{ status: string; expires_at: string | null }>();
+  if (deadline.aborted || error || !data) throw new RentCastReservationError('unavailable');
+  if (data.status === 'paused' || data.status === 'limited' || data.status === 'scope_changed' || data.status === 'in_progress') {
+    throw new RentCastReservationError(data.status);
+  }
+  if (data.status !== 'granted' || typeof data.expires_at !== 'string') throw new RentCastReservationError('unavailable');
+  return Date.parse(data.expires_at);
+}
 
 export function requireRentCast(env = (name: string) => Deno.env.get(name)) {
   const key = env('RENTCAST_API_KEY')?.trim();
@@ -35,7 +74,7 @@ const toCents = (dollars: number): number => Math.round(dollars * 100);
 
 export async function fetchValueEstimate(
   request: ValueEstimateRequest,
-  options: { signal: AbortSignal; env?: (name: string) => string | undefined; fetcher?: typeof fetch },
+  options: { signal: AbortSignal; reserve: () => Promise<number>; env?: (name: string) => string | undefined; fetcher?: typeof fetch },
 ): Promise<ValueEstimate> {
   const apiKey = requireRentCast(options.env);
 
@@ -50,6 +89,12 @@ export async function fetchValueEstimate(
   }
   if (request.squareFootage != null) {
     params.set('squareFootage', String(request.squareFootage));
+  }
+
+  if (options.signal.aborted) throw new RentCastReservationError('unavailable');
+  const expiresAt = await options.reserve();
+  if (options.signal.aborted || !Number.isFinite(expiresAt) || Date.now() >= expiresAt) {
+    throw new RentCastReservationError('unavailable');
   }
 
   let body: { price?: number; priceRangeLow?: number; priceRangeHigh?: number } | null;

@@ -57,7 +57,7 @@ const { outputText } = ts.transpileModule(readFileSync(new URL('../apps/mintea/a
 });
 const run = new Function('require', 'exports', outputText);
 
-function propertyForm(disk, { capture, read, invalidateQueries } = {}) {
+function propertyForm(disk, { capture, read, invalidateQueries, preview } = {}) {
   const slots = [];
   const effects = [];
   let nextSlot;
@@ -67,7 +67,7 @@ function propertyForm(disk, { capture, read, invalidateQueries } = {}) {
   let completed = false;
   let viewer = scope.viewerId;
   let session = {};
-  const calls = { saves: [], checks: [], writeSignals: [] };
+  const calls = { saves: [], checks: [], writeSignals: [], previews: [] };
   const action = { isPending: false };
   const metadata = { isPending: true };
   const empty = () => {};
@@ -133,6 +133,7 @@ function propertyForm(disk, { capture, read, invalidateQueries } = {}) {
       profileQuery: () => ({ queryKey: ['profile'] }), firstInvalidAddressField: () => null,
       parseManualAccountAmount: (amount) => Number(amount) * 100, parsePropertyMeasurement: () => 0, PROPERTY_TYPES: [],
       async createProperty(_client, input, signal) { calls.saves.push(input); calls.writeSignals.push(signal); return capture?.(input, signal); },
+      async previewPropertyValue(_client, input, signal) { calls.previews.push({ input, signal }); return preview(input, signal); },
     },
     '../../lib/auth': { useAuth: () => ({ client, session: { user: { id: viewer } }, queryViewer: viewer, sessionScope: session }) },
     '../../lib/accountCreationRecovery': recovery,
@@ -180,6 +181,72 @@ function fillProperty(form) {
   fields.get('Street address').onChangeText('Fictional test street');
   fields.get('Property value (USD)').onChangeText('250000');
 }
+
+test('an unavailable estimate keeps the typed value and rapid presses use one request', async () => {
+  const response = Promise.withResolvers();
+  const form = propertyForm(storage(), { preview: () => response.promise });
+  form.render();
+  await form.load();
+  fillProperty(form);
+  const start = form.render().get('Send address to RentCast');
+  start.onPress();
+  start.onPress();
+  assert.equal(form.calls.previews.length, 1);
+  assert.equal(form.render().get('Add property').disabled, false);
+  response.reject(new Error('Enter the property value manually.'));
+  await flush();
+  const recovered = form.render();
+  assert.match(recovered.text, /Enter the property value manually/);
+  assert.equal(recovered.get('Property value (USD)').value, '250000');
+  recovered.get('Add property').onPress();
+  await form.settle();
+  assert.equal(form.calls.saves[0].estimatedValueCents, 25_000_000);
+  assert.equal(form.calls.saves[0].estimate, undefined);
+  assert.equal(form.calls.saves[0].monthly, false);
+});
+
+test('saving a manual value retires a pending preview and ignores its late estimate', async () => {
+  const response = Promise.withResolvers();
+  const form = propertyForm(storage(), { preview: () => response.promise });
+  form.render();
+  await form.load();
+  fillProperty(form);
+  form.render().get('Send address to RentCast').onPress();
+  const pending = form.render();
+  assert.equal(pending.get('Add property').disabled, false);
+  pending.get('Add property').onPress();
+  assert.equal(form.calls.previews[0].signal.aborted, true);
+  response.resolve({ priceCents: 41_000_000 });
+  await form.settle();
+  await flush();
+  assert.equal(form.calls.saves[0].estimatedValueCents, 25_000_000);
+  assert.equal(form.calls.saves[0].estimate, undefined);
+  assert.equal(form.calls.saves[0].monthly, false);
+});
+
+test('changing the address or signed-in reader cancels a preview and discards its late result', async () => {
+  for (const switchReader of [false, true]) {
+    const response = Promise.withResolvers();
+    const form = propertyForm(storage(), { preview: () => response.promise });
+    form.render();
+    await form.load();
+    fillProperty(form);
+    const reviewed = form.render();
+    const send = reviewed.get('Send address to RentCast');
+    send.onPress();
+    assert.equal(form.calls.previews[0].signal.aborted, false);
+    if (switchReader) form.changeViewer('other');
+    else reviewed.get('Street address').onChangeText('Second fictional street');
+    form.render();
+    assert.equal(form.calls.previews[0].signal.aborted, true);
+    response.resolve({ priceCents: 41_000_000 });
+    await flush();
+    if (switchReader) send.onPress();
+    assert.equal(form.calls.previews.length, 1);
+    assert.equal(form.render().get('Use RentCast estimate'), undefined);
+    assert.equal(form.render().get('Send address to RentCast').loading, false);
+  }
+});
 
 test('reopening an interrupted property save checks the exact property without posting another write', async () => {
   const disk = storage();
