@@ -6,6 +6,7 @@ export type PlaidSyncProgress = {
   balanceRefreshesFailed?: number;
   balanceRefreshesWithoutData?: number;
   balanceRefreshesPartial?: number;
+  cachedBalanceFallback?: boolean;
   pendingSetup?: number;
   pendingHistory?: number;
   supersededSyncs?: number;
@@ -38,7 +39,7 @@ export type PlaidBalanceRefreshState = {
 
 function incompleteBalances(result: PlaidSyncProgress): boolean {
   return Boolean(result.unsupportedBalanceConnections || result.balanceRefreshesFailed ||
-    result.balanceRefreshesPartial || result.balanceRefreshesWithoutData);
+    result.balanceRefreshesPartial || result.balanceRefreshesWithoutData || result.cachedBalanceFallback);
 }
 
 function hasUnsupportedBank(result: PlaidSyncProgress): boolean {
@@ -107,7 +108,9 @@ export function syncIssueNotice(result: PlaidSyncProgress): PlaidSyncNotice | nu
     return {
       kind: 'balances',
       severity: 'warning',
-      message: 'Transactions refreshed, but some balances could not update. Try refreshing again later.',
+      message: result.transactionsSynced
+        ? 'Transactions refreshed, but some balances could not update. Try refreshing again later.'
+        : 'Some balances could not update. Try refreshing again later.',
       action: 'refresh',
     };
   }
@@ -130,7 +133,7 @@ export function syncIssueNotice(result: PlaidSyncProgress): PlaidSyncNotice | nu
     };
   }
 
-  if (result.errors?.length) {
+  if (result.errors?.length && !result.cachedBalanceFallback) {
     return {
       kind: 'transactions',
       severity: 'warning',
@@ -139,11 +142,16 @@ export function syncIssueNotice(result: PlaidSyncProgress): PlaidSyncNotice | nu
     };
   }
 
+  const cachedBalanceMessage = result.cachedBalanceFallback
+    ? 'Real-time balances were unavailable for some banks. Those accounts show the last available balances. Check your bank for current balances.'
+    : '';
+  const cachedBalanceSuffix = cachedBalanceMessage && ` ${cachedBalanceMessage}`;
+
   if (result.pendingSetup) {
     return {
       kind: 'setup',
       severity: 'info',
-      message: 'Some accounts are still being prepared. In Settings, open Banks and choose Refresh banks to finish importing accounts.',
+      message: `Some accounts are still being prepared. In Settings, open Banks and choose Refresh banks to finish importing accounts.${cachedBalanceSuffix}`,
       action: 'refresh',
     };
   }
@@ -152,9 +160,13 @@ export function syncIssueNotice(result: PlaidSyncProgress): PlaidSyncNotice | nu
     return {
       kind: 'history',
       severity: 'info',
-      message: 'Your bank is still preparing some transaction history. Check Accounts again shortly.',
+      message: `Your bank is still preparing some transaction history. Check Accounts again shortly.${cachedBalanceSuffix}`,
       action: 'refresh',
     };
+  }
+
+  if (cachedBalanceMessage) {
+    return { kind: 'balances', severity: 'info', message: cachedBalanceMessage, action: null };
   }
 
   if (result.supersededSyncs && !result.transactionsSynced) {
@@ -175,7 +187,7 @@ function refreshFeedback(
   const { connectionsAttempted } = result;
   const refreshed = result.balanceRefreshes ?? 0;
   const skipped = Boolean(result.balanceRefreshesSkipped);
-  const refreshedAll = refreshed > 0 && !skipped && !result.transactionsFailed &&
+  const refreshedAll = refreshed > 0 && !skipped && !result.transactionsFailed && !result.cachedBalanceFallback &&
     (connectionsAttempted === undefined || refreshed === connectionsAttempted);
   const incomplete = incompleteBalances(result);
   const sameScope = previous?.connectionsAttempted === connectionsAttempted;

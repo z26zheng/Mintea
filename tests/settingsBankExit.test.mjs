@@ -34,9 +34,11 @@ function bankAction(file, component, platform = 'web', support = {}) {
   let focused = true;
   let sessionScope = {};
   let exchangeReview = null;
+  let enrollmentPaused = false;
   let statusReply = async () => 'none';
   const makeExchangeStore = () => ({
     read: () => exchangeReview,
+    isEnrollmentPaused: () => enrollmentPaused,
     getRevision: () => 0,
     observe: (_, status) => {
       if (status !== 'none') exchangeReview = { phase: status === 'pending' ? 'pending' : 'unconfirmed' };
@@ -112,7 +114,7 @@ function bankAction(file, component, platform = 'web', support = {}) {
     '../../lib/accountDisambiguation': { accountTypeLabels },
     '../../lib/requestDeadline': deadlines,
     '../../lib/usePlaidConnect': { plaidExchangeReviewBusy: (review) => review?.phase === 'exchanging' || review?.phase === 'recovering',
-      usePlaidExchangeReview: () => ({ review: exchangeReview, checkStatus: statusReply, store: exchangeStore }) },
+      usePlaidExchangeReview: () => ({ review: exchangeReview, enrollmentPaused, checkStatus: statusReply, store: exchangeStore }) },
     './SavedBankAuthorization': { SavedBankAuthorization: 'SavedBankAuthorization', bankConnectionSnapshot: JSON.stringify },
     '../../lib/routeModal': { useRouteModal: () => (...args) => routes.push(args) },
     '../../lib/choiceKeyboard': { moveInlineRadio },
@@ -161,9 +163,10 @@ function bankAction(file, component, platform = 'web', support = {}) {
     setAccountReply: (next) => { accountReply = next; }, operation: () => operation, setReply: (next) => { reply = next; },
     exchangeReview: () => exchangeReview,
     setExchangeReview(value) { exchangeReview = value; },
+    pauseEnrollment() { enrollmentPaused = true; },
     setStatusReply(value) { statusReply = value; },
     setFocused(value) { focused = value; },
-    changeSession() { sessionScope = {}; exchangeReview = null; exchangeStore = makeExchangeStore(); },
+    changeSession() { sessionScope = {}; exchangeReview = null; enrollmentPaused = false; exchangeStore = makeExchangeStore(); },
     find: (props, ...args) => { cursor = 0; return find(loaded[component](props), ...args); } };
 }
 
@@ -457,6 +460,37 @@ test('Bank Settings discovers pending evidence without a local operation and off
   action('Continue to connect a different bank').onPress();
   assert.equal(bank.exchangeReview().differentBank, 'pending');
   assert.deepEqual(topics, ['connect']);
+  bank.queryClient.clear();
+});
+
+test('Bank Settings keeps imports behind review when enrollment paused after Link', async () => {
+  const bank = bankAction('BankSettings', 'BankSettings');
+  const props = { topic: 'connections', phoneDrafts: {} };
+  const action = (label) => bank.find(props, 'Button', label);
+  bank.reads.set('profile', { isSuccess: true, data: { id: 'reader', household_id: 'household' } });
+  bank.reads.set('plaid-items', { isSuccess: true, isFetchedAfterMount: true, data: [],
+    refetch: async () => ({ isSuccess: true, data: [] }) });
+  const staleImport = action('Import statements');
+  bank.setExchangeReview({ phase: 'unconfirmed' });
+  bank.pauseEnrollment();
+  staleImport.onPress();
+  assert.deepEqual(bank.routes, []);
+  assert.equal(action('Import statements').disabled, true);
+  bank.setStatusReply(async () => 'pending');
+  action('Check bank connections').onPress();
+  await flush();
+  assert.ok(bank.find(props, 'SavedBankAuthorization').check);
+  assert.equal(action('Continue to connect a different bank'), undefined);
+  assert.equal(action('Import statements').disabled, true);
+  bank.setStatusReply(async () => 'none');
+  action('Check bank connections').onPress();
+  await flush();
+  assert.equal(action('Import statements').disabled, true);
+  action('I’ve reviewed the connections').onPress();
+  const importer = action('Import statements');
+  assert.equal(importer.disabled, false);
+  importer.onPress();
+  assert.deepEqual(bank.routes.map(([route]) => route), ['/import']);
   bank.queryClient.clear();
 });
 

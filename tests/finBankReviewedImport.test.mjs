@@ -56,7 +56,8 @@ function readOptions({ debit = -12.03, incomplete = false, onLastAccountRead } =
       assert.equal(url.searchParams.get('fromDate'), String(dayStart));
       assert.equal(url.searchParams.get('toDate'), String(dayEnd));
       const start = Number(url.searchParams.get('start')) - 1;
-      const transactions = observed.slice(start, start + 2);
+      const limit = Number(url.searchParams.get('limit'));
+      const transactions = observed.slice(start, start + limit);
       return Response.json({ fromDate: String(dayStart), toDate: String(dayEnd), sort: 'desc',
         found: incomplete && start > 0 ? 7 : 6, displaying: transactions.length,
         moreAvailable: String(start + transactions.length < 6), transactions });
@@ -107,9 +108,10 @@ test('FinBank imports exactly the reviewed posted selection atomically and keeps
   await assert.rejects(review(peer, [1]), { code: '42501' });
   await assert.rejects(review(outside, [1]), { code: '42501' });
 
-  // A tipped pending hold on a different account blocks that selection.
+  // A tipped pending hold on a different account blocks the matching original
+  // purchase day even when FinBank settles it the next day at a new amount.
   await db.query(`insert into transactions (id, household_id, account_id, date, amount_cents, description, currency, is_pending)
-    values ($1,$2,$3,$4,-1500,'Fictional cafe','USD',true)`, [uuid(20), home, otherAccount, postedDate]);
+    values ($1,$2,$3,$4,-1500,'Fictional cafe','USD',true)`, [uuid(20), home, otherAccount, firstDate]);
   await assert.rejects(review(store, [2]), /may already be in the ledger/);
   const preview = await stageFinBankFixtureReview(store, destination, readOptions(), ({ destinationName, rows: candidates }) => {
     assert.equal(destinationName, 'Fictional checking');

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { checkEconomics, checkFreeLaunch, freeReviewExample, freeScenarioId, reviewExample, scenarioId } from '../scripts/pricing/decision.mjs';
@@ -184,6 +187,23 @@ test('calculator runs offline with the same validated numeric model and no embed
   assert.equal((html.match(/<script\b/g) ?? []).length, 1);
   assert.equal(cli('--html-input', { scenario: { ...viable, paying: '</script>' }, evidence: {} }).status, 2);
   assert.equal(cli('--html').status, 0);
+});
+
+test('a CRLF checkout generates the same executable offline calculator and inline integrity policy', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'mintea-pricing-crlf-'));
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  mkdirSync(join(root, 'pricing'));
+  for (const file of ['pricing.mjs', 'pricing/decision.mjs', 'pricing/households.mjs', 'pricing/calculator.html', 'pricing/calculator.js']) {
+    const source = readFileSync(new URL('../scripts/' + file, import.meta.url), 'utf8');
+    writeFileSync(join(root, file), source.replace(/\r?\n/g, '\r\n'));
+  }
+  const rendered = spawnSync(process.execPath, [join(root, 'pricing.mjs'), '--html'], { encoding: 'utf8' });
+  assert.equal(rendered.status, 0);
+  assert.ok(!rendered.stdout.includes('\r'));
+  const script = rendered.stdout.match(/<script type="module">([\s\S]+?)<\/script>/)[1];
+  const digest = createHash('sha256').update(script).digest('base64');
+  assert.ok(rendered.stdout.includes("script-src 'sha256-" + digest + "'"));
+  assert.equal(rendered.stdout, cli('--html').stdout);
 });
 
 const fundedFree = {

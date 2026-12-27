@@ -163,6 +163,15 @@ sensitivity test. Never fund that benefit out of unused trial slots.
 
 ## Fund the free launch
 
+Use the [recurring inventory](../BANK_COST_RECONCILIATION.md) alongside
+invoices and provider records. Check the [new connection pilot](../PLAID_PILOT_BUDGET.md)
+and [balance request caps](../PLAID_BALANCE_COSTS.md) on the deployed
+workers. These controls start disabled. Pilot units count outbound attempts
+and cannot substitute for the provider’s billable Item count. Compare
+[hosting capacity](../STATIC_HOSTING.md#estimate-the-monthly-traffic-budget)
+with expected traffic separately. An exhausted free service can interrupt
+access even with a fully funded cash budget.
+
 Run the free-launch check on its own private scenario before public rollout.
 It uses no subscription prices, forecast revenue, or store fees. The
 calculator’s **Fund the free launch** panel uses the shared household, cost

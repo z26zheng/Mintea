@@ -203,11 +203,14 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const layoutWidth = contentWidth / textScale;
   const actionWidth = contentWidth || width - 32;
   const headerWidth = actionWidth / textScale;
-  const prefs = useOverviewLayout(profile.id);
+  const optionsTrigger = useRef<View>(null);
+  const editorReturnFocus = useMemo(() => ({
+    get current() { return optionsTrigger.current ?? overviewHeading.current; },
+  }), []);
+  const prefs = useOverviewLayout(profile.id, editorReturnFocus);
   const privacy = useOverviewPrivacy(profile.id);
   const privacyFocus = useInlineFocus();
   const optionsFocus = useInlineFocus<'options'>();
-  const optionsTrigger = useRef<View>(null);
   const phoneQueue = useRef<View>(null);
   const phoneWeekly = useRef<View>(null);
   const detachedAction = useRef<{ action: 'queue' | 'weekly'; opener: HTMLElement } | null>(null);
@@ -882,7 +885,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
         </Pressable>
       </Card>
     ),
-    spending: periodFallback ?? (monthly && <TopSpending key={currency} rows={monthly.spending} currency={currency} month={monthName} onReport={reports} />),
+    spending: periodFallback ?? (monthly && <TopSpending key={currency} rows={monthly.spending} currency={currency} month={monthName}
+      onReport={reports} overviewHeading={overviewHeading} />),
     balances: <AccountBalances accounts={accounts} labels={labels} currency={currency} openAccounts={openAccounts} stale={unavailable} />,
   };
   return <SpendingEvidenceAccounts accounts={verified ? accounts : undefined} viewerId={profile.id} householdId={household}>

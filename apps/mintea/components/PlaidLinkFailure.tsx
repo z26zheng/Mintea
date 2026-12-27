@@ -9,7 +9,7 @@ import { useRouteModal } from '../lib/routeModal';
 import { allowsSimplefinActivity } from '../lib/simplefin';
 import { Button } from './ui';
 
-export type BankLinkAlternatives = { manualHref: Href; importCsv?: boolean };
+export type BankLinkAlternatives = { manualHref: Href; importCsv?: boolean; firstAccount?: boolean };
 
 const detail = 'text-sm leading-5 text-ink-700 dark:text-ink-200';
 export const statementAccountGuidance = 'Choose the existing account that matches the statement and review the transactions. Add a manual account only if it’s missing.';
@@ -93,10 +93,10 @@ export function PlaidStatementHelp({ hasStatementImport = false, afterFailure = 
   );
 }
 
-export function PlaidLinkFailure({ message, alternatives, reviewConnections, differentBank, showAlternativeActions = true, preferImport, hasStatementImport,
+export function PlaidLinkFailure({ message, alternatives, reviewConnections, differentBank, showAlternativeActions = true, preferImport, enrollmentPaused, hasStatementImport,
   onImportStatement }: {
   message: string; alternatives?: BankLinkAlternatives; reviewConnections?: boolean; differentBank?: boolean;
-  showAlternativeActions?: boolean; preferImport?: boolean; hasStatementImport?: boolean;
+  showAlternativeActions?: boolean; preferImport?: boolean; enrollmentPaused?: boolean; hasStatementImport?: boolean;
   onImportStatement?: (opener: unknown) => void;
 }) {
   const open = useRouteModal();
@@ -104,7 +104,9 @@ export function PlaidLinkFailure({ message, alternatives, reviewConnections, dif
   const heading = useRef<Text>(null);
   const importAction = preferImport || alternatives?.importCsv || onImportStatement ? (
     <View className="gap-2">
-      <Text className={detail}>File imports are free. {statementAccountGuidance}</Text>
+      <Text className={detail}>File imports are free. {alternatives?.firstAccount
+        ? 'Choose a statement first, then add an account and review the transactions. Or start with just a balance.'
+        : statementAccountGuidance}</Text>
       {hasStatementImport ? null : <Button label="Import statements" variant={preferImport ? 'primary' : onImportStatement ? 'secondary' : 'ghost'}
         onPress={(event) => {
           if (onImportStatement) onImportStatement(event.currentTarget);
@@ -116,7 +118,7 @@ export function PlaidLinkFailure({ message, alternatives, reviewConnections, dif
     <View className="mt-2 min-w-0 gap-3 rounded-2xl border border-ink-200 bg-ink-50 p-3 dark:border-ink-700 dark:bg-ink-950/60 sm:p-4">
       <View accessibilityLiveRegion="polite" aria-live="polite" className="gap-1">
         <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={3} className="font-semibold text-ink-950 dark:text-ink-50">
-          Bank connection needs attention
+          {enrollmentPaused && !reviewConnections ? 'Continue without a bank connection' : 'Bank connection needs attention'}
         </Text>
         <Text className={detail}>{message}</Text>
       </View>
@@ -126,7 +128,7 @@ export function PlaidLinkFailure({ message, alternatives, reviewConnections, dif
           router.navigate(bankConnectionsHref);
         }} />
       ) : null}
-      {reviewConnections || alternatives ? (
+      {reviewConnections || (alternatives && !enrollmentPaused) ? (
         <Text className={detail}>
           {differentBank ? 'The earlier bank may still finish connecting. Use this attempt only for a different institution.'
             : reviewConnections ? 'Check for a saved connection before adding or importing the same account.'
@@ -138,10 +140,10 @@ export function PlaidLinkFailure({ message, alternatives, reviewConnections, dif
           {preferImport ? importAction : null}
           {alternatives ? <Button label="Add manual account" variant="secondary"
             onPress={(event) => open(alternatives.manualHref, event.currentTarget, () => heading.current)} /> : null}
-          {preferImport && !alternatives ? <Button label="Record activity" variant="secondary"
+          {preferImport && !alternatives && !(enrollmentPaused && hasStatementImport) ? <Button label="Record activity" variant="secondary"
             onPress={(event) => open('/transaction/new', event.currentTarget, () => heading.current)} /> : null}
           {!preferImport ? importAction : null}
-          {preferImport ? (
+          {preferImport && !enrollmentPaused ? (
             <>
               <SimplefinBankOption allowManagement onPress={(event) => open(simplefinImportHref, event.currentTarget, () => heading.current)} />
               <BankCoverageRequest />

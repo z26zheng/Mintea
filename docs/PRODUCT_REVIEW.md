@@ -13,6 +13,44 @@ The baseline passed both workspace typechecks and 297 tests. A local staging ins
 Unless stated otherwise, these results came from synthetic fixtures in a local
 development environment. Hosted release checks remain separate.
 
+### Free setup and provider limits
+
+At `fc0be796`, a 390-pixel Chrome session received a simulated pause on
+new bank connections. Import and manual entry stayed available. A single
+QFX file survived adding a private USD checking account. Choosing that
+account returned keyboard focus to **Change account**. Posting still needed
+confirmation and a preview. The receipt and Activity both showed $4.50 in,
+$12.75 out and a net of −$8.25. The account balance stayed at $241.75.
+The revised editor and preview now explain that distinction.
+
+**Switch account** cleared the first household's data before the next login.
+The second household's saved goal opened from Overview at 390 pixels.
+At 1,110 pixels, Escape returned focus from the layout editor to **Edit
+overview** and Tab advanced to **Refresh overview**. The welcome page kept
+the demo and account actions visible at 320, 390, 667, 768, 865 and 1,460
+pixels. These were browser viewports with fictional data and local Auth.
+
+The same candidate passed 43 ledger and seven account deletion checks
+on PostgreSQL and PostgREST. The clean install had 289 migrations. The
+populated Family preview upgraded from 22 to 292 records. Competing
+sessions tried to spend the final production pilot and live balance
+allowances. An interrupted reply kept its reservation. A paused pilot
+blocked fresh requests while allowing verified repairs. All provider
+calls used simulated responses.
+
+### Website cost and availability
+
+At `0a18f7c0`, the production-style export and both [static hosting
+packages](STATIC_HOSTING.md) passed local verification. With two production
+publishes and 30 credits held back each month, the [Netlify estimate](STATIC_HOSTING.md#estimate-the-monthly-traffic-budget)
+left 240 credits for traffic. Home and its explicitly linked resources
+used 11 requests and 983,874 gzip bytes. Including the packaged landing
+artwork raised that to 15 requests and 1,344,448 gzip bytes. At the
+published rates that allows about 8,029 such page loads, or 2,903 if
+those bodies are sent uncompressed. Later navigation, bots and other
+requests consume additional credits. These figures estimate file delivery
+only. They do not measure visits, active households or hosted performance.
+
 ### Where development and production differ
 
 The December 27 [deployment diagnostic](RELEASE.md#inspect-the-deployed-integrations)

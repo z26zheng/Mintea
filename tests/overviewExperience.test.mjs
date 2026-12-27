@@ -20,6 +20,7 @@ import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
 import { formatExactMoney, formatMoney } from '../packages/core/src/domain/money.ts';
 import { normalizePlaidPhoneNumber } from '../packages/core/src/domain/phone.ts';
 import * as reports from '../packages/core/src/domain/reports.ts';
+import { EdgeFunctionResponseError } from '../packages/core/src/db/client.ts';
 import * as overview from '../apps/mintea/lib/overview.ts';
 import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
@@ -144,7 +145,7 @@ test('Overview identifies offset spending and opens its posted expense and credi
   let evidence;
   let reportOpened = false;
   const { TopSpending } = loadOverview('OverviewDetails.tsx', {
-    react: { useState: () => [open, (next) => { open = next; }] },
+    react: { useRef: (current) => ({ current }), useState: () => [open, (next) => { open = next; }] },
     'react-native': {
       View: ({ children, className }) => createElement('div', { className }, children),
       Text: (props) => {
@@ -170,7 +171,8 @@ test('Overview identifies offset spending and opens its posted expense and credi
     buttons.clear();
     texts.clear();
     return renderToStaticMarkup(createElement(TopSpending, {
-      rows: entries, currency: 'CAD', month: 'December', onReport: () => { reportOpened = true; },
+      rows: entries, currency: 'CAD', month: 'December', overviewHeading: { current: null },
+      onReport: () => { reportOpened = true; },
     }));
   };
   assert.match(render([]), /No posted expenses or credits in December yet/);
@@ -183,7 +185,9 @@ test('Overview identifies offset spending and opens its posted expense and credi
   assert.deepEqual(buttons.get(buttonName).accessibilityState, { expanded: false });
   buttons.get(buttonName).onPress();
   assert.match(render(rows), /aria-expanded="true".*Posted entries/);
-  assert.deepEqual(evidence, { transactions: [purchase, refund], currency: 'CAD', showContext: true });
+  assert.deepEqual(evidence.transactions, [purchase, refund]);
+  assert.equal(evidence.currency, 'CAD');
+  assert.equal(evidence.showContext, true);
   buttons.get(buttonName).onPress();
   assert.doesNotMatch(render(rows), /Posted entries/);
 
@@ -199,6 +203,68 @@ test('Overview identifies offset spending and opens its posted expense and credi
   assert.equal(buttons.size, 0);
 });
 
+test('Top spending returns to live evidence or a heading after an edit removes the transaction row', async (t) => {
+  const { root, visibleNodes } = mountDomFixture(t);
+  const presses = new Map();
+  const opened = [];
+  const open = () => (href, opener, fallback) => opened.push({ href, opener, fallback });
+  const native = {
+    Platform: { OS: 'web' }, View: ({ children }) => createElement('div', null, children),
+    Text: ({ accessibilityRole, ref, tabIndex, children }) =>
+      createElement(accessibilityRole === 'header' ? 'h2' : 'span', { ref, tabIndex }, children),
+    Pressable: ({ accessibilityLabel, onPress, ref, children }) => {
+      presses.set(accessibilityLabel, onPress);
+      return createElement('button', { ref, 'aria-label': accessibilityLabel }, children);
+    },
+  };
+  const modules = {
+    'react-native': native, '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '@mintea/core': { formatMoney, formatFullDate, formatShortDate },
+    '../lib/accountDisambiguation': {}, '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../ui': { Card: pass, Money: empty }, './ui': { Money: empty },
+  };
+  const { SpendingTransactions } = loadOverview('../SpendingTransactions.tsx', {
+    ...modules, '../lib/routeModal': { useRouteModal: open },
+  });
+  const { TopSpending } = loadOverview('OverviewDetails.tsx', {
+    ...modules, '../../lib/theme': modules['../lib/theme'], '../../lib/routeModal': {},
+    '../reports/spendingDisplay': spendingDisplay, '../SpendingTransactions': { SpendingTransactions },
+    './Activity': loadOverview('Activity.tsx', modules),
+  });
+  const category = { id: 'groceries', name: 'Groceries' };
+  const purchase = { id: 'produce', amount_cents: -1000, date: '2026-12-20', description: 'Produce', category };
+  const latest = { ...purchase, id: 'bread', date: '2026-12-22', description: 'Bread' };
+  const overviewHeading = { current: null };
+  const render = (transactions) => act(() => root.render(createElement('section', null,
+    createElement('h1', { ref: overviewHeading, tabIndex: -1 }, 'Overview'),
+    transactions && createElement(TopSpending, {
+      rows: reports.breakdownByCategory(transactions, new Map()).rows, currency: 'USD', month: 'December',
+      onReport: empty, overviewHeading,
+    }),
+  )));
+  const action = (prefix) => visibleNodes().find(node => node.getAttribute('aria-label')?.startsWith(prefix));
+
+  await render([latest, purchase]);
+  const heading = visibleNodes().find(node => node.tagName === 'H2');
+  assert.equal(heading.getAttribute('tabindex'), '-1');
+  await act(() => presses.get(action('Groceries,').getAttribute('aria-label'))());
+  const opener = action('View Bread');
+  presses.get(opener.getAttribute('aria-label'))({ currentTarget: opener });
+  const detail = opened.at(-1);
+  assert.deepEqual(detail.href, { pathname: '/transaction/[id]', params: { id: latest.id } });
+  assert.equal(detail.opener, opener);
+
+  await render([purchase]);
+  assert.equal(action('View Bread'), undefined);
+  assert.equal(detail.fallback(), action('View Produce'));
+  await render([]);
+  assert.equal(action('View Produce'), undefined);
+  assert.equal(visibleNodes().find(node => node.tagName === 'H2'), heading);
+  assert.equal(detail.fallback(), heading);
+  await render(null);
+  assert.equal(detail.fallback(), overviewHeading.current);
+});
+
 test('the Overview editor names the web dialog, focuses its heading on every platform and tracks its opener', () => {
   for (const os of ['web', 'ios', 'android']) {
     const slots = [{ key: overviewLayout.overviewStorageKey('reader'), layout: overviewLayout.DEFAULT_OVERVIEW }];
@@ -206,7 +272,9 @@ test('the Overview editor names the web dialog, focuses its heading on every pla
     let attached;
     let scroll;
     let fallback;
+    let section;
     let frame;
+    const returnSection = { current: null };
     const focus = [];
     const title = { focus: () => focus.push('web heading') };
     const { useOverviewLayout } = loadOverview('OverviewLayoutEditor.tsx', {
@@ -231,7 +299,7 @@ test('the Overview editor names the web dialog, focuses its heading on every pla
       },
       '@react-native-async-storage/async-storage': {},
       '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
-      '../DialogFocusReturn': { DialogFocusReturn: ({ fallback: ref }) => { fallback = ref; return null; } },
+      '../DialogFocusReturn': { DialogFocusReturn: (props) => { ({ fallback, section } = props); return null; } },
       '../PickerModal': { PickerBackdrop: empty, PickerModal: (props) => { attached = props; return props.children; } },
       '../../lib/theme': { useTheme: () => ({ colors: {} }) },
       '../../lib/overviewLayout': overviewLayout,
@@ -239,12 +307,13 @@ test('the Overview editor names the web dialog, focuses its heading on every pla
       '../../lib/useMotionAllowed': { useMotionAllowed: () => false },
       '../ui': { Button: empty, IconButton: empty },
     }, { requestAnimationFrame: (callback) => { frame = callback; } });
-    const read = () => { slot = 0; return useOverviewLayout('reader'); };
+    const read = () => { slot = 0; return useOverviewLayout('reader', returnSection); };
     assert.equal(read().editor, null);
     read().edit();
     const { editor, trigger } = read();
     const html = renderToStaticMarkup(editor);
     assert.equal(fallback, trigger);
+    assert.equal(section, returnSection);
     assert.equal(attached['aria-labelledby'], os === 'web' ? 'overview-editor-heading' : undefined);
     assert.match(html, /<h2 id="overview-editor-heading"(?: tabindex="-1")?>Edit overview<\/h2>/i);
     assert.notEqual(scroll.showsVerticalScrollIndicator, false);
@@ -264,6 +333,7 @@ test('the Overview editor retains focus during reordering and saves hiding and r
     const slots = [];
     const effectQueue = [];
     const layouts = [];
+    const returnSection = { current: null };
     let cursor, top;
     const buttons = new Map();
     const saved = [];
@@ -327,7 +397,7 @@ test('the Overview editor retains focus during reordering and saves hiding and r
     function render() {
       cursor = top = 0;
       buttons.clear();
-      const state = useOverviewLayout('reader');
+      const state = useOverviewLayout('reader', returnSection);
       renderToStaticMarkup(state.editor);
       layouts.splice(0).forEach((run) => run());
       effectQueue.splice(0).forEach((run) => run());
@@ -1236,7 +1306,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
         useNavigation: empty,
       },
       '@tanstack/react-query': { useQueryClient: empty, useQuery: () => ({ data: { id: 'reader', household_id: 'home' } }) },
-      '@mintea/core': { profileQuery: empty, exchangePublicToken: async () => {
+      '@mintea/core': { EdgeFunctionResponseError, profileQuery: empty, exchangePublicToken: async () => {
         if (waitingExchange) return waitingExchange.promise;
         if (!persisted) throw new Error('Exchange response lost');
         return { itemId: 'existing-bank' };
@@ -1469,6 +1539,31 @@ test('Plaid offers a free statement route and gates setup while an exchange save
       assert.match(render({ beforeLink }), /Add manual account.*Import statements.*Connect an account.*Restart Mintea to connect a bank/);
       assert.equal(actions.get('Connect an account').disabled, true);
     }
+
+    phase = 'idle';
+    hook.reset();
+    const known = connect.usePlaidExchangeReview();
+    if (known.review) known.store.acknowledge(known.review, 'none');
+    known.store.pauseEnrollment();
+    const paused = render({ beforeLink, statementHelp: true });
+    assert.match(paused, /New live bank connections are paused.*File imports are free.*Import statements.*Add manual account/);
+    assert.match(paused, /existing account that matches the statement/);
+    const pausedFirst = render({ beforeLink, alternatives: { ...alternatives, firstAccount: true }, statementHelp: true });
+    assert.match(pausedFirst, /Continue without a bank connection.*New live bank connections are paused.*Choose a statement first, then add an account/);
+    assert.doesNotMatch(pausedFirst, /existing account|needs attention|Connect an account|Use a different Plaid profile/);
+    assert.equal(actions.get('Import statements').variant, 'primary');
+    assert.doesNotMatch(paused, /Connect an account|Record activity|Other ways to add activity|Prepare bank coverage email|SimpleFIN/);
+    actions.get('Import statements').onPress({ currentTarget: importOpener });
+    assert.deepEqual(modals.pop().slice(0, 2), ['/import', importOpener]);
+    assert.equal(actions.has('Add manual account'), true);
+    assert.match(render(reconnect), /Reconnect/);
+    assert.doesNotMatch(render(reconnect), /New live bank connections are paused/);
+
+    const finishing = known.store.begin(null);
+    known.store.settle(finishing, 'unconfirmed');
+    const reviewPause = render({ beforeLink, statementHelp: true });
+    assert.match(reviewPause, /New live bank connections are paused.*Review bank connections.*Check for a saved connection/);
+    assert.doesNotMatch(reviewPause, /Connect an account|Import statements|Add manual account|SimpleFIN/);
   }
 });
 
@@ -1609,6 +1704,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   let refreshing = false;
   let refreshCalls = 0;
   let editCalls = 0;
+  let editorReturnSection;
   let slot = 0;
   let width = 390;
   let height = 844;
@@ -1850,8 +1946,10 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/navigation/WorkspaceSearch': { WorkspaceSearchButton: ({ placement, short }) =>
       createElement('button', { 'data-placement': placement }, short ? 'Search icon' : 'Search') },
     '../../components/planning/planNavigation': { initialGoalLocation: () => 'local' },
-    '../../components/overview/OverviewLayoutEditor': { useOverviewLayout: () => ({ ready: true, layout: overviewCards,
-      edit: () => { editCalls++; } }) },
+    '../../components/overview/OverviewLayoutEditor': { useOverviewLayout: (_user, section) => {
+      editorReturnSection = section;
+      return { ready: true, layout: overviewCards, edit: () => { editCalls++; } };
+    } },
     '../../components/overview/OverviewPrivacyProvider': { useOverviewPrivacy: () => ({ ready: privacyReady, hidden: hideDetails,
       setHidden: (next) => { hideDetails = next; privacyWrites.push(next); } }) },
     '../../components/overview/PrivateOverview': { PrivateOverview: ({ bills }) => {
@@ -2514,6 +2612,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     assert.match(recorded, /data-overview-grid="default"/);
     assert.deepEqual(cardOrder(recorded), defaultOrder);
     assert.deepEqual(cardGroups, defaultGroups);
+    assert.match(recorded, /data-overview-card="goal">.*Set a savings goal/);
     assert.match(recorded, /Purchase 5/);
 
     reads.chart = { ...successful([closingDay]), isPlaceholderData: true };
@@ -2528,6 +2627,36 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     reads.activity = previousActivity;
     reads.chart = previousChart;
     reads.reports = previousReports;
+  });
+
+  await context.test('the layout editor has a live return target after its responsive or empty-state opener disappears', () => {
+    const previousAccounts = reads.accounts;
+    const previousCards = overviewCards;
+    try {
+      buttons.get('Tools').ref(null);
+      width = 1240;
+      assert.match(render(), /aria-label="Edit overview"/);
+      const section = editorReturnSection;
+      assert.equal(section.current.name, 'Overview');
+
+      width = 390;
+      const phone = render();
+      assert.doesNotMatch(phone, /Edit overview/);
+      assert.equal(buttons.get('Tools').accessibilityState.expanded, false);
+      assert.equal(section.current.name, 'Tools');
+
+      reads.accounts = successful([{ ...previousAccounts.data[0], currency: 'CAD' }]);
+      overviewCards = { ...previousCards, hidden: overviewLayout.OVERVIEW_CARDS.filter(id => id !== 'budget') };
+      assert.match(render(), /Budgets are in USD.*Edit overview/);
+      overviewCards = previousCards;
+      assert.doesNotMatch(render(), /Budgets are in USD|Edit overview/);
+      assert.equal(section.current.name, 'Tools');
+    } finally {
+      reads.accounts = previousAccounts;
+      overviewCards = previousCards;
+      width = 390;
+      render();
+    }
   });
 
   await context.test('an empty linked bank offers reviewed Import only for a verified usable destination', () => {

@@ -2144,13 +2144,31 @@ test('the first typed statement suggests a matching manual account and still req
   assert.equal(returned.accountPicker.selectedId, null);
   assert.equal(returned.singleAccount.disabled, true);
   returned.button('Choose account').onPress();
-  view.show().accountPicker.onSelect(created);
+  const picker = view.show().accountPicker;
+  picker.onSelect(created);
+  picker.onClose();
   const chosen = view.show();
   assert.equal(chosen.singleAccount['aria-checked'], false);
   assert.equal(chosen.button('Preview import'), undefined);
   chosen.singleAccount.onPress();
   assert.equal(view.show().button('Preview import').disabled, false);
   assert.deepEqual(view.requests, []);
+
+  view.show().button('Preview import').onPress();
+  const { input, approval } = view.requests[0];
+  assert.equal(input.accountId, created.id);
+  assert.equal(approval, undefined);
+  const plan = { rows: input.rows, toImport: input.rows, duplicates: [], possibleMatches: [], pendingMatches: [] };
+  await view.complete({ plan, imported: 0, changed: false });
+  const save = view.show().button('Import 1 transaction');
+  save.onPress();
+  save.onPress();
+  assert.equal(view.requests.length, 2);
+  assert.equal(view.requests[1].input, input);
+  assert.deepEqual(view.requests[1].approval.approved, [input.rows[0].line]);
+  await view.complete({ plan, imported: 1, changed: false, statementSaved: true });
+  assert.ok(view.show().button('Done'));
+  assert.equal(view.show().button('Import 1 transaction'), undefined);
 });
 
 test('legacy Web Connect bank statements use the OFX receipt and keep account references local', async () => {
@@ -2577,7 +2595,13 @@ test('an authentication cover interrupts a statement save and resumes with a rea
   assert.equal(resumed.button('Import 1 transaction'), undefined);
   save.onPress();
   assert.equal(view.requests.length, 2);
-  resumed.button('Check for imported rows').onPress();
+  view.choose({ name: 'no-rows.csv', text: 'Date,Description,Amount' });
+  await resumed.button('Choose another file').onPress();
+  const recovery = view.show();
+  assert.equal(recovery.section('Statement file').detail, 'OFX · USD bank account');
+  assert.match(recovery.error.message, /previous file is still selected.*Check for imported rows/);
+  assert.equal(recovery.button('Import 1 transaction'), undefined);
+  recovery.button('Check for imported rows').onPress();
   const check = view.requests.at(-1);
   assert.equal(check.approval, undefined);
   assert.equal(check.input, input);
@@ -2657,6 +2681,7 @@ test('a statement continuation stays with the reviewed file and destination', as
   const selected = view.show();
   assert.equal(selected.accountPicker.selectedId, other.id);
   assert.equal(selected.button(offeredLabel), undefined);
+  assert.equal(view.focus.at(-1), 'destination');
   assert.equal(selected.singleAccount['aria-checked'], false);
   assert.equal(selected.button('Import 1 transaction'), undefined);
   assert.equal(view.requests.at(-1), oldApproval);
@@ -3735,10 +3760,12 @@ test('the transaction preview and receipt mask repeated card numbers and identif
   await view.complete({ plan, imported: 0, changed: false });
   const approved = view.show();
   assert.equal(approved.section('Review the import').detail, 'Daily Card •••• 9981 · Example Bank · Source 2 → Travel checking · USD.');
+  assert.match(approved.text, /Importing transactions won’t change your balance.*Accounts/);
   approved.button('Import 1 transaction').onPress();
   await view.complete({ plan, imported: 1, changed: false });
   assert.equal(view.show().section('Imported 1 transaction').detail,
     'Daily Card •••• 9981 · Example Bank · Source 2 imported into Travel checking. New transactions are marked for review.');
+  assert.match(view.show().text, /import left your account balance unchanged/);
 });
 
 test('a statement needs a separate choice before sending numbers in either description to the matcher', async () => {
@@ -4140,6 +4167,9 @@ test('account pickers own dismissal while import work stays guarded', async () =
     view.show().button('Choose account').onPress();
     const picking = view.show();
     assert.equal(picking.accountPicker.visible, true);
+    const chooseAccount = {};
+    picking.button('Choose account').ref.current = chooseAccount;
+    assert.equal(picking.accountPicker.returnFocusRef?.current, chooseAccount);
     assert.equal(picking.close.closeDisabled, true);
     if (os === 'web') assert.equal(view.escape(), true, 'the route leaves Escape to the picker');
     // The native modal receives onRequestClose instead of the route BackHandler.
@@ -4611,7 +4641,12 @@ test('a missing CSV commit receipt requires a read-only preview before another s
   assert.equal(attempts[0].signal.aborted, true);
   original.onPress();
   assert.equal(view.requests.length, 2);
-  retry.button('Check for imported rows').onPress();
+  assert.equal(view.escape(), false);
+  const leaving = view.show();
+  assert.equal(leaving.confirmation.title, 'Discard changes?');
+  assert.match(leaving.text, /Check Activity before importing this file again/);
+  leaving.button('Keep editing').onPress();
+  view.show().button('Check for imported rows').onPress();
   await view.runRequest();
   held.resolve({ plan, imported: 2, changed: false });
   await new Promise(setImmediate);

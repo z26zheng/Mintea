@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type RefObject } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { accountDisplayBalance, reportCurrencyCode, type AccountRow, type BreakdownRow } from '@mintea/core';
@@ -12,10 +12,12 @@ import { SectionTop } from './Activity';
 
 const inks = ['#138565', '#7584D2', '#D9894E', '#438EAB', '#A574B0'];
 
-export function TopSpending({ rows, currency, month, onReport }: {
+export function TopSpending({ rows, currency, month, onReport, overviewHeading }: {
   rows: BreakdownRow[]; currency: string; month: string; onReport: () => void;
+  overviewHeading: RefObject<Text | null>;
 }) {
   const { colors } = useTheme();
+  const heading = useRef<Text>(null);
   const [open, setOpen] = useState<string | null>(null);
   const supported = rows.every(({ amountCents }) => Number.isSafeInteger(amountCents));
   const positive = supported ? rows.filter((entry) => entry.amountCents > 0) : [];
@@ -26,7 +28,7 @@ export function TopSpending({ rows, currency, month, onReport }: {
   const previewRows = [...top, ...credits.slice(0, 2), ...offsets.slice(0, 1)];
   return (
     <Card className="overflow-hidden pb-3">
-      <SectionTop title="Top spending" action="Reports" onPress={onReport} />
+      <SectionTop title="Top spending" action="Reports" onPress={onReport} heading={heading} />
       <View className="gap-3 px-5 pb-3 sm:px-6">
         <Text className="text-xs leading-5 text-ink-500 dark:text-ink-400">
           {!supported ? `Some ${month} category totals are out of range. Open Reports to review the transactions.`
@@ -68,7 +70,10 @@ export function TopSpending({ rows, currency, month, onReport }: {
               </View>
               <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} color={colors.textMuted} size={14} accessible={false} aria-hidden />
             </Pressable>
-            {expanded ? <SpendingTransactions key={row.id} transactions={row.transactions} currency={currency} showContext /> : null}
+            {expanded ? (
+              <SpendingTransactions key={row.id} transactions={row.transactions} currency={currency} showContext
+                returnFocusFallback={() => heading.current ?? overviewHeading.current} />
+            ) : null}
           </View>
         );
       })}

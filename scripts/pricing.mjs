@@ -31,7 +31,9 @@ async function privateInput(validate = validateScenario) {
 }
 
 function html(scenario, custom) {
-  const source = name => readFileSync(new URL('./pricing/' + name, import.meta.url), 'utf8');
+  // The browser normalizes CRLF and lone CR when parsing inline scripts.
+  // Hash the exact text it executes, including on Windows checkouts.
+  const source = name => readFileSync(new URL('./pricing/' + name, import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
   // Only validated numeric fields cross into the local calculator. The review
   // dates cannot be set here and the output cannot grant any entitlement.
   const code = [

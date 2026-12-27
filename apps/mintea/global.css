@@ -106,9 +106,10 @@
   [data-overview-grid][data-overview-fit] [data-overview-card] {
     grid-row-end: span var(--overview-rows, 1);
   }
-  [data-overview-grid] :is([data-overview-card="activity"], [data-overview-card="bills"], [data-overview-card="goal"]),
-  [data-overview-grid="default"] [data-overview-card="budget"] { grid-column: 2; }
-  [data-overview-grid="default"] :is([data-overview-card="spending"], [data-overview-card="goal"]) { padding-block-end: 0; }
+  [data-overview-grid] :is([data-overview-card="activity"], [data-overview-card="bills"]),
+  [data-overview-grid="default"] [data-overview-card="budget"],
+  [data-overview-grid="summary"] [data-overview-card="goal"] { grid-column: 2; }
+  [data-overview-grid="default"] :is([data-overview-card="spending"], [data-overview-card="bills"]) { padding-block-end: 0; }
   [data-overview-grid="summary"] [data-overview-card="spending"] {
     grid-column: 1 / -1;
     padding-block-end: 0;

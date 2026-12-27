@@ -1,12 +1,17 @@
 const receiptMigration = '20261225084000_record_plaid_balance_refresh_coverage.sql';
 const coverageMigration = '20261225134000_retain_plaid_balance_coverage_loss.sql';
+const costRelease = '20261227070000';
+const costMigration = `${costRelease}_limit_paid_plaid_balances.sql`;
+const costApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${costRelease}')`;
+const costSchema = 'mintea_plaid_balance';
 const itemScope = [['p_item_id', 'uuid'], ['p_household_id', 'uuid']];
 const itemArgs = [...itemScope, ['p_started_at', 'timestamptz']];
 const realtimeArg = ['p_realtime', 'boolean'];
 const accountsArg = ['p_accounts', 'jsonb'];
 const savedResult = [['applied', 'boolean'], ['accounts_updated', 'integer']];
-const functions = [
-  ['begin_plaid_balance_observation', coverageMigration, [...itemScope, realtimeArg], 'timestamptz'],
+const beginObservation = ['begin_plaid_balance_observation', coverageMigration, [...itemScope, realtimeArg], 'timestamptz'];
+const observationFunctions = [
+  beginObservation,
   ['apply_plaid_balance_observation', coverageMigration, [...itemArgs, realtimeArg, accountsArg], savedResult],
   ['apply_plaid_realtime_balance_observation', receiptMigration, [...itemArgs, accountsArg], [...savedResult, ['accounts_expected', 'integer']]],
   ['finish_plaid_setup', coverageMigration, [...itemScope, ['p_owner_id', 'uuid'], accountsArg,
@@ -18,32 +23,38 @@ const functions = [
     ['plaid_institution_id', 'text'], ['institution_name', 'text'], ['institution_logo', 'text'],
     ['plaid_phone_number', 'text'], ['status', 'public.plaid_item_status'], ['error_code', 'text'], ['error_message', 'text'],
     ['last_synced_at', 'timestamptz'], ['last_balance_refreshed_at', 'timestamptz'], ['consent_expires_at', 'timestamptz'],
-  ], true],
+  ], 'reader'],
+];
+const productionFunctions = [
+  ['claim_plaid_production_balance', costMigration, itemScope,
+    [['started_at', 'timestamptz'], ['expires_at', 'timestamptz'], ['cached_only', 'boolean']]],
+  [...beginObservation, 'owner', costSchema],
 ];
 
 const array = (values) => `array[${values.map((value) => `'${value}'`).join(', ')}]`;
 
-/** Check the balance claims, observation receipts, setup and connection reader without invoking them. */
-export function balanceCoverageGuard(migrationDigest) {
-  const expectedFunctions = functions.map(([name, migration, inputs, result, reader = false]) => {
+function verifyFunctions(functions, migrationDigest) {
+  const expectedFunctions = functions.map(([name, migration, inputs, result, access = 'worker', schema = 'public']) => {
     const returnsTable = Array.isArray(result);
     const parameters = returnsTable ? [...inputs, ...result] : inputs;
-    const signature = `public.${name}(${inputs.map(([, type]) => type).join(',')})`;
+    const signature = `${schema}.${name}(${inputs.map(([, type]) => type).join(',')})`;
     const names = array(parameters.map(([name]) => name));
     const types = returnsTable ? array(parameters.map(([, type]) => type)) : 'null';
     const modes = returnsTable ? array([...inputs.map(() => 'i'), ...result.map(() => 't')]) : 'null';
     const returnType = returnsTable ? 'record' : result;
+    const originalDigest = `'${migrationDigest(migration, name)}'`;
+    const digest = name === 'begin_plaid_balance_observation' && schema === 'public'
+      ? `case when ${costApplied} then '${migrationDigest(costMigration, name)}' else ${originalDigest} end`
+      : originalDigest;
     return `('${signature}', ${names}, ${types}::regtype[], ${modes}::pg_catalog."char"[],
-        '${returnType}'::regtype, ${returnsTable}, '${migrationDigest(migration, name)}', ${reader})`;
+        '${returnType}'::regtype, ${returnsTable}, ${digest}, ${access === 'reader'}, ${access === 'worker'})`;
   }).join(',\n      ');
 
   return `
-  exists (select 1 from supabase_migrations.schema_migrations where version = '20261225084000')
-  and exists (select 1 from supabase_migrations.schema_migrations where version = '20261225134000')
-  and not exists (
+  not exists (
     select 1 from (values
       ${expectedFunctions}
-    ) as expected(signature, names, types, modes, return_type, returns_table, digest, reader)
+    ) as expected(signature, names, types, modes, return_type, returns_table, digest, reader, worker)
     where not exists (
       select 1 from pg_catalog.pg_proc rpc
       join pg_catalog.pg_language lang on lang.oid = rpc.prolang
@@ -56,19 +67,29 @@ export function balanceCoverageGuard(migrationDigest) {
         and rpc.proargmodes is not distinct from expected.modes and rpc.pronargdefaults = 0 and rpc.provariadic = 0
         and rpc.proconfig = array['search_path=""']
         and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
-        and (expected.reader or has_function_privilege('service_role', rpc.oid, 'EXECUTE'))
+        and (expected.reader or has_function_privilege('service_role', rpc.oid, 'EXECUTE') = expected.worker)
         and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
         and has_function_privilege('authenticated', rpc.oid, 'EXECUTE') = expected.reader
         and not exists (
           select 1 from pg_catalog.aclexplode(coalesce(rpc.proacl, pg_catalog.acldefault('f', rpc.proowner))) grant_entry
           where grant_entry.privilege_type = 'EXECUTE' and grant_entry.grantee <> rpc.proowner
-            and (grant_entry.is_grantable or (grant_entry.grantee <> 'service_role'::regrole::oid
-              and not (expected.reader and grant_entry.grantee = 'authenticated'::regrole::oid)))
+            and (grant_entry.is_grantable or not (
+              ((expected.worker or expected.reader) and grant_entry.grantee = 'service_role'::regrole::oid)
+              or (expected.reader and grant_entry.grantee = 'authenticated'::regrole::oid)))
         )
         and not exists (select 1 from pg_catalog.pg_proc other
           where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid)
     )
-  )
+  )`;
+}
+
+/** Check the balance claims, observation receipts, setup and connection reader without invoking them. */
+export function balanceCoverageGuard(migrationDigest) {
+  return `
+  exists (select 1 from supabase_migrations.schema_migrations where version = '20261225084000')
+  and exists (select 1 from supabase_migrations.schema_migrations where version = '20261225134000')
+  and (split_part(public.mintea_release_version(), '@', 1) < '${costRelease}' or ${costApplied})
+  and ${verifyFunctions(observationFunctions, migrationDigest)}
   and exists (
     select 1 from pg_catalog.pg_class item
     join pg_catalog.pg_attribute coverage on coverage.attrelid = item.oid
@@ -115,5 +136,82 @@ export function balanceCoverageGuard(migrationDigest) {
             )
         )
       )
+  )`;
+}
+
+/** Keep operators' policy and counters private; verify the paid reservation path without using it. */
+export function plaidBalanceCostGuard(migrationDigest) {
+  return `
+  ${costApplied}
+  and split_part(public.mintea_release_version(), '@', 1) >= '${costRelease}'
+  and ${verifyFunctions(productionFunctions, migrationDigest)}
+  and exists (
+    select 1 from pg_catalog.pg_namespace private_schema
+    where private_schema.nspname = '${costSchema}'
+      and not exists (
+        select 1 from (values ('anon'), ('authenticated'), ('service_role')) api(role)
+        where has_schema_privilege(api.role, private_schema.oid, 'USAGE, CREATE')
+      )
+  )
+  and 3 = (
+    select count(*) from (values
+      ('${costSchema}.policy', array['singleton'], array['singleton', 'household_monthly_limit>0',
+        'service_monthly_limit>0', 'household_monthly_limit<=service_monthly_limit']),
+      ('${costSchema}.service_usage', array['month_start'], array['requests>0']),
+      ('${costSchema}.household_usage', array['month_start', 'household_id'], array['requests>0'])
+    ) as expected(relation, key_columns, checks)
+    join pg_catalog.pg_class relation on relation.oid = to_regclass(expected.relation)
+    where relation.relkind = 'r' and relation.relpersistence = 'p' and relation.relrowsecurity and not relation.relforcerowsecurity
+      and exists (
+        select 1 from pg_catalog.pg_constraint key
+        where key.conrelid = relation.oid and key.contype = 'p' and key.convalidated and not key.condeferrable
+          and array(
+            select column_attribute.attname::text
+            from unnest(key.conkey) with ordinality columns(attnum, position)
+            join pg_catalog.pg_attribute column_attribute on column_attribute.attrelid = relation.oid
+              and column_attribute.attnum = columns.attnum and not column_attribute.attisdropped
+            order by columns.position
+          ) = expected.key_columns
+      )
+      and not exists (select 1 from pg_catalog.pg_policy policy where policy.polrelid = relation.oid)
+      and not exists (select 1 from pg_catalog.pg_trigger trigger where trigger.tgrelid = relation.oid and not trigger.tgisinternal)
+      and not exists (
+        select 1 from unnest(expected.checks) required(expression)
+        where not exists (
+          select 1 from pg_catalog.pg_constraint invariant
+          where invariant.conrelid = relation.oid and invariant.contype = 'c' and invariant.convalidated
+            and regexp_replace(pg_get_expr(invariant.conbin, invariant.conrelid), '[()[:space:]]', '', 'g') = required.expression
+        )
+      )
+      and not exists (
+        select 1 from (values ('anon'), ('authenticated'), ('service_role')) api(role)
+        where has_table_privilege(api.role, relation.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+          or has_any_column_privilege(api.role, relation.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
+      )
+  )
+  and not exists (
+    select 1 from (values
+      ('${costSchema}.policy', 'singleton', 'boolean'::regtype, true),
+      ('${costSchema}.policy', 'household_monthly_limit', 'integer'::regtype, false),
+      ('${costSchema}.policy', 'service_monthly_limit', 'integer'::regtype, false),
+      ('${costSchema}.service_usage', 'month_start', 'date'::regtype, true),
+      ('${costSchema}.service_usage', 'requests', 'integer'::regtype, true),
+      ('${costSchema}.household_usage', 'month_start', 'date'::regtype, true),
+      ('${costSchema}.household_usage', 'household_id', 'uuid'::regtype, true),
+      ('${costSchema}.household_usage', 'requests', 'integer'::regtype, true)
+    ) as expected(relation, name, type, required)
+    where not exists (
+      select 1 from pg_catalog.pg_attribute attribute
+      where attribute.attrelid = to_regclass(expected.relation) and attribute.attname = expected.name
+        and attribute.attnum > 0 and not attribute.attisdropped and attribute.atttypid = expected.type
+        and attribute.attnotnull = expected.required and attribute.attgenerated = '' and attribute.attidentity = ''
+    )
+  )
+  and exists (
+    select 1 from pg_catalog.pg_attribute enabled
+    join pg_catalog.pg_attrdef initial on initial.adrelid = enabled.attrelid and initial.adnum = enabled.attnum
+    where enabled.attrelid = to_regclass('${costSchema}.policy') and enabled.attname = 'enabled'
+      and enabled.atttypid = 'boolean'::regtype and enabled.attnotnull and not enabled.attisdropped
+      and pg_get_expr(initial.adbin, initial.adrelid) = 'false'
   )`;
 }

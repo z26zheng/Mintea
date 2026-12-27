@@ -57,6 +57,26 @@ product access and each customer’s consent are three separate decisions.
 | **Dwolla** | [Sandbox application access](AUTOMATED_SAVINGS.md#verify-dwolla-sandbox-api-access) passed. An offline test recovered a lost transfer response and checked settlement of both legs. | Repeat with a [test customer](https://developers.dwolla.com/docs/testing), two distinct same-owner funding sources, balance eligibility, returns and no duplicate debit after an interrupted reply. Confirm production program approval, KYC, limits, authorization records, fraud controls, reconciliation and dispute handling. Add a separate live processor only after approval. |
 | **ApexEdge and bill concierge** | Partner inquiry acknowledged. Self-service guides and the private case workflow exist. Staffed service is closed. | Confirm contracted services, merchant coverage, fees, cancellation authority, quote terms, revocation and escalation. [Verify staffing and approved procedures](ASSISTED_BILLS.md#operator-readiness-review) and complete a test handoff through to owner confirmation before opening intake. |
 
+### Plaid trial and cost controls
+
+The matching account showed individual Trial access and a pay-as-you-go
+estimate. No plan change was made. The Android package matched the app.
+The redirect list was empty. Verify business eligibility, product branding,
+web and iOS returns and webhook delivery before broadening coverage.
+Use [pricing and profitability](roadmap/P14-pricing.md) to review the
+cost of current connections and a worst-case month before expanding access.
+
+1. Compare the [inventory snapshot](BANK_COST_RECONCILIATION.md) to the
+   provider records. Include setup, error and disconnect cases. Subscription
+   charges can continue while sync is idle or broken.
+2. Deploy both updated enrollment workers with the [pilot budget](PLAID_PILOT_BUDGET.md)
+   disabled. Rehearse resume, cleanup, expired sessions and concurrent
+   reservation attempts first. Older workers can bypass new controls.
+3. Keep [paid balances](PLAID_BALANCE_COSTS.md) disabled until both limits
+   and the contractual rate are confirmed. Verify the cached notice and
+   last balance date after an exhausted allowance. Rehearse a reservation
+   timeout and a late reply. Neither should cause a paid request.
+
 ### Mastercard and other bank connections
 
 1. Check the existing [company verification](https://developer.mastercard.com/platform/documentation/account-management/company-verification/)
@@ -87,6 +107,12 @@ The [deployment diagnostic](RELEASE.md#inspect-the-deployed-integrations)
 compares all 17 worker revisions and the database marker with one Git
 commit. It reports public Auth flags even on an older installation.
 Confirm delivery and each provider's access independently.
+
+The [Auth check](AUTH_EMAIL.md) compares hosted settings using GET requests
+with a scoped operator login. It cannot verify delivery. The optional
+[static hosting package](STATIC_HOSTING.md) provides an alternative to
+evaluate before a commercial launch. DNS, default Auth origin and active
+deployment stay unchanged during the offline rehearsal.
 
 | Integration | Evidence on December 27 | Release check and fallback |
 |---|---|---|

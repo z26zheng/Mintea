@@ -7,7 +7,7 @@
  *
  * Keeping `/accounts/balance/get` behind a separately named, atomically
  * throttled function prevents a transaction webhook from creating a billable
- * Balance request.
+ * Balance request. Production calls also require a monthly reservation.
  */
 import {
   isAssetAccount,
@@ -46,6 +46,7 @@ export type SyncResult = Pick<TransactionSyncResult, 'added' | 'modified' | 'rem
   accountsUpdated: number;
   balanceRefreshes: number;
   balanceRefreshesSkipped: number;
+  cachedBalanceFallback: boolean;
   balanceRefreshCooldownSeconds: number;
   connectionsAttempted: number;
   transactionsSynced: number;
@@ -63,11 +64,13 @@ export type BalanceRefreshResult = {
   accountsUpdated: number;
   refreshed: boolean;
   skipped: boolean;
+  cachedOnly?: boolean;
   missingObservation?: boolean;
   partialObservation?: boolean;
 };
 
 const PAGE_SIZE = 500;
+const PRODUCTION_BALANCE_CLAIM_TIMEOUT_MS = 3_000;
 
 class TransactionSyncError extends Error {
   constructor(readonly stage: 'dispatch' | 'accounts' | 'categories' | 'account-discovery' | 'currency' | 'commit', readonly code?: string) {
@@ -311,12 +314,25 @@ export async function refreshRealtimeBalancesIfDue(
     return { accountsUpdated: 0, refreshed: false, skipped: true };
   }
 
-  const startedAt = await beginBalanceObservation(admin, item, true);
+  let startedAt: string | null;
+  if (item.plaidEnvironment === 'production') {
+    const claim = await claimProductionBalance(admin, item);
+    if (claim.cachedOnly) {
+      const accountsUpdated = await syncCachedBalances(admin, item, now);
+      return { accountsUpdated, refreshed: false, skipped: false, cachedOnly: true };
+    }
+    startedAt = claim.startedAt;
+  } else {
+    startedAt = await beginBalanceObservation(admin, item, true);
+  }
   if (!startedAt) return { accountsUpdated: 0, refreshed: false, skipped: true };
 
   try {
     const accounts = await loadBalancesFromPlaid(item, '/accounts/balance/get');
     const result = await persistBalances(admin, item, accounts, startedAt, true);
+    if (item.plaidEnvironment === 'production' && !result.applied) {
+      throw new BalanceSyncError('balance-commit');
+    }
     const incomplete = result.applied && result.accounts_expected != null && result.accounts_updated < result.accounts_expected;
     // A disconnect can reject a paid response. Only the applied receipt
     // counts toward resolving an earlier incomplete balance observation.
@@ -342,6 +358,25 @@ export async function refreshRealtimeBalancesIfDue(
 }
 
 export const balanceRefreshCooldownSeconds = BALANCE_REFRESH_COOLDOWN_SECONDS;
+
+async function claimProductionBalance(admin: SupabaseClient, item: BalanceItem) {
+  const signal = AbortSignal.timeout(PRODUCTION_BALANCE_CLAIM_TIMEOUT_MS);
+  const { data, error } = await admin.rpc('claim_plaid_production_balance', {
+    p_item_id: item.id, p_household_id: item.householdId,
+  }).abortSignal(signal).single<{ started_at: string | null; expires_at: string | null; cached_only: boolean }>();
+  if (error) console.warn('Could not verify permission for real-time balance refresh', { code: error.code });
+  // A delayed reply can reflect a committed debit. Do not dispatch or release
+  // that claim after the deadline, even if the response reports permission.
+  if (!signal.aborted && !error && data?.cached_only === false) {
+    const { started_at, expires_at } = data;
+    if (started_at === null && expires_at === null) return { startedAt: null, cachedOnly: false };
+    if (typeof started_at === 'string' && typeof expires_at === 'string' &&
+        Date.parse(started_at) < Date.parse(expires_at) && Date.now() < Date.parse(expires_at)) {
+      return { startedAt: started_at, cachedOnly: false };
+    }
+  }
+  return { startedAt: null, cachedOnly: true };
+}
 
 async function beginBalanceObservation(admin: SupabaseClient, item: BalanceItem, realtime: boolean) {
   const { data, error } = await admin.rpc('begin_plaid_balance_observation', {

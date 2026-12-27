@@ -103,6 +103,17 @@ export async function requireCaller(req: Request): Promise<Caller> {
   return { userId, householdId, admin };
 }
 
+/** Session scope for database-side bank enrollment and exchange checks. */
+export async function requireCallerSession(req: Request, caller: Caller) {
+  const bearer = req.headers.get('Authorization')!.slice('Bearer '.length);
+  const { data, error } = await caller.admin.auth.getClaims(bearer);
+  const claims = data?.claims;
+  if (error || claims?.sub !== caller.userId || !claims.session_id || !claims.aal) {
+    throw new HttpError(401, 'Verify your sign-in.');
+  }
+  return { p_session_id: claims.session_id, p_aal: claims.aal };
+}
+
 /**
  * The Plaid environment this household operates in.
  *

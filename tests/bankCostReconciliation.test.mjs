@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import { PGlite } from '@electric-sql/pglite';
+
+const sql = await readFile(new URL('../scripts/bank-cost-reconciliation.sql', import.meta.url), 'utf8');
+
+async function scenario(run) {
+  const db = new PGlite();
+  try {
+    // Only the relation shapes and metadata used by the operator query.
+    await db.exec(`
+      create schema mintea_plaid_escrow;
+      create type public.plaid_item_status as enum ('good', 'login_required', 'pending_expiration', 'error', 'revoked');
+      create table public.plaid_items (
+        id uuid primary key, plaid_item_id text not null unique, plaid_environment text not null,
+        owner_user_id uuid not null, household_id uuid not null, status public.plaid_item_status not null,
+        disconnect_requested_at timestamptz, setup_pending boolean not null default false
+      );
+      create table public.accounts (
+        id uuid primary key, plaid_item_id uuid references public.plaid_items(id) on delete set null,
+        deleted_at timestamptz, merged_into_account_id uuid references public.accounts(id), is_hidden boolean
+      );
+      create table public.plaid_disconnect_receipts (
+        item_id uuid primary key, owner_user_id uuid not null, household_id uuid not null, provider_removed_at timestamptz
+      );
+      create table public.account_deletion_requests (household_id uuid not null, disconnected_item_ids uuid[] not null);
+      create table public.plaid_exchange_requests (
+        environment text not null, provider_item_id text, local_item_id uuid, closed_at timestamptz,
+        terminal_reason text, session_id uuid, legacy_closed_at timestamptz
+      );
+      create table mintea_plaid_escrow.removed_items (item_digest bytea primary key, provider_confirmed boolean not null);
+    `);
+    await run(db);
+  } finally {
+    await db.close();
+  }
+}
+
+async function snapshot(db) {
+  const result = (await db.exec(sql)).flatMap(({ rows }) => rows);
+  assert.equal(result.length, 1);
+  assert.deepEqual(Object.keys(result[0]), ['bank_cost_reconciliation']);
+  return result[0].bank_cost_reconciliation;
+}
+
+const id = (n) => `c0130000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+test('reconciling Item candidates separates provider evidence, local accounts, and unresolved inventory', async () => {
+  await scenario(async (db) => {
+    const owner = id(100);
+    const household = id(101);
+    const insertItem = (n, environment, status, { disconnect = false, setup = false } = {}) => db.query(`
+      insert into public.plaid_items values ($1, $2, $3, $4, $5, $6, case when $7 then now() end, $8)`,
+    [id(n), `fixture-item-${n}`, environment, owner, household, status, disconnect, setup]);
+    await insertItem(1, 'production', 'good');
+    await insertItem(2, 'production', 'login_required');
+    await insertItem(3, 'production', 'pending_expiration', { setup: true });
+    await insertItem(4, 'production', 'error', { disconnect: true });
+    await insertItem(5, 'production', 'revoked');
+    await insertItem(6, 'production', 'good');
+    await insertItem(7, 'production', 'error', { disconnect: true });
+    await insertItem(8, 'production', 'revoked');
+    await insertItem(9, 'production', 'good');
+    await insertItem(10, 'sandbox', 'good');
+
+    const fence = (identity, confirmed) => db.query(`insert into mintea_plaid_escrow.removed_items
+      values (sha256(convert_to($1, 'UTF8')), $2)`, [identity, confirmed]);
+    await fence('fixture-item-6', true);
+    await fence('fixture-held-removed', true);
+    await fence('fixture-deleted-known', false);
+    await fence('fixture-deleted-unattributed', false);
+    await fence('fixture-deleted-confirmed', true);
+    await db.query('insert into public.plaid_disconnect_receipts values ($1,$2,$3,now()),($4,$5,$3,now())',
+      [id(7), owner, household, id(9), id(102)]);
+    await db.query('insert into public.account_deletion_requests values ($1, array[$2::uuid])', [household, id(8)]);
+
+    await db.query(`insert into public.accounts values
+      ($1,$9,null,null,false), ($2,$9,null,null,true), ($3,$9,now(),null,false), ($4,$9,null,$1,false),
+      ($5,$10,null,null,false), ($6,$11,null,null,false), ($7,$12,null,null,false), ($8,$13,null,null,false)`,
+    [id(20), id(21), id(22), id(23), id(24), id(25), id(26), id(27), id(1), id(4), id(5), id(6), id(10)]);
+
+    // Multiple legacy/current receipts can refer to the same provider identity.
+    const insertReceipt = (identity, { environment = 'production', local = null, closed = false, reason = null,
+      legacy = false, reopened = false } = {}) => db.query(`insert into public.plaid_exchange_requests
+      values ($1,$2,$3,case when $4 then now() end,$5,$6,case when $7 then now() end)`,
+    [environment, identity, local, closed, reason, legacy ? null : id(103), reopened]);
+    await insertReceipt('fixture-staged-twice');
+    await insertReceipt('fixture-staged-twice', { reopened: true });
+    await insertReceipt('fixture-item-1', { legacy: true });
+    await insertReceipt('fixture-deleted-known', { local: id(15), closed: true });
+    await insertReceipt('fixture-deleted-duplicate', { closed: true, reason: 'existing_item' });
+    await insertReceipt('fixture-held-removed', { legacy: true });
+    await insertReceipt('fixture-item-7', { legacy: true });
+    await insertReceipt(null);
+    await insertReceipt(null, { legacy: true });
+    await insertReceipt(null, { closed: true, reason: 'provider_rejected' });
+    await insertReceipt('fixture-sandbox-held', { environment: 'sandbox', legacy: true });
+
+    const report = await snapshot(db);
+    assert.match(report.snapshot_utc, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+    assert.deepEqual({ ...report, snapshot_utc: null }, {
+      snapshot_utc: null,
+      unattributed_local_removal_fences: 1,
+      production: {
+        saved_item_candidates: 6, saved_items_with_confirmed_removal: 3,
+        saved_candidates_with_disconnect_requested: 1, saved_candidates_with_setup_pending: 1,
+        saved_candidates_without_linked_accounts: 3, linked_financial_account_rows: 4,
+        saved_candidate_status: { good: 2, login_required: 1, pending_expiration: 1, error: 1, revoked: 1 },
+        known_detached_item_candidates: 3, unidentified_open_exchange_receipts: 2, legacy_open_exchange_receipts: 3,
+      },
+      sandbox: {
+        saved_item_candidates: 1, saved_items_with_confirmed_removal: 0,
+        saved_candidates_with_disconnect_requested: 0, saved_candidates_with_setup_pending: 0,
+        saved_candidates_without_linked_accounts: 0, linked_financial_account_rows: 1,
+        saved_candidate_status: { good: 1, login_required: 0, pending_expiration: 0, error: 0, revoked: 0 },
+        known_detached_item_candidates: 1, unidentified_open_exchange_receipts: 0, legacy_open_exchange_receipts: 1,
+      },
+    });
+    assert.doesNotMatch(JSON.stringify(report), /fixture-|c0130000|item_digest/);
+  });
+});
+
+test('empty inventories are explicit and a scoped role cannot produce misleading partial aggregates', async () => {
+  await scenario(async (db) => {
+    const report = await snapshot(db);
+    assert.equal(report.unattributed_local_removal_fences, 0);
+    assert.deepEqual(report.production, report.sandbox);
+    for (const [key, value] of Object.entries(report.production)) {
+      if (key === 'saved_candidate_status') assert.ok(Object.values(value).every((count) => count === 0));
+      else assert.equal(value, 0, key);
+    }
+
+    await db.exec(`
+      create role fixture_scoped;
+      grant select on all tables in schema public to fixture_scoped;
+      grant usage on schema mintea_plaid_escrow to fixture_scoped;
+      grant select on all tables in schema mintea_plaid_escrow to fixture_scoped;
+      alter table public.plaid_items enable row level security;
+      create policy fixture_policy on public.plaid_items for select to fixture_scoped using (false);
+      set role fixture_scoped;
+    `);
+    await assert.rejects(snapshot(db), /would be affected by row-level security/);
+    await db.exec('rollback; reset role;');
+  });
+});

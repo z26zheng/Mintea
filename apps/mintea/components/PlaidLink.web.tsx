@@ -44,13 +44,14 @@ export function LinkAccountButton({
   hasStatementImport?: boolean;
 }) {
   const descriptionId = useId();
-  const { error, localError, reviewConnections, exchangePending, statementRecovery, differentBank, notice, isBusy, activeHere, phase, start, cancel } = useWebPlaidFlow();
+  const { error, localError, reviewConnections, exchangePending, enrollmentPaused, statementRecovery, differentBank, notice, isBusy, activeHere, phase, start, cancel } = useWebPlaidFlow();
+  const paused = !itemId && enrollmentPaused;
   const failure = !isBusy && phase === 'idle' ? (itemId ? localError : error) : null;
   const needsConnectionReview = !itemId && Boolean(failure && reviewConnections);
   const savingConnection = !itemId && exchangePending;
   const reconnectImport = itemId && failure && statementRecovery && !disabled && !exchangePending && !reviewConnections
     ? onImportStatement : undefined;
-  const preferImport = Boolean(failure && statementRecovery === 'import-first' && !savingConnection &&
+  const preferImport = Boolean(failure && (paused || statementRecovery === 'import-first') && !savingConnection &&
     !needsConnectionReview && (!itemId || reconnectImport));
   const showSetupActions = Boolean(beforeLink) && !savingConnection &&
     (bankStatus !== undefined || (!needsConnectionReview && !preferImport));
@@ -58,7 +59,7 @@ export function LinkAccountButton({
   const connectionDescription = !failure && !savingConnection ? description : undefined;
   const failurePanel = failure && (!itemId || reconnectImport) ? <PlaidLinkFailure message={failure} alternatives={savingConnection ? undefined : alternatives}
     reviewConnections={reviewConnections} differentBank={differentBank} showAlternativeActions={!showSetupActions}
-    preferImport={preferImport} hasStatementImport={hasStatementImport} onImportStatement={reconnectImport} /> : null;
+    preferImport={preferImport} enrollmentPaused={paused} hasStatementImport={hasStatementImport} onImportStatement={reconnectImport} /> : null;
   const bankSection = beforeLink ? 'min-w-0 gap-1.5 border-t border-ink-100 pt-3 dark:border-ink-800' : undefined;
   const link = bankStatus !== undefined ? (
     <View className={bankSection}>
@@ -71,7 +72,7 @@ export function LinkAccountButton({
       {connectionDescription ? <Text nativeID={descriptionId} aria-hidden className="text-sm leading-5 text-ink-600 dark:text-ink-300">
         {connectionDescription}
       </Text> : null}
-      {!needsConnectionReview || differentBank ? <Button
+      {!paused && (!needsConnectionReview || differentBank) ? <Button
         label={!itemId && differentBank ? 'Connect a different bank' : label}
         describedBy={connectionDescription ? descriptionId : undefined}
         variant={preferImport ? 'secondary' : reconnectImport ? 'primary' : variant}

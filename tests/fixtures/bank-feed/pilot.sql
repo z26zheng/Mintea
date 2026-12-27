@@ -291,7 +291,8 @@ declare
   existing mintea_bank_pilot.postings%rowtype;
   new_ids text[] := '{}';
 begin
-  for posting in select item->>'id' as id, (item->>'date')::date as date, (item->>'amountCents')::bigint as cents,
+  for posting in select item->>'id' as id, (item->>'date')::date as date, (item->>'transactionDate')::date as transaction_date,
+      (item->>'amountCents')::bigint as cents,
       public.normalize_transaction_match(item->>'description') as description_key,
       sha256(convert_to(item::text, 'UTF8')) as proof from jsonb_array_elements(p_postings) item
   loop
@@ -321,11 +322,13 @@ begin
             and (entry.date = posting.date or (posting.description_key ~ '[[:alpha:]]' and evidence.same_payee)))
           or (entry.is_pending and (
             -- A tip can change the amount on the purchase or authorization day.
-            (posting.date in (entry.date, entry.authorized_date)
+            ((posting.date in (entry.date, entry.authorized_date) or posting.transaction_date in (entry.date, entry.authorized_date))
               and (entry.amount_cents = posting.cents or (sign(entry.amount_cents) = sign(posting.cents) and evidence.same_payee)))
             or (entry.amount_cents = posting.cents and evidence.same_payee
               and (entry.date between posting.date - 7 and posting.date + 7
-                or entry.authorized_date between posting.date - 7 and posting.date + 7))
+                or entry.authorized_date between posting.date - 7 and posting.date + 7
+                or entry.date between posting.transaction_date - 7 and posting.transaction_date + 7
+                or entry.authorized_date between posting.transaction_date - 7 and posting.transaction_date + 7))
           ))
         )
         and not exists (select 1 from mintea_bank_pilot.postings saved where saved.connection_id = source.id and saved.transaction_id = entry.id)

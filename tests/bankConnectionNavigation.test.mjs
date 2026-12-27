@@ -83,7 +83,7 @@ function bankPanel() {
     profile: { data: { id: reader.userId, household_id: reader.householdId }, isSuccess: true },
     userId: reader.userId, exchangeReview: null, latestExchangeReview: null,
   };
-  const exchange = { read: () => data.latestExchangeReview };
+  const exchange = { read: () => data.latestExchangeReview, isEnrollmentPaused: () => false };
   const modules = {
     react: { Fragment: 'Fragment', useRef: () => ({ current: null }), useLayoutEffect: (effect) => { layout = effect; },
       useState(initial) {

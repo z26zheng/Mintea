@@ -53,7 +53,7 @@ function read(responses, changes = {}) {
 
 test('FinBank binds one testing account, traverses one-based pages, and keeps cents and posted dates', async () => {
   const first = page([debit], { found: 2, moreAvailable: 'true' });
-  const last = page([credit], { found: 2 });
+  const last = page([debit, credit], { found: 2 });
   const { transport, calls } = scripted([customer, account, first, last, account]);
   const observed = await readFinicitySandboxTransactions({ ...options, pageSize: 1, transport });
   assert.deepEqual(observed, {
@@ -71,12 +71,12 @@ test('FinBank binds one testing account, traverses one-based pages, and keeps ce
   ]);
   assert.deepEqual(Object.fromEntries(calls[0].url.searchParams), { type: 'testing', username: customer.username, limit: '1' });
   assert.deepEqual(calls.slice(2, 4).map(call => Object.fromEntries(call.url.searchParams)),
-    ['1', '2'].map(index => ({ fromDate: String(start), toDate: String(end), start: index, limit: '1', sort: 'desc', includePending: 'false' })));
+    ['1', '2'].map(limit => ({ fromDate: String(start), toDate: String(end), start: '1', limit, sort: 'desc', includePending: 'false' })));
 });
 
 test('FinBank excludes shadow rows and keeps a late posting in its original transaction window', async () => {
   const result = await read([customer, account, page([
-    { ...debit, id: 21, status: 'shadow', postedDate: undefined },
+    { ...debit, id: 21, status: 'shadow', postedDate: undefined, amount: -1.217 },
     { ...debit, id: 22, postedDate: end + 1 },
     credit,
   ]), account]);
@@ -88,16 +88,16 @@ test('FinBank excludes shadow rows and keeps a late posting in its original tran
 });
 
 test('FinBank counts zero amounts separately and includes them in pagination and identity checks', async () => {
-  const zero = { ...debit, amount: 0, postedDate: end + 1 };
+  const zero = { ...debit, amount: 0, postedDate: end + 1, description: undefined };
   const first = page([zero], { found: 2, moreAvailable: 'true' });
-  const second = page([credit], { found: 2 });
+  const second = page([zero, credit], { found: 2 });
   const { transport, calls } = scripted([customer, account, first, second, account]);
   const observed = await readFinicitySandboxTransactions({ ...options, transport, pageSize: 1 });
   assert.deepEqual(observed.postings.map(({ id }) => id), ['12']);
   assert.equal(observed.zeroAmounts, 1);
   assert.equal(observed.outsideWindow, 0);
-  assert.deepEqual(calls.slice(2, 4).map(({ url }) => url.searchParams.get('start')), ['1', '2']);
-  await assert.rejects(read([customer, account, first, page([zero], { found: 2 })]), expect('invalid_response'));
+  assert.deepEqual(calls.slice(2, 4).map(({ url }) => url.searchParams.get('start')), ['1', '1']);
+  await assert.rejects(read([customer, account, first, page([zero, zero], { found: 2 })]), expect('invalid_response'));
   for (const status of ['active', 'shadow']) {
     const undated = { ...zero, status, postedDate: undefined, transactionDate: undefined };
     await assert.rejects(read([customer, account, page([undated])]), expect('incomplete'));
@@ -125,7 +125,7 @@ test('no account is read for an active, mismatched or unknown customer', async (
 test('FinBank requires unexpired and unchanged authorization before and after the transaction read', async () => {
   const expired = { authorizationExpires: true, authorizationEndDate: '2024-03-01T00:00:00Z' };
   const current = { ...account, authorizationExpires: true, authorizationEndDate: '2999-03-01T00:00:00.000+03:00' };
-  for (const bad of [expired, { authorizationExpires: true }, { authorizationExpires: 'false' },
+  for (const bad of [expired, { ...expired, authorizationExpires: false }, { authorizationExpires: true }, { authorizationExpires: 'false' },
     { authorizationEndDate: '2024-01-01' }, { authorizationStartDate: '2999-01-01T00:00:00Z' },
     { authorizationExpires: true, authorizationEndDate: '2999-02-29T00:00:00Z' }]) {
     const { calls, transport } = scripted([customer, { ...account, ...bad }]);
@@ -155,15 +155,44 @@ test('FinBank rejects inconsistent pages, changing totals, repeated rows and out
   }
   const first = page([debit], { found: 2, moreAvailable: 'true' });
   await assert.rejects(read([customer, account, first, page([credit])]), expect('incomplete'));
-  await assert.rejects(read([customer, account, first, page([debit], { found: 2 })]), expect('invalid_response'));
+  await assert.rejects(read([customer, account, first, page([debit, debit], { found: 2 })]), expect('invalid_response'));
   await assert.rejects(read([customer, account, page([credit, debit])]), expect('incomplete'));
   await assert.rejects(read([customer, account, page([{ ...debit, transactionDate: end + 1 }])]), expect('incomplete'));
   await assert.rejects(read([customer, account, page([debit], { found: 501, moreAvailable: 'true' })]), expect('too_large'));
 });
 
+test('FinBank rejects moving or changed page boundaries even if provider counts still agree', async () => {
+  const first = page([debit], { found: 3, moreAvailable: 'true' });
+  const second = page([debit, credit], { found: 3, moreAvailable: 'true' });
+  const third = { ...credit, id: 13, description: 'Other refund' };
+  const last = page([credit, third], { found: 3 });
+  const { transport, calls } = scripted([customer, account, first, second, last, account]);
+  const result = await readFinicitySandboxTransactions({ ...options, pageSize: 1, transport });
+  assert.deepEqual(result.postings.map(({ id }) => id), ['11', '12', '13']);
+  assert.deepEqual(calls.slice(2, 5).map(({ url }) => url.searchParams.get('start')), ['1', '1', '2']);
+  for (const boundary of [{ ...credit, id: 14 }, { ...credit, amount: 1.18 }, { ...credit, pending: true }]) {
+    await assert.rejects(read([customer, account, first, second, page([boundary, third], { found: 3 })]),
+      expect('incomplete'));
+  }
+  await assert.rejects(read([customer, account, first, page([debit], { found: 3, moreAvailable: 'true' })]), expect('incomplete'));
+});
+
+test('the default FinBank page size includes the overlap without exceeding the provider limit', async () => {
+  const rows = Array.from({ length: 101 }, (_, index) => ({ ...debit, id: index + 1, transactionDate: end - index }));
+  const { transport, calls } = scripted([customer, account,
+    page(rows.slice(0, 100), { found: 101, moreAvailable: 'true' }),
+    page(rows.slice(99), { found: 101 }), account]);
+  const result = await readFinicitySandboxTransactions({ ...options, transport });
+  assert.deepEqual(result.postings.map(({ id }) => id), rows.map(({ id }) => String(id)));
+  assert.deepEqual(calls.slice(2, 4).map(({ url }) => [url.searchParams.get('start'), url.searchParams.get('limit')]), [
+    ['1', '100'], ['100', '100'],
+  ]);
+});
+
 test('FinBank verifies posted status, wire precision, ownership, description and currency', async () => {
   for (const bad of [{ amount: -12.034 }, { amount: '1203' }, { id: 1e18 }, { currency: 'CAD' }, { postedDate: undefined },
-    { status: 'pending' }, { status: 'other' }, { customerId: 999 }, { accountId: 100 }, { description: '\u200b' },
+    { amount: undefined }, { amount: null }, { status: 'pending' }, { status: 'other' }, { pending: true }, { isPending: true },
+    { pending: 'false' }, { customerId: 999 }, { accountId: 100 }, { description: '\u200b' },
     { description: 'private\ntext' }, { description: '0'.repeat(513) }]) {
     await assert.rejects(read([customer, account, page([{ ...debit, ...bad }])]), expect('invalid_response'));
   }
@@ -171,6 +200,38 @@ test('FinBank verifies posted status, wire precision, ownership, description and
   await assert.rejects(read([customer, account, wire('1.00000000000000001')]), expect('invalid_response'));
   const [posted] = (await read([customer, account, wire('-12.0300'), account])).postings;
   assert.equal(posted.amountCents, -1203);
+});
+
+test('FinBank verifies integer evidence before JSON rounding', async () => {
+  function replaceNumber(body, key, wire) {
+    return () => new Response(JSON.stringify(body).replace(`"${key}":${body[key]}`, `"${key}":${wire}`));
+  }
+  for (const key of ['id', 'accountId', 'customerId', 'postedDate', 'transactionDate']) {
+    const fractional = () => new Response(JSON.stringify(page([debit]))
+      .replace(`"${key}":${debit[key]}`, `"${key}":${debit[key]}.00000000000000001`));
+    await assert.rejects(read([customer, account, fractional]), expect(key === 'transactionDate' ? 'incomplete' : 'invalid_response'));
+  }
+  await assert.rejects(read([customer, replaceNumber(account, 'institutionLoginId', '551.00000000000000001')]),
+    expect('account_changed'));
+  await assert.rejects(read([customer, account, replaceNumber(page([debit]), 'found', '1.00000000000000001')]),
+    expect('incomplete'));
+  await assert.rejects(read([replaceNumber(lookup, 'displaying', '1.00000000000000001')]), expect('wrong_environment'));
+  await assert.rejects(summarizeFinBankAccounts(env, scripted([customer,
+    () => new Response(JSON.stringify({ accounts: [account] }).replace('551', '551.00000000000000001')),
+  ]).transport), expect('invalid_response'));
+});
+
+test('FinBank refuses duplicate identity and amount fields, including escaped spellings', async () => {
+  const body = JSON.stringify(page([debit]));
+  for (const [key, duplicate] of [
+    ['"amount":-12.03', '"amount":-6.17,"amount":-12.03'],
+    ['"amount":-12.03', '"am\\u006funt":-6.17,"amount":-12.03'],
+    ['"accountId":456', '"accountId":789,"accountId":456'],
+  ]) {
+    await assert.rejects(read([customer, account, () => new Response(body.replace(key, duplicate))]), expect('invalid_response'));
+  }
+  const quoted = { ...debit, description: 'Cafe said "amount": {kept} [as text]' };
+  assert.equal((await read([customer, account, page([quoted, credit]), account])).postings[0].description, quoted.description);
 });
 
 test('FinBank suppresses diagnostics, redirects, stalled requests and excessive reads', async () => {

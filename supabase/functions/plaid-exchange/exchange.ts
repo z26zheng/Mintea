@@ -1,5 +1,6 @@
 import { HttpError } from '../_shared/http.ts';
 import { PlaidApiError, preparePlaidRequest } from '../_shared/plaid.ts';
+import { permitsNewPlaidEnrollment, PlaidEnrollmentPaused } from '../_shared/plaidEnrollment.ts';
 import type { PlaidEnvironment } from '../_shared/plaidEnvironment.ts';
 import type { SupabaseClient } from '../_shared/supabase.ts';
 import { persistExchangedGrant, type ProviderGrant } from './persist.ts';
@@ -28,22 +29,35 @@ function providerRejectedBeforeExchange(error: unknown): boolean {
 export async function beginOrResumeExchange(
   admin: SupabaseClient, scope: ExchangeScope, publicToken: string, signal: AbortSignal,
   prepare = preparePlaidRequest<ProviderGrant>,
+  permitsEnrollment = permitsNewPlaidEnrollment,
 ) {
-  let dispatch: ReturnType<typeof prepare>;
-  try {
-    dispatch = prepare('/item/public_token/exchange', { public_token: publicToken }, scope.p_environment);
-  } catch {
-    throw new HttpError(503, 'The bank service is unavailable. Try again later.');
+  const prepareDispatch = () => prepare('/item/public_token/exchange', { public_token: publicToken }, scope.p_environment);
+  let dispatch: ReturnType<typeof prepare> | undefined;
+  // Keep the Sandbox preflight. For production, resolve the exact receipt
+  // before checking new enrollment access or reading provider credentials.
+  if (scope.p_environment === 'sandbox') {
+    try {
+      dispatch = prepareDispatch();
+    } catch {
+      throw new HttpError(503, 'The bank service is unavailable. Try again later.');
+    }
   }
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(publicToken));
   const fingerprint = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
   const stopped = () => new HttpError(409, 'This bank connection attempt was cancelled.');
   if (signal.aborted) throw stopped();
 
-  const { data: claim, error: claimError } = await admin.rpc('begin_plaid_exchange', {
-    ...scope, p_fingerprint: fingerprint,
-  }).single<Claim>();
-  if (claimError || !claim) throw new HttpError(409, 'Could not start linking this bank in your current household.');
+  const args = { ...scope, p_fingerprint: fingerprint };
+  const { data: initial, error: claimError } = await admin.rpc('begin_plaid_exchange', args).single<Claim>();
+  if (claimError || !initial) throw new HttpError(409, 'Could not start linking this bank in your current household.');
+  let claim = initial;
+  if (scope.p_environment === 'production' && initial.phase === 'fresh') {
+    if (signal.aborted) throw stopped();
+    if (!permitsEnrollment(scope.p_environment, scope.p_owner_id)) throw new PlaidEnrollmentPaused();
+    const { data: reserved, error } = await admin.rpc('claim_plaid_pilot_exchange', args).single<Claim>();
+    if (error || !reserved || reserved.phase === 'paused') throw new PlaidEnrollmentPaused();
+    claim = reserved;
+  }
   if (claim.phase === 'busy') throw new HttpError(409, 'This bank is already being linked. Try again shortly.');
   if (!claim.claim_id || (claim.phase !== 'exchange' && claim.phase !== 'resume')) {
     throw new HttpError(409, 'Review Bank connections before trying to link this bank again.');
@@ -60,6 +74,20 @@ export async function beginOrResumeExchange(
   if (signal.aborted) {
     await close('not_dispatched');
     throw stopped();
+  }
+  if (scope.p_environment === 'production' && initial.phase === 'exchange') {
+    // An older database can grant an unbudgeted production lease. Close it
+    // without dispatching, even when the Edge pilot setting is enabled.
+    await close('not_dispatched');
+    throw new PlaidEnrollmentPaused();
+  }
+  if (!dispatch) {
+    try {
+      dispatch = prepareDispatch();
+    } catch {
+      await close('not_dispatched');
+      throw new HttpError(503, 'The bank service is unavailable. Check Bank connections before trying again.');
+    }
   }
 
   let exchanged: ProviderGrant;
