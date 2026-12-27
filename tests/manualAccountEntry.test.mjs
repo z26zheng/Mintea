@@ -845,6 +845,8 @@ test('a card statement starts compact and can review or restore the matching typ
   assert.ok(screen('CAD credit card'));
   assert.equal(screen('Account name').placeholder, 'Travel card');
   assert.equal(screen('Amount owed (CAD)').compact, true);
+  assert.ok(screen('Current balance'));
+  assert.match(screen('Amount owed (CAD)').description, /today’s balance.*Importing transactions won’t change it/);
   assert.equal(screen('ManualCurrencyPicker'), undefined);
   assert.equal(screen('Credit card'), undefined);
   const review = 'Review type and currency, CAD credit card';

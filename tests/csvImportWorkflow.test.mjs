@@ -3760,10 +3760,12 @@ test('the transaction preview and receipt mask repeated card numbers and identif
   await view.complete({ plan, imported: 0, changed: false });
   const approved = view.show();
   assert.equal(approved.section('Review the import').detail, 'Daily Card •••• 9981 · Example Bank · Source 2 → Travel checking · USD.');
+  assert.match(approved.text, /Importing transactions won’t change your balance.*Accounts/);
   approved.button('Import 1 transaction').onPress();
   await view.complete({ plan, imported: 1, changed: false });
   assert.equal(view.show().section('Imported 1 transaction').detail,
     'Daily Card •••• 9981 · Example Bank · Source 2 imported into Travel checking. New transactions are marked for review.');
+  assert.match(view.show().text, /import left your account balance unchanged/);
 });
 
 test('a statement needs a separate choice before sending numbers in either description to the matcher', async () => {

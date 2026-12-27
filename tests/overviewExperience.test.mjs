@@ -1547,6 +1547,10 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     known.store.pauseEnrollment();
     const paused = render({ beforeLink, statementHelp: true });
     assert.match(paused, /New live bank connections are paused.*File imports are free.*Import statements.*Add manual account/);
+    assert.match(paused, /existing account that matches the statement/);
+    const pausedFirst = render({ beforeLink, alternatives: { ...alternatives, firstAccount: true }, statementHelp: true });
+    assert.match(pausedFirst, /Continue without a bank connection.*New live bank connections are paused.*Choose a statement first, then add an account/);
+    assert.doesNotMatch(pausedFirst, /existing account|needs attention|Connect an account|Use a different Plaid profile/);
     assert.equal(actions.get('Import statements').variant, 'primary');
     assert.doesNotMatch(paused, /Connect an account|Record activity|Other ways to add activity|Prepare bank coverage email|SimpleFIN/);
     actions.get('Import statements').onPress({ currentTarget: importOpener });

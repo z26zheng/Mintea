@@ -11,7 +11,7 @@ import { bankConnectionIntent, bankConnectionsHref } from '../lib/bankConnection
 
 const bankAlternatives: BankLinkAlternatives = { manualHref: '/account/new', importCsv: true };
 const firstBankAlternatives: BankLinkAlternatives = {
-  manualHref: { pathname: '/account/new', params: { recordActivity: '1' } }, importCsv: true,
+  manualHref: { pathname: '/account/new', params: { recordActivity: '1' } }, importCsv: true, firstAccount: true,
 };
 
 /**

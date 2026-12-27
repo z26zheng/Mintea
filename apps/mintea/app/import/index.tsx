@@ -1734,6 +1734,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
               </View>
               {done.totals ? <ImportTotals currency={done.currency} amounts={done.totals} /> :
                 <ErrorNotice message="The import did not confirm all reviewed rows. Preview this source again to see what remains." />}
+              <Text className={detailText}>The import left your account balance unchanged.</Text>
               {appleCard?.payments ? (
                 <Text className={detailText}>Imported card payments count as transfers. If the withdrawal appears in Activity, link it to the payment to keep both sides out of spending and income.</Text>
               ) : null}
@@ -2047,6 +2048,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                       className="rounded-xl bg-mint-50 p-3 text-sm font-medium leading-5 text-mint-950 dark:bg-mint-950 dark:text-mint-100">
                       {activeReview.verification}
                     </Text>
+                  ) : null}
+                  {plan && selected?.is_manual ? (
+                    <Text className={detailText}>Importing transactions won’t change your balance. Update it separately in Accounts.</Text>
                   ) : null}
                   {selected?.visibility === 'family' ? (
                     <Text className={detailText}>Family members with access to this account can see the new transactions and their categories.</Text>

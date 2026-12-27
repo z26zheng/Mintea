@@ -686,7 +686,9 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
 
   const usualLabel = kind.isAsset ? 'Balance held' : 'Amount owed';
   const reverseLabel = kind.isAsset ? 'Overdrawn balance' : 'Credit balance';
-  const balanceHint = compactFirstSetup && !kind.isAsset && direction === 'usual'
+  const balanceHint = statement
+    ? 'Enter today’s balance, even if it’s 0. Importing transactions won’t change it.'
+    : compactFirstSetup && !kind.isAsset && direction === 'usual'
     ? 'Enter the amount you owe as a positive number, or 0 if you owe nothing.'
     : 'Enter 0 if you’re starting with an empty account.';
   const canOpenActivity = Boolean(mayVerifyReceipt && profileMatchesReceipt && online);
@@ -868,7 +870,7 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
             ) : null}
             {statement ? nameField : null}
             <View className="gap-2" onLayout={({ nativeEvent }) => setBalanceWidth(nativeEvent.layout.width)}>
-              <Text className="text-sm font-medium text-ink-700 dark:text-ink-300">Opening balance</Text>
+              <Text className="text-sm font-medium text-ink-700 dark:text-ink-300">{statement ? 'Current balance' : 'Opening balance'}</Text>
               <SegmentedControl options={[{ label: usualLabel, value: 'usual' }, { label: reverseLabel, value: 'reverse' }]}
                 columns={choiceWidth < (kind.isAsset ? 204 : 168) ? 1 : undefined}
                 value={direction} compact={compactForm} disabled={formInputsLocked || !balanceReady}
