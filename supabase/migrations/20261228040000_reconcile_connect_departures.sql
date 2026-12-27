@@ -17,12 +17,58 @@ create table mintea_billing.departures (
 );
 create table mintea_billing.monitor (
   singleton boolean primary key default true check (singleton),
-  checked_at timestamptz
+  checked_at timestamptz,
+  renewal_review text check (renewal_review ~ '^[0-9a-f]{64}$'),
+  renewal_scope text check (renewal_scope ~ '^[0-9a-f]{64}$'),
+  renewal_as_of timestamptz check (isfinite(renewal_as_of)),
+  renewal_expires_at timestamptz check (isfinite(renewal_expires_at)),
+  check (num_nonnulls(renewal_review, renewal_scope, renewal_as_of, renewal_expires_at) in (0, 4)),
+  check (renewal_expires_at > renewal_as_of and renewal_expires_at <= renewal_as_of + interval '24 hours')
 );
 insert into mintea_billing.monitor default values;
 alter table mintea_billing.departures enable row level security;
 alter table mintea_billing.monitor enable row level security;
 revoke all on mintea_billing.departures, mintea_billing.monitor from public, anon, authenticated, service_role;
+
+-- Approved capacity may be consumed between reviews. Bind the actual
+-- policies and provider windows, never volatile usage or customer data.
+create function mintea_billing.renewal_review_scope()
+returns text language sql stable set search_path = '' as $$
+  select encode(sha256(convert_to(jsonb_build_array(
+    public.mintea_release_version(),
+    b.reviewed_model, b.checkout_limit, extract(epoch from b.reviewed_checkout_through),
+    b.reviewed_opening_service_days,
+    l.enabled, l.household_id, l.reader_id, l.lifetime_limit, l.household_lifetime_limit,
+    a.enabled, a.household_monthly_limit, a.service_monthly_limit,
+    (select jsonb_agg(jsonb_build_array(p.household_id, p.checkout_enabled,
+      extract(epoch from p.funded_through), k.enabled, o.reviewed_model,
+      extract(epoch from o.starts_at), extract(epoch from o.ends_at),
+      extract(epoch from w.starts_at), extract(epoch from w.ends_at), w.carried_slots)
+      order by p.household_id, w.starts_at)
+      from mintea_billing.policy p
+      left join mintea_billing.opening_windows o using (household_id)
+      left join mintea_connect.policy k using (household_id)
+      left join mintea_connect.provider_windows w on w.household_id = p.household_id
+        and w.starts_at <= statement_timestamp() and w.ends_at > statement_timestamp()
+        and w.reviewed_carry is null)
+  )::text, 'UTF8')), 'hex')
+  from mintea_billing.budget b cross join mintea_plaid_pilot.policy l cross join mintea_plaid_balance.policy a
+  where b.singleton and l.singleton and a.singleton;
+$$;
+
+-- Only an owner-reviewed aggregate may open new checkouts. A sales hold
+-- leaves provider notifications, renewals, restorations and cleanup intact.
+create function mintea_billing.renewal_sales_ready()
+returns boolean language sql set search_path = '' as $$
+  select exists (
+    select 1 from mintea_billing.monitor m
+    where m.singleton and m.renewal_review is not null
+      and m.renewal_as_of <= clock_timestamp() and m.renewal_expires_at > clock_timestamp()
+      and m.renewal_scope = mintea_billing.renewal_review_scope()
+  );
+$$;
+revoke all on function mintea_billing.renewal_review_scope(), mintea_billing.renewal_sales_ready()
+  from public, anon, authenticated, service_role;
 
 -- Run before keep_subject redacts the references. Membership departure,
 -- household cascade and auth deletion can happen in any order.

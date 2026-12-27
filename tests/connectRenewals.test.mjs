@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
-import { checkConnectRenewals, connectRenewalExample, connectRenewalSnapshotSql } from '../scripts/pricing/connect-renewals.mjs';
+import { checkConnectRenewals, connectRenewalExample, connectRenewalReviewSql, connectRenewalSnapshotSql } from '../scripts/pricing/connect-renewals.mjs';
 import { home, otherHome, owner, outsider, scenario } from './support/household.mjs';
 
 const now = new Date('2026-12-27T18:00:00Z');
@@ -15,7 +15,7 @@ function input(at = now) {
   return {
     expectedRelease: release,
     snapshot: {
-      schema: 3, backendRelease: release, snapshotUtc: when(0),
+      schema: 4, backendRelease: release, snapshotUtc: when(0), reviewScope: 'e'.repeat(64),
       commitments: 1, openSubscriptions: 1, stripeOpenSubscriptions: 1, unresolvedCheckouts: 0,
       potentialNewCheckouts: 0, lateNativeExposure: 0, uncertainProviderCommitments: 0, unreviewedDepartures: 0,
       salesEnabledHouseholds: 0, providerItemExposure: 1, unreviewedRetirements: 0,
@@ -127,7 +127,7 @@ test('the private review CLI holds on incomplete and expired inputs', () => {
   assert.equal(run('--check-connect-renewals', connectRenewalExample).status, 1);
   assert.equal(run('--check-connect-renewals', input(new Date())).status, 0);
   const priorShape = input(new Date());
-  priorShape.snapshot.schema = 2;
+  priorShape.snapshot.schema = 3;
   assert.match(run('--check-connect-renewals', priorShape).stdout, /missing_or_invalid_renewal_inputs/);
   const stale = input(new Date(Date.now() - 15 * 60_000 - 1000));
   assert.match(run('--check-connect-renewals', stale).stdout, /stale_renewal_snapshot/);
@@ -334,5 +334,98 @@ test('renewal runway funds global Link holds and remaining balance attempts with
     assert.equal(used.balanceAttemptsPerUtcMonth, 3);
     await db.exec('update mintea_plaid_balance.service_usage set requests = 3');
     assert.equal((await snapshot()).balanceFunded, false);
+  });
+});
+
+test('only a fresh review with enabled capacity can be prepared for the exact release', () => {
+  const paused = input();
+  assert.equal(checkConnectRenewals(paused, now).reviewId, null);
+  assert.equal(connectRenewalReviewSql(paused, null, now).pass, false);
+  const opening = input();
+  Object.assign(opening.snapshot, {
+    openSubscriptions: 0, stripeOpenSubscriptions: 0, salesEnabledHouseholds: 1, potentialNewCheckouts: 1,
+    lateNativeExposure: 1, soldThrough: null, nextCoverageEnd: null,
+  });
+  opening.evidence.lateNativeReservedCents = 10000;
+  opening.evidence.cashAvailableCents += 10000;
+  const pass = checkConnectRenewals(opening, now);
+  assert.match(pass.reviewId, /^[a-f0-9]{64}$/);
+  assert.equal(pass.salesReviewValidUntil, '2026-12-28T18:00:00Z');
+  const changed = structuredClone(opening);
+  changed.evidence.cashAvailableCents++;
+  assert.deepEqual(connectRenewalReviewSql(changed, pass.reviewId, now).blockers, ['missing_or_changed_sales_review']);
+  changed.evidence.reviewedAt = '2026-12-26T18:01:00Z';
+  assert.equal(checkConnectRenewals(changed, now).salesReviewValidUntil, '2026-12-27T18:01:00Z');
+  const sql = connectRenewalReviewSql(opening, pass.reviewId, now).sql;
+  assert.match(sql, /update mintea_billing.monitor set/);
+  assert.match(sql, /rollback;\n$/);
+  assert.doesNotMatch(sql, /fictional-approved-review|cashAvailableCents|lateNativeReservedCents|\bcommit\b|update mintea_billing.policy/i);
+  const nearMonth = new Date('2026-12-31T23:59:00Z');
+  const next = input(nearMonth);
+  Object.assign(next.snapshot, { openSubscriptions: 0, stripeOpenSubscriptions: 0,
+    salesEnabledHouseholds: 1, unresolvedCheckouts: 1 });
+  assert.equal(checkConnectRenewals(next, nearMonth).salesReviewValidUntil, '2027-01-01T00:00:00Z');
+  assert.ok(checkConnectRenewals(next, new Date('2027-01-01T00:00:01Z')).blockers.includes('stale_renewal_snapshot'));
+});
+
+test('the owner can confirm a reviewed sales cohort without disclosing funding or changing customer access', async () => {
+  await scenario(async db => {
+    const [contract, revision] = release.split('@');
+    await db.query('update mintea_deploy.backend set contract = $1, revision = $2 where singleton', [contract, revision]);
+    await db.query("update public.households set plaid_environment = 'production' where id = $1", [home]);
+    await db.query(`update mintea_plaid_pilot.policy set enabled = true, reader_id = $1, household_id = $2,
+      lifetime_limit = 4, household_lifetime_limit = 4 where singleton`, [owner, home]);
+    await db.query(`insert into mintea_billing.policy (household_id, funded_through)
+      values ($1, clock_timestamp() + interval '810 days')`, [home]);
+    await db.query('insert into mintea_connect.policy (household_id) values ($1)', [home]);
+    await db.query(`insert into mintea_connect.provider_windows (household_id, starts_at, ends_at, carried_slots)
+      values ($1, clock_timestamp() - interval '1 day', clock_timestamp() + interval '29 days', 0)`, [home]);
+    await db.exec(`update mintea_connect.policy set enabled = true;
+      update mintea_plaid_balance.policy set enabled = true, household_monthly_limit = 2, service_monthly_limit = 2;
+      update mintea_billing.budget set reviewed_model = repeat('a',64), reviewed_at = statement_timestamp(),
+        checkout_limit = 1, reviewed_checkout_through = statement_timestamp() + interval '5 days',
+        reviewed_opening_service_days = 4;
+      insert into mintea_billing.opening_windows (household_id, reviewed_model, starts_at, ends_at)
+        select household_id, repeat('a',64), starts_at, ends_at from mintea_connect.provider_windows;
+      update mintea_billing.policy set checkout_enabled = true;`);
+    const [snapshot] = (await db.exec(connectRenewalSnapshotSql())).flatMap(result => result.rows);
+    const instant = new Date();
+    const plan = input(instant);
+    plan.snapshot = snapshot.connect_renewal_snapshot;
+    Object.assign(plan.evidence, {
+      commitmentsBudgeted: 1, lateNativeReservedCents: 10000, cashAvailableCents: 25000,
+      providerCommittedThrough: stamp(instant.getTime() + 800 * day),
+      cashBudgetThrough: stamp(instant.getTime() + 800 * day),
+    });
+    const ready = async () => (await db.query('select mintea_billing.renewal_sales_ready() as ready')).rows[0].ready;
+    assert.equal(await ready(), false);
+    const check = checkConnectRenewals(plan, instant);
+    assert.deepEqual(check.blockers, []);
+    assert.ok(check.reviewId);
+    const output = spawnSync(process.execPath, ['scripts/pricing.mjs', '--sql-review-connect-renewals', check.reviewId],
+      { input: JSON.stringify(plan), encoding: 'utf8' });
+    assert.equal(output.status, 0, output.stderr);
+    const sql = output.stdout;
+    assert.ok(!sql.includes(home) && !sql.includes(owner) && !sql.includes(plan.evidence.reference));
+    await db.exec(sql);
+    assert.equal(await ready(), false);
+    await db.exec('set role service_role');
+    await assert.rejects(db.exec(sql), /permission denied/);
+    await db.exec('rollback; reset role');
+    await db.exec('update mintea_plaid_balance.policy set service_monthly_limit = 3');
+    await assert.rejects(db.exec(sql), /changed after review/);
+    await db.exec('rollback; update mintea_plaid_balance.policy set service_monthly_limit = 2');
+    await db.exec(sql.replace(/rollback;\n$/, 'commit;\n'));
+    assert.equal(await ready(), true);
+    await assert.rejects(db.exec(sql), /newer or already recorded/);
+    await db.exec('rollback');
+    await db.exec('update mintea_billing.policy set checkout_enabled = false');
+    assert.equal(await ready(), false);
+    await db.exec('update mintea_billing.policy set checkout_enabled = true');
+    assert.equal(await ready(), true);
+    await db.exec(`update mintea_billing.monitor set renewal_as_of = statement_timestamp() - interval '2 hours',
+      renewal_expires_at = statement_timestamp() - interval '1 hour'`);
+    assert.equal(await ready(), false);
+    assert.equal((await db.query('select issued from mintea_billing.budget')).rows[0].issued, 0);
   });
 });

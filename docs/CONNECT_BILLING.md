@@ -48,13 +48,16 @@ and portal exit. The return URL cannot grant access.
 
 | Setting | Required evidence |
 |---|---|
-| `MINTEA_STRIPE_SECRET_KEY` | Live server key. Verify read access to the catalog, portal configuration, sessions, subscriptions, invoices, payments, charges, refunds and disputes. Verify creation of Checkout and portal sessions. Use separate restricted operator access for expiring sessions and cancelling departed payers' subscriptions. |
-| `MINTEA_STRIPE_MONTHLY_PRICE`, `MINTEA_STRIPE_ANNUAL_PRICE` | Two distinct active, fixed, recurring USD prices at 499 cents per month and 4,999 cents per year. One unit, no trial, adjustable quantity, promotion or adaptive pricing. |
-| `MINTEA_STRIPE_PORTAL_CONFIGURATION` | Active dedicated portal. Disable standalone login and plan updates. Enable cancellation at the end of the paid period with no proration. Verify payment updates, invoices and support from the portal. |
+| `MINTEA_STRIPE_SECRET_KEY` | Live server key. Verify read access to the catalog, portal configuration, sessions, subscriptions, invoices, payments, charges, refunds, disputes and Payment Method Configurations. Verify creation of Checkout and portal sessions. Use separate restricted operator access for expiring sessions and cancelling departed payers' subscriptions. |
+| `MINTEA_STRIPE_MONTHLY_PRICE`, `MINTEA_STRIPE_ANNUAL_PRICE` | Two distinct active, fixed, recurring USD prices at 499 cents per month and 4,999 cents per year. Set `tax_behavior=exclusive` explicitly on each. Create a replacement for an incompatible price. One unit, no trial, adjustable quantity, promotion or adaptive pricing. |
+| `MINTEA_STRIPE_PORTAL_CONFIGURATION` | Active dedicated portal. Disable standalone login and plan updates. Enable cancellation at the end of the paid period with no proration. Enable invoice history and payment updates. Use an explicit live, active merchant `pmc_` configuration with only cards enabled. Verify support and the separate cancellation path if payment settings change. |
 | `MINTEA_STRIPE_WEBHOOK_SECRET` | Signing secret for the exact live endpoint. Deliver the original body and Stripe signature directly. Keep clocks synchronized. Do not add an Authorization header to Stripe requests. |
 
 Use hosted subscription checkout with cards, automatic tax, billing address
-and US shipping address collection. Verify registration and remittance with
+and US shipping address collection. The US shipping address determines
+eligibility. Billing can be in a different country. Verify that each
+captured payment equals its base price plus tax, including renewals.
+Verify registration and remittance with
 the publisher. Check tax previews, receipt and cancellation disclosures,
 including why Stripe requests both addresses. Test the approved
 `checkout.stripe.com` and `billing.stripe.com` destinations.
@@ -70,7 +73,7 @@ Route these account events to the project's
   `customer.subscription.resumed`
 - `invoice.paid`, `invoice.payment_failed`, `invoice.payment_action_required`,
   `invoice.voided`, `invoice.marked_uncollectible`
-- `charge.refunded`, `refund.created`, `refund.updated`, `charge.refund.updated`,
+- `charge.refunded`, `refund.created`, `refund.updated`, `refund.failed`, `charge.refund.updated`,
   `charge.dispute.created`, `charge.dispute.closed`
 
 ## App Store and Google Play
@@ -104,7 +107,10 @@ and subscription management on signed test installs.
   subscriptions, hold that channel until supported. Test a late approval,
   account switch, restore, grace, pending payment, cancellation and refund.
 - Verify the actual store, product, environment, term, country, ownership
-  and USD transaction amount from the provider. A webhook or SDK reply is
+  and USD transaction amount from the provider. RevenueCat's billing country
+  can be missing. Reject an explicit non-US country. Require independently
+  verified US-only app and product distribution even when the field is absent.
+  A webhook or SDK reply is
   a signal to check. An alias, test transaction or store transfer cannot be
   used to claim another household's subscription.
 
@@ -156,8 +162,9 @@ release, reviewers, gates, evidence references and the decision.
    cohort, then run the [renewal funding review](CONNECT_RENEWALS.md).
    Confirm `potentialNewCheckouts` includes the intended opening capacity.
    A snapshot captured before enabling household policies will miss it.
-   Complete both operational checks below and verify funding through every
-   possible term. The initial budget writer cannot extend an existing
+   [Record the passing daily review](CONNECT_RENEWALS.md#record-the-daily-review-for-new-sales).
+   Complete the other two operational checks below and verify funding through
+   every possible term. The initial budget writer cannot extend an existing
    program. Expansion requires [two reconciled months](PRICING_ACTUALS.md)
    and a separately approved change to the cap and coverage.
 7. Only after the eligibility, deployment, payment and lifecycle checks
@@ -179,7 +186,8 @@ charges, duplicate purchases, stale monitors, quota exhaustion and
 expiring provider windows. Retain aggregate counts and restricted
 references. Exclude card details, receipts, webhook bodies and credentials.
 
-Both operational reviews below must be current within 24 hours. A clean
+New sales require a [current renewal review](CONNECT_RENEWALS.md#record-the-daily-review-for-new-sales).
+Both operational reviews below must also be current within 24 hours. A clean
 read-only check alone does not renew either timestamp.
 
 1. **Payer departures.** In the approved operator environment with the
@@ -200,7 +208,7 @@ read-only check alone does not renew either timestamp.
 |---|---|
 | Payment page closed, missing response or duplicated event | Check plan status. Resume only the eligible original web checkout. Verify the authoritative store record and retry delivery, keeping a competing checkout blocked. An expired handoff does not establish cancellation. |
 | Delayed store approval or restore | Reconcile the original subject, checkout, household and subscription. Use the originating store. Check for a still-pending authorization before any release. Never grant access from a screenshot. |
-| Refund, dispute or billing retry | Re-read the exact payment and covered period. Preserve verified grace. A confirmed dispute win or a later valid paid term can restore eligible service. Reconcile outstanding refunds independently. |
+| Refund, dispute or billing retry | Re-read the exact payment and covered period. Preserve verified grace. A confirmed dispute win or a later valid paid term can restore eligible service. For Stripe, reconcile the exact charge and the complete refund list. Pending, failed and canceled refunds preserve paid time. Successful partial or full refunds end that charge’s coverage. Escalate any reversal of a previously confirmed refund to the billing owner. |
 | Payer leaves or deletes their account | Confirm the originating provider's action. Direct native payers to their store to stop renewal. Review any remaining obligation with support. The owner-only `mintea_billing.resolve_reviewed_checkout` takes the exact checkout and a private review digest only after proving no remaining payment or renewal is possible. Never clear an open store purchase by age. |
 | Bank service or funding fails | Pause enrollment immediately, preserve paid obligations, investigate provider access, disclose interruptions and arrange assistance or refunds as required. Keep imports, saved history, correction, export, revocation and deletion available. |
 | Uncertain current balance request | Read its saved receipt first. Show the last saved date. A fresh attempt requires explicit confirmation and remaining capacity. Never automatically repeat a paid request. |

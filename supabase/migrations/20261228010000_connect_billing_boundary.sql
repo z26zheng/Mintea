@@ -459,8 +459,9 @@ declare member public.household_members%rowtype;
   operations_ready boolean;
 begin
   member := mintea_billing.current_membership(p_user_id, p_household_id, p_session_id, p_aal);
-  if to_regprocedure('mintea_billing.closure_sales_ready()') is null then return false; end if;
-  execute 'select mintea_billing.closure_sales_ready()' into operations_ready;
+  if to_regprocedure('mintea_billing.closure_sales_ready()') is null
+    or to_regprocedure('mintea_billing.renewal_sales_ready()') is null then return false; end if;
+  execute 'select mintea_billing.closure_sales_ready() and mintea_billing.renewal_sales_ready()' into operations_ready;
   if operations_ready is not true then return false; end if;
   if member.role <> 'owner' or p_model is null or p_model !~ '^[0-9a-f]{64}$' then return false; end if;
   return exists (

@@ -161,7 +161,8 @@ clock as (
   from unresolved_checkouts cross join clock
 )
 select jsonb_build_object(
-  'schema', 3,
+  'schema', 4,
+  'reviewScope', mintea_billing.renewal_review_scope(),
   'backendRelease', public.mintea_release_version(),
   'snapshotUtc', to_char(as_of at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
   'commitments', terms + unresolved + remaining,

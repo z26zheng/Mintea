@@ -13,6 +13,9 @@ export const reviewFixtureConnectOpening = `
     cross join mintea_billing.budget b
     where b.singleton and w.starts_at <= clock_timestamp() and w.ends_at > clock_timestamp()
     on conflict (household_id) do nothing;
+  update mintea_billing.monitor set renewal_review = repeat('b', 64),
+    renewal_scope = mintea_billing.renewal_review_scope(), renewal_as_of = clock_timestamp(),
+    renewal_expires_at = clock_timestamp() + interval '2 hours' where singleton;
 `;
 
 export const fixtureConnectProviderWindows = `

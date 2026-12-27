@@ -44,6 +44,8 @@ const closures = [
   ['queue_departure', [['p_subject', 'uuid'], ['p_token', 'uuid']], 'void', 'mintea_billing'],
   ['observe_departure', [], 'trigger', 'mintea_billing'],
   ['closure_sales_ready', [], 'boolean', 'mintea_billing'],
+  ['renewal_review_scope', [], 'text', 'mintea_billing', 's'],
+  ['renewal_sales_ready', [], 'boolean', 'mintea_billing'],
   ['close_departure', [['p_checkout', 'uuid'], ['p_review_digest', 'text']], 'void', 'mintea_billing'],
   ['resolve_reviewed_checkout', [['p_checkout', 'uuid'], ['p_review_digest', 'text']], 'boolean', 'mintea_billing'],
   ['connect_closure_work', [['p_action', 'text'], ['p_lease', 'uuid']], 'jsonb'],

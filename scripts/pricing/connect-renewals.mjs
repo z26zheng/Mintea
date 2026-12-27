@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 const dayMs = 86_400_000;
@@ -34,8 +35,9 @@ const count = value => Number.isSafeInteger(value) && value >= 0;
 const dateOrNull = value => value === null || Number.isFinite(utc(value));
 
 function validSnapshot(snapshot) {
-  return exact(snapshot, ['schema', 'backendRelease', 'snapshotUtc', 'fundingSlackSeconds', ...counts, ...flags, ...dates]) &&
-    snapshot.schema === 3 && Number.isFinite(utc(snapshot.snapshotUtc)) &&
+  return exact(snapshot, ['schema', 'backendRelease', 'snapshotUtc', 'reviewScope', 'fundingSlackSeconds', ...counts, ...flags, ...dates]) &&
+    snapshot.schema === 4 && Number.isFinite(utc(snapshot.snapshotUtc)) &&
+    typeof snapshot.reviewScope === 'string' && /^[0-9a-f]{64}$/.test(snapshot.reviewScope) &&
     counts.every(field => count(snapshot[field])) && dates.every(field => dateOrNull(snapshot[field])) &&
     flags.every(field => typeof snapshot[field] === 'boolean') &&
     (snapshot.fundingSlackSeconds === null || Number.isSafeInteger(snapshot.fundingSlackSeconds)) &&
@@ -63,7 +65,9 @@ export function checkConnectRenewals(input, now = new Date()) {
   const blockers = [];
   const checkedAt = utc(snapshot.snapshotUtc);
   const age = now.getTime() - checkedAt;
-  if (!(age >= 0 && age < 15 * 60_000)) blockers.push('stale_renewal_snapshot');
+  if (!(age >= 0 && age < 15 * 60_000) || snapshot.snapshotUtc.slice(0, 7) !== now.toISOString().slice(0, 7)) {
+    blockers.push('stale_renewal_snapshot');
+  }
   const release = typeof expectedRelease === 'string' && releasePattern.exec(expectedRelease);
   if (!release || release[1] < '20261228060000' || expectedRelease !== snapshot.backendRelease) {
     blockers.push('unverified_backend_release');
@@ -117,8 +121,19 @@ export function checkConnectRenewals(input, now = new Date()) {
 
   const nextDecision = Math.min(...[snapshot.nextPossibleCharge, snapshot.nextCoverageEnd, snapshot.nextProviderWindowClose]
     .filter(value => value !== null).map(utc)) - leadMs;
+  // No enrollment decision can be made from a review of a paused cohort.
+  const canReviewSales = !blockers.length && snapshot.salesEnabledHouseholds > 0 &&
+    (snapshot.potentialNewCheckouts > 0 || snapshot.unresolvedCheckouts > 0);
+  const reviewDeadline = Math.min(checkedAt + dayMs, utc(evidence.reviewedAt) + dayMs,
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1),
+    Number.isFinite(cutoff) ? cutoff - leadMs : Infinity);
+  const signedFields = Object.keys(input.snapshot).sort().map(key => [key, input.snapshot[key]]);
+  const reviewId = canReviewSales && reviewDeadline > now.getTime() ? createHash('sha256')
+    .update(JSON.stringify(['connect-sales-review-v1', expectedRelease, signedFields,
+      evidenceFields.map(key => [key, evidence[key]])])).digest('hex') : null;
   return {
-    pass: blockers.length === 0, blockers,
+    pass: blockers.length === 0, blockers, reviewId,
+    salesReviewValidUntil: reviewId ? timestamp(reviewDeadline) : null,
     salesPolicyEnabledHouseholds: snapshot.salesEnabledHouseholds,
     obligations: snapshot.commitments,
     liveProviderLinkHolds: snapshot.providerLinkHolds,
@@ -136,11 +151,66 @@ export function checkConnectRenewals(input, now = new Date()) {
 
 const read = file => readFileSync(new URL(file, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 
-export function connectRenewalSnapshotSql() {
+function snapshotQuery() {
   const inventory = read('../bank-cost-reconciliation.sql').split('\n-- begin inventory query\n')[1]
     ?.split('\n-- end inventory query\n')[0];
   if (!inventory?.endsWith(';')) throw new Error('Could not prepare the Connect inventory query.');
-  return 'begin read only;\nset local search_path = pg_catalog;\nset local row_security = off;\n' +
-    "set local statement_timeout = '30s';\n" + 'with inventory as (\n' + inventory.slice(0, -1) + '\n),\n' +
-    read('./connect-renewals.sql') + 'rollback;\n';
+  return 'with inventory as (\n' + inventory.slice(0, -1) + '\n),\n' + read('./connect-renewals.sql');
+}
+
+const limits = "set local search_path = pg_catalog;\nset local row_security = off;\nset local statement_timeout = '30s';\n";
+export function connectRenewalSnapshotSql() {
+  return 'begin read only;\n' + limits + snapshotQuery() + 'rollback;\n';
+}
+
+// Operator-only. Supply the exact passing review digest separately, then
+// rehearse the aggregate recheck inside a transaction that rolls back.
+export function connectRenewalReviewSql(input, approvedId, now = new Date()) {
+  const result = checkConnectRenewals(input, now);
+  if (!result.pass) return { pass: false, blockers: result.blockers };
+  if (!result.reviewId || !result.salesReviewValidUntil || result.reviewId !== approvedId) {
+    return { pass: false, blockers: ['missing_or_changed_sales_review'] };
+  }
+  const { snapshot } = input;
+  const expires = Math.min(utc(snapshot.snapshotUtc) + 15 * 60_000, utc(result.salesReviewValidUntil));
+  const observed = snapshotQuery().trim().slice(0, -1)
+    .replaceAll('statement_timestamp()', `'${snapshot.snapshotUtc}'::timestamptz`);
+  const sql = `-- Confirm the reviewed renewal obligations in the intended project.
+-- This transaction does not set any enrollment flag. Rehearse with rollback.
+begin;
+${limits}lock table mintea_billing.monitor in share row exclusive mode nowait;
+lock table mintea_deploy.backend, mintea_billing.budget, mintea_billing.policy, mintea_billing.opening_windows,
+  mintea_billing.subjects, mintea_billing.checkouts, mintea_billing.subscriptions, mintea_billing.departures,
+  mintea_connect.policy, mintea_connect.provider_windows, mintea_connect.link_starts, mintea_connect.retirements,
+  mintea_connect_balance.attempts, mintea_connect_retirement.jobs, mintea_plaid_pilot.policy, mintea_plaid_pilot.receipts,
+  mintea_plaid_balance.policy, mintea_plaid_balance.service_usage, mintea_plaid_balance.household_usage,
+  mintea_plaid_escrow.removed_items, public.plaid_items, public.plaid_disconnect_receipts, public.plaid_exchange_requests,
+  public.households, public.household_members, public.account_deletion_requests, public.profiles, public.accounts
+  in share mode nowait;
+do $funding$
+declare
+  actual jsonb;
+begin
+  if clock_timestamp() < '${snapshot.snapshotUtc}'::timestamptz
+    or clock_timestamp() >= '${timestamp(expires)}'::timestamptz then
+    raise exception 'The renewal review expired';
+  end if;
+  select connect_renewal_snapshot into strict actual from (
+${observed}
+  ) reviewed;
+  if actual is distinct from $snapshot$${JSON.stringify(snapshot)}$snapshot$::jsonb
+    or clock_timestamp() >= '${timestamp(expires)}'::timestamptz then
+    raise exception 'Connect obligations changed after review';
+  end if;
+  update mintea_billing.monitor set
+    renewal_review = '${result.reviewId}', renewal_scope = '${snapshot.reviewScope}',
+    renewal_as_of = '${snapshot.snapshotUtc}'::timestamptz,
+    renewal_expires_at = '${result.salesReviewValidUntil}'::timestamptz
+    where singleton and (renewal_as_of is null or renewal_as_of < '${snapshot.snapshotUtc}'::timestamptz);
+  if not found then raise exception 'The current renewal review is newer or already recorded'; end if;
+end;
+$funding$;
+rollback;
+`;
+  return { pass: true, sql };
 }

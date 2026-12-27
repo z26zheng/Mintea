@@ -23,7 +23,42 @@ subscriptions and pending approvals in the review.
    within 15 minutes of capture. Exit 0 means the reviewed runway is covered
    for that snapshot. Exit 1 means the review is on hold. Resolve its blockers
    and collect a fresh snapshot. A malformed CLI invocation exits 2. This
-   review has no write or cancellation path and grants no checkout permission.
+   command is read-only. A passing result for a paused cohort cannot authorize
+   checkout. Collect a fresh schema 4 snapshot after changes to the release,
+   provider window, limits or approved cohort.
+
+### Record the daily review for new sales
+
+1. For a new pilot, keep the three server sales switches off. After
+   [the initial budget review](CONNECT_BILLING.md#approve-the-first-cohort),
+   set only the approved households' checkout policies. Verify the new
+   snapshot includes the approved capacity in `potentialNewCheckouts`.
+   Reconcile unresolved handoffs independently. A snapshot with no enabled
+   policies or no remaining or unresolved checkout has no sales review ID.
+2. Compare the passing command's `reviewId` and `salesReviewValidUntil`
+   to the approved private record. Run
+   `node scripts/pricing.mjs --sql-review-connect-renewals APPROVED_REVIEW_ID < private-review.json`
+   with that approved digest and the same private inputs. Changing even one
+   cash assumption requires another approval. The generated SQL contains
+   aggregate counts, dates and digests. Keep it private.
+3. Rehearse the SQL on the intended deployment. It rolls back by default.
+   Only an approved operator may replace the final rollback with a commit.
+   The transaction rechecks the aggregate against the captured time
+   under lock, within 15 minutes of capture. An intervening change,
+   permission failure or lock conflict requires rechecking the live state.
+   The transaction records the review in the private billing monitor. It
+   cannot create purchases, change access or turn on a sales switch.
+4. Verify a new checkout requires the recorded review and the independent
+   departure and bank retirement checks. The earlier of the snapshot and
+   private review goes stale after 24 hours. The review also expires at the
+   next UTC month or provider rollover lead time if sooner. A different
+   deployment revision, checkout cap, bank or balance policy, household
+   funding date or provider window requires rechecking. Consumption within
+   the approved policy keeps the same limit. Reconcile usage daily.
+5. If a review expires, pause sales, collect a new snapshot and investigate
+   the shortfall. Existing payment verifications and customer access
+   continue. During a pause, keep running the read-only check to cover
+   renewals, pending approvals and provider liabilities.
 
 ### Private evidence
 

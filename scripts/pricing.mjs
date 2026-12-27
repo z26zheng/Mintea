@@ -11,7 +11,7 @@ import { providerComparisonExample, compareProviderCosts } from './pricing/provi
 import { checkConnectPilot, checkEconomics, checkFreeLaunch, reviewExample, freeReviewExample, scenarioId, freeScenarioId } from './pricing/decision.mjs';
 
 const usage = 'Use --example-connect and --check-connect to check the launch bundle. For an initial checkout budget, use --example-connect-budget, --sql-connect-snapshot, --id-connect-budget, or --sql-connect-budget with the privately approved fingerprint. Use --example, --example-free, --example-web or --html. To compare bank feeds, use --example-providers and --report-providers. For optional live balance packs, use --example-refresh-pack and --report-refresh-pack. For web pricing research, pipe the private web scenario to --report-web. To combine Apple, Play and web, use --example-mix and --report-mix. To test separate channel assumptions, use --example-channel-downside and --report-channel-downside. With a private scenario on standard input, use --check, --check-opening, --report, --id, --html-input, --check-free, --report-free, or --id-free. To size free bank linking, use --example-free-bank-capacity and --report-free-bank-capacity. For a deployed free rollout, use --example-provider-budget, --example-enrollment, --example-receipt-budget, --sql-free-rollout, --id-free-rollout, --check-free-rollout or --report-free-rollout.';
-const renewalUsage = ' For renewal runway, use --example-connect-renewals, --sql-connect-renewals, or --check-connect-renewals.';
+const renewalUsage = ' For renewal runway, use --example-connect-renewals, --sql-connect-renewals, --check-connect-renewals, or --sql-review-connect-renewals with the approved review ID.';
 const sample = { scenario: example, opening: openingExample, evidence: reviewExample };
 
 async function readPrivateJson() {
@@ -63,7 +63,7 @@ function html(scenario, custom, opening = openingExample) {
 
 async function main() {
   const [mode, approvedId, ...extra] = process.argv.slice(2);
-  if (extra.length || (mode === '--sql-connect-budget' ? !approvedId : approvedId !== undefined)) throw new Error(usage + renewalUsage);
+  if (extra.length || (['--sql-connect-budget', '--sql-review-connect-renewals'].includes(mode) ? !approvedId : approvedId !== undefined)) throw new Error(usage + renewalUsage);
   switch (mode) {
     case '--example':
       console.log(JSON.stringify(sample, null, 2));
@@ -98,6 +98,17 @@ async function main() {
     case '--sql-connect-renewals': {
       const { connectRenewalSnapshotSql } = await import('./pricing/connect-renewals.mjs');
       process.stdout.write(connectRenewalSnapshotSql());
+      return;
+    }
+    case '--sql-review-connect-renewals': {
+      const { connectRenewalReviewSql } = await import('./pricing/connect-renewals.mjs');
+      const result = connectRenewalReviewSql(await readPrivateJson(), approvedId);
+      if (!result.pass) {
+        console.error(JSON.stringify({ pass: false, blockers: result.blockers }));
+        process.exitCode = 1;
+        return;
+      }
+      process.stdout.write(result.sql);
       return;
     }
     case '--check-connect-renewals': {
@@ -287,7 +298,7 @@ main().catch(error => {
   else if (mode === '--sql-free-rollout') console.error('Could not prepare the free rollout snapshot query.');
   else if (['--id-connect-budget', '--sql-connect-budget', '--sql-connect-snapshot'].includes(mode)) {
     console.error('Could not prepare the initial Connect budget review. Check the private inputs and command arguments.');
-  } else if (['--sql-connect-renewals', '--check-connect-renewals'].includes(mode)) {
+  } else if (['--sql-connect-renewals', '--check-connect-renewals', '--sql-review-connect-renewals'].includes(mode)) {
     console.error('Could not prepare the private Connect renewal review. See docs/CONNECT_RENEWALS.md.');
   } else console.error(error.message);
   process.exitCode = 2;

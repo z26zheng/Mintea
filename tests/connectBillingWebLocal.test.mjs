@@ -24,8 +24,8 @@ const fixtureSql = `
       values (p_first_home,clock_timestamp() - interval '1 day',clock_timestamp() + interval '29 days',0),
         (p_second_home,clock_timestamp() - interval '1 day',clock_timestamp() + interval '29 days',0);
     update mintea_billing.budget set checkout_limit = 3 where singleton;
-    ${reviewFixtureConnectOpening}
     update mintea_plaid_balance.policy set enabled = true, household_monthly_limit = 2, service_monthly_limit = 20 where singleton;
+    ${reviewFixtureConnectOpening}
   end;
   $$;
 
