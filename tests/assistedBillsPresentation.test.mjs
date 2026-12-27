@@ -101,6 +101,7 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
   const detailCache = new Map();
   const node = (type, props) => ({ type, props });
   const refetch = async () => undefined;
+  let nativeChooserOpen = false;
   const modules = {
     react: {
       useState(initial) {
@@ -221,12 +222,19 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../lib/copyBillRequest': { copyBillRequest: async (value) => { calls.copies.push(value); } },
     '../lib/saveFile': { canSaveFiles: true, saveTextFile: async (name, contents, mime, current, _verify, handoff) => {
+      if (nativeChooserOpen) throw new Error('Close the current share sheet and try again.');
       await prepareSave?.(handoff);
       if (current && !current()) return false;
+      if (nativeChooserOpen) throw new Error('Close the current share sheet and try again.');
+      nativeChooserOpen = platform !== 'web';
       handoff?.onHandoff();
       calls.saves.push([name, contents, mime]);
-      await openShare?.();
-      return true;
+      try {
+        await openShare?.();
+        return true;
+      } finally {
+        nativeChooserOpen = false;
+      }
     } },
     './BillFollowUpCalendar': { BillFollowUpCalendar: 'BillFollowUpCalendar' },
     './BillPrivateRequest': { BillPrivateRequest: 'BillPrivateRequest' },
@@ -1253,7 +1261,7 @@ test('an import check-in retires an unfinished handoff when the receipt becomes 
   }
 });
 
-test('a covered native share returns to the same calendar review and ignores the earlier chooser', async () => {
+test('a covered native share preserves the review and retries the same event after the chooser closes', async () => {
   for (const platform of ['ios', 'android']) {
     for (const purpose of ['statement', 'bill']) {
       const first = Promise.withResolvers();
@@ -1275,12 +1283,20 @@ test('a covered native share returns to the same calendar review and ignores the
       screen.save();
       await flush();
       assert.equal(issued, 1);
-      assert.equal(shares, 2);
-      assert.deepEqual(screen.calls.saves[1], screen.calls.saves[0]);
+      assert.equal(shares, 1);
+      assert.equal(screen.calls.saves.length, 1);
+      assert.match(screen.render().get('ErrorNotice').message, /share sheet/);
       first.resolve();
       await flush();
-      assert.equal(screen.button(screen.cancel).disabled, true);
       assert.doesNotMatch(screen.render().text, /If you saved a copy/);
+      assert.match(screen.render().text, /Review calendar event/);
+      screen.save();
+      await flush();
+      assert.equal(screen.render().get('ErrorNotice'), undefined);
+      assert.equal(issued, 1);
+      assert.equal(shares, 2);
+      assert.deepEqual(screen.calls.saves[1], screen.calls.saves[0]);
+      assert.equal(screen.button(screen.cancel).disabled, true);
       retry.resolve();
       await flush();
       screen.press('Done');

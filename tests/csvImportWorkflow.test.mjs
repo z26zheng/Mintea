@@ -4282,6 +4282,27 @@ test('a completed statement can reopen balance review after a covered round trip
   }
 });
 
+test('a new access check between the return render and its effects defers native balance focus exactly once', async () => {
+  for (const os of ['ios', 'android']) {
+    const { view, plan } = await previewExitFile(os, (rows) => ({ toImport: rows }), balanceAccount);
+    view.show().button('Import 2 transactions').onPress();
+    await view.complete({ plan, imported: 2, changed: false });
+    const opener = new view.FocusControl();
+    const receipt = view.show((find) => { find('Update balance').ref.current = opener; });
+    receipt.button('Update balance').onPress({ currentTarget: opener });
+    view.setFocused(false);
+    view.show();
+    view.setFocused(true);
+    view.show(() => view.setAccessStatus('checking'));
+    assert.equal(view.show().button('Update balance').disabled, true);
+    assert.deepEqual(view.restoredFocus, []);
+    view.setAccessStatus('ready');
+    assert.equal(Boolean(view.show().button('Update balance').disabled), false);
+    view.show();
+    assert.deepEqual(view.restoredFocus, [{ target: opener, event: 'focus' }]);
+  }
+});
+
 test('balance review stays unavailable for receipts without a confirmed total or without an eligible manual destination', async () => {
   const cases = [
     { destination: balanceAccount, imported: 1 },

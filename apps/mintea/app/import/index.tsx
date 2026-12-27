@@ -419,6 +419,10 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const receiptHeading = useRef<Text>(null);
   const balanceTrigger = useRef<View>(null);
   const balanceVisit = useRef<'opening' | 'away' | null>(null);
+  const verifiedAccess = useSyncExternalStore(monitor.subscribe, () => {
+    const snapshot = monitor.getSnapshot();
+    return snapshot.status === 'ready' && snapshot.revision === revision;
+  }, () => false);
   const focus = useInlineFocus<'response' | 'destination' | 'file' | 'picker' | 'header' | 'rocket-review'>();
   const pickerFocus = focus.target('picker', Platform.OS === 'web' ? filePicker : undefined);
   useEffect(() => {
@@ -1671,7 +1675,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   }
 
   const balanceDestination = canChooseDestination ? receiptBalanceDestination(accounts.data) : undefined;
-  const balanceActionDisabled = !focused || !scope || busy || exitBusy || confirmingDiscard || accounts.isFetching;
+  const balanceActionDisabled = !focused || !scope || !verifiedAccess || busy || exitBusy || confirmingDiscard || accounts.isFetching;
   function openImportedBalance(opener: unknown) {
     if (!balanceDestination || balanceActionDisabled || balanceVisit.current || activeRequest.current ||
         currentReview.current !== reviewAttempt || !navigation.isFocused() || !isCurrentSession()) return;
@@ -1704,14 +1708,17 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       balanceVisit.current = 'away';
       return;
     }
-    if (balanceVisit.current !== 'away' || accounts.isFetching || !scope) return;
-    balanceVisit.current = null;
-    if (Platform.OS === 'web' || !isCurrentSession()) return;
+    if (balanceVisit.current !== 'away' || accounts.isFetching || !scope || !verifiedAccess ||
+        !isCurrentSession() || !navigation.isFocused()) return;
+    // A check can start after render and before this effect. Keep the
+    // return pending until the live scope agrees with the rendered one.
     const access = monitor.getSnapshot();
     if (access.status !== 'ready' || access.revision !== revision) return;
+    balanceVisit.current = null;
+    if (Platform.OS === 'web') return;
     const target = balanceDestination ? balanceTrigger.current : receiptHeading.current;
     if (target) AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
-  }, [accounts.isFetching, balanceDestination, focused, isCurrentSession, monitor, revision, scope]);
+  }, [accounts.isFetching, balanceDestination, focused, isCurrentSession, monitor, navigation, revision, scope, verifiedAccess]);
 
   if (headerReview) {
     const { line, file } = headerReview;

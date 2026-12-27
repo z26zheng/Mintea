@@ -169,7 +169,9 @@ export function PersonalCheckInCalendar({ viewer, sessionScope, isCurrentSession
       else setError('The calendar file wasn’t opened. Review the date and try again.');
     } catch {
       if (preparation.current === operation && currentDraft.current === draft && canPresent()) {
-        setError('Could not prepare the calendar file. Try again.');
+        setError(Platform.OS === 'web'
+          ? 'Could not prepare the calendar file. Try again.'
+          : 'Could not share the calendar file. Close any open share sheet and try again.');
       }
     } finally {
       controller.signal.removeEventListener('abort', retire);
