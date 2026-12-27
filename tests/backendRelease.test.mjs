@@ -146,6 +146,8 @@ const storeRetirementsMigration = 'supabase/migrations/20261228062000_confirm_co
 const storeRetirementsRpc = 'public.connect_store_retirements_confirmed(uuid,text,text,text,text[])';
 const accessNoticeRelease = '20261228067000';
 const accessNoticeMigration = 'supabase/migrations/20261228067000_confirm_family_access_changes.sql';
+const accessGroupingRelease = '20261228068000';
+const accessGroupingMigration = 'supabase/migrations/20261228068000_coalesce_unsent_family_notices.sql';
 const familyRoleRelease = '20261228066000';
 const familyRoleMigration = 'supabase/migrations/20261228066000_review_family_member_role_changes.sql';
 const familyVisibilityRelease = '20261228065000';
@@ -1266,7 +1268,8 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         propertyEstimateRelease, cachedCoverageRelease, pilotAdmissionRelease, skipCaptureRelease, registrationRelease,
         receiptBudgetRelease, adjacentCsvRelease, connectSeatsRelease, csvOverrideRelease, linkPreviewRelease, incompleteCoverageRelease,
         csvPostingLockRelease, privatePlaidItemsRelease, manualRefreshRelease, connectBillingRelease, connectBalanceRelease,
-        initialHistoryRelease, closureRelease, retirementRelease, automationRelease, creditConsentRelease, storeRetirementsRelease, mailRelease, deletionReceiptRelease, familyVisibilityRelease, familyRoleRelease, accessNoticeRelease]) {
+        initialHistoryRelease, closureRelease, retirementRelease, automationRelease, creditConsentRelease, storeRetirementsRelease,
+        mailRelease, deletionReceiptRelease, familyVisibilityRelease, familyRoleRelease, accessNoticeRelease, accessGroupingRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1896,7 +1899,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= accessNoticeRelease ? accessNoticeRelease
+        const expected = step >= accessGroupingRelease ? accessGroupingRelease
+          : step >= accessNoticeRelease ? accessNoticeRelease
           : step >= familyRoleRelease ? familyRoleRelease
           : step >= familyVisibilityRelease ? familyVisibilityRelease
           : step >= deletionReceiptRelease ? deletionReceiptRelease
@@ -2146,6 +2150,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [deletionReceiptRelease, familyVisibilityMigration, mailRelease],
           [familyVisibilityRelease, familyRoleMigration, deletionReceiptRelease],
           [familyRoleRelease, accessNoticeMigration, familyVisibilityRelease],
+          [accessNoticeRelease, accessGroupingMigration, familyRoleRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -2595,6 +2600,9 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     }
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${accessNoticeRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${accessGroupingRelease}'`,
+      "create or replace function mintea_mail.queue_access(p_household uuid,p_recipient uuid,p_membership uuid,p_kind text,p_message text) returns void language plpgsql set search_path = '' as $$ begin return; end; $$",
+      "create or replace function public.queue_family_member_joined_notification() returns trigger language plpgsql security definer set search_path = '' as $$ begin return new; end; $$",
       'grant select (membership_token) on mintea_mail.access_outbox to service_role',
       'alter table mintea_mail.access_outbox disable row level security',
       'alter table mintea_mail.access_outbox alter column attempts set default 3',

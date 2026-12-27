@@ -28,7 +28,7 @@ function assertGenericNotice(notice, prefix, ...privateValues) {
   for (const value of privateValues) assert.ok(!content.includes(value));
 }
 
-test('a committed Family role change reaches only the target and groups only unattempted email', () => scenario(async (db, upgrade) => {
+test('a committed Family role change reaches only the target and preserves an uncertain provider handoff', () => scenario(async (db, upgrade) => {
   const [actor, target] = await rows(db, `
     select membership_token from public.household_members where household_id = $1 order by user_id
   `, [home]);
@@ -75,7 +75,13 @@ test('a committed Family role change reaches only the target and groups only una
   const [grouped, attempted] = await accessOutbox(db);
   assert.deepEqual(grouped, { ...first, state: 'grouped' });
   assert.equal(attempted.state, 'pending');
-  await db.query('update mintea_mail.access_outbox set attempts = 1 where id = $1', [attempted.id]);
+  // A real provider retry has a durable handoff even if its reply was lost.
+  assert.deepEqual(await rows(db, `
+    select public.begin_access_notice_handoff($1,$2,$3,'role',1,'member@example.test',repeat('a',64)) as state
+  `, [attempted.id, member, home]), [{ state: 'ready' }]);
+  assert.deepEqual(await rows(db, `
+    select public.finish_access_notice_handoff($1,$2,1,null) as recorded
+  `, [attempted.id, member]), [{ recorded: true }]);
   await change('member', 'owner');
   const jobs = await accessOutbox(db);
   assert.deepEqual(jobs.slice(0, 2), [grouped, { ...attempted, attempts: 1 }]);

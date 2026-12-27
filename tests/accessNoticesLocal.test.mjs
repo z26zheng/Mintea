@@ -261,3 +261,119 @@ test('accepted access feedback suppresses future mail and departure during Auth 
     assert.equal(provider.requests.length, 1);
   }, signal);
 });
+
+test('a new role notice groups a prior Auth-only retry but preserves a real provider retry', local, async ({ signal }) => {
+  await runFixture(async (fixture) => {
+    const { client, readers: { member } } = fixture;
+    const scope = await accessFixture(fixture);
+    const provider = localProvider();
+    const oldId = await scope.changeRole('owner');
+    const getUserById = scope.admin.auth.admin.getUserById;
+    scope.admin.auth.admin.getUserById = async () => ({ data: { user: null }, error: { status: 503 } });
+    assert.deepEqual(await scope.dispatch(provider.fetcher), result({ failed: 1 }));
+    assert.deepEqual(provider.requests, []);
+    assert.deepEqual(await scope.state(oldId), { state: 'pending', attempts: 1, provider_id: null, has_unsubscribe: false });
+
+    scope.admin.auth.admin.getUserById = getUserById;
+    const current = await scope.changeRole('member');
+    await scope.due(oldId);
+    assert.deepEqual(await scope.dispatch(provider.fetcher), result({ attempted: 1, sent: 1 }));
+    assert.deepEqual(provider.requests.map(({ key }) => key), ['access/' + current]);
+    assert.deepEqual(await scope.state(oldId), { state: 'grouped', attempts: 1, provider_id: null, has_unsubscribe: false });
+    const history = data(await client(member).from('notifications').select('id').in('id', [oldId, current]));
+    assert.deepEqual(history.map(({ id }) => id).sort(), [oldId, current].sort());
+
+    const ambiguous = await scope.changeRole('owner');
+    const uncertainProvider = localProvider(attempt => {
+      if (attempt === 1) throw new Error('Fixture lost the provider response');
+      return Response.json({ id: randomUUID() });
+    });
+    assert.deepEqual(await scope.dispatch(uncertainProvider.fetcher), result({ attempted: 1, failed: 1 }));
+    const next = await scope.changeRole('member');
+    await scope.due(ambiguous);
+    assert.deepEqual(await scope.dispatch(uncertainProvider.fetcher), result({ attempted: 2, sent: 2 }));
+    const retried = uncertainProvider.requests.filter(({ key }) => key === 'access/' + ambiguous);
+    assert.equal(retried.length, 2);
+    assert.deepEqual(retried[1], retried[0]);
+    assert.equal(uncertainProvider.requests.filter(({ key }) => key === 'access/' + next).length, 1);
+  }, signal);
+});
+
+test('a Family rejoin retires its unsent departure email and keeps the new access notice and inbox history', local, async ({ signal }) => {
+  await runFixture(async (fixture) => {
+    const { client, service, readers: { owner, member, newcomer } } = fixture;
+    const actor = client(owner);
+    const recipient = client(member);
+    const scope = await accessFixture(fixture);
+    const { householdId } = scope;
+    const rosterOptIn = () => service.from('notification_preferences').upsert({
+      user_id: owner.id, notification_kind: 'family-membership', email_enabled: true,
+    }).then(data);
+    const departures = () => service.from('notifications')
+      .select('id,notification_key,notification_deliveries(id,status,last_error)')
+      .eq('recipient_user_id', owner.id).eq('household_id', householdId)
+      .like('notification_key', 'event:family-member-left:%').then(data);
+
+    const rosterMember = async (reader) => {
+      const [{ token }] = data(await actor.rpc('create_family_invitation', { p_email: reader.email }));
+      const invited = client(reader);
+      const review = data(await invited.rpc('preview_family_invitation', { p_token: token }).single());
+      assert.equal(review.status, 'ready');
+      assert.deepEqual(data(await invited.rpc('accept_reviewed_family_invitation', {
+        p_token: token, p_revision: review.revision,
+      }).single()), { household_id: householdId, role: 'member' });
+    };
+    const leave = async (reader) => {
+      const { status, revision } = data(await reader.rpc('preview_family_exit', { p_household_id: householdId }).single());
+      assert.equal(status, 'ready');
+      assert.notEqual(data(await reader.rpc('commit_family_exit', {
+        p_household_id: householdId, p_revision: revision,
+      }).single()).household_id, householdId);
+    };
+
+    await rosterMember(newcomer);
+    await rosterOptIn();
+    await leave(recipient);
+    const [before] = await departures();
+    assert.equal(before.notification_deliveries[0].status, 'pending');
+    // Keep one other member's newer departure pending so the rejoin's scope is observable.
+    await leave(client(newcomer));
+    const otherDeparture = (await departures()).find(({ id }) => id !== before.id);
+    assert.equal(otherDeparture.notification_deliveries[0].status, 'pending');
+
+    const account = data(await service.from('accounts').insert({
+      household_id: householdId, owner_user_id: owner.id, name: 'Fictional savings', type: 'depository',
+      is_asset: true, is_manual: true, visibility: 'private',
+    }).select('id').single());
+    const [review] = data(await actor.rpc('preview_family_account_visibility', { p_household_id: householdId, p_account_ids: [account.id] }));
+    data(await actor.rpc('apply_family_account_visibility', {
+      p_household_id: householdId, p_audience_key: review.audience_key,
+      p_changes: [{
+        account_id: account.id, expected_visibility: 'private', expected_updated_at: review.updated_at, visibility: 'family',
+      }],
+    }));
+    await rosterMember(member);
+
+    const after = await departures();
+    assert.equal(after.length, 2);
+    assert.equal(after.find(({ id }) => id === otherDeparture.id).notification_deliveries[0].status, 'pending');
+    assert.deepEqual(data(await actor.from('notifications').select('id').eq('id', before.id)), [{ id: before.id }]);
+
+    const access = localProvider();
+    const admin = {
+      from: service.from.bind(service), rpc: service.rpc.bind(service),
+      auth: { admin: { getUserById: async id => authResponse(id, id === owner.id ? owner.email : undefined) } },
+    };
+    const page = data(await service.rpc('access_notice_page'));
+    assert.deepEqual(page.map(({ recipient_id, kind }) => ({ recipient_id, kind })), [{ recipient_id: owner.id, kind: 'shared-reader' }]);
+    assert.deepEqual(await dispatchAccessNotices(admin, config, { env, fetcher: access.fetcher }), result({ attempted: 1, sent: 1 }));
+    assert.equal(JSON.parse(access.requests[0].body).to, owner.email);
+
+    const optional = localProvider();
+    assert.equal((await dispatchRecipient({ admin, userId: owner.id, householdId }, config, { env, fetcher: optional.fetcher })).sent, 1);
+    assert.equal(optional.requests.length, 1);
+    const delivered = await departures();
+    assert.equal(delivered.find(({ id }) => id === before.id).notification_deliveries[0].status, 'suppressed');
+    assert.equal(delivered.find(({ id }) => id === otherDeparture.id).notification_deliveries[0].status, 'sent');
+  }, signal);
+});

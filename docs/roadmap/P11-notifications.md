@@ -75,9 +75,14 @@ creates one in-app update per affected peer for the whole edit.
 
 The [access migration](../../supabase/migrations/20261228067000_confirm_family_access_changes.sql)
 records the security event and job in the transaction that changes access.
-It does not backfill. Before the first attempt, combine repeated changes
-of the same kind for the same membership into one review email. Keep each
-in-app change visible. Use a generic subject and direct people to Family
+It does not backfill. The [grouping update](../../supabase/migrations/20261228068000_coalesce_unsent_family_notices.sql)
+combines pending changes of the same kind for the same membership until
+the first provider handoff. An address lookup failure still allows grouping.
+If the provider may have received a message, keep its original key for
+reconciliation. A member rejoining stops further attempts to send that
+member’s earlier departure email in the same Family. Other members’
+changes stay eligible. Keep each in-app change visible.
+Use a generic subject and direct people to Family
 after sign-in. Do not name anyone or include account details. These
 notices have no unsubscribe link and use no optional allowance.
 

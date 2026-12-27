@@ -17,9 +17,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261228067000` and the exact build
-revision on the schema and Edge Functions. A clean database has 318 migration
-records. A project with the [Family preview](#family-preview-history) has 321.
+The current candidate requires contract `20261228068000` and the exact build
+revision on the schema and Edge Functions. A clean database has 319 migration
+records. A project with the [Family preview](#family-preview-history) has 322.
 
 Track [each integration's production approval](PRODUCTION_INTEGRATIONS.md)
 separately from the release revision. A deployed worker can be disabled,
@@ -861,7 +861,12 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    Confirm a bulk sharing change creates only one in-app event per peer. Check
    the scheduler permissions, independent access switch and recipient
    eligibility before handing anything to a provider.
-   Require `20261228067000` and a cleared deployment revision before
+   Apply [Family email grouping](../supabase/migrations/20261228068000_coalesce_unsent_family_notices.sql).
+   Confirm a temporary address lookup failure followed by a second role
+   change produces a single email. Preserve any request already handed to
+   the provider. When a member returns, verify that their earlier departure
+   stops sending and another member’s departure stays eligible.
+   Require `20261228068000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -1076,7 +1081,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    all 20 Edge preflights. The push scheduler and email feedback handler
    return the release header on an empty response without reading credentials,
    processing an event or sending anything. Each result must equal
-   `20261228067000@<full commit SHA>` for the exact build.
+   `20261228068000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -1985,6 +1990,10 @@ so keep both confirmations required on the server.
    Check the original session can refresh and an enrolled account still
    requires its authenticator. Check status, a replacement request,
    a used link, and a change of reader while the form is open.
+   Verify an expired link leaves only the unavailable status in the URL,
+   offers recovery guidance and never displays another reader’s address.
+   An ordinary return must wait for **Check this account** before checking
+   for a pending change. A missing pending change alone cannot prove success.
 4. Verify search, Help and the provider-only fallback on web and both
    native builds. Keep the feature off when the project or a return
    route cannot be verified. Never put verification links in logs or PRs.
