@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { fillAuthPreview, renderEmailGallery } from '../scripts/preview-email.mjs';
+import { channels, policyFor } from '../scripts/financial-notices/policy.mjs';
 
 const entry = fileURLToPath(new URL('../scripts/preview-email.mjs', import.meta.url));
 
@@ -29,6 +30,30 @@ test('the offline gallery includes every message and disables email actions', as
   for (const frame of frames) {
     assert.match(frame, /Content-Security-Policy.*default-src &#39;none&#39;/);
     assert.doesNotMatch(frame, /&lt;a(?:\s|&gt;)|\b(?:href|src)\s*=|allow-scripts|allow-same-origin/i);
+  }
+});
+
+test('the offline financial review covers every proposed event without sending or duplicating seller mail', async () => {
+  const html = await renderEmailGallery();
+  assert.match(html, /Only if you opt in.*one email in 24 hours and three in seven days/);
+  assert.match(html, /Standalone welcome mail is off for launch/);
+  assert.match(html, /50 proposed messages across 6 services/);
+  assert.match(html, /These drafts are on hold.*should not send a second copy/);
+  const entries = Array.from(html.matchAll(/<li data-notice="([^"]+)">([\s\S]*?)<\/li>/g));
+  assert.equal(entries.length, 50);
+  const cards = new Map(entries.map(([, event, copy]) => [event, copy]));
+  assert.equal(cards.size, entries.length);
+  for (const channel of channels) {
+    for (const [key, notice] of Object.entries(policyFor(channel).notices)) {
+      const label = channel + '-' + key;
+      const card = cards.get(label);
+      assert.ok(card, label);
+      assert.ok(card.includes(notice.timing === 'before_execution' ? 'Before the debit' : 'After confirmation'), label);
+      for (const text of [notice.subject, notice.preview, notice.body, notice.action]) {
+        assert.ok(card.includes(text.replaceAll('&', '&amp;').replaceAll("'", '&#39;')), label);
+      }
+      assert.doesNotMatch(card, /<(?:a|script|button|form|input|iframe|img)\b/i);
+    }
   }
 });
 

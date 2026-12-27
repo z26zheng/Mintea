@@ -5,7 +5,10 @@ Choose a new output path outside the checkout. The 19 previews cover all ten
 Auth templates, including separate previews for the two address-change inboxes,
 two Family access notices and six product examples.
 Switch between desktop and phone widths or expand a plain text version.
-The sample links are inert. No mail account, credentials or network required.
+Expand **Financial notices** to review proposed timing, recipient, sender
+and copy for 50 events across six services. These are drafts pending
+[delivery verification](FINANCIAL_NOTICES.md). The sample links are inert.
+No mail account, credentials or network required.
 
 ```sh
 node --experimental-strip-types scripts/preview-email.mjs --output /tmp/mintea-email-preview.html

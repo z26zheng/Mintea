@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { accessNoticeEmail, notificationEmail, welcomeEmail } from '../supabase/functions/_shared/emailTemplates.ts';
 import { weeklyReviewEmail } from '../supabase/functions/_shared/weeklyReviewEmail.ts';
 import { authEmailTemplatePatch } from './sync-auth-email-templates.mjs';
+import { channels, policyFor } from './financial-notices/policy.mjs';
 
 // The renderers require an HTTPS DNS origin. Strip buttons' destinations and
 // replace this reserved example.com host in any visible message text.
@@ -28,6 +29,54 @@ const authMessages = [
 function escapeHtml(value) {
   const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
   return value.replace(/[&<>"']/g, (character) => entities[character]);
+}
+
+const purposeLabels = {
+  payer: 'The person who paid',
+  authorized_saver: 'The person who authorized the transfer',
+  credit_owner: 'The person who requested the report',
+  case_owner: 'The person who requested help',
+};
+const channelNames = {
+  stripe: 'Web subscription', apple: 'iPhone and iPad subscriptions', google: 'Android subscription',
+  transfers: 'Savings transfers', credit: 'Credit reports', assistance: 'Bill negotiation and cancellation',
+};
+const proposedSenders = {
+  stripe: 'Stripe', apple: 'Apple', google: 'Google Play', dwolla: 'Dwolla',
+  credit_provider: 'Licensed credit provider', service_desk: 'Authorized support team',
+};
+
+// Show proposed copy without resembling an approved seller receipt. The
+// offline policy is the same inventory used by the delivery evidence check.
+function financialReview() {
+  let total = 0;
+  const groups = channels.map(channel => {
+    const { notices, provider, role } = policyFor(channel);
+    const recipient = purposeLabels[role];
+    const sender = proposedSenders[provider];
+    if (!channelNames[channel] || !sender || !recipient) throw new Error('Unreviewed financial notice channel.');
+    const entries = Object.entries(notices);
+    total += entries.length;
+    const examples = entries.map(([purpose, copy]) => {
+      const timing = { at_event: 'After confirmation', before_execution: 'Before the debit' }[copy.timing];
+      if (!timing) throw new Error('Unreviewed financial notice timing.');
+      const event = purpose.replace(/^(?:transfer|credit|assistance)_/, '').replaceAll('_', ' ');
+      return `<li data-notice="${escapeHtml(channel + '-' + purpose)}">
+        <div class="eyebrow">${escapeHtml(event)} · ${timing}</div>
+        <h3>${escapeHtml(copy.subject)}</h3>
+        <p class="snippet">${escapeHtml(copy.preview)}</p>
+        <p>${escapeHtml(copy.body)}</p>
+        <strong>${escapeHtml(copy.action)}</strong>
+      </li>`;
+    }).join('\n');
+    return `<details class="channel"><summary>${channelNames[channel]} · ${entries.length}</summary>
+      <dl><dt>Recipient</dt><dd>${recipient}</dd><dt>Proposed sender</dt><dd>${sender}</dd></dl>
+      <ol class="notices">${examples}</ol></details>`;
+  }).join('\n');
+  return `<details id="financial"><summary>Financial notices · ${total} proposed messages across ${channels.length} services</summary>
+    <p>These drafts are on hold. The seller or provider must confirm delivery, timing and required disclosures. If they cover an event, Mintea should not send a second copy.</p>
+    <p>Only the person who paid should receive a billing notice, through their own purchase channel. Replaying an event or restoring a purchase should never create an extra receipt.</p>
+    ${groups}</details>`;
 }
 
 export function fillAuthPreview(template) {
@@ -99,6 +148,20 @@ export async function renderEmailGallery() {
   a { color: #006342; }
   a:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid #006342; outline-offset: 3px; }
   nav { display: flex; flex-wrap: wrap; gap: .4rem 1rem; margin: 1rem 0; }
+  .policy { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap: .75rem; }
+  .policy p, #financial, .notices li { padding: 1rem; background: #fff; border: 1px solid #dfe6e2; border-radius: .75rem; }
+  .policy p { margin: 0; }
+  .policy strong, .notices strong { display: block; color: #006342; margin-bottom: .25rem; }
+  #financial { margin: .75rem 0 1.5rem; }
+  #financial summary { font-weight: 650; }
+  #financial[open] > summary, .channel[open] summary { margin-bottom: .75rem; }
+  .channel { border-top: 1px solid #dfe6e2; padding-top: .75rem; }
+  .notices { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,22rem),1fr)); gap: .75rem; list-style: none; padding: 0; }
+  .notices li { background: #f5f7f6; overflow-wrap: anywhere; }
+  .eyebrow { font-size: .8rem; color: #006342; letter-spacing: .035em; text-transform: uppercase; font-weight: 650; }
+  h3 { font-size: 1.2rem; line-height: 1.3; margin: .6rem 0 .3rem; }
+  .snippet { font-size: .9rem; color: #495851; border-bottom: 1px solid #dfe6e2; padding-bottom: .8rem; }
+  @media (max-width: 480px) { .channel dl { display: block; } .channel dd { margin-bottom: .4rem; } }
   fieldset { width: fit-content; margin: 0 0 1.25rem; border: 1px solid #abb9b2; border-radius: .5rem; }
   label { padding-right: .75rem; }
   article { background: #fff; border: 1px solid #dfe6e2; border-radius: .75rem; padding: clamp(.75rem, 2vw, 1.5rem); margin-bottom: 1.25rem; }
@@ -118,7 +181,13 @@ export async function renderEmailGallery() {
 <body>
 <main>
   <h1>Mintea email previews</h1>
-  <p>These messages use fictional data. Email links are inactive.</p>
+  <p>These messages use fictional data. Email links are inactive. This review sends nothing.</p>
+  <section class="policy" aria-label="When Mintea emails you">
+    <p><strong>Account and security</strong>Confirmation, sign-in changes, invitations and password resets follow a request. Account security and Family access changes have separate notices.</p>
+    <p><strong>Only if you opt in</strong>Four optional topics share a limit of one email in 24 hours and three in seven days. Weekly review can start Monday at 9 AM in your household’s time zone.</p>
+    <p><strong>In the app</strong>Everyday purchases, imports and balance changes stay out of your inbox. The welcome example is for design review. Standalone welcome mail is off for launch.</p>
+  </section>
+  ${financialReview()}
   <nav aria-label="Email previews">${navigation}</nav>
   <fieldset>
     <legend>Preview width</legend>
