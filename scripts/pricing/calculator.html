@@ -77,11 +77,12 @@ input[type=range] { padding:4px 0; accent-color:var(--green); cursor:pointer }
 #waterfall>div:last-child { border-bottom:0; font-weight:700 }
 #waterfall b { text-align:right; overflow-wrap:anywhere; max-width:56% }
 .note { background:#eaf5e6; padding:13px 15px; border-radius:14px; font-size:14px; color:#215440; margin-top:10px }
+.note.caution { color:#704010; background:#fff4e6 }
 .insight { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:14px 0 }
 .insight div { padding:14px; background:#f3f7f3; border-radius:14px; min-width:0 }
 .insight b { display:block; font-size:21px; letter-spacing:-.03em; line-height:1.25; overflow-wrap:anywhere; margin:4px 0 }
 .insight b.down { font-size:17px }
-.bundles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:16px }
+.bundles { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-top:16px }
 .bundles button { display:grid; align-content:start; gap:4px; padding:13px; border:1px solid #c8d9ce; border-radius:15px; text-align:left; background:#fff; color:var(--ink); overflow-wrap:anywhere }
 .bundles button:hover:enabled { background:#f2f9f3 }
 .bundles button[aria-pressed=true] { border-color:var(--green); box-shadow:inset 0 0 0 1px var(--green); background:#ecf8ee }
@@ -227,6 +228,8 @@ footer p+p { margin-top:9px }
 <a href="#inputs">Assumptions</a>
 <a href="#freeTitle">Free launch</a>
 <a href="#offersTitle" id="offersLink">Bank limits</a>
+<a href="#providerTitle" id="providerLink">Bank providers</a>
+<a href="#packTitle" id="packLink">Refresh packs</a>
 <a href="#connectionTitle" id="connectionLink">Simultaneous linking</a>
 <a href="#priceTitle" id="priceLink">Price test</a>
 <a href="#webChannelTitle" id="webChannelLink">Web pricing</a>
@@ -260,14 +263,63 @@ footer p+p { margin-top:9px }
 <h2 id="offersTitle">Which bank allowance fits?</h2>
 <p class="muted" id="offerHint" style="margin-top:5px"></p>
 <div id="bundles" role="group" aria-label="Proposed Connect offers" class="bundles">
+<button type="button" id="offerCheck"></button>
 <button type="button" id="offer21"></button>
 <button type="button" id="offer22"></button>
 <button type="button" id="offer32"></button>
 </div>
 <p id="offerDetail" aria-live="polite" class="note"></p>
 </section>
+<section class="panel" aria-labelledby="providerTitle">
+<div class="heading"><h2 id="providerTitle" tabindex="-1">Would a second bank provider save money?</h2>
+<button type="button" id="resetProvider" class="reset-link">Reset comparison</button></div>
+<p id="providerContext" class="muted"></p>
+<div class="alternatives" id="providerFields"></div>
+<details><summary>Separate minimums and existing obligations</summary>
+<p class="muted">Choose a shared minimum or two product minimums. Moving already billed logins or calls here subtracts them from the first provider. Add duplicate connections separately.</p>
+<div class="alternatives" id="providerAdvanced"></div>
+</details>
+<p id="providerError" role="alert"></p>
+<div id="providerResults">
+<p class="note" id="providerResult" aria-live="polite" aria-atomic="true"></p>
+<table class="compare-table" aria-label="Monthly integration costs and remaining household profit">
+<thead><tr><th scope="col">Monthly cost</th><th scope="col">One provider</th><th scope="col">Two providers</th></tr></thead>
+<tbody id="providerRows"></tbody>
+</table>
+<p id="providerStress" class="muted"></p>
+<p id="providerWarning" class="muted" style="margin-top:8px"></p>
+<p class="muted" style="margin-top:8px">The two-provider estimate replaces the first provider’s share of the work. All nonbank fees must be entered separately. Leave unpriced products off. No projected savings from this comparison fund the main plan.</p>
+</div>
+</section>
+<section class="panel" aria-labelledby="packTitle">
+<div class="heading"><h2 id="packTitle" tabindex="-1">Would selling live balance checks work?</h2>
+<button type="button" id="resetPack" class="reset-link">Reset pack</button></div>
+<p class="muted">Research only. A check requests a balance from one selected bank login. Reloading Mintea, reading saved balances and syncing available transactions use no checks.</p>
+<div class="alternatives" id="packFields"></div>
+<p id="packError" role="alert"></p>
+<div id="packResults">
+<p class="note" id="packVerdict" aria-live="polite" aria-atomic="true"></p>
+<table class="compare-table" aria-label="Contribution after every check in a pack is used">
+<thead><tr><th scope="col">Per pack</th><th scope="col">One login per check</th><th id="packAll" scope="col">All logins per check</th></tr></thead>
+<tbody id="packRows"></tbody>
+</table>
+<p id="packFee" class="muted"></p>
+<p id="packFunding" class="muted" style="margin-top:8px"></p>
+</div>
+<details><summary>How does this affect the plan?</summary>
+<p style="margin-top:8px">The plan earns no pack revenue in the forecast. Everyone could decline. A connected login can still cost money every month. Charge only for a delivered result if this option ever opens. Fund failed requests separately and never add automatic overages.</p>
+<p class="muted" style="margin-top:8px">Each extra attempt means one more billed provider call per pack, regardless of the number of logins. Include all retries and uncertain outcomes. The calculation charges the unit rate for every attempt and assumes every outstanding pack can be fully used. Allow separately for unused provider minimums, credit refunds, platform rules, funding delays and costs of running the business.</p>
+</details>
+</section>
 <section class="panel" aria-labelledby="connectionTitle">
 <h2 id="connectionTitle" tabindex="-1">Can we fund everyone connecting at once?</h2>
+<div class="alternatives web-cost-fields">
+<label for="openingServiceDays">Minimum paid service days in the first provider month
+<input id="openingServiceDays" type="number" min="0" max="28" step="1" placeholder="28"></label>
+<label for="openingOtherItems">Other possible billed logins in that month
+<input id="openingOtherItems" type="number" min="0" max="100000000000" step="1" placeholder="0"></label>
+</div>
+<p id="openingError" role="alert"></p>
 <p class="note" id="connectionUnavailable" hidden></p>
 <div id="connectionResults">
 <p class="note" id="connectionCurrent" tabindex="-1"></p>
@@ -278,7 +330,7 @@ footer p+p { margin-top:9px }
 <p id="connectionCohort" class="muted"></p>
 <table class="compare-table" aria-label="Cost of simultaneous linking">
 <tbody>
-<tr><th scope="row">28-day profit and margin</th><td><span id="connectionStress"></span><small id="connectionMargins"></small></td></tr>
+<tr><th scope="row">Opening profit and margin at full use</th><td><span id="connectionStress"></span><small id="connectionMargins"></small></td></tr>
 <tr><th scope="row">Cash needed before payouts</th><td><span id="connectionCash"></span><small id="connectionCashStatus"></small></td></tr>
 <tr><th scope="row">Paying households needed if all start together</th><td><span id="openingMinimum"></span><small id="openingMinimumCash"></small></td></tr>
 <tr><th scope="row">Maximum login rate for both margins</th><td><span id="connectionRate"></span><small>Per month with other rates fixed</small></td></tr>

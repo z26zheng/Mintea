@@ -15,6 +15,16 @@ the free service](#fund-the-free-launch) and the [paid model](#what-the-numbers-
 separately. Review [two closed months of actual results](../PRICING_ACTUALS.md)
 before expanding paid access.
 
+## Launch bundle and comparison scenarios
+
+Use [the household strategy](../CONNECT_STRATEGY.md) and `--example-connect`
+for the candidate sold on web, iOS and Android. It budgets **two provider
+attempts for one delivered check**. `--check-connect` requires matching terms,
+verified opening cost inputs and cash. The earlier one-attempt scenarios below
+remain useful benchmarks. Their results alone cannot clear the release.
+Compare [additional providers](../CONNECT_STRATEGY.md#when-does-a-second-connector-help)
+and [refresh packs](../CONNECT_STRATEGY.md#why-skip-refresh-bundles) separately.
+
 ## What a household gets
 
 | | Free · $0 | Connect · proposed $4.99 monthly or $49.99 annually |
@@ -22,7 +32,7 @@ before expanding paid access.
 | Household | One shared plan with separate logins, private accounts and selective sharing | Same household, one subscription and no per-person fees |
 | Money management | Manual balances and activity, reviewed statement imports, categories and rules, splits, tags, custom budgets and rollover, reports, net worth, recurring bills, goals and payoff scenarios | All free tools |
 | Self-service | Credit score journal, report and dispute guidance, cancellation and bill negotiation guides, on-device receipt recognition where available | All free tools |
-| Automation | File updates and on-device insights. Preserve existing connections during the pilot. | Test **two bank logins**, automatic transaction updates, cached balances and **one on-demand balance request per household per UTC month** |
+| Automation | File updates and on-device insights. Preserve existing connections during the pilot. | Test **two bank logins**, automatic transaction updates, cached balances and **one completed current balance check per household per UTC month** |
 | Control | Export, correction, recovery, sign-out, revocation and deletion | Same controls, plus clear renewal, cancellation and restore options |
 
 One bank login can cover several checking, card and savings accounts. Count
@@ -30,7 +40,8 @@ provider connections across the household. Show the cost of a connection
 before starting a link. Let the user choose which bank gets a live request.
 Confirm the bank and available allowance first. Cache hits, ordinary
 transaction sync and reconnecting the same login do not buy another refresh.
-An uncertain paid request can consume an allowance. Show the date of the
+Only a complete saved result uses the household allowance. A failed or
+uncertain request can still use paid provider capacity. Show the date of the
 last balance and fall back to cached data when needed. No overage charges.
 
 **Two billable bank logins per household per provider month.** Count
@@ -48,10 +59,10 @@ can reserve two slots. Production purchase verification is still required.
 create additional charges. It also tests what happens if everyone starts
 linking banks in the same provider month.
 
-**One live balance request per household each month.** Keep automatic
+**One delivered check per household each UTC month.** Keep automatic
 transaction updates and cached balances available. Identify the selected
-bank and show the remaining count. Use cached data when the request has
-been spent. Verify how the provider month lines up with UTC.
+bank and show the remaining count. Use cached data when the check has
+been delivered or provider capacity is unavailable. Verify how the provider month lines up with UTC.
 If one invoice can include two resets, budget both allowances or align the
 limits before advertising this price.
 
@@ -607,11 +618,23 @@ does not establish that a 59-subscriber business is profitable.
 
 **Can the first paying group use everything we sell?** Run both checks
 against the same private file. The ordinary check covers monthly operations.
-The second assumes every paying household uses its entire billed login
-allowance in one provider month. Start with no unresolved requests and
-allow one extra possible charge per new login. Keep any larger reviewed
-ceiling. Add earlier unresolved requests, abandoned attempts and retries
-to that total before you review it.
+The opening check assumes every paying household uses its entire billed
+login allowance in one provider month. In the private plan's `opening`
+object, set `minimumPaidServiceDays` to the minimum whole paid days each
+new subscriber earns before that provider month closes, capped at 28.
+Use zero if any subscriber could start with less than a day of paid time.
+The expected result recognizes the minimum days divided by 28 of a normal
+month's earnings.
+The heavy-use result prorates the longest paid terms. Both charge the full
+opening provider bill.
+
+Set `otherUnsettledItems` to possible charges from earlier holds, abandoned
+attempts and extra retries that can overlap with the new cohort. Exclude
+charges already counted as regular billed logins or confirmed legacy Items.
+The check adds this count to one extra possible charge per new billed login.
+Enter at least the combined count in `scenario.unsettledItemCap` and keep a
+larger reviewed ceiling if required. Enter zero only after checking that
+there are no other holds. Keep an unverified value `null`.
 
 ```sh
 node scripts/pricing.mjs --check < "$PLAN"
@@ -620,18 +643,27 @@ node scripts/pricing.mjs --check-opening < "$PLAN"
 
 The opening check requires the ordinary check to pass, a supported offer,
 a reviewed ceiling large enough for that volume, both margins and enough
-cash. It prints only a decision and blocker names. The private report
+cash. It holds with `opening_assumptions_unverified` when either opening
+input is missing. It prints only a decision and blocker names. The private report
 includes `openingCostPass`, `openingBlockers` and
 `connectionCapacity.allNewMinimum`. In the calculator, follow **First
-month of linking** to see the change in operating result, cash and the
-maximum affordable rate. Modeling a different ceiling invalidates the
-prior review. Verify the new cost exposure before recording a new ID.
+month of linking** to test earned service days and earlier holds, and see
+the change in operating result, cash and the maximum affordable rate.
+Changing either opening input or the scenario invalidates the prior
+review. Reconcile the enrollment schedule and provider invoice boundary
+before recording a new `--id`. If the earliest available opening creates
+too few paid days, delay enrollment or budget a separate opening period.
 
-| Fictional two-login offer, 10,000 households | Ongoing service with no extra charges | Everyone starts together |
+| Fictional two-login offer, 10,000 households | Ongoing service with no extra charges | Everyone starts together with 28 paid days and no earlier holds |
 |---|---:|---:|
 | 28-day operating result at 1,000 paying households | +$238.70 | −$561.30 |
 | Cash needed at 1,000 paying households | $9,970 | $12,370 |
 | Paying households needed for both margins | 955 | 4,041 |
+
+At a fictional negotiated rate of $0.20 per billed login, with all 1,000
+subscribers on the $49.99 annual plan and no other holds, the 28-day opening
+earns $238.70 at full use. Starting with 14 paid days in that billing period
+loses $1,042.31. Both require $9,970 in cash.
 
 The opening threshold grows the number of possible charges with the
 number of payers. At 4,041 payers, the estimate includes 8,082 possible
@@ -978,6 +1010,9 @@ the corresponding paid operations closed until reviewed.
 
 The free rollout uses the [funded free-launch check](#fund-the-free-launch).
 The following thresholds apply to introducing or expanding paid services.
+Start with `node scripts/pricing.mjs --example-connect` for the two-attempt
+bundle and run `node scripts/pricing.mjs --check-connect < "$PLAN"` after
+private review. Require this in addition to release and deployment checks.
 
 1. Confirm current contracts, cohorts, total costs, [sales mix](#combine-web-and-store-subscriptions), comparative
    prices, support at full use, funding, [connection costs](#fund-new-bank-connections)

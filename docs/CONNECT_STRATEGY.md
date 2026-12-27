@@ -1,0 +1,93 @@
+# What should a Mintea household pay for?
+
+US launch recommendation · December 27, 2026 · [Release criteria](roadmap/P14-pricing.md#release-criteria) · [Integrations](PRODUCTION_INTEGRATIONS.md)
+
+**Keep financial planning free. Test $4.99 a month or $49.99 a year for a household that wants two banks kept up to date.** A couple can automate their everyday bank and card, import the occasional statement from another institution and review a shared budget together. Each person chooses what to share. No one needs a card to get started. Keep sales closed until the financial and technical checks below pass.
+
+## The offer
+
+| Household choice | Included | What it costs |
+|---|---|---|
+| Mintea Free | Manual accounts, reviewed statement imports, rules, categories, tags, splits, budgets and rollover, reports, recurring bills, net worth, goals, payoff planning, household sharing, self-service guides and exports | $0. No card, trial countdown, per-seat charge or paid unlock for history. |
+| Mintea Connect | Everything in Free, two eligible US bank logins shared across the household, automatic transaction updates, cached balances and one completed current balance check on a selected bank each UTC month | $4.99 monthly or $49.99 billed annually before applicable tax. Annual saves $9.89, about 16.5%. No overage charges. |
+
+One login can cover several accounts. Count a billable login for the entire provider month, even if removed. Repairs retaining a connection use its existing slot. Show the next available date before someone disconnects. A failed setup can leave a provider charge to reconcile. Preserve older connections separately. Show **last updated** and make refreshing saved data free. A new balance check requires a bank choice and confirmation. A failed or uncertain request may cost Mintea money. Only a complete saved result spends the household's benefit. Allow at most two provider attempts per UTC month, no automatic retry. After an interrupted reply, look up the receipt before offering another check. Explain any temporary hold or exhausted attempt budget honestly.
+
+On cancellation, honor verified paid time. Keep manual work, exports, deletion, consent repair and recovery available. Reconcile remote billable connections at lapse. Staffed bill service, credit files and money movement each need their own contracts, compliance review, demand test and economics. Exclude them from Connect. Never sell transaction data or count advertising, unredeemed credits, trial allowances or future cross-sales as operating income.
+
+## Where Mintea can win
+
+These are US public pages reviewed December 27, 2026. Offers, tax and channels vary. Compare like-for-like renewal prices and the actual bank coverage before publishing any claim.
+
+| Service | Published US price | Decision for Mintea |
+|---|---|---|
+| [Monarch](https://www.monarch.com/pricing) | Core $14.99 monthly or $99.99 yearly. Plus $199.99 yearly. Eligible direct customers saw 50% off Core for year one. | At list price, Connect saves $10 a month or $50 a year. The first-year promotion is effectively tied with our annual proposal. Monarch supports [manual refresh](https://help.monarch.com/hc/en-us/articles/360054839131-Refreshing-Your-Accounts). Distinguish freshness from a guarantee of instant postings. |
+| [Rocket Money](https://www.rocketmoney.com/learn/personal-finance/how-much-does-rocket-money-cost) | Free includes linked accounts. Premium typically $7–$14 monthly. Premium+ $15 monthly includes negotiation. | Connect is $2.01 below the typical Premium floor. Their free linking is a genuine advantage. Highlight free partner sharing, splits, tags, rules, manual entries and exports. Compare [automatic updates and manual sync](https://help.rocketmoney.com/en/articles/1315287-wrong-account-balance) separately. |
+| [YNAB](https://www.ynab.com/pricing) | $14.99 monthly or $109 annually, 34-day trial | Let households try a full budgeting cycle for free without an end date. |
+| [Copilot Money](https://copilot.money/#pricing) | $18 monthly or $119 annually, limited $109 offer | Keep routine insights local and understandable. Avoid separate AI credits. |
+| [Lunch Money](https://lunchmoney.app/pricing) | $10 monthly, annual from $60, 30 days without a card | Our annual renewal is $10.01 below that starting point. |
+| [EveryDollar](https://www.ramseysolutions.com/money/everydollar) | Free manual budgeting. Premium $17.99 monthly or $79.99 annually, 14-day trial | A useful manual tier and paid automation are established. Demonstrate a shared import-to-report workflow. |
+| [Quicken Simplifi](https://www.quicken.com/products/simplifi/) | $6.99 monthly equivalent billed annually, $50.33 first-year offer | A $0.34 introductory difference is too small to lead with. |
+| [Tiller](https://tiller.com/pricing/) | $99 annually, 30-day trial | Make it easy to export and switch without paying. |
+
+Lead with a task people can complete today. **Bring a statement, fix a category once and see what you can spend together.** Offer automatic updates only after the household sees value and only for banks that work. Measure repeated use in the next week, completion of a second import, household invitations accepted, time to first balanced report, supported bank pairs, successful first sync, paid starts, 30/90-day retention and refunds. Use aggregated counts. Avoid merchant names, balances and account identifiers in analytics.
+
+## What drives the bill
+
+| Source | Cost unit or public reference | Cost control |
+|---|---|---|
+| [Plaid billing](https://plaid.com/docs/account/billing/#trial-plans), [Transactions](https://plaid.com/docs/transactions/), [Balance](https://plaid.com/docs/balance/) | Transactions generally bills per connected Item per month. Ordinary scheduled checks usually occur 1–4 times daily. On-demand Transactions Refresh and live balance calls are distinct paid products. Ten trial Items are finite. | One approved business integration. Webhook-driven incremental sync, deduplicate across devices, show cached balances, no paid transaction refresh in routine use. Get exact SKU, billable start, replacement, removal, failed-call and minimum terms privately. Fewer screen refreshes alone cannot remove the subscription cost. |
+| [Teller](https://teller.io/) | Public Transactions $0.30 per enrollment per month, Balance $0.10 per API call, Identity $1.75 per call and Verify $1.50 per account. Prototype allowance of 100 connections. | Check institution success, product approval, account fan-out and whether verifying one bank needs several calls. Exclude prototype credits. No Teller service is assumed available in Mintea. |
+| [SimpleFIN Bridge](https://bridge.simplefin.org/) | Consumer subscription $1.50 monthly or $15 annually plus tax, up to 25 institutions and 25 apps | A possible option for households with many banks. Disclose the separate charge. Mintea's reviewed import remains gated. Confirm commercial use separately. |
+| [Mastercard](https://developer.mastercard.com/), [MX](https://www.mx.com/) and other vendors | Production quotes and access remain unconfirmed. | Compare total commitments at observed volumes, including parallel links, callbacks, account and transaction add-ons, setup fees, support and deletion. Route only an authorized bank to its chosen provider. |
+| [Apple](https://developer.apple.com/app-store/small-business-program/), [Google Play](https://support.google.com/googleplay/android-developer/answer/112622) | Use 30% ordinary Apple until eligible and approved for 15%. Model 15% for auto-renewing Play subscriptions including billing. | Verify actual contracts, territories, taxes, proceeds, fees after refunds, annual renewals and settlement dates. |
+| [RevenueCat](https://www.revenuecat.com/pricing) | At $2,500 monthly tracked revenue the public 1% price is $25 on the entire tracked total. | Test threshold months and annual purchase spikes using tracked volume. Keep its fee separate from store commission. |
+| [Stripe](https://stripe.com/pricing), [Billing](https://stripe.com/billing/pricing), [Tax](https://stripe.com/tax/pricing) | Example standard domestic card fees 2.9% + $0.30, Billing 0.7%, no-code Tax Basic 0.5% if applicable | At these assumptions a $4.99 charge costs about $0.50 and $49.99 costs $2.35 before disputes, tax liability, international cards and support. Confirm actual fee rounding and remittance. Use a web-only hosted checkout. |
+
+Also budget commercial hosting, database, file storage, egress, receipt uploads, email, observability, insurance, compliance, labor, customer support, chargebacks, acquisition and business overhead. A free or personal infrastructure tier is a temporary allowance. Obtain separate private quotes for credit, transfer and staffed services. No single quoted API price represents all of Mintea.
+
+## Model decisions
+
+The following numbers are **fictional scenarios**, before corporate income tax. They are neither a Plaid quote nor an estimate based on Mintea's private invoices. Reproduce them with the repository calculator. A positive month alone does not establish profitability.
+
+Start with 10,000 households, 1,000 subscribers, 70% annual, 60% Apple in each cadence and 40% Play. Assume $0.40 per login per month, $0.08 per provider call, two logins and half a call on average, $0.04 free or $0.15 paid service cost per household per month, $600 fixed overhead and $4 acquisition per subscriber spread over 20 months. Stress uses 28 days of earned revenue, the lowest yield, the highest commission, full bills and at most 12 retained months. Annual cash is earned over the term.
+
+The original one-attempt case with 3% deductions yields $1,071.55 monthly, 24.28% expected margin and $238.70 under stress. The proposed benefit needs room for a second billed attempt. Add one percentage point to deductions as a conservative proxy for the tracking fee and $0.25 of extra support per payer under stress. Replace both assumptions with actuals before launch.
+
+| Change to this two-attempt scenario | Expected monthly profit | Heavy-use profit | Minimum payers for both margins at 10,000 households | Heavy use if all logins open together |
+|---|---:|---:|---:|---:|
+| $4.99 / $49.99 with ordinary Apple commission | $1,027.42 | −$129.54 | 1,473 | −$929.54 |
+| Verified 15% Apple commission | $1,424.60 | $444.06 | 799 | −$355.94 |
+| $0.30 per login and $0.10 per call, one call per selected bank per attempt | $1,217.42 | $30.46 | 1,192 | −$569.54 |
+| Both 15% Apple and the lower login cost above | $1,614.60 | $604.06 | 708 | $4.06 |
+| Alternative $5.99 / $59.99, original costs and commission | $1,663.42 | $375.33 | 873 | −$424.67 |
+
+The last column assumes each new Link and exchange could count separately and all earn 28 days. That is a conservative exposure bound until reconciled. A short first month is worse. At 1,000 subscribers and ordinary commissions the first row needs a maximum **$0.2396 per monthly login**, or **$0.1198** with that opening exposure, holding the other assumptions fixed. Ordinary full-use funding requires $10,960 including acquisition over three months. The opening needs $13,360. These examples assume no extra advance invoices or earlier unresolved charges. **None of these opening examples clears the required safety margins.** A verified lower commission and a contract clarifying billable starts have greater value than selling extra refreshes.
+
+**Decision order.** First verify unit definitions, negotiate billable starts and secure the appropriate store commission. Test a funded, capped cohort using one price per household. Measure demand without taking payment through consented research. If the lower price fails, test the $5.99 / $59.99 option separately with the same acceptance criteria. A higher price changes conversion. Keep its figures out of the launch catalog until revalidated. Never silently shrink an existing purchase.
+
+### Why skip refresh bundles?
+
+At 30% commission plus 3% losses, a $0.99 five-check pack nets $0.6633. Five selected-bank calls at $0.08 leave $0.2633. One additional billable attempt and $0.25 in support turn that into a **$0.0667 loss**. Checking two banks per tap loses $0.4667. The single-bank pack needs $1.09 to break even or $1.56 for a 20% contribution margin before fixed overhead. A $1.99 ten-check pack leaves $0.2033 for one bank, or loses $0.5967 for two. Paid credits also create refund, restore and outstanding redemption obligations. [Apple's in-app purchase rules](https://developer.apple.com/app-store/review/guidelines/#in-app-purchase) prohibit expiring purchased credits. Budget every redemption. Future demand research can test extra bank capacity at renewal once per-login cost is known.
+
+### When does a second connector help?
+
+In the original illustrative case, moving 40% of both logins and calls to a provider charging $0.34 and $0.10 with a $140 monthly minimum plus $25 additional nonbank expense cuts expected provider costs from $840 to $821. The conservative full-use routing bound reaches $1,045. Check the worst mix as well as each vendor's own minimum. A second connector is worthwhile if it fixes a measured coverage gap or improves retention enough to cover the extra cost. Verify eligible institutions with consented production pilots and weigh first-sync success, missing transactions, duplicate rate, freshness, revocations and support tickets. Never silently send the same credentials or duplicate connections to a second vendor.
+
+## Reproduce and release
+
+Use Node 22. The [offline calculator](roadmap/P14-pricing.md#what-the-numbers-mean) uses public examples by default. Choose the two-login, one-check, two-attempt comparison. Keep private quotes, usage, review dates and reports outside Git and CI. Do not place identifiers or secrets in the inputs.
+
+```sh
+node scripts/pricing.mjs --example-refresh-pack | node scripts/pricing.mjs --report-refresh-pack
+node scripts/pricing.mjs --example-providers | node scripts/pricing.mjs --report-providers
+node scripts/pricing.mjs --example-connect | node scripts/pricing.mjs --report
+node scripts/pricing.mjs --example-connect | node scripts/pricing.mjs --check-connect
+```
+
+The last two commands intentionally exit nonzero for unfunded examples. Use the [P14 private workflow](roadmap/P14-pricing.md#release-criteria) to replace the defaults, including carry-in, earned days, commissions, failed attempts, additional invoices and evidence. Run `--check-connect` with the completed input. A green cost check is a necessary financial review only. It cannot authorize payment, sign a provider agreement or turn on an integration.
+
+1. Fund free access and already-billable inventory independently. Verify a commercially eligible host and support coverage.
+2. Require 20% expected and 5% stressed margin, enough cash for at least three months and through first payout, and a passing opening at the reviewed paid and free caps. Reconcile account fan-out and fund every overlapping provider window. Review the actual channel mix and individual downside, including a store-only mix.
+3. Rehearse web, iOS, Android and server with provider test purchases, delayed confirmation, restores, refunds, cancellations, account deletion, lapse and a complete no-card workflow. Verify opt-in limits, account visibility and removal against the intended deployment.
+4. Before widening access, require [two recent closed months](PRICING_ACTUALS.md) for `connect-us-499-4999-2-logins-1-check-v1`. Stop new sales and enrollment if funding, data quality or reconciliation fails. Preserve paid time, management, repairs and free work.

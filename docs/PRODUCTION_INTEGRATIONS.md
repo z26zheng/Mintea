@@ -2,6 +2,11 @@
 
 December 27, 2026 · [Roadmap](PRODUCT_ROADMAP.md) · [Release procedure](RELEASE.md) · [Store disclosures](store/privacy-worksheet.md)
 
+Before selling bank automation, apply [the Connect cost review](CONNECT_STRATEGY.md).
+Record the billing unit, minimum, overlap, fan-out and retry charges for
+each service privately. Rehearse competing requests, loss of confirmation,
+revocation, restored purchases and cancellation on all three clients.
+
 ## Can a customer use these services today?
 
 Plaid is the only automatic bank feed in Mintea. The existing site uses an

@@ -378,24 +378,26 @@ function applyOffer(terms) {
 }
 
 function compareOffers(input) {
-  const selected = connectOffers.find(({ terms }) => matchesOffer(input, terms));
+  const { minimumMarginPct: _, ...termsForPilot } = connectPilot;
+  const options = [{ code: connectPilotCode, terms: termsForPilot }, ...connectOffers];
+  const selected = options.find(({ terms }) => matchesOffer(input, terms));
   get('bundles').hidden = !selected;
   get('offerHint').textContent = selected ?
     'Compare monthly operating results at full use in a 28-day month. Choose a limit to update the entire forecast.' :
     'Custom forecast. Changing a reviewed offer can alter the cost of existing bank connections.';
   if (!selected) {
-    get('offerDetail').textContent = 'Keep these terms for your calculations. The three pilot options require matching prices and billing limits.';
+    get('offerDetail').textContent = 'Keep these terms for your calculations. The bundle options require matching prices and billing limits.';
     return;
   }
-  for (const { terms, code } of connectOffers) {
+  for (const { terms, code } of options) {
     const { includedItems: items, includedCalls: calls } = terms;
-    const button = get('offer' + items + calls);
+    const button = get(code === connectPilotCode ? 'offerCheck' : 'offer' + items + calls);
     const active = code === selected.code;
-    const label = items + ' logins · ' + calls + (calls === 1 ? ' request' : ' requests');
+    const label = code === connectPilotCode ? '2 logins · 1 check, up to 2 attempts' : items + ' logins · ' + calls + (calls === 1 ? ' request' : ' requests');
     button.replaceChildren();
     button.append(element('span', label));
     button.setAttribute('aria-pressed', String(active));
-    button.disabled = input.avgItems > items || input.avgCalls > calls;
+    button.disabled = input.avgItems > items || input.avgCalls > terms.monthlyBillableCallsCap;
     if (button.disabled) {
       button.append(element('small', 'Entered usage exceeds this allowance.'));
       button.onclick = null;
@@ -418,6 +420,186 @@ function compareOffers(input) {
         ' Cash required before payouts is ' + fundingAmount(base.launchReserveUsd) + '.';
     }
   }
+}
+
+const providerLabels = new Map([
+  ['secondItemUsd', 'Second provider per login ($)'], ['secondCallUsd', 'Per live call ($)'],
+  ['secondMinimumUsd', 'Shared minimum ($)'], ['secondItemPct', 'Share of logins (%)'],
+  ['secondCallPct', 'Share of live calls (%)'], ['additionalOtherProviderUsd', 'New nonbank fees per month ($)'],
+  ['secondItemMinimumUsd', 'Login minimum ($)'], ['secondCallMinimumUsd', 'Live call minimum ($)'],
+  ['parallelSecondItems', 'Duplicate bank logins'], ['secondLegacyItems', 'Legacy logins moved'],
+  ['secondUnsettledItems', 'Unresolved logins moved'], ['secondExtraCalls', 'Other calls moved'],
+]);
+const providerFields = new Map();
+for (const [key, labelText] of providerLabels) {
+  const label = element('label', labelText);
+  const field = element('input');
+  const percentage = key.endsWith('Pct');
+  field.id = key;
+  field.type = 'number';
+  field.autocomplete = 'off';
+  field.min = '0';
+  field.max = percentage ? '100' : key.endsWith('Items') ? '100000000000' : '1000000000';
+  field.step = percentage ? '0.01' : key.endsWith('Usd') ? '0.0001' : '1';
+  field.required = true;
+  field.addEventListener('input', render);
+  label.append(field);
+  get(providerFields.size < 6 ? 'providerFields' : 'providerAdvanced').append(label);
+  providerFields.set(key, field);
+}
+function resetProvider() {
+  for (const [key, field] of providerFields) {
+    const rate = key === 'secondItemUsd' || key === 'secondCallUsd';
+    field.value = isCustom ? (rate ? '' : 0) : providerComparisonExample[key];
+  }
+}
+resetProvider();
+get('resetProvider').addEventListener('click', () => { resetProvider(); render(); });
+
+function renderProviderCosts(input, data) {
+  get('providerContext').textContent = (isCustom ? 'Enter the second quote below. ' : 'Both rates are fictional. ') +
+    'The first provider costs ' + quote(input.itemUsd) + ' per login and ' + quote(input.callUsd) +
+    ' per live call. The main plan already counts ' + fundingAmount(input.otherProviderUsd) + ' in other monthly provider fees.';
+  for (const field of providerFields.values()) {
+    field.removeAttribute('aria-invalid');
+    field.removeAttribute('aria-describedby');
+  }
+  const options = Object.fromEntries([...providerFields].map(([key, field]) => [key, field.value === '' &&
+    (key === 'secondItemUsd' || key === 'secondCallUsd') ? null : field.valueAsNumber]));
+  const results = get('providerResults');
+  const rows = get('providerRows');
+  results.hidden = true;
+  rows.replaceChildren();
+  let report;
+  try {
+    report = compareProviderCosts(input, options);
+    if (report.reason) throw inputError('Enter the missing bank rates. Use zero only for a confirmed free unit.', report.missingFields);
+  } catch (error) {
+    validationMessage('providerError', error, providerFields, providerLabels);
+    const advanced = get('providerAdvanced');
+    if (error.fields?.some(key => [...providerFields.keys()].indexOf(key) >= 6) && advanced.parentElement) advanced.parentElement.open = true;
+    return;
+  }
+  validationMessage('providerError');
+  const { expected, stress } = report;
+  const delta = expected.split.operatingProfitDeltaUsd;
+  const downside = stress.worstRouting.operatingProfitDeltaUsd;
+  const change = amount => amount === 0 ? 'no change' : money(Math.abs(amount)) + (amount < 0 ? ' less' : ' more');
+  const combinedProfit = (base, row) => base.profitUsd + row.operatingProfitDeltaUsd;
+  get('providerResult').textContent = 'With two providers, expected operating profit is ' +
+    money(combinedProfit(data.base, expected.split)) + ' per month (' + change(delta) + '). ' +
+    'At full use with the most expensive routing, it is ' + money(data.stress.profitUsd + downside) + ' over 28 days.';
+  get('providerResult').className = delta < 0 || downside < 0 ? 'note caution' : 'note';
+  for (const [label, period, format] of [
+    ['First provider', expected, row => row.primary.totalUsd],
+    ['Second provider', expected, row => row.second?.totalUsd ?? 0],
+    ['Other provider fees', expected, row => row.nonbankUsd],
+    ['Total at expected use', expected, row => row.totalUsd],
+    ['Total at full use', stress, row => row.totalUsd],
+    ['28-day operating profit', stress, row => combinedProfit(data.stress, row)],
+  ]) {
+    const tr = element('tr');
+    const heading = element('th', label);
+    heading.setAttribute('scope', 'row');
+    tr.append(heading, element('td', money(format(period.primaryOnly))), element('td', money(format(period.split))));
+    rows.append(tr);
+  }
+  get('providerStress').textContent = 'If the mix changes, total provider fees at full use could reach ' +
+    money(stress.worstRouting.totalUsd) + '. This includes both contracts’ minimums and any duplicate logins.';
+  const noLogin = row => row.primary.callsWithoutItems || row.second?.callsWithoutItems;
+  get('providerWarning').textContent = noLogin(expected.split) || noLogin(stress.split) ?
+    'Check the split. It sends calls to a provider with no assigned logins. Keep calls with the authorized connection.' :
+    'The stress test allows the costliest split of calls and logins, even when that mix cannot occur. Confirm the provider that actually serves each bank.';
+  results.hidden = false;
+}
+
+const packFields = new Map();
+const packLabels = new Map([
+  ['packUsd', 'Pack price ($)'], ['checksPerPack', 'Checks per pack'], ['extraAttemptsPerPack', 'Extra billed attempts per pack'],
+  ['supportPerPackUsd', 'Support per pack ($)'], ['packFeePct', 'Store fee for packs (%)'], ['outstandingPacks', 'Outstanding packs'],
+]);
+for (const [key, name] of packLabels) {
+  const label = element('label', name);
+  const field = element('input');
+  const { min, max, precision } = fieldSpec(key);
+  field.type = 'number';
+  field.id = key;
+  field.autocomplete = 'off';
+  field.min = String(min);
+  field.max = String(max);
+  field.step = String(10 ** -precision);
+  field.required = true;
+  field.addEventListener('input', render);
+  label.append(field);
+  get('packFields').append(label);
+  packFields.set(key, field);
+}
+function resetPack() {
+  for (const [key, field] of packFields) field.value = refreshPackExample[key];
+}
+resetPack();
+get('resetPack').addEventListener('click', () => { resetPack(); render(); });
+
+function renderRefreshPack(input) {
+  for (const field of packFields.values()) {
+    field.removeAttribute('aria-invalid');
+    field.removeAttribute('aria-describedby');
+  }
+  const pack = Object.fromEntries([...packFields].map(([key, field]) => [key, field.valueAsNumber]));
+  const section = get('packResults');
+  section.hidden = true;
+  const rows = get('packRows');
+  rows.replaceChildren();
+  let result;
+  try {
+    result = compareRefreshPack(input, pack);
+    if (result.reason) throw inputError('Enter a positive live call rate and store fee to compare packs.',
+      !pack.packFeePct ? ['packFeePct'] : []);
+  } catch (error) {
+    validationMessage('packError', error, packFields, packLabels);
+    return;
+  }
+  validationMessage('packError');
+  const { selected, all, targetPct } = result;
+  const amount = n => n === null ? 'Out of reach' : money(n);
+  const contribution = n => n < 0 ? '−' + quote(-n) : quote(n);
+  const change = selected.contributionUsd;
+  get('packVerdict').textContent = 'At ' + money(pack.packUsd) + ' for ' + count(pack.checksPerPack) +
+    (pack.checksPerPack === 1 ? ' check' : ' checks') + ', one selected bank per check ' +
+    (change < 0 ? 'loses ' + quote(-change) : change > 0 ? 'leaves ' + quote(change) : 'breaks even') +
+    ' per pack before shared costs. ' + (selected.meetsTarget ? 'Meets' : 'Misses') + ' the ' +
+    percent(targetPct) + ' contribution target.';
+  get('packVerdict').className = selected.meetsTarget ? 'note' : 'note caution';
+  get('packAll').textContent = count(all.banks) + (all.banks === 1 ? ' login' : ' logins') + ' per check';
+  for (const [label, format, style] of [
+    ['Billed attempts', row => count(row.billedAttempts)],
+    ['Provider cost', row => fundingAmount(row.bankUsd)],
+    ['Left before support and retries', row => contribution(row.beforeRetriesAndSupportUsd)],
+    ['Left after support and retries', row => contribution(row.contributionUsd), row => positive(row.contributionUsd)],
+    ['Break-even price', row => amount(row.breakEvenUsd)],
+    ['Price for ' + percent(targetPct) + ' contribution', row => amount(row.targetPriceUsd)],
+    ['Cost to honor outstanding packs', row => fundingAmount(row.redemptionCostUsd)],
+  ]) {
+    const tr = element('tr');
+    const heading = element('th', label);
+    heading.setAttribute('scope', 'row');
+    tr.append(heading);
+    for (const entry of [selected, all]) {
+      const cell = element('td', format(entry));
+      if (style) cell.className = style(entry);
+      tr.append(cell);
+    }
+    rows.append(tr);
+  }
+  get('packFee').textContent = 'Using the higher store fee of ' + percent(result.commissionPct) + ' and losses of ' +
+    percent(result.lossesPct) + ' leaves ' + quote(result.netUsd) + ' of each sale. Each billed attempt costs ' + quote(input.callUsd) + '.';
+  const needed = selected.packsToCoverLogins;
+  get('packFunding').textContent = 'At full use, keeping the included bank logins costs ' +
+    fundingAmount(result.loginsUsd) + ' per household each month before minimums. ' +
+    (needed === null ? 'These packs cannot cover that ongoing cost.' :
+      'It takes at least ' + count(needed) + (needed === 1 ? ' single-bank pack' : ' single-bank packs') +
+      ' sold each month just to cover those logins.');
+  section.hidden = false;
 }
 
 function comparePrices(input) {
@@ -802,6 +984,17 @@ function compareWebPrices(input) {
   results.hidden = false;
 }
 
+const openingFields = new Map([
+  ['minimumPaidServiceDays', get('openingServiceDays')], ['otherUnsettledItems', get('openingOtherItems')],
+]);
+const openingLabels = new Map([
+  ['minimumPaidServiceDays', 'the minimum paid service days'], ['otherUnsettledItems', 'the other possible billed logins'],
+]);
+for (const [key, field] of openingFields) {
+  field.value = initialOpening[key] ?? '';
+  field.addEventListener('input', render);
+}
+
 function compareConnections(input, result) {
   const unavailable = get('connectionUnavailable');
   const action = get('modelConnectionCap');
@@ -812,7 +1005,8 @@ function compareConnections(input, result) {
   if (result.reason) {
     unavailable.textContent = result.reason === 'no_subscribers' ?
       'Enter a paying household count to model everyone connecting at once.' :
-      'Enter the applicable bank rates, service costs and overhead to model connection costs.';
+      result.reason === 'missing_costs' ?
+        'Enter the applicable bank rates, service costs and overhead to model connection costs.' : '';
     return;
   }
   unavailable.textContent = '';
@@ -823,22 +1017,24 @@ function compareConnections(input, result) {
     'Both margins require ' + possibleLogins(first.unsettledItemCap) + ' and ' + fundingAmount(first.launchReserveUsd) +
       ' in cash at that count. ' + (first.reserveCovered ? 'Cash covered.' : 'More cash needed.') :
     'Even if every household paid, at least one margin would fall short.';
-  const cohortCap = input.paying * input.monthlyBillableItemsCap;
   get('connectionCurrent').textContent = 'The current forecast models ' + possibleLogins(result.unsettledItemCap) + ' across the service, including canceled plans.';
   get('connectionMarginLimit').textContent = result.marginLimit === null ? 'No fit, even at zero' : count(result.marginLimit);
   get('connectionFundedLimit').textContent = result.fundedLimit === null ? 'No fit, even at zero' : count(result.fundedLimit);
   get('connectionCohort').textContent = 'If all ' + count(input.paying) +
-    ' paying households use their full billing allowance at once, start with no unresolved Links or carryovers and allow one extra possible charge per new login. ' +
+    ' paying households use their full billing allowance at once, allow one extra possible charge per new login and ' +
+    possibleLogins(result.openingAssumptions.otherUnsettledItems ?? 0) + ' from other attempts. ' +
+    'Each paying household earns ' + count(result.earnedDays) + (result.earnedDays === 1 ? ' day' : ' days') + ' of service. ' +
     'This models ' + possibleLogins(result.allNewCap) +
-    (result.allNewCap > cohortCap ? ' to keep the larger cap already entered.' : '.') + ' Existing billed logins and other costs stay in the forecast.';
+    (result.allNewCap > result.openingRequiredItemCap ? ' to keep the larger cap already entered.' : '.') + ' Existing billed logins and other costs stay in the forecast.';
   get('connectionStress').textContent = money(result.allNewStressProfitUsd) + ' · ' +
-    marginText({ marginPct: result.allNewStressMarginPct, meetsTarget: result.allNewStressMeetsTarget }, stressPolicy.marginPct);
+    (result.earnedDays === 0 ? 'No revenue earned' :
+      marginText({ marginPct: result.allNewStressMarginPct, meetsTarget: result.allNewStressMeetsTarget }, stressPolicy.marginPct));
   get('connectionMargins').textContent = result.allNewMeetsMargins ? 'Both margins met.' : 'At least one margin falls short.';
   get('connectionCash').textContent = fundingAmount(result.allNewReserveUsd);
   get('connectionCashStatus').textContent = result.allNewReserveCovered ? 'Covered by entered cash.' : 'More cash is needed.';
   get('connectionRate').textContent = result.allNewRateCeilingUsd === null ? 'No rate fits' : quote(result.allNewRateCeilingUsd);
 
-  action.hidden = result.unsettledItemCap === result.allNewCap;
+  action.hidden = result.unsettledItemCap === result.allNewCap || result.allNewCap > fieldSpec('unsettledItemCap').max;
   if (action.hidden) return;
   action.textContent = 'Model ' + possibleLogins(result.allNewCap);
   action.onclick = () => {
@@ -846,6 +1042,40 @@ function compareConnections(input, result) {
     render();
     get('connectionCurrent').focus();
   };
+}
+
+function renderOpening(input, issues) {
+  const parameters = {};
+  for (const [key, field] of openingFields) {
+    field.removeAttribute('aria-invalid');
+    field.removeAttribute('aria-describedby');
+    parameters[key] = field.value === '' && !field.validity?.badInput ? null : field.valueAsNumber;
+  }
+  const summary = get('openingSummary');
+  let opening;
+  try {
+    opening = connectionCapacity(input, parameters);
+  } catch (error) {
+    validationMessage('openingError', error, openingFields, openingLabels);
+    compareConnections(input, { reason: 'invalid_opening' });
+    summary.className = 'warn';
+    summary.textContent = 'Check the opening assumptions.';
+    return;
+  }
+  validationMessage('openingError');
+  const openingIssues = openingCostIssues(input, opening);
+  summary.className = issues.length || openingIssues.length ? 'warn' : '';
+  summary.textContent = opening.reason ? 'Enter a paying household count to check costs.' :
+    !opening.allNewMeetsMargins ? 'Hold. If everyone connects at once, the ' + opening.earnedDays + '-day result is ' +
+      money(opening.allNewStressProfitUsd) + ' and at least one margin falls short.' :
+    !opening.allNewReserveCovered ? 'Hold. Connecting everyone needs ' + fundingAmount(opening.allNewReserveUsd) + ' in cash.' :
+    openingIssues.includes('unreviewed_offer') ? 'Use a proposed Connect offer to check opening costs.' :
+    openingIssues.includes('opening_exceeds_reviewed_cap') ? 'Allow for ' + possibleLogins(opening.allNewCap) + ' before opening.' :
+    issues.length ? 'Check the monthly plan before opening.' :
+    openingIssues.includes('opening_assumptions_unverified') ?
+      'Modeled costs covered in the illustration. Enter service days and other possible charges before review.' :
+      'Modeled costs covered. Verify actual provider terms and limits.';
+  compareConnections(input, opening);
 }
 
 function compareCohorts(input) {
@@ -970,10 +1200,12 @@ function ratesAndAlternatives(input, data) {
 
 function showPaidResults(visible) {
   get('noResult').hidden = visible;
-  for (const id of ['results', 'offersLink', 'connectionLink', 'priceLink', 'webChannelLink', 'mixLink', 'scaleLink', 'demandLink', 'ratesLink', 'costsLink']) get(id).hidden = !visible;
+  for (const id of ['results', 'offersLink', 'providerLink', 'packLink', 'connectionLink', 'priceLink', 'webChannelLink', 'mixLink', 'scaleLink', 'demandLink', 'ratesLink', 'costsLink']) get(id).hidden = !visible;
   if (!visible) {
     get('webComparisonResults').hidden = true;
     get('mixResults').hidden = true;
+    get('packResults').hidden = true;
+    get('providerResults').hidden = true;
     const action = get('modelConnectionCap');
     action.hidden = true;
     action.onclick = null;
@@ -1018,26 +1250,18 @@ function render() {
     stress_margin: 'Heavy use falls below the safety margin',
     launch_reserve: 'The launch reserve needs funding',
   };
-  const opening = connectionCapacity(input);
-  const openingIssues = openingCostIssues(input, opening);
-  const summary = get('openingSummary');
-  summary.className = issues.length || openingIssues.length ? 'warn' : '';
-  summary.textContent = opening.reason ? 'Enter a paying household count to check costs.' :
-    !opening.allNewMeetsMargins ? 'Hold. If everyone connects at once, the 28-day result is ' +
-      money(opening.allNewStressProfitUsd) + ' and at least one margin falls short.' :
-    !opening.allNewReserveCovered ? 'Hold. Connecting everyone needs ' + fundingAmount(opening.allNewReserveUsd) + ' in cash.' :
-    openingIssues.includes('unreviewed_offer') ? 'Use a proposed Connect offer to check opening costs.' :
-    openingIssues.includes('opening_exceeds_reviewed_cap') ? 'Allow for ' + possibleLogins(opening.allNewCap) + ' before opening.' :
-    issues.length ? 'Check the monthly plan before opening.' : 'Modeled costs covered. Verify actual provider terms and limits.';
+  renderOpening(input, issues);
   get('result').className = issues.length ? 'warn' : '';
   get('result').textContent = issues.length ? explanations[issues[0]] : 'Monthly cost targets met · Review still required';
   get('review').textContent = (issues.length ? issues.map(code => explanations[code]).join('. ') + '. ' : '') +
-    'Review the plan separately. This calculator does not verify contracts, enrollment, evidence dates or customer demand.';
+    (matchesConnectPilot(input) ? 'Check the opening reserve and evidence for the Connect pilot. ' : 'Comparison only. The Connect pilot budgets two attempts for one delivered check. ') +
+    'This calculator does not verify contracts, enrollment, evidence dates or customer demand.';
   get('price').textContent = money(input.monthlyUsd) + ' monthly · ' + money(input.annualUsd) + ' yearly';
   comparePrices(input);
   compareWebPrices(input);
   compareOffers(input);
-  compareConnections(input, opening);
+  renderProviderCosts(input, data);
+  renderRefreshPack(input);
   compareCohorts(input);
   ratesAndAlternatives(input, data);
   compareDemand(input, data);
@@ -1121,12 +1345,15 @@ function render() {
 if (isCustom) {
   get('intro').textContent = 'Private scenario. This file contains the initial rates and costs. Keep it private. Household counts and usage are assumptions until verified.';
 } else {
-  get('intro').textContent = 'Illustrative rates and household counts. Change the assumptions to test a plan. This calculator cannot enable billing.';
+  get('intro').textContent = 'The example uses fictional costs for one bank provider. It includes only the other fees you enter. Add a second provider below to compare. No billing is enabled.';
 }
 get('reset').addEventListener('click', () => {
   changedAlternative.clear();
+  resetPack();
+  resetProvider();
   for (const field of freeBankLimitFields.values()) field.value = '';
   for (const [key, field] of controls) field.value = initial[key] ?? freeExample[key];
+  for (const [key, field] of openingFields) field.value = initialOpening[key] ?? '';
   for (const [, field] of webCostControls) field.value = '0';
   resetMix();
   render();

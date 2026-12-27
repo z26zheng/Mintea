@@ -802,7 +802,7 @@ test('a CRLF checkout generates the same executable offline calculator and inlin
   const root = mkdtempSync(join(tmpdir(), 'mintea-pricing-crlf-'));
   t.after(() => rmSync(root, { force: true, recursive: true }));
   mkdirSync(join(root, 'pricing'));
-  for (const file of ['pricing.mjs', 'pricing/decision.mjs', 'pricing/households.mjs', 'pricing/calculator.html', 'pricing/calculator.js']) {
+  for (const file of ['pricing.mjs', 'pricing/decision.mjs', 'pricing/households.mjs', 'pricing/provider-comparison.mjs', 'pricing/calculator.html', 'pricing/calculator.js']) {
     const source = readFileSync(new URL('../scripts/' + file, import.meta.url), 'utf8');
     writeFileSync(join(root, file), source.replace(/\r?\n/g, '\r\n'));
   }
@@ -1084,6 +1084,39 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.equal(get('offer32').getAttribute('aria-pressed'), 'true');
   get('offer21').onclick();
   assert.equal(get('offer21').getAttribute('aria-pressed'), 'true');
+  assert.equal(get('packLink').hidden, false);
+  assert.equal(get('packResults').hidden, false);
+  assert.match(get('packVerdict').textContent, /loses \$0.0667/);
+  assert.equal(get('packRows').children[3].children[2].textContent, '−$0.4667');
+  assert.equal(get('packRows').children[5].children[1].textContent, '$1.56');
+  const originalPackProfit = get('profit').textContent;
+  assert.equal(get('providerResults').hidden, true);
+  assert.match(get('providerError').textContent, /missing bank rates/);
+  set('secondItemUsd', 0.34);
+  set('secondCallUsd', 0.10);
+  set('secondItemPct', 40);
+  set('secondCallPct', 40);
+  set('secondMinimumUsd', 140);
+  set('additionalOtherProviderUsd', 25);
+  assert.equal(get('providerResults').hidden, false);
+  assert.equal(get('providerRows').children.length, 6);
+  assert.equal(get('profit').textContent, originalPackProfit);
+  set('secondItemMinimumUsd', 10);
+  assert.equal(get('providerResults').hidden, true);
+  assert.equal(field('secondItemMinimumUsd').getAttribute('aria-invalid'), 'true');
+  get('resetProvider').handlers.get('click')();
+  assert.equal(get('providerResults').hidden, true);
+  set('checksPerPack', 0);
+  assert.equal(get('packResults').hidden, true);
+  assert.equal(field('checksPerPack').getAttribute('aria-invalid'), 'true');
+  assert.match(get('packError').textContent, /Checks per pack/);
+  set('checksPerPack', 10);
+  set('packUsd', 1.99);
+  assert.match(get('packVerdict').textContent, /leaves \$0.2033/);
+  assert.equal(get('profit').textContent, originalPackProfit);
+  get('resetPack').handlers.get('click')();
+  assert.equal(get('packError').textContent, '');
+  assert.match(get('packVerdict').textContent, /loses \$0.0667/);
   const webMetric = (index, label) => get('webOffers').children
     .find(line => line.children[0].textContent === label).children[index + 1];
   const setWebCost = (id, value) => {
@@ -1272,6 +1305,11 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.equal(webMetric(1, 'Cash at that payer count').textContent, '$8,959.35');
   assert.equal(get('offer21').children[1].textContent, '$238.70');
   assert.equal(get('offer22').children[1].textContent, '$158.70');
+  assert.equal(get('offerCheck').children[1].textContent, '$158.70');
+  get('offerCheck').onclick();
+  assert.equal(get('offerCheck').getAttribute('aria-pressed'), 'true');
+  assert.match(get('review').textContent, /Connect pilot/);
+  get('offer21').onclick();
   assert.equal(get('offer32').children[1].textContent, '-$241.30');
   assert.match(get('firstHundred').textContent, /10 paying.*\$6\.47.*\$480\.13/);
   assert.equal(get('sizes').children.length, 4);
@@ -1597,6 +1635,21 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.match(get('openingSummary').textContent, /Allow for 2,000 extra possible billed logins/);
   get('modelConnectionCap').onclick();
   assert.match(get('openingSummary').textContent, /Modeled costs covered/);
+  get('openingServiceDays').value = 14;
+  get('openingServiceDays').handlers.get('input')();
+  assert.match(get('openingSummary').textContent, /Hold.*14-day/);
+  get('openingOtherItems').value = 3000;
+  get('openingOtherItems').handlers.get('input')();
+  assert.match(get('connectionCohort').textContent, /3,000.*other attempts.*14 days.*5,000/);
+  assert.equal(get('modelConnectionCap').textContent, 'Model 5,000 extra possible billed logins');
+  get('openingOtherItems').value = -1;
+  get('openingOtherItems').handlers.get('input')();
+  assert.equal(get('openingOtherItems').getAttribute('aria-invalid'), 'true');
+  assert.equal(get('connectionResults').hidden, true);
+  assert.equal(get('results').hidden, false);
+  get('openingServiceDays').value = '';
+  get('openingOtherItems').value = '';
+  get('openingOtherItems').handlers.get('input')();
   set('fixedUsd', 20000);
   assert.equal(get('openingMinimum').textContent, 'Out of reach');
   assert.match(get('openingSummary').textContent, /Hold/);
