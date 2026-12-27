@@ -1032,6 +1032,17 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.equal(get('connectionFundedLimit').textContent, '118');
   set('reserveBudgetUsd', 12370);
   assert.equal(get('connectionCashStatus').textContent, 'Covered by entered cash.');
+  set('pendingCostsUsd', 0.0001);
+  assert.equal(get('connectionCash').textContent, '$12,370.0001');
+  assert.equal(get('connectionCashStatus').textContent, 'More cash is needed.');
+  assert.match(get('reserve').textContent, /\$9,970\.0001/);
+  assert.match(get('offerDetail').textContent, /\$9,970\.0001/);
+  assert.match(get('freeSpend').textContent, /\$3,000\.0001/);
+  assert.match(get('connectionCurrent').textContent, /including canceled plans/);
+  set('reserveBudgetUsd', 12370.0001);
+  assert.equal(get('connectionCashStatus').textContent, 'Covered by entered cash.');
+  set('pendingCostsUsd', 0);
+  set('reserveBudgetUsd', 12370);
   set('legacyItems', 2);
   set('pendingItems', 1);
   const assumptions = fields.filter(node => !node.id.startsWith('alternative-') && node.id !== 'unsettledItemCap');

@@ -39,6 +39,21 @@ test('two logins can finish on four provider units without pair evidence, while 
   assert.equal(limited.steps.at(-1).decision, 'provider-limit');
 });
 
+test('overlapping Links leave both exchanges funded only while two provider units remain', () => {
+  const start = [link(1), link(2)];
+  const funded = replay([...start, exchange(3), exchange(4), save(4, 2), save(3, 1)]);
+  assert.deepEqual(decisions(funded), ['reserved', 'reserved', 'reserved', 'reserved', 'saved', 'saved']);
+  assert.deepEqual(held(funded.steps[1]), [0, 0, 2]);
+  assert.deepEqual(held(funded.steps.at(-1)), [2, 2, 4]);
+  for (const providerItemLimit of [3, 4]) {
+    const competing = providerItemLimit === 4 ? [...start, link(5)] : start;
+    const limited = replay([...competing, exchange(3), exchange(4), save(3, 1)], { providerItemLimit });
+    assert.deepEqual(decisions(limited).slice(-3), ['reserved', 'provider-limit', 'saved']);
+    assert.deepEqual(held(limited.steps.at(-1)), [1, 1, providerItemLimit]);
+    assert.deepEqual(available(limited.steps.at(-1)), [1, 0, 0, 0]);
+  }
+});
+
 test('two exchanges competing for the last seat cannot overbook it even with provider headroom', () => {
   const report = replay([link(1), exchange(2), exchange(3), exchange(2), exchange(3), save(2, 2)], { carryIns: [1] });
   assert.deepEqual(held(report.steps[0]), [1, 1, 2]);
@@ -118,6 +133,20 @@ test('late proof releases provider exposure only and leaves the two-unit Link he
   const oneCarryIn = replay([link(1)], withCarryIn);
   assert.equal(oneCarryIn.steps[0].decision, 'provider-limit');
   assert.throws(() => replay([link(1), exchange(2), pair(1, 2)], withCarryIn), /correlation scope/);
+});
+
+test('late evidence for a removed login keeps one charge through this window only', () => {
+  const removed = [link(1), exchange(2), save(2, 1), remove(1)];
+  const proof = pair(1, 2);
+  const report = replay([...removed, proof, proof, repair(1), newWindow(2), proof]);
+  assert.deepEqual(decisions(report).slice(4),
+    ['pair-settled', 'existing-pair', 'login-unavailable', 'window-opened', 'existing-pair']);
+  assert.deepEqual(held(report.steps[3]), [0, 1, 2]);
+  assert.deepEqual(held(report.steps[4]), [0, 1, 1]);
+  assert.deepEqual(held(report.steps[6]), [0, 1, 1]);
+  assert.deepEqual(held(report.steps.at(-1)), [0, 0, 0]);
+  assert.throws(() => replay([...removed, newWindow(2), proof]), /correlation window/);
+  assert.throws(() => replay([...removed, pair(1, 2, 3)]), /correlation login/);
 });
 
 test('pairing requires positive evidence and a saved exchange following the exact Link attempt', () => {

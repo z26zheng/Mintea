@@ -5,6 +5,9 @@ const compact = Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD',
 const count = x => x === null ? 'Out of reach' : x.toLocaleString('en-US');
 const percent = x => x === null ? 'No sales' : x.toFixed(2) + '%';
 const quote = value => '$' + value.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+// Funding uses the full precision of the budget inputs, including fractions
+// of a cent. Show an amount the operator can enter to cover the requirement.
+const fundingAmount = value => Math.round(value * 10000) % 100 === 0 ? money(value) : quote(value);
 const possibleLogins = n => count(n) + (n === 1 ? ' extra possible billed login' : ' extra possible billed logins');
 function money(value) {
   if (value === 0) return currency.format(0);
@@ -34,7 +37,7 @@ const groups = [
     ['includedCalls', 'Included live calls'], ['monthlyBillableCallsCap', 'Billed calls per provider month'],
     ['avgCalls', 'Average paid calls'],
     ['callUsd', 'Per live call ($)'], ['extraCalls', 'Extra live calls'],
-  ], 'Use the busiest provider month for the ceilings. Count both old and new logins when replacing one. The extra possible billed logins limit is one total across all paying households for unresolved Links and carryovers above paid seats and existing extra billed logins. Include calls from overlapping quota periods and retries.'],
+  ], 'Use the busiest provider month for the ceilings. Count both logins when a replacement is also billed. For extra possible billed logins, count unresolved charges across the entire service, including after cancellation. Exclude charges already in forecast billed usage or confirmed inventory. Include calls from overlapping quota periods and retries.'],
   ['Provider commitments', [
     ['minimumUsd', 'Shared minimum ($)'], ['itemMinimumUsd', 'Login minimum ($)'],
     ['callMinimumUsd', 'Live call minimum ($)'], ['otherProviderUsd', 'Additional monthly fees ($)'],
@@ -249,7 +252,7 @@ function compareDemand(input, data) {
     ['Billing ceiling', input.monthlyBillableItemsCap, result.monthlyBillableItemsCap, count],
     ['Monthly profit', data.base.profitUsd, result.profitUsd, money],
     ['Heavy-use profit', data.stress.profitUsd, result.stressProfitUsd, money],
-    ['Launch reserve', data.base.launchReserveUsd, result.launchReserveUsd, money],
+    ['Launch reserve', data.base.launchReserveUsd, result.launchReserveUsd, fundingAmount],
   ]) {
     const row = element('tr');
     const title = element('th', label);
@@ -295,12 +298,12 @@ function renderFree(input) {
   const calls = result.monthlyCallCap === 1 ? 'billable call' : 'billable calls';
   get('freeSpend').textContent = count(result.billableItems) + ' ' + logins + ' and up to ' + count(result.monthlyCallCap) +
     ' ' + calls + ' per month.' + (result.fundedMonths === null ? '' :
-      ' Three months including unpaid costs and early payments require ' + money(result.launchReserveUsd) + '.');
+      ' Three months including unpaid costs and early payments require ' + fundingAmount(result.launchReserveUsd) + '.');
   const explanations = {
     missing_operating_cost: 'Enter fixed overhead and the cost of serving a free household.',
     missing_unit_cost: 'Enter rates for every billable login and call.',
   };
-  if (result.reserveCovered === false) explanations.free_launch_reserve = money(result.shortfallUsd) + ' still to fund.';
+  if (result.reserveCovered === false) explanations.free_launch_reserve = fundingAmount(result.shortfallUsd) + ' still to fund.';
   get('freeFunding').textContent = result.blockers.length ? result.blockers.map(key => explanations[key]).join(' ') :
     'Modeled funding requirement met. Review evidence and verify the spending limits separately.';
 }
@@ -348,7 +351,7 @@ function compareOffers(input) {
       get('offerDetail').textContent = money(input.monthlyUsd) + ' monthly or ' + money(input.annualUsd) +
         ' annually per household. ' + (base.meetsTarget && stress.meetsTarget ?
           'Both margin targets met at the entered volume.' : 'One or both margins fall short at this volume.') +
-        ' Cash required before payouts is ' + money(base.launchReserveUsd) + '.';
+        ' Cash required before payouts is ' + fundingAmount(base.launchReserveUsd) + '.';
     }
   }
 }
@@ -370,7 +373,7 @@ function compareConnections(input) {
   unavailable.textContent = '';
 
   const cohortCap = input.paying * input.monthlyBillableItemsCap;
-  get('connectionCurrent').textContent = 'The current forecast models ' + possibleLogins(result.unsettledItemCap) + ' across the paid cohort.';
+  get('connectionCurrent').textContent = 'The current forecast models ' + possibleLogins(result.unsettledItemCap) + ' across the service, including canceled plans.';
   get('connectionMarginLimit').textContent = result.marginLimit === null ? 'No fit, even at zero' : count(result.marginLimit);
   get('connectionFundedLimit').textContent = result.fundedLimit === null ? 'No fit, even at zero' : count(result.fundedLimit);
   get('connectionCohort').textContent = 'If all ' + count(input.paying) +
@@ -380,7 +383,7 @@ function compareConnections(input) {
   get('connectionStress').textContent = money(result.allNewStressProfitUsd) + ' · ' +
     marginText({ marginPct: result.allNewStressMarginPct, meetsTarget: result.allNewStressMeetsTarget }, stressPolicy.marginPct);
   get('connectionMargins').textContent = result.allNewMeetsMargins ? 'Both margins met.' : 'At least one margin falls short.';
-  get('connectionCash').textContent = money(result.allNewReserveUsd);
+  get('connectionCash').textContent = fundingAmount(result.allNewReserveUsd);
   get('connectionCashStatus').textContent = result.allNewReserveCovered ? 'Covered by entered cash.' : 'More cash is needed.';
   get('connectionRate').textContent = result.allNewRateCeilingUsd === null ? 'No rate fits' : quote(result.allNewRateCeilingUsd);
 
@@ -408,15 +411,15 @@ function compareCohorts(input) {
     const label = element('strong', count(cohort.households));
     label.append(element('small', count(cohort.paying) + ' paying' + (chosen ? ' · Current' : '')));
     row.append(label);
-    for (const [name, amount, style] of [
+    for (const [name, amount, style, format = money] of [
       ['Expected', cohort.profitUsd, positive(cohort.profitUsd)],
       ['Heavy use', cohort.stressProfitUsd, positive(cohort.stressProfitUsd)],
       ['Fixed limit', cohort.maximumFixedUsd, cohort.meetsMargins ? 'up' : 'down'],
-      ['Cash needed', cohort.launchReserveUsd, ''],
+      ['Cash needed', cohort.launchReserveUsd, '', fundingAmount],
     ]) {
       const field = element('b');
       field.className = style;
-      field.append(element('small', name), element('span', amount === null ? 'None' : money(amount)));
+      field.append(element('small', name), element('span', amount === null ? 'None' : format(amount)));
       row.append(field);
     }
     group.append(row);
@@ -449,7 +452,7 @@ function ratesAndAlternatives(input, data) {
       (fewerCalls ? ' and one live balance request per household each month. ' :
         ' instead, with a monthly billing ceiling of ' + count(offer.monthlyBillableItemsCap) + '. ')) +
     'At full use in a 28-day month that leaves ' + money(offer.stressProfitUsd) + ' (' + percent(offer.stressMarginPct) +
-    '). The reserve target is ' + money(offer.launchReserveUsd) + '. Recheck demand before changing the offer.';
+    '). The reserve target is ' + fundingAmount(offer.launchReserveUsd) + '. Recheck demand before changing the offer.';
   if (!trial.hidden) {
     trial.textContent = fewerCalls ? 'Model 2 logins and 1 live request' :
       'Model ' + count(offer.includedItems) + (offer.includedItems === 1 ? ' bank login' : ' bank logins');
@@ -635,14 +638,14 @@ function render() {
     'Monthly bank budget at the target margin is ' + money(main.bankBudgetUsd) +
     '. Expected bank costs are ' + money(main.bankUsd) + '. ' + (main.bankHeadroomUsd >= 0 ?
       money(main.bankHeadroomUsd) + ' remains.' : 'Costs exceed that budget by ' + money(-main.bankHeadroomUsd) + '.');
-  get('reserve').textContent = 'Reserve target of ' + money(main.launchReserveUsd) +
+  get('reserve').textContent = 'Reserve target of ' + fundingAmount(main.launchReserveUsd) +
     ' covers ' + count(main.reserveMonths) + ' months before payouts, ' + money(main.launchAcquisitionUsd) +
     ' in acquisition costs and any unpaid costs. ' +
     'Budget for the higher monthly cost of zero sales (' + money(main.noSalesCostUsd) +
     ') or full use (' + money(main.fullUsageCostUsd) + '). Includes ' + money(main.providerAdvancesUsd) +
       ' in extra provider payments. ' +
     (main.reserveCovered ? 'Covered by the entered budget.' :
-      money(main.shortfallUsd) + ' still to fund.');
+      fundingAmount(main.shortfallUsd) + ' still to fund.');
 }
 
 if (isCustom) {
