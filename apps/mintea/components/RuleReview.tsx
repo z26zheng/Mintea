@@ -77,7 +77,9 @@ export function RuleSettingsPanel({ rule, currency, disabled, onBusyChange, onCl
 
   return (
     <View className={panelClass}>
-      <Text className={bodyClass}>Narrow the exact bank-description match. These settings apply to future transactions.</Text>
+      <Text className={bodyClass}>{rule.manual_account_only
+        ? 'Narrow the exact description match for future manual entries and file imports on this private account.'
+        : 'Narrow the exact bank-description match. These settings apply to future transactions.'}</Text>
       <Text className="text-sm font-medium text-ink-800 dark:text-ink-200">Direction</Text>
       <SegmentedControl options={DIRECTIONS} value={direction} disabled={locked} onChange={setDirection} />
       <Field label="Currency code (optional)" value={currencyInput} onChangeText={(value) => setCurrencyInput(value.toUpperCase())}
@@ -159,7 +161,8 @@ export function RuleTagPanel({ target, tags, disabled, onBusyChange, onClose, on
           <Text className={bodyClass}>{target.source.account_name}</Text>
         </View>
       ) : null}
-      <Text className={bodyClass}>{originalRule ? 'Add one existing tag to matching posted activity on this account.'
+      <Text className={bodyClass}>{originalRule?.manual_account_only ? 'Add one existing tag to future matching manual entries and file imports on this account.'
+        : originalRule ? 'Add one existing tag to matching posted activity on this account.'
         : 'Add a tag or flag matching posted transactions for review on this account.'}</Text>
       {tags.length > 8 ? <Field label="Find a tag" value={search} onChangeText={setSearch} editable={!locked} /> : null}
       <View accessibilityRole="radiogroup" accessibilityLabel="Rule tag"

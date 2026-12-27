@@ -1,6 +1,7 @@
 import type { MinteaClient } from './client';
 import { unwrap } from './client';
 import { readExportPages } from '../domain/exportPages';
+import type { ManualAccountRuleSource } from '../domain/manualAccountRule';
 import type {
   TransactionRuleApplyResultRow,
   TransactionRulePreviewRow,
@@ -9,6 +10,25 @@ import type {
 } from '../types/database';
 
 type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
+
+export async function readManualAccountRule(client: MinteaClient, source: ManualAccountRuleSource, signal?: RequestSignal) {
+  const request = client.rpc('read_manual_account_rule', {
+    p_transaction_id: source.transactionId, p_source_revision: source.revision,
+  });
+  const [rule] = unwrap(await (signal ? request.abortSignal(signal) : request));
+  return rule ?? null;
+}
+
+export async function createManualAccountRule(client: MinteaClient, source: ManualAccountRuleSource, actions: {
+  merchantId: string | null; categoryId: string | null; tagId: string | null; flagForReview: boolean;
+}, signal?: RequestSignal) {
+  const request = client.rpc('create_manual_account_rule', {
+    p_transaction_id: source.transactionId, p_source_revision: source.revision, p_account_id: source.accountId,
+    p_match_description: source.description, p_merchant_id: actions.merchantId, p_category_id: actions.categoryId,
+    p_tag_id: actions.tagId, p_flag_for_review: actions.flagForReview,
+  });
+  return unwrap(await (signal ? request.abortSignal(signal) : request));
+}
 
 export async function fetchTransactionRules(client: MinteaClient, signal?: RequestSignal): Promise<TransactionRuleRow[]> {
   const rules = await readExportPages(async (cursor, size) => {

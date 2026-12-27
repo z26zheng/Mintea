@@ -54,6 +54,7 @@ const initialRule: TransactionRuleRow = {
   flag_for_review: false,
   enabled: true,
   historical_application_count: 8,
+  manual_account_only: false,
   last_applied_at: '2026-07-28T18:00:00.000Z',
   created_at: '2026-07-28T18:00:00.000Z',
   updated_at: '2026-07-28T18:00:00.000Z',

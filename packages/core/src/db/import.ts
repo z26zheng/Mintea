@@ -61,6 +61,8 @@ export async function prepareCsvImport(
       amount_cents: row.amountCents,
       hidden: row.hidden ?? false,
       ...(row.originalDescription ? { original_description: row.originalDescription } : {}),
+      // Statements keep their format-specific markers and exact receipt payloads.
+      ...(!statement && row.transferCandidate ? { transfer_candidate: true } : {}),
       ...(statement?.format === 'apple-card' && row.transactionDate ? { transaction_date: row.transactionDate } : {}),
       ...(statement?.format === 'apple-card' && row.transferCandidate ? { card_payment: true } : {}),
     })),

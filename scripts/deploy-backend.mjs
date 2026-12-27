@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import project from './production-supabase.json' with { type: 'json' };
 import { balanceCoverageGuard, plaidBalanceCostGuard } from './release/balance-coverage.mjs';
 import { categorySuggestionGuard } from './release/category-suggestion.mjs';
+import { manualRuleGuard, manualRulesApplied, withManualRules } from './release/manual-account-rules.mjs';
 import { checkMigrationHistory, pushMigrations } from './release/migration-history.mjs';
 import { plaidExchangeGuard, plaidPilotGuard } from './release/plaid-exchange.mjs';
 import { serviceConsentGuard } from './release/service-consent.mjs';
@@ -274,8 +275,11 @@ const finalChargeRequestDigest = migrationDigest(finalChargeReadMigration, 'chec
 const billMemberDigest = migrationDigest('20261221032000_review_family_bill_sharing.sql', 'family_bill_member');
 const statementMigration = '20261225231000_review_apple_card_statements.sql';
 const statementDigest = migrationDigest(statementMigration, 'import_reviewed_bank_statement');
-const guardedStatementDigest = migrationDigest(statementMigration, 'import_reviewed_bank_statement', 'public', (body) =>
-  body.replace("p_format not in ('simplefin', 'ofx', 'qfx', 'camt', 'apple-card')", "p_format not in ('ofx', 'qfx', 'camt', 'apple-card')"));
+const withoutBridge = (body) =>
+  body.replace("p_format not in ('simplefin', 'ofx', 'qfx', 'camt', 'apple-card')", "p_format not in ('ofx', 'qfx', 'camt', 'apple-card')");
+const guardedStatementDigest = migrationDigest(statementMigration, 'import_reviewed_bank_statement', 'public', withoutBridge);
+const ruleStatementDigest = migrationDigest(statementMigration, 'import_reviewed_bank_statement', 'public',
+  (body) => withManualRules(withoutBridge(body)));
 const simplefinPostingMigration = '20261226113000_review_simplefin_posting_receipts.sql';
 const simplefinReceiptMigration = '20261226130500_check_simplefin_import_receipt.sql';
 const simplefinLedgerLockMigration = '20261226160000_serialize_simplefin_ledger_review.sql';
@@ -388,6 +392,8 @@ const environmentMergeMigration = '20261226013500_guard_cross_environment_accoun
 const connectionEnvironmentDigest = migrationDigest(environmentMergeMigration, 'get_visible_bank_connections_with_environment');
 const accountMergePreviewDigest = migrationDigest(environmentMergeMigration, 'account_merge_preview');
 const walletPaymentDigest = migrationDigest('20261226002000_classify_wallet_card_payments.sql', 'import_reviewed_apple_card');
+const ruleWalletDigest = migrationDigest('20261226002000_classify_wallet_card_payments.sql', 'import_reviewed_apple_card',
+  'public', withManualRules);
 const walletSeedDigest = migrationDigest('20261226002000_classify_wallet_card_payments.sql', 'seed_card_credits', 'mintea_statement_import');
 const creditOverlapMigration = '20261226000500_review_late_card_credits.sql';
 const depositoryOverlapMigration = '20261226212000_review_late_depository_credits.sql';
@@ -405,6 +411,10 @@ const overlapEvidenceDigest = migrationDigest('20261221038010_review_cross_windo
 const overlapReadDigest = migrationDigest(overlapApiMigration, 'read_csv_purchase_overlaps');
 const overlapHideDigest = migrationDigest(overlapApiMigration, 'hide_reviewed_csv_purchase_overlap');
 const csvDigest = migrationDigest('20261225080000_review_camt_bank_statement_imports.sql', 'import_reviewed_csv_transactions_v3');
+const ruleCsvDigest = migrationDigest('20261225080000_review_camt_bank_statement_imports.sql', 'import_reviewed_csv_transactions_v3',
+  'public', withManualRules);
+const ruleCategoryDigest = migrationDigest('20261221051000_review_csv_import_categories.sql', 'import_reviewed_csv_transactions_v4',
+  'public', withManualRules);
 const balanceHistoryExportDigest = migrationDigest('20261225081500_verify_balance_history_export.sql', 'verify_balance_history_export');
 const manualCorrection = '20261224060000_reverse_private_goal_contribution.sql';
 const plannedCorrection = '20261226075000_reverse_planned_savings_contribution.sql';
@@ -751,7 +761,13 @@ export const releasedSchemaSql = `
           rpc.proisstrict or ('search_path=""' = any(rpc.proconfig)) is distinct from true
           or rpc.provolatile <> 'v' or rpc.pronargdefaults <> 4 or not rpc.proretset
           or rpc.prolang <> (select oid from pg_catalog.pg_language where lanname = 'plpgsql')
-          or encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') <> '${csvDigest}'))
+          or encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') <>
+            case when ${manualRulesApplied} then '${ruleCsvDigest}' else '${csvDigest}' end))
+        or (rpc.proname = 'import_reviewed_csv_transactions_v4' and ${manualRulesApplied} and (
+          rpc.proisstrict or rpc.proconfig is distinct from array['search_path=""']
+          or rpc.provolatile <> 'v' or rpc.pronargdefaults <> 0 or not rpc.proretset
+          or rpc.prolang <> (select oid from pg_catalog.pg_language where lanname = 'plpgsql')
+          or encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') <> '${ruleCategoryDigest}'))
         or rpc.proargnames[1:rpc.pronargs] is distinct from (array['p_account_id', 'p_currency', 'p_rows', 'p_approved_lines',
           'p_reviewed_possible_lines', 'p_override_lines', 'p_reviewed_pending_lines'] || csv.extra_arguments)
         or not has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
@@ -762,6 +778,7 @@ export const releasedSchemaSql = `
           where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
         )
     ) as csv_guard,
+    (${manualRuleGuard(migrationDigest)}) as manual_account_rule_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261224050000'
     ) and not exists (
@@ -1402,9 +1419,11 @@ export const releasedSchemaSql = `
     ) and (
       select count(*) = 2 from (values
         ('public.import_reviewed_bank_statement(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[],uuid)',
-          case when exists (select 1 from supabase_migrations.schema_migrations where version = '20261226113000')
+          case when ${manualRulesApplied} then '${ruleStatementDigest}'
+            when exists (select 1 from supabase_migrations.schema_migrations where version = '20261226113000')
             then '${guardedStatementDigest}' else '${statementDigest}' end),
-        ('public.import_reviewed_apple_card(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[],uuid)', '${walletPaymentDigest}')
+        ('public.import_reviewed_apple_card(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[],uuid)',
+          case when ${manualRulesApplied} then '${ruleWalletDigest}' else '${walletPaymentDigest}' end)
       ) as expected(signature, digest)
       join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(expected.signature)
       join pg_catalog.pg_language lang on lang.oid = rpc.prolang
@@ -1954,6 +1973,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].statement_import_guard !== true) {
     throw new DeploymentError('Could not verify the reviewed bank statement RPC and receipts. Keep the current workers in place.');
+  }
+  if (schema[0].manual_account_rule_guard !== true) {
+    throw new DeploymentError('Could not verify private manual account rules, permissions and capture. Keep the current workers in place.');
   }
   if (schema[0].final_bill_charge_guard !== true) {
     throw new DeploymentError('Could not verify the final bill charge RPC and private receipts. Keep the current workers in place.');

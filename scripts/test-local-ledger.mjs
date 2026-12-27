@@ -5,6 +5,7 @@ import { registerHooks } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { previewBankFeedFixture } from '../tests/fixtures/bank-feed/runner.ts';
 import { categorySuggestionFixtureSql, checkReviewedCategorySuggestions } from './local-ledger-category-suggestions.mjs';
+import { checkManualAccountRules } from './local-ledger-manual-rules.mjs';
 import { checkPlaidPilotBudget, plaidPilotFixtureSql } from './local-ledger-plaid-pilot.mjs';
 import { checkSubscriptionRates, subscriptionRateFixtureSql } from './local-ledger-subscription-rates.mjs';
 
@@ -2227,6 +2228,7 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   assert.equal(purchases[0].account_id, camtAccount.id);
   assert.equal(purchases[0].amount_cents, -1275);
   console.log('Passed private CAMT parsing, receipt recovery after a lost reply, replay and reader isolation.');
+  await checkManualAccountRules({ client, readers, householdId, account, expense, category, group, date, loseReply, signal });
 
   async function assertNoCapture(input, openingBalance) {
     assert.deepEqual(await rowsNamed(input.description), []);

@@ -23,8 +23,9 @@ Show the next available date before someone gives up a slot. Review a
 fourth billed login as a separate cost scenario. The [calculator](roadmap/P14-pricing.md#what-the-numbers-mean)
 finds affordable bank rates and annual prices at a 20% expected margin
 and a 5% margin under heavy use. Confirm the paid connection limits and
-the cost of [receipts](RECEIPT_CAPACITY.md), property estimates and
-hosting before rollout. Verify each free workflow without a bank login.
+the cost of [receipts](RECEIPT_CAPACITY.md), property estimates
+and hosting before rollout. Verify that [free rules](roadmap/P1-smart-transactions.md#free-rules-for-manual-accounts)
+work without a bank login.
 
 | Milestone | Evidence needed |
 |---|---|
@@ -588,7 +589,7 @@ before importing again.
 The [Teller rehearsal](roadmap/P8-connectivity.md) now separates preview,
 confirmation and read-only recovery. It uses fictional responses.
 
-The release contains 289 migrations plus three earlier records on a Family
+The release contains 290 migrations plus three earlier records on a Family
 preview installation. In an earlier rehearsal, a local database restored an encrypted
 22-record Family fixture and upgraded it to 272 records. The local checks
 passed 35 ledger and six account-deletion scenarios. Both preview and
@@ -679,7 +680,7 @@ before release. Physical testing is deferred.
 | [P9 · Planning and usability](roadmap/P9-advanced-planning.md) | Linked sample decisions with Back and focus recovery, reduced-motion scrolling, web pages loaded on demand with per-page recovery, responsive navigation, sign-in return to requested pages, keyboard search and a skip link, Settings with private draft search and conflict review, a configurable Overview with a per-reader detail switch, first-day history guidance and dated changes by account, cash-flow bars and the 30-day bill total by currency, weekly review, purchase tests with a daily shortfall breakdown and alternative amounts and dates against a minimum cash balance, a before-payday low balance, manual pay dates, explicit forecast omissions and custom cash cushions, unlinked bills in Weekly review even without a matching account, five local scenarios, native shortcuts and launcher widgets | Inspect widget links and locked-app behavior on hardware and test with assistive technology |
 | [P10 · Currency](roadmap/P10-multi-currency.md) | Optional current and recent net worth in 25 display currencies with source-history links and separate changes for original balances, exchange rates and newly represented accounts | Hosted rate imports, longer history, freshness monitoring and a household planning currency |
 | [P11 · Notifications](roadmap/P11-notifications.md) | Recipient-specific alerts that reconcile bank corrections on splits, private preferences, in-app budget deadlines, weekly review reminders, optional email with signed bounce and complaint handling, and separately authorized native push | Hosted schedule, real delivery and suppression checks, and consent on physical devices |
-| [P14 · Pricing and profitability](roadmap/P14-pricing.md) | Free feature list, competitor prices, household proposal, cost simulator and economic review check | Reconcile contracts, inventory, adoption, cash, cap enforcement and downside before launch |
+| [P14 · Pricing and profitability](roadmap/P14-pricing.md) | Free feature list, competitor prices, household proposal, cost simulator, rate ceilings and [actuals check](PRICING_ACTUALS.md) | Reconcile contracts, inventory, adoption, cash, cap enforcement and downside before launch |
 | [P12 · Billing infrastructure](roadmap/P12-subscriptions.md) and [P13 · Billing screens](roadmap/P13-subscription-experience.md) | Charging remains off | Verify entitlement, renewal, restore, cancellation and free access after lapse before enabling purchases |
 | [Credit center](CREDIT_CENTER.md) | Score guidance, private manual scores with an explicit date, bureau and model, confirmed bureau review dates, a private JSON export, an optional check-in calendar file and links to official U.S. reports, dispute, freeze and fraud resources. Enrolled testers can authorize one fictional report with MFA | Verify external Sandbox recovery and cleanup when available. Live reports, supplied scores and ongoing monitoring require provider and operational approval |
 

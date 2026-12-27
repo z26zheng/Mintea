@@ -1133,6 +1133,7 @@ test('SimpleFIN pages matching accounts and masked selected rows without changin
   await view.runSimplefinMatchCheck();
 
   const collapsed = view.show();
+  assert.doesNotMatch(collapsed.text, /Saved rules can fill/);
   assert.match(collapsed.matchText, /1–8 of 9 matching accounts/);
   assert.doesNotMatch(collapsed.matchText, /Fixture charge|Fixture receipt|Fixture match account 9/);
   assert.doesNotMatch(collapsed.matchText, /1111 2222 3333|9999 8888 7777/);
@@ -3761,6 +3762,7 @@ test('the transaction preview and receipt mask repeated card numbers and identif
   const approved = view.show();
   assert.equal(approved.section('Review the import').detail, 'Daily Card •••• 9981 · Example Bank · Source 2 → Travel checking · USD.');
   assert.match(approved.text, /Importing transactions won’t change your balance.*Accounts/);
+  assert.match(approved.text, /Saved rules can fill in missing details.*Categories you choose here take priority/);
   approved.button('Import 1 transaction').onPress();
   await view.complete({ plan, imported: 1, changed: false });
   assert.equal(view.show().section('Imported 1 transaction').detail,

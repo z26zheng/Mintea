@@ -13,6 +13,7 @@ import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 import { createModalRouteFocus, focusReturnedControl } from '../apps/mintea/lib/modalRouteFocus.ts';
 import { isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 import * as accounts from '../packages/core/src/domain/manualAccounts.ts';
+import { manualAccountRuleSource } from '../packages/core/src/domain/manualAccountRule.ts';
 import * as editor from '../packages/core/src/domain/transactionEditor.ts';
 import { formatMoney } from '../packages/core/src/domain/money.ts';
 
@@ -307,7 +308,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
         };
       },
     },
-    '@mintea/core': { ...accounts, ...editor, BUDGET_CURRENCY: 'USD', isValidIsoDate, formatFullDate: (date) => date, formatMoney, canCalculateReceiptItems: () => receiptScan,
+    '@mintea/core': { ...accounts, ...editor, manualAccountRuleSource, BUDGET_CURRENCY: 'USD', isValidIsoDate, formatFullDate: (date) => date, formatMoney, canCalculateReceiptItems: () => receiptScan,
       accountsQuery: () => ({ queryKey: ['accounts'] }), categoriesQuery: () => ({ queryKey: ['categories'] }),
       categoryTreeQuery: () => ({ queryKey: ['category-tree'] }), profileQuery: () => ({ queryKey: ['profile'] }),
       tagsQuery: query, transactionQuery: (_client, id) => ({ queryKey: ['transactions', 'detail', id] }), transferCandidatesQuery: query,
@@ -548,6 +549,26 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     },
   };
 }
+
+test('transaction details offers rule setup only from an eligible saved private manual entry', () => {
+  const inputs = {
+    record: { household_id: 'home', original_description: 'IMPORT MARKET' },
+    bank: { account: { household_id: 'home', is_manual: true } },
+    pair: { profile: { id: 'reader', household_id: 'home', timezone: 'UTC' } },
+  };
+  const screen = transactionScreen(inputs);
+  screen.render();
+  const author = screen.render()('ManualAccountRuleAction');
+  assert.equal(author.source.description, 'IMPORT MARKET');
+  assert.equal(author.disabled, false);
+  assert.equal(author.canContinue(), true);
+  screen.render()('Field', 'Description').onChangeText('Changed draft');
+  assert.equal(screen.render()('ManualAccountRuleAction').disabled, true);
+  assert.equal(author.canContinue(), false);
+  const family = transactionScreen({ ...inputs, visibility: 'family' });
+  family.render();
+  assert.equal(family.render()('ManualAccountRuleAction'), undefined);
+});
 
 test('enlarged editor text keeps both sections and date controls inside the form', () => {
   for (const platform of ['web', 'android']) {
