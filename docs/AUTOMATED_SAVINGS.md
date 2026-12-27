@@ -175,24 +175,27 @@ against the external Sandbox.
 
 An authorized operator can check a Dwolla Sandbox application key and secret
 before enrolling a workspace. Supply `MINTEA_DWOLLA_SANDBOX_KEY` and
-`MINTEA_DWOLLA_SANDBOX_SECRET` through the private process environment. Run from
-the repository root with Node 22.
+`MINTEA_DWOLLA_SANDBOX_SECRET` through the private process environment. To pin
+the application account, set `MINTEA_DWOLLA_SANDBOX_ACCOUNT_ID` to the UUID
+verified independently in the intended Sandbox account. Leave the variable
+unset to check access without a pin. A supplied empty or malformed value stops
+the check before requesting a token. Run from the repository root with Node 22.
 
 ```sh
 MINTEA_DWOLLA_SANDBOX_CHECK=1 node scripts/check-dwolla-sandbox.mjs
 ```
 
 The check requests a short-lived application token and makes one authenticated
-read of the Sandbox API root. It checks the root's Sandbox account link
-without opening it. It never follows redirects, reads customer or funding
-source records, calls Mintea, or starts a transfer. The key, secret, token,
-and root contents stay out of the output.
+read of the Sandbox API root. It verifies the account using the root link.
+Each request has a 6.5-second deadline covering headers and body, and a 64 KiB
+response limit. Redirects end the check. The check prints a fixed result and
+keeps credentials, the root response and account IDs private.
 
 Exit 0 with `status: verified` confirms Dwolla Sandbox accepted the credentials
 and authorized the root read. Exit 1 reports a fixed error code for local
-configuration, rejected credentials, token exchange failure, or root read
-failure. This check covers Sandbox application access. Customer eligibility,
-funding verification, and transfer behavior require separate verification.
+configuration, rejected credentials, token exchange failure, root read
+failure or a pinned account mismatch. Customer eligibility, funding
+verification and transfer behavior require separate verification.
 [Dwolla application token](https://developers.dwolla.com/docs/api-reference/tokens/create-an-application-access-token) ·
 [Dwolla API root](https://developers.dwolla.com/docs/api-reference/root)
 
@@ -212,7 +215,9 @@ and account records untouched.
 Run the operator command from the repository root. Set `SUPABASE_URL` and
 `SUPABASE_SERVICE_ROLE_KEY` in the server environment. Set
 `MINTEA_DWOLLA_SANDBOX_KEY` and `MINTEA_DWOLLA_SANDBOX_SECRET` for the two
-enrollment checks. The worker invocation uses `MINTEA_SAVINGS_WORKER_SECRET`
+enrollment checks. Set `MINTEA_DWOLLA_SANDBOX_ACCOUNT_ID` in the operator's
+process environment to require the same application account pin when attesting
+or enrolling. The worker invocation uses `MINTEA_SAVINGS_WORKER_SECRET`
 and the same service credential the Edge Function expects. Configure distinct
 values for the worker secret and service credential. Restrict Deno
 network permissions to the Supabase host and the Dwolla Sandbox host.
@@ -220,7 +225,7 @@ network permissions to the Supabase host and the Dwolla Sandbox host.
 ```sh
 savings_operator() {
   deno run --no-lock --node-modules-dir=none \
-    --allow-env=SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY,MINTEA_DWOLLA_SANDBOX_KEY,MINTEA_DWOLLA_SANDBOX_SECRET,MINTEA_SAVINGS_WORKER_SECRET \
+    --allow-env=SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY,MINTEA_DWOLLA_SANDBOX_KEY,MINTEA_DWOLLA_SANDBOX_SECRET,MINTEA_DWOLLA_SANDBOX_ACCOUNT_ID,MINTEA_SAVINGS_WORKER_SECRET \
     --allow-net="$MINTEA_SAVINGS_OPERATOR_HOSTS" scripts/automated-savings.ts "$@"
 }
 
@@ -235,9 +240,10 @@ savings_operator enroll --household "$HOUSEHOLD_ID" --owner "$OWNER_ID" \
 
 Set `MINTEA_SAVINGS_OPERATOR_HOSTS` to the allowed host and optional local
 port, followed by `api-sandbox.dwolla.com` for enrollment. The first command
-checks that the test customer is still verified. The second checks that the
-local accounts belong to the same owner and that Dwolla verifies two distinct,
-matching funding sources, including fresh checking availability. Remove
+verifies the application account before checking that the test customer is
+still verified. The second verifies local ownership and account compatibility
+before checking the application account and the two distinct funding sources,
+including fresh checking availability. Remove
 `--check` to record those verified bindings. Attestations expire after 30
 days. Renewal requires new evidence and the enrollment check. Renewing an
 expired or revoked account binding also requires a new schedule authorization.

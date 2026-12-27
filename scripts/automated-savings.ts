@@ -248,12 +248,27 @@ export async function runSavingsOperator(args: string[], { env, request }: Opera
       'Record a current same-owner attestation for the existing Sandbox customer before enrollment.');
   }
 
-  const processor = createDwollaSandboxProcessor({
-    key: requireEnv(env, 'MINTEA_DWOLLA_SANDBOX_KEY'),
-    secret: requireEnv(env, 'MINTEA_DWOLLA_SANDBOX_SECRET'),
-    request,
-  });
+  async function verifiedSandboxProcessor() {
+    const processor = createDwollaSandboxProcessor({
+      key: requireEnv(env, 'MINTEA_DWOLLA_SANDBOX_KEY'),
+      secret: requireEnv(env, 'MINTEA_DWOLLA_SANDBOX_SECRET'),
+      request,
+    });
+    const access = await processor.verifyAccess(env('MINTEA_DWOLLA_SANDBOX_ACCOUNT_ID'));
+    if (access.status !== 'verified') {
+      if (access.error === 'invalid_configuration') {
+        throw new OperatorError('Check the local Dwolla Sandbox configuration, including the optional application account UUID.');
+      }
+      if (access.error === 'sandbox_account_mismatch') {
+        throw new OperatorError('Dwolla Sandbox returned a different application account. Verify the expected account and credentials.');
+      }
+      throw new OperatorError('Could not verify the Dwolla Sandbox application account.');
+    }
+    return processor;
+  }
+
   if (options.command === 'attest') {
+    const processor = await verifiedSandboxProcessor();
     if (!await processor.verifyCustomer(options.customer.p_customer_reference)) {
       throw new OperatorError('Could not verify the existing personal customer in Dwolla Sandbox.');
     }
@@ -269,6 +284,7 @@ export async function runSavingsOperator(args: string[], { env, request }: Opera
   // Enforce local ownership and account compatibility before contacting the
   // Sandbox funding sources. Recheck atomically when recording the bindings.
   await verify(configure, { ...enrollment, p_record: false }, rejection);
+  const processor = await verifiedSandboxProcessor();
   if (!await processor.verifyEnrollment({
     customerReference: customer.p_customer_reference,
     source: { reference: pair.p_checking_funding_reference },

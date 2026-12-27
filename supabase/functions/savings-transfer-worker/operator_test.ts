@@ -5,6 +5,7 @@ const project = 'https://synthetic.supabase.co';
 const sandbox = 'https://api-sandbox.dwolla.com';
 const id = (suffix: number) => `00000000-aaaa-4000-8000-${String(suffix).padStart(12, '0')}`;
 const customer = id(3);
+const applicationAccount = id(12);
 const from = id(7);
 const to = id(8);
 const customerArgs = ['--household', id(1), '--owner', id(2), '--customer', customer, '--attestation', id(4)];
@@ -19,7 +20,9 @@ const settings: Record<string, string> = {
   MINTEA_DWOLLA_SANDBOX_SECRET: 'sandbox-fixture-secret',
 };
 
-function dependencies({ operatorAttested = true, accountEligible = true, fundsFresh = true, uncertain = 0, unsuccessful = 0 } = {}) {
+function dependencies({ operatorAttested = true, accountEligible = true, fundsFresh = true, uncertain = 0, unsuccessful = 0,
+  accountPin }: { operatorAttested?: boolean; accountEligible?: boolean; fundsFresh?: boolean; uncertain?: number;
+    unsuccessful?: number; accountPin?: string } = {}) {
   const observed = new Array<{ path: string; method: string; body: Record<string, unknown> | null }>();
   const href = (path: string) => ({ href: sandbox + path });
   const bank = (funding: string, bankAccountType: string) => ({
@@ -29,7 +32,7 @@ function dependencies({ operatorAttested = true, accountEligible = true, fundsFr
   });
   return {
     observed,
-    env: (name: string) => settings[name],
+    env: (name: string) => name === 'MINTEA_DWOLLA_SANDBOX_ACCOUNT_ID' ? accountPin : settings[name],
     async request(url: string, init: RequestInit) {
       assert.equal(init.redirect, 'error');
       const target = new URL(url);
@@ -61,6 +64,8 @@ function dependencies({ operatorAttested = true, accountEligible = true, fundsFr
       assert.equal(origin, sandbox);
       if (path === '/token') return Response.json({ access_token: 'fake', token_type: 'Bearer', expires_in: 3600 });
       assert.equal(method, 'GET');
+      if (path === '/') return Response.json({ _links: { account: href(`/accounts/${applicationAccount}`) } },
+        { headers: { 'Content-Type': 'application/vnd.dwolla.v1.hal+json' } });
       if (path === `/customers/${customer}`) return Response.json({
         id: customer, type: 'personal', status: 'verified',
         _links: { self: href(path) },
@@ -89,10 +94,10 @@ Deno.test('operator attestation checks a previously verified customer and requir
 
   await runSavingsOperator(['attest', ...customerArgs, '--confirm-same-owner'], network);
   assert.deepEqual(network.observed.map(({ path }) => path), [
-    '/token', `/customers/${customer}`, '/rest/v1/rpc/record_automated_savings_customer_attestation',
+    '/token', '/', `/customers/${customer}`, '/rest/v1/rpc/record_automated_savings_customer_attestation',
   ]);
-  assert.equal(network.observed[2].body?.p_same_legal_owner_confirmed, true);
-  assert.equal(network.observed[2].body?.p_attestation_reference, id(4));
+  assert.equal(network.observed[3].body?.p_same_legal_owner_confirmed, true);
+  assert.equal(network.observed[3].body?.p_attestation_reference, id(4));
 });
 
 Deno.test('Operator review shows opaque recovery state and recording an outcome requires explicit provider evidence', async () => {
@@ -135,6 +140,31 @@ Deno.test('enrollment proves owner and account eligibility before Sandbox metada
   assert.equal(recording.observed.at(-1)?.body?.p_checking_funding_reference, from);
   assert.equal(recording.observed.at(-1)?.body?.p_savings_funding_reference, to);
   assert.ok(!recording.observed.some(({ path }) => path === '/transfers'));
+});
+
+Deno.test('attestation and enrollment verify the pinned Sandbox application before customer or funding calls', async () => {
+  for (const [withLocalChecks, argv] of [
+    [false, ['attest', ...customerArgs, '--confirm-same-owner']],
+    [true, ['enroll', ...customerArgs, ...accountArgs, '--check']],
+  ] as const) {
+    const local = withLocalChecks ? ['/rest/v1/rpc/check_automated_savings_customer_attestation',
+      '/rest/v1/rpc/configure_automated_savings_sandbox_enrollment'] : [];
+    const matching = dependencies({ accountPin: applicationAccount.toUpperCase() });
+    assert.equal((await runSavingsOperator([...argv], matching)).exitCode, 0);
+    assert.deepEqual(matching.observed.slice(0, local.length + 3).map(({ path }) => path),
+      [...local, '/token', '/', `/customers/${customer}`]);
+    assert.equal(matching.observed.filter(({ path }) => path === '/token').length, 1);
+
+    const mismatch = dependencies({ accountPin: id(99) });
+    await assert.rejects(runSavingsOperator([...argv], mismatch), /different application account/);
+    assert.deepEqual(mismatch.observed.map(({ path }) => path), [...local, '/token', '/']);
+
+    for (const accountPin of ['', 'not-an-account']) {
+      const malformed = dependencies({ accountPin });
+      await assert.rejects(runSavingsOperator([...argv], malformed), /optional application account UUID/);
+      assert.deepEqual(malformed.observed.map(({ path }) => path), local);
+    }
+  }
 });
 
 Deno.test('a missing attestation, incompatible local accounts or stale Sandbox balance prevents enrollment', async () => {
