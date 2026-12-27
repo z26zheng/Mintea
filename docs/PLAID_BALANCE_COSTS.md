@@ -26,6 +26,11 @@ update mintea_plaid_balance.policy set enabled = false where singleton;
 
 When either cap is reached, Mintea uses cached balances where the observation rules allow. Lowering a cap takes effect for subsequent reservations. Re-enabling the policy preserves the current month’s usage. Cached reads, transactions, disconnect, and reconciliation continue under their existing rules.
 
+The worker waits up to three seconds for a production reservation. A late
+grant cannot start a paid call. A failed cached read can still require a
+reconnect or a coverage warning. Count an uncertain reservation against the
+limit during [free launch funding](roadmap/P14-pricing.md#fund-the-free-launch).
+
 ## Usage and billing reconciliation
 
 The private `service_usage` and `household_usage` tables contain UTC month buckets and counts. The household table also carries Mintea household IDs. The tables contain no access tokens, balance amounts, transaction details, or provider payloads. The app receives only a cached-balance indicator.

@@ -63,6 +63,8 @@ The matching account showed individual Trial access and a pay-as-you-go
 estimate. No plan change was made. The Android package matched the app.
 The redirect list was empty. Verify business eligibility, product branding,
 web and iOS returns and webhook delivery before broadening coverage.
+Use [pricing and profitability](roadmap/P14-pricing.md) to review the
+cost of current connections and a worst-case month before expanding access.
 
 1. Compare the [inventory snapshot](BANK_COST_RECONCILIATION.md) to the
    provider records. Include setup, error and disconnect cases. Subscription
@@ -72,7 +74,8 @@ web and iOS returns and webhook delivery before broadening coverage.
    reservation attempts first. Older workers can bypass new controls.
 3. Keep [paid balances](PLAID_BALANCE_COSTS.md) disabled until both limits
    and the contractual rate are confirmed. Verify the cached notice and
-   last balance date after an exhausted allowance.
+   last balance date after an exhausted allowance. Rehearse a reservation
+   timeout and a late reply. Neither should cause a paid request.
 
 ### Mastercard and other bank connections
 
