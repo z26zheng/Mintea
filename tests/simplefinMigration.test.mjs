@@ -294,8 +294,8 @@ test('SimpleFIN posts each verified source identity once while preserving edits,
 
 test('SimpleFIN defers matching holds on the reader’s linked cards and rechecks settlement before saving', () =>
   scenario(async (db) => {
-    const [session, connection, destination, linkedAccount, otherCard, item, otherItem] =
-      Array.from({ length: 7 }, () => randomUUID());
+    const [session, connection, destination, linkedAccount, otherCard, checking, item, otherItem] =
+      Array.from({ length: 8 }, () => randomUUID());
     await db.query("insert into auth.sessions values ($1,$2,'aal1')", [session, owner]);
     await db.query(`insert into mintea_bridge.connections(owner_id,household_id,connection_id,envelope,refresh_after)
       values ($1,$2,$3,$4,now() + interval '1 hour')`, [owner, home, connection, envelope]);
@@ -305,8 +305,9 @@ test('SimpleFIN defers matching holds on the reader’s linked cards and recheck
     await db.query(`insert into accounts(id,household_id,owner_user_id,name,type,is_manual,visibility,currency,plaid_item_id,plaid_account_id)
       values ($1,$4,$5,'Manual card','credit',true,'private','CAD',null,null),
         ($2,$4,$5,'Linked card','credit',false,'private','CAD',$7,'linked-card'),
-        ($3,$4,$6,'Member card','credit',false,'private','CAD',$8,'member-card')`,
-    [destination, linkedAccount, otherCard, home, owner, member, item, otherItem]);
+        ($3,$4,$6,'Member card','credit',false,'private','CAD',$8,'member-card'),
+        ($9,$4,$5,'Linked checking','depository',false,'private','CAD',$7,'linked-checking')`,
+    [destination, linkedAccount, otherCard, home, owner, member, item, otherItem, checking]);
     const date = '2026-12-22';
     const batch = [
       { line: 2, date, amount_cents: -4317, description: 'Corner store ••••' },
@@ -325,6 +326,11 @@ test('SimpleFIN defers matching holds on the reader’s linked cards and recheck
       { line: 13, date, amount_cents: -1310, description: 'Fixture theatre' },
       { line: 14, date, amount_cents: -1410, description: 'Fixture clinic' },
     ];
+    const postedBatch = [
+      { line: 15, date, amount_cents: -1510, description: 'Fixture bookstore' },
+      { line: 16, date, amount_cents: -1610, description: 'Fixture stationer' },
+      { line: 17, date, amount_cents: -1710, description: 'Fixture transit' },
+    ];
     const destinationFacts = { name: 'Manual card', owner_user_id: owner, household_id: home,
       visibility: 'private', type: 'credit', is_manual: true, plaid_item_id: null, plaid_account_id: null };
     await db.query(`select set_config('request.jwt.claim.sub',$1,false), set_config('request.jwt.claims',$2,false)`,
@@ -334,7 +340,7 @@ test('SimpleFIN defers matching holds on the reader’s linked cards and recheck
       try { return await work(); } finally { await db.exec('reset role'); }
     }
     const review = await asRole('service_role', async () => {
-      const postings = [...batch, ...legacyBatch].map((row) => ({ ...row, posted: Date.parse(row.date) / 1000 + 25 * 3600,
+      const postings = [...batch, ...legacyBatch, ...postedBatch].map((row) => ({ ...row, posted: Date.parse(row.date) / 1000 + 25 * 3600,
         posting_digest: String(row.line).padStart(64, '0') }));
       const [{ status }] = await rows(db, 'select public.stage_simplefin_posting_reviews($1,$2,$3,$4,$5,$6,$7) as status',
         [owner, home, session, 'aal1', connection, 'Etc/GMT+12',
@@ -363,8 +369,10 @@ test('SimpleFIN defers matching holds on the reader’s linked cards and recheck
       values ($1,$2,$4::date - 1,$4::date - 1,-3500,'CAD','Dinner',true,'dinner-hold',null,null),
         ($1,$2,$4,$4,-6000,'CAD','Hardware',true,'removed-hold',now() - interval '1 day',now() - interval '1 day'),
         ($1,$2,$4,$4,-2200,'CAD','Newsstand',true,'expired-hold',now() - interval '8 days',now() - interval '8 days'),
-        ($1,$3,$4,$4,-500,'CAD','Pharmacy',true,'member-hold',null,null)`, [home, linkedAccount, otherCard, date]);
-    const heldPreview = await request();
+        ($1,$3,$4,$4,-500,'CAD','Pharmacy',true,'member-hold',null,null),
+        ($1,$5,$4,$4,-4317,'CAD','Bakery',true,'checking-hold',null,null)`, [home, linkedAccount, otherCard, date, checking]);
+    const settlementReview = { id: randomUUID() };
+    const heldPreview = await request(null, null, null, settlementReview);
     assert.deepEqual(heldPreview.pending_match_lines, [2, 4, 5]);
     assert.deepEqual(heldPreview.new_lines, [3, 6, 7, 8]);
     assert.equal(heldPreview.inserted_count, 0);
@@ -415,13 +423,22 @@ test('SimpleFIN defers matching holds on the reader’s linked cards and recheck
     assert.deepEqual(legacy.pending_match_lines, [12, 13]);
     assert.deepEqual(legacy.new_lines, [10, 11, 14]);
 
+    await db.query(`insert into transactions (household_id,account_id,date,amount_cents,currency,
+      description,is_pending,plaid_transaction_id,amount_overridden)
+      values ($1,$2,$4,-1510,'CAD','Fixture bookstore',false,'posted-edited-no-facts',true),
+        ($1,$2,$4,-1610,'CAD','Fixture stationer',false,'posted-original',false),
+        ($1,$3,$4,-1710,'CAD','Fixture transit',false,'posted-from-checking',false)`, [home, linkedAccount, checking, date]);
+    const posted = await request(null, null, null, { display: postedBatch });
+    assert.deepEqual(posted.new_lines, [15], 'an edited amount without a bank observation cannot establish a match');
+    assert.deepEqual(posted.possible_match_lines, [16, 17], 'settled comparisons still include original amounts and other account types');
+
     await db.query('select * from public.apply_plaid_transaction_sync($1,$2,$3,$4,now(),$5,$6,$7)',
       [item, home, 'nonzero-cursor', 'settled-cursor', '[]', JSON.stringify([{
         operation: 'added', plaid_transaction_id: 'corner-posting', pending_transaction_id: 'corner-hold',
         plaid_account_id: 'linked-card', date: '2026-12-24', authorized_date: '2026-12-20', amount_cents: -4317,
         currency: 'CAD', original_description: 'CORNER STORE 123456789', merchant_name: 'Corner Store', is_pending: false,
       }]), []]);
-    const afterSettlement = await request([3, 6, 7, 8], [2, 4, 5], [9]);
+    const afterSettlement = await request([3, 6, 7, 8], [2, 4, 5], [9], settlementReview);
     assert.equal(afterSettlement.preview_changed, true);
     assert.equal(afterSettlement.inserted_count, 0);
     assert.deepEqual(afterSettlement.possible_match_lines, [2, 9]);
@@ -431,14 +448,14 @@ test('SimpleFIN defers matching holds on the reader’s linked cards and recheck
     for (const role of ['anon', 'authenticated', 'service_role']) {
       await assert.rejects(asRole(role, () => db.exec('select * from mintea_bank.pending_transaction_observations')), denied);
     }
-    const approved = await request([3, 6, 7, 8], [4, 5], [2, 9]);
+    const approved = await request([2, 3, 6, 7, 8], [4, 5], [2, 9], { ...settlementReview, overrides: [2] });
     assert.equal(approved.preview_changed, false);
-    assert.equal(approved.inserted_count, 4);
+    assert.equal(approved.inserted_count, 5, 'approving a changed preview uses the evidence returned on the same request');
     assert.deepEqual(await rows(db, `select id,account_id,is_pending,date::text,amount_cents::int
       from transactions where plaid_transaction_id=$1`, ['corner-posting']),
     [{ id: cornerHold, account_id: linkedAccount, is_pending: false, date: '2026-12-10', amount_cents: -4318 }]);
     assert.deepEqual(await rows(db, 'select description from transactions where account_id=$1 order by description', [destination]),
-      [{ description: 'Bakery' }, { description: 'Dinner' }, { description: 'Newsstand' }, { description: 'Pharmacy' },
+      [{ description: 'Bakery' }, { description: 'Corner store ••••' }, { description: 'Dinner' }, { description: 'Newsstand' }, { description: 'Pharmacy' },
         { description: 'Unrelated market' }]);
 
     const race = { id: randomUUID(), display: batch.slice(-1), overrides: [9] };

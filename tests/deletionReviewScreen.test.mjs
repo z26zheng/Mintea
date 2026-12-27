@@ -85,6 +85,7 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
     useRef: (current) => useState(() => ({ current }))[0],
     useId: () => useState(() => `review-${++id}`)[0],
     useLayoutEffect: (effect) => { effect(); },
+    useSyncExternalStore: (_subscribe, read) => read(),
   };
   const node = (type, props, key) => ({ type, props, key });
   const core = loadSession({ './client': {
@@ -877,7 +878,15 @@ test('offline native deletion status tells the reader to reconnect and preserves
         assert.deepEqual(screen.clearedGenerations, []);
 
         onlineManager.setOnline(true);
-        screen.render()('Button', 'Check deletion status').onPress();
+        await screen.refresh(); // The ordinary review refreshes on reconnect.
+        const online = screen.render();
+        assert.equal(online('ErrorNotice'), undefined);
+        assert.equal(online('Button', 'Check deletion status').disabled, false);
+        assert.equal(Boolean(online('Text', ({ children }) => String(children).includes('Device plan saving is paused'))), removeFirst);
+        assert.deepEqual(screen.requests.at(-1).body, { preview: true });
+        assert.deepEqual(screen.clearedGenerations, []);
+
+        online('Button', 'Check deletion status').onPress();
         await screen.checkedStatus();
         assert.equal(screen.render()('ErrorNotice'), undefined);
         assert.equal(screen.render()('Button', 'Check deletion status'), undefined);

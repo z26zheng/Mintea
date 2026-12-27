@@ -10,6 +10,19 @@ The weekly check-in is the test. Can I tell what changed, whether I have room in
 
 ## Everyday tasks come first
 
+**What is ready to try?** The development build supports manual credit
+scores, statement imports, savings plans and self-service cancellation
+and negotiation. The December 27 review confirmed a credit sandbox,
+a transfer sandbox and access to the Mastercard developer portal.
+Verify each product separately before connecting a test household.
+The bill partner acknowledged an inquiry. No staffed service is active.
+Plaid remains the only automatic bank feed. [Coverage checks](INSTITUTION_COVERAGE.md)
+
+**When can I install it?** Apple is reviewing the organization. Google
+Play has verified the contact mailboxes and reached registration payment.
+Both stores still need signed builds and approval. Preview and simulator
+checks are tracked separately in the [mobile plan](IOS_ANDROID_PLAN.md).
+
 **Before sending anyone a store link**, verify the signed-out website in
 a browser. On December 26 both production addresses opened the earlier
 home page at Help, Privacy, Delete account and the signed-in deletion
@@ -508,7 +521,7 @@ before importing again.
 The [Teller rehearsal](roadmap/P8-connectivity.md) now separates preview,
 confirmation and read-only recovery. It uses fictional responses.
 
-The release contains 283 migrations plus three earlier records on a Family
+The release contains 285 migrations plus three earlier records on a Family
 preview installation. In an earlier rehearsal, a local database restored an encrypted
 22-record Family fixture and upgraded it to 272 records. The local checks
 passed 35 ledger and six account-deletion scenarios. Both preview and

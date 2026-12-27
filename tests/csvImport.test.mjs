@@ -2027,6 +2027,28 @@ test('verified Rocket Money rows keep normal validation and never use ambiguous 
   assert.deepEqual(buildImportRows(noCompleteSource, columns, { ...scoped, confirmedRocketLines: new Set([2]) }).rows, []);
 });
 
+test('conflicting Rocket account types cannot authorize a missing field or merge two sources', () => {
+  const header = 'Date,Original Date,Account Type,Account Name,Account Number,Institution Name,Name,Amount,Description';
+  const complete = '12/16/2026,12/14/2026,checking,Daily,9981,Harbor Bank,Market,19.27,POS MARKET';
+  const other = complete.replace('checking', 'savings').replace('19.27', '12.01');
+  for (const type of ['checking', 'savings', '']) {
+    const missing = `12/17/2026,12/15/2026,${type},Daily,9981,,Refund,-4.70,POS REFUND`;
+    const grid = parseCsv([header, complete, other, missing, complete.replace('9981', '7711')].join('\n'));
+    const mapping = detectColumns(grid[0]);
+    const scope = csvSourceAccounts(grid, mapping);
+    assert.equal(scope.groups[0].ambiguous, true);
+    assert.equal(scope.rocketReviewSource(grid[3]), undefined);
+    const options = { currency: 'USD', amountSign: 'positive-outflow', confirmedRocketLines: new Set([4]) };
+    const blocked = buildImportRows(grid, mapping, { ...options, sourceAccountValue: scope.groups[0].value });
+    assert.match(blocked.fileProblem, /account types/);
+    assert.deepEqual(blocked.rows, []);
+    assert.equal(blocked.recoverableUnassignedRows, undefined);
+    const valid = buildImportRows(grid, mapping, { ...options, sourceAccountValue: scope.groups[1].value });
+    assert.deepEqual(valid.rows.map(({ line }) => line), [5]);
+    assert.equal(valid.recoverableUnassignedRows, undefined);
+  }
+});
+
 test('detailed Rocket Money account aliases split reused numbers and exclude missing details', () => {
   for (const institution of ['Institution', 'Bank Name']) {
     const grid = parseCsv([
@@ -2060,6 +2082,7 @@ test('detailed Rocket Money identity aliases cannot override a conflicting heade
     ['Institution Name', 'Maple Bank', 'institution'],
     ['Bank Name', 'Maple Bank', 'institution'],
     ['Account Mask', '1234', 'account number'],
+    ['Account_Type', 'savings', 'account type'],
   ]) {
     const conflicting = grid.map((row, index) => [...row, index ? value : heading]);
     const columns = detectColumns(conflicting[0]);

@@ -492,15 +492,19 @@ from one day before to one day after the selected date span. It runs again
 just before saving. Activity in another account can change during the save.
 The destination’s own duplicate checks still apply when Mintea writes the rows.
 
-SimpleFIN defers possible matches to pending Plaid holds on compatible
-accounts you own. Mintea uses the hold amount and date received from the
+SimpleFIN defers possible matches to pending Plaid holds on your own
+accounts of the same type. A card hold leaves a checking import available.
+Mintea uses the hold amount and date received from the
 bank, so changes you make in Activity leave the overlap check intact. For
 an older edited hold with no bank amount saved, a matching bank payee and
 exact bank day can still defer the row. For an older hold with an edited
 date, Mintea can still use its authorization date if the bank supplied one.
-A zero-amount authorization replaces the earlier hold amount. After the
-hold settles, refresh the preview to review the possible posted match
-before importing.
+A zero-amount authorization replaces the earlier hold amount. If a hold
+settles while you save, review the updated list before approving it.
+Mintea checks posted matches across cards and deposit accounts. An
+edited amount on an older posted entry without a saved bank amount cannot
+establish a duplicate. If the evidence behind a possible match changes
+again, refresh the preview.
 
 After submitting one account, selecting another source from the same
 preview for that destination requires an extra confirmation before review.
@@ -685,12 +689,18 @@ previewing. Money in, money out and net totals are available once the format
 is confirmed. Identical source names or account endings at different
 institutions require a distinguishing source column or separate files.
 
-When a detailed Rocket Money export uses the account number, name and
-institution together, Mintea excludes rows with missing details even if
-there is just one complete source. The review shows how many were excluded
-and where to look in the file. Re-export or verify missing details before
-correcting the source. Two accounts with identical details need a distinct
-account ID or separate exports.
+In a detailed Rocket Money export, Mintea first checks the account number,
+name and institution together. A row missing one of these starts excluded.
+Choose the source, destination and amount format, then open **Review
+unassigned rows** if the other two fields identify one source. Check each
+line against the original statement. Selecting a line still requires the
+usual currency, posting and duplicate checks.
+
+If complete rows share all three fields but disagree on account type or
+card number, Mintea blocks that source. Other unambiguous accounts in
+the same file remain available. For example, two accounts named Daily
+at one bank can share a masked ending. Use an export with distinct
+account IDs or a separate statement for each account.
 
 Mintea skips explicitly pending, voided, and unfamiliar posting statuses.
 The importer recognizes Status, Transaction Status, Posting Status, Pending

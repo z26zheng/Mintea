@@ -8,8 +8,10 @@ import { runSavingsWorker } from '../supabase/functions/savings-transfer-worker/
 const alice = '00000000-aaaa-4000-8000-000000000001';
 const bob = '00000000-aaaa-4000-8000-000000000002';
 const migrations = new URL('../supabase/migrations/', import.meta.url);
+const finalReturnMigration = '20261227004500_confirm_final_savings_return_check.sql';
+const legacyRecheckMigration = '20261227020000_recheck_legacy_dwolla_returns.sql';
 
-async function withDatabase(run) {
+async function withDatabase(run, { beforeMigration } = {}) {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -30,6 +32,7 @@ async function withDatabase(run) {
       alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
     `);
     for (const file of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) {
+      if (beforeMigration && file >= beforeMigration) break;
       let sql = await readFile(new URL(file, migrations), 'utf8');
       if (file === '20260727000100_initial_schema.sql') {
         sql = sql.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
@@ -572,31 +575,32 @@ test('the owner sees a revoked schedule’s unresolved transfer outside its firs
   });
 });
 
+async function settledOccurrence(db, goal, owner, household, checkIn, provider = 'dwolla-sandbox') {
+  const { rows: [occurrence] } = await db.query(`
+    with rule as (
+      insert into automated_savings_rules (
+        id, goal_id, household_id, owner_user_id, timezone, provider, customer_reference, source_id, destination_id,
+        source_reference, destination_reference, source_verification_id, destination_verification_id, amount_cents,
+        reserve_cents, cap_cents, cadence, start_on, end_on, terms_version, accepted_at, status, changed_at
+      ) values (gen_random_uuid(), $1, $2, $3, 'UTC', $5, 'synthetic-customer', gen_random_uuid(),
+        gen_random_uuid(), 'synthetic-source', 'synthetic-destination', gen_random_uuid(), gen_random_uuid(),
+        100, 2500, 10000, 'weekly', current_date - 66, current_date, 1, now() - interval '66 days', 'revoked', now())
+      returning id, source_id
+    )
+    insert into automated_savings_occurrences (
+      id, rule_id, due_on, amount_cents, provider, source_id, status, authorized_at, provider_transfer_id,
+      provider_id_verified, credit_leg_seen, check_after
+    ) select gen_random_uuid(), rule.id, current_date - 65, 100, $5, rule.source_id,
+      'settled', now() - interval '65 days 1 minute', 'synthetic-debit-' || rule.id, true, true, now() + $4::interval
+      from rule returning id, provider_transfer_id`, [goal.id, household, owner, checkIn, provider]);
+  return occurrence;
+}
+
 test('goal removal waits for a verified final Dwolla return check and full account deletion remains available', async () => {
   await withDatabase(async (db, household) => {
-    async function settledOccurrence(goal, owner, home, checkIn) {
-      const { rows: [occurrence] } = await db.query(`
-        with rule as (
-          insert into automated_savings_rules (
-            id, goal_id, household_id, owner_user_id, timezone, provider, customer_reference, source_id, destination_id,
-            source_reference, destination_reference, source_verification_id, destination_verification_id, amount_cents,
-            reserve_cents, cap_cents, cadence, start_on, end_on, terms_version, accepted_at, status, changed_at
-          ) values (gen_random_uuid(), $1, $2, $3, 'UTC', 'dwolla-sandbox', 'synthetic-customer', gen_random_uuid(),
-            gen_random_uuid(), 'synthetic-source', 'synthetic-destination', gen_random_uuid(), gen_random_uuid(),
-            100, 2500, 10000, 'weekly', current_date - 66, current_date, 1, now() - interval '66 days', 'revoked', now())
-          returning id, source_id
-        )
-        insert into automated_savings_occurrences (
-          id, rule_id, due_on, amount_cents, provider, source_id, status, authorized_at, provider_transfer_id,
-          provider_id_verified, credit_leg_seen, check_after
-        ) select gen_random_uuid(), rule.id, current_date - 65, 100, 'dwolla-sandbox', rule.source_id,
-          'settled', now() - interval '65 days 1 minute', 'synthetic-debit-' || rule.id, true, true, now() + $4::interval
-          from rule returning id, provider_transfer_id`, [goal.id, home, owner, checkIn]);
-      return occurrence;
-    }
     const provider = 'dwolla-sandbox';
     const goal = await privateGoal(db, null, 'settled-last-check');
-    const occurrence = await settledOccurrence(goal, alice, household, '-2 minutes');
+    const occurrence = await settledOccurrence(db, goal, alice, household, '-2 minutes');
     const operator = (operation, ...args) => asRole(db, 'service_role', null, () => rpc(db, operation, ...args));
     let claim = await operator('claim_automated_savings', provider);
     assert.equal(claim.kind, 'reconcile');
@@ -642,7 +646,7 @@ test('goal removal waits for a verified final Dwolla return check and full accou
     await db.query("insert into auth.users (id, email) values ($1, 'owner@example.com')", [otherOwner]);
     const { rows: [profile] } = await db.query('select household_id from profiles where id = $1', [otherOwner]);
     const otherGoal = await privateGoal(db, null, 'settled-delete-account', otherOwner);
-    const held = await settledOccurrence(otherGoal, otherOwner, profile.household_id, '1 day');
+    const held = await settledOccurrence(db, otherGoal, otherOwner, profile.household_id, '1 day');
     await assert.rejects(remove(otherOwner, otherGoal), { code: 'MT423' });
     const review = await operator('review_account_deletion', otherOwner);
     assert.equal(review.blockedReason, null);
@@ -652,6 +656,92 @@ test('goal removal waits for a verified final Dwolla return check and full accou
     assert.equal((await operator('finish_account_deletion', otherOwner)).outcome, 'household-deleted');
     assert.deepEqual((await db.query('select id from automated_savings_occurrences where id = $1', [held.id])).rows, []);
   });
+});
+
+test('legacy Dwolla settlements get one read-only final recheck when the upgrade cannot prove the prior outcome', async () => {
+  await withDatabase(async (db, household) => {
+    async function seed(suffix, checkIn, provider) {
+      const goal = await privateGoal(db, null, suffix);
+      return { goal, ...await settledOccurrence(db, goal, alice, household, checkIn, provider) };
+    }
+    const uncertain = await seed('legacy-inconclusive', '-2 minutes');
+    const settled = await seed('legacy-matching', '-1 minute');
+    const scheduled = await seed('existing-monitor', '1 day');
+    const simulator = await seed('closed-simulator', null, 'simulator');
+    const returned = await seed('already-returned', null);
+    await db.query(`update automated_savings_occurrences set provider_transfer_id = null, provider_id_verified = false
+      where id = $1`, [uncertain.id]);
+    await db.query("update automated_savings_occurrences set status = 'returned' where id = $1", [returned.id]);
+    const operator = (operation, ...args) => asRole(db, 'service_role', null, () => rpc(db, operation, ...args));
+    const snapshot = async () => new Map((await db.query(`
+      select work.id, to_jsonb(work) - 'check_after' as state, work.check_after::text as next_check,
+        rule.status as rule_status, rule.next_due_on
+      from automated_savings_occurrences work join automated_savings_rules rule on rule.id = work.rule_id`
+    )).rows.map((row) => [row.id, row]));
+    const remove = ({ goal }) => asRole(db, 'authenticated', alice, () =>
+      rpc(db, 'delete_savings_goal', goal.id, goal.revision));
+
+    for (const [entry, state, transferId] of [
+      [uncertain, 'unknown', null], [settled, 'settled', settled.provider_transfer_id],
+    ]) {
+      const claim = await operator('claim_automated_savings', 'dwolla-sandbox');
+      assert.equal(claim.intent.id, entry.id);
+      assert.equal(await operator('record_automated_savings_observation', entry.id,
+        claim.leaseToken, state, transferId, false, false), true);
+    }
+    const before = await snapshot();
+    for (const entry of [uncertain, settled, simulator, returned]) {
+      assert.equal(before.get(entry.id).next_check, null);
+    }
+
+    const remaining = (await readdir(migrations)).sort()
+      .filter((file) => file.endsWith('.sql') && file >= finalReturnMigration && file <= legacyRecheckMigration);
+    for (const file of remaining) await db.exec(await readFile(new URL(file, migrations), 'utf8'));
+    const after = await snapshot();
+    for (const entry of [uncertain, settled]) {
+      const { next_check, ...preserved } = after.get(entry.id);
+      assert.ok(next_check);
+      assert.deepEqual({ ...preserved, next_check: null }, before.get(entry.id));
+      await assert.rejects(remove(entry), { code: 'MT423' });
+    }
+    for (const entry of [scheduled, simulator, returned]) {
+      assert.deepEqual(after.get(entry.id), before.get(entry.id));
+    }
+
+    const lookups = [];
+    const reconcile = () => asRole(db, 'service_role', null, () => runSavingsWorker({
+      ...store(db), authorize: async () => assert.fail('A final recheck cannot authorize a submission'),
+    }, 'dwolla-sandbox', (claim) => {
+      assert.equal(claim.kind, 'reconcile');
+      assert.equal(claim.checkAvailability, false);
+      return {
+        readAvailability: async () => assert.fail('A final recheck does not need a balance'),
+        submit: async () => assert.fail('A final recheck cannot submit a transfer'),
+        lookup: async (intent, transferId, isVerified) => {
+          const prior = before.get(intent.id).state;
+          assert.equal(isVerified, prior.provider_id_verified);
+          assert.equal(transferId, prior.provider_transfer_id);
+          const firstUncertain = intent.id === uncertain.id && !lookups.includes(intent.id);
+          lookups.push(intent.id);
+          return firstUncertain ? { state: 'unknown', transferId: null }
+            : { state: 'settled', transferId: transferId ?? 'synthetic-debit-read-by-correlation' };
+        },
+      };
+    }));
+    assert.deepEqual(await reconcile(), { staged: 0, submitted: 0, reconciled: 2, skipped: 0, uncertain: 1 });
+    assert.deepEqual(new Set(lookups), new Set([uncertain.id, settled.id]));
+    await remove(settled);
+    await assert.rejects(remove(uncertain), { code: 'MT423' });
+    await db.query('update automated_savings_occurrences set check_after = clock_timestamp() where id = $1', [uncertain.id]);
+    assert.equal((await reconcile()).reconciled, 1);
+    assert.equal((await snapshot()).get(uncertain.id).state.provider_id_verified, true);
+    assert.equal((await reconcile()).reconciled, 0);
+
+    const migrationSql = await readFile(new URL(legacyRecheckMigration, migrations), 'utf8');
+    await assert.rejects(db.exec(migrationSql), /Could not verify the previous Mintea backend contract/);
+    assert.equal((await reconcile()).reconciled, 0);
+    await remove(uncertain);
+  }, { beforeMigration: finalReturnMigration });
 });
 
 test('the Sandbox recovery operator reads a complete consistent queue beyond the legacy 50-row limit', async () => {
