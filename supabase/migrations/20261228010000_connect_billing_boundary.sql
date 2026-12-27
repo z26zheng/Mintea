@@ -40,6 +40,10 @@ create trigger connect_keep_billing_policy_on_truncate before truncate on mintea
 create table mintea_billing.budget (
   singleton boolean primary key default true check (singleton),
   checkout_limit integer check (checkout_limit > 0),
+  reviewed_model text check (reviewed_model ~ '^[0-9a-f]{64}$'),
+  reviewed_at timestamptz check (isfinite(reviewed_at)),
+  window_start timestamptz,
+  requests integer not null default 0 check (requests between 0 and 120),
   issued integer not null default 0 check (issued >= 0),
   check (checkout_limit is null or checkout_limit >= issued)
 );
@@ -59,6 +63,14 @@ create trigger connect_keep_billing_budget before update or delete on mintea_bil
 create trigger connect_keep_billing_budget_on_truncate before truncate on mintea_billing.budget
   for each statement execute function mintea_billing.keep_budget();
 
+create table mintea_billing.pacing (
+  household_id uuid not null references public.households(id) on delete cascade,
+  action text not null,
+  last_request timestamptz not null,
+  primary key (household_id, action)
+);
+alter table mintea_billing.pacing enable row level security;
+
 create table mintea_billing.subjects (
   id uuid primary key default gen_random_uuid(),
   payer_id uuid references auth.users(id) on delete set null,
@@ -76,6 +88,7 @@ create table mintea_billing.checkouts (
   expires_at timestamptz not null check (expires_at > created_at),
   resolved_at timestamptz,
   released_at timestamptz,
+  stripe_session text unique check (source = 'stripe' or stripe_session is null),
   check (resolved_at is null or released_at is null)
 );
 create unique index connect_open_household_checkout on mintea_billing.checkouts(household_id)
@@ -95,7 +108,7 @@ create table mintea_billing.subscriptions (
   checkout_id uuid not null unique references mintea_billing.checkouts(id),
   -- Stripe needs its subscription ID to look up an existing customer.
   -- The digest remains reserved after deletion; the raw reference does not.
-  source_reference text check (source = 'stripe'),
+  source_reference text check (source = 'stripe' or source_reference is null),
   offer text not null default 'connect-us-499-4999-2-logins-1-check-v1'
     check (offer = 'connect-us-499-4999-2-logins-1-check-v1'),
   cadence text not null check (cadence in ('monthly','annual')),
@@ -129,6 +142,7 @@ begin
   end if;
   if new.payer_id is null or new.household_id is null then
     update mintea_billing.subscriptions set source_reference = null where subject_id = old.id;
+    update mintea_billing.checkouts set stripe_session = null where subject_id = old.id;
     delete from mintea_billing.restores where subject_id = old.id;
   end if;
   return new;
@@ -277,7 +291,7 @@ begin
   perform 1 from mintea_billing.policy p where p.household_id = p_household_id for update;
   -- Service callers must first confirm the provider cannot complete this
   -- checkout. Expiry alone is never proof of cancellation or nonpayment.
-  update mintea_billing.checkouts c set released_at = coalesce(c.released_at, clock_timestamp())
+  update mintea_billing.checkouts c set stripe_session = null, released_at = coalesce(c.released_at, clock_timestamp())
     from mintea_billing.subjects s
     where c.id = p_checkout_id and c.household_id = p_household_id and c.membership_token = member.membership_token
       and c.subject_id = s.id and s.payer_id = p_user_id and c.resolved_at is null
@@ -307,6 +321,106 @@ begin
     ) subscription on true
     where s.payer_id = p_user_id and s.household_id = p_household_id
       and (member.role = 'owner' or subscription.checkout_id is not null);
+end;
+$$;
+
+-- Only the original checkout owner can resume an open hosted session.
+-- Never send the raw Stripe session ID to a different client or household.
+create function public.read_connect_pending_checkout(
+  p_user_id uuid, p_household_id uuid, p_session_id uuid, p_aal text
+) returns table (billing_subject uuid, checkout_id uuid, source text, cadence text, expires_at timestamptz,
+    stripe_session text, can_resume boolean)
+language plpgsql security definer set search_path = '' as $$
+declare member public.household_members%rowtype;
+begin
+  member := mintea_billing.current_membership(p_user_id, p_household_id, p_session_id, p_aal);
+  return query select s.id, c.id, c.source, c.cadence, c.expires_at, c.stripe_session,
+    (member.role = 'owner' and c.expires_at > clock_timestamp() and
+      not exists (select 1 from mintea_billing.subscriptions p where p.checkout_id = c.id))
+    from mintea_billing.checkouts c join mintea_billing.subjects s on s.id = c.subject_id
+    where c.household_id = p_household_id and c.membership_token = member.membership_token
+      and s.payer_id = p_user_id and s.household_id = p_household_id
+      and c.resolved_at is null and c.released_at is null;
+end;
+$$;
+
+-- Record provider evidence even when the browser disappears. This does
+-- not authorize a URL handoff. Recheck the login separately before that.
+create function public.record_connect_stripe_session(
+  p_billing_subject uuid, p_checkout_id uuid, p_stripe_session text, p_expired boolean
+) returns boolean language plpgsql security definer set search_path = '' as $$
+declare home uuid;
+begin
+  if p_expired is null or p_stripe_session is null or length(p_stripe_session) > 255
+      or p_stripe_session !~ '^cs_live_[A-Za-z0-9_]+$' then return false; end if;
+  select s.household_id into home from mintea_billing.subjects s
+    where s.id = p_billing_subject and s.payer_id is not null;
+  if home is null then return false; end if;
+  perform 1 from mintea_billing.policy p where p.household_id = home for update;
+  if not found then return false; end if;
+  update mintea_billing.checkouts c set
+    stripe_session = case when p_expired then null else p_stripe_session end,
+    released_at = case when p_expired then coalesce(c.released_at, clock_timestamp()) end
+    where c.id = p_checkout_id and c.subject_id = p_billing_subject and c.household_id = home
+      and c.source = 'stripe' and c.resolved_at is null and (p_expired or c.released_at is null)
+      and (c.stripe_session is null or c.stripe_session = p_stripe_session)
+      and not exists (select 1 from mintea_billing.subscriptions s where s.checkout_id = c.id)
+      and exists (select 1 from mintea_billing.subjects s where s.id = p_billing_subject
+        and s.household_id = home and s.payer_id is not null);
+  return found;
+exception when unique_violation then return false;
+end;
+$$;
+
+-- Provider status checks, restore and management are explicit operations.
+-- Passive plan reads are local. No retries inside a provider's rate window.
+create function public.reserve_connect_billing_request(
+  p_user_id uuid, p_household_id uuid, p_session_id uuid, p_aal text, p_action text
+) returns boolean language plpgsql security definer set search_path = '' as $$
+declare member public.household_members%rowtype;
+  at_time timestamptz := clock_timestamp();
+  started timestamptz := date_trunc('minute', at_time);
+begin
+  member := mintea_billing.current_membership(p_user_id, p_household_id, p_session_id, p_aal);
+  if p_action is null or p_action not in ('confirm','checkout','restore','resume','manage') then return false; end if;
+  if not mintea_billing.is_managed(p_household_id) then return false; end if;
+  if member.role <> 'owner' and not exists (
+    select 1 from mintea_billing.subjects s join mintea_billing.checkouts c on c.subject_id = s.id
+    where s.payer_id = p_user_id and s.household_id = p_household_id and c.membership_token = member.membership_token
+  ) then return false; end if;
+  insert into mintea_billing.pacing as pace(household_id, action, last_request)
+    values (p_household_id, p_action, at_time)
+    on conflict (household_id, action) do update set last_request = excluded.last_request
+    where pace.last_request <= at_time - interval '5 seconds';
+  if not found then return false; end if;
+  update mintea_billing.budget set window_start = started, requests =
+    case when window_start = started then requests + 1 else 1 end
+    where singleton and (window_start is null or window_start < started or
+      (window_start = started and requests < 120));
+  return found;
+end;
+$$;
+
+-- Hold sales until the audited offer, provider limits and balance policy
+-- can cover the maximum advertised use. Pausing sales never revokes access.
+create function public.connect_sales_funded(
+  p_user_id uuid, p_household_id uuid, p_session_id uuid, p_aal text, p_model text
+) returns boolean language plpgsql security definer set search_path = '' as $$
+declare member public.household_members%rowtype;
+begin
+  member := mintea_billing.current_membership(p_user_id, p_household_id, p_session_id, p_aal);
+  if member.role <> 'owner' or p_model is null or p_model !~ '^[0-9a-f]{64}$' then return false; end if;
+  return exists (
+    select 1 from mintea_billing.policy p cross join mintea_billing.budget b
+      cross join mintea_plaid_balance.policy limits
+    where p.household_id = p_household_id and p.checkout_enabled
+      and b.singleton and b.reviewed_model = p_model and b.reviewed_at <= clock_timestamp()
+      and b.reviewed_at > clock_timestamp() - interval '30 days'
+      and p.funded_through >= clock_timestamp() + interval '1 year 1 hour'
+      and b.checkout_limit is not null and b.issued <= b.checkout_limit
+      and limits.singleton and limits.enabled and limits.household_monthly_limit >= 2
+      and limits.service_monthly_limit >= 2 * b.checkout_limit::bigint
+  );
 end;
 $$;
 
@@ -437,7 +551,7 @@ begin
         p_cadence, p_status, p_verified_at, p_paid_through, p_grace_through);
   end if;
   if p_status <> 'pending' then
-    update mintea_billing.checkouts c set resolved_at = coalesce(c.resolved_at, clock_timestamp()) where c.id = checkout.id;
+    update mintea_billing.checkouts c set stripe_session = null, resolved_at = coalesce(c.resolved_at, clock_timestamp()) where c.id = checkout.id;
   end if;
   return true;
 exception when unique_violation or lock_not_available then
@@ -450,6 +564,10 @@ revoke all on function public.read_connect_billing(uuid,uuid,uuid,text),
   public.begin_connect_checkout(uuid,uuid,uuid,text,text,text),
   public.release_connect_checkout(uuid,uuid,uuid,text,uuid),
   public.read_connect_billing_owner(uuid,uuid,uuid,text,text),
+  public.read_connect_pending_checkout(uuid,uuid,uuid,text),
+  public.record_connect_stripe_session(uuid,uuid,text,boolean),
+  public.reserve_connect_billing_request(uuid,uuid,uuid,text,text),
+  public.connect_sales_funded(uuid,uuid,uuid,text,text),
   public.begin_connect_restore(uuid,uuid,uuid,text,text),
   public.apply_verified_connect_event(text,text,text,text,uuid,uuid,uuid,text,text,timestamptz,timestamptz,timestamptz,timestamptz)
   from public, anon, authenticated, service_role;
@@ -457,6 +575,10 @@ grant execute on function public.read_connect_billing(uuid,uuid,uuid,text),
   public.begin_connect_checkout(uuid,uuid,uuid,text,text,text),
   public.release_connect_checkout(uuid,uuid,uuid,text,uuid),
   public.read_connect_billing_owner(uuid,uuid,uuid,text,text),
+  public.read_connect_pending_checkout(uuid,uuid,uuid,text),
+  public.record_connect_stripe_session(uuid,uuid,text,boolean),
+  public.reserve_connect_billing_request(uuid,uuid,uuid,text,text),
+  public.connect_sales_funded(uuid,uuid,uuid,text,text),
   public.begin_connect_restore(uuid,uuid,uuid,text,text),
   public.apply_verified_connect_event(text,text,text,text,uuid,uuid,uuid,text,text,timestamptz,timestamptz,timestamptz,timestamptz)
   to service_role;

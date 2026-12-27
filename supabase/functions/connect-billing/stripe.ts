@@ -28,9 +28,10 @@ export interface StripeAdapter {
   webhook(raw: string, signature: string): Promise<StripeOutcome>;
   reconcile(input: SubscriptionInput): Promise<StripeOutcome>;
   inspect(input: InspectInput): Promise<StripeOutcome>;
+  resume(input: InspectInput & { cadence: Cadence }): Promise<string>;
 }
 
-const returnUrl = 'https://mintea-ai.app/settings';
+const returnUrl = 'https://mintea-ai.app/settings?section=profile&task=household-plan';
 const webhookToleranceSeconds = 300;
 
 function hostedUrl(value: string | null, origin: string, path: string, exact = false) {
@@ -249,6 +250,22 @@ export function stripeAdapter(get: (name: string) => string | undefined, deps: {
         portal.return_url !== returnUrl
       ) throw new Error('Stripe did not confirm the billing portal.');
       return hostedUrl(portal.url, 'https://billing.stripe.com', '/p/session/');
+    },
+    async resume({ subject, checkoutId, sessionId, cadence }) {
+      if (!uuid.test(subject) || !uuid.test(checkoutId) || !stripeId(sessionId, 'cs_live_') || !await verifyPrices()) {
+        throw new Error('Could not confirm the original checkout.');
+      }
+      const checkout = await client.checkout.sessions.retrieve(sessionId, { expand: ['line_items'] });
+      const binding = checkoutBinding(checkout);
+      const items = checkout.line_items;
+      const item = items?.data[0];
+      if (checkout.id !== sessionId || binding?.subject !== subject || binding.checkoutId !== checkoutId ||
+        binding.cadence !== cadence || checkout.status !== 'open' || checkout.subscription !== null ||
+        checkout.expires_at * 1000 <= now().valueOf() || !item || !item.price || items?.has_more ||
+        items?.data.length !== 1 || item.quantity !== 1 || !priceMatches(item.price, offers[cadence], true)) {
+        throw new Error('The original checkout is no longer open.');
+      }
+      return hostedUrl(checkout.url, 'https://checkout.stripe.com', '/c/pay/' + sessionId, true);
     },
     inspect({ subject, checkoutId, sessionId }) {
       if (!uuid.test(subject) || !uuid.test(checkoutId) || !stripeId(sessionId, 'cs_live_')) {

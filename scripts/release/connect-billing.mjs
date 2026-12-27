@@ -13,6 +13,12 @@ const functions = [
   ]],
   ['release_connect_checkout', [...scope, ['p_checkout_id', 'uuid']], 'boolean'],
   ['read_connect_billing_owner', [...scope, source], [['billing_subject', 'uuid'], ['source_reference', 'text']]],
+  ['read_connect_pending_checkout', scope, [['billing_subject', 'uuid'], ['checkout_id', 'uuid'], ['source', 'text'],
+    ['cadence', 'text'], ['expires_at', 'timestamptz'], ['stripe_session', 'text'], ['can_resume', 'boolean']]],
+  ['record_connect_stripe_session', [['p_billing_subject', 'uuid'], ['p_checkout_id', 'uuid'],
+    ['p_stripe_session', 'text'], ['p_expired', 'boolean']], 'boolean'],
+  ['reserve_connect_billing_request', [...scope, ['p_action', 'text']], 'boolean'],
+  ['connect_sales_funded', [...scope, ['p_model', 'text']], 'boolean'],
   ['begin_connect_restore', [...scope, source], [['billing_subject', 'uuid'], ['restore_id', 'uuid'], ['expires_at', 'timestamptz']]],
   ['apply_verified_connect_event', [source, ['p_environment', 'text'], ['p_event_id', 'text'], ['p_lineage', 'text'],
     ['p_billing_subject', 'uuid'], ['p_checkout_id', 'uuid'], ['p_restore_id', 'uuid'], ['p_cadence', 'text'],
@@ -50,7 +56,7 @@ export function connectBillingGuard(migrationDigest) {
         select 1 from pg_catalog.pg_namespace n where n.nspname = 'mintea_billing'
           and not exists (select 1 from (values ('anon'), ('authenticated'), ('service_role')) client(role)
             where has_schema_privilege(client.role, n.oid, 'USAGE,CREATE'))
-          and not exists (select 1 from (values ('policy'), ('budget'), ('subjects'), ('checkouts'),
+          and not exists (select 1 from (values ('policy'), ('budget'), ('pacing'), ('subjects'), ('checkouts'),
             ('restores'), ('subscriptions'), ('events')) expected(name) where not exists (
               select 1 from pg_catalog.pg_class r where r.relnamespace = n.oid and r.relname = expected.name
                 and r.relkind = 'r' and r.relrowsecurity and r.relowner = n.nspowner

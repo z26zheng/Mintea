@@ -6,7 +6,7 @@ import { stripeAdapter, type StripeOutcome } from './stripe.ts';
 const subject = 'a1111111-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
 const checkoutId = 'b2222222-bbbb-4bbb-bbbb-bbbbbbbbbbbb';
 const otherSubject = 'c3333333-cccc-4ccc-cccc-cccccccccccc';
-const returnUrl = 'https://mintea-ai.app/settings';
+const returnUrl = 'https://mintea-ai.app/settings?section=profile&task=household-plan';
 const signingSecret = 'whsec_offline_fixture';
 const sessionId = 'cs_live_fixture';
 const subscriptionId = 'sub_fixture';
