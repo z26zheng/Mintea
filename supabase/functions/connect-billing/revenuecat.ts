@@ -75,7 +75,8 @@ export function storeVerifier(get: Env, transport: typeof fetch = fetch, now: ()
     if (!response.ok) { await response.body?.cancel(); throw invalid(); }
     const result = record(await response.json());
     if (!result || result.object !== 'list' || !Array.isArray(result.items) || result.items.length > 100) throw invalid();
-    return { rows: result.items.map(record), complete: result.next_page === null };
+    // V2 represents the last page by either omitting next_page or returning null.
+    return { rows: result.items.map(record), complete: result.next_page == null };
   }
 
   return {
@@ -128,7 +129,11 @@ export function storeVerifier(get: Env, transport: typeof fetch = fetch, now: ()
         throw invalid();
       }
       if (refunded) throw invalid(); // Retry after RevenueCat's state has settled.
-      if (row.country !== 'US' || !['active', 'in_grace_period'].includes(String(row.status))) throw invalid();
+      // Billing country is optional and nullable in V2. The separately
+      // approved US-only catalog still requires the exact store, product,
+      // original purchasing customer, and captured USD transaction below.
+      if ((row.country != null && row.country !== 'US') ||
+        !['active', 'in_grace_period'].includes(String(row.status))) throw invalid();
       const transactions = await list(config,
         'subscriptions/' + subscription + '/transactions?sort=purchased_at&direction=desc&limit=10', signal);
       const latest = transactions.rows.find(t => t?.object === 'subscription_transaction' && t.id === transactionId);
@@ -140,7 +145,9 @@ export function storeVerifier(get: Env, transport: typeof fetch = fetch, now: ()
           latest.expiration_date - period > (cadence === 'monthly' ? 33 : 368) * 86_400_000) throw invalid();
       const expiry = latest.expiration_date;
       if (row.status === 'in_grace_period') {
-        const grace = latest.effective_expiration_date;
+        // The transaction's effective expiry is optional. An explicit
+        // grace state can instead carry its end in the live subscription.
+        const grace = latest.effective_expiration_date ?? row.current_period_ends_at;
         if (!ms(grace) || grace < expiry || grace <= verified || grace > expiry + 90 * 86_400_000 ||
           (row.current_period_ends_at !== expiry && row.current_period_ends_at !== grace)) throw invalid();
         return snapshot('past_due', date(expiry), date(grace));
@@ -151,6 +158,7 @@ export function storeVerifier(get: Env, transport: typeof fetch = fetch, now: ()
       switch (row.auto_renewal_status) {
         case 'will_renew':
         case 'has_already_renewed':
+        case 'will_change_product':
           return snapshot('active', date(expiry));
         case 'will_not_renew':
         case 'will_pause':

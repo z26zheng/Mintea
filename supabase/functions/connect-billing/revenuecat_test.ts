@@ -71,7 +71,7 @@ function event(source: Store = 'apple', cadence: Cadence = 'monthly', overrides:
   } };
 }
 
-type List = { object: string; items: unknown[]; next_page: string | null };
+type List = { object: string; items: unknown[]; next_page?: string | null };
 const list = (items: unknown[], nextPage: string | null = null): List =>
   ({ object: 'list', items, next_page: nextPage });
 
@@ -273,6 +273,39 @@ Deno.test('live transaction and country evidence must match the exact full USD p
   assert.deepEqual(foreign.calls, [customerRead]);
 });
 
+Deno.test('optional V2 billing country and absent pagination still require a full approved USD transaction', async () => {
+  for (const source of ['apple', 'google'] as const) {
+    for (const country of [undefined, null]) {
+      const worker = fixture({
+        subscriptions: { object: 'list', items: [subscription(source, 'monthly', { country })] },
+        transactions: { object: 'list', items: [transaction(source, 'monthly')] },
+      });
+      const evidence = await worker.verifier.verify(subject, source);
+      assert.equal(evidence?.status, 'active');
+      assert.deepEqual(worker.calls, [customerRead, transactionRead]);
+    }
+  }
+  const missingAmount = fixture({
+    subscriptions: list([subscription('apple', 'monthly', { country: null })]),
+    transactions: list([transaction('apple', 'monthly', { revenue_in_local_currency: null })]),
+  });
+  await assert.rejects(missingAmount.verifier.verify(subject, 'apple'), /verify the store record/);
+});
+
+Deno.test('a scheduled store product change keeps only the current verified paid term', async () => {
+  const changed = fixture({
+    subscriptions: list([subscription('apple', 'monthly', {
+      auto_renewal_status: 'will_change_product',
+      pending_changes: { product: { id: store.apple.annual.product }, current_period_starts_at: end },
+    })]),
+  });
+  const evidence = await changed.verifier.verify(subject, 'apple');
+  assert.equal(evidence?.status, 'active');
+  assert.equal(evidence?.cadence, 'monthly');
+  assert.equal(evidence?.paidThrough, iso(end));
+  assert.deepEqual(changed.calls, [customerRead, transactionRead]);
+});
+
 Deno.test('a short transaction cannot prove the configured monthly or annual term', async () => {
   for (const [cadence, duration] of [['monthly', 14], ['annual', 30]] as const) {
     const expiry = start + duration * DAY;
@@ -298,11 +331,25 @@ Deno.test('grace evidence has separate paid and effective dates and fails closed
 
   const expired = fixture({ subscriptions: list([graceSubscription]), transactions: list([graceTransaction]), now: grace });
   await assert.rejects(expired.verifier.verify(subject, 'apple'), /verify the store record/);
+  for (const effective_expiration_date of [undefined, null]) {
+    const fromSubscription = fixture({
+      subscriptions: list([graceSubscription]),
+      transactions: list([transaction('apple', 'monthly', { effective_expiration_date })]), now: end + DAY,
+    });
+    const current = await fromSubscription.verifier.verify(subject, 'apple');
+    assert.equal(current?.paidThrough, iso(end));
+    assert.equal(current?.graceThrough, iso(grace));
+  }
   const unproven = fixture({
-    subscriptions: list([graceSubscription]),
+    subscriptions: list([{ ...graceSubscription, current_period_ends_at: end }]),
     transactions: list([transaction('apple', 'monthly', { effective_expiration_date: null })]), now: end + DAY,
   });
   await assert.rejects(unproven.verifier.verify(subject, 'apple'), /verify the store record/);
+  const inconsistent = fixture({
+    subscriptions: list([graceSubscription]),
+    transactions: list([transaction('apple', 'monthly', { effective_expiration_date: grace - DAY })]), now: end + DAY,
+  });
+  await assert.rejects(inconsistent.verifier.verify(subject, 'apple'), /verify the store record/);
 });
 
 Deno.test('expired and pending states carry no paid term and only a matching verified refund can end access terminally', async () => {

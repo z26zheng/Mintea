@@ -86,7 +86,7 @@ function fictionalRevenueCat({ apiStore, monthlyProduct, storeProduct }) {
       calls.push('subscriptions');
       return { object: 'list', next_page: null, items: [{
         object: 'subscription', environment: record.environment, store: apiStore, ownership: 'purchased',
-        customer_id: record.subject, original_customer_id: record.subject, product_id: monthlyProduct, country: 'US',
+        customer_id: record.subject, original_customer_id: record.subject, product_id: monthlyProduct,
         id: subscription, store_subscription_identifier: transactionId,
         starts_at: record.purchasedAt, current_period_starts_at: record.purchasedAt,
         current_period_ends_at: record.endsAt, gives_access: !record.expired,
