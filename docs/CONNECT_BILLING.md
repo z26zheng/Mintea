@@ -20,8 +20,9 @@ They do not demonstrate authorization to sell or successful store settlement.
    the exact production bank products, signed Link results, billable starts,
    removal process, affected institutions and [inventory](BANK_COST_RECONCILIATION.md).
    Record approvals privately. Keep the free service funded independently.
-2. Apply the ordered migrations through at least `20261228060000` on the
-   intended release. Deploy the complete matching worker set, including
+2. Apply the ordered migrations through at least `20261228062000` on the
+   intended release. The store retirement check follows the credit login
+   migration `20261228061000`. Deploy the complete matching worker set, including
    `connect-billing`, `connect-billing-webhook` and `connect-balance`. Verify
    the backend revision, schema, authenticated reads and rejection of
    unauthorized calls. A webhook needs the provider's authentication.
@@ -143,6 +144,15 @@ the exact change of cadence at the old period boundary and one unambiguous
 predecessor. Verify both periods and check for any overlap with grace.
 Mintea keeps the original checkout, retires the old subscription identifier
 and waits for the store before allowing another purchase or retiring a bank.
+
+When the replacement ends, RevenueCat may still list an expired
+`will_change_product` predecessor. The billing worker checks every such
+identifier against Mintea's recorded retirements for the same original
+checkout, payer, app, store and current subscription. The service-only
+`connect_store_retirements_confirmed` read cannot close a subscription.
+An unrecorded switch, overlap or pending charge keeps the hold in place.
+Retry the provider check after reconciling any missing transition. Never
+close a purchase based solely on consecutive dates.
 
 Check plan status to retry a missed successor notification. Escalate
 unobserved, same-cadence replacement, prorated or ambiguous changes for

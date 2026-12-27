@@ -7,7 +7,7 @@ type Args = Record<string, unknown>;
 type RecordRead = 'read_connect_billing' | 'read_connect_billing_owner' | 'read_connect_pending_checkout' |
   'begin_connect_checkout' | 'begin_connect_restore' | 'read_connect_balance_quota';
 type Control = 'reserve_connect_billing_request' | 'record_connect_stripe_session' |
-  'connect_sales_funded' | 'apply_verified_connect_event';
+  'connect_sales_funded' | 'connect_store_retirements_confirmed' | 'apply_verified_connect_event';
 export type BillingDatabase = {
   one<T>(name: RecordRead, args: Args): Promise<T | null>;
   check(name: Control, args: Args): Promise<boolean>;
@@ -52,7 +52,17 @@ export function billingDatabase(client: SupabaseClient): BillingDatabase {
 }
 
 export async function persistEvent(db: BillingDatabase, event: VerifiedEvent, restoreId?: string) {
-  if (!await db.check('apply_verified_connect_event', evidenceArguments(event, restoreId))) throw unavailable();
+  const evidence = evidenceArguments(event, restoreId);
+  if (event.checkRetiredLineages) {
+    if (event.source === 'stripe' || !event.storeTerm || (event.status !== 'lapsed' && event.status !== 'refunded')) {
+      throw unavailable();
+    }
+    evidence.p_provider_closed = await db.check('connect_store_retirements_confirmed', {
+      p_billing_subject: event.subject, p_source: event.source, p_app: event.storeTerm.app,
+      p_lineage: event.lineage, p_predecessors: event.checkRetiredLineages,
+    });
+  }
+  if (!await db.check('apply_verified_connect_event', evidence)) throw unavailable();
 }
 
 export async function settleStripe(db: BillingDatabase, result: StripeOutcome) {

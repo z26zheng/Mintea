@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { acceptsNotice, storeNotice, storeVerifier } from './revenuecat.ts';
+import { persistEvent } from './repository.ts';
 import { evidenceArguments, type Cadence, type Store } from './verified.ts';
 
 const subject = '11111111-1111-4111-8111-111111111111';
@@ -428,6 +429,47 @@ Deno.test('a later expiry cannot release the household while another store purch
         assert.equal(evidence.status, 'lapsed');
         assert.equal(evidenceArguments(evidence).p_provider_closed, closed);
       }
+    }
+  }
+});
+
+Deno.test('an expired scheduled predecessor only clears after a verified retirement on the same purchase', async () => {
+  for (const source of ['apple', 'google'] as const) {
+    const ended = { status: 'expired', gives_access: false, auto_renewal_status: 'will_not_renew' };
+    const current = subscription(source, 'monthly', ended);
+    const previous = subscription(source, 'annual', {
+      ...ended, id: 'sub_fixture_switched', starts_at: start - 365 * DAY, current_period_starts_at: start - 365 * DAY,
+      current_period_ends_at: start, auto_renewal_status: 'will_change_product',
+      store_subscription_identifier: 'fixture_switched',
+    });
+    const verify = (other: typeof previous) => fixture({
+      subscriptions: list([current, other]), now: end + DAY,
+    }).verifier.verify(subject, source);
+    const expired = await verify(previous);
+    assert.ok(expired);
+    assert.equal(evidenceArguments(expired).p_provider_closed, false);
+    for (const retired of [false, true]) {
+      const calls: string[] = [];
+      await persistEvent({
+        async one() { throw new Error('Unexpected read'); },
+        async check(name, args) {
+          calls.push(name);
+          if (name === 'connect_store_retirements_confirmed') {
+            assert.deepEqual(args, { p_billing_subject: subject, p_source: source, p_app: store[source].app,
+              p_lineage: subscriptionId, p_predecessors: ['sub_fixture_switched'] });
+            return retired;
+          }
+          assert.deepEqual(args, { ...evidenceArguments(expired), p_provider_closed: retired });
+          return true;
+        },
+      }, expired);
+      assert.deepEqual(calls, ['connect_store_retirements_confirmed', 'apply_verified_connect_event']);
+    }
+    for (const alteration of [{ pending_payment: true }, { current_period_ends_at: start + 1 }, { id: subscriptionId }]) {
+      const held = await verify({ ...previous, ...alteration });
+      assert.ok(held);
+      assert.equal(held.checkRetiredLineages, undefined);
+      assert.equal(evidenceArguments(held).p_provider_closed, false);
     }
   }
 });

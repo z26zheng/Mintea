@@ -136,11 +136,21 @@ export function storeVerifier(get: Env, transport: typeof fetch = fetch, now: ()
       });
       if (row.gives_access === false) {
         if (row.status === 'expired') {
-          // A later expired purchase does not close an earlier approval,
-          // pause or retry. Release the household only on unanimous closure.
-          return { ...snapshot(refunded ? 'refunded' : 'lapsed', null),
-            providerClosed: matches.every(({ row: other }) => other.gives_access === false &&
-              other.status === 'expired' && other.pending_payment === false && other.auto_renewal_status === 'will_not_renew') };
+          // A later expiry cannot close an earlier approval, pause or retry.
+          // A historical switch may be ignored only after the ledger proves
+          // that this exact checkout already retired that store lineage.
+          const expired = snapshot(refunded ? 'refunded' : 'lapsed', null);
+          const prior: string[] = [];
+          for (const { row: other } of matches) {
+            if (other.gives_access !== false || other.status !== 'expired' || other.pending_payment !== false) {
+              return expired;
+            }
+            if (other.auto_renewal_status === 'will_not_renew') continue;
+            if (other.auto_renewal_status !== 'will_change_product' || !storeId(other.id) || other.id === subscription ||
+                !ms(other.current_period_ends_at) || other.current_period_ends_at > started) return expired;
+            prior.push(other.id);
+          }
+          return prior.length ? { ...expired, checkRetiredLineages: prior } : { ...expired, providerClosed: true };
         }
         if (row.status === 'incomplete' && row.pending_payment) return snapshot('pending', null);
         if (row.status === 'paused' || row.status === 'in_billing_retry' ||
