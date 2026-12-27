@@ -3,6 +3,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { runSavingsOperator } from '../scripts/automated-savings.ts';
+import { createSavingsWorkerHandler } from '../supabase/functions/savings-transfer-worker/handler.ts';
 import { runSavingsWorker } from '../supabase/functions/savings-transfer-worker/run.ts';
 
 const alice = '00000000-aaaa-4000-8000-000000000001';
@@ -359,6 +360,166 @@ test('worker enforces reserve, expires a stale availability check and pauses an 
         from automated_savings_occurrences work join automated_savings_rules rule on rule.id = work.rule_id
         where rule.id = $1`, [returnedRule.id, source, destination]);
     assert.deepEqual(returnState, { status: 'returned', committed_cents: 5000, source: 20000, destination: 1000 });
+  });
+});
+
+test('the Sandbox operator and worker reconcile a lost Dwolla reply through linked-leg settlement', async () => {
+  await withDatabase(async (db, household) => {
+    const provider = 'dwolla-sandbox';
+    const source = await seedAccount(db, household, 'Checking', 'checking', alice, 0, 'settle', provider);
+    const destination = await seedAccount(db, household, 'Savings', 'savings', alice, 0, 'settle', provider);
+    await db.query("update households set plaid_environment = 'sandbox' where id = $1", [household]);
+    const fixtureId = (n) => `00000000-dddd-4000-8000-${String(n).padStart(12, '0')}`;
+    const [customer, attestation, checkingFunding, savingsFunding, wallet, debit, credit] =
+      Array.from({ length: 7 }, (_, index) => fixtureId(index + 1));
+    const project = 'https://savings-fixture.supabase.co';
+    const sandbox = 'https://api-sandbox.dwolla.com';
+    const customerPath = `/customers/${customer}`;
+    const fundingPath = (id) => `/funding-sources/${id}`;
+    const transferPath = (id) => `/transfers/${id}`;
+    const balancePath = fundingPath(checkingFunding) + '/balance';
+    const link = (path) => ({ href: sandbox + path });
+    const bank = (id, type) => ({
+      id, type: 'bank', bankAccountType: type, status: 'verified', removed: false,
+      channels: ['ach'], fingerprint: `fixture-bank-${type}`,
+      _links: { self: link(fundingPath(id)), customer: link(customerPath) },
+    });
+    const amount = { currency: 'USD', value: '50.00' };
+    let correlationId;
+    let creditStatus = 'pending';
+    const transferPosts = [];
+    const dwollaCalls = [];
+    const debitLeg = () => ({ id: debit, status: 'processed', correlationId, amount, _links: {
+      self: link(transferPath(debit)), source: link(fundingPath(checkingFunding)), destination: link(customerPath),
+      'funded-transfer': link(transferPath(credit)),
+    } });
+    const creditLeg = () => ({ id: credit, status: creditStatus, correlationId, amount, _links: {
+      self: link(transferPath(credit)), source: link(customerPath), destination: link(fundingPath(savingsFunding)),
+      'funding-transfer': link(transferPath(debit)),
+    } });
+
+    async function dwolla(url, init) {
+      const { origin, pathname, search } = new URL(url);
+      assert.equal(origin, sandbox);
+      assert.equal(init.redirect, 'error');
+      const call = `${init.method ?? 'GET'} ${pathname}${search}`;
+      dwollaCalls.push(call);
+      if (call === 'POST /token') return Response.json({ access_token: 'fixture-token', token_type: 'Bearer', expires_in: 3600 });
+      if (call === 'GET /') return Response.json({ _links: { account: link(`/accounts/${fixtureId(8)}`) } }, {
+        headers: { 'Content-Type': 'application/vnd.dwolla.v1.hal+json' },
+      });
+      if (call === `GET ${customerPath}`) return Response.json({ id: customer, type: 'personal', status: 'verified', _links: { self: link(customerPath) } });
+      if (call === `GET ${customerPath}/funding-sources?removed=false`) return Response.json({
+        _links: { customer: link(customerPath) },
+        _embedded: { 'funding-sources': [bank(checkingFunding, 'checking'), bank(savingsFunding, 'savings'), {
+          id: wallet, type: 'balance', status: 'verified', removed: false,
+          _links: { customer: link(customerPath), self: link(fundingPath(wallet)) },
+        }] },
+      });
+      if (call === `GET ${balancePath}`) return Response.json({
+        _links: { self: link(balancePath), 'funding-source': link(fundingPath(checkingFunding)) },
+        available: { currency: 'USD', value: '100.00' }, lastUpdated: new Date(Date.now() - 1000).toISOString(),
+      });
+      if (call === 'POST /transfers') {
+        const body = JSON.parse(init.body);
+        correlationId = body.correlationId;
+        transferPosts.push({ key: new Headers(init.headers).get('Idempotency-Key'), body });
+        throw new Error('Fixture accepted the transfer but dropped the reply');
+      }
+      assert.ok(correlationId, 'Only accepted transfers can be looked up');
+      if (call === `GET ${customerPath}/transfers?correlationId=${correlationId}`) {
+        return Response.json({ total: 2, _embedded: { transfers: [debitLeg(), creditLeg()] } });
+      }
+      if (call === `GET ${transferPath(debit)}`) return Response.json(debitLeg());
+      if (call === `GET ${transferPath(credit)}`) return Response.json(creditLeg());
+      throw new Error('Unexpected fixture provider request');
+    }
+
+    const settings = {
+      SUPABASE_URL: project, SUPABASE_SERVICE_ROLE_KEY: 'fixture-service-key',
+      MINTEA_SAVINGS_WORKER_SECRET: 'fixture-worker-secret', MINTEA_DWOLLA_SANDBOX_ENABLED: 'true',
+      MINTEA_DWOLLA_SANDBOX_KEY: 'fixture-dwolla-key', MINTEA_DWOLLA_SANDBOX_SECRET: 'fixture-dwolla-secret',
+      MINTEA_DWOLLA_SANDBOX_ACCOUNT_ID: fixtureId(8),
+    };
+    const env = (name) => settings[name];
+    const invoke = (name, args) => asRole(db, 'service_role', null, async () => {
+      const params = Object.keys(args).map((key, index) => `${key} => $${index + 1}`).join(',');
+      // PostgREST exposes scalars as JSON, including the dispatch deadline as an ISO string.
+      const { rows: [row] } = await db.query(`select to_json(public.${name}(${params})) as result`, Object.values(args));
+      return row.result;
+    });
+    const worker = createSavingsWorkerHandler({ env, createRpc: () => invoke, request: dwolla });
+    const operator = (args) => runSavingsOperator(args, { env, request: async (url, init) => {
+      if (new URL(url).origin !== project) return dwolla(url, init);
+      assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer fixture-service-key');
+      if (new URL(url).pathname === '/functions/v1/savings-transfer-worker') return worker(new Request(url, init));
+      const operation = /^\/rest\/v1\/rpc\/([a-z_]+)$/.exec(new URL(url).pathname);
+      assert.ok(operation);
+      return Response.json(await invoke(operation[1], JSON.parse(init.body)));
+    } });
+
+    const proof = ['--household', household, '--owner', alice, '--customer', customer, '--attestation', attestation];
+    const enroll = ['enroll', ...proof, '--checking', source, '--savings', destination,
+      '--checking-funding', checkingFunding, '--savings-funding', savingsFunding];
+    const pinned = ['--project-origin', project];
+    const tick = () => operator(['run', '--provider', provider, ...pinned]);
+    const summary = async () => {
+      const { rows: [row] } = await db.query(`select work.id, work.status, work.provider_transfer_id,
+        work.provider_id_verified, work.credit_leg_seen, rule.committed_cents::int
+        from automated_savings_occurrences work join automated_savings_rules rule on work.rule_id = rule.id`);
+      return row;
+    };
+    const checkAgain = async () => {
+      await db.query("update automated_savings_occurrences set check_after = now() - interval '1 second' where id = $1", [correlationId]);
+      return tick();
+    };
+
+    await assert.rejects(operator([...enroll, '--check']), /current same-owner attestation/);
+    assert.deepEqual(dwollaCalls, []);
+    assert.equal((await operator(['attest', ...proof, '--confirm-same-owner'])).exitCode, 0);
+    assert.deepEqual(await operator([...enroll, '--check']), { exitCode: 0, output: 'Sandbox enrollment verified.' });
+    assert.deepEqual((await db.query('select * from automated_savings_bindings')).rows, []);
+    assert.equal((await operator(enroll)).exitCode, 0);
+    assert.equal((await operator(['check-worker', ...pinned])).exitCode, 0);
+    assert.deepEqual((await db.query('select * from automated_savings_worker_health')).rows, []);
+    assert.equal((await tick()).exitCode, 0);
+    const goal = await privateGoal(db, destination, 'sandbox-lifecycle');
+    const rule = await activate(db, household, goal, source);
+    await setDue(db, rule.id);
+
+    const attemptStart = dwollaCalls.length;
+    const lost = await tick();
+    assert.deepEqual(JSON.parse(lost.output), { staged: 1, submitted: 1, reconciled: 0, skipped: 0, uncertain: 1, unsuccessful: 0 });
+    assert.equal(lost.exitCode, 2);
+    assert.equal(dwollaCalls.slice(attemptStart).filter((call) => call === `GET ${balancePath}`).length, 2);
+    assert.deepEqual(await summary(), { id: correlationId, status: 'unknown', provider_transfer_id: null,
+      provider_id_verified: false, credit_leg_seen: false, committed_cents: 5000 });
+    assert.deepEqual(transferPosts, [{ key: correlationId, body: { correlationId, amount, _links: {
+      source: link(fundingPath(checkingFunding)), destination: link(fundingPath(savingsFunding)),
+    } } }]);
+    const [{ occurrence, status, providerIdVerified }] = JSON.parse((await operator(['review'])).output);
+    assert.deepEqual({ occurrence, status, providerIdVerified }, {
+      occurrence: correlationId, status: 'unknown', providerIdVerified: false,
+    });
+
+    assert.equal((await operator(['revoke', ...proof])).exitCode, 0);
+    const pending = await checkAgain();
+    assert.equal(pending.exitCode, 0);
+    assert.equal(JSON.parse(pending.output).reconciled, 1);
+    assert.ok(dwollaCalls.includes(`GET ${customerPath}/transfers?correlationId=${correlationId}`));
+    assert.deepEqual(await summary(), { id: correlationId, status: 'pending', provider_transfer_id: debit,
+      provider_id_verified: true, credit_leg_seen: true, committed_cents: 5000 });
+
+    creditStatus = 'processed';
+    const settled = await checkAgain();
+    assert.equal(settled.exitCode, 0);
+    assert.equal(JSON.parse(settled.output).reconciled, 1);
+    assert.deepEqual(await summary(), { id: correlationId, status: 'settled', provider_transfer_id: debit,
+      provider_id_verified: true, credit_leg_seen: true, committed_cents: 5000 });
+    assert.equal(transferPosts.length, 1);
+    assert.deepEqual((await db.query('select current_balance_cents::int from accounts where id in ($1, $2)', [source, destination])).rows,
+      [{ current_balance_cents: 1234 }, { current_balance_cents: 1234 }]);
+    assert.deepEqual((await db.query('select id from transactions')).rows, []);
   });
 });
 

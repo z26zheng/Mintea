@@ -338,8 +338,18 @@ synthetic users, testing enrollment, reservation, the scheduled worker,
 timeout reconciliation and ledger isolation without connecting to a bank.
 
 ```sh
-node --experimental-strip-types --test tests/automatedSavingsMigration.test.mjs
+node --experimental-strip-types --test --test-concurrency=1 tests/automatedSavingsMigration.test.mjs
 ```
+
+To run just the Dwolla lifecycle case, add
+`--test-name-pattern='Sandbox operator and worker'` before the test file.
+It runs the operator, Edge handler, and database authorization against a
+fake Dwolla transport. The fake provider accepts one transfer and drops the
+reply. After enrollment is revoked, the worker recovers the transfer by
+correlation and waits for both linked legs to settle. The fixture checks that
+there is one transfer POST and no change to Mintea balances or transactions.
+This verifies Mintea's lifecycle offline. Live Sandbox proof requires an
+authorized test customer with two eligible synthetic funding sources.
 
 For a local UI exercise, start an isolated Supabase CLI project and connect the
 app to its loopback URL. Create a synthetic Mintea user and two owned, manual
