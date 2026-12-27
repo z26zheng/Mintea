@@ -258,6 +258,30 @@ deno run --no-lock --node-modules-dir=none \
 - A lost provider creation or deletion reply can leave cleanup open. When the provider lookup and delete both return 404, verify the original Sandbox tenant and obtain provider evidence that the identity was removed or that creation will never complete. Record the matching owner, consent and unique evidence reference through `confirm_credit_report_provider_absence`. Keep the original evidence in an approved private system. A 404 alone leaves the deletion hold in place.
 - Resolved consent metadata and its cleanup receipt become eligible for deletion in a cleanup run once removal is more than 30 days old. Expired, unresolved records become eligible for minimization once the authorization is more than 30 days old. Cleanup retains the information needed to resolve outstanding work and processes up to 200 records of each type per pass. Manual scores and review dates follow the user's edits and account deletion. [Retention rules](../supabase/migrations/20261222120200_credit_report_recovery.sql)
 
+## Transactional notices
+
+The [financial notice rehearsal](FINANCIAL_NOTICES.md) models one consent at
+a time using minimized, verified state. The credit policy begins with a
+committed consent record. A test-mode setting, a consent checkbox, a
+reserved pull or a provider webhook alone cannot establish that a report
+is ready. [Offline credit policy](../scripts/financial-notices/credit.mjs)
+
+| Notice | Required evidence |
+| --- | --- |
+| Authorization recorded | The consent claim committed and the same receipt has its acceptance recorded. The notice confirms the authorization. Ready and verified states are separate. |
+| Report ready | A report read or pull returned a verified file summary after releasing its database claim. The current check confirms the same active consent and login with the available phase. An expired authorization, a changed reader, a lost response or any subsequent observation that supersedes readiness closes the delivery window. |
+| Review the next step | An accepted read or pull returned a frozen or unavailable report under the current consent. The message directs the reader to review their options in Mintea. A pending report or an unverified reply produces no action notice. |
+| Access ended | The consent has a committed revocation marker. A closed screen, elapsed challenge or failed status check alone does not prove withdrawal. |
+| Cleanup completed | Cleanup is committed for that same consent. A pending retry, an unconfirmed 404 or an off status without the exact receipt is insufficient. |
+
+Subjects and previews contain no bureau, score or file details. The
+signed-in credit record provides the details. Before delivery, verify the
+required sender and timing, the current intended recipient, the evidence
+for the original transition and its current delivery window. The rehearsal
+retains prior obligations for review when a later event closes that window.
+The service still needs approved provider notice and dispute terms and
+end-to-end delivery evidence before enabling customer communications.
+
 ## Verification and launch gates
 
 ```sh
