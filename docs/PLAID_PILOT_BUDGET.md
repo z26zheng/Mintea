@@ -120,6 +120,30 @@ traffic, account-wide quotas and pricing before accepting Production events.
    nor its exchange can proceed when the reviewed carry and admitted
    exchanges fail to cover local inventory.
 
+### Check availability without spending a slot
+
+Choose **Check availability** before starting a new bank login or after a
+lost setup response. The check reads the current policy through Mintea.
+It does not contact Plaid, create a Link token or reserve a slot. It
+cannot confirm whether a particular institution supports an account.
+Use **Check bank connections** separately to review interrupted setup.
+
+Only the approved reader can see an active Connect period end. The same
+date appears in the disconnection review when available. A period ending
+does not guarantee an opening. Previously billed logins can still count
+and the next window requires reconciliation. Disconnecting and repairing
+an existing connection remain separate from admission.
+
+For a release rehearsal, use `availability-v1` on `plaid-exchange` with
+the current session. Older workers reject this action before any exchange.
+Never probe `plaid-link-token` for availability. Test an active window
+with one carried login, admit a new start without registering its token,
+then check again. The second check must show no new capacity even if
+there is no pending authorization. Verify the check cannot spend a
+dispatch unit, create a receipt or expose another reader’s connections.
+Reject stale replies after switching households or signing out. A failed
+check leaves the actual admission and recovery controls in place.
+
 ### Complete one login
 
 A new Link reserves one of the household's two slots. It spends one

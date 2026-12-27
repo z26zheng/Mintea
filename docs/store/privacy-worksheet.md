@@ -88,6 +88,12 @@ checks can block deletion to protect other members' history. Test both cases
 and an interrupted deletion. Exports and files already shared outside Mintea
 remain under the control of whoever holds a copy.
 
+The [bank availability check](../PLAID_PILOT_BUDGET.md#check-availability-without-spending-a-slot)
+uses the authenticated Mintea session and sends no bank request. Confirm
+that only the approved reader sees a verified period end, that no counts,
+names or provider credentials appear in the response, and that changing
+readers clears any earlier result.
+
 The bank pilot keeps private spending records to prevent repeated charges.
 Lifetime dispatch receipts contain a household identifier, action and receipt
 number. For households enrolled in the separate Connect limit, window counts

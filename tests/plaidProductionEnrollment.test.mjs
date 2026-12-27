@@ -29,14 +29,15 @@ function load(path, modules = {}, deno, schedule = setTimeout) {
 }
 const http = load('_shared/http.ts', { './release.ts': { workerRelease: 'fixture' } });
 const callbacks = load('_shared/plaidLinkCallback.ts', { './emailOrigin.ts': load('_shared/emailOrigin.ts') });
-const status = load('plaid-exchange/status.ts', { '../_shared/http.ts': http });
 const recovery = load('plaid-exchange/recovery.ts', { '../_shared/http.ts': http });
+const status = load('plaid-exchange/status.ts', { '../_shared/http.ts': http, './recovery.ts': recovery });
 const persist = load('plaid-exchange/persist.ts');
 
 function fixture(endpoint, { environment = 'production', readerId = owner, settings = {}, phase = 'fresh',
   linkClaim = { data: { admitted: true, dispatch_budget_ms: null, reservation_id: null } },
   linkReply = { link_token: 'synthetic-link', expiration: '2026-12-27T06:30:00Z' },
   registerLink = async () => ({ data: true }), claimDelay = 0,
+  availability = { data: { availability: 'available', period_ends_at: null } },
   exchangeClaim = { data: { phase: 'paused', claim_id: null } }, linkFailure } = {}) {
   let route;
   const calls = [];
@@ -66,6 +67,7 @@ function fixture(endpoint, { environment = 'production', readerId = owner, setti
     rpc(name, args) {
       calls.push({ name, args });
       if (name === 'register_plaid_pilot_link') return registerLink(args);
+      if (name === 'read_plaid_pilot_availability_v1') return { single: async () => availability };
       const outcomes = {
         read_plaid_exchange_status: 'uncertain', begin_plaid_exchange: { phase, claim_id: 'synthetic-lease' },
         close_plaid_exchange_without_grant: true, review_saved_plaid_exchange: [],
@@ -371,4 +373,59 @@ test('explicit Link retry rechecks the policy, makes one pending check and canno
     assert.equal((await worker.send(body)).status, 400);
     assert.deepEqual(worker.calls, []);
   }
+});
+
+test('checking bank availability cannot start Link, spend a slot, or disclose a private pilot window', async () => {
+  const check = { action: 'availability-v1' };
+  for (const [options, availability] of [
+    [{}, 'unavailable'], [{ settings: pilot, readerId: other }, 'unavailable'],
+    [{ environment: 'sandbox' }, 'available'],
+  ]) {
+    const scope = fixture('exchange', options);
+    const response = await scope.send(check);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+    assert.deepEqual(await response.json(), { availability, periodEndsAt: null });
+    assert.deepEqual(scope.calls, []);
+    assert.deepEqual(scope.setupCalls, []);
+  }
+  for (const extra of [{ publicToken: 'synthetic' }, { phoneNumber: '+15550100000' }, { readerId: owner },
+    { householdId: 'current-household' }, { environment: 'sandbox' }, { session: 'original' }]) {
+    const scope = fixture('exchange', { settings: pilot });
+    assert.equal((await scope.send({ ...check, ...extra })).status, 400);
+    assert.deepEqual(scope.calls, []);
+    assert.deepEqual(scope.setupCalls, []);
+  }
+});
+
+test('a pilot preview uses only verified scope, validates the provider cutoff and hides raw failures', async () => {
+  const end = new Date(Date.now() + 86400000).toISOString();
+  const cutoff = new Date(Date.now() + 4 * 3600000).toISOString();
+  const response = (availability, period_ends_at) => ({ data: { availability, period_ends_at } });
+  for (const [row, availability, periodEndsAt] of [
+    [response('available', null), 'available', null],
+    [response('available', end.replace('Z', '+00:00')), 'available', end],
+    [response('available', cutoff), 'unavailable', cutoff],
+    [response('unavailable', end), 'unavailable', end],
+    [response('invalid', end), 'unknown', null],
+    [response('unknown', end), 'unknown', null],
+    [response('available', '2027-02-30T00:00:00Z'), 'unknown', null],
+    [response('available', new Date(Date.now() - 1000).toISOString()), 'unknown', null],
+    [response('available', new Date(Date.now() + 33 * 86400000).toISOString()), 'unknown', null],
+    [{ data: { availability: 'available', period_ends_at: end, user: 'private' } }, 'unknown', null],
+    [{ error: { code: 'PGRST202', message: 'private' } }, 'unknown', null],
+  ]) {
+    const scope = fixture('exchange', { settings: pilot, availability: row });
+    const result = await scope.send({ action: 'availability-v1' });
+    assert.equal(result.headers.get('Cache-Control'), 'private, no-store');
+    assert.deepEqual(await result.json(), { availability, periodEndsAt });
+    assert.deepEqual(scope.calls, [{ name: 'read_plaid_pilot_availability_v1', args: {
+      p_owner_id: owner, p_household_id: 'current-household', p_session_id: 'current-session', p_aal: 'aal1',
+    } }]);
+    assert.deepEqual(scope.setupCalls, []);
+  }
+  const stale = fixture('exchange', { settings: pilot, availability: { error: { code: '42501', message: 'private' } } });
+  const denied = await stale.send({ action: 'availability-v1' });
+  assert.equal(denied.status, 403);
+  assert.doesNotMatch(await denied.text(), /private/);
 });

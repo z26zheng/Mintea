@@ -14,6 +14,7 @@ import {
   EdgeFunctionTransportError,
   exchangePublicToken,
   fetchPlaidExchangeStatus,
+  fetchPlaidLinkAvailability,
   finishSavedPlaidAuthorization,
   plaidConnectionRefreshFeedback,
   profileQuery,
@@ -276,7 +277,16 @@ export function usePlaidExchangeReview() {
     await readActiveToken(true, undefined, signal);
     return outcome;
   }, checkConnectionCopy), [client, readActiveToken]);
-  return { ...useExchangeReview(sessionScope, userId, householdId), checkStatus, isCurrentSession: scope.isCurrentSession };
+  const checkAvailability = useCallback(() => withRequestDeadline(async (signal) => {
+    const sessionId = scope.loginId;
+    if (!sessionId || !userId || !householdId) throw new Error('Could not verify this bank login.');
+    const login = { userId, householdId, sessionId };
+    const token = await readActiveToken(true, login, signal);
+    const availability = await fetchPlaidLinkAvailability(client, token, signal);
+    await readActiveToken(true, login, signal);
+    return availability;
+  }, 'Could not check bank availability.'), [client, householdId, readActiveToken, scope.loginId, userId]);
+  return { ...useExchangeReview(sessionScope, userId, householdId), checkStatus, checkAvailability, isCurrentSession: scope.isCurrentSession };
 }
 
 /** Recovery requires the same verified login. The selector stays in the review UI. */

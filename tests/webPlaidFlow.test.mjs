@@ -387,7 +387,7 @@ function session(login = 'original', reader = 'reader') {
 function page({
   tab = storage(), shared = storage(), login = session(), home = 'family', enabled = true, site = origin,
   lock = async (operation) => operation(), echo = true, echoMode = true, exchangeError, exchangeReply, profileReply, syncReply, statusReply,
-  linkReply, linkLifetimeMs = 60_000, afterSync, afterInvalidate, plaidEnvironment = 'sandbox', environmentReply,
+  linkReply, availabilityReply, linkLifetimeMs = 60_000, afterSync, afterInvalidate, plaidEnvironment = 'sandbox', environmentReply,
 } = {}) {
   const calls = [];
   const updates = [];
@@ -507,6 +507,10 @@ function page({
         calls.push(['exchange', data]);
         if (exchangeError) throw exchangeError;
         return exchangeReply ? exchangeReply(signal) : { itemId: 'created-item' };
+      },
+      fetchPlaidLinkAvailability: async (_, bearer, signal) => {
+        calls.push(['availability', bearer === current?.access_token]);
+        return availabilityReply ? availabilityReply(signal) : { availability: 'available', periodEndsAt: null };
       },
       fetchPlaidExchangeStatus: async (_, bearer, signal) => {
         calls.push(['exchange status', bearer === current?.access_token]);
@@ -1554,4 +1558,28 @@ test('an old worker can open ordinary Link and an unexpected return cannot start
   assert.ok(returned.updates.some((value) => value?.message?.includes('Bank connections')));
   original.cancel();
   await flush();
+});
+
+test('a bank availability check cannot survive an intervening user, session or household change', async () => {
+  const ok = page();
+  assert.deepEqual(await ok.exchangeReview().checkAvailability(), { availability: 'available', periodEndsAt: null });
+  assert.deepEqual(ok.precise('availability'), [['availability', true]]);
+  assert.equal(ok.precise('profile').length, 2);
+  assert.equal(ok.precise('create').length, 0);
+  assert.equal(ok.precise('exchange').length, 0);
+  for (const switchReader of [
+    view => view.move('another family'),
+    view => view.replaceReader(session('other')),
+    view => view.change(session('other')),
+    view => view.revoke(),
+  ]) {
+    const view = page({ availabilityReply: async signal => {
+      assert.equal(signal.aborted, false);
+      switchReader(view);
+      return { availability: 'available', periodEndsAt: null };
+    } });
+    await assert.rejects(view.exchangeReview().checkAvailability(), /sign-in changed|verify your household/);
+    assert.equal(view.precise('availability').length, 1);
+    assert.equal(view.precise('create').length, 0);
+  }
 });

@@ -147,6 +147,28 @@ function utcTimestamp(value: unknown): value is string {
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 19) === value.slice(0, 19);
 }
 
+export type PlaidLinkAvailability = Readonly<{
+  availability: 'available' | 'unavailable' | 'unknown';
+  periodEndsAt: string | null;
+}>;
+
+/** Never infer a new slot from the absence of an unfinished exchange. */
+export async function fetchPlaidLinkAvailability(
+  client: MinteaClient, accessToken: string, signal: RequestSignal,
+): Promise<PlaidLinkAvailability> {
+  const failed = () => new Error('Could not check bank availability.');
+  const { data, error } = await client.functions.invoke<unknown>('plaid-exchange', {
+    body: { action: 'availability-v1' }, headers: authorization(accessToken), signal,
+  }).catch(() => { throw failed(); });
+  if (error || !data || typeof data !== 'object' || Object.keys(data).length !== 2 ||
+      !('availability' in data) || !('periodEndsAt' in data)) throw failed();
+  const { availability, periodEndsAt } = data;
+  if (availability !== 'available' && availability !== 'unavailable' && availability !== 'unknown') throw failed();
+  if (periodEndsAt === null) return { availability, periodEndsAt };
+  if (availability === 'unknown' || !utcTimestamp(periodEndsAt) || Date.parse(periodEndsAt) <= Date.now()) throw failed();
+  return { availability, periodEndsAt };
+}
+
 const savedAuthorizationSelector = /^[0-9a-f]{64}$/;
 const connectionUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
