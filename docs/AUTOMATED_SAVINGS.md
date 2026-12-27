@@ -163,6 +163,31 @@ verified personal Sandbox customer, two verified test bank funding sources and
 an eligible Bank Balance Check result for the checking source.
 [Dwolla developer documentation](https://developers.dwolla.com/docs/)
 
+## Verify Dwolla Sandbox API access
+
+An authorized operator can check a Dwolla Sandbox application key and secret
+before enrolling a workspace. Supply `MINTEA_DWOLLA_SANDBOX_KEY` and
+`MINTEA_DWOLLA_SANDBOX_SECRET` through the private process environment. Run from
+the repository root with Node 22.
+
+```sh
+MINTEA_DWOLLA_SANDBOX_CHECK=1 node scripts/check-dwolla-sandbox.mjs
+```
+
+The check requests a short-lived application token and makes one authenticated
+read of the Sandbox API root. It checks the root's Sandbox account link
+without opening it. It never follows redirects, reads customer or funding
+source records, calls Mintea, or starts a transfer. The key, secret, token,
+and root contents stay out of the output.
+
+Exit 0 with `status: verified` confirms Dwolla Sandbox accepted the credentials
+and authorized the root read. Exit 1 reports a fixed error code for local
+configuration, rejected credentials, token exchange failure, or root read
+failure. This check covers Sandbox application access. Customer eligibility,
+funding verification, and transfer behavior require separate verification.
+[Dwolla application token](https://developers.dwolla.com/docs/api-reference/tokens/create-an-application-access-token) ·
+[Dwolla API root](https://developers.dwolla.com/docs/api-reference/root)
+
 ## Operator enrollment and one-time invocation
 
 Dwolla enrollment uses a sandbox workspace, its existing synthetic Mintea
