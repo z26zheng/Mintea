@@ -1,6 +1,6 @@
-import { Activity, useCallback, useEffect, useRef, useState } from 'react';
-import { Platform, ScrollView, Text, View } from 'react-native';
-import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
+import { Activity, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Platform, ScrollView, Text, View, type GestureResponderEvent } from 'react-native';
+import { useFocusEffect, useIsFocused, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   accountsQuery, categoriesQuery, deleteTransactionRule, fetchTransactionRuleSuggestions, formatMoney,
@@ -8,7 +8,6 @@ import {
 } from '@mintea/core';
 
 import { RequireAuth } from '../../components/RequireAuth';
-import { DialogFocusReturn } from '../../components/DialogFocusReturn';
 import { LedgerActionDialog } from '../../components/LedgerActionDialog';
 import { Button, Card, EmptyState, ErrorNotice, Field, ModalHeader, Screen } from '../../components/ui';
 import { RuleListSkeleton, TransactionRuleCard } from '../../components/SmartTransactions';
@@ -17,10 +16,12 @@ import { useAuth } from '../../lib/auth';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { useDismiss } from '../../lib/useDismiss';
 import { formKeyboardDismissMode } from '../../lib/formKeyboard';
+import { focusReturnedControl, routePressOpener } from '../../lib/modalRouteFocus';
 
 type RulePanel = { section: 'conditions' | 'history' | 'delete' | 'tag'; rule: TransactionRuleRow; currency?: string }
   | { section: 'new'; target: Extract<RuleTagTarget, { transactionId: string }> };
-type OpenRulePanel = RulePanel & { id: number; source?: { transactionId: string; revision: string } };
+type PanelReturnFocus = { opener: unknown; reader: object; deleted?: boolean };
+type OpenRulePanel = RulePanel & { id: number; returnFocus: PanelReturnFocus; source?: { transactionId: string; revision: string } };
 const panelTitle = { conditions: 'Edit rule settings', history: 'Review past matches', delete: 'Delete this rule?',
   tag: 'Edit tag action', new: 'Set up a rule' };
 
@@ -35,8 +36,9 @@ function conditionLabel(rule: TransactionRuleRow): string {
 }
 
 function TransactionRules() {
-  const { client, session, isCurrentSession } = useAuth();
+  const { client, session, sessionScope, isCurrentSession } = useAuth();
   const focused = useIsFocused();
+  const navigation = useNavigation();
   const router = useRouter();
   const { tagSource, ruleId } = useLocalSearchParams<{ tagSource?: string; ruleId?: string }>();
   const dismiss = useDismiss('/(tabs)/settings');
@@ -59,6 +61,8 @@ function TransactionRules() {
   const [open, setOpen] = useState<OpenRulePanel | null>(null);
   const panelSequence = useRef(0);
   const currentPanel = useRef<OpenRulePanel | null>(null);
+  const heading = useRef<Text>(null);
+  const pendingFocus = useRef<PanelReturnFocus | null>(null);
   const busyPanel = useRef<number | null>(null);
   const openedSource = useRef<string | undefined>(undefined);
   const currentSource = useRef(tagSource);
@@ -129,8 +133,11 @@ function TransactionRules() {
     accounts.isSuccess && !accounts.isFetching && !accounts.isPlaceholderData && isCurrentSession();
   const sourceReady = !tagSource || Boolean(source && (!source.rule_id || sourceRule));
 
-  function showPanel(panel: RulePanel, source?: OpenRulePanel['source']) {
-    const next = { ...panel, source, id: panelSequence.current++ };
+  function showPanel(panel: RulePanel, source?: OpenRulePanel['source'], event?: GestureResponderEvent) {
+    if (event && (!navigation.isFocused() || !isCurrentSession())) return;
+    const opener = Platform.OS === 'web' && event ? routePressOpener(event.currentTarget) : null;
+    const next = { ...panel, source, id: panelSequence.current++, returnFocus: { opener, reader: sessionScope } };
+    pendingFocus.current = null;
     currentPanel.current = next;
     setOpen(next);
     change.reset();
@@ -141,6 +148,11 @@ function TransactionRules() {
     const panel = currentPanel.current;
     if (!panel || panel.id !== panelId || (!completed && busyPanel.current === panelId)) return false;
     if (panel.source && panel.source.transactionId !== currentSource.current) return false;
+    if (Platform.OS === 'web' && panel.returnFocus.reader === sessionScope && navigation.isFocused() && isCurrentSession()) {
+      // A deleted rule can still be visible in the cache until the list refreshes.
+      pendingFocus.current = completed && panel.section === 'delete'
+        ? { ...panel.returnFocus, deleted: true } : panel.returnFocus;
+    }
     currentPanel.current = null;
     setOpen(null);
     if (panel.source) router.setParams({ tagSource: undefined });
@@ -162,6 +174,45 @@ function TransactionRules() {
     else showPanel({ section: 'new', target: { transactionId: tagSource, source } }, sourceRevision);
   }, [checked, source, sourceReady, sourceRule, tagSource, unavailable]);
 
+  useLayoutEffect(() => {
+    const target = pendingFocus.current;
+    if (Platform.OS !== 'web' || open || !target) return;
+    if (!focused || !isCurrentSession() || target.reader !== sessionScope) {
+      pendingFocus.current = null;
+      return;
+    }
+    const start = performance.now();
+    const interruptions = ['keydown', 'pointerdown', 'visibilitychange'] as const;
+    let frame = 0;
+    function cancel() {
+      if (pendingFocus.current === target) pendingFocus.current = null;
+      cancelAnimationFrame(frame);
+      stop();
+      for (const type of interruptions) document.removeEventListener(type, cancel, true);
+    }
+    function restore() {
+      if (!target || pendingFocus.current !== target || currentPanel.current || !navigation.isFocused() || !isCurrentSession()) {
+        cancel();
+        return;
+      }
+      const elapsed = performance.now() - start;
+      const title = heading.current as unknown as HTMLElement | null;
+      // The modal may already have returned focus to a button about to disappear.
+      // Leave a new selection alone. Only the scene or that exact button can yield focus.
+      const active = document.activeElement as HTMLElement | null;
+      const replaceFocus = target.deleted && active === target.opener
+        ? active : title?.closest<HTMLElement>('main.mintea-detail-scene') ?? null;
+      const result = focusReturnedControl({ opener: target.deleted ? null : target.opener, fallback: () => title,
+        replaceFocus, waitIfDisabled: elapsed < 250 });
+      if (result === 'wait' && elapsed < 500) frame = requestAnimationFrame(restore);
+      else cancel();
+    }
+    const stop = navigation.addListener('blur', cancel);
+    for (const type of interruptions) document.addEventListener(type, cancel, true);
+    frame = requestAnimationFrame(restore);
+    return cancel;
+  }, [focused, isCurrentSession, navigation, open, sessionScope]);
+
   const currentRule = open && 'rule' in open ? activeRules.find((rule) => rule.id === open.rule.id) : undefined;
   const panelMatchesRoute = Boolean(open && (!open.source || tagSource === open.source.transactionId));
   const panelVerified = checked && !unavailable && !isPending && (!open?.source || sourceReady)
@@ -172,7 +223,7 @@ function TransactionRules() {
 
   return (
     <Screen maxWidth="5xl">
-      <ModalHeader title="Transaction rules" onClose={dismiss} />
+      <ModalHeader title="Transaction rules" titleRef={heading} onClose={dismiss} />
       {queryError ? <ErrorNotice message={queryError.message} onRetry={() => {
         void Promise.all([rules.refetch(), merchants.refetch(), categories.refetch(), accounts.refetch(), tags.refetch()]);
       }} /> : null}
@@ -220,16 +271,16 @@ function TransactionRules() {
                     onToggle={(enabled) => {
                       if ((!rule.manual_account_only || manualRuleReady) && isCurrentSession()) change.mutate({ rule, enabled, action: 'toggle' });
                     }}
-                    onRequestDelete={() => showPanel({ section: 'delete', rule })}
-                    onEditConditions={() => showPanel({ section: 'conditions', rule, currency: account?.currency })}
-                    onEditTag={() => showPanel({ section: 'tag', rule })}
-                    onPreviewHistory={() => { if (!rule.manual_account_only) showPanel({ section: 'history', rule }); }}
+                    onRequestDelete={(event) => showPanel({ section: 'delete', rule }, undefined, event)}
+                    onEditConditions={(event) => showPanel({ section: 'conditions', rule, currency: account?.currency }, undefined, event)}
+                    onEditTag={(event) => showPanel({ section: 'tag', rule }, undefined, event)}
+                    onPreviewHistory={(event) => { if (!rule.manual_account_only) showPanel({ section: 'history', rule }, undefined, event); }}
                   />
                 );
               }) : <Card>
                 <EmptyState icon="flash-outline" title={ruleId ? 'Saved rule unavailable' : needle ? 'No matching rules' : 'No saved rules'}
                   message={ruleId ? 'Open all rules to see the ones you can manage.' : needle ? 'Try a different account or description.' :
-                    'Open a saved purchase or deposit in a private manual cash or credit card account and choose Set up a rule. For a linked account, open a posted bank transaction.'}
+                    'Open a saved purchase or deposit in a private manual cash, bank or credit card account and choose Set up a rule under Organize. For a linked account, open a posted bank transaction.'}
                   action={ruleId || needle ? undefined : <Button label="Open Activity" variant="secondary"
                     onPress={() => router.navigate('/(tabs)/transactions')} />} />
               </Card>}
@@ -296,7 +347,6 @@ function RulePanelDialog({ open, visible, verified, stale, checking, tags, delet
 
   return (
     <LedgerActionDialog title={panelTitle[open.section]} visible={visible} onClose={onClose}>
-      <DialogFocusReturn />
       {!verified ? <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
         {checking ? 'Checking your access and the current rule…' : 'This rule or transaction is no longer available to review.'}
       </Text> : stale ? <ErrorNotice message="The rule or its source changed. Close and reopen it to review the latest details." /> : null}

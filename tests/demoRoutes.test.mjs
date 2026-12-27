@@ -2453,6 +2453,7 @@ test('narrow Welcome balances text scaling with reachable account and demo contr
   assert.match(phone, /\.mintea-landing :is\(\.mt-green, \.mt-hero-secondary\) \{ min-height: 50px;/);
   assert.match(css, /\.mintea-landing :is\(\.mt-green, \.mt-hero-secondary\) \{ font-size: \.9375rem;/);
   assert.match(landscape, /\.mt-hero :is\(\.mt-green, \.mt-hero-secondary\) \{ min-height: 44px;/);
+  assert.match(smallPhone, /@container landing \(max-width: 27rem\) \{[\s\S]*?\.mt-actions\[data-entry-actions\] \{ display: grid; grid-template-columns: minmax\(0, \.94fr\) minmax\(0, 1\.06fr\);/);
   assert.match(smallPhone, /@container landing \(max-width: 22rem\) \{\s*\.mt-actions\[data-entry-actions\] \{ display: grid; grid-template-columns: minmax\(0, 1fr\);/);
   assert.match(css, /\.mintea-landing \.mt-hero-secondary:is\(:hover, :focus-visible\) \{[^}]*border-color: var\(--green\);/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.mintea-landing, \.mintea-landing \*[^}]*transition: none !important;[^}]*animation: none !important;[^}]*scroll-behavior: auto !important;/);
@@ -2461,7 +2462,7 @@ test('narrow Welcome balances text scaling with reachable account and demo contr
   const welcome = renderToStaticMarkup(createElement(loadLanding()));
   assert.match(welcome, /<header[^>]*>.*?href="\/sign-in"[^>]*>Sign in.*?href="\/sign-in\?mode=sign-up"[^>]*class="mt-pill"[^>]*>Create account/);
   assert.match(welcome, /<h1 id="headline"[^>]*>.*?<\/h1>.*?href="\/preview"[^>]*>Try the demo/);
-  assert.match(welcome, /<main[^>]*>.*?href="\/sign-in\?mode=sign-up"[^>]*>Create account/);
+  assert.match(welcome, /<main[^>]*>.*?href="\/sign-in\?mode=sign-up"[^>]*>Create free account/);
 });
 
 test('Welcome describes the demo separately from signup and uses the resolved theme for chart inspection', () => {
@@ -2474,10 +2475,10 @@ test('Welcome describes the demo separately from signup and uses the resolved th
     assert.match(page, /fill="var\(--spark-line\)" stroke="var\(--surface\)"/);
     if (configured) {
       assert.match(hero, /Bank linking is optional\./);
-      assert.match(hero, /data-entry-actions="".*Try the demo.*href="\/sign-in\?mode=sign-up"[^>]*class="mt-pill mt-hero-secondary"[^>]*>Create account/);
+      assert.match(hero, /data-entry-actions="".*Try the demo.*href="\/sign-in\?mode=sign-up"[^>]*class="mt-pill mt-hero-secondary"[^>]*>Create free account/);
       assert.match(hero, /id="demo-note"[^>]*>Explore a fictional household\. No sign-in needed\./);
     } else {
-      assert.doesNotMatch(hero, /data-entry-actions|Create account|Bank linking/);
+      assert.doesNotMatch(hero, /data-entry-actions|Create (?:free )?account|Bank linking/);
       assert.match(hero, /id="demo-note"[^>]*>No account needed to try the demo\./);
     }
   }
@@ -2492,6 +2493,18 @@ test('Welcome describes the demo separately from signup and uses the resolved th
       assert.match(page, /<div class="mt-actions"><a href="\/dashboard"[^>]*class="mt-pill mt-green"[^>]*>Open app<\/a><a href="\/preview"[^>]*class="mt-plain"[^>]*>Try the demo/);
     }
   }
+});
+
+test('the public FAQ answers what Mintea costs and how to get started', () => {
+  const Landing = loadLanding();
+  const page = renderToStaticMarkup(createElement(Landing));
+  const faq = /<details><summary>How much does Mintea cost\?<span[^>]*><\/span><\/summary><p>([^<]+)<\/p><\/details>/.exec(page)?.[1];
+  assert.match(faq, /free to use today.*without a payment card/);
+  assert.match(faq, /Start with a statement import or a manual account.*Rules can organize activity in private manual cash, bank or credit card accounts.*export your records/);
+  assert.match(faq, /Bank connections are optional.*SimpleFIN Bridge is a separate paid service/);
+  const bank = /<details><summary>Do I have to connect my bank\?<span[^>]*><\/span><\/summary><p>([^<]+)<\/p><\/details>/.exec(page)?.[1];
+  assert.match(bank, /Add balances and transactions by hand or import a CSV, OFX, QFX, QBO or CAMT\.053 file/);
+  assert.match(bank, /If you choose to use Plaid, availability depends on your institution/);
 });
 
 test('compact Welcome navigation opens its section links and dismisses with focus in the right place', () => {
@@ -2801,7 +2814,7 @@ test('Welcome keeps public links stable and reserves inert account space for eit
   const footer = /<footer[\s\S]*?<\/footer>/;
   const placeholders = (page) => Array.from(page.matchAll(/<span class="[^"]*mt-account-placeholder" aria-hidden="true">([^<]+)<\/span>/g), ([, label]) => label);
   const reserved = ['Sign in', 'Profile', 'Create account', 'Open app', 'Create account', 'Open app', 'Sign in', 'Overview'];
-  const reservedWithSignup = [...reserved.slice(0, 4), 'Create account', ...reserved.slice(4)];
+  const reservedWithSignup = [...reserved.slice(0, 4), 'Create free account', ...reserved.slice(4)];
 
   assert.deepEqual(placeholders(pending), reservedWithSignup);
   assert.doesNotMatch(matches(pending, header), /href="\/(?:help|preview|sign-in|dashboard|settings)/);

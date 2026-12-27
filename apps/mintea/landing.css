@@ -1045,6 +1045,8 @@
      appears in the hero. A pending sign-out is the only action and stays. */
   .mt-account .mt-plain + .mt-pill { display: none; }
   .mt-account > .mt-account-slot + .mt-account-slot { display: none; }
+  .mt-actions[data-entry-actions] { display: grid; grid-template-columns: minmax(0, .94fr) minmax(0, 1.06fr); gap: 10px; }
+  .mt-actions[data-entry-actions] .mt-pill { padding-inline: 10px; }
 }
 @container landing (max-width: 22rem) {
   .mt-actions[data-entry-actions] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
@@ -1061,6 +1063,7 @@
   .mt-intro p { font-size: 1rem; margin-top: 10px; }
   .mt-actions { margin-top: 10px; gap: 12px; }
   .mt-hero :is(.mt-green, .mt-hero-secondary) { min-height: 44px; padding-block: 9px; }
+  .mt-actions[data-entry-actions] .mt-pill { padding-inline: 12px; }
   .mt-art { max-width: 410px; justify-self: end; }
   .mt-balance { width: 86%; margin-block: 12px; }
   @container landing (max-width: 30rem) {

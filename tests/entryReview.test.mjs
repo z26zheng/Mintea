@@ -7,22 +7,25 @@ import * as splits from '../packages/core/src/domain/splits.ts';
 import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
 import * as presentation from '../apps/mintea/components/transactionPresentation.ts';
 import * as keyboard from '../apps/mintea/lib/formKeyboard.ts';
+import { focusReturnedControl, routePressOpener } from '../apps/mintea/lib/modalRouteFocus.ts';
 
 const require = createRequire(import.meta.url);
-const component = (path, imports) => {
+const component = (path, imports, globals = {}) => {
   const source = readFileSync(new URL(`../apps/mintea/${path}`, import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, {
     fileName: path, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
   const exports = {};
-  new Function('require', 'exports', outputText)((name) => imports[name] ??
-    (name.startsWith('.') ? new Proxy({}, { get: (_, key) => key }) : require(name)), exports);
+  new Function('require', 'exports', ...Object.keys(globals), outputText)((name) => imports[name] ??
+    (name.startsWith('.') ? new Proxy({}, { get: (_, key) => key }) : require(name)), exports, ...Object.values(globals));
   return exports;
 };
 
 function hooks() {
   const slots = [];
+  const layouts = [];
   let index;
+  let layoutIndex;
   let effects;
   function state(initial) {
     const slot = index++;
@@ -31,9 +34,16 @@ function hooks() {
   }
   return {
     imports: { useState: state, useRef: (current) => state({ current })[0], useCallback: (fn) => fn,
-      useEffect: (effect) => effects.push(effect), Activity: 'Activity' },
+      useEffect: (effect) => effects.push(effect), Activity: 'Activity',
+      useLayoutEffect(effect, deps) {
+        const slot = layoutIndex++;
+        const prior = layouts[slot];
+        if (prior && deps.every((dep, index) => prior.deps[index] === dep)) return;
+        effects.push(() => { prior?.cleanup?.(); layouts[slot] = { deps, cleanup: effect() }; });
+      } },
     render(renderComponent) {
       index = 0;
+      layoutIndex = 0;
       effects = [];
       const element = renderComponent();
       effects.forEach((effect) => effect());
@@ -255,20 +265,58 @@ async function ruleReview({ manual = false } = {}) {
   const refetch = async () => {};
   let focusEffect;
   let tagSource;
+  let ruleId;
   let settings;
   let current = true;
+  let focused = true;
+  let mutation;
+  const sessionScope = {};
+  const isCurrentSession = () => current;
+  const blur = new Set();
+  const navigation = { isFocused: () => focused, addListener(event, listener) {
+    assert.equal(event, 'blur');
+    blur.add(listener);
+    return () => blur.delete(listener);
+  } };
+  const document = Object.assign(new EventTarget(), { body: {}, documentElement: {}, visibilityState: 'visible', querySelectorAll: () => [] });
+  document.activeElement = document.body;
+  class Element {
+    ownerDocument = document;
+    isConnected = true;
+    disabled = false;
+    focus() { document.activeElement = this; }
+    scrollIntoView() {}
+    getClientRects() { return [{}]; }
+    closest(selector) { return this.disabled && selector.includes(':disabled') ? this : null; }
+  }
+  document.defaultView = { HTMLElement: Element, getComputedStyle: () => ({ visibility: 'visible' }) };
+  const scene = new Element();
+  const heading = new Element();
+  heading.closest = (selector) => selector === 'main.mintea-detail-scene' ? scene : null;
+  const frames = new Map();
+  let nextFrame = 0;
+  let time = 0;
+  const globals = { document, performance: { now: () => time },
+    requestAnimationFrame(frame) { frames.set(++nextFrame, frame); return nextFrame; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+  };
   const changes = [];
   const { default: Route } = component('app/rules/index.tsx', {
     react: react.imports,
     'react-native': { Platform: { OS: 'web' }, Text: 'Text', View: 'View', ScrollView: 'ScrollView' },
     'expo-router': {
-      useLocalSearchParams: () => ({ tagSource }),
-      useRouter: () => ({ setParams: (params) => { settings = params; tagSource = params.tagSource; } }),
+      useLocalSearchParams: () => ({ tagSource, ruleId }),
+      useNavigation: () => navigation,
+      useRouter: () => ({ setParams: (params) => {
+        settings = params;
+        if ('tagSource' in params) tagSource = params.tagSource;
+        if ('ruleId' in params) ruleId = params.ruleId;
+      } }),
       useFocusEffect: (effect) => { focusEffect = effect; },
-      useIsFocused: () => true,
+      useIsFocused: () => focused,
     },
     '@tanstack/react-query': {
-      useMutation: () => ({ reset() {}, mutate: (request) => changes.push(request) }),
+      useMutation: (options) => { mutation = options; return { reset() {}, mutate: (request) => changes.push(request) }; },
       useQueryClient: () => ({ invalidateQueries: async () => {} }),
       useQuery: ({ queryKey: [key] }) => ({ data: data[key === 'transaction-rule-tag-source' ? 'source'
         : key === 'transaction-rule-suggestions' ? 'suggestions' : key], refetch, isSuccess: true, isFetchedAfterMount: true }),
@@ -278,21 +326,40 @@ async function ruleReview({ manual = false } = {}) {
       merchantsQuery: () => ({ queryKey: ['merchants'] }), categoriesQuery: () => ({ queryKey: ['categories'] }),
       tagsQuery: () => ({ queryKey: ['tags'] }), queryKeys: { transactionRules: ['rules'] },
     },
-    '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } }, isCurrentSession: () => current }) },
+    '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } }, sessionScope, isCurrentSession }) },
     '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: false }) },
     '../../lib/useDismiss': { useDismiss: () => () => {} },
     '../../lib/formKeyboard': keyboard,
-  });
+    '../../lib/modalRouteFocus': {
+      focusReturnedControl: (target) => focusReturnedControl(target, document),
+      routePressOpener: (opener) => routePressOpener(opener, document),
+    },
+  }, globals);
   const screen = Route().props.children.type;
-  const render = () => react.render(screen);
+  function render() {
+    const tree = react.render(screen);
+    find(tree, ({ type }) => type === 'ModalHeader').props.titleRef.current = heading;
+    return tree;
+  }
+  function tick(ms = 16) {
+    time += ms;
+    const queued = [...frames.values()];
+    frames.clear();
+    queued.forEach((frame) => frame());
+  }
   render();
   focusEffect();
   await Promise.resolve();
   await Promise.resolve();
   const card = () => find(render(), ({ type }) => type === 'TransactionRuleCard');
   const dialog = () => find(render(), ({ type }) => type?.name === 'RulePanelDialog');
-  return { card, dialog, rule, data, changes, setTagSource: (id) => { tagSource = id; render(); },
-    settings: () => settings, endSession: () => { current = false; } };
+  return { card, dialog, rule, data, changes, render, tick, document, scene, heading, Element,
+    setTagSource: (id) => { tagSource = id; render(); }, setRuleId: (id) => { ruleId = id; render(); },
+    settings: () => settings, endSession: () => { current = false; },
+    leave: () => { focused = false; blur.forEach((listener) => listener()); },
+    reenter: () => { focused = true; },
+    completeDelete: () => mutation.onSuccess(undefined, changes.at(-1)),
+  };
 }
 
 test('a rule revision stays fixed and a late completion cannot dismiss a new tag-source panel', async () => {
@@ -325,4 +392,105 @@ test('a session switch blocks already rendered controls for a private manual rul
   confirmation.onDelete();
   assert.equal(changes.length, 1);
   assert.equal(dialog().props.verified, false);
+});
+
+test('each rule dialog restores its exact opener after dismissing or saving', async () => {
+  for (const action of ['onEditConditions', 'onEditTag', 'onPreviewHistory', 'onRequestDelete']) {
+    const view = await ruleReview();
+    const opener = new view.Element();
+    for (const close of action === 'onRequestDelete' ? ['dismiss'] : ['dismiss', 'save']) {
+      view.document.activeElement = opener;
+      // React Native Web may deliver a keyboard press with document as currentTarget.
+      view.card().props[action]({ currentTarget: close === 'dismiss' ? view.document : opener });
+      const dialog = view.dialog();
+      view.document.activeElement = view.scene;
+      if (close === 'dismiss') dialog.type(dialog.props).props.onClose();
+      else dialog.props.onSaved('Rule saved.');
+      assert.equal(view.dialog(), undefined);
+      view.tick();
+      assert.equal(view.document.activeElement, opener, `${action} ${close}`);
+    }
+  }
+});
+
+test('rule focus waits briefly for refresh and falls back to the heading on deletion or removal', async () => {
+  const view = await ruleReview({ manual: true });
+  const opener = new view.Element();
+  for (const status of ['refreshing', 'disabled', 'removed', 'deleted']) {
+    view.document.activeElement = view.document.body;
+    opener.disabled = false;
+    opener.isConnected = true;
+    if (status === 'deleted') {
+      view.setRuleId(view.rule.id);
+      view.card().props.onRequestDelete({ currentTarget: opener });
+      view.dialog().props.onDelete();
+      await view.completeDelete();
+      assert.deepEqual(view.settings(), { ruleId: undefined });
+    } else {
+      view.card().props.onEditConditions({ currentTarget: opener });
+      view.dialog().props.onSaved('Rule settings saved.');
+      opener.isConnected = status !== 'removed';
+      opener.disabled = status !== 'removed';
+    }
+    view.render();
+    view.tick();
+    if (opener.disabled) assert.equal(view.document.activeElement, view.document.body);
+    if (status === 'refreshing') opener.disabled = false;
+    view.tick(250);
+    assert.equal(view.document.activeElement, status === 'refreshing' ? opener : view.heading, status);
+  }
+});
+
+test('a successful deletion moves focus off its cached Delete button without stealing a new selection', async () => {
+  for (const initial of ['opener', 'scene', 'other']) {
+    const view = await ruleReview();
+    const opener = new view.Element();
+    const other = new view.Element();
+    view.document.activeElement = opener;
+    view.card().props.onRequestDelete({ currentTarget: view.document });
+    view.dialog().props.onDelete();
+    await view.completeDelete();
+    // Closing a web modal can restore focus before the query cache drops the card.
+    view.document.activeElement = { opener, scene: view.scene, other }[initial];
+    view.render();
+    view.tick();
+    assert.equal(view.document.activeElement, initial === 'other' ? other : view.heading, initial);
+    opener.isConnected = false;
+    view.data.rules = [];
+    view.render();
+    view.tick();
+    assert.equal(view.document.activeElement, initial === 'other' ? other : view.heading, initial);
+  }
+});
+
+test('rule focus cannot move to an old opener after navigation, reauthentication or interaction', async () => {
+  for (const interrupt of ['blur', 'session', 'new tab stop', 'pointer', 'new dialog']) {
+    const view = await ruleReview();
+    const opener = new view.Element();
+    const newTarget = new view.Element();
+    view.card().props.onEditConditions({ currentTarget: opener });
+    view.dialog().props.onClose();
+    view.render();
+    if (interrupt === 'blur') { view.leave(); view.reenter(); }
+    if (interrupt === 'session') view.endSession();
+    if (interrupt === 'new tab stop') view.document.activeElement = newTarget;
+    if (interrupt === 'pointer') view.document.dispatchEvent(new Event('pointerdown'));
+    if (interrupt === 'new dialog') view.card().props.onEditTag({ currentTarget: newTarget });
+    view.tick();
+    assert.equal(view.document.activeElement, interrupt === 'new tab stop' ? newTarget : view.document.body, interrupt);
+  }
+});
+
+test('going from a tag-source panel to settings restores focus only when settings closes', async () => {
+  const view = await ruleReview();
+  view.data.source.rule_id = view.rule.id;
+  view.setTagSource('transaction');
+  view.dialog().props.onSettings();
+  assert.equal(view.dialog().props.open.section, 'conditions');
+  view.tick();
+  assert.equal(view.document.activeElement, view.document.body);
+  view.dialog().props.onClose();
+  view.render();
+  view.tick();
+  assert.equal(view.document.activeElement, view.heading);
 });

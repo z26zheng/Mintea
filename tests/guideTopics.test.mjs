@@ -3,7 +3,7 @@ import test from 'node:test';
 import { guideResults, guides, guideTopic } from '../apps/mintea/lib/guideTopics.ts';
 import { deletionSections, getPublicSupportContact, publicContactCopy } from '../apps/mintea/lib/publicResources.ts';
 import { searchSettings } from '../apps/mintea/components/settings/settingsCatalog.ts';
-import { searchWorkspaceCommands, workspaceCommands } from '../apps/mintea/lib/workspaceCommands.ts';
+import { searchWorkspaceCommands, submittedSearchResult, workspaceCommands } from '../apps/mintea/lib/workspaceCommands.ts';
 
 test('help finds common tasks, including privacy questions, using only published text', () => {
   for (const [query, result] of [
@@ -30,6 +30,106 @@ test('help finds common tasks, including privacy questions, using only published
   assert.deepEqual(guideResults('help', 'example@example.test'), []);
   assert.equal(guideResults('help', '  '), guides.help);
   assert.equal(guideResults('privacy', '  '), guides.privacy);
+});
+
+test('pricing searches open the free-use answer in Help on web and mobile', () => {
+  const href = { pathname: '/help', params: { topic: 'pricing' } };
+  const topic = guideTopic('help', href.params.topic);
+  assert.equal(topic.title, 'How much does Mintea cost?');
+  for (const query of ['pricing', 'Mintea pricing', 'what is free', 'What’s free in Mintea?',
+    'Is Mintea free to use?', topic.title, 'do I need to pay to use Mintea', 'Can I use Mintea without paying?',
+    'free tier', 'free features', 'What’s included for free?', "What's included for free?", 'is there a free version',
+    'How much is Mintea?', 'Is Mintea free or paid?', 'Does Mintea have a free plan?', 'Does Mintea charge?',
+    'Do I need a credit card?', 'Can I sign up without a payment card?', 'Mintea subscription']) {
+    assert.equal(guideResults('help', query)[0], topic, query);
+    assert.equal(guideResults('help', query, false)[0], topic, query);
+    for (const native of [false, true]) {
+      const search = (value) => searchWorkspaceCommands(value, native);
+      assert.deepEqual(search(query)[0]?.href, href, query);
+      assert.deepEqual(submittedSearchResult(query, '', 0, [], search)?.href, href, query);
+    }
+  }
+  const answer = topic.paragraphs.join(' ');
+  assert.match(answer, /free to use today.*without a payment card/);
+  assert.match(answer, /Manual accounts, statement imports, budgets, bills, savings goals, reports and data exports are included/);
+  assert.match(answer, /In Overview, choose Import statements or Add manual account.*Download or Export transactions.*CSV, OFX, QFX, QBO or CAMT\.053.*review the entries before saving/);
+  assert.match(answer, /private manual cash, bank or credit card account.*Under Organize, choose Set up a rule.*matching manual entries and supported statement imports in that account/);
+  assert.match(answer, /Bank connections are optional.*SimpleFIN Bridge is a separate paid service/);
+  assert.equal(workspaceCommands.find(({ id }) => id === topic.command)?.href, '/import');
+});
+
+test('no-bank and manual rule questions open the relevant Help on web and mobile', () => {
+  for (const [topicId, queries] of [
+    ['manual', ['no bank connection', 'Can I use Mintea without a bank?', 'How do I start without connecting a bank?',
+      'Do I have to connect my bank?', 'Do I have to link my bank account?', 'Is a bank connection required?',
+      'Is bank sync required?', 'Use without a bank account', 'Start without linking a bank account']],
+    ['manual-rules', ['manual rules', 'free rules', 'Can I use rules without connecting my bank?',
+      'Do manual rules work with statement imports?', 'free manual transaction rules', 'private manual account rules']],
+  ]) {
+    const topic = guideTopic('help', topicId);
+    const href = { pathname: '/help', params: { topic: topicId } };
+    for (const query of [...queries, topic.title]) {
+      assert.equal(guideResults('help', query)[0], topic, query);
+      assert.equal(guideResults('help', query, false)[0], topic, query);
+      for (const native of [false, true]) {
+        const search = (value) => searchWorkspaceCommands(value, native);
+        assert.deepEqual(search(query)[0]?.href, href, query);
+        assert.deepEqual(submittedSearchResult(query, '', 0, [], search)?.href, href, query);
+      }
+    }
+  }
+
+  const manual = guideTopic('help', 'manual');
+  assert.match(manual.paragraphs.join(' '), /Add manual account.*Import statements.*add a manual account while your file is open/);
+  assert.equal(manual.command, 'add-account');
+  const rules = guideTopic('help', 'manual-rules');
+  assert.match(rules.paragraphs.join(' '), /In Activity, open a saved purchase or deposit.*account you own.*Under Organize, choose Set up a rule/);
+  assert.match(rules.paragraphs.join(' '), /future entries you record by hand or import from a supported statement file in that account.*chosen category takes priority.*existing transactions keep their saved details/);
+  assert.equal(workspaceCommands.find(({ id }) => id === rules.command)?.href, '/(tabs)/transactions');
+  assert.equal(guideResults('help', 'transaction rules')[0], rules);
+  for (const native of [false, true]) {
+    assert.equal(searchWorkspaceCommands('transaction rules', native)[0]?.href, '/rules');
+  }
+});
+
+test('requests to import a file or edit a saved rule lead to the action and its matching Help topic', () => {
+  for (const [topicId, route, queries] of [
+    ['import', '/import', ['Can I import without linking my bank?', 'Upload a CSV without a bank connection',
+      'Import statements without connecting a bank account', 'import transactions without bank sync']],
+    ['manual-rules', '/rules', ['edit manual rules', 'Manage saved rule', 'Pause manual account rule', 'edit manual transaction rules']],
+  ]) {
+    for (const query of queries) {
+      for (const available of [false, true]) assert.equal(guideResults('help', query, available)[0]?.id, topicId, query);
+      for (const native of [false, true]) assert.equal(searchWorkspaceCommands(query, native)[0]?.href, route, query);
+    }
+  }
+});
+
+test('bill and bank cost searches keep their existing results', () => {
+  assert.equal(guideResults('help', 'subscription price')[0]?.id, 'subscriptions');
+  assert.equal(guideResults('help', 'compare prices')[0]?.id, 'negotiate-bills');
+  assert.equal(guideResults('help', 'bank charge')[0]?.id, 'wrong-charge');
+  assert.equal(guideResults('help', 'SimpleFIN fee')[0]?.id, 'simplefin');
+  for (const native of [false, true]) {
+    assert.equal(searchWorkspaceCommands('compare prices', native)[0]?.id, 'bill-negotiation');
+    assert.equal(searchWorkspaceCommands('bank fee', native)[0]?.id, 'import');
+    for (const query of ['tracked subscription prices', 'bank fees', 'Where can I get a free credit score without a credit card?',
+      'Get a free credit report', 'Do I need a credit card for SimpleFIN?', 'Can I connect my bank without Plaid?',
+      'Manage bank connections', 'transaction rules']) {
+      assert.ok(!guideResults('help', query).some(({ id }) => id === 'pricing'), query);
+      assert.ok(!searchWorkspaceCommands(query, native).some(({ id }) => id === 'pricing-guide'), query);
+    }
+  }
+});
+
+test('no-bank and manual rule guidance stays out of other workspace tasks', () => {
+  for (const query of ['Manage bank connections', 'bank connection interrupted', 'Can I connect my bank without Plaid?',
+    'statement import', 'pay my credit card', 'transfer between manual accounts', 'automatic savings rules']) {
+    assert.ok(!guideResults('help', query).some(({ id }) => id === 'manual-rules'), query);
+    for (const native of [false, true]) {
+      assert.ok(!searchWorkspaceCommands(query, native).some(({ id }) => id === 'no-bank-guide' || id === 'manual-rules-guide'), query);
+    }
+  }
 });
 
 test('Wallet statement help explains Apple Card file review and where payments belong', () => {

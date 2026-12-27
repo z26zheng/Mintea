@@ -145,6 +145,7 @@ test('manual rule review submits one exact saved-source request and follows the 
   const screen = view();
   screen.find('Button', 'Set up a rule').onPress();
   assert.ok(screen.find('Text', 'SHOP   NAME'));
+  assert.ok(screen.find('Text', 'Matches future manual entries and supported statement imports in this account. The description must match exactly, ignoring case and extra spaces. Existing transactions keep their saved details.'));
   assert.ok(screen.find('Text', 'Everyday · CAD · Money out'));
   assert.equal(screen.find('Button', 'Create rule').disabled, true);
   assert.equal(screen.find('Pressable', 'Unrelated'), undefined);

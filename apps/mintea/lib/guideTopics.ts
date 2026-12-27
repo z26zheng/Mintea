@@ -9,6 +9,7 @@ export type GuideTopic = {
   paragraphs: readonly string[];
   aliases?: string;
   exactAliases?: readonly string[];
+  exactMatchOnly?: boolean;
   command?: string;
   billGuide?: 'cancel' | 'negotiate';
   creditReportLinkLabel?: string;
@@ -22,9 +23,27 @@ const help: readonly GuideTopic[] = [
     id: 'manual', group: 'Getting started', title: 'Can I start without a bank connection?',
     aliases: 'free cash first setup manual add account plaid',
     paragraphs: [
-      'Yes. Choose Accounts → Add manual account. Pick the account type, enter its name and balance, then check who can see it. A checking or savings account is a good place to start.',
-      'Open the account and choose Record activity, or use Add transaction in Transactions. A manual balance is a separate reading. Update it in Accounts when your balance changes.',
+      'Yes. In Overview, choose Add manual account to enter a balance or Import statements to bring in your transactions. You can add a manual account while your file is open.',
+      'You can also add a manual account in Accounts. Pick its type, enter a name and balance, then check who can see it. Open the account and choose Record activity, or use Add transaction in Activity. A manual balance is a separate reading. Update it in Accounts when your balance changes.',
     ], command: 'add-account',
+  },
+  {
+    id: 'pricing', group: 'Getting started', title: 'How much does Mintea cost?', exactMatchOnly: true,
+    paragraphs: [
+      'Mintea is free to use today. You can create an account without a payment card. Manual accounts, statement imports, budgets, bills, savings goals, reports and data exports are included.',
+      'In Overview, choose Import statements or Add manual account. For a file, look for Download or Export transactions at your bank and choose CSV, OFX, QFX, QBO or CAMT.053. Pick the matching account or add a manual account, then review the entries before saving.',
+      'To organize future entries, open a saved purchase or deposit in a private manual cash, bank or credit card account. Under Organize, choose Set up a rule. Rules fill missing details on matching manual entries and supported statement imports in that account.',
+      'Bank connections are optional. Where available, SimpleFIN Bridge is a separate paid service.',
+    ], command: 'import',
+  },
+  {
+    id: 'manual-rules', group: 'Getting started', title: 'How do rules work without a bank connection?',
+    exactMatchOnly: true, exactAliases: ['transaction rules'],
+    paragraphs: [
+      'In Activity, open a saved purchase or deposit in a private manual cash, bank or credit card account you own. Under Organize, choose Set up a rule. Use the saved category or merchant, add a tag or flag matching entries for review.',
+      'Rules match future entries you record by hand or import from a supported statement file in that account. The description must match apart from capitalization and extra spaces. Your chosen category takes priority and existing transactions keep their saved details.',
+      'Open Transaction rules to manage saved rules. Sharing the account pauses its manual rules.',
+    ], command: 'transactions',
   },
   {
     id: 'import', group: 'Getting started', title: 'How do I bring in a statement?',
@@ -571,6 +590,7 @@ export function guideResults(kind: GuideKind, value: string, simplefinActivityAl
   return topics.flatMap((entry) => {
     const { title, terms, exactAliases } = index.get(entry)!;
     if (entry.id === preferred || exactAliases?.includes(phrase)) return [{ entry, score: Number.MAX_SAFE_INTEGER }];
+    if (entry.exactMatchOnly) return [];
     let score = 0;
     for (const word of words) {
       if (title.includes(word)) score += 4;

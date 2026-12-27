@@ -14,10 +14,49 @@ const cancelSubscription = { topic: 'subscriptions', command: 'bill-cancellation
 const negotiateBill = { topic: 'negotiate-bills', command: 'bill-negotiation' };
 const bankAlternatives = { topic: 'unsupported-bank', command: 'bank-alternatives-guide' };
 const simplefin = { topic: 'simplefin', command: 'simplefin-access' };
+const pricing = { topic: 'pricing', command: 'pricing-guide' };
+const noBank = { topic: 'manual', command: 'no-bank-guide' };
+const manualRules = { topic: 'manual-rules', command: 'manual-rules-guide' };
+const editRules = { topic: 'manual-rules', command: 'rules' };
+const statementImport = { topic: 'import', command: 'import' };
+const pricingRequests = new Set([
+  'pricing', 'mintea pricing', 'mintea price', 'price mintea', 'cost mintea', 'mintea cost',
+  'mintea subscription', 'mintea subscription cost', 'mintea subscription price',
+  'free plan', 'mintea free plan', 'what is free', 'whats free', 'what is free in mintea', 'whats free in mintea',
+  'free tier', 'mintea free tier', 'free features', 'mintea free features', 'free version', 'mintea free version',
+  'is there free plan', 'is there free tier', 'is there free version',
+  'what is included for free', 'whats included for free', 'what is included in free plan', 'whats included in free plan',
+  'is mintea free', 'is mintea free use', 'use mintea for free', 'use mintea without paying',
+  'much is mintea', 'much does mintea cost', 'what does mintea cost', 'does mintea cost anything',
+  'is mintea free or paid', 'does mintea have free plan', 'does mintea have free tier', 'does mintea charge',
+  'need pay use mintea', 'need pay for mintea', 'have pay for mintea', 'have pay use mintea',
+  'need credit card', 'need payment card', 'need credit card sign up', 'need payment card sign up',
+  'need credit card use mintea', 'need payment card use mintea', 'sign up without credit card', 'sign up without payment card',
+]);
+const noBankRequests = new Set([
+  'no bank connection', 'without bank connection', 'start without bank connection', 'use mintea without bank connection',
+  'bank connection required', 'is bank connection required', 'bank sync required', 'is bank sync required',
+  'need connect bank', 'have connect bank', 'need connect bank account', 'have connect bank account',
+  'need link bank', 'have link bank', 'need link bank account', 'have link bank account',
+]);
+const manualRulesRequests = new Set([
+  'free rules', 'mintea free rules',
+  'rules work without bank connection', 'use rules without bank connection', 'use rules without connecting bank',
+  'use rules without connecting bank account', 'use rules without linking bank', 'use rules without linking bank account',
+  'set up rule without bank connection', 'manual rules work with statement imports',
+]);
 
 /** @param {string} text Lowercase words separated by single spaces. */
 function serviceSearch(text) {
   const phrase = text.split(' ').filter((word) => !filler.has(word)).join(' ');
+  if (pricingRequests.has(phrase.replace(/^what s /, 'whats '))) return pricing;
+  if (noBankRequests.has(phrase) ||
+      /^(?:(?:use|start)(?: mintea)? |mintea )?without (?:(?:linking|connecting) )?bank(?: account)?$/.test(phrase)) return noBank;
+  if (/^(?:import|upload)(?: (?:bank )?(?:csv|files?|statements?|transactions?))? without (?:(?:linking|connecting) )?bank(?: account| connection| sync)?$/.test(phrase)) {
+    return statementImport;
+  }
+  if (/^(?:manage|edit|change|pause|resume|delete) (?:saved |manual (?:account |transaction )?)rules?$/.test(phrase)) return editRules;
+  if (manualRulesRequests.has(phrase) || /^(?:(?:free|private) )?manual (?:transaction |account )?rules?$/.test(phrase)) return manualRules;
   const bankRequest = phrase.replace(/^(?:what (?:is|are)|is there|are there|use|find) /, '');
   if (/^(?:plaid alternatives?|alternatives? plaid|(?:other|another|alternate|alternative|second) bank (?:providers?|connectors?|connection (?:methods?|options?)))$/.test(bankRequest) ||
       /^(?:connect|link) (?:bank(?: account)?|account) without plaid$/.test(phrase)) return bankAlternatives;
