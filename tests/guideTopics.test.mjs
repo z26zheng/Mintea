@@ -68,6 +68,13 @@ test('pricing searches open the free-use answer in Help on web and mobile', () =
   assert.equal(workspaceCommands.find(({ id }) => id === topic.command)?.href, '/import');
 });
 
+test('bank update help distinguishes a Plaid sync from reloading saved data', () => {
+  const answer = guideTopic('help', 'bank').paragraphs.join(' ');
+  assert.match(answer, /Refresh banks to sync transactions and check the latest balances available from Plaid/);
+  assert.match(answer, /pulling down on Overview or Accounts reloads the data already saved in Mintea/);
+  assert.match(answer, /Check your bank directly for current balances/);
+});
+
 test('plain split and purchase organization searches work in Help and the workspace', () => {
   for (const [id, queries] of [
     ['split-purchase', ['split transaction', 'How do I split a purchase?', 'Add split', 'edit transaction split']],

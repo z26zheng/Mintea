@@ -36,7 +36,7 @@ import { settingsBankDisconnectKey } from './settingsMutations';
 
 const offlineDisconnect = new Error('Connect to the internet before disconnecting your bank.');
 const unconfirmedDisconnect = 'Could not confirm this disconnection. Check its current status before trying again.';
-const refreshBalanceNote = 'Balances may still show the last available amounts.';
+const refreshBalanceNote = 'Syncs transactions and checks the latest balances available from Plaid. Check your bank for current amounts.';
 
 function LinkedBankAccounts({ item, fallback }: { item: BankConnection; fallback?: () => Text | null }) {
   const { client, sessionScope, isCurrentSession } = useAuth();
@@ -560,7 +560,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
       <View ref={topic === 'connections' && !bankTarget && !waitingForBankTarget ? targetRef : undefined} tabIndex={-1}>
         <View className="min-h-11 flex-row flex-wrap items-center justify-between gap-2">
           <SettingsHeading ref={connectionsHeading}>Connections</SettingsHeading>
-          {canSync ? <Button label={refresh.refreshing ? 'Refreshing banks…' : 'Refresh banks'} variant="ghost"
+          {canSync ? <Button label={refresh.syncingBanks ? 'Refreshing banks…' : 'Refresh banks'} variant="ghost"
             describedBy={refreshBalanceNoteId} accessibilityHint={Platform.OS === 'web' ? undefined : refreshBalanceNote}
             onPress={refresh.refresh} disabled={busy || refresh.refreshing} /> : null}
         </View>
