@@ -1,8 +1,9 @@
 # Verify production Auth email
 
 For a local design review, run this from the repository root with Node 22.
-Choose a new output path outside the checkout. The gallery contains all ten
-Auth templates, both address-change contexts and six product message examples.
+Choose a new output path outside the checkout. The 19 previews cover all ten
+Auth templates, including separate previews for the two address-change inboxes,
+two Family access notices and six product examples.
 Switch between desktop and phone widths or expand a plain text version.
 The sample links are inert. No mail account, credentials or network required.
 
@@ -15,15 +16,17 @@ for the delivery schedule, limits and required financial notices.
 
 ### Local rehearsal
 
-The December 27 candidate rendered all 17 examples in WebKit at desktop,
+The December 27 candidate rendered all 19 examples in WebKit at desktop,
 390-pixel and 320-pixel widths. A loopback GoTrue v2.200.0 and PostgreSQL
-17 rehearsal loaded the candidate templates and captured 35 messages at a
-local SMTP sink. Five runs covered password recovery, authenticator enrollment
-and discard, both email-change confirmation orders, confirmation resend and
-the iOS and Android return handlers. Both address changes produced a single
-notice to the previous inbox. This exercise used fictional recipients.
-Hosted domain authentication, inbox placement, invitations, provider linking
-and actual signed-device behavior require separate evidence.
+17 rehearsal validated 42 messages at a local SMTP sink. Seven runs covered
+password recovery, authenticator enrollment, verified removal and discard,
+both email-change confirmation orders, confirmation resend, iOS and Android
+return handlers, invitation acceptance and linking and unlinking a simulated
+identity provider. Each address change produced a single notice to the
+previous inbox. Accepting an invitation led to instructions for a fresh
+password reset and rejected reuse of the invitation. These runs used
+fictional recipients. Verify hosted domain authentication, inbox placement,
+real provider callbacks and signed-device behavior separately.
 
 ### Production configuration
 

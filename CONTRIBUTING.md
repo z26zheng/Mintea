@@ -276,6 +276,26 @@ completed cleanup and verifies the remaining member’s ledger and subscriptions
 It simulates connection acknowledgements and authentication. It never
 contacts a hosted account, a bank or an identity provider.
 
+### Optional local email delivery checks
+
+Use the same disposable database tools as the deletion check. Install Deno
+and cache the workers' dependencies first. The worker test runs with
+cached dependencies and network access limited to loopback.
+
+```sh
+deno cache --no-lock --node-modules-dir=none supabase/functions/notification-dispatch/index.ts supabase/functions/notification-email-feedback/index.ts
+MINTEA_LOCAL_LEDGER_QA=1 MINTEA_LOCAL_MAIL_WORKERS=1 node --experimental-strip-types --test --test-concurrency=1 \
+  tests/notificationDispatchLocal.test.mjs tests/accessNoticesLocal.test.mjs tests/notificationWorkersLocal.test.mjs
+```
+
+The fixtures exercise the actual dispatch and feedback handlers with
+fictional Auth and Resend responses. They cover competing claims, limits,
+membership and consent changes, one-click unsubscribe, lost replies,
+delayed signed complaints and bounces. No external inbox or key is needed.
+See [Auth email](docs/AUTH_EMAIL.md) for the preview gallery and
+[delivery checks](docs/roadmap/P11-notifications.md#customer-email-release-plan)
+for the separate hosted rehearsal.
+
 ### Optional local ledger integration check
 
 Use the same local database binaries for the ledger check.

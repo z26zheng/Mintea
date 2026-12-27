@@ -2004,20 +2004,32 @@ For Stripe, Apple and Google, also [reconcile sales, refunds and receipts](FINAN
 against the corresponding payout and bank posting. The examples always
 hold. These offline checks neither send messages nor enable delivery.
 
-Keep notification email paused during the upgrade. After verifying the
+Keep both dispatchers paused during the upgrade. After verifying the
 sending domain, feedback signature, suppression and test recipient, configure
-`RESEND_API_KEY`, `EMAIL_FROM` and the approved reply address in the Edge
-environment. Set `RESEND_NOTIFICATION_WEBHOOK_SECRET` for feedback and an
+`RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_REPLY_TO` and the approved public
+`MINTEA_APP_URL` in the Edge environment. Set `RESEND_NOTIFICATION_WEBHOOK_SECRET` for feedback and an
 independent `MINTEA_ALERT_UNSUBSCRIBE_SECRET` of 32 random bytes encoded
 as 64 hex characters. Keep these settings out of clients and logs.
 Verify that `SUPABASE_URL` is the same project's public HTTPS origin and
 that the [unsubscribe checks](roadmap/P11-notifications.md#optional-mail-budget)
-pass. Test both signed headers in a received message. Dispatch requires
-both `MINTEA_NOTIFICATION_EMAIL_ENABLED=true` and `EMAIL_DELIVERY_MODE=send`.
-A paused or log-only dispatch returns HTTP 503 with a 60-second retry
-interval and leaves queued messages untouched. Review pending reminders
-before enabling the schedule. Native push has separate configuration and
-consent. Follow the [delivery checklist](roadmap/P11-notifications.md).
+pass. Test both signed headers in a received optional message. Keep
+tracking off. Verify the original recipient and delivery tag on signed
+feedback, including after an interrupted send. Both paths require
+`EMAIL_DELIVERY_MODE=send` plus their own switch.
+
+| Path | Additional switch | Verification |
+|---|---|---|
+| `POST /functions/v1/notification-dispatch/access` | `MINTEA_ACCESS_EMAIL_ENABLED=true` | Only a protected scheduler with service authorization may call this route. Start with one five-job page per minute. Verify [Family access checks](roadmap/P11-notifications.md#family-access-notices) with optional mail off. |
+| `POST /functions/v1/notification-dispatch` | `MINTEA_NOTIFICATION_EMAIL_ENABLED=true` | A signed-in request processes only that member. A protected scheduler follows the returned cursor across opted-in members. Verify quiet hours, renewed consent, weekly timing and both rolling caps. |
+
+A paused or log-only authorized dispatch returns HTTP 503 with a 60-second
+retry interval and leaves queued messages untouched. Inspect pending jobs
+before enabling either schedule. Confirm Auth still works with both paused.
+Keep signed feedback and one-click unsubscribe reachable. Schedule a separate
+daily service-role call to `public.prune_notification_email_history()` even
+when sending is off. Follow the [cleanup limits](roadmap/P11-notifications.md#optional-mail-budget)
+until the backlog clears. No scheduled jobs are installed by these migrations.
+Native push requires separate configuration and consent.
 
 ## Recovery
 
