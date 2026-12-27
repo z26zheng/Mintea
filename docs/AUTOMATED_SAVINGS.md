@@ -110,7 +110,10 @@ transfer for this check.
   `{"provider":"dwolla-sandbox"}`. It supplies both the service-role bearer
   credential and `x-mintea-savings-worker-secret`, matching the server-side
   `MINTEA_SAVINGS_WORKER_SECRET`. Use a five-minute cadence. Requests handle
-  bounded batches and return aggregate counts.
+  bounded batches and return aggregate counts. Dwolla Sandbox passes verify
+  application access before staging work or refreshing the heartbeat, even
+  when the work queue is empty. Failed access verification returns a non-2xx
+  response. An existing heartbeat expires on its normal schedule.
 - The scheduler stages one occurrence per rule and calendar date. Before
   authorizing a submission, Postgres rechecks ownership, current workspace,
   approved accounts and goal link, program status, schedule, pending
@@ -239,26 +242,64 @@ matching funding sources, including fresh checking availability. Remove
 days. Renewal requires new evidence and the enrollment check. Renewing an
 expired or revoked account binding also requires a new schedule authorization.
 
+### Check or invoke the deployed worker
+
+For a hosted worker command, obtain `EXPECTED_SUPABASE_ORIGIN` from the
+intended project's settings independently of the `SUPABASE_URL` you loaded
+with the service credential. Pass the exact origin with no trailing slash.
+The operator sends credentials only if the two origins match. Loopback worker
+commands can omit `--project-origin`.
+
+```sh
+savings_operator check-worker --project-origin "$EXPECTED_SUPABASE_ORIGIN"
+```
+
+The check authenticates to the deployed worker and checks its enabled flag,
+configured Dwolla application credentials and the Sandbox API root. If the
+expected Dwolla Sandbox application account UUID is known, set
+`MINTEA_DWOLLA_SANDBOX_ACCOUNT_ID` in the worker environment to require an
+exact account match. The worker checks the ID in the root's account link
+without opening it. The same gate applies to scheduled invocations. The check
+leaves the database and heartbeat untouched. It covers application access,
+while enrollment and transfer behavior require separate verification.
+
+Direct callers can send an authenticated POST with `{"mode":"check"}` and
+the same two credentials used by the scheduler. Omit `provider` so older
+deployments reject the request. A successful check returns
+`{"environment":"sandbox","status":"verified"}`. The operator check exits 1
+when verification fails. Run the check after deploying this worker version
+before using the updated `run` command, which expects its summary fields.
+
 Once an enrolled workspace has a healthy worker, the user can open a private
 synced goal, link the enrolled savings account and review a schedule. The
 owner authorizes each schedule in the app. Attestation and enrollment alone
 give the worker no consent to debit the checking account.
 
 ```sh
-savings_operator run --provider dwolla-sandbox
+savings_operator run --provider dwolla-sandbox --project-origin "$EXPECTED_SUPABASE_ORIGIN"
 
 savings_operator revoke --household "$HOUSEHOLD_ID" --owner "$OWNER_ID" \
   --customer "$CUSTOMER_ID" --attestation "$ATTESTATION_ID"
 ```
 
-The `run` command makes one worker request and exits with aggregate counts.
-Exit 1 means the invocation could not be verified. Exit 2 means the invocation
-reported uncertain outcomes. Inspect `review` and let normal recovery
-reconcile those occurrences. Exit 0 means the pass reported no new uncertainty.
-Use `--provider simulator` for the loopback simulator. The command can be
-invoked by an operator's existing scheduler. Enrollment revocation closes
-future authorization for that customer while previously authorized transfers
-continue through reconciliation. It requires the current attestation UUID.
+The `run` command makes one worker request and prints aggregate counts. The
+`submitted` field counts attempts to submit through the adapter, including
+attempts that stop before a transfer POST. The `reconciled` field counts
+lookup attempts. The `unsuccessful` field counts failed and returned
+observations. A pass can report both unsuccessful and uncertain results.
+An empty or skipped pass may exit successfully.
+
+- Exit 0 means the pass reported no failed, returned or uncertain observations.
+- Exit 1 means the invocation or its summary could not be verified.
+- Exit 2 means the pass reported uncertainty. Inspect `review` and let normal
+  recovery reconcile those occurrences.
+- Exit 3 means the pass reported a failed or returned observation and no
+  uncertainty.
+
+Use `--provider simulator` for the loopback simulator. An existing scheduler
+can invoke the command. Enrollment revocation closes future authorization for
+that customer while previously authorized transfers continue through
+reconciliation. It requires the current attestation UUID.
 
 ### Evidence-backed recovery
 
@@ -297,8 +338,18 @@ synthetic users, testing enrollment, reservation, the scheduled worker,
 timeout reconciliation and ledger isolation without connecting to a bank.
 
 ```sh
-node --experimental-strip-types --test tests/automatedSavingsMigration.test.mjs
+node --experimental-strip-types --test --test-concurrency=1 tests/automatedSavingsMigration.test.mjs
 ```
+
+To run just the Dwolla lifecycle case, add
+`--test-name-pattern='Sandbox operator and worker'` before the test file.
+It runs the operator, Edge handler, and database authorization against a
+fake Dwolla transport. The fake provider accepts one transfer and drops the
+reply. After enrollment is revoked, the worker recovers the transfer by
+correlation and waits for both linked legs to settle. The fixture checks that
+there is one transfer POST and no change to Mintea balances or transactions.
+This verifies Mintea's lifecycle offline. Live Sandbox proof requires an
+authorized test customer with two eligible synthetic funding sources.
 
 For a local UI exercise, start an isolated Supabase CLI project and connect the
 app to its loopback URL. Create a synthetic Mintea user and two owned, manual

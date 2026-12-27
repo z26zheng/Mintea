@@ -131,6 +131,9 @@ export async function prepareCsvImport(
       throw new Error('Reviewed categories are currently unavailable. Your import was not saved.');
     }
     if (simplefin) {
+      if (error.code === 'PT503') {
+        throw new Error('SimpleFIN imports are paused. Check Activity for earlier saves. When access resumes, refresh your preview.');
+      }
       if (error.code === '40001') throw new Error('The SimpleFIN preview or destination changed. Refresh your preview and check the account.');
       throw new Error('Could not verify this SimpleFIN review. Check Activity and refresh your preview.');
     }

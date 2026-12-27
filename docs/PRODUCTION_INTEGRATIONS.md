@@ -1,0 +1,116 @@
+# Production integrations
+
+December 27, 2026 · [Roadmap](PRODUCT_ROADMAP.md) · [Release procedure](RELEASE.md) · [Store disclosures](store/privacy-worksheet.md)
+
+## Can a customer use these services today?
+
+Plaid is the only automatic bank feed in Mintea. The existing site uses an
+earlier release. The current candidate has no production Mastercard, MX,
+credit bureau, automated savings or staffed bill service. A reader can
+still track balances, import statements, record scores, plan savings and
+prepare a bill request in the development build.
+
+**Mastercard Open Finance US cannot fetch real customer data for Mintea.**
+The project showed **Sandbox ready** and **Production not requested**.
+Mastercard accepted the company details. The submitted compliance and due
+diligence application shows **Pending Mastercard review**. The project’s
+production request was disabled at the last project check. Company approval,
+product access and each customer’s consent are three separate decisions.
+
+## Order of work
+
+1. **Verify the operator and the product.** The business owner confirms the
+   organization, approved use case, audience, data sources, countries, pricing
+   and support contacts with each provider. Record product-level production
+   approval, scope and renewal dates privately. Keep test and live credentials
+   separate. Only the server that needs a live secret should receive it.
+2. **Prepare the release.** Engineering verifies the hosting terms, deployment
+   permissions, recovery procedure, site, Auth returns, delivery and deletion.
+   Check the exact deployed revision before enabling a capability. Keep the
+   public experience usable with each optional integration off.
+3. **Demonstrate the full lifecycle with fictional data.** Exercise denied
+   consent, expired credentials, revocation during a request, a provider
+   outage, a lost reply and a second reader. Verify amounts, dates, ownership,
+   duplicate prevention and the outcome after account deletion. Test both
+   signed clients and web for every surface that will offer the feature.
+4. **Run a limited pilot only after approval.** Restrict the first release
+   to an approved account, market and product. Show the provider, cost,
+   information disclosed, purpose, retention and stop instructions before
+   asking for consent. Use a separately authorized participant and the
+   minimum data needed. A commercial agreement alone grants no user consent.
+5. **Expand one service at a time.** Verify alerts, rate limits and a spend
+   ceiling that preserves free access. Rehearse disabling new work while
+   continuing cleanup, revocation and reconciliation. Record the release
+   owner, tested revision, date, redacted evidence and rollback result.
+   Repeat after credentials, provider terms, scopes or client behavior change.
+
+## Financial services
+
+| Integration | Evidence on December 27 | What unlocks production |
+|---|---|---|
+| **Plaid** | The existing workspace has an individual [Trial](https://plaid.com/docs/account/billing/#trial-plans) that can access real banks. Removing an Item does not restore the trial slot. [Transport checks](PLAID_TRANSPORT.md) use fictional responses. | Verify business eligibility, branding, product approval, cost of existing Items, redirects, Android package and webhooks before expanding access. Verify explicit secrets per environment. Exercise a signed web and mobile return, reconnect, correction, removal and account deletion. Preserve the original Item environment for cleanup. |
+| **Mastercard Open Finance US / Finicity** | [One fictional FinBank checking account](INSTITUTION_COVERAGE.md#verify-mastercard-testing-access) returned seven posted credits in 30 days. [Selected-row rehearsal](FINBANK_REVIEW.md) uses a disposable ledger. | Finish due diligence, request the exact production products and obtain approval for the planned data use. Follow the [bank checks below](#mastercard-and-other-bank-connections). |
+| **MX** | A developer inquiry was sent. Access to an approved Integration tenant remains unconfirmed. [The reader](MX_INTEGRATION.md) has simulated coverage. | Obtain Integration access and any IP allowlisting. Verify catalog entries against actual test account types, consent, freshness and price. Obtain separate production product approval before a pilot. |
+| **SimpleFIN Bridge** | [Reviewed imports](roadmap/P8-connectivity.md#preview-through-simplefin-bridge) are gated. Bridge has its own paid subscription. Local fixtures cover preview, overlap, posting receipts and a [pause during review](SIMPLEFIN_ACTIVITY.md). | Verify an authorized Bridge account, setup code exchange, retention, cooldown, disconnect and provider-side revocation. Rehearse the database and worker pause together. A pilot user or a beta hostname can still reach real data. Keep free file imports available. |
+| **Teller** | Offline enrollment and ledger rehearsals only. Developer access remains unconfirmed. | Verify onboarding, environment and certificates, supported institutions, signed callbacks, retention and cost. Development can access real banks. Use Sandbox for fictional tests. |
+| **Spinwheel and credit bureaus** | Sandbox application access passed. The [credit flow](CREDIT_CENTER.md#test-reports) is restricted to a simulator or test service. Manual credit history is separate. | Obtain written product and bureau access. Confirm permissible purpose, disclosures, consumer authorization, identity checks, model and inquiry type, disputes, retention and deletion with the provider and compliance reviewer. Verify recovery with an authorized test recipient first. Implement and review a separate live adapter. |
+| **Dwolla** | [Sandbox application access](AUTOMATED_SAVINGS.md#verify-dwolla-sandbox-api-access) passed. An offline test recovered a lost transfer response and checked settlement of both legs. | Repeat with a [test customer](https://developers.dwolla.com/docs/testing), two distinct same-owner funding sources, balance eligibility, returns and no duplicate debit after an interrupted reply. Confirm production program approval, KYC, limits, authorization records, fraud controls, reconciliation and dispute handling. Add a separate live processor only after approval. |
+| **ApexEdge and bill concierge** | Partner inquiry acknowledged. Self-service guides and the private case workflow exist. Staffed service is closed. | Confirm contracted services, merchant coverage, fees, cancellation authority, quote terms, revocation and escalation. [Verify staffing and approved procedures](ASSISTED_BILLS.md#operator-readiness-review) and complete a test handoff through to owner confirmation before opening intake. |
+
+### Mastercard and other bank connections
+
+1. Check the existing [company verification](https://developer.mastercard.com/platform/documentation/account-management/company-verification/)
+   request for a decision or an information request. The Open Banking
+   Recipient application has been submitted. Resolve any outstanding questions
+   on that request before applying for production on the existing project.
+2. Capture approval for the exact US Connect, account and transaction products
+   needed. Verify the distinction between testing and active customers against
+   the [Open Finance US guide](https://developer.mastercard.com/open-finance-us/documentation/quick-start-guide/).
+   A shared host or working partner token alone cannot identify a live grant.
+   Keep the existing testing reader restricted to fictional identities.
+3. Compare actual accounts at named institutions against a documented
+   [Plaid gap](INSTITUTION_COVERAGE.md). Check at least one known withdrawal
+   and credit, a page boundary, pending-to-posted changes, later corrections
+   and an interrupted refresh. Compare balances and transaction dates against
+   independently verified source records. An observed window supplies no
+   reliable synchronization checkpoint.
+4. Before offering an alternate provider, bind the connection and consent to
+   the reader and household. Recheck permission on every refresh. Give each
+   provider its own account and posting identities. Detect existing links,
+   preserve manual edits, and hold ambiguous duplicates for review. Confirm
+   saved counts after a lost reply. Test reconnect, remote revocation, local
+   removal, retention and account deletion before expanding the pilot.
+
+## Services shared by web and mobile
+
+The [deployment diagnostic](RELEASE.md#inspect-the-deployed-integrations)
+compares all 17 worker revisions and the database marker with one Git
+commit. It reports public Auth flags even on an older installation.
+Confirm delivery and each provider's access independently.
+
+| Integration | Evidence on December 27 | Release check and fallback |
+|---|---|---|
+| **Supabase Database, Auth and Storage** | The earlier hosted backend is active. The candidate passed local upgrade, visibility, receipt and deletion rehearsals. | [Verify recovery and the hosted cutover](RELEASE.md#before-the-first-upgrade), restricted deployment access, all worker revisions, server-side household isolation, file access, retention and deletion. Keep the previous client active until the new contract is confirmed. |
+| **Google and Apple sign-in** | Email confirmation and Google sign-in are enabled on the hosted project. Apple sign-in is off. Six custom-site and three native email returns were verified. The older site remains the Auth default. | Verify consent screens, audience, callbacks, email and recovery on the approved hosts and signed builds. Check account switching, MFA and stale returns. Gate iOS social sign-in on [Apple token revocation](STORE_BUILDS.md#native-provider-sign-in). Preserve email sign-in. |
+| **ImprovMX, Resend and Auth SMTP** | Both named incoming addresses received tests. Resend shows the sending domain verified. Custom Auth SMTP is off. The Resend feedback webhook is absent. | Use separate least-privilege credentials per purpose. Test the support reply address and [Auth templates](../README.md#transactional-email) with a controlled external inbox. Verify bounce, complaint and retry handling before product mail. Keep [welcome mail](WELCOME_EMAIL.md) paused pending durable receipts and feedback. |
+| **Expo push, APNs and FCM** | Enrollment and dispatch code exist. Store credentials, delivery and receipts remain unverified. | Verify [project and device binding](roadmap/P11-notifications.md#native-push-release-checks), consent, token replacement, scheduler and receipt handling. Keep in-app alerts available when delivery is off. |
+| **Photon, US Census and RentCast** | The candidate requires a separate server opt-in per provider. Searches and estimates can transmit a street address. | Confirm usage rights, privacy terms, upstream query logging, budget and global quotas. Test consent withdrawal, timeout and throttling. Keep manual addresses and values available. |
+| **ECB reference rates and investments** | The FX importer uses public data. Holdings and prices use manual entries or files. | Confirm reuse rights, backfill, update cadence and stale-rate alerts before relying on combined values. Obtain separate approval and verify corrections before adding live quotes or a holdings feed. |
+| **Receipts and Apple Wallet** | Receipt recognition runs locally on both platforms. Saving a file sends it to private Storage. Optional Wallet review stays on device. | Validate access after a reader change, deletion, offline behavior and signed file pickers. Verify the optional entitlement and user-selected data on a supported iPhone before enabling Wallet. Physical tests remain deferred. |
+| **Search and diagnostics** | Workspace search and Ask Mintea run locally. Activity search sends text and filters to Supabase. | Verify log retention, signed application traffic and SDK disclosures against the [privacy worksheet](store/privacy-worksheet.md). Exclude search text, identifiers and financial values from diagnostics. |
+| **Vercel, DNS and public pages** | Search Console and Play verified the domain. Both public hosts still serve the older client. | Confirm [hosting eligibility](RELEASE.md) for business use. Verify both hosts, support, privacy, signed-out deletion, auth returns and the exact published revision. Preserve mail and ownership records. |
+| **Expo EAS, Apple and Google Play** | All six EAS production settings matched after reload. Apple is processing enrollment. Google is reviewing identity. | Complete phone verification when enabled. Verify the seller, signing, privacy and financial declarations, reviewer access and exact artifacts through [store submission](STORE_SUBMISSION.md). A build or a verified domain alone does not publish an app. |
+
+## Evidence and operating limits
+
+Record only the capability, scope, decision, date and next check here. Keep
+provider references, credentials, business records, verification links,
+customer consent receipts and any raw responses in the appropriate private
+system. Do not store production provider secrets in the mobile build, website,
+repository or test fixtures.
+
+When an integration fails, stop new enrollment and high-risk operations.
+Preserve read-only history and required cleanup. Reconcile unknown outcomes
+before another attempt. Keep file import, manual tracking and self-service
+guides available while the service is paused. Recheck support and deletion
+paths after every change.

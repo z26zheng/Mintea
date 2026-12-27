@@ -22,6 +22,7 @@ function store(caller: Caller, sessionId: string, assurance: string): Store {
         p_calendar: null,
       }));
     if (error?.code === '54000') throw new SimplefinBridgeError('rate_limited');
+    if (error?.code === 'PT503') throw new HttpError(503, 'SimpleFIN activity is paused. You can still import a statement.');
     if (error?.code === '42501') throw new HttpError(403, 'Verify the signed-in account.');
     if (error || !data || typeof data !== 'object' || Array.isArray(data)) {
       throw new HttpError(409, 'Recheck the connection before continuing.');

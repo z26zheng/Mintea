@@ -1,12 +1,25 @@
 # Mintea product roadmap
 
-Updated December 27, 2026. [Product and design review](PRODUCT_REVIEW.md) · [Competitive comparison](COMPETITIVE_GAP_ANALYSIS.md) · [Delivery order](CAPABILITY_SEQUENCE.md)
+Updated December 27, 2026. [Product and design review](PRODUCT_REVIEW.md) · [Competitive comparison](COMPETITIVE_GAP_ANALYSIS.md) · [Delivery order](CAPABILITY_SEQUENCE.md) · [Production integrations](PRODUCTION_INTEGRATIONS.md)
 
 ## What a household should be able to do
 
 **Mintea is free for now.** A person should be able to try it, track accounts, review a week of spending, plan for bills and export their own history without buying a subscription. No trial, card collection or purchase gate belongs in the current release. P12 and P13 preserve earlier design work in case that decision changes.
 
 The weekly check-in is the test. Can I tell what changed, whether I have room in my plan and what needs attention before the next payday? Can I open the rows behind each answer, correct a mistake and see all affected totals update? Does the answer stay correct for a partner with different account access?
+
+## Release priority · Verify every production integration
+
+Start with the services every reader needs. Verify recovery, hosting
+eligibility, sign-in and email delivery, support and account deletion on
+the exact release. Check each bank, bureau, payment processor and bill
+partner separately before making a customer promise.
+
+| Milestone | Exit condition |
+|---|---|
+| [Shared services](PRODUCTION_INTEGRATIONS.md#services-shared-by-web-and-mobile) | The public pages, auth returns, private storage, email and deployed APIs work together on the intended build. Verify each optional channel before turning it on. |
+| [Account access](PRODUCTION_INTEGRATIONS.md#financial-services) | The provider confirms the commercial use, specific production products, geography, permissions and pricing. Record which institutions and account types actually work. |
+| [Customer pilot](PRODUCTION_INTEGRATIONS.md#order-of-work) | A consenting participant can connect, review, correct, revoke and delete. Confirm service-specific failures, costs, support, reconciliation and a safe stop before widening access. |
 
 ## Everyday tasks come first
 
@@ -20,12 +33,10 @@ Plaid remains the only automatic bank feed. [Coverage checks](INSTITUTION_COVERA
 
 **Can Mintea connect a real bank through Mastercard?** No. On December 27,
 the Open Finance project showed **Sandbox ready** and **Production not
-requested**. Mastercard requires [company verification](https://developer.mastercard.com/platform/documentation/account-management/company-verification/)
-first. Next, obtain production permission for the exact US products, verify
-the price and customer consent flow, then test connection, refresh,
-duplicate handling, revocation and deletion in a restricted pilot. Keep
-customer access disabled until those checks pass. Repeat the approval and
-end-to-end checks for every external integration.
+requested**. Mastercard accepted the company details. The submitted due
+diligence application shows **Pending Mastercard review**. Production
+product approval is a separate step. The [bank rollout](PRODUCTION_INTEGRATIONS.md#mastercard-and-other-bank-connections)
+covers verified coverage gaps, consent, data accuracy and revocation.
 
 **When can I install it?** Apple is reviewing the organization. Google
 Play verified the contact mailboxes and organization website, received
@@ -531,7 +542,8 @@ currency warning above a recognizable header requires a fresh export.
 [Statement import](roadmap/P8-connectivity.md#review-a-bank-statement)
 
 **Keep bank imports unique.** A [SimpleFIN review](roadmap/P8-connectivity.md#preview-through-simplefin-bridge)
-can approve new transactions for up to two hours. Private receipts prevent
+can approve new transactions for up to two hours. A [service pause](SIMPLEFIN_ACTIVITY.md)
+expires unsaved reviews. Private receipts prevent
 a second import of a saved posting, including after an edit or deletion.
 If the bank changes the date, amount, currency or displayed description,
 compare the change with Activity before correcting the saved transaction.
@@ -543,7 +555,7 @@ before importing again.
 The [Teller rehearsal](roadmap/P8-connectivity.md) now separates preview,
 confirmation and read-only recovery. It uses fictional responses.
 
-The release contains 286 migrations plus three earlier records on a Family
+The release contains 287 migrations plus three earlier records on a Family
 preview installation. In an earlier rehearsal, a local database restored an encrypted
 22-record Family fixture and upgraded it to 272 records. The local checks
 passed 35 ledger and six account-deletion scenarios. Both preview and

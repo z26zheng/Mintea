@@ -141,6 +141,10 @@ It wrote nothing to Mintea. This verifies the reader against FinBank.
 Debit signs, page boundaries and real institution coverage still need
 independent checks.
 
+The [reviewed import rehearsal](FINBANK_REVIEW.md) uses fictional postings
+and a disposable database. Follow the [production plan](PRODUCTION_INTEGRATIONS.md#mastercard-and-other-bank-connections)
+before implementing customer access.
+
 Use the [access check](../scripts/check-finicity-access.mjs) only from an operator
 workspace with an approved Mastercard Open Finance US Sandbox project and an
 existing, approved fictional testing customer. Confirm the project and customer

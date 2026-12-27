@@ -92,7 +92,7 @@ const response = (path: string) => new Response(null, { status: 201, headers: { 
 function mock(changes: Record<string, unknown> = {}, now: () => number = () => Date.parse(instant)) {
   const calls: { path: string; init: RequestInit }[] = [];
   const routes: Record<string, unknown> = {
-    '/token': { access_token: 'fake-sandbox-token', token_type: 'Bearer' },
+    '/token': { access_token: 'fake-sandbox-token', token_type: 'Bearer', expires_in: 3600 },
     [customer]: owner,
     [list]: funds(walletAccount, account(3), account(4)),
     [funding(3) + '/balance']: available,
@@ -125,9 +125,22 @@ function mock(changes: Record<string, unknown> = {}, now: () => number = () => D
   });
   return { processor, calls, violations, posts: () => calls.filter((c) => c.path === '/transfers') };
 }
+
+Deno.test('a checked session reuses its verified token for correlation recovery and never posts a transfer', async () => {
+  const { processor, calls, violations } = mock({
+    '/': Response.json({ _links: { account: item('/accounts/' + uuid(20)) } }, {
+      headers: { 'Content-Type': 'application/vnd.dwolla.v1.hal+json' },
+    }),
+  });
+  equal(await processor.verifyAccess(uuid(20)), { environment: 'sandbox', status: 'verified' });
+  equal(await processor.lookup(intent, null), { state: 'settled', transferId: uuid(5) });
+  equal(calls.map(({ path }) => path), ['/token', '/', list, history, leg(5), leg(6)]);
+  equal(violations, []);
+});
+
 Deno.test('Dwolla OAuth bearer token types are case insensitive, with a canonical authorization header', async () => {
   for (const token_type of ['bearer', 'Bearer', 'BEARER', 'bEaReR']) {
-    const { processor, violations, posts } = mock({ '/token': { access_token: 'fake-sandbox-token', token_type } });
+    const { processor, violations, posts } = mock({ '/token': { access_token: 'fake-sandbox-token', token_type, expires_in: 3600 } });
     equal(await processor.verifyCustomer(intent.customerReference), true);
     equal(await processor.verifyEnrollment(intent), true);
     equal(await processor.lookup(intent, uuid(5)), { state: 'settled', transferId: uuid(5) });
@@ -137,7 +150,7 @@ Deno.test('Dwolla OAuth bearer token types are case insensitive, with a canonica
 });
 Deno.test('Malformed OAuth types and other schemes stop at the token endpoint', async () => {
   for (const token_type of [undefined, null, 1, ['Bearer'], 'Basic', ' bearer', 'Bearer ', 'Bearer Extra']) {
-    const { processor, calls } = mock({ '/token': { access_token: 'fake-sandbox-token', token_type } });
+    const { processor, calls } = mock({ '/token': { access_token: 'fake-sandbox-token', token_type, expires_in: 3600 } });
     equal(await processor.verifyCustomer(intent.customerReference), false);
     equal(calls.map(({ path }) => path), ['/token']);
   }
@@ -291,7 +304,7 @@ Deno.test('Unverified, revoked, duplicate and substituted banks fail closed befo
   for (
     const patch of [
       { '/token': new Response(null, { status: 403 }) },
-      { '/token': { access_token: 'fixture token', token_type: 'Bearer' } },
+      { '/token': { access_token: 'fixture token', token_type: 'Bearer', expires_in: 3600 } },
       { [customer]: { ...owner, status: 'unverified' } },
       { [customer]: { ...owner, type: 'business' } },
       { [customer]: { ...owner, id: uuid(12) } },

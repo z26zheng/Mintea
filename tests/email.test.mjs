@@ -40,7 +40,7 @@ test('sendEmail keeps secrets server-side and sends HTML plus plaintext', async 
       subject: 'Welcome',
       html: '<p>Welcome</p>',
       text: 'Welcome',
-      idempotencyKey: 'welcome/user-123',
+      idempotencyKey: 'notification/event-123',
     },
     {
       config: {
@@ -64,7 +64,7 @@ test('sendEmail keeps secrets server-side and sends HTML plus plaintext', async 
   assert.equal(request.init.signal.aborted, false);
   assert.equal(request.url, 'https://api.resend.com/emails');
   assert.equal(request.init.headers.Authorization, 'Bearer server-secret');
-  assert.equal(request.init.headers['Idempotency-Key'], 'welcome/user-123');
+  assert.equal(request.init.headers['Idempotency-Key'], 'notification/event-123');
   assert.equal(request.init.headers['User-Agent'], 'Mintea/transactional-email');
   assert.deepEqual(JSON.parse(request.init.body), {
     from: 'Mintea <notifications@example.com>',
@@ -116,7 +116,7 @@ test('sendEmail is log-only without contacting Resend when configured for local/
         subject: 'Welcome',
         html: '<p>Welcome</p>',
         text: 'Welcome',
-        idempotencyKey: 'welcome/e2e',
+        idempotencyKey: 'notification/e2e',
       },
       {
         config: { deliveryMode: 'log' },
@@ -135,7 +135,7 @@ test('sendEmail is log-only without contacting Resend when configured for local/
   }
 });
 
-test('sendEmail surfaces provider failures without discarding the status', async () => {
+test('sendEmail preserves the failure status and discards provider diagnostics', async () => {
   await assert.rejects(
     sendEmail(
       {
@@ -143,12 +143,12 @@ test('sendEmail surfaces provider failures without discarding the status', async
         subject: 'Welcome',
         html: '<p>Welcome</p>',
         text: 'Welcome',
-        idempotencyKey: 'welcome/user-123',
+        idempotencyKey: 'notification/event-123',
       },
       {
         config: { apiKey: 'server-secret', from: 'Mintea <x@example.com>' },
         fetcher: async () =>
-          new Response(JSON.stringify({ message: 'Domain is not verified' }), {
+          new Response(JSON.stringify({ message: 'Private diagnostic for person@example.com' }), {
             status: 422,
             headers: { 'Content-Type': 'application/json' },
           }),
@@ -157,7 +157,7 @@ test('sendEmail surfaces provider failures without discarding the status', async
     (error) =>
       error instanceof EmailDeliveryError &&
       error.status === 422 &&
-      error.message === 'Domain is not verified',
+      error.message === 'Email provider returned 422',
   );
 });
 

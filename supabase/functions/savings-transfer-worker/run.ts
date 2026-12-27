@@ -50,7 +50,7 @@ export async function runSavingsWorker(
 ) {
   const maxJobs = 8;
   const stopAt = Date.now() + 25_000;
-  const counts = { staged: await store.stage(provider), submitted: 0, reconciled: 0, skipped: 0, uncertain: 0 };
+  const counts = { staged: await store.stage(provider), submitted: 0, reconciled: 0, skipped: 0, uncertain: 0, unsuccessful: 0 };
   for (let index = 0; index < maxJobs && Date.now() < stopAt; index += 1) {
     const work = await store.claim(provider);
     if (!work) break;
@@ -78,6 +78,7 @@ export async function runSavingsWorker(
       if (work.kind === 'reconcile') {
         observation = readObservation(await processor.lookup(work.intent, work.providerTransferId, work.providerIdVerified));
       } else if (authorizeBy && Date.parse(authorizeBy) > Date.now()) {
+        // Keep the legacy counter for callers. It counts adapter calls, which can stop before a transfer POST.
         counts.submitted += 1;
         observation = readObservation(await processor.submit(work.intent, authorizeBy, availability?.observedAt));
       } else {
@@ -90,6 +91,7 @@ export async function runSavingsWorker(
     }
     const persisted = await store.observe(work, observation);
     if (!persisted || observation.state === 'unknown') counts.uncertain += 1;
+    if (observation.state === 'failed' || observation.state === 'returned') counts.unsuccessful += 1;
   }
   return counts;
 }

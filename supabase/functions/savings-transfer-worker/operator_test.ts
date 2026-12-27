@@ -9,6 +9,8 @@ const from = id(7);
 const to = id(8);
 const customerArgs = ['--household', id(1), '--owner', id(2), '--customer', customer, '--attestation', id(4)];
 const accountArgs = ['--checking', id(5), '--savings', id(6), '--checking-funding', from, '--savings-funding', to];
+const workerRunArgs = ['run', '--provider', 'dwolla-sandbox', '--project-origin', project];
+const workerCheckArgs = ['check-worker', '--project-origin', project];
 const settings: Record<string, string> = {
   SUPABASE_URL: project,
   SUPABASE_SERVICE_ROLE_KEY: 'local-fixture-key',
@@ -17,7 +19,7 @@ const settings: Record<string, string> = {
   MINTEA_DWOLLA_SANDBOX_SECRET: 'sandbox-fixture-secret',
 };
 
-function dependencies({ operatorAttested = true, accountEligible = true, fundsFresh = true, uncertain = 0 } = {}) {
+function dependencies({ operatorAttested = true, accountEligible = true, fundsFresh = true, uncertain = 0, unsuccessful = 0 } = {}) {
   const observed = new Array<{ path: string; method: string; body: Record<string, unknown> | null }>();
   const href = (path: string) => ({ href: sandbox + path });
   const bank = (funding: string, bankAccountType: string) => ({
@@ -52,11 +54,12 @@ function dependencies({ operatorAttested = true, accountEligible = true, fundsFr
         if (path === '/rest/v1/rpc/record_automated_savings_recovery') return Response.json(true);
         if (path === '/functions/v1/savings-transfer-worker') {
           assert.equal(headers.get('x-mintea-savings-worker-secret'), settings.MINTEA_SAVINGS_WORKER_SECRET);
-          return Response.json({ staged: 0, submitted: 0, reconciled: 1, skipped: 0, uncertain, extra: 'omitted' });
+          if (body.mode === 'check') return Response.json({ environment: 'sandbox', status: 'verified', extra: 'omitted' });
+          return Response.json({ staged: 0, submitted: 0, reconciled: 1, skipped: 0, uncertain, unsuccessful, extra: 'omitted' });
         }
       }
       assert.equal(origin, sandbox);
-      if (path === '/token') return Response.json({ access_token: 'fake', token_type: 'Bearer' });
+      if (path === '/token') return Response.json({ access_token: 'fake', token_type: 'Bearer', expires_in: 3600 });
       assert.equal(method, 'GET');
       if (path === `/customers/${customer}`) return Response.json({
         id: customer, type: 'personal', status: 'verified',
@@ -153,10 +156,10 @@ Deno.test('the operator can revoke enrollment without provider calls and run exa
   assert.deepEqual(revocation.observed.map(({ path }) => path), ['/rest/v1/rpc/revoke_automated_savings_sandbox_enrollment']);
 
   const tick = dependencies();
-  const result = await runSavingsOperator(['run', '--provider', 'dwolla-sandbox'], tick);
+  const result = await runSavingsOperator(workerRunArgs, tick);
   assert.equal(result.exitCode, 0);
   assert.deepEqual(JSON.parse(result.output),
-    { staged: 0, submitted: 0, reconciled: 1, skipped: 0, uncertain: 0 });
+    { staged: 0, submitted: 0, reconciled: 1, skipped: 0, uncertain: 0, unsuccessful: 0 });
   assert.deepEqual(tick.observed, [{
     path: '/functions/v1/savings-transfer-worker', method: 'POST', body: { provider: 'dwolla-sandbox' },
   }]);
@@ -170,21 +173,47 @@ Deno.test('the operator can revoke enrollment without provider calls and run exa
   assert.deepEqual(blocked.observed, []);
 });
 
+Deno.test('hosted worker commands require a matching independently pinned origin before sending credentials', async () => {
+  const network = dependencies();
+  for (const args of [workerCheckArgs, workerRunArgs]) {
+    await assert.rejects(runSavingsOperator(args.slice(0, -2), network), /--project-origin/);
+    await assert.rejects(runSavingsOperator(args, {
+      ...network, env: (name) => name === 'SUPABASE_URL' ? 'https://wrong-project.supabase.co' : settings[name],
+    }), /matches SUPABASE_URL/);
+  }
+  assert.deepEqual(network.observed, []);
+});
+
+Deno.test('the operator can verify deployed access with a request that older workers reject', async () => {
+  const network = dependencies();
+  const result = await runSavingsOperator(workerCheckArgs, network);
+  assert.equal(result.exitCode, 0);
+  assert.deepEqual(JSON.parse(result.output), { environment: 'sandbox', status: 'verified' });
+  assert.deepEqual(network.observed, [{
+    path: '/functions/v1/savings-transfer-worker', method: 'POST', body: { mode: 'check' },
+  }]);
+  await assert.rejects(runSavingsOperator(workerCheckArgs, {
+    ...network, request: () => Promise.resolve(Response.json({ error: 'fictional diagnostic' }, { status: 400 })),
+  }), /^Error: The worker did not verify Dwolla Sandbox access\./);
+});
+
 Deno.test('a worker invocation refuses matching credentials before sending a request', async () => {
   const network = dependencies();
-  await assert.rejects(runSavingsOperator(['run', '--provider', 'dwolla-sandbox'], {
+  await assert.rejects(runSavingsOperator(workerRunArgs, {
     ...network,
     env: (name) => name === 'MINTEA_SAVINGS_WORKER_SECRET' ? settings.SUPABASE_SERVICE_ROLE_KEY : settings[name],
   }), /separate service credentials/);
   assert.deepEqual(network.observed, []);
 });
 
-Deno.test('the scheduler exits with operator attention for an uncertain outcome and does not issue another tick', async () => {
-  const network = dependencies({ uncertain: 1 });
-  const result = await runSavingsOperator(['run', '--provider', 'dwolla-sandbox'], network);
-  assert.equal(result.exitCode, 2);
-  assert.deepEqual(JSON.parse(result.output), { staged: 0, submitted: 0, reconciled: 1, skipped: 0, uncertain: 1 });
-  assert.deepEqual(network.observed, [{
-    path: '/functions/v1/savings-transfer-worker', method: 'POST', body: { provider: 'dwolla-sandbox' },
-  }]);
+Deno.test('the scheduler reports uncertain and unsuccessful outcomes without issuing another tick', async () => {
+  for (const [uncertain, unsuccessful, exitCode] of [[1, 0, 2], [0, 1, 3], [1, 1, 2]]) {
+    const network = dependencies({ uncertain, unsuccessful });
+    const result = await runSavingsOperator(workerRunArgs, network);
+    assert.equal(result.exitCode, exitCode);
+    assert.deepEqual(JSON.parse(result.output), { staged: 0, submitted: 0, reconciled: 1, skipped: 0, uncertain, unsuccessful });
+    assert.deepEqual(network.observed, [{
+      path: '/functions/v1/savings-transfer-worker', method: 'POST', body: { provider: 'dwolla-sandbox' },
+    }]);
+  }
 });

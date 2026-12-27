@@ -5,8 +5,9 @@ backend at `3715deb3`, iOS simulator recovery at `2d326438`,
 Android emulator recovery at `e211f9bb`, mobile Release builds at `1448b110`,
 browser account switching at `da9ce506`, and local Supabase Auth at
 `a39557c8`.
-The [release roadmap](PRODUCT_ROADMAP.md) tracks remaining validation
-and external approvals.
+The [release roadmap](PRODUCT_ROADMAP.md) tracks remaining validation.
+The [integration review](PRODUCTION_INTEGRATIONS.md) records what each
+developer account can do and what must happen before customers get access.
 
 ## Method and findings
 

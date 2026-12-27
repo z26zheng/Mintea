@@ -8,6 +8,96 @@ const changed = (error) => error.code === '40001';
 const envelope = 'v1:' + 'a'.repeat(16) + ':' + 'b'.repeat(64);
 const empty = { eligible: true, connectionId: null, refreshAfter: null };
 const receiptMigration = '20261226130500_check_simplefin_import_receipt.sql';
+const stopMigration = '20261227054000_stop_simplefin_activity.sql';
+const paused = (error) => error.code === 'PT503';
+const setActivity = (db, enabled) => db.query('select mintea_bridge.set_activity_enabled($1)', [enabled]);
+
+test('SimpleFIN operator pause seals outstanding reads and reviews while keeping saved outcomes and cleanup', () =>
+  scenario(async (db, installStop) => {
+    const [session, connection, destination, savedRequest, unsavedRequest, sibling] = Array.from({ length: 6 }, () => randomUUID());
+    const calendar = 'Etc/GMT+12';
+    const scope = [owner, home, session, 'aal1'];
+    const target = { name: 'Manual checking', owner_user_id: owner, household_id: home, visibility: 'private',
+      type: 'depository', is_manual: true, plaid_item_id: null, plaid_account_id: null };
+    const line = { line: 2, date: '2026-12-22', amount_cents: -550, description: 'Fixture purchase' };
+    const posting = { ...line, posted: Date.parse('2026-12-22T14:00:00Z') / 1000, posting_digest: 'a'.repeat(64) };
+    const secondLine = { ...line, amount_cents: -650, description: 'Fixture book' };
+    const second = { ...posting, ...secondLine, posting_digest: 'b'.repeat(64) };
+
+    await db.query("insert into auth.sessions values ($1,$2,'aal1'),($3,$4,'aal1')", [session, owner, sibling, member]);
+    await db.query("insert into mintea_bridge.connections (owner_id,household_id,connection_id,envelope) values ($1,$2,$3,$4)",
+      [owner, home, connection, envelope]);
+    await db.query(`insert into accounts (id,household_id,owner_user_id,name,type,is_manual,visibility,currency)
+      values ($1,$2,$3,'Manual checking','depository',true,'private','CAD')`, [destination, home, owner]);
+
+    async function asRole(role, work) {
+      await db.exec('set role ' + role);
+      try { return await work(); } finally { await db.exec('reset role'); }
+    }
+    const action = (name, id = null, scopeForAction = scope, vault = null) => asRole('service_role', async () => (
+      await rows(db, 'select public.simplefin_connection_action($1,$2,$3,$4,$5,$6,$7,null) as result',
+        [name, ...scopeForAction, id, vault])
+    )[0].result);
+    const stage = (row) => asRole('service_role', async () => (
+      await rows(db, 'select public.stage_simplefin_posting_reviews($1,$2,$3,$4,$5,$6,$7) as result',
+        [...scope, connection, calendar, JSON.stringify([{ currency: 'CAD', source_digest: 'c'.repeat(64), postings: [row] }])])
+    )[0].result.reviewIds[0]);
+    const request = (review, display, id, approved = [2]) => asRole('authenticated', async () => (
+      await rows(db, 'select * from public.import_reviewed_simplefin_statement($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
+        [destination, 'CAD', JSON.stringify([display]), owner, id, JSON.stringify(target), review, approved, [], [], []])
+    )[0]);
+    const receipt = (id) => asRole('authenticated', async () => (
+      await rows(db, 'select public.check_simplefin_import_receipt($1,$2) as count', [home, id])
+    )[0].count);
+    const count = async () => (await rows(db, 'select count(*)::int as count from transactions where account_id = $1', [destination]))[0].count;
+    async function reserve() {
+      await db.query('update mintea_bridge.connections set refresh_after = null where connection_id = $1', [connection]);
+      return action('read', connection);
+    }
+    await db.query("select set_config('request.jwt.claim.sub',$1,false), set_config('request.jwt.claims',$2,false)",
+      [owner, JSON.stringify({ session_id: session, aal: 'aal1' })]);
+
+    const savedReview = await stage(posting);
+    assert.equal((await request(savedReview, line, savedRequest)).inserted_count, 1);
+    const legacyReview = await stage(second);
+    await installStop();
+    assert.deepEqual(await action('status'), { eligible: false, connectionId: connection, refreshAfter: null });
+    await assert.rejects(action('read', connection), paused);
+    await assert.rejects(stage(second), paused);
+    await assert.rejects(request(legacyReview, secondLine, unsavedRequest), paused);
+    await assert.rejects(request(legacyReview, secondLine, unsavedRequest, null), paused);
+    assert.equal(await receipt(savedRequest), 1);
+    assert.equal((await request(savedReview, line, savedRequest)).inserted_count, 1);
+    assert.equal(await count(), 1);
+
+    await setActivity(db, true);
+    await assert.rejects(request(legacyReview, secondLine, unsavedRequest), changed);
+    await assert.rejects(stage(second), changed);
+    await reserve();
+    const review = await stage(second);
+    assert.deepEqual((await request(review, secondLine, unsavedRequest, null)).new_lines, [2]);
+    const memberScope = [member, home, sibling, 'aal1'];
+    const claim = await action('begin', null, memberScope);
+    await setActivity(db, false);
+    await assert.rejects(request(review, secondLine, unsavedRequest), paused);
+    await assert.rejects(stage(second), paused);
+    assert.equal((await action('status', null, memberScope)).claimState, 'pending');
+    assert.equal((await action('finish', claim.connectionId, memberScope, envelope)).eligible, false);
+    assert.equal((await action('forget', claim.connectionId, memberScope)).connectionId, null);
+
+    await setActivity(db, true);
+    await assert.rejects(request(review, secondLine, unsavedRequest), changed);
+    await assert.rejects(stage(second), changed, 'a read begun before the pause cannot stage after it');
+    await reserve();
+    const fresh = await stage(second);
+    await setActivity(db, true);
+    assert.equal((await request(fresh, secondLine, unsavedRequest)).inserted_count, 1);
+    await setActivity(db, false);
+    assert.equal(await receipt(unsavedRequest), 1);
+    assert.equal((await action('forget', connection)).connectionId, null);
+    assert.equal(await receipt(unsavedRequest), 1);
+    assert.equal(await count(), 2);
+  }, { deferFrom: stopMigration }));
 
 test('SimpleFIN checks a live owner, serializes provider requests, and removes access with membership', () =>
   scenario(async (db) => {
@@ -24,8 +114,12 @@ test('SimpleFIN checks a live owner, serializes provider requests, and removes a
         [action, actor, family, device, assurance, id, vault, zone]))[0].answer);
     for (const role of ['anon', 'authenticated', 'service_role']) {
       await assert.rejects(asRole(role, () => db.exec('select * from mintea_bridge.connections')), denied);
+      await assert.rejects(asRole(role, () => setActivity(db, true)), denied);
       if (role !== 'service_role') await assert.rejects(call('status', { role }), denied);
     }
+    assert.deepEqual(await call('status'), { ...empty, eligible: false });
+    await assert.rejects(call('begin'), paused);
+    await setActivity(db, true);
     assert.deepEqual(await call('status'), empty);
     for (const mismatch of [{ device: sibling }, { device: randomUUID() }, { family: otherHome },
       { actor: outsider }, { actor: member }, { assurance: 'aal2' }]) {
@@ -118,14 +212,19 @@ test('SimpleFIN posts each verified source identity once while preserving edits,
       await db.exec('set role ' + role);
       try { return await work(); } finally { await db.exec('reset role'); }
     }
-    const stage = (rowsToStage, role = 'service_role', zone = 'Etc/GMT+12') => asRole(role, async () => {
-      // Fixture dates use UTC minus twelve hours. 01:00 UTC the following
-      // day is still the original local date when the owner first imports it.
-      const postings = rowsToStage.map(row => ({ posted: Date.parse(row.date) / 1000 + 25 * 3600, ...row }));
-      const [{ status }] = await rows(db, 'select public.stage_simplefin_posting_reviews($1,$2,$3,$4,$5,$6,$7) as status',
-        [owner, home, session, 'aal1', connection, zone, JSON.stringify([{ currency: 'CAD', source_digest: digest(20), postings }])]);
-      return status.reviewIds[0];
-    });
+    const stage = async (rowsToStage, role = 'service_role', zone = 'Etc/GMT+12') => {
+      await db.query('update mintea_bridge.connections set refresh_after = null where connection_id = $1', [connection]);
+      await asRole('service_role', () => db.query('select public.simplefin_connection_action($1,$2,$3,$4,$5,$6,null,null)',
+        ['read', owner, home, session, 'aal1', connection]));
+      return asRole(role, async () => {
+        // Fixture dates use UTC minus twelve hours. 01:00 UTC the following
+        // day is still the original local date when the owner first imports it.
+        const postings = rowsToStage.map(row => ({ posted: Date.parse(row.date) / 1000 + 25 * 3600, ...row }));
+        const [{ status }] = await rows(db, 'select public.stage_simplefin_posting_reviews($1,$2,$3,$4,$5,$6,$7) as status',
+          [owner, home, session, 'aal1', connection, zone, JSON.stringify([{ currency: 'CAD', source_digest: digest(20), postings }])]);
+        return status.reviewIds[0];
+      });
+    };
     const request = (review, postings, options = {}) => asRole(options.role ?? 'authenticated', async () => {
       const target = options.target ?? firstDestination;
       return (await rows(db, `select * from public.import_reviewed_simplefin_statement($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
@@ -153,7 +252,9 @@ test('SimpleFIN posts each verified source identity once while preserving edits,
     const approval = { id: randomUUID(), approved: [2], possible: [], overrides: [] };
     assert.deepEqual((await request(firstReview, [first])).new_lines, [2]);
     assert.equal((await request(firstReview, [first], approval)).inserted_count, 1);
-    await installReceiptCheck();
+    await installReceiptCheck(async (path) => {
+      if (path === stopMigration) await setActivity(db, true);
+    });
     assert.equal(await checkReceipt(approval.id), null, 'an older receipt has no verified visibility stamp');
     const utcDisplay = { ...first, posted: Date.parse('2026-12-23T01:00:00Z') / 1000, date: '2026-12-23' };
     await db.query("update households set timezone = 'UTC' where id=$1", [home]);
@@ -297,8 +398,9 @@ test('SimpleFIN defers matching holds on the reader’s linked cards and recheck
     const [session, connection, destination, linkedAccount, otherCard, checking, item, otherItem] =
       Array.from({ length: 8 }, () => randomUUID());
     await db.query("insert into auth.sessions values ($1,$2,'aal1')", [session, owner]);
-    await db.query(`insert into mintea_bridge.connections(owner_id,household_id,connection_id,envelope,refresh_after)
-      values ($1,$2,$3,$4,now() + interval '1 hour')`, [owner, home, connection, envelope]);
+    await db.query(`insert into mintea_bridge.connections(owner_id,household_id,connection_id,envelope)
+      values ($1,$2,$3,$4)`, [owner, home, connection, envelope]);
+    await setActivity(db, true);
     await db.query(`insert into plaid_items(id,household_id,owner_user_id,plaid_item_id,plaid_institution_id)
       values ($1,$3,$4,'our-item','fixture-bank'),($2,$3,$5,'other-item','fixture-bank')`,
     [item, otherItem, home, owner, member]);
@@ -340,6 +442,8 @@ test('SimpleFIN defers matching holds on the reader’s linked cards and recheck
       try { return await work(); } finally { await db.exec('reset role'); }
     }
     const review = await asRole('service_role', async () => {
+      await db.query('select public.simplefin_connection_action($1,$2,$3,$4,$5,$6,null,null)',
+        ['read', owner, home, session, 'aal1', connection]);
       const postings = [...batch, ...legacyBatch, ...postedBatch].map((row) => ({ ...row, posted: Date.parse(row.date) / 1000 + 25 * 3600,
         posting_digest: String(row.line).padStart(64, '0') }));
       const [{ status }] = await rows(db, 'select public.stage_simplefin_posting_reviews($1,$2,$3,$4,$5,$6,$7) as status',

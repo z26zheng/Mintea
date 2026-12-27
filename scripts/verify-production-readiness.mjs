@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // A Vercel Git build can finish ahead of GitHub Actions. Promote only when
-// both the schema and the client-facing Edge endpoints speak this contract.
+// both the schema and all Edge endpoints speak this contract.
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { checkProductionClientTarget } from './check-client-export.mjs';
 import project from './production-supabase.json' with { type: 'json' };
 
-export const release = '20261227030500';
+export const release = '20261227054000';
 export const origin = 'https://' + project.projectRef + '.supabase.co';
 // Every worker on the original installation needs the one-time drain.
 export const legacyFunctions = [
@@ -14,9 +14,12 @@ export const legacyFunctions = [
   'notification-evaluate', 'plaid-exchange', 'plaid-link-token', 'plaid-remove',
   'plaid-sync', 'plaid-webhook', 'property-value',
 ];
-// A savings rule depends on its separate scheduler. Check the worker's
-// version by preflight without sending credentials or starting a run.
-export const clientFunctions = [...legacyFunctions, 'transaction-receipt', 'credit-report', 'savings-transfer-worker', 'simplefin-connect'];
+// Include indirect dependencies. A working dispatch endpoint with a stale
+// complaint handler could keep sending to a recipient who opted out.
+export const clientFunctions = [
+  ...legacyFunctions, 'transaction-receipt', 'credit-report', 'savings-transfer-worker',
+  'simplefin-connect', 'native-push-dispatch', 'notification-email-feedback',
+];
 
 export function releaseRevision(env) {
   const candidate = env.VERCEL_GIT_COMMIT_SHA || env.GITHUB_SHA;

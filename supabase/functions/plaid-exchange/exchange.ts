@@ -20,10 +20,9 @@ function providerRejectedBeforeExchange(error: unknown): boolean {
   // Only the provider's explicit client authentication or input validation
   // errors with a provider request ID establish that no grant was issued.
   return error instanceof PlaidApiError && [400, 401, 403].includes(error.status) &&
-    (error.body.error_type === 'INVALID_INPUT' || error.body.error_type === 'INVALID_REQUEST') &&
-    typeof error.body.request_id === 'string' && /^[A-Za-z0-9_-]{1,96}$/.test(error.body.request_id) &&
+    (error.type === 'INVALID_INPUT' || error.type === 'INVALID_REQUEST') && error.hasRequestId &&
     error.code !== null && requestRejections.has(error.code) &&
-    !Object.hasOwn(error.body, 'access_token') && !Object.hasOwn(error.body, 'item_id');
+    !error.hasGrantFields;
 }
 
 export async function beginOrResumeExchange(

@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, copyFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import project from './production-supabase.json' with { type: 'json' };
@@ -174,8 +174,9 @@ function deployWorkers(run, deploy, version, pauseNames) {
         recursive: true,
         filter: (path) => {
           const entry = lstatSync(path);
-          return entry.isDirectory() ? !path.split('/').at(-1).startsWith('.') && !path.endsWith('node_modules')
-            : entry.isFile() && /(?:\.ts|deno\.jsonc?|deno\.lock)$/.test(path);
+          const name = basename(path);
+          return entry.isDirectory() ? !name.startsWith('.') && !name.endsWith('node_modules')
+            : entry.isFile() && /\.(?:ts|mjs)$|^deno\.(?:jsonc?|lock)$/.test(name);
         },
       });
       writeFileSync(join(functions, '_shared', 'release.ts'), `export const workerRelease = ${JSON.stringify(version)};\n`);
@@ -342,9 +343,35 @@ if (![oldAmount, bankAmount, oldAccountScope, bankAccountScope, oldPreview, curr
   throw new Error('Could not identify the changed SimpleFIN review in the release migration.');
 }
 const simplefinReviewBindingApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${simplefinReviewBindingRelease}')`;
-const simplefinReviewBindingDigest = migrationDigest(simplefinPostingMigration, 'import_reviewed_simplefin_statement', 'public', (body) =>
+const simplefinReviewBindingBody = (body) =>
   simplefinPendingFactsBody(body).replace(oldAmount, bankAmount).replace(oldAccountScope, bankAccountScope)
-    .replace(oldPreview, currentPreview));
+    .replace(oldPreview, currentPreview);
+const simplefinReviewBindingDigest = migrationDigest(simplefinPostingMigration, 'import_reviewed_simplefin_statement', 'public',
+  simplefinReviewBindingBody);
+const simplefinStopRelease = '20261227054000';
+const simplefinStopMigration = simplefinStopRelease + '_stop_simplefin_activity.sql';
+const simplefinStopSource = readFileSync(new URL('../supabase/migrations/' + simplefinStopMigration, import.meta.url), 'utf8')
+  .replaceAll('\r\n', '\n');
+const simplefinStopApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${simplefinStopRelease}')`;
+function stoppedSimplefinBody(body, replacements) {
+  for (const [previous, current] of replacements) {
+    const oldBody = simplefinStopSource.split('$' + previous + '$')[1];
+    const newBody = simplefinStopSource.split('$' + current + '$')[1];
+    if (!oldBody || !newBody || body.split(oldBody).length !== 2) throw new Error('Could not identify the SimpleFIN stop boundary.');
+    body = body.replace(oldBody, () => newBody);
+  }
+  return body;
+}
+const simplefinStoppedConnectionDigest = migrationDigest('20261224100000_private_simplefin_bridge.sql',
+  'simplefin_connection_action', 'public', (body) => stoppedSimplefinBody(body, [
+    ['old_begin', 'guarded_begin'], ['old_read', 'guarded_read'], ['old_eligibility', 'guarded_eligibility'],
+  ]));
+const simplefinStoppedStageDigest = migrationDigest(simplefinPostingMigration, 'stage_simplefin_posting_reviews', 'public', (body) =>
+  stoppedSimplefinBody(body, [['old_variable', 'revision_variable'], ['old_stage', 'guarded_stage'], ['old_insert', 'stamped_insert']]));
+const simplefinStoppedImportDigest = migrationDigest(simplefinPostingMigration, 'import_reviewed_simplefin_statement', 'public', (body) =>
+  stoppedSimplefinBody(simplefinReviewBindingBody(body), [['old_review', 'guarded_review']]));
+const simplefinActivityFenceDigest = migrationDigest(simplefinStopMigration, 'require_activity', 'mintea_bridge');
+const simplefinActivityOperatorDigest = migrationDigest(simplefinStopMigration, 'set_activity_enabled', 'mintea_bridge');
 const simplefinReceiptDigest = migrationDigest(simplefinReceiptMigration, 'check_simplefin_import_receipt');
 const savingsReviewQueueDigest = migrationDigest('20261222121000_automated_savings_recovery.sql', 'automated_savings_review_queue');
 const savingsReviewPageDigest = migrationDigest('20261226011000_page_sandbox_savings_recovery_queue.sql', 'automated_savings_review_queue_page');
@@ -1102,6 +1129,8 @@ export const releasedSchemaSql = `
         and has_function_privilege('service_role', f.oid, 'EXECUTE')
         and not has_function_privilege('anon', f.oid, 'EXECUTE')
         and not has_function_privilege('authenticated', f.oid, 'EXECUTE')
+        and (not (${simplefinStopApplied}) or
+          encode(sha256(convert_to(replace(f.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${simplefinStoppedConnectionDigest}')
         and not exists (select 1 from pg_catalog.pg_proc other
           where other.pronamespace = f.pronamespace and other.proname = f.proname and other.oid <> f.oid)
     ) as private_bridge_guard,
@@ -1112,6 +1141,38 @@ export const releasedSchemaSql = `
     and exists (select 1 from supabase_migrations.schema_migrations where version = '20261227003000')
     and (split_part(public.mintea_release_version(), '@', 1) < '${pendingFactsRelease}' or ${pendingFactsApplied})
     and (split_part(public.mintea_release_version(), '@', 1) < '${simplefinReviewBindingRelease}' or ${simplefinReviewBindingApplied})
+    and (split_part(public.mintea_release_version(), '@', 1) < '${simplefinStopRelease}' or ${simplefinStopApplied})
+    and (not (${simplefinStopApplied}) or (
+      exists (
+        select 1 from pg_catalog.pg_class relation
+        join pg_catalog.pg_attribute enabled on enabled.attrelid = relation.oid and enabled.attname = 'enabled'
+        join pg_catalog.pg_attrdef initial on initial.adrelid = relation.oid and initial.adnum = enabled.attnum
+        where relation.oid = to_regclass('mintea_bridge.activity_control')
+          and relation.relkind = 'r' and relation.relrowsecurity
+          and enabled.atttypid = 'boolean'::regtype and enabled.attnotnull and pg_get_expr(initial.adbin, initial.adrelid) = 'false'
+          and not exists (select 1 from pg_catalog.pg_policy policy where policy.polrelid = relation.oid)
+          and not exists (select 1 from (values ('anon'), ('authenticated'), ('service_role')) api(role)
+            where has_table_privilege(api.role, relation.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+              or has_any_column_privilege(api.role, relation.oid, 'SELECT, INSERT, UPDATE, REFERENCES'))
+      ) and 2 = (
+        select count(*) from (values ('mintea_bridge.connections', 'read_activity_revision'),
+          ('mintea_bridge.posting_reviews', 'activity_revision')) required(relation, column_name)
+        join pg_catalog.pg_attribute attribute on attribute.attrelid = to_regclass(required.relation)
+          and attribute.attname = required.column_name and attribute.attnum > 0 and not attribute.attisdropped
+          and attribute.atttypid = 'uuid'::regtype
+      ) and 2 = (
+        select count(*) from (values
+          ('mintea_bridge.set_activity_enabled(boolean)', 'void'::regtype, '${simplefinActivityOperatorDigest}'),
+          ('mintea_bridge.require_activity()', 'uuid'::regtype, '${simplefinActivityFenceDigest}')
+        ) expected(signature, return_type, digest)
+        join pg_catalog.pg_proc f on f.oid = to_regprocedure(expected.signature)
+        where f.prokind = 'f' and f.provolatile = 'v' and not f.prosecdef and not f.proretset
+          and f.prorettype = expected.return_type and f.proconfig = array['search_path=""']
+          and encode(sha256(convert_to(replace(f.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
+          and not exists (select 1 from (values ('anon'), ('authenticated'), ('service_role')) api(role)
+            where has_function_privilege(api.role, f.oid, 'EXECUTE'))
+      )
+    ))
     and (not (${pendingFactsApplied}) or (
       exists (
         select 1 from pg_catalog.pg_proc rpc
@@ -1156,14 +1217,16 @@ export const releasedSchemaSql = `
     and 3 = (
       select count(*) from (values
         ('public.stage_simplefin_posting_reviews(uuid,uuid,uuid,text,uuid,text,jsonb)', 'jsonb'::regtype, false, 0, false,
-          array['p_owner','p_household','p_session','p_aal','p_connection','p_calendar','p_accounts'], '${simplefinReviewDigest}'),
+          array['p_owner','p_household','p_session','p_aal','p_connection','p_calendar','p_accounts'],
+          case when ${simplefinStopApplied} then '${simplefinStoppedStageDigest}' else '${simplefinReviewDigest}' end),
         ('public.import_reviewed_simplefin_statement(uuid,text,jsonb,uuid,uuid,jsonb,uuid,integer[],integer[],integer[],integer[],uuid)',
           'record'::regtype, true, 5, true,
           array['p_account_id','p_currency','p_rows','p_reader_id','p_request_id','p_destination','p_simplefin_review_id',
             'p_approved_lines','p_reviewed_possible_lines','p_override_lines','p_reviewed_pending_lines','p_previous_request_id',
             'new_lines','exact_match_lines','possible_match_lines','changed_posting_lines','pending_match_lines',
             'pending_match_deadlines','inserted_count','preview_changed','statement_saved'],
-          case when ${simplefinReviewBindingApplied} then '${simplefinReviewBindingDigest}'
+          case when ${simplefinStopApplied} then '${simplefinStoppedImportDigest}'
+            when ${simplefinReviewBindingApplied} then '${simplefinReviewBindingDigest}'
             when ${pendingFactsApplied} then '${simplefinPendingFactsDigest}' else '${simplefinImportDigest}' end),
         ('public.check_simplefin_import_receipt(uuid,uuid)', 'integer'::regtype, false, 0, true,
           array['p_household_id','p_request_id'], '${simplefinReceiptDigest}')

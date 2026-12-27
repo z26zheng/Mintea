@@ -20,8 +20,8 @@ and JSON exports are included in the development branch.
 
 ## What the development candidate includes
 
-The current development candidate requires schema contract `20261227030500`
-after 286 migrations and the matching Edge revision before publication.
+The current development candidate requires schema contract `20261227054000`
+after 287 migrations and the matching Edge revision before publication.
 The [Activity search migration](supabase/migrations/20261225060000_find_activity_by_words.sql)
 uses PostgreSQL 17's built-in Unicode support. Hosted verification,
 physical-device checks and signed store distribution are pending.
@@ -162,9 +162,11 @@ supabase secrets set --env-file supabase/.env.local
 supabase functions deploy
 ```
 
-Only for your **own** project. If you're using the shared one, its functions are
-already deployed with these secrets and you never need them locally — the app
-talks to the functions, and only the functions talk to Plaid.
+Only for your **own** project. The shared project uses the
+[release procedure](docs/RELEASE.md). Check [production availability](docs/PRODUCTION_INTEGRATIONS.md)
+before testing an optional service. Keep private provider settings in the
+server environment. Address lookup and property estimates also require an
+explicit switch per provider in the [Edge template](supabase/.env.example).
 
 Optional at first — you can add manual accounts, transactions and properties
 without either key.
@@ -181,8 +183,10 @@ update households set plaid_environment = 'sandbox' where id = '…';
 ### Transactional email
 
 Mintea uses Supabase Auth to create confirmation, recovery, email-change and
-security-notification emails. Production delivery goes through Resend; the
-built-in Supabase sender is only suitable for local testing.
+security-notification emails. The production plan uses Resend. Custom Auth
+SMTP was still off at the December 27 check. Verify delivery to approved
+external addresses before opening signup to the public. Product alerts and
+[welcome mail](docs/WELCOME_EMAIL.md) have independent controls.
 
 1. Verify Mintea's sending domain in Resend (SPF and DKIM; add DMARC too).
 2. In **Supabase → Authentication → SMTP Settings**, enable custom SMTP and use

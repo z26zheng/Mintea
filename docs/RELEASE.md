@@ -8,9 +8,33 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261227030500` and the exact build
-revision on the schema and Edge Functions. A clean database has 286 migration
-records. A project with the [Family preview](#family-preview-history) has 289.
+The current candidate requires contract `20261227054000` and the exact build
+revision on the schema and Edge Functions. A clean database has 287 migration
+records. A project with the [Family preview](#family-preview-history) has 290.
+
+Track [each integration's production approval](PRODUCTION_INTEGRATIONS.md)
+separately from the release revision. A deployed worker can be disabled,
+restricted to test data or missing delivery credentials.
+
+### Inspect the deployed integrations
+
+From the intended release checkout, load only the two production public
+Supabase client settings described in [the web rehearsal](#rehearse-the-production-web-build-locally).
+Use the full Git revision for the release you want to compare.
+
+```sh
+GITHUB_SHA="$(git rev-parse HEAD)" node scripts/check-integration-deployment.mjs
+```
+
+The [read-only check](../scripts/check-integration-deployment.mjs) reports
+every Edge preflight, including when the version RPC is missing. It compares
+the database marker before and after the probes and reports a fixed set of
+public Auth flags. A missing flag appears as `null`. An inaccessible endpoint,
+an unknown flag or a revision mismatch gives a nonzero exit. A zero exit
+means the revision headers match and the flags were readable. Verify their
+values separately, especially email confirmation and anonymous access.
+This check cannot confirm SMTP, social sign-in, provider contracts, regional
+rollout, secret values or the served web client. It sends no customer request.
 
 Before a business launch, confirm the hosting plan permits the intended use.
 Section 4 of [Vercel's terms](https://vercel.com/legal/terms) limits Hobby to
@@ -236,7 +260,7 @@ corrupt file and a revoked Storage grant.
 
 The final restore checks the owner's Auth identity link, owner and Family
 visibility, denial for an unrelated reader and the bytes behind the Storage
-metadata. The upgrade to 289 records must preserve the original migration
+metadata. The upgrade to 290 records must preserve the original migration
 versions, names and SQL. Each fixture migration uses one statement array
 entry containing the full SQL file. Use the CLI rehearsal to check its own
 statement splitting. The test discards both clusters, files, archives and
@@ -661,7 +685,10 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    worker deployment, run the [read-only check](CREDIT_CENTER.md#check-spinwheel-setup-without-sending-a-text)
    before approved Sandbox testing. Keep the Sandbox disabled for the
    public release.
-   Require `20261227030500` and a cleared deployment revision before
+   Apply the [SimpleFIN activity control](../supabase/migrations/20261227054000_stop_simplefin_activity.sql).
+   Check the [database switch](SIMPLEFIN_ACTIVITY.md) is closed. Rehearse an
+   interrupted save, a pause during review, and a new preview after reopening.
+   Require `20261227054000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -873,9 +900,10 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    delivery require separate checks. [Export verification](../scripts/check-client-export.mjs)
 
    The readiness probe checks the anonymous version RPC before and after
-   15 Edge preflights, including
-   `simplefin-connect`. Each result must equal
-   `20261227030500@<full commit SHA>` for the exact build.
+   all 17 Edge preflights. The push scheduler and email feedback handler
+   return the release header on an empty response without reading credentials,
+   processing an event or sending anything. Each result must equal
+   `20261227054000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -1353,6 +1381,9 @@ scheduled operations and enabled services separately.
 
 SimpleFIN bills its existing subscribers separately. Mintea file imports are
 free. Keep provider credentials and the access policy in the Edge secret store.
+The [database activity switch](SIMPLEFIN_ACTIVITY.md) starts closed. Keep
+it closed while verifying the worker settings below. Enable it only after
+checking the deployed revision and approving the intended reader scope.
 
 Native setup and preview also require `MINTEA_NATIVE_SIMPLEFIN=true` in
 the target build after platform review. Leave it unset or `false` for the
@@ -1387,20 +1418,22 @@ connection. Plan provider revocation and reconnection before replacing the key.
    preserve it. Where broad access lacks approval, disable SimpleFIN with
    `MINTEA_SIMPLEFIN_ENABLED=false` or configure the approved tester UUID
    before upgrading. An existing pilot with a valid tester ID can keep its settings.
-2. To change access after the upgrade, pause with `MINTEA_SIMPLEFIN_ENABLED=false`
-   and verify the pause and updated worker revision before changing scope or
-   clearing a tester ID. Set the approved scope and tester, then re-enable
-   and run the access checks below. Coordinate store approval before broad
-   access on a distributed build.
-3. For rollback, turn `MINTEA_SIMPLEFIN_ENABLED` off before restoring an older
+2. To change access after the upgrade, close the database switch first.
+   Set `MINTEA_SIMPLEFIN_ENABLED=false` and verify the pause and updated worker
+   revision before changing scope or clearing a tester ID. Set the approved
+   scope and tester. Enable the worker, then reopen the database switch and
+   run the access checks below. Coordinate store approval before broad access.
+3. For rollback, close the database switch and turn
+   `MINTEA_SIMPLEFIN_ENABLED` off before restoring an older
    worker. Keep the encryption key and stored connections. If restoring a
    pilot, set the approved tester UUID and verify the active worker before
    enabling it. An older worker ignores `MINTEA_SIMPLEFIN_SCOPE`.
 
-A pause blocks new setup and preview requests once the updated setting is
-active. In-flight requests may finish. An open statement review can still be
-confirmed. Mintea keeps saved credentials for future use and retains imported
-transactions in their destination accounts.
+Pausing only the Edge worker leaves outstanding reviews usable. A committed
+database pause blocks a new import even with an issued review. A save that
+already holds the lock can finish before the pause commits. Its receipt and
+exact replay remain available. Owners can still check and forget connections.
+Require a fresh read and review after reopening. Keep prior imports intact.
 
 #### SimpleFIN operator checks
 

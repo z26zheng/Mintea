@@ -390,6 +390,11 @@ disabled. An approved pilot allows one Mintea reader. Access for all eligible
 household owners and members requires a separate rollout setting.
 [Operator setup and rollback](../RELEASE.md#simplefin-rollout-and-rollback)
 
+During a [service pause](../SIMPLEFIN_ACTIVITY.md), an unsaved preview
+expires. Check an interrupted save with **Check import receipt** before
+trying again. When access resumes, refresh and review the activity again.
+You can still forget an existing connection or import a bank file.
+
 The default iOS and Android builds offer **Import → Manage SimpleFIN connection**
 to check or forget saved access. Setup and new previews require platform
 review, `MINTEA_NATIVE_SIMPLEFIN=true` in that build, and server approval.
@@ -989,6 +994,13 @@ and linked one fictional USD checking account in FinBank. After the initial
 refresh, the previous 30 completed UTC days contained seven posted credits
 and no debits. No entries were imported. We still need a known debit, a
 page boundary and evidence for each real institution and account type.
+
+Mastercard accepted the company details for onboarding. The submitted due
+diligence application awaits Mastercard review. Production product access
+has yet to be requested. Keep the testing reader separate
+from the [production plan](../PRODUCTION_INTEGRATIONS.md#mastercard-and-other-bank-connections).
+The [selected-row rehearsal](../FINBANK_REVIEW.md) verifies one-time review,
+atomic saving and recovery after a missing reply in a disposable ledger.
 
 The [read-only check](../../scripts/check-finicity-sandbox.mjs) uses a
 short-lived application token. For the [account type check](../INSTITUTION_COVERAGE.md#observe-account-types-for-a-fictional-finbank-login),
