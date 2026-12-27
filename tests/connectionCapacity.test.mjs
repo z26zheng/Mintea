@@ -90,6 +90,7 @@ test('private review binds the cap to current evidence and never discounts a rec
   assert.deepEqual(checkEconomics(plan, evidence, now).blockers, ['connectionExposureReviewedOn']);
   const month = {
     households: 10000, payingHouseholds: 1000, acquisitionCents: 0, paidStarts: 0, serviceCents: 1, overheadCents: 1,
+    serviceByCohort: { freeCents: 0, paidCents: 1 },
     providerCents: 80040, providerUsage: { billedLogins: 2001, billedCalls: 0, bankCents: 80040 },
   };
   assert.deepEqual(observedCostIssues(plan, month), ['provider_volume']);

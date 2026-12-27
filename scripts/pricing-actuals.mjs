@@ -29,6 +29,7 @@ const required = ['period', 'plan', 'reconciledOn', 'revenueByCadence', ...total
 const cashFields = ['receivedCents', 'paidCents'];
 const cashDayFields = ['day', ...cashFields];
 const providerFields = ['billedLogins', 'billedCalls', 'bankCents'];
+const serviceCohortFields = ['freeCents', 'paidCents'];
 const usage = 'Use --example or provide private JSON on standard input with --report, --check or --check-rollout.';
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const hasFields = (value, keys, optional = []) => record(value) &&
@@ -79,7 +80,9 @@ function validCash(cash, period) {
 }
 
 function checkMonthShape(month) {
-  if (!hasFields(month, required, ['creditsCents', 'cash', 'providerUsage', 'paidStarts'])) throw new Error('Use the monthly fields in the example.');
+  if (!hasFields(month, required, ['creditsCents', 'cash', 'providerUsage', 'paidStarts', 'serviceByCohort'])) {
+    throw new Error('Use the monthly fields in the example.');
+  }
   if (!validPlan(month.plan)) throw new Error('Use a supported US Connect plan code or null for each month.');
   if (typeof month.period !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month.period)) {
     throw new Error('Use YYYY-MM for each UTC month.');
@@ -98,6 +101,21 @@ function checkMonthShape(month) {
   }
   if (['grossCents', ...costs].some(key => month[key] !== null && !cents(month[key]))) {
     throw new Error('Use nonnegative whole USD cents for revenue and each cost, or null while preparing.');
+  }
+  if (Object.hasOwn(month, 'serviceByCohort')) {
+    const service = month.serviceByCohort;
+    if (!hasFields(service, serviceCohortFields) ||
+        !serviceCohortFields.every(key => service[key] === null || cents(service[key]))) {
+      throw new Error('Enter free and paid service costs in nonnegative whole USD cents or null while preparing.');
+    }
+    const { freeCents, paidCents } = service;
+    if (month.serviceCents !== null && (freeCents ?? 0) + (paidCents ?? 0) > month.serviceCents) {
+      throw new Error('Allocated service costs cannot exceed the monthly service total.');
+    }
+    if ((freeCents > 0 && households !== null && households === payingHouseholds) ||
+        (paidCents > 0 && payingHouseholds === 0)) {
+      throw new Error('Use zero service costs for a confirmed empty cohort, or null while preparing.');
+    }
   }
   if (!hasFields(month.revenueByCadence, cadenceNames) || cadenceNames.some(name => {
     const cadence = month.revenueByCadence[name];
@@ -449,6 +467,7 @@ function example(now = new Date()) {
     months: [2, 1].map(prior => ({
       period: utcMonth(now, prior), plan: null, reconciledOn: null, paidStarts: null,
       ...Object.fromEntries(totals.map(key => [key, null])),
+      serviceByCohort: { freeCents: null, paidCents: null },
       cash: { receivedCents: null, paidCents: null, daily: null },
       providerUsage: Object.fromEntries(providerFields.map(key => [key, null])),
       revenueByCadence: Object.fromEntries(cadenceNames.map(name => [name,

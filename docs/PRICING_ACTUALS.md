@@ -35,8 +35,8 @@ records marked `illustration`.
 From the repository root, use Node 22. Create a private directory outside Git,
 shared folders and CI. The starter leaves all financial totals and counts blank.
 Generate a fresh template for the combined review. It includes billed bank
-quantities, operating cash totals, the prior paid household count and service
-time grouped by paid term duration.
+quantities, operating cash totals, the prior paid household count, free and
+paid service costs, and service time grouped by paid term duration.
 
 ```sh
 umask 077
@@ -129,6 +129,16 @@ subscribers, 200 subscribers who each paid for half a month in a
 The review still counts 1,000 paying households for expenses. With P14's
 example rates that fails the expected and heavy-use margins.
 
+Reconcile **free and paid direct service costs separately** in both closed
+months. The forecast applies these costs to different populations. A paid
+cap can leave fewer subscribers per free household as the service grows.
+For example, 50 free households at $0.55 and 50 annual subscribers at $0.65
+cost $60 per month to serve. A forecast using $0.01 and $1.19 also totals
+$60 at that mix. At 500 households capped at 50 paid subscriptions, the
+forecast gives $64 for direct service but those measured rates give $280.
+The expansion check holds when either cohort exceeds its own forecast rate,
+even when the combined cost matches.
+
 The first month is the older one. Each code below has the prefix
 `observed_month_1_` or `observed_month_2_`.
 
@@ -141,7 +151,10 @@ The first month is the older one. Each code below has the prefix
 | `missing_provider_usage` | Supply both billed quantities and the bank subtotal. Earlier records without these totals can still produce a standalone margin report. |
 | `provider_cost` | Reconcile actual login, call and minimum charges at observed quantities and the remaining nonbank provider charges. Allow one rounding up to cents per subtotal. |
 | `provider_volume` | The forecast needs higher usage or extra commitments. Include retries, replacements and billed connections outside paid allowances. |
-| `operating_cost` | Compare actual service costs at observed household counts and the fixed overhead with the forecast. Escalate the forecast before relying on a saving. |
+| `operating_cost` | Compare combined direct service costs and fixed overhead with the forecast at the observed household counts. |
+| `missing_service_cohort_costs`, `unallocated_service_cost` | Close both allocations and reconcile their sum to `serviceCents` before expansion. Keep any unallocated amount in the standalone report's total. |
+| `free_service_cost`, `paid_service_cost` | Compare each cohort's direct service cost at its own observed count against the modeled subtotal at full precision. For example, 41¢ for 10 free households requires at least $0.041 per household. Round up the forecast rate to the next supported increment when necessary. |
+| `missing_free_service_cohort` | A month with only paying households cannot verify the cost of an expanded free population. Include a free cohort under the same cost assumptions before expanding. |
 | `base_margin`, `stress_margin` | Revisit adoption, paid time, recognized prices, commissions, refunds, service and provider limits. |
 
 Set `priorPayingHouseholds` at the top level of the actuals file to the
@@ -244,7 +257,8 @@ separate from the underlying expense.
 | `providerUsage` | For expansion, include whole `billedLogins` and `billedCalls` from the invoices within the same reporting period and `bankCents` for those products including applicable minimums. Count every billed login-month and call, including charges for prior commitments. Use `null` for each missing value. The bank subtotal is included in `providerCents` and is never deducted twice. Enter additional commitments in the remainder. |
 | `acquisitionCents` | Actual acquisition costs assigned to the month. Include each expense once. Exclude this amount from service and overhead and leave modeled lifetime amortization out of the actuals. |
 | `paidStarts` | For expansion, count distinct households that began paid service or returned after a lapse during the month. Exclude simple renewals. Match the acquisition spend to those starts. Count each household once and include any repeated acquisition expense. Keep the field null until timing differences and campaign costs are reconciled. |
-| `serviceCents`, `overheadCents` | Direct costs of serving both free and paying households, and business overhead. Include support, infrastructure and labor. Exclude the amounts already entered in other fields. |
+| `serviceCents`, `overheadCents` | Combined direct service costs, and business overhead. Include support, infrastructure and labor. Exclude the amounts already entered in other fields. |
+| `serviceByCohort` | Enter `freeCents` and `paidCents` as whole cents on the same basis as `serviceCents`. Use the same household classification as the counts, including annual and partial-month subscribers in the paid cohort. Allocate shared direct costs using documented usage. Record fixed business costs in overhead. Enter zero only for a verified zero, including an empty cohort. Use `null` for an amount still being reconciled. Standalone margin checks also accept older records with this field omitted. |
 | Optional `creditsCents` | Documented credits against expenses in the closed records. Enter the aggregate once. The reported operating result includes these credits. The expansion threshold uses the margin before credits. |
 | `cash` | `receivedCents` and `paidCents` are nonnegative whole cents of operating cash for the month. Both are required for expansion. Use `null` while a value is unverified. The optional `daily` breakdown can refine the [cash requirement](#compare-reconciled-cash-draw). For standalone margin reporting, the object can be omitted. |
 

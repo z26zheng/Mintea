@@ -220,7 +220,7 @@ applicable bank rates, household service costs and overhead first.
 | `unsettledItemCap` | Maximum extra possible billed logins across the entire service, including after cancellation. Count pending and abandoned connections, carryovers and independent charges until reconciled. Exclude charges already in forecast billed usage or confirmed inventory. Count a billed replacement only once. Use zero only with proof that no extra exposure is possible. |
 | `minimumUsd`, `itemMinimumUsd`, `callMinimumUsd` | Use one shared monthly minimum covering both charges, **or** model each product's own minimum. Set unused minimums to zero. A $100 login minimum with $80 of logins and $30 of calls costs $130. The same usage with a shared $100 minimum costs $110. |
 | `otherProviderUsd`, `pendingCostsUsd` | Add monthly commitments outside these products and any outstanding one-time cash expenses respectively. Count each cost once. Review stepped pricing and annual commitments separately before relying on a monthly estimate. |
-| `freeServiceUsd`, `paidServiceUsd`, `fixedUsd` | Monthly operating cost per household of each kind and fixed overhead for the entire business. Exclude amounts counted elsewhere. |
+| `freeServiceUsd`, `paidServiceUsd`, `fixedUsd` | Monthly operating cost per free and paying household, and fixed overhead for the entire business. Reconcile direct costs for each cohort before expanding. Exclude amounts counted elsewhere. |
 | `extraSupportUsd` | Additional monthly support and service cost per paying household at full use. Include it in the heavy-use margin and launch reserve. Use zero only when `paidServiceUsd` already covers that load. Budget the busy month for free households in `freeServiceUsd`. |
 | `acquisitionUsd`, `retainedMonths` | Cost to acquire one paying household and expected paid lifetime. Amortize for operating results. Recheck after churn changes. |
 | `monthlyReplacementPct` | Percentage of paying households replaced each month to sustain the same paid count. Include returning subscribers who incur acquisition costs. Use zero only for a pilot without replacements. |
@@ -948,7 +948,9 @@ The following thresholds apply to introducing or expanding paid services.
    service time, with full connection costs for partial subscribers. Fund
    existing obligations. Match acquisition expense to observed paid starts.
    Check replacements against the prior paid headcount for each month.
-   Compare invoices, service costs, cadence mix,
+   Compare each cohort's direct service costs with its reviewed rate. A
+   cap on paid subscriptions can change the mix as free households join.
+   Compare invoices, cadence mix,
    realized revenue and gross deductions to the forecast. Compare household
    retention, conversion, support time, store proceeds,
    API costs and cash spending to the model. Reconcile operating cash for both

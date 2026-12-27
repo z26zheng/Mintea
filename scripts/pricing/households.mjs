@@ -587,7 +587,7 @@ export function cohortSensitivity(input) {
 // more customers. A future discount is not evidence for the pilot price.
 // Allow a single final rounding up to cents, including for provider minimums.
 export function observedCostIssues(input, month) {
-  const { providerUsage: usage, payingHouseholds, households } = month;
+  const { providerUsage: usage, payingHouseholds, households, serviceByCohort: service } = month;
   if (!usage || Object.values(usage).includes(null)) return ['missing_provider_usage'];
   const issues = [];
   const paid = BigInt(payingHouseholds);
@@ -613,8 +613,21 @@ export function observedCostIssues(input, month) {
       (calls - BigInt(input.extraCalls)) * basis > paid * units(input.avgCalls)) {
     issues.push('provider_volume');
   }
-  if (BigInt(month.serviceCents) > cents(free * units(input.freeServiceUsd) + paid * units(input.paidServiceUsd)) ||
+  const freeService = free * units(input.freeServiceUsd);
+  const paidService = paid * units(input.paidServiceUsd);
+  if (BigInt(month.serviceCents) > cents(freeService + paidService) ||
       BigInt(month.overheadCents) > cents(units(input.fixedUsd))) issues.push('operating_cost');
+  // A matching total can hide an underestimated cohort rate. When a paid
+  // cap changes the mix, the pilot's offsetting savings may disappear.
+  // Compare each rate without rounding up a subtotal that will be scaled
+  // to a different household count.
+  if (service?.freeCents == null || service.paidCents == null) issues.push('missing_service_cohort_costs');
+  else if (service.freeCents + service.paidCents !== month.serviceCents) issues.push('unallocated_service_cost');
+  else {
+    if (BigInt(service.freeCents) * 100n > freeService) issues.push('free_service_cost');
+    if (BigInt(service.paidCents) * 100n > paidService) issues.push('paid_service_cost');
+    if (free === 0n && input.households > input.paying) issues.push('missing_free_service_cohort');
+  }
   return issues;
 }
 
