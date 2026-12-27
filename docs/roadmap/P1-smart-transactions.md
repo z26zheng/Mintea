@@ -462,6 +462,14 @@ Older imports did not keep this marker. Check the original statement
 before creating rules from them. Existing entries keep their classifications,
 including after a retry.
 
+For a one-time exception, select **Skip saved rules for this entry** when
+recording a purchase, deposit or refund in a private manual bank or card
+account you own. Your own category, tags and other details stay as entered.
+The next matching entry still uses the saved rule. Changing accounts or
+choosing Transfer clears the exception. A retry keeps the original choice.
+Older servers reject the exception and leave the draft for review. This
+control applies only to individual manual entries.
+
 **Manage saved rule** opens Transaction rules. Adjust conditions, change a tag,
 pause, resume or delete. Amount limits on manual rules always use the account
 currency. Linked accounts still support foreign-currency conditions.

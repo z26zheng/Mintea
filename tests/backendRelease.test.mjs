@@ -108,6 +108,8 @@ const cachedCoverageRelease = '20261227110000';
 const cachedCoverageMigration = 'supabase/migrations/20261227110000_record_cached_plaid_balance_coverage.sql';
 const pilotAdmissionRelease = '20261227120000';
 const pilotAdmissionMigration = 'supabase/migrations/20261227120000_require_plaid_link_headroom.sql';
+const skipCaptureRelease = '20261227130000';
+const skipCaptureMigration = 'supabase/migrations/20261227130000_skip_manual_rules_for_capture.sql';
 const cachedBalanceObservationRpc = 'public.apply_plaid_cached_balance_observation(uuid,uuid,timestamptz,jsonb)';
 const propertyEstimateRpc = 'public.claim_rentcast_estimate(uuid,uuid,uuid,text,text,uuid,timestamptz)';
 const manualRuleRpc = 'public.create_manual_account_rule(uuid,timestamptz,uuid,text,uuid,uuid,uuid,boolean)';
@@ -451,6 +453,7 @@ test('the release check verifies private rule scope, authoring, capture and all 
     const read = async () => (await rows(db, releasedSchemaSql))[0];
     const clean = await read();
     assert.equal(clean.contract, release);
+    assert.equal(clean.capture_guard, true);
     assert.equal(clean.manual_account_rule_guard, true);
     assert.deepEqual(await rows(db, ledgerReadySql), [{ ready: 1 }]);
 
@@ -496,10 +499,26 @@ test('the release check verifies private rule scope, authoring, capture and all 
       `create or replace trigger manual_capture_apply_opted_in_rules after update of transaction_id on public.manual_transaction_requests
         for each row when (old.transaction_id is null and new.transaction_id is not null or new.counterpart_id is null)
         execute function mintea_manual_rules.apply_capture()`,
+      `create or replace trigger manual_capture_apply_opted_in_rules after update of transaction_id on public.manual_transaction_requests
+        for each row when (old.transaction_id is null and new.transaction_id is not null and new.counterpart_id is null)
+        execute function mintea_manual_rules.apply_capture()`,
+    ];
+    const skipCaptureRpc = 'public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text,boolean)';
+    const captureChanges = [
+      `delete from supabase_migrations.schema_migrations where version = '${skipCaptureRelease}'`,
+      `grant execute on function ${skipCaptureRpc} to authenticated with grant option`,
+      `alter function ${skipCaptureRpc} strict`,
+      `alter function ${skipCaptureRpc} security invoker`,
+      'alter table public.manual_transaction_requests alter column skip_saved_rules set default true',
+      'grant update (skip_saved_rules) on public.manual_transaction_requests to authenticated',
+      'create function public.capture_manual_transaction(uuid) returns boolean language sql as $$ select true $$',
+      change(skipCaptureRpc, 'or receipt.skip_saved_rules is distinct from p_skip_saved_rules', ''),
+      change(skipCaptureRpc, 'or mintea_manual_rules.eligible_account(source_account, caller_id) is not true', ''),
     ];
     const projected = (fn) => change(fn, 'and not proposed.source_transfer', '');
     for (const [drift, guard] of [
       ...changes.map((sql) => [sql, 'manual_account_rule_guard']),
+      ...captureChanges.map((sql) => [sql, 'capture_guard']),
       ...importRpcs.map((fn) => [projected(fn), 'csv_guard']),
       ...[statementRpc, walletRpc].map((fn) => [projected(fn), 'statement_import_guard']),
       [change(walletRpc, ' or r.card_payment is true', ''), 'statement_import_guard'],
@@ -573,7 +592,7 @@ test('each deployed Edge entry point has exactly one release probe', () => {
 });
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, pilotAdmissionRelease);
+  assert.equal(release, skipCaptureRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -625,7 +644,8 @@ test('web promotion verifies the exact schema and all client endpoints without s
     simplefinPostingRelease + '@' + revision, simplefinReceiptRelease + '@' + revision,
     simplefinRecheckRelease + '@' + revision, simplefinOverlapRelease + '@' + revision, simplefinStopRelease + '@' + revision,
     balanceCostRelease + '@' + revision, plaidPilotRelease + '@' + revision, manualRuleRelease + '@' + revision,
-    propertyEstimateRelease + '@' + revision, cachedCoverageRelease + '@' + revision, release, release + '@' + 'a'.repeat(40)]) {
+    propertyEstimateRelease + '@' + revision, cachedCoverageRelease + '@' + revision, pilotAdmissionRelease + '@' + revision,
+    release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
   }
@@ -799,11 +819,11 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         simplefinLedgerLockRelease, versionedUndoRelease, scheduleReviewRelease, plannedOutcomeRelease, rateRelease, suggestionRelease,
         suggestionLockRelease, simplefinOverlapRelease, finalReturnCheckRelease, pendingFactsRelease, legacySavingsReturnRelease,
         simplefinReviewBindingRelease, creditSandboxRelease, simplefinStopRelease, balanceCostRelease, plaidPilotRelease, manualRuleRelease,
-        propertyEstimateRelease, cachedCoverageRelease, pilotAdmissionRelease]) {
+        propertyEstimateRelease, cachedCoverageRelease, pilotAdmissionRelease, skipCaptureRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
-      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? cachedCoverageRelease : release,
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? pilotAdmissionRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         deletion_recovery_guard: fail !== 'missing-deletion-recovery-guard',
         capture_guard: fail !== 'missing-capture-guard',
@@ -1374,7 +1394,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= cachedCoverageRelease ? cachedCoverageRelease
+        const expected = step >= pilotAdmissionRelease ? pilotAdmissionRelease
+          : step >= cachedCoverageRelease ? cachedCoverageRelease
           : step >= propertyEstimateRelease ? propertyEstimateRelease
           : step >= manualRuleRelease ? manualRuleRelease
           : step >= plaidPilotRelease ? plaidPilotRelease
@@ -1573,6 +1594,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
 
           [propertyEstimateRelease, cachedCoverageMigration, manualRuleRelease],
           [cachedCoverageRelease, pilotAdmissionMigration, propertyEstimateRelease],
+          [pilotAdmissionRelease, skipCaptureMigration, cachedCoverageRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -1585,6 +1607,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.equal(previous.plaid_balance_cost_guard, step >= balanceCostRelease);
           assert.equal(previous.plaid_pilot_guard, step >= plaidPilotRelease);
           assert.equal(previous.manual_account_rule_guard, step >= manualRuleRelease);
+          assert.equal(previous.capture_guard, true);
           assert.equal(previous.property_estimate_guard, step >= propertyEstimateRelease);
           if (step === balanceCostRelease) assert.equal(previous.plaid_exchange_guard, true);
           assert.equal(previous.transaction_move_check_guard, step >= versionedMovePatch);
@@ -3164,7 +3187,12 @@ $$;
       await db.exec('begin');
       try {
         await db.exec(drift);
-        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, transaction_move_check_guard: false }], drift);
+        // Receipt visibility protects both the original save and a later move.
+        const affectsCapture = drift === `alter table ${captureReceipts} disable row level security` ||
+          drift === `alter table ${captureReceipts} force row level security` ||
+          drift.startsWith(`grant select on table ${captureReceipts} to `);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema,
+          capture_guard: !affectsCapture, transaction_move_check_guard: false }], drift);
         assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
       } finally {
         await db.exec('rollback');

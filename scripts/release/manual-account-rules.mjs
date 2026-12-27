@@ -8,6 +8,7 @@ const insertion = /  insert into public\.transactions \(([^)]*)\)\n(  select [^;
 const sourceProjection = /(\n +from jsonb_to_recordset\(p_rows\) (?:as )?([a-z]+)\([^)]*)\)/;
 const declarations = '  written integer;\nbegin';
 export const manualRulesApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${revision}')`;
+export const manualCaptureSkipApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '20261227130000')`;
 
 // PostgreSQL retains the original file writer's signature and applies a
 // targeted replacement to the final INSERT. Derive the deployed body from
@@ -168,7 +169,8 @@ export function manualRuleGuard(migrationDigest) {
           from pg_catalog.pg_attribute a where a.attrelid = t.tgrelid and a.attnum = any(t.tgattr)) = expected.columns
         and case when expected.handler <> 'apply_capture' then t.tgqual is null
           else t.tgqual is not null and position(
-            'WHENold.transaction_idISNULLANDnew.transaction_idISNOTNULLANDnew.counterpart_idISNULLEXECUTEFUNCTION'
+            'WHENold.transaction_idISNULLANDnew.transaction_idISNOTNULLANDnew.counterpart_idISNULL' ||
+            case when ${manualCaptureSkipApplied} then 'ANDNOTnew.skip_saved_rules' else '' end || 'EXECUTEFUNCTION'
             in regexp_replace(pg_get_triggerdef(t.oid), '[[:space:]()]', '', 'g')) > 0 end
     )
   )`;

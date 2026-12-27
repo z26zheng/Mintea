@@ -16,6 +16,7 @@ import * as nativeTabIntent from '../apps/mintea/lib/nativeTabIntent.ts';
 import { formatExactMoney } from '../packages/core/src/domain/money.ts';
 import { formatFullDate, isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
+import { eligibleManualRuleAccount } from '../packages/core/src/domain/manualAccountRule.ts';
 
 function load(name, modules, browser, extra = '', timers = { setTimeout, clearTimeout }) {
   const source = readFileSync(new URL(`../apps/mintea/${name}`, import.meta.url), 'utf8');
@@ -177,7 +178,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
         };
       },
     },
-    '@mintea/core': { ...manualAccounts, formatExactMoney, formatFullDate, BUDGET_CURRENCY: 'USD', profileQuery: () => ({ key: 'profile' }),
+    '@mintea/core': { ...manualAccounts, eligibleManualRuleAccount, formatExactMoney, formatFullDate, BUDGET_CURRENCY: 'USD', profileQuery: () => ({ key: 'profile' }),
       accountsQuery: () => ({ key: 'accounts' }), categoryTreeQuery: () => ({ key: 'category-tree' }), tagsQuery: () => [], isValidIsoDate,
       captureManualTransaction: async (_client, input, signal) => {
         captured.push(input);
@@ -1833,6 +1834,111 @@ test('web activity still accepts US grouping with a positive income preview', ()
   get('Header').onSave();
   assert.equal(screen.requests[0].input.kind, 'income');
   assert.equal(screen.requests[0].input.amountCents, 123456);
+});
+
+test('a manual rule exception remains opt-in and retries the exact recording', () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  const label = 'Skip saved rules for this entry';
+  let form = screen.render();
+  const checkbox = get => get('Pressable', label);
+  assert.equal(checkbox(form).accessibilityState.checked, false);
+  assert.equal(checkbox(form)['aria-checked'], false);
+  checkbox(form).onPress();
+  form = screen.render();
+  assert.equal(checkbox(form).accessibilityState.checked, true);
+  assert.equal(checkbox(form)['aria-checked'], true);
+  form('Field', 'Description').onChangeText('Tea');
+  form('Field', 'Amount (USD)').onChangeText('12.34');
+  screen.render()('Header').onSave();
+  const [first] = screen.requests;
+  assert.equal(first.input.skipSavedRules, true);
+  assert.equal(first.input.categoryId, undefined);
+  assert.equal(first.input.tagIds.length, 0);
+  screen.failed(new Error('Lost reply'));
+  form = screen.render();
+  assert.equal(checkbox(form).disabled, true);
+  assert.equal(checkbox(form)['aria-checked'], true);
+  form('Button', 'Retry recording').onPress();
+  assert.equal(screen.requests[1].input, first.input);
+  screen.failed(Object.assign(new Error('No matching RPC'), { code: 'PGRST202' }));
+  assert.ok(screen.render()('Button', 'Retry recording'));
+  assert.match(screen.render()('ErrorNotice').message, /can’t confirm the earlier recording.*Check Transactions/);
+});
+
+test('the rule exception is scoped to the selected eligible manual account and entry kind', () => {
+  const screen = draftScreen('android', { link: 'checking' });
+  const label = 'Skip saved rules for this entry';
+  let form = screen.render();
+  form('Pressable', label).onPress();
+  form = screen.render();
+  form('PickerField', 'Account').onPress();
+  const picker = screen.render()('AccountPicker');
+  picker.onSelect(screen.catalog.data[1]);
+  picker.onClose();
+  form = screen.render();
+  assert.equal(form('Pressable', label).accessibilityState.checked, false);
+  form('Pressable', label).onPress();
+  form = screen.render();
+  assert.equal(form('Pressable', label).accessibilityState.checked, true);
+  form('SegmentedControl').onChange('income');
+  form = screen.render();
+  assert.equal(form('Pressable', label).accessibilityState.checked, true);
+  form('SegmentedControl').onChange('transfer');
+  assert.equal(screen.render()('Pressable', label), undefined);
+
+  for (const account of [{ visibility: 'family' }, { visibility: 'family', owner_user_id: 'partner' },
+    { is_manual: false }, { plaid_item_id: 'linked-item' }, { plaid_account_id: 'linked-account' }, { merged_at: '2026-01-01' }]) {
+    const scoped = draftScreen('ios', { link: 'checking' });
+    scoped.catalog.data[0] = { ...scoped.catalog.data[0], ...account };
+    assert.equal(scoped.render()('Pressable', label), undefined);
+  }
+});
+
+test('choosing a transfer category on a purchase or deposit omits even a previously checked rule exception', () => {
+  const transfer = { id: 'payment', name: 'Card payment', system_key: null };
+  const label = 'Skip saved rules for this entry';
+  for (const os of ['web', 'ios', 'android']) {
+    for (const entryKind of ['expense', 'income']) {
+      const screen = draftScreen(os, { link: 'checking', entryKind,
+        categoryGroups: [{ type: 'transfer', categories: [transfer] }] });
+      fillRecording(screen)('Pressable', label).onPress();
+      assert.equal(screen.render()('Pressable', label).accessibilityState.checked, true);
+      screen.render()('PickerField', 'Category (optional)').onPress();
+      const picker = screen.render()('CategoryPicker');
+      picker.onSelect(transfer);
+      picker.onClose();
+      const form = screen.render();
+      assert.equal(form('Pressable', label), undefined);
+      form('Header').onSave();
+      assert.equal(screen.requests.length, 1);
+      const { input } = screen.requests[0];
+      assert.equal(input.kind, entryKind);
+      assert.equal(input.categoryId, transfer.id);
+      assert.equal(Object.hasOwn(input, 'skipSavedRules'), false);
+    }
+  }
+});
+
+test('an older server rejects the exception without discarding the draft or silently applying rules', () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  const label = 'Skip saved rules for this entry';
+  let form = screen.render();
+  form('Field', 'Description').onChangeText('Tea');
+  form('Field', 'Amount (USD)').onChangeText('12.34');
+  form('Pressable', label).onPress();
+  screen.render()('Header').onSave();
+  assert.equal(screen.requests.length, 1);
+  screen.failed(Object.assign(new Error('No matching RPC'), { code: 'PGRST202' }));
+  form = screen.render();
+  assert.match(form('ErrorNotice').message, /Nothing was recorded.*cannot skip saved rules/);
+  assert.equal(form('Field', 'Description').value, 'Tea');
+  assert.equal(form('Pressable', label).accessibilityState.checked, true);
+  assert.equal(screen.requests.length, 1);
+  form('Pressable', label).onPress();
+  screen.render()('Header').onSave();
+  assert.equal(screen.requests.length, 2);
+  assert.notEqual(screen.requests[1].input.requestId, screen.requests[0].input.requestId);
+  assert.equal(Object.hasOwn(screen.requests[1].input, 'skipSavedRules'), false);
 });
 
 test('a narrow Refund form previews the incoming credit and requires a verified expense category throughout account changes', () => {

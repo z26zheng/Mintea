@@ -2416,6 +2416,7 @@ export type Database = {
           p_transfer_account_id?: string;
           p_expected_account_visibility: AccountVisibility;
           p_expected_transfer_visibility?: AccountVisibility;
+          p_skip_saved_rules?: boolean;
         };
         Returns: { transaction_id: string; counterpart_id: string | null }[];
       };

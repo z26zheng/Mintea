@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import project from './production-supabase.json' with { type: 'json' };
 import { balanceCoverageGuard, plaidBalanceCostGuard, propertyEstimateGuard, propertyEstimateRelease } from './release/balance-coverage.mjs';
 import { categorySuggestionGuard } from './release/category-suggestion.mjs';
-import { manualRuleGuard, manualRulesApplied, withManualRules } from './release/manual-account-rules.mjs';
+import { manualCaptureSkipApplied, manualRuleGuard, manualRulesApplied, withManualRules } from './release/manual-account-rules.mjs';
 import { checkMigrationHistory, pushMigrations } from './release/migration-history.mjs';
 import { plaidExchangeGuard, plaidPilotGuard } from './release/plaid-exchange.mjs';
 import { serviceConsentGuard } from './release/service-consent.mjs';
@@ -256,6 +256,9 @@ function migrationDigest(filename, name, schema = 'public', transform = (body) =
   if (definitions.length !== 1 || !definitions[0][3]) throw new Error('Expected one body for ' + name + ' in ' + filename);
   return createHash('sha256').update(transform(definitions[0][3].replaceAll('\r\n', '\n'))).digest('hex');
 }
+const previousCaptureRpc = 'public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text)';
+const skipRulesCaptureRpc = 'public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text,boolean)';
+const skipRulesCaptureDigest = migrationDigest('20261227130000_skip_manual_rules_for_capture.sql', 'capture_manual_transaction');
 const searchDigest = migrationDigest('20261225180000_normalize_activity_search.sql', 'ledger_matches_literal');
 const renewalMigration = '20261225164000_review_detected_subscription_payments.sql';
 const subscriptionTransferEvidenceMigration = '20261226233000_exclude_transfers_from_subscription_evidence.sql';
@@ -491,9 +494,41 @@ export const releasedSchemaSql = `
     ) and exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261223015000'
     ) and to_regprocedure('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid)') is null
-      and has_function_privilege('authenticated', capture.rpc, 'EXECUTE')
-      and not has_function_privilege('anon', capture.rpc, 'EXECUTE')
-      and not has_function_privilege('service_role', capture.rpc, 'EXECUTE')
+      and to_regprocedure(capture.rpc) is not null
+      and has_function_privilege('authenticated', to_regprocedure(capture.rpc), 'EXECUTE')
+      and not has_function_privilege('authenticated', to_regprocedure(capture.rpc), 'EXECUTE WITH GRANT OPTION')
+      and not has_function_privilege('anon', to_regprocedure(capture.rpc), 'EXECUTE')
+      and not has_function_privilege('service_role', to_regprocedure(capture.rpc), 'EXECUTE')
+      and ${manualCaptureSkipApplied} = (split_part(public.mintea_release_version(), '@', 1) >= '20261227130000')
+      and (not ${manualCaptureSkipApplied} or (
+        to_regprocedure('${previousCaptureRpc}') is null
+        and exists (
+          select 1 from pg_catalog.pg_proc rpc
+          where rpc.oid = to_regprocedure(capture.rpc) and rpc.prosecdef and rpc.proretset
+            and rpc.prokind = 'f' and not rpc.proisstrict and rpc.provolatile = 'v' and not rpc.proleakproof
+            and rpc.proparallel = 'u' and rpc.prolang = (select oid from pg_catalog.pg_language where lanname = 'plpgsql')
+            and rpc.prorettype = 'record'::regtype and rpc.pronargdefaults = 7
+            and pg_get_function_arguments(rpc.oid) ~ 'p_skip_saved_rules boolean DEFAULT false$'
+            and rpc.proargnames = array['p_household_id','p_request_id','p_kind','p_account_id','p_currency','p_date',
+              'p_amount_cents','p_description','p_notes','p_category_id','p_tag_ids','p_transfer_account_id',
+              'p_expected_account_visibility','p_expected_transfer_visibility','p_skip_saved_rules','transaction_id','counterpart_id']
+            and rpc.proconfig = array['search_path=pg_catalog, public, pg_temp']
+            and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${skipRulesCaptureDigest}'
+            and not exists (select 1 from pg_catalog.pg_proc other where other.pronamespace = rpc.pronamespace
+              and other.proname = rpc.proname and other.oid <> rpc.oid)
+        )
+        and exists (
+          select 1 from pg_catalog.pg_class receipt
+          join pg_catalog.pg_attribute col on col.attrelid = receipt.oid
+          join pg_catalog.pg_attrdef d on d.adrelid = col.attrelid and d.adnum = col.attnum
+          where receipt.oid = to_regclass('public.manual_transaction_requests') and receipt.relrowsecurity
+            and not receipt.relforcerowsecurity
+            and col.attname = 'skip_saved_rules' and not col.attisdropped and col.attnotnull
+            and col.atttypid = 'boolean'::regtype and pg_get_expr(d.adbin, d.adrelid) = 'false'
+            and not has_column_privilege('authenticated', receipt.oid, col.attnum, 'SELECT,INSERT,UPDATE')
+            and not has_column_privilege('anon', receipt.oid, col.attnum, 'SELECT,INSERT,UPDATE')
+        )
+      ))
       as capture_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261224020000'
@@ -1852,7 +1887,7 @@ export const releasedSchemaSql = `
         and lang.lanname = 'plpgsql' and fn.proconfig = array['search_path=""']
         and encode(sha256(convert_to(replace(fn.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${receiptRetirementDigest}'
     ) as receipt_upload_guard
-  from (values ('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text)')) as capture(rpc)
+  from (select case when ${manualCaptureSkipApplied} then '${skipRulesCaptureRpc}' else '${previousCaptureRpc}' end) as capture(rpc)
 `;
 
 // Also used by the manual preflight. Keep all writes and worker changes in

@@ -15,9 +15,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261227120000` and the exact build
-revision on the schema and Edge Functions. A clean database has 293 migration
-records. A project with the [Family preview](#family-preview-history) has 296.
+The current candidate requires contract `20261227130000` and the exact build
+revision on the schema and Edge Functions. A clean database has 294 migration
+records. A project with the [Family preview](#family-preview-history) has 297.
 
 Track [each integration's production approval](PRODUCTION_INTEGRATIONS.md)
 separately from the release revision. A deployed worker can be disabled,
@@ -721,7 +721,12 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    In the local fixture, race two Link requests for the last two units and
    confirm a fresh exchange can use the final unit under both caps. Verify
    that earlier workers using the budget RPCs see the same limits.
-   Require `20261227120000` and a cleared deployment revision before
+   Apply the [manual entry rule exception](../supabase/migrations/20261227130000_skip_manual_rules_for_capture.sql).
+   Replay an earlier receipt, then skip rules on one private entry. Drop
+   the reply and confirm exactly one saved entry, with its original choices.
+   Verify a later match applies the saved rule and that older clients can
+   still record a normal entry. Reject an unsupported skip on older servers.
+   Require `20261227130000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -936,7 +941,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    all 17 Edge preflights. The push scheduler and email feedback handler
    return the release header on an empty response without reading credentials,
    processing an event or sending anything. Each result must equal
-   `20261227120000@<full commit SHA>` for the exact build.
+   `20261227130000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait

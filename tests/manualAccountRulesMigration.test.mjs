@@ -5,6 +5,7 @@ import { PGlite } from '@electric-sql/pglite';
 
 const migrations = new URL('../supabase/migrations/', import.meta.url);
 const manualRulesMigration = '20261227090000_manual_account_rules.sql';
+const skipCaptureMigration = '20261227130000_skip_manual_rules_for_capture.sql';
 const id = (n) => `b7fbe000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const [owner, member, home, otherHome, cash, card, shared, linked, coffee, otherCategory,
   transferCategory, merchant, otherMerchant, ruleTag, explicitTag, crossTag, source, walletSource, unclassified] =
@@ -20,7 +21,7 @@ async function asReader(db, reader = owner) {
   await db.exec('set role authenticated');
 }
 
-async function withLedger(run, { beforeManualRules = false } = {}) {
+async function withLedger(run, { beforeManualRules = false, beforeSkipCapture = false } = {}) {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -35,6 +36,7 @@ async function withLedger(run, { beforeManualRules = false } = {}) {
     `);
     for (const file of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) {
       if (beforeManualRules && file >= manualRulesMigration) break;
+      if (beforeSkipCapture && file >= skipCaptureMigration) break;
       let sql = await readFile(new URL(file, migrations), 'utf8');
       if (file === '20260727000100_initial_schema.sql') {
         sql = sql.replace(/create extension if not exists (pgcrypto|pg_trgm);\s*/g, '')
@@ -102,10 +104,13 @@ const getPosted = (db, account, date) => one(db, 'select id from transactions wh
   .then((result) => getEntry(db, result.id));
 
 const capture = (db, n, { account = cash, kind = 'expense', description = 'cafe example', category = null,
-  tags = [], counterpart = null, visibility = 'private' } = {}) => one(db,
-  'select * from capture_manual_transaction($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)',
-  [home, 'manual-rule-fixture-' + n, kind, account, 'USD', '2026-03-02', 600, description,
-    null, category, tags, counterpart, visibility, 'private']);
+  tags = [], counterpart = null, visibility = 'private', skipSavedRules } = {}) => {
+  const args = [home, 'manual-rule-fixture-' + n, kind, account, 'USD', '2026-03-02', 600, description,
+    null, category, tags, counterpart, visibility, 'private'];
+  if (skipSavedRules !== undefined) args.push(skipSavedRules);
+  const placeholders = args.map((_, index) => '$' + (index + 1)).join(',');
+  return one(db, `select * from capture_manual_transaction(${placeholders})`, args);
+};
 
 const entry = { merchant_id: merchant, category_id: coffee, category_overridden: false, needs_review: true, tags: [ruleTag] };
 const unchanged = { merchant_id: null, category_id: null, category_overridden: false, needs_review: false, tags: [] };
@@ -261,6 +266,46 @@ test('only future eligible captures use an opted-in rule, including after tags a
   assert.deepEqual(await rows(db, 'select id from transaction_rules where id = $1', [rule]), []);
   await assert.rejects(rows(db, "select * from apply_reviewed_transaction_rule_action($1,$2,'delete')", [rule, revision]));
 }));
+
+test('a capture exception keeps the receipt choice, leaves the rule active and accepts old receipts', () =>
+  withLedger(async (db) => {
+    await createRule(db);
+    const old = await capture(db, 'before-skip-migration');
+    await db.exec('reset role');
+    await db.exec(await readFile(new URL(skipCaptureMigration, migrations), 'utf8'));
+    await asReader(db);
+    assert.deepEqual(await capture(db, 'before-skip-migration'), old);
+    await assert.rejects(capture(db, 'before-skip-migration', { skipSavedRules: true }), { code: '23505' });
+
+    const opts = { skipSavedRules: true };
+    const skipped = await capture(db, 'skip-once', opts);
+    assert.deepEqual(await getEntry(db, skipped.transaction_id),
+      { merchant_id: null, category_id: null, category_overridden: false, needs_review: false, tags: [] });
+    assert.deepEqual(await capture(db, 'skip-once', opts), skipped);
+    await assert.rejects(capture(db, 'skip-once'), { code: '23505' });
+
+    const labelled = await capture(db, 'skip-with-details', { ...opts, category: otherCategory, tags: [explicitTag] });
+    const saved = await getEntry(db, labelled.transaction_id);
+    assert.equal(saved.merchant_id, null);
+    assert.equal(saved.category_id, otherCategory);
+    assert.equal(saved.needs_review, false);
+    assert.deepEqual(saved.tags, [explicitTag]);
+    assert.deepEqual(await getEntry(db, (await capture(db, 'after-skip')).transaction_id), entry);
+    for (const kind of ['income', 'expense']) {
+      const payment = await capture(db, 'transfer-category-' + kind, { kind, category: transferCategory });
+      assert.equal(payment.counterpart_id, null);
+      assert.deepEqual(await getEntry(db, payment.transaction_id), { ...unchanged, category_id: transferCategory });
+    }
+
+    for (const ineligible of [
+      { account: shared, visibility: 'family' }, { account: linked }, { kind: 'transfer', counterpart: card },
+      { visibility: 'unreviewed' }, { category: transferCategory }, { skipSavedRules: null },
+    ]) {
+      await assert.rejects(capture(db, 'ineligible-skip', { ...opts, ...ineligible }), { code: '22023' });
+    }
+    await asReader(db, member);
+    await assert.rejects(capture(db, 'member-skip', { ...opts, account: shared, visibility: 'family' }), { code: '22023' });
+  }, { beforeSkipCapture: true }));
 
 test('sharing a manual account leaves both old and current rule editors private to its owner', () => withLedger(async (db) => {
   const rule = await createRule(db);
