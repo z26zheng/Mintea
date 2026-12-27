@@ -757,6 +757,8 @@ async function run() {
     const fragment = new URLSearchParams(returned.hash.slice(1));
     check(fragment.get('type') === 'invite' && fragment.has('access_token') && fragment.has('refresh_token'),
       'The invitation must exercise an implicit Auth return.');
+    check(authFlow.webAccountInvitationReturn(returned.href) === 'instructions',
+      'An invitation from GoTrue must show safe next steps for the recipient.');
     const device = createDevice();
     const view = mountProvider({ ...device, storageKey, href: returned.href, makeSdk, env });
     let recovery;

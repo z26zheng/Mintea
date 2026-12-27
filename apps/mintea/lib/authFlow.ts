@@ -613,7 +613,9 @@ export function readAuthReturn(href: string): AuthReturn {
   };
 }
 
-const invitationFragmentFields = new Set(['type', 'access_token', 'refresh_token', 'expires_in', 'expires_at', 'token_type']);
+// GoTrue marks Auth redirects with one empty "sb" field. Older returns
+// omit it. It is never a credential, an identity claim or a destination.
+const invitationFragmentFields = new Set(['type', 'access_token', 'refresh_token', 'expires_in', 'expires_at', 'token_type', 'sb']);
 
 /** Recognizes a browser handoff for help only. The fragment proves no identity or outcome. */
 export function webAccountInvitationReturn(href: string): 'instructions' | 'unsupported' | null {
@@ -621,7 +623,7 @@ export function webAccountInvitationReturn(href: string): 'instructions' | 'unsu
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
   const fragment = new URLSearchParams(url.hash.slice(1));
   if (!url.searchParams.getAll('type').includes('invite') && !fragment.getAll('type').includes('invite')) return null;
-  if (url.pathname !== '/' || url.search ||
+  if (url.pathname !== '/' || url.search || fragment.get('sb') ||
       Array.from(fragment.keys()).some((name) => !invitationFragmentFields.has(name) || fragment.getAll(name).length !== 1) ||
       !fragment.get('access_token')?.trim() || !fragment.get('refresh_token')?.trim()) return 'unsupported';
   return 'instructions';

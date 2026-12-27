@@ -3153,7 +3153,8 @@ test('legacy Home failures retain a safe retry after scrubbing the original addr
 });
 
 test('admin Auth invitation returns preserve no credentials and leave both readers and Family state untouched', async () => {
-  const path = '/#access_token=untrusted-access&expires_at=1000000&expires_in=3600&refresh_token=untrusted-refresh&token_type=bearer&type=invite';
+  const path = '/#access_token=untrusted-access&expires_at=1000000&expires_in=3600&refresh_token=untrusted-refresh&sb=&token_type=bearer&type=invite';
+  assert.equal(flow.webAccountInvitationReturn('https://example.test' + path.replace('&sb=', '')), 'instructions');
   const origin = 'https://example.test';
   const location = new URL(origin + path);
   const entry = { id: 'original-entry' };
@@ -3195,6 +3196,8 @@ test('unsupported invitation returns are scrubbed without selecting invitation i
     ['/#type=invite&access_token=first', '/'],
     ['/#type=invite&access_token=first&refresh_token=', '/'],
     [`/#${fragment}&type=invite`, '/'],
+    [`/#${fragment}&sb=untrusted`, '/'],
+    [`/#${fragment}&sb=&sb=`, '/'],
     [`/#${fragment}&email=fixture%40example.test`, '/'],
     [`/?email=fixture%40example.test&attempt=untrusted#${fragment}`, '/'],
     ['/?flow=signup&code=fixture#type=invite', '/'],
