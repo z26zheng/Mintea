@@ -131,6 +131,32 @@ test('Finicity verifies a complete page and the exact testing customer without t
   }
 });
 
+test('Finicity proof rejects rounded counts and bounds both replies with one streaming budget', async () => {
+  const headers = { 'content-type': 'application/json' };
+  for (const field of ['displaying', 'found']) {
+    const rounded = new Response(JSON.stringify(page).replace(`"${field}":1`, `"${field}":1.00000000000000001`), { headers });
+    const { request } = scripted({ token }, rounded);
+    assert.deepEqual(await checkFinicityAccess(env, request), { error: 'testing_customer_unverified' });
+  }
+  const duplicateType = new Response(JSON.stringify(page).replace('"type":"testing"', '"type":"active","type":"testing"'), { headers });
+  assert.deepEqual(await checkFinicityAccess(env, scripted({ token }, duplicateType).request), { error: 'testing_customer_unverified' });
+  const declared = new Response(JSON.stringify({ token }), { headers: { ...headers, 'content-length': '65537' } });
+  const failedAuth = scripted(declared);
+  assert.deepEqual(await checkFinicityAccess(env, failedAuth.request), { error: 'sandbox_authentication_failed' });
+  assert.equal(failedAuth.calls.length, 1);
+
+  const first = Response.json({ token, padding: ' '.repeat(40_000) });
+  let cancelled = false;
+  const second = new Response(new ReadableStream({
+    start(stream) { stream.enqueue(new TextEncoder().encode(JSON.stringify({ ...page, padding: ' '.repeat(30_000) }))); },
+    cancel() { cancelled = true; },
+  }), { headers });
+  const { request, calls } = scripted(first, second);
+  assert.deepEqual(await checkFinicityAccess(env, request), { error: 'testing_customer_unverified' });
+  assert.equal(calls.length, 2);
+  assert.equal(cancelled, true);
+});
+
 test('Finicity stops after an abort during either request or its body', async t => {
   let deadline;
   const timeout = t.mock.method(AbortSignal, 'timeout', () => deadline.signal);

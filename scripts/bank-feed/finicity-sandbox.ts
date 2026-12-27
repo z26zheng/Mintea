@@ -1,5 +1,6 @@
 // Mastercard Open Finance US (Finicity) uses a common API origin. Require
 // a verified testing customer before requesting any account or transaction.
+import { hasDuplicateFinicityFields } from './finicity-json.mjs';
 import { exactFeedCents, observedPostingDescription, type ObservedBankActivity, type ObservedPosting } from './observed-activity.ts';
 import { withFeedReader, type FeedTransport, type ReadJson } from './read.ts';
 
@@ -100,15 +101,21 @@ function dayStart(day: string) {
   return ms / 1000;
 }
 
-// Node 22 supplies the wire token as source. Recover cents from its digits
-// before a number such as 1.00000000000000001 can round to a different amount.
+const integerFields = new Set(['id', 'customerId', 'accountId', 'institutionLoginId', 'aggregationStatusCode',
+  'aggregationSuccessDate', 'postedDate', 'transactionDate', 'found', 'displaying']);
+
+// Node 22 supplies the wire token as source. An amount, ID, timestamp or
+// count can otherwise round to a plausible value before validation.
 function parse(text: string): unknown {
-  return JSON.parse(text, (key, value: unknown, context?: { source?: string }) => {
-    if (key !== 'amount' || typeof value !== 'number') return value;
-    const cents = exactFeedCents(context?.source);
-    if (cents === null) fail('invalid_response');
-    return cents;
+  const body: unknown = JSON.parse(text, (key, value: unknown, context?: { source?: string }) => {
+    if (typeof value !== 'number') return value;
+    if (key === 'amount') return exactFeedCents(context?.source);
+    if (integerFields.has(key) &&
+      (!Number.isSafeInteger(value) || !/^(?:0|[1-9]\d*)$/.test(context?.source ?? ''))) return null;
+    return value;
   });
+  if (hasDuplicateFinicityFields(text)) fail('invalid_response');
+  return body;
 }
 
 function authorizationTime(value: unknown): number {
@@ -126,9 +133,9 @@ function accountReadiness(account: Record<string, unknown>, now: number) {
   if (account.status !== 'active' || account.aggregationStatusCode !== 0 || !integer(refreshed) || refreshed > now / 1000) return null;
   const { authorizationStartDate, authorizationEndDate, authorizationExpires } = account;
   if (authorizationExpires !== undefined && typeof authorizationExpires !== 'boolean') fail('account_changed');
-  const start = authorizationStartDate === undefined ? null : authorizationTime(authorizationStartDate);
-  const end = authorizationExpires === false || (authorizationExpires === undefined && authorizationEndDate === undefined)
-    ? null : authorizationTime(authorizationEndDate);
+  const start = authorizationStartDate == null ? null : authorizationTime(authorizationStartDate);
+  const end = authorizationEndDate == null ? null : authorizationTime(authorizationEndDate);
+  if (authorizationExpires === true && end === null) fail('account_changed');
   if ((start !== null && start > now) || (end !== null && end <= now)) return null;
   return { refreshed, start, end };
 }
@@ -148,7 +155,7 @@ export async function readFinicitySandboxAccounts(options: Login & ReadOptions) 
   const { customerId, institutionLoginId, transport, signal, timeoutMs } = login;
   verifyLoginSettings(login);
 
-  return withFeedReader({ transport, signal, timeoutMs, fail, knownError: error => error instanceof FinicityReadError }, async read => {
+  return withFeedReader({ transport, signal, timeoutMs, parse, fail, knownError: error => error instanceof FinicityReadError }, async read => {
     await verifyTestingCustomer(read, login);
     const url = new URL(`/aggregation/v1/customers/${customerId}/institutionLogins/${institutionLoginId}/accounts`, origin);
     const { accounts } = asRecord(await read(url));
@@ -188,6 +195,11 @@ export async function readFinicitySandboxAccounts(options: Login & ReadOptions) 
   });
 }
 
+function boundaryRow(entry: Record<string, unknown>) {
+  return JSON.stringify([entry.id, entry.customerId, entry.accountId, entry.currency, entry.status,
+    entry.pending, entry.isPending, entry.transactionDate, entry.postedDate, entry.amount, entry.description]);
+}
+
 /** Observe an explicit transaction-date window. Posted dates can differ.
  * Never infer deletions, complete coverage or a ledger cursor from offset paging. */
 export async function readFinicitySandboxTransactions(options: Review & ReadOptions) {
@@ -211,19 +223,26 @@ export async function readFinicitySandboxTransactions(options: Review & ReadOpti
     let outsideWindow = 0;
     let previous = to;
     let expected: number | undefined;
+    let boundary: string | undefined;
     for (let page = 0; page < maxPages; page++) {
+      // Re-read the previous page's last row at each offset boundary. A stable
+      // total alone can hide a row sliding into or out of the next page.
+      const overlap = boundary === undefined ? 0 : 1;
+      const offset = seen.size - overlap;
+      const limit = Math.min(100, pageSize + overlap);
       const url = new URL(`/aggregation/v4/customers/${customerId}/accounts/${accountId}/transactions`, origin);
-      url.search = new URLSearchParams({ fromDate: String(from), toDate: String(to), start: String(seen.size + 1),
-        limit: String(pageSize), sort: 'desc', includePending: 'false' }).toString();
+      url.search = new URLSearchParams({ fromDate: String(from), toDate: String(to), start: String(offset + 1),
+        limit: String(limit), sort: 'desc', includePending: 'false' }).toString();
       const result = asRecord(await read(url));
       const { found, displaying, moreAvailable, transactions } = result;
       if (result.fromDate !== String(from) || result.toDate !== String(to) || result.sort !== 'desc' ||
           !(found === 0 || integer(found)) || !Array.isArray(transactions) || transactions.length !== displaying ||
-          displaying > pageSize || (expected !== undefined && found !== expected) || seen.size + displaying > found ||
-          (displaying === 0 && found !== 0) || moreAvailable !== String(seen.size + displaying < found)) fail('incomplete');
+          displaying > limit || (expected !== undefined && found !== expected) || offset + displaying > found ||
+          (displaying <= overlap && found !== 0) || moreAvailable !== String(offset + displaying < found)) fail('incomplete');
       if (found > maxRows) fail('too_large');
       expected = found;
-      for (const raw of transactions) {
+      if (overlap && boundaryRow(asRecord(transactions[0])) !== boundary) fail('incomplete');
+      for (const raw of transactions.slice(overlap)) {
         const entry = asRecord(raw);
         if (entry.customerId !== Number(customerId) || entry.accountId !== Number(accountId) ||
             !integer(entry.id) || seen.has(entry.id) ||
@@ -232,12 +251,14 @@ export async function readFinicitySandboxTransactions(options: Review & ReadOpti
         const sortTime = entry.transactionDate === undefined ? entry.postedDate : entry.transactionDate;
         if (!integer(sortTime) || sortTime < from || sortTime > previous) fail('incomplete');
         previous = sortTime;
+        boundary = boundaryRow(entry);
         if (entry.status === 'shadow') { shadows++; continue; }
         if (entry.status !== 'active' || !integer(entry.postedDate) || entry.postedDate > Date.now() / 1000 ||
+            (entry.pending !== undefined && entry.pending !== false) || (entry.isPending !== undefined && entry.isPending !== false) ||
             typeof entry.amount !== 'number' || !Number.isSafeInteger(entry.amount)) fail('invalid_response');
+        if (entry.amount === 0) { zeroAmounts++; continue; }
         const description = observedPostingDescription(entry.description);
         if (!description) fail('invalid_response');
-        if (entry.amount === 0) { zeroAmounts++; continue; }
         // Filtering by the posting day a second time would lose a purchase
         // made in February but settled in March from both monthly reads.
         if (entry.postedDate < from || entry.postedDate > to) outsideWindow++;

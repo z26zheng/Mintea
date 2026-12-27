@@ -19,7 +19,11 @@ node --experimental-strip-types --test tests/finBankReviewedImport.test.mjs
    and checking account to the reader's private manual USD deposit account.
    The reader checks the testing customer and account, then observes up to
    31 completed UTC transaction dates. A purchase can settle after that
-   window. The choices omit pending, shadow and zero-value entries.
+   window. A pending marker on an active entry stops an inconsistent
+   posted-only read. Shadow and zero-value entries can still count toward
+   the page without becoming choices. Amounts, numeric identifiers and page
+   counts are checked against their original JSON digits. Duplicate JSON
+   fields stop the read.
 2. Choose rows from the masked descriptions, posted dates and signed cents.
    The staged review shows the destination and exact selection and expires
    after ten minutes or when the local grant expires, whichever comes first.
@@ -28,7 +32,9 @@ node --experimental-strip-types --test tests/finBankReviewedImport.test.mjs
 3. Confirm with the review ID in the same session. The database rechecks the
    reader, destination, consent and possible ledger overlaps. A selected
    posting that could match an existing transaction or pending hold blocks
-   the save. Changed details for a saved posting call for manual
+   the save. Pending-hold comparisons use both the purchase and posted dates
+   when available, including settlements whose amount changed. Changed
+   details for a saved posting call for manual
    reconciliation. Ledger rows, posting identities and the receipt commit
    together. The import preserves the recorded balance and its history.
 4. If the confirmation reply is lost, check the receipt by review ID from
@@ -36,8 +42,10 @@ node --experimental-strip-types --test tests/finBankReviewedImport.test.mjs
    number of rows saved. A retry returns the original result. Re-observing
    the same posting preserves ledger edits and deletions.
 
-The rehearsal treats pages as observed activity. Coverage checkpoints,
-provider-driven deletions and automatic refresh are outside its scope.
+The reader rechecks one overlapping row at each page boundary to detect
+shifts that leave the reported count unchanged. An offset read still
+describes observed activity. Coverage checkpoints, provider-driven deletions
+and automatic refresh are outside the rehearsal's scope.
 The test exercises injected failures and repeated requests in one database.
 Independent database clients, hosted authorization and real FinBank coverage
 require separate verification. The reader checks provider authorization when
