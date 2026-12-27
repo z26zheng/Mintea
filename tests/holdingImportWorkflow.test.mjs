@@ -103,6 +103,7 @@ function workflow(platform = 'web', eligibleAccounts = accounts) {
       const host = { name: node.props.label ?? text(node), focus() {
         document.activeElement = this;
         focus.push(this.name);
+        node.props.onFocus?.();
       }, scrollTo() {} };
       hosts.set(node, host);
       if (typeof ref === 'function') ref(host);
@@ -145,6 +146,7 @@ function workflow(platform = 'web', eligibleAccounts = accounts) {
       button: (label) => find((node) => node.type === 'Button' && node.props.label === label),
       choice: (role, prefix) => find((node) => node.props.accessibilityRole === role && text(node).startsWith(prefix)),
       group: groupNode?.props.accessibilityLabel,
+      tabStops: [groupNode?.props.children].flat(Infinity).filter((node) => node?.props.tabIndex === 0).map(text),
       keyChoice,
     };
   }
@@ -203,7 +205,9 @@ test('a replacement holdings CSV needs a fresh destination and focuses its choos
     assert.equal(flow.requests.length, 0);
 
     mapping.button('Choose an investment account').onPress();
-    assert.equal(flow.render().choice('radio', 'Second account').accessibilityState.checked, false);
+    const picker = flow.render();
+    assert.equal(picker.choice('radio', 'Second account').accessibilityState.checked, false);
+    assert.deepEqual(picker.tabStops, platform === 'web' ? ['First account · USD'] : []);
     flow.render().choice('radio', 'First account').onPress();
     const remapped = flow.render();
     assert.equal(flow.focus.at(-1), 'Match CSV columns');
@@ -246,24 +250,54 @@ test('holdings picker arrows skip assigned columns and only confirmation changes
   await flow.file();
   flow.render().button('First account · USD').onPress();
   const accountPicker = flow.render();
+  assert.deepEqual(accountPicker.tabStops, ['First account · USD']);
   accountPicker.keyChoice('First account', 'ArrowDown');
   assert.equal(flow.focus.at(-1), 'Second account · USD');
-  assert.equal(flow.render().choice('radio', 'First account')['aria-checked'], true);
+  const secondFocused = flow.render();
+  assert.equal(secondFocused.choice('radio', 'First account')['aria-checked'], true);
+  assert.deepEqual(secondFocused.tabStops, ['Second account · USD']);
   accountPicker.keyChoice('Second account', ' ');
   assert.equal(flow.render().group, undefined);
   assert.equal(flow.focus.at(-1), 'Second account · USD');
+  flow.render().button('Second account · USD').onPress();
+  let reopened = flow.render();
+  assert.deepEqual(reopened.tabStops, ['Second account · USD']);
+  reopened.keyChoice('Second account', 'Home');
+  assert.deepEqual(flow.render().tabStops, ['First account · USD']);
+  flow.render().back();
+  flow.render().button('Second account · USD').onPress();
+  assert.deepEqual(flow.render().tabStops, ['Second account · USD']);
+  flow.render().back();
 
   flow.render().choice('button', 'Ticker').onPress();
   const columns = flow.render();
   assert.equal(columns.choice('radio', '1. Name').disabled, true);
+  assert.equal(columns.choice('radio', '1. Name').tabIndex, -1);
+  assert.deepEqual(columns.tabStops, ['6. SymbolOLD']);
   columns.keyChoice('7. Alternate symbol', 'Home');
   assert.match(flow.focus.at(-1), /^6\. Symbol/);
   columns.keyChoice('6. Symbol', 'ArrowDown');
   assert.match(flow.focus.at(-1), /^7\. Alternate symbol/);
-  assert.equal(flow.render().choice('radio', '6. Symbol')['aria-checked'], true);
+  const alternateFocused = flow.render();
+  assert.equal(alternateFocused.choice('radio', '6. Symbol')['aria-checked'], true);
+  assert.deepEqual(alternateFocused.tabStops, ['7. Alternate symbolNEW']);
   columns.keyChoice('7. Alternate symbol', ' ');
   assert.equal(flow.render().group, undefined);
   assert.match(flow.focus.at(-1), /Ticker.*7\. Alternate symbol/);
+  flow.render().choice('button', 'Ticker').onPress();
+  reopened = flow.render();
+  assert.deepEqual(reopened.tabStops, ['7. Alternate symbolNEW']);
+  reopened.keyChoice('7. Alternate symbol', 'End');
+  const unmappedFocused = flow.render();
+  assert.deepEqual(unmappedFocused.tabStops, ['Leave unmapped']);
+  assert.equal(unmappedFocused.choice('radio', 'Leave unmapped')['aria-checked'], false);
+  unmappedFocused.keyChoice('Leave unmapped', ' ');
+  flow.render().choice('button', 'Ticker').onPress();
+  assert.equal(flow.render().choice('radio', 'Leave unmapped')['aria-checked'], true);
+  assert.deepEqual(flow.render().tabStops, ['Leave unmapped']);
+  flow.render().choice('button', 'Currency').onPress();
+  assert.equal(flow.render().choice('radio', 'Leave unmapped')['aria-checked'], true);
+  assert.deepEqual(flow.render().tabStops, ['Leave unmapped']);
   assert.equal(flow.requests.length, 0);
 });
 
