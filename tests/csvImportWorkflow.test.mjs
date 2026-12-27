@@ -459,6 +459,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         props.accessibilityLabel === 'Continue with this destination despite possible matches');
       return {
         button,
+        buttonLabels: nodes.filter(({ type }) => type === 'Button').map(({ props }) => props.label),
         control: (value) => nodes.find(({ type, props }) => type === 'SegmentedControl' &&
           props.options.some((option) => option.value === value))?.props,
         headingRow: nodes.find(({ type, props }) => type === 'View' && props.onLayout &&
@@ -3284,6 +3285,7 @@ test('standard Monarch and Mint exports preview both signs and keep exact matche
       '12/17/2026,Market return,POS REFUND,4.70,credit,Groceries,Checking,,', 'direction-column'],
   ]) {
     const view = workflow([account], [header, purchase, refund].join('\r\n'));
+    assert.match(view.show().section('Statement file').detail, /CSV \(including Apple Card, Monarch Money or Rocket Money\)/);
     await view.show().button('Choose statement file').onPress();
     view.show().accountPicker.onSelect(account);
     const current = view.show();
@@ -4655,6 +4657,11 @@ test('choosing another source after posting moves focus from the removed receipt
     view.show().button('Import 1 transaction').onPress();
     await view.complete({ plan, imported: 1, changed: false });
     const next = 'Choose another account from this file';
+    const receipt = view.show();
+    assert.match(receipt.text, /1 more account in this file to review/);
+    assert.equal(receipt.button(next).variant, 'primary');
+    assert.equal(receipt.button('Done').variant, 'secondary');
+    assert.deepEqual(receipt.buttonLabels.filter((label) => label === next || label === 'Done'), [next, 'Done']);
     const requestsBefore = view.focus.length;
     view.show().button(next).onPress();
     view.show().sourcePicker.onClose();
@@ -4977,7 +4984,11 @@ test('reselecting detected format and completing or matching a source leaves the
         await view.complete({ plan, imported: 1, changed: false });
       }
     });
-    assert.doesNotMatch(view.show().text, /unfinished mapping work/);
+    const receipt = view.show();
+    assert.doesNotMatch(receipt.text, /unfinished mapping work/);
+    assert.equal(receipt.button('Choose another account from this file').variant, prior === 'untouched' ? 'primary' : 'secondary');
+    assert.equal(receipt.button('Done').variant, prior === 'untouched' ? 'secondary' : 'primary');
+    if (prior !== 'untouched') assert.doesNotMatch(receipt.text, /more accounts? in this file to review/);
     assert.equal(view.guarded, false);
     view.show().button('Done').onPress();
     assert.deepEqual(view.departures, [['dismiss']]);

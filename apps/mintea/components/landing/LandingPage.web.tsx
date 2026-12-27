@@ -266,7 +266,7 @@ function BalanceStory() {
 
 const questions = [
   ['How much does Mintea cost?', 'Mintea is free to use today. When signups are open, you can create an account without a payment card. Start with a statement import or a manual account. Rules can organize activity in private manual cash, bank or credit card accounts. You can budget, track bills and savings goals, and export your records. Bank connections are optional. SimpleFIN Bridge is a separate paid service. Check availability in Mintea on the web before subscribing.'],
-  ['Do I have to connect my bank?', 'No. Add balances and transactions by hand or import a CSV, OFX, QFX, QBO or CAMT.053 file. Plaid availability depends on your institution and whether connections are open for your household.'],
+  ['Do I have to connect my bank?', 'No. Add balances and transactions by hand or import a CSV, OFX, QFX, QBO or CAMT.053 file. You can bring a transaction CSV from Monarch Money or Rocket Money. Plaid availability depends on your institution and whether connections are open for your household.'],
   ['How do I join a Family?', 'Accept the invitation before you set up accounts or import records. Mintea can’t merge two households with financial records. New members who need an account can join when signups are open.'],
   ['What will my household see?', 'Family accounts are visible to household members. Private accounts and their activity are visible only to their owner in Mintea. Category limits are shared, so review amounts before saving them.'],
   ['Can Mintea pay or cancel a bill?', 'Mintea helps you spot upcoming charges and keep track of them. Marking a bill paid only updates your list. Pay or cancel directly with the provider.'],
@@ -313,7 +313,10 @@ function FreePlan({ signedIn, pending }: { signedIn: boolean; pending: boolean }
         </div>
         <div className="mt-plan-details">
           <ul>
-            <li><b>Track spending without a bank login.</b> Import statements or enter purchases by hand. Split transactions, add tags and save rules for private manual accounts.</li>
+            <li>
+              <b>Track spending without a bank login.</b> Import statements or enter purchases by hand. Split transactions, add tags and save rules for private manual accounts.{' '}
+              <LandingLink href="/help?topic=import">See how to import a CSV from Monarch Money or Rocket Money</LandingLink>.
+            </li>
             <li><b>Plan together.</b> Share a budget, track bills and set savings goals. Each person gets a separate login and can keep accounts private.</li>
             <li><b>Take your records with you.</b> Review reports and export your accounts and transactions as CSV files.</li>
           </ul>
