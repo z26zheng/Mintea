@@ -14,12 +14,13 @@ function input(at = now) {
   return {
     expectedRelease: release,
     snapshot: {
-      schema: 1, backendRelease: release, snapshotUtc: when(0),
+      schema: 2, backendRelease: release, snapshotUtc: when(0),
       commitments: 1, openSubscriptions: 1, stripeOpenSubscriptions: 1, unresolvedCheckouts: 0,
       potentialNewCheckouts: 0, lateNativeExposure: 0, uncertainProviderCommitments: 0, unreviewedDepartures: 0,
       salesEnabledHouseholds: 0, providerItemExposure: 1, unreviewedRetirements: 0,
       missingFunding: 0, missingProviderWindow: 0, fundingSlackSeconds: 10 * day / 1000,
-      soldThrough: when(7), nextPossibleCharge: when(7), nextProviderWindowClose: when(25), serviceThrough: when(40),
+      soldThrough: when(7), nextCoverageEnd: when(7), nextPossibleCharge: when(7),
+      nextProviderWindowClose: when(25), serviceThrough: when(40),
     },
     evidence: {
       reviewedAt: when(0), reference: 'fictional-approved-review', operatorLeadDays: 5, providerCommittedThrough: when(45),
@@ -61,16 +62,54 @@ test('unresolved native approvals have their own allocation and an unverified ex
   const review = input();
   Object.assign(review.snapshot, { commitments: 2, unresolvedCheckouts: 1, lateNativeExposure: 1 });
   review.evidence.commitmentsBudgeted = 2;
-  assert.ok(checkConnectRenewals(review, now).blockers.includes('unfunded_late_native_approvals'));
-  review.evidence.lateNativeReservedCents = 10000;
-  assert.ok(checkConnectRenewals(review, now).blockers.includes('unfunded_renewal_cash'));
+  const short = checkConnectRenewals(review, now);
+  assert.ok(short.blockers.includes('unfunded_late_native_approvals'));
+  assert.ok(short.blockers.includes('unfunded_renewal_cash'));
+  assert.equal(short.requiredCashCents, '25000');
   review.evidence.cashAvailableCents += 10000;
+  assert.deepEqual(checkConnectRenewals(review, now).blockers, ['unfunded_late_native_approvals']);
+  review.evidence.lateNativeReservedCents = 10000;
   const funded = checkConnectRenewals(review, now);
   assert.equal(funded.pass, true);
   assert.equal(funded.requiredLateNativeCashCents, '10000');
   assert.equal(funded.requiredCashCents, '25000');
   review.snapshot.uncertainProviderCommitments = 1;
   assert.ok(checkConnectRenewals(review, now).blockers.includes('unreconciled_provider_billing'));
+});
+
+test('an earlier paid coverage expiry sets the review date even when a later renewal determines the cash horizon', () => {
+  const review = input();
+  Object.assign(review.snapshot, {
+    commitments: 2, nextCoverageEnd: stamp(now.getTime() + 2 * day),
+  });
+  review.evidence.commitmentsBudgeted = 2;
+  const decision = checkConnectRenewals(review, now);
+  assert.equal(decision.pass, true);
+  assert.equal(decision.nextCheckBy, stamp(now));
+  assert.equal(decision.requiredRunwayThrough, '2027-02-10T18:00:00Z');
+
+  Object.assign(review.snapshot, { openSubscriptions: 0, stripeOpenSubscriptions: 0, nextPossibleCharge: null,
+    serviceThrough: review.snapshot.soldThrough });
+  const windingDown = checkConnectRenewals(review, now);
+  assert.equal(windingDown.pass, true);
+  assert.equal(windingDown.nextCheckBy, stamp(now));
+  assert.equal(windingDown.requiredRunwayThrough, stamp(now.getTime() + 12 * day));
+});
+
+test('provider-only obligations can be funded entirely as outstanding costs after paid coverage ends', () => {
+  const review = input();
+  Object.assign(review.snapshot, {
+    commitments: 0, openSubscriptions: 0, stripeOpenSubscriptions: 0, soldThrough: null,
+    nextCoverageEnd: null, nextPossibleCharge: null, nextProviderWindowClose: null,
+    serviceThrough: null, fundingSlackSeconds: null,
+  });
+  Object.assign(review.evidence, { commitmentsBudgeted: 0, ordinaryServiceCents: 0, cashAvailableCents: 3000 });
+  const funded = checkConnectRenewals(review, now);
+  assert.equal(funded.pass, true);
+  assert.equal(funded.requiredCashCents, '3000');
+  assert.equal(funded.requiredRunwayThrough, stamp(now.getTime() + 5 * day));
+  review.evidence.unpaidAndRetirementCents = 0;
+  assert.ok(checkConnectRenewals(review, now).blockers.includes('incomplete_cash_runway_review'));
 });
 
 test('the private review CLI holds on incomplete and expired inputs', () => {
@@ -80,6 +119,9 @@ test('the private review CLI holds on incomplete and expired inputs', () => {
   assert.match(run('--sql-connect-renewals').stdout, /^begin read only;/);
   assert.equal(run('--check-connect-renewals', connectRenewalExample).status, 1);
   assert.equal(run('--check-connect-renewals', input(new Date())).status, 0);
+  const priorShape = input(new Date());
+  priorShape.snapshot.schema = 1;
+  assert.match(run('--check-connect-renewals', priorShape).stdout, /missing_or_invalid_renewal_inputs/);
   const stale = input(new Date(Date.now() - 15 * 60_000 - 1000));
   assert.match(run('--check-connect-renewals', stale).stdout, /stale_renewal_snapshot/);
 });
@@ -111,7 +153,7 @@ test('the database snapshot keeps paused active terms, grace, and uncertain nati
       ), native_checkout as (
         insert into mintea_billing.checkouts
           (subject_id, household_id, membership_token, source, cadence, created_at, expires_at)
-        select s.id, s.household_id, m.membership_token, 'apple', 'annual',
+        select s.id, s.household_id, m.membership_token, 'apple', 'monthly',
           clock_timestamp() - interval '2 hours', clock_timestamp() - interval '1 hour'
         from subjects s join public.household_members m on m.user_id = s.payer_id where s.payer_id = $3
       )
@@ -132,8 +174,57 @@ test('the database snapshot keeps paused active terms, grace, and uncertain nati
     assert.equal(snapshot.lateNativeExposure, 1);
     assert.equal(snapshot.uncertainProviderCommitments, 1);
     assert.ok(Date.parse(snapshot.soldThrough) - Date.parse(snapshot.snapshotUtc) >= 3 * day - 1000);
-    assert.ok(Date.parse(snapshot.serviceThrough) - Date.parse(snapshot.snapshotUtc) >= 736 * day - 1000);
+    assert.ok(Date.parse(snapshot.serviceThrough) - Date.parse(snapshot.snapshotUtc) >= 401 * day);
+    assert.ok(Date.parse(snapshot.serviceThrough) - Date.parse(snapshot.snapshotUtc) < 402 * day);
     assert.equal(snapshot.missingProviderWindow, 0);
+
+    await db.exec(`
+      insert into mintea_billing.subscriptions (source, environment, lineage_digest, subject_id, checkout_id,
+        cadence, status, verified_at)
+      select 'apple','production',sha256(convert_to('fictional-apple','UTF8')), c.subject_id, c.id,
+        'monthly','pending',statement_timestamp() from mintea_billing.checkouts c where c.source = 'apple';
+    `);
+    const pending = await snapshotFromDb();
+    assert.equal(pending.lateNativeExposure, 1);
+    assert.equal(pending.unresolvedCheckouts, 0);
+    assert.equal(pending.uncertainProviderCommitments, 1);
+    assert.ok(Date.parse(pending.serviceThrough) - Date.parse(pending.snapshotUtc) >= 401 * day);
+
+    await db.exec(`update mintea_billing.checkouts set expires_at = statement_timestamp() + interval '1 hour'
+      where source = 'apple';`);
+    const pendingBeforeExpiry = await snapshotFromDb();
+    assert.equal(pendingBeforeExpiry.uncertainProviderCommitments, 0);
+    assert.ok(Date.parse(pendingBeforeExpiry.serviceThrough) - Date.parse(pendingBeforeExpiry.snapshotUtc)
+      >= 401 * day + 3_500_000);
+
+    await db.exec(`update mintea_billing.subscriptions set status = 'lapsed' where source = 'apple';
+      update mintea_billing.checkouts set expires_at = statement_timestamp() - interval '1 hour',
+        resolved_at = statement_timestamp() where source = 'apple';`);
+    const lapsedBeforeApproval = await snapshotFromDb();
+    assert.equal(lapsedBeforeApproval.lateNativeExposure, 1);
+    assert.equal(lapsedBeforeApproval.uncertainProviderCommitments, 1);
+    assert.ok(Date.parse(lapsedBeforeApproval.serviceThrough) - Date.parse(lapsedBeforeApproval.snapshotUtc) >= 401 * day);
+
+    await db.exec(`update mintea_billing.subscriptions set status = 'active',
+      paid_through = statement_timestamp() + interval '23 days',
+      store_period_end = statement_timestamp() + interval '23 days' where source = 'apple';`);
+    const approvedMonthly = await snapshotFromDb();
+    assert.equal(approvedMonthly.lateNativeExposure, 0);
+    assert.equal(approvedMonthly.uncertainProviderCommitments, 0);
+    assert.ok(Date.parse(approvedMonthly.soldThrough) - Date.parse(approvedMonthly.nextCoverageEnd) >= 20 * day - 1000);
+    assert.equal(Date.parse(approvedMonthly.serviceThrough) - Date.parse(approvedMonthly.soldThrough), 368 * day);
+
+    await db.exec(`update mintea_billing.subscriptions set status = 'refunded', paid_through = null where source = 'apple';`);
+    const unresolvedRefund = await snapshotFromDb();
+    assert.equal(unresolvedRefund.lateNativeExposure, 0);
+    assert.equal(unresolvedRefund.uncertainProviderCommitments, 1);
+    assert.equal(unresolvedRefund.serviceThrough, approvedMonthly.serviceThrough);
+
+    await db.exec(`update mintea_billing.subscriptions set provider_closed = true where source = 'apple';`);
+    const settledRefund = await snapshotFromDb();
+    assert.equal(settledRefund.commitments, 1);
+    assert.equal(settledRefund.uncertainProviderCommitments, 0);
+    assert.equal(Date.parse(settledRefund.serviceThrough) - Date.parse(settledRefund.soldThrough), 33 * day);
 
     await db.exec(`update mintea_billing.budget set checkout_limit = 3, issued = 2, reviewed_model = repeat('a', 64),
       reviewed_at = statement_timestamp(), reviewed_checkout_through = statement_timestamp() + interval '5 days',
@@ -144,8 +235,8 @@ test('the database snapshot keeps paused active terms, grace, and uncertain nati
     const offered = await snapshotFromDb();
     assert.equal(offered.salesEnabledHouseholds, 2);
     assert.equal(offered.potentialNewCheckouts, 1);
-    assert.equal(offered.commitments, 3);
-    assert.equal(offered.lateNativeExposure, 2);
+    assert.equal(offered.commitments, 2);
+    assert.equal(offered.lateNativeExposure, 1);
     assert.ok(Date.parse(offered.serviceThrough) - Date.parse(offered.snapshotUtc) >= 741 * day);
 
     await db.query('update mintea_connect.policy set enabled = false where household_id = $1', [home]);

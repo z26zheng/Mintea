@@ -5,7 +5,7 @@ const releasePattern = /^([0-9]{14})@(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const counts = ['commitments', 'openSubscriptions', 'stripeOpenSubscriptions', 'unresolvedCheckouts',
   'potentialNewCheckouts', 'lateNativeExposure', 'uncertainProviderCommitments', 'unreviewedDepartures',
   'salesEnabledHouseholds', 'providerItemExposure', 'unreviewedRetirements', 'missingFunding', 'missingProviderWindow'];
-const dates = ['soldThrough', 'nextPossibleCharge', 'nextProviderWindowClose', 'serviceThrough'];
+const dates = ['soldThrough', 'nextCoverageEnd', 'nextPossibleCharge', 'nextProviderWindowClose', 'serviceThrough'];
 const evidenceFields = ['reviewedAt', 'reference', 'operatorLeadDays', 'providerCommittedThrough',
   'providerItemsBudgeted', 'commitmentsBudgeted', 'cashBudgetThrough', 'cashAvailableCents',
   'ordinaryServiceCents', 'unpaidAndRetirementCents', 'lateNativePerCheckoutCents', 'lateNativeReservedCents'];
@@ -33,11 +33,13 @@ const dateOrNull = value => value === null || Number.isFinite(utc(value));
 
 function validSnapshot(snapshot) {
   return exact(snapshot, ['schema', 'backendRelease', 'snapshotUtc', 'fundingSlackSeconds', ...counts, ...dates]) &&
-    snapshot.schema === 1 && Number.isFinite(utc(snapshot.snapshotUtc)) &&
+    snapshot.schema === 2 && Number.isFinite(utc(snapshot.snapshotUtc)) &&
     counts.every(field => count(snapshot[field])) && dates.every(field => dateOrNull(snapshot[field])) &&
     (snapshot.fundingSlackSeconds === null || Number.isSafeInteger(snapshot.fundingSlackSeconds)) &&
     snapshot.openSubscriptions + snapshot.unresolvedCheckouts + snapshot.potentialNewCheckouts <= snapshot.commitments &&
-    snapshot.stripeOpenSubscriptions <= snapshot.openSubscriptions && snapshot.lateNativeExposure <= snapshot.commitments;
+    snapshot.stripeOpenSubscriptions <= snapshot.openSubscriptions && snapshot.lateNativeExposure <= snapshot.commitments &&
+    ((snapshot.soldThrough === null && snapshot.nextCoverageEnd === null) ||
+      utc(snapshot.nextCoverageEnd) <= utc(snapshot.soldThrough));
 }
 
 function validEvidence(evidence) {
@@ -88,23 +90,26 @@ export function checkConnectRenewals(input, now = new Date()) {
       evidence.providerItemsBudgeted < snapshot.providerItemExposure)) blockers.push('unfunded_provider_runway');
 
   const lateCash = BigInt(snapshot.lateNativeExposure) * BigInt(evidence.lateNativePerCheckoutCents);
+  const allocatedLateCash = BigInt(evidence.lateNativeReservedCents);
   if (snapshot.lateNativeExposure && (!evidence.lateNativePerCheckoutCents ||
-      BigInt(evidence.lateNativeReservedCents) < lateCash)) blockers.push('unfunded_late_native_approvals');
-  const cash = BigInt(evidence.ordinaryServiceCents) + BigInt(evidence.unpaidAndRetirementCents) +
-    BigInt(evidence.lateNativeReservedCents);
+      allocatedLateCash < lateCash)) blockers.push('unfunded_late_native_approvals');
+  const ordinaryCash = BigInt(evidence.ordinaryServiceCents) + BigInt(evidence.unpaidAndRetirementCents);
+  const cash = ordinaryCash + (lateCash > allocatedLateCash ? lateCash : allocatedLateCash);
   if (hasExposure && (!(utc(evidence.cashBudgetThrough) >= runwayThrough) ||
-      evidence.commitmentsBudgeted < snapshot.commitments || !evidence.ordinaryServiceCents)) {
+      evidence.commitmentsBudgeted < snapshot.commitments ||
+      (snapshot.commitments ? !evidence.ordinaryServiceCents : ordinaryCash === 0n))) {
     blockers.push('incomplete_cash_runway_review');
   }
   if (cash > BigInt(evidence.cashAvailableCents)) blockers.push('unfunded_renewal_cash');
 
-  const nextDecision = Math.min(...[snapshot.nextPossibleCharge, snapshot.nextProviderWindowClose]
+  const nextDecision = Math.min(...[snapshot.nextPossibleCharge, snapshot.nextCoverageEnd, snapshot.nextProviderWindowClose]
     .filter(value => value !== null).map(utc)) - leadMs;
   return {
     pass: blockers.length === 0, blockers,
     salesPolicyEnabledHouseholds: snapshot.salesEnabledHouseholds,
     obligations: snapshot.commitments,
     soldThrough: snapshot.soldThrough,
+    nextCoverageEnd: snapshot.nextCoverageEnd,
     nextPossibleCharge: snapshot.nextPossibleCharge,
     nextProviderWindowClose: snapshot.nextProviderWindowClose,
     nextCheckBy: Number.isFinite(nextDecision) ? timestamp(Math.max(checkedAt, nextDecision)) : null,

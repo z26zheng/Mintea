@@ -41,16 +41,25 @@ subscriptions and pending approvals in the review.
 
 - The verified paid and grace periods remain obligations. Any provider-open
   production subscription may still bill, including cancelling and past-due
-  subscriptions. Model a whole possible next term using up to 33 days for
-  monthly and 368 days for annual coverage. Renewals may be due immediately
-  when a verified renewal date is missing or overdue.
+  subscriptions. Stripe renewals use the verified cadence. Apple and Play
+  may switch from monthly to annual at renewal, so allow up to 368 days for
+  either native cadence. Begin the renewal forecast after the latest current
+  paid or grace period. When a native provider remains open after expiry or
+  refund evidence, keep the last verified term end as a funding anchor.
+  Renewals may be due immediately when a verified renewal date is missing or
+  overdue.
 - An unresolved checkout may still require a first paid term plus a renewal
-  term. Use the later of its advertised expiry and the snapshot time as the
-  planning start. The same two-term bound applies to available sales through
-  the reviewed checkout deadline. Count possible new sales as native for the
-  late-approval cash provision because the checkout cap is shared across
-  channels. An expired checkout or unresolved departure needs provider
-  evidence even if cash has been reserved.
+  term. Use the checkout cadence for the first term, up to 33 days for monthly
+  or 368 days for annual, and the longest permitted cadence for its renewal.
+  Use the later of the lease expiry and snapshot time as the planning start.
+  The same two-term bound applies to available sales through the reviewed
+  checkout deadline. Fund possible late native approvals while the provider
+  can still charge and no paid term has been verified, even if a pending
+  status has changed. Count possible new sales as native because the checkout
+  cap is shared across channels. The total required cash includes at least the
+  full required late provision even when less has been allocated. An expired
+  checkout or unresolved departure needs provider evidence even if cash has
+  been reserved.
 - The owner ledger must show household funding through the modeled terms plus
   lead time. Each relevant household needs a current usable provider window.
   Pay particular attention to `nextProviderWindowClose`. Fund the longer
@@ -58,8 +67,9 @@ subscriptions and pending approvals in the review.
   once the previous window reaches its verified cutoff. Review each rollover
   with the inventory and carried charges before recording the next window.
 - `requiredRunwayThrough` is the conservative aggregate funding date.
-  `nextCheckBy` is the earlier possible collection or provider rollover
-  less the operator lead time, clamped to the snapshot time if action is due.
+  `nextCheckBy` is the earliest possible collection, paid/grace expiry or
+  provider rollover less the operator lead time, clamped to the snapshot time
+  if action is due.
   If there are provider liabilities after all subscriptions end, the review
   still budgets cleanup and disposal during the lead time.
 

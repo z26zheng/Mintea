@@ -1,15 +1,16 @@
 clock as (
   select date_trunc('second', statement_timestamp()) as as_of
 ), terms as (
-  select s.checkout_id, coalesce(c.household_id, b.household_id) as household_id, s.source, s.status,
+  select s.checkout_id, coalesce(c.household_id, b.household_id) as household_id, s.source,
     s.provider_closed,
     greatest(s.paid_through, s.grace_through) as sold_through,
     case when not s.provider_closed then greatest(as_of, s.paid_through) end as next_charge,
+    s.source <> 'stripe' and not s.provider_closed and (s.status = 'pending' or verified_through is null) as late_native,
     case
       when s.provider_closed then greatest(s.paid_through, s.grace_through)
-      else greatest(as_of, s.paid_through, s.grace_through)
-        + interval '24 hours' * (case s.cadence when 'annual' then 368 else 33 end)
-        * (case when s.paid_through is null then 2 else 1 end)
+      when verified_through is null then greatest(as_of, c.expires_at)
+        + interval '24 hours' * (first_term_days + renewal_days)
+      else greatest(as_of, verified_through) + interval '24 hours' * renewal_days
     end as service_through,
     s.verified_at > statement_timestamp()
       or coalesce(not isfinite(s.paid_through), false) or coalesce(not isfinite(s.grace_through), false)
@@ -22,11 +23,19 @@ clock as (
   join mintea_billing.checkouts c on c.id = s.checkout_id
   join mintea_billing.subjects b on b.id = s.subject_id
   cross join clock
+  cross join lateral (
+    select greatest(s.paid_through, s.grace_through, s.store_period_end) as verified_through,
+      case c.cadence when 'annual' then 368 else 33 end as first_term_days,
+      -- An Apple or Play subscriber can renew at the annual cadence.
+      case when s.source <> 'stripe' or s.cadence = 'annual' then 368 else 33 end as renewal_days
+  ) exposure
   where s.environment = 'production' and (not s.provider_closed or greatest(s.paid_through, s.grace_through) > as_of)
 ), unresolved_checkouts as (
   select c.household_id, c.source, c.expires_at,
-    greatest(as_of, c.expires_at) + interval '24 hours' * (case c.cadence when 'annual' then 368 else 33 end)
-      * 2 as service_through
+    greatest(as_of, c.expires_at) + interval '24 hours' * (
+      case c.cadence when 'annual' then 368 else 33 end
+      + case when c.source <> 'stripe' or c.cadence = 'annual' then 368 else 33 end
+    ) as service_through
   from mintea_billing.checkouts c cross join clock
   where c.released_at is null and c.resolved_at is null
     and not exists (select 1 from terms t where t.checkout_id = c.id)
@@ -73,9 +82,10 @@ clock as (
     count(*) as terms,
     count(*) filter (where not provider_closed) as open_subscriptions,
     count(*) filter (where source = 'stripe' and not provider_closed) as stripe_open,
-    count(*) filter (where source <> 'stripe' and status = 'pending' and not provider_closed) as native_pending,
+    count(*) filter (where late_native) as native_pending,
     count(*) filter (where review_required) as missing_provider_evidence,
     max(sold_through) filter (where sold_through > as_of) as sold_through,
+    min(sold_through) filter (where sold_through > as_of) as next_coverage_end,
     min(next_charge) as next_charge
   from terms cross join clock
 ), checkout_counts as (
@@ -85,7 +95,7 @@ clock as (
   from unresolved_checkouts cross join clock
 )
 select jsonb_build_object(
-  'schema', 1,
+  'schema', 2,
   'backendRelease', public.mintea_release_version(),
   'snapshotUtc', to_char(as_of at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
   'commitments', terms + unresolved + remaining,
@@ -108,6 +118,7 @@ select jsonb_build_object(
   'fundingSlackSeconds', funding_slack_seconds,
   'soldThrough', to_char(to_timestamp(ceil(extract(epoch from sold_through))) at time zone 'UTC',
     'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+  'nextCoverageEnd', to_char(next_coverage_end at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
   'nextPossibleCharge', to_char(least(next_charge, case when unresolved > 0 or remaining > 0 then as_of end)
     at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
   'nextProviderWindowClose', to_char(next_window_close at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
