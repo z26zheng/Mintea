@@ -70,11 +70,11 @@ export const propertyBudgetFixtureSql = `
     delete from auth.sessions where id = p_session_id;
   $$;
 
-  create function public.qa_age_property_estimate(p_account_id uuid) returns text
+  create function public.qa_age_property_estimate(p_account_id uuid) returns timestamptz
   language sql security definer set search_path = '' as $$
     update public.property_details set rentcast_consent_at = clock_timestamp(),
       last_valued_at = clock_timestamp() - interval '31 days'
-    where account_id = p_account_id returning updated_at::text;
+    where account_id = p_account_id returning updated_at;
   $$;
 
   create function public.qa_expire_property_estimate_request(p_account_id uuid) returns void
@@ -212,7 +212,7 @@ export async function checkPropertyBudget({ client, readers, service, householdI
     const [finalGrant, serviceLimit] = await compete(() => claim(stored(outside, other)), () => claim(approved));
     expectGrant(finalGrant);
     assert.deepEqual(data(serviceLimit), denied('limited'));
-    // A lost approval still holds the request for this revision. Expiry
+    // A lost approval still holds the request for this property. Expiry
     // clears that hold but never refunds the unit it consumed.
     assert.deepEqual(data(await claim(stored(approved, first))), denied('in_progress'));
     data(await rpc('qa_expire_property_estimate_request', { p_account_id: first.account.id }));
@@ -263,7 +263,7 @@ export async function checkPropertyBudget({ client, readers, service, householdI
   const revision = data(await rpc('qa_age_property_estimate', target));
   const single = { ...stored(approved, first), p_expected_updated_at: revision };
   const bulk = { ...single, p_mode: 'bulk' };
-  await setPolicy(true, 4, 5);
+  await setPolicy(true, 5, 6);
   try {
     const [original, duplicate] = await compete(() => claim(single), () => claim(bulk));
     expectGrant(original);
@@ -273,10 +273,15 @@ export async function checkPropertyBudget({ client, readers, service, householdI
 
     data(await rpc('qa_expire_property_estimate_request', target));
     expectGrant(await claim(bulk));
-    assert.deepEqual(data(await claim(single)), denied('in_progress'));
+    const failed = data(await service.from('property_details').update({ valuation_error: 'RentCast is limiting requests.' })
+      .eq('account_id', target.p_account_id).eq('updated_at', revision).not('rentcast_consent_at', 'is', null)
+      .select('updated_at').abortSignal(signal).single());
+    assert.notEqual(failed.updated_at, revision);
+    assert.deepEqual(data(await claim({ ...bulk, p_expected_updated_at: failed.updated_at })), denied('in_progress'));
+    assert.deepEqual(data(await claim({ ...single, p_expected_updated_at: failed.updated_at })), denied('in_progress'));
     await expectUsage(householdId, 5, 4);
   } finally {
-    if (!signal.aborted) await setPolicy(false, 4, 5);
+    if (!signal.aborted) await setPolicy(false, 5, 6);
   }
   console.log('Passed RentCast household and service contention, lost acknowledgement, session expiry, duplicate refreshes and manual property edits.');
 }

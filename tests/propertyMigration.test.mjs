@@ -212,6 +212,7 @@ test('stored estimate claims check owner, current session, saved revision, bulk 
   const consented = () => rows(db, 'select updated_at::text as revision from property_details where account_id = $1', [account]);
   const [fresh] = await consented();
   assert.equal((await asService(db, () => claimEstimate(db, { ...strongSingle, mode: 'bulk', revision: fresh.revision }))).status, 'scope_changed');
+  await rows(db, "update mintea_property_estimates.active_property_requests set expires_at = clock_timestamp() - interval '1 second' where account_id = $1", [account]);
   await rows(db, "update property_details set last_valued_at = now() - interval '31 days' where account_id = $1", [account]);
   const [stale] = await consented();
   const staleSingle = { ...strongSingle, revision: stale.revision };
@@ -220,15 +221,29 @@ test('stored estimate claims check owner, current session, saved revision, bulk 
   assert.equal((await asService(db, () => claimEstimate(db, staleSingle))).status, 'in_progress');
   assert.deepEqual(await rows(db, 'select requests from mintea_property_estimates.service_usage'), [{ requests: 2 }]);
   await assert.rejects(asService(db, () => rows(db, 'select * from mintea_property_estimates.active_property_requests')), /permission denied/);
-  await rows(db, "update mintea_property_estimates.active_property_requests set expires_at = clock_timestamp() - interval '1 second' where account_id = $1", [account]);
-  assert.equal((await asService(db, () => claimEstimate(db, staleSingle))).status, 'limited');
+
+  // Bulk records a provider failure and advances updated_at. A new revision
+  // still shares the outstanding lease with the failed provider attempt.
+  await rows(db, "update property_details set valuation_error = 'RentCast is limiting requests.' where account_id = $1", [account]);
+  const [failed] = await consented();
+  assert.notEqual(failed.revision, stale.revision);
+  const retrySingle = { ...staleSingle, revision: failed.revision };
+  const retryBulk = { ...retrySingle, mode: 'bulk' };
   await db.exec('update mintea_property_estimates.policy set household_monthly_limit = 3, service_monthly_limit = 3');
-  assert.equal((await asService(db, () => claimEstimate(db, staleSingle))).status, 'granted');
-  assert.equal((await asService(db, () => claimEstimate(db, staleBulk))).status, 'in_progress');
+  assert.equal((await asService(db, () => claimEstimate(db, retryBulk))).status, 'in_progress');
+  assert.equal((await asService(db, () => claimEstimate(db, retrySingle))).status, 'in_progress');
+  assert.deepEqual(await rows(db, 'select requests from mintea_property_estimates.service_usage'), [{ requests: 2 }]);
+
+  await db.exec('update mintea_property_estimates.policy set household_monthly_limit = 2, service_monthly_limit = 2');
+  await rows(db, "update mintea_property_estimates.active_property_requests set expires_at = clock_timestamp() - interval '1 second' where account_id = $1", [account]);
+  assert.equal((await asService(db, () => claimEstimate(db, retrySingle))).status, 'limited');
+  await db.exec('update mintea_property_estimates.policy set household_monthly_limit = 3, service_monthly_limit = 3');
+  assert.equal((await asService(db, () => claimEstimate(db, retrySingle))).status, 'granted');
+  assert.equal((await asService(db, () => claimEstimate(db, retryBulk))).status, 'in_progress');
 
   // The capped provider feature never gates a reviewed manual value.
   await rows(db, 'delete from auth.mfa_factors where user_id = $1', [owner]);
-  await asUser(db, owner, () => value(db, account, 49000000, stale.revision));
+  await asUser(db, owner, () => value(db, account, 49000000, failed.revision));
   assert.deepEqual(await rows(db, 'select current_balance_cents from accounts where id = $1', [account]),
     [{ current_balance_cents: 49000000 }]);
   assert.deepEqual(await rows(db, 'select requests from mintea_property_estimates.service_usage'), [{ requests: 3 }]);

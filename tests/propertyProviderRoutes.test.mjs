@@ -16,8 +16,7 @@ function load(path, modules = {}, globals = {}) {
 const http = load('_shared/http.ts', { './release.ts': { workerRelease: 'fixture' } });
 const propertyHttp = load('_shared/propertyProviderHttp.ts', { './http.ts': http });
 const providerEnv = { MINTEA_PROPERTY_RENTCAST_ENABLED: 'true', RENTCAST_API_KEY: 'fixture-only' };
-const rentcast = load('_shared/rentcast.ts', { './http.ts': http, './propertyProviderHttp.ts': propertyHttp },
-  { Deno: { env: { get: (key) => providerEnv[key] } } });
+const rentcast = load('_shared/rentcast.ts', { './http.ts': http, './propertyProviderHttp.ts': propertyHttp });
 const origins = ['First', 'Second', 'Third', 'Fourth', 'Fifth'];
 const properties = origins.map((word, index) => ({
   account_id: 'a0000000-0000-4000-8000-00000000000' + (index + 1),
@@ -27,7 +26,8 @@ const properties = origins.map((word, index) => ({
   rentcast_consent_at: '2026-07-01T00:00:00Z',
 }));
 
-function valuationRoute({ revoked = [], pending = [], rateLimited = false, budget = 'granted' } = {}) {
+function valuationRoute({ revoked = [], pending = [], rateLimited = false, budget = 'granted', settings = providerEnv } = {}) {
+  const env = (name) => settings[name];
   const requested = [];
   const saved = [];
   const claims = [];
@@ -81,8 +81,9 @@ function valuationRoute({ revoked = [], pending = [], rateLimited = false, budge
     '../_shared/propertyProviderHttp.ts': propertyHttp,
     '../_shared/rentcast.ts': {
       ...rentcast,
+      requireRentCast: () => rentcast.requireRentCast(env),
       fetchValueEstimate: (input, options) => rentcast.fetchValueEstimate(input, {
-        ...options,
+        ...options, env,
         fetcher: async (url) => {
           assert.equal(url.origin, 'https://api.rentcast.io');
           requested.push(url.searchParams.get('address'));
@@ -146,10 +147,36 @@ test('address preview and a single-property refresh cannot dispatch on a budget 
   assert.equal(granted.claims.length, 2);
 });
 
+test('a disabled or unconfigured RentCast worker returns a confirmed pause before claiming or dispatching', async () => {
+  for (const settings of [
+    { RENTCAST_API_KEY: 'fixture-only' },
+    { MINTEA_PROPERTY_RENTCAST_ENABLED: 'true' },
+  ]) {
+    const fixture = valuationRoute({ settings });
+    const property = properties[0];
+    for (const body of [
+      { address: '12 Preview Street', providerConsent: true },
+      { accountId: property.account_id, expectedRevision: property.updated_at, providerConsent: true },
+    ]) {
+      const response = await fixture.run(body);
+      assert.equal(response.status, 503);
+      const result = await response.json();
+      assert.equal(result.code, 'paused');
+      assert.match(result.error, /Enter the property value manually/);
+    }
+    assert.deepEqual(fixture.claims, []);
+    assert.deepEqual(fixture.requested, []);
+    assert.deepEqual(fixture.saved, []);
+  }
+});
+
 test('only the saved property revision the owner reviewed can spend a request or disclose an address', async () => {
   const fixture = valuationRoute();
   const body = { accountId: properties[0].account_id, providerConsent: true };
-  for (const expectedRevision of [null, undefined, '', '2026-07-01T00:00:00.000001Z', properties[1].updated_at]) {
+  const oldClientResponse = await fixture.run({ ...body, monthly: false });
+  assert.equal(oldClientResponse.status, 409);
+  assert.match((await oldClientResponse.json()).error, /Update Mintea/);
+  for (const expectedRevision of [null, '', '2026-07-01T00:00:00.000001Z', properties[1].updated_at]) {
     const response = await fixture.run({ ...body, expectedRevision });
     assert.equal(response.status, 409);
   }

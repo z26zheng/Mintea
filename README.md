@@ -447,6 +447,8 @@ supabase secrets set RENTCAST_API_KEY=…
 - The owner can request a single estimate or separately allow future monthly
   refreshes. Saving a manual value revokes that permission. Older estimates
   keep their RentCast label and require fresh consent for future refreshes.
+  Update older Mintea apps before requesting a new estimate for a saved property.
+  The current app lets you review the saved details before sending the address.
 - Property creation and valuation changes save the account, valuation details,
   and reporting-date snapshot together. Enter a purchase price and date to
   add an estimated monthly history between purchase and the current value.

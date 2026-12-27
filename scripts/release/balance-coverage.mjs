@@ -4,6 +4,7 @@ const costRelease = '20261227070000';
 const costMigration = `${costRelease}_limit_paid_plaid_balances.sql`;
 const costApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${costRelease}')`;
 const costSchema = 'mintea_plaid_balance';
+export const propertyEstimateRelease = '20261227100000';
 const itemScope = [['p_item_id', 'uuid'], ['p_household_id', 'uuid']];
 const itemArgs = [...itemScope, ['p_started_at', 'timestamptz']];
 const realtimeArg = ['p_realtime', 'boolean'];
@@ -149,27 +150,26 @@ export function plaidBalanceCostGuard(migrationDigest) {
 }
 
 export function propertyEstimateGuard(migrationDigest) {
-  const revision = '20261227100000';
   const functions = [
-    ['claim_rentcast_estimate', revision + '_limit_property_estimates.sql', [
+    ['claim_rentcast_estimate', propertyEstimateRelease + '_limit_property_estimates.sql', [
       ['p_owner_id', 'uuid'], ['p_household_id', 'uuid'], ['p_session_id', 'uuid'], ['p_aal', 'text'],
       ['p_mode', 'text'], ['p_account_id', 'uuid'], ['p_expected_updated_at', 'timestamptz'],
     ], [['status', 'text'], ['expires_at', 'timestamptz']]],
   ];
   return `
-  exists (select 1 from supabase_migrations.schema_migrations where version = '${revision}')
-  and split_part(public.mintea_release_version(), '@', 1) >= '${revision}'
+  exists (select 1 from supabase_migrations.schema_migrations where version = '${propertyEstimateRelease}')
+  and split_part(public.mintea_release_version(), '@', 1) >= '${propertyEstimateRelease}'
   and ${verifyFunctions(functions, migrationDigest)}
   and ${monthlyUsageGuard('mintea_property_estimates')}
   and exists (
     select 1 from pg_catalog.pg_class requests
     join pg_catalog.pg_attribute account on account.attrelid = requests.oid and account.attname = 'account_id'
+    join pg_catalog.pg_attribute expiry on expiry.attrelid = requests.oid and expiry.attname = 'expires_at'
     where requests.oid = to_regclass('mintea_property_estimates.active_property_requests')
       and requests.relkind = 'r' and requests.relpersistence = 'p' and requests.relrowsecurity and not requests.relforcerowsecurity
       and account.atttypid = 'uuid'::regtype and account.attnotnull and not account.attisdropped
-      and 2 = (select count(*) from pg_catalog.pg_attribute timing where timing.attrelid = requests.oid
-        and timing.attname in ('property_revision', 'expires_at') and timing.atttypid = 'timestamptz'::regtype
-        and timing.attnotnull and not timing.attisdropped and timing.attgenerated = '')
+      and expiry.atttypid = 'timestamptz'::regtype and expiry.attnotnull and not expiry.attisdropped
+      and expiry.attgenerated = ''
       and exists (select 1 from pg_catalog.pg_constraint key where key.conrelid = requests.oid and key.convalidated
         and key.contype = 'p' and not key.condeferrable and key.conkey = array[account.attnum])
       and exists (select 1 from pg_catalog.pg_constraint reference

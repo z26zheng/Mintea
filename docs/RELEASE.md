@@ -297,10 +297,13 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    |---|---|
    | Populated installation before migration `20261221047000`, including an interrupted upgrade with a deployment table | Pause all eleven original Edge endpoints, including Plaid sync and the webhook. Apply or restore the legacy write guard after the drain. |
    | Populated installation with no published revision at or after `20261221047000` | Repeat the eleven-worker drain even when the bank authorization fence is present. The compatibility upgrade has already removed the guard. |
-   | Published installation before the authorization fence | Pause `plaid-link-token`, `plaid-exchange`, `plaid-remove` and `delete-account`. Skip applying the legacy write guard. |
-   | Fresh empty installation or published installation with the authorization fence in place | Proceed to the remaining migration and verification steps without a drain. |
+   | Published installation before the authorization fence | Pause `plaid-link-token`, `plaid-exchange`, `plaid-remove` and `delete-account`. |
+   | Published installation before the property estimate budget migration `20261227100000` | Pause `property-value` so every provider request is subject to the new budget after cutover. |
+   | Fresh empty installation or published installation with both migrations already applied | Proceed to the remaining migration and verification steps without a drain. |
 
-   For either drain, wait until every paused endpoint reports maintenance
+   For a published installation that needs both cutovers, pause all five
+   endpoints together. Published installations skip the legacy write guard.
+   For every drain, wait until every paused endpoint reports maintenance
    in every region listed by the installed Supabase SDK. Wait 420 seconds,
    past the [400-second worker lifetime](https://supabase.com/docs/guides/functions/limits),
    and check the same endpoints again before changing the database. A response
@@ -709,7 +712,8 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    Apply the [property estimate limits](../supabase/migrations/20261227100000_limit_property_estimates.sql).
    Keep both [RentCast controls](PROPERTY_ESTIMATE_COSTS.md) disabled. Check
    simultaneous requests for the final household and service units, a lost
-   response, session expiry under lock and manual editing after exhaustion.
+   response, session expiry under lock, a retry after a provider error and
+   manual editing after exhaustion.
    Require `20261227100000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
@@ -1866,6 +1870,10 @@ consent. Follow the [delivery checklist](roadmap/P11-notifications.md).
   held receipt. A local Item deletion fences later attachment and leaves
   provider revocation unconfirmed. Unknown outcomes retain their evidence.
   Escrow revocation requires operator review and has no scheduled cleanup.
+- **After the property budget migration**, keep the RentCast worker setting
+  off until the matching worker and schema are verified. A legacy worker can
+  send requests outside the new budget. If the original drain is uncertain,
+  reconcile prior use with the provider before enabling estimates.
 - **After a web promotion attempt**, inspect the deployment assigned to each
   alias in Vercel. Check remote main and the live backend revision, including
   the [backend readiness probe](../scripts/verify-production-readiness.mjs),

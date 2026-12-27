@@ -46,7 +46,7 @@ export async function reserveRentCastEstimate(
 export function requireRentCast(env = (name: string) => Deno.env.get(name)) {
   const key = env('RENTCAST_API_KEY')?.trim();
   if (!propertyProviderEnabled(env('MINTEA_PROPERTY_RENTCAST_ENABLED')) || !key) {
-    throw new HttpError(503, ESTIMATE_UNAVAILABLE);
+    throw new RentCastReservationError('paused');
   }
   return key;
 }

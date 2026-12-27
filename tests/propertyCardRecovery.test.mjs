@@ -14,7 +14,7 @@ const firstRevision = '2026-12-22T00:00:00.000001Z';
 const newRevision = '2026-12-22T00:00:00.000002Z';
 
 class EstimateResponseError extends Error {
-  constructor(code) { super('The estimate allowance is exhausted.'); this.code = code; }
+  constructor(code, message = 'The estimate allowance is exhausted.') { super(message); this.code = code; }
 }
 
 function propertyCard({ estimateError, refetch }) {
@@ -118,6 +118,19 @@ test('an uncertain estimate needs a successful property reload even after closin
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(card.render().get('Get a RentCast estimate').disabled, disabled);
   }
+  assert.equal(card.estimateCalls(), 1);
+});
+
+test('a confirmed provider pause does not require reloading a saved property', async () => {
+  const card = propertyCard({ estimateError: new EstimateResponseError('paused', 'RentCast estimates are unavailable. Enter the property value manually.') });
+  card.render().get('Get a RentCast estimate').onPress();
+  card.render().get('Send address for one estimate').onPress();
+  await card.settle();
+  assert.equal(card.render().has('Reload property'), false);
+  assert.equal(card.render().get('Set value manually').disabled, false);
+
+  card.render().get('Cancel RentCast request').onPress();
+  assert.equal(card.render().get('Get a RentCast estimate').disabled, false);
   assert.equal(card.estimateCalls(), 1);
 });
 

@@ -26,7 +26,6 @@ create table mintea_property_estimates.household_usage (
 
 create table mintea_property_estimates.active_property_requests (
   account_id uuid primary key references public.accounts(id) on delete cascade,
-  property_revision timestamptz not null,
   expires_at timestamptz not null
 );
 
@@ -101,8 +100,7 @@ begin
   claimed_at := clock_timestamp();
   if session_expires_at <= claimed_at then return query select 'scope_changed', null::timestamptz; return; end if;
   if p_mode <> 'preview' and exists (select 1 from mintea_property_estimates.active_property_requests pending
-    where pending.account_id = p_account_id and pending.property_revision = p_expected_updated_at
-      and pending.expires_at > claimed_at) then
+    where pending.account_id = p_account_id and pending.expires_at > claimed_at) then
     return query select 'in_progress', null::timestamptz;
     return;
   end if;
@@ -127,13 +125,11 @@ begin
     values (billing_month, p_household_id, 1)
     on conflict (month_start, household_id) do update set requests = usage.requests + 1;
   if p_mode <> 'preview' then
-    -- Include the outbound deadline and the brief provider/readback window.
-    -- A new property revision may be reviewed independently. The provider
-    -- result is still saved only against the revision that authorized it.
-    insert into mintea_property_estimates.active_property_requests (account_id, property_revision, expires_at)
-      values (p_account_id, p_expected_updated_at, dispatch_deadline + interval '30 seconds')
-      on conflict (account_id) do update
-      set property_revision = excluded.property_revision, expires_at = excluded.expires_at;
+    -- Keep the dispatch and readback window across revisions, including
+    -- when recording a provider error advances the property revision.
+    insert into mintea_property_estimates.active_property_requests (account_id, expires_at)
+      values (p_account_id, dispatch_deadline + interval '30 seconds')
+      on conflict (account_id) do update set expires_at = excluded.expires_at;
   end if;
   return query select 'granted', dispatch_deadline;
 end;

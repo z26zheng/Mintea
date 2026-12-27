@@ -518,6 +518,7 @@ test('the release check verifies the private property estimate budget without re
       'create policy extra on mintea_property_estimates.policy for select using (true)',
       'alter table mintea_property_estimates.active_property_requests disable row level security',
       'alter table mintea_property_estimates.active_property_requests drop constraint active_property_requests_account_id_fkey',
+      'alter table mintea_property_estimates.active_property_requests alter column expires_at drop not null',
       'grant update (expires_at) on mintea_property_estimates.active_property_requests to service_role',
     ]) {
       await db.exec('begin');
@@ -671,7 +672,7 @@ test('maintenance handles CORS without acknowledging an unprocessed webhook', as
 
 function harness({ populated = true, upgraded = false, fenced = upgraded, published = upgraded, fail, compatible = true,
   hook = true, postgres17 = true, activityCollation = true, agentEnvelope = false, recoveryRevision = revision,
-  mainMovesAfter, through, runAttempt = '1' } = {}) {
+  mainMovesAfter, through, runAttempt = '1', pauseNames = published ? bankCutoverFunctions : legacyFunctions } = {}) {
   const order = [];
   const temps = [];
   const queryFiles = [];
@@ -821,12 +822,11 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       const base = join(temp, 'supabase');
       assert.deepEqual(readFileSync(join(base, 'config.toml')), readFileSync('supabase/config.toml'));
       assert.equal(existsSync(join(base, '.env.local')), false);
-      if (args.includes('plaid-exchange')) {
-        command = published ? 'pause-banks' : 'pause';
-        const names = published ? bankCutoverFunctions : legacyFunctions;
-        assert.deepEqual(readdirSync(join(base, 'functions')).sort(), [...names].sort());
-        assert.deepEqual(args.slice(-names.length), names);
-        for (const worker of names) {
+      if (args.at(-1) !== temp) {
+        command = published ? 'pause-cutover' : 'pause';
+        assert.deepEqual(readdirSync(join(base, 'functions')).sort(), [...pauseNames].sort());
+        assert.deepEqual(args.slice(-pauseNames.length), pauseNames);
+        for (const worker of pauseNames) {
           const content = readFileSync(join(base, 'functions', worker, 'index.ts'), 'utf8');
           assert.ok(content.includes(maintenanceVersion));
           assert.match(content, /status: 503/);
@@ -865,7 +865,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
   const check = async (names, expected) => {
     const paused = expected === maintenanceVersion;
     if (!paused) assert.equal(expected, version);
-    assert.deepEqual(names, !paused ? clientFunctions : published ? bankCutoverFunctions : legacyFunctions);
+    assert.deepEqual(names, paused ? pauseNames : clientFunctions);
     order.push(paused ? 'verify-pause' : 'verify-release');
     return !(fail === 'drain' && order.includes(420000)) && (paused || fail !== 'verify-release');
   };
@@ -997,13 +997,13 @@ test('a stale main checkout stops before maintenance, after the drain or before 
   }
   const exchange = harness({ upgraded: true, fenced: false, mainMovesAfter: 420000 });
   await assert.rejects(exchange.run(), /no longer the current main revision/);
-  assert.deepEqual(exchange.order, [...preflight, 'check-publication', 'invalidate-revision', 'pause-banks', ...drain.slice(1)]);
+  assert.deepEqual(exchange.order, [...preflight, 'check-publication', 'invalidate-revision', 'pause-cutover', ...drain.slice(1)]);
   assert.equal(exchange.clean(), true);
 });
 
 test('a populated upgrade from the old exchange protocol drains bank writers once and resumes safely', async () => {
   assert.deepEqual(bankCutoverFunctions, ['plaid-link-token', 'plaid-exchange', 'plaid-remove', 'delete-account']);
-  const cutover = ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'pause-banks', 'verify-pause', 420000, 'verify-pause'];
+  const cutover = ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'pause-cutover', 'verify-pause', 420000, 'verify-pause'];
   const publish = ['db push', 'verify-schema', 'functions deploy', 'verify-release', 'confirm-revision'];
   for (const agentEnvelope of [false, true]) {
     const first = harness({ upgraded: true, fenced: false, agentEnvelope });
@@ -1011,7 +1011,7 @@ test('a populated upgrade from the old exchange protocol drains bank writers onc
     assert.deepEqual(first.order, [...cutover, ...publish]);
     assert.equal(first.clean(), true);
   }
-  for (const fail of ['invalidate-revision', 'pause-banks', 'drain', 'db push', 'missing-fence']) {
+  for (const fail of ['invalidate-revision', 'pause-cutover', 'drain', 'db push', 'missing-fence']) {
     const attempt = harness({ upgraded: true, fenced: false, fail });
     await assert.rejects(attempt.run());
     assert.equal(attempt.order.includes('functions deploy'), false);
@@ -1027,6 +1027,25 @@ test('a populated upgrade from the old exchange protocol drains bank writers onc
   const retry = harness({ upgraded: true, fenced: true });
   await retry.run();
   assert.deepEqual(retry.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', ...publish]);
+});
+
+test('the initial property budget rollout drains the legacy property worker before migrations', async () => {
+  for (const config of [
+    { through: manualRuleRelease, pauseNames: ['property-value'] },
+    { through: camtRelease, fenced: false, pauseNames: [...bankCutoverFunctions, 'property-value'] },
+  ]) {
+    const options = { upgraded: true, ...config };
+    const cutover = ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'pause-cutover',
+      'verify-pause', 420000, 'verify-pause'];
+    const attempt = harness(options);
+    assert.equal(await attempt.run(), true);
+    assert.deepEqual(attempt.order, [...cutover, 'db push', 'verify-schema', 'functions deploy', 'verify-release', 'confirm-revision']);
+
+    const changedWorker = harness({ ...options, fail: 'drain' });
+    await assert.rejects(changedWorker.run(), /changed during the drain/);
+    assert.deepEqual(changedWorker.order, cutover);
+    assert.equal(changedWorker.clean(), true);
+  }
 });
 
 test('database version and collation are required before any deployment writes', async () => {

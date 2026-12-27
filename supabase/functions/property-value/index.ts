@@ -102,7 +102,7 @@ async function propertyValue(req: Request) {
     if (typeof body.accountId !== 'string' || !UUID.test(body.accountId)) throw new HttpError(400, 'Choose a property to refresh.');
     if (body.providerConsent !== true) throw new HttpError(400, 'Confirm sharing the address with RentCast to get an estimate.');
     if (typeof body.expectedRevision !== 'string' || !body.expectedRevision) {
-      throw new HttpError(409, 'Reopen this property in the current app before sending its address.');
+      throw new HttpError(409, 'Update Mintea, then reopen and review this property before sending its address.');
     }
     if (body.monthly !== undefined && typeof body.monthly !== 'boolean') throw new HttpError(400, 'Choose how to refresh the estimate.');
     accountId = body.accountId;
