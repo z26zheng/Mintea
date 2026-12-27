@@ -66,6 +66,7 @@ const amountFormats: Array<{ value: CsvAmountFormat; label: string }> = [
   { value: 'decimal-comma', label: 'Comma (1,23)' },
 ];
 const formatGroupGap = 16;
+const noRocketConfirmations: ReadonlySet<number> = new Set();
 const detailText = 'max-w-full text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]';
 const sourceFieldLabels: Record<CsvSourceField, string> = {
   category: 'Categories', note: 'Notes', tag: 'Tags', reportExclusion: 'Report exclusions',
@@ -339,6 +340,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const [review, setReview] = useState<ImportReview | null>(null);
   const [numberChoice, setNumberChoice] = useState<{ key: string; value: DescriptionChoice } | null>(null);
   const [appleSelection, setAppleSelection] = useState<AppleCardSelection | null>(null);
+  const [rocketReview, setRocketReview] = useState<{ key: string; confirmed: ReadonlySet<number> }>();
   const currentReview = useRef<string | null>(null);
   const [overrides, setOverrides] = useState<number[]>([]);
   const [choices, setChoices] = useState<CategoryChoices>(() => new Map());
@@ -412,7 +414,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const manualAccountTrigger = useRef<View>(null);
   const destinationTrigger = useRef<View>(null);
   const filePicker = useRef<View>(null);
-  const focus = useInlineFocus<'response' | 'destination' | 'file' | 'picker' | 'header'>();
+  const focus = useInlineFocus<'response' | 'destination' | 'file' | 'picker' | 'header' | 'rocket-review'>();
   const pickerFocus = focus.target('picker', Platform.OS === 'web' ? filePicker : undefined);
   useEffect(() => {
     if (!focused) return;
@@ -619,9 +621,13 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const { dateOrder, amountSign, amountFormat } = formats.get(resolvedSourceValue) ?? {};
   const selectedSource = sourceAccounts?.groups.find(({ value }) => value === resolvedSourceValue);
   const multiSource = (sourceAccounts?.groups.length ?? 0) > 1;
-  const unassignedGuidance = sourceAccounts?.missingAccountDetails
-    ? 'Each row needs the account number as shown in Rocket Money, the account name, and the institution. Re-export or correct the CSV using verified details, then choose it again.'
-    : undefined;
+  const rocketMissingDetails = Boolean(sourceAccounts?.missingAccountDetails);
+  const rocketNoVerifiedSource = rocketMissingDetails && !sourceAccounts?.groups.some(({ ambiguous }) => !ambiguous);
+  const unassignedGuidance = rocketNoVerifiedSource
+    ? 'Choose an original bank statement for one account. You can also re-export from Rocket Money with the account details filled in.'
+    : rocketMissingDetails
+      ? 'Complete rows are still available. Choose a source and destination and check the statement format to review eligible rows. Use the original bank statement if the source is still unclear.'
+      : undefined;
   const sourceLabel = selectedSource ? csvSourceAccountLabel(selectedSource) : undefined;
   const sourceName = sourceLabel && selectedSource && sourceAccounts &&
     sourceAccounts.groups.some((group) => group !== selectedSource && csvSourceAccountLabel(group) === sourceLabel)
@@ -678,10 +684,21 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     if (appleSelection && appleSelection.key !== appleSelectionKey) setAppleSelection(null);
   }, [appleSelection, appleSelectionKey]);
   const reportingYear = Number(today.slice(0, 4));
+  const rocketReviewKey = rocketMissingDetails && !bankStatement && selected && sourceConfirmed && canChooseDestination
+    ? JSON.stringify([source?.revision, readerId, householdId, revision, destinationIdentity, selected.name,
+      selected.is_manual, selected.plaid_item_id, selected.plaid_account_id, resolvedSourceValue, columns,
+      dateOrder, selectedAmountSign, amountFormat, reportingYear])
+    : undefined;
+  const activeRocketReview = rocketReview?.key === rocketReviewKey ? rocketReview : undefined;
+  const confirmedRocketLines = rocketReviewKey ? activeRocketReview?.confirmed ?? noRocketConfirmations : undefined;
+  useEffect(() => {
+    if (rocketReview && rocketReview.key !== rocketReviewKey) setRocketReview(undefined);
+  }, [rocketReview, rocketReviewKey]);
   const setupKey = JSON.stringify([source?.revision, readerId, householdId, destinationIdentity, selected?.name,
     selected?.is_manual, selected?.plaid_item_id, selected?.plaid_account_id, resolvedSourceValue, confirmedSingleAccount,
     columns, dateOrder, selectedAmountSign, amountFormat, reportingYear, appleSelectionKey,
-    appleExcluded && [...appleExcluded].sort((a, b) => a - b)]);
+    appleExcluded && [...appleExcluded].sort((a, b) => a - b),
+    confirmedRocketLines?.size ? [...confirmedRocketLines].sort((a, b) => a - b) : undefined]);
   const descriptionChoice = numberChoice?.key === setupKey ? numberChoice.value : null;
   const reviewKey = JSON.stringify([setupKey, descriptionChoice]);
   const reviewAttempt = `${reviewRevision}:${reviewKey}`;
@@ -705,8 +722,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     requireSourceAccount: true, sourceAccountValue: resolvedSourceValue,
     dateOrder: bankStatement ? 'iso' as const : dateOrder, amountSign: selectedAmountSign,
     amountFormat: bankStatement ? 'decimal-point' as const : amountFormat,
-    currency, reportingYear,
-  }), [source?.lines, resolvedSourceValue, dateOrder, selectedAmountSign, amountFormat, bankStatement, currency, reportingYear]);
+    currency, reportingYear, confirmedRocketLines,
+  }), [source?.lines, resolvedSourceValue, dateOrder, selectedAmountSign, amountFormat, bankStatement, currency, reportingYear, confirmedRocketLines]);
   const statement = useMemo(() => {
     if (!source || columnError || (!sourceConfirmed && !appleSelectionKey)) return null;
     const parsed = buildImportRows(source.grid, columns, parseOptions);
@@ -753,6 +770,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     };
   }, [descriptionChoice, numberLines, selectedStatement, sourceConfirmed]);
   const formatConfirmed = parsed && !parsed.dateOrderAssumed && !parsed.amountFormatAssumed && !needsSign;
+  const rocketCandidates = formatConfirmed ? parsed.recoverableUnassignedRows : undefined;
+  const unassignedCount = parsed?.sourceScope?.unassigned ?? sourceAccounts?.unassigned ?? 0;
   const categoryLabels = parsed?.sourceReview?.categoryByLine;
   const checkCategories = !!plan && !!categoryLabels && approvedRows.some(({ line }) => categoryLabels.has(line));
   const tree = useQuery({ ...categoryTreeQuery(client), enabled: checkCategories && !profileUnavailable,
@@ -796,7 +815,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     : descriptionChoice === 'skip-rows' && !parsed?.rows.length ? 'No rows left to preview. Choose another file or review the descriptions.'
     : null;
   let statementNextStep: string | undefined;
-  if (source && !bridge && !plan && !profileUnavailable && !transfersOnly) {
+  if (source && !bridge && !plan && !profileUnavailable && !transfersOnly && !rocketNoVerifiedSource) {
     if (multiSource && !sourceConfirmed) {
       statementNextStep = 'Choose a source account from this file to continue.';
     } else if (!selected && canChooseDestination) {
@@ -809,7 +828,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         ? 'Choose the source account for these transactions.'
         : 'Confirm this file under Source account to continue.';
     } else if (canPreview) {
-      statementNextStep = 'Select Preview import to check for existing matches.';
+      statementNextStep = rocketCandidates?.length && !activeRocketReview
+        ? 'Review eligible unassigned rows, or preview the complete rows.'
+        : 'Select Preview import to check for existing matches.';
     } else if (selected && (parsed?.dateOrderAssumed || needsSign || parsed?.amountFormatAssumed)) {
       statementNextStep = 'Finish checking the date and amount settings under Statement format.';
     }
@@ -1022,7 +1043,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const columnsEdited = columnRoles.some((role) => columns[role] !== detected[role]);
   const mappingEdited = columnsEdited || confirmedSingleAccount ||
     ((!multiSource || !currentMapping) && (!!accountChoice || formats.has(resolvedSourceValue)));
-  const hasReviewChoices = !done && Boolean(appleExcluded?.size || descriptionChoice || (plan && (overrides.length || choices.size)));
+  const hasReviewChoices = !done && Boolean(appleExcluded?.size || confirmedRocketLines?.size || descriptionChoice || (plan && (overrides.length || choices.size)));
   const reviewEditable = !!plan && (plan.toImport.length > 0 || plan.possibleMatches.length > 0);
   // A receipt only completes the current source. Ignore untouched sources and
   // previews whose remaining rows were already matched or deferred by the bank.
@@ -1697,7 +1718,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
           {multiSource && sourceAccounts ? (
             <CsvImportChecklist key={source?.revision} groups={sourceAccounts.groups} mappings={mappings} headingRef={focus.target('file')}
               qualifiers={accountQualifiers}
-              accounts={accounts.isSuccess && !accounts.isPaused ? importable : []} unassigned={sourceAccounts.unassigned}
+              accounts={accounts.isSuccess && !accounts.isPaused ? importable : []} unassigned={unassignedCount}
               unassignedGuidance={unassignedGuidance}
               selected={resolvedSourceValue} onSelect={selectSource} busy={busy} />
           ) : null}
@@ -1897,13 +1918,15 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                       ) : null}
                     </>
                   ) : null}
-                  {sourceAccounts && sourceAccounts.unassigned > 0 ? (
+                  {unassignedCount > 0 ? (
                     <Text className={detailText}>
-                      {`${sourceAccounts.unassigned.toLocaleString()} ${sourceAccounts.unassigned === 1 ? 'line is' : 'lines are'} excluded because the source account is unclear.${unassignedGuidance ? ` ${unassignedGuidance}` : ''}`}
+                      {`${unassignedCount.toLocaleString()} ${unassignedCount === 1 ? 'line is' : 'lines are'} excluded because the source account is unclear.${unassignedGuidance ? ` ${unassignedGuidance}` : ''}`}
                     </Text>
                   ) : null}
+                  {rocketNoVerifiedSource ? <Button label="Choose original bank statement" variant="secondary"
+                    disabled={busy || exitBusy} onPress={chooseFile} /> : null}
                   {sourceAccounts ? sourceAccounts.groups.length === 0 ? (
-                    <ErrorNotice message={unassignedGuidance ? 'No rows can be assigned to an account.'
+                    <ErrorNotice message={unassignedGuidance ? 'No rows identify a verified source account.'
                       : 'This column has no readable account values. Check the column mapping.'} />
                   ) : sourceAccounts.groups.every(({ ambiguous }) => ambiguous) ? (
                     <ErrorNotice message="This source value combines different accounts. Edit the column mapping or split the CSV by account." />
@@ -2030,6 +2053,30 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                       {parsed.sourceScope.otherAccounts ? ` ${parsed.sourceScope.otherAccounts.toLocaleString()} from other accounts excluded.` : ''}
                       {parsed.sourceScope.unassigned ? ` ${parsed.sourceScope.unassigned.toLocaleString()} ${parsed.sourceScope.unassigned === 1 ? 'row' : 'rows'} with no identifiable account excluded.` : ''}
                     </Text>
+                  ) : null}
+                  {rocketReviewKey && rocketCandidates?.length && currency && sourceName ? (
+                    activeRocketReview ? <RocketUnassignedReview key={rocketReviewKey} rows={rocketCandidates}
+                      sourceName={sourceName} sourceNumber={sourceNumber} destination={selectedLabel} currency={currency}
+                      headingRef={focus.target('rocket-review')}
+                      confirmed={activeRocketReview.confirmed}
+                      disabled={busy || accounts.isFetching || unconfirmed.current?.key === reviewKey}
+                      onConfirm={(line) => {
+                        if (activeRequest.current || !canChooseDestination || accounts.isFetching ||
+                            !navigation.isFocused() || !isCurrentSession() || currentReview.current !== reviewAttempt ||
+                            unconfirmed.current?.key === reviewKey ||
+                            !rocketCandidates.some((row) => row.line === line)) return;
+                        const confirmed = new Set(activeRocketReview.confirmed);
+                        if (confirmed.has(line)) confirmed.delete(line);
+                        else confirmed.add(line);
+                        setRocketReview({ key: rocketReviewKey, confirmed });
+                        invalidateCurrentOutcome();
+                        resetPreview();
+                      }} />
+                    : <Button label="Review unassigned rows" variant="secondary" disabled={busy || accounts.isFetching}
+                      onPress={() => {
+                        focus.request('rocket-review');
+                        setRocketReview({ key: rocketReviewKey, confirmed: noRocketConfirmations });
+                      }} />
                   ) : null}
                   {limitExceeded ? <ErrorNotice message={`This account has more than ${CSV_IMPORT_ROW_LIMIT.toLocaleString()} readable records. Split its rows into smaller files.`} /> : null}
                   {selected && formatConfirmed && numberLines.size > 0 ? (
@@ -2347,6 +2394,42 @@ function ImportTotals({ currency, amounts }: { currency: string; amounts: Return
 
 type ReviewTab = 'included' | 'duplicates' | 'changed' | 'possible' | 'pending' | 'skipped' | 'unassigned';
 const PAGE_SIZE = 8;
+
+function RocketUnassignedReview({ rows, sourceName, sourceNumber, destination, currency, headingRef, confirmed, disabled, onConfirm }: {
+  rows: readonly ParsedRow[]; sourceName: string; sourceNumber: string | undefined; destination: string; currency: string;
+  headingRef: Ref<Text>; confirmed: ReadonlySet<number>; disabled: boolean; onConfirm: (line: number) => void;
+}) {
+  const [page, setPage] = useState(0);
+  const start = page * PAGE_SIZE;
+  return (
+    <View className="gap-2 rounded-xl border border-ink-200 p-3 dark:border-ink-800">
+      <SectionHeading title="Verify unassigned rows" level={3} headingRef={headingRef} detail={
+        `Find each transaction on the original statement for ${sourceName}. Confirm a row only if you verified it belongs there. Confirmed rows go through import preview for ${destination}.`
+      } />
+      {rows.slice(start, start + PAGE_SIZE).map((row) => {
+        const label = `Line ${row.line} · ${row.date} · ${currency} ${centsToCsvAmount(row.amountCents)}`;
+        const description = maskCsvAccountText(row.description, sourceNumber);
+        const checked = confirmed.has(row.line);
+        return (
+          <Pressable key={row.line} accessibilityRole="checkbox" aria-checked={checked}
+            accessibilityState={{ checked, disabled }} disabled={disabled}
+            accessibilityLabel={`Confirm line ${row.line}. ${description}. ${row.date}. ${currency} ${centsToCsvAmount(row.amountCents)}.`}
+            className="min-h-11 gap-1 rounded-lg px-2 py-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500"
+            onPress={() => onConfirm(row.line)}>
+            <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{checked ? '☑' : '☐'} {description}</Text>
+            <Text className={detailText}>{label}</Text>
+          </Pressable>
+        );
+      })}
+      {rows.length > PAGE_SIZE ? (
+        <View className="flex-row flex-wrap gap-1">
+          <Button label="Previous unassigned rows" variant="ghost" disabled={page === 0} onPress={() => setPage(page - 1)} />
+          <Button label="Next unassigned rows" variant="ghost" disabled={start + PAGE_SIZE >= rows.length} onPress={() => setPage(page + 1)} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
 
 function SimplefinMatchPages({ page, count, label, onPageChange }: {
   page: number; count: number; label: 'matching rows' | 'matching accounts'; onPageChange: (page: number) => void;

@@ -438,11 +438,15 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       }
       nodes.push(...matchNodes);
       const preview = nodes.find(({ type }) => type.name === 'ImportPreview');
+      const rocketReview = nodes.find(({ type }) => type.name === 'RocketUnassignedReview');
       const appleCard = nodes.find(({ type }) => type.name === 'AppleCardTotals');
       const appleRows = nodes.find(({ type }) => type.name === 'AppleCardRows');
       const routeSlots = slots.length;
       cursor = routeSlots;
       const appleRowNodes = appleRows ? elements(appleRows.type(appleRows.props)) : [];
+      slots.length = routeSlots;
+      cursor = routeSlots;
+      const rocketNodes = rocketReview ? elements(rocketReview.type(rocketReview.props)) : [];
       slots.length = routeSlots;
       const checkboxes = nodes.filter(({ type, props }) => type === 'Pressable' && props.accessibilityRole === 'checkbox' &&
         props['aria-checked'] !== undefined);
@@ -481,6 +485,8 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         checklist: nodes.find(({ type }) => type === 'CsvImportChecklist')?.props,
         categories: nodes.find(({ type }) => type === 'CsvImportCategories')?.props,
         preview: preview?.props,
+        rocketRow: (line) => rocketNodes.find(({ type, props }) => type === 'Pressable' &&
+          props.accessibilityLabel.startsWith(`Confirm line ${line}.`))?.props,
         cardReview: appleCard?.props.statement,
         cardReviewText: appleCard ? elements(appleCard.type(appleCard.props)).flatMap(({ type, props }) =>
           type === 'Text' ? props.children : []).join('') : '',
@@ -3568,7 +3574,7 @@ test('detailed Rocket Money preview separates reused account numbers and explain
   assert.equal(view.show().section('Statement file').headingRef, undefined);
   assert.deepEqual(checklist.groups.map(({ institution, count }) => [institution, count]), [['Harbor Bank', 1], ['Maple Bank', 1]]);
   assert.equal(checklist.unassigned, 2);
-  assert.match(checklist.unassignedGuidance, /Re-export or correct the CSV using verified details/);
+  assert.match(checklist.unassignedGuidance, /original bank statement/);
   checklist.onSelect(checklist.groups[0]);
   assert.equal(view.focus.at(-1), 'destination');
   assert.equal(view.show().section('Destination account').headingRef, 'destination');
@@ -3601,7 +3607,7 @@ test('detailed Rocket Money import requires explicit selection when rows lack ac
   await view.show().button('Choose statement file').onPress();
   const picked = view.show();
   assert.match(picked.text, /1 line is excluded because the source account is unclear/);
-  assert.match(picked.text, /Re-export or correct the CSV using verified details/);
+  assert.match(picked.text, /Complete rows are still available/);
   assert.equal(picked.preview, undefined);
   picked.button('Choose source account').onPress();
   const { sourcePicker } = view.show();
@@ -3617,13 +3623,57 @@ test('detailed Rocket Money import requires explicit selection when rows lack ac
 
   const blocked = workflow([account], [header, incomplete].join('\n'));
   await blocked.show().button('Choose statement file').onPress();
+  blocked.show().accountPicker.onSelect(account);
   const noSources = blocked.show();
   assert.match(noSources.text, /1 line is excluded because the source account is unclear/);
-  assert.match(noSources.text, /Re-export or correct the CSV using verified details/);
-  assert.equal(noSources.error.message, 'No rows can be assigned to an account.');
+  assert.match(noSources.text, /Choose an original bank statement for one account/);
+  assert.doesNotMatch(noSources.text, /Choose the source account for these transactions/);
+  assert.equal(noSources.error.message, 'No rows identify a verified source account.');
+  assert.ok(noSources.button('Choose original bank statement'));
   assert.equal(noSources.button('Choose source account'), undefined);
   assert.equal(noSources.button('Preview import'), undefined);
   assert.equal(blocked.requests.length, 0);
+});
+
+test('Rocket recovery requires per-row verification and previews the same original file values', async () => {
+  const header = 'Date,Original Date,Account Type,Account Name,Account Number,Institution Name,Name,Amount,Description';
+  const complete = '12/16/2026,12/14/2026,checking,Checking,912345679981,Harbor Bank,Market,19.27,POS MARKET';
+  const incomplete = '12/17/2026,12/15/2026,checking,Checking,912345679981,,Market 912345679981,-4.70,POS REFUND 912345679981';
+  const alternative = { ...account, id: 'alternate-checking', name: 'Other account' };
+  const view = workflow([account, alternative], [header, complete, incomplete].join('\n'), undefined, 'ios');
+  await view.show().button('Choose statement file').onPress();
+  assert.equal(view.show().button('Review unassigned rows'), undefined);
+  view.show().button('Choose source account').onPress();
+  const picker = view.show().sourcePicker;
+  picker.onSelect(picker.groups[0]);
+  view.show().accountPicker.onSelect(account);
+  view.show().control('positive-outflow').onChange('positive-outflow');
+  view.show().button('Review unassigned rows').onPress();
+  assert.equal(view.focus.at(-1), 'rocket-review');
+  const candidate = view.show().rocketRow(3);
+  assert.equal(candidate['aria-checked'], false);
+  assert.doesNotMatch(candidate.accessibilityLabel, /912345679981/);
+  candidate.onPress();
+  assert.equal(view.show().rocketRow(3)['aria-checked'], true);
+  assert.equal(view.show().button('Preview import').disabled, true, 'description-number review still applies');
+  view.show().accountPicker.onSelect(alternative);
+  assert.equal(view.show().rocketRow(3), undefined, 'changing the destination retires the confirmations');
+  view.show().accountPicker.onSelect(account);
+  view.show().button('Review unassigned rows').onPress();
+  assert.equal(view.show().rocketRow(3)['aria-checked'], false);
+  view.show().rocketRow(3).onPress();
+  view.show().control('full-text').onChange('full-text');
+  view.show().button('Preview import').onPress();
+  assert.deepEqual(view.requests[0].input.rows, [
+    { line: 2, date: '2026-12-16', amountCents: -1927, description: 'Market', originalDescription: 'POS MARKET' },
+    { line: 3, date: '2026-12-17', amountCents: 470, description: 'Market 912345679981', originalDescription: 'POS REFUND 912345679981' },
+  ]);
+  const rows = view.requests[0].input.rows;
+  await view.complete({ plan: { rows, toImport: [rows[0]], duplicates: [], possibleMatches: [rows[1]],
+    pendingMatches: [] }, imported: 0, changed: false });
+  view.show().button('Import 1 transaction').onPress();
+  assert.deepEqual(view.requests.at(-1).approval.approved, [2], 'source confirmation cannot override a possible duplicate');
+  assert.deepEqual(view.requests.at(-1).approval.reviewedPossible, [3]);
 });
 
 test('the transaction preview and receipt mask repeated card numbers and identify the selected source', async () => {
