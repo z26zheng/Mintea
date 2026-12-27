@@ -290,6 +290,13 @@ footer p+p { margin-top:9px }
 </section>
 <section class="panel" aria-labelledby="connectionTitle">
 <h2 id="connectionTitle" tabindex="-1">Can we fund everyone connecting at once?</h2>
+<div class="alternatives web-cost-fields">
+<label for="openingServiceDays">Minimum paid service days in the first provider month
+<input id="openingServiceDays" type="number" min="0" max="28" step="1" placeholder="28"></label>
+<label for="openingOtherItems">Other possible billed logins in that month
+<input id="openingOtherItems" type="number" min="0" max="100000000000" step="1" placeholder="0"></label>
+</div>
+<p id="openingError" role="alert"></p>
 <p class="note" id="connectionUnavailable" hidden></p>
 <div id="connectionResults">
 <p class="note" id="connectionCurrent" tabindex="-1"></p>
@@ -300,7 +307,7 @@ footer p+p { margin-top:9px }
 <p id="connectionCohort" class="muted"></p>
 <table class="compare-table" aria-label="Cost of simultaneous linking">
 <tbody>
-<tr><th scope="row">28-day profit and margin</th><td><span id="connectionStress"></span><small id="connectionMargins"></small></td></tr>
+<tr><th scope="row">Opening profit and margin at full use</th><td><span id="connectionStress"></span><small id="connectionMargins"></small></td></tr>
 <tr><th scope="row">Cash needed before payouts</th><td><span id="connectionCash"></span><small id="connectionCashStatus"></small></td></tr>
 <tr><th scope="row">Paying households needed if all start together</th><td><span id="openingMinimum"></span><small id="openingMinimumCash"></small></td></tr>
 <tr><th scope="row">Maximum login rate for both margins</th><td><span id="connectionRate"></span><small>Per month with other rates fixed</small></td></tr>

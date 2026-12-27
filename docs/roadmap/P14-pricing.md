@@ -607,11 +607,23 @@ does not establish that a 59-subscriber business is profitable.
 
 **Can the first paying group use everything we sell?** Run both checks
 against the same private file. The ordinary check covers monthly operations.
-The second assumes every paying household uses its entire billed login
-allowance in one provider month. Start with no unresolved requests and
-allow one extra possible charge per new login. Keep any larger reviewed
-ceiling. Add earlier unresolved requests, abandoned attempts and retries
-to that total before you review it.
+The opening check assumes every paying household uses its entire billed
+login allowance in one provider month. In the private plan's `opening`
+object, set `minimumPaidServiceDays` to the minimum whole paid days each
+new subscriber earns before that provider month closes, capped at 28.
+Use zero if any subscriber could start with less than a day of paid time.
+The expected result recognizes the minimum days divided by 28 of a normal
+month's earnings.
+The heavy-use result prorates the longest paid terms. Both charge the full
+opening provider bill.
+
+Set `otherUnsettledItems` to possible charges from earlier holds, abandoned
+attempts and extra retries that can overlap with the new cohort. Exclude
+charges already counted as regular billed logins or confirmed legacy Items.
+The check adds this count to one extra possible charge per new billed login.
+Enter at least the combined count in `scenario.unsettledItemCap` and keep a
+larger reviewed ceiling if required. Enter zero only after checking that
+there are no other holds. Keep an unverified value `null`.
 
 ```sh
 node scripts/pricing.mjs --check < "$PLAN"
@@ -620,18 +632,27 @@ node scripts/pricing.mjs --check-opening < "$PLAN"
 
 The opening check requires the ordinary check to pass, a supported offer,
 a reviewed ceiling large enough for that volume, both margins and enough
-cash. It prints only a decision and blocker names. The private report
+cash. It holds with `opening_assumptions_unverified` when either opening
+input is missing. It prints only a decision and blocker names. The private report
 includes `openingCostPass`, `openingBlockers` and
 `connectionCapacity.allNewMinimum`. In the calculator, follow **First
-month of linking** to see the change in operating result, cash and the
-maximum affordable rate. Modeling a different ceiling invalidates the
-prior review. Verify the new cost exposure before recording a new ID.
+month of linking** to test earned service days and earlier holds, and see
+the change in operating result, cash and the maximum affordable rate.
+Changing either opening input or the scenario invalidates the prior
+review. Reconcile the enrollment schedule and provider invoice boundary
+before recording a new `--id`. If the earliest available opening creates
+too few paid days, delay enrollment or budget a separate opening period.
 
-| Fictional two-login offer, 10,000 households | Ongoing service with no extra charges | Everyone starts together |
+| Fictional two-login offer, 10,000 households | Ongoing service with no extra charges | Everyone starts together with 28 paid days and no earlier holds |
 |---|---:|---:|
 | 28-day operating result at 1,000 paying households | +$238.70 | −$561.30 |
 | Cash needed at 1,000 paying households | $9,970 | $12,370 |
 | Paying households needed for both margins | 955 | 4,041 |
+
+At a fictional negotiated rate of $0.20 per billed login, with all 1,000
+subscribers on the $49.99 annual plan and no other holds, the 28-day opening
+earns $238.70 at full use. Starting with 14 paid days in that billing period
+loses $1,042.31. Both require $9,970 in cash.
 
 The opening threshold grows the number of possible charges with the
 number of payers. At 4,041 payers, the estimate includes 8,082 possible

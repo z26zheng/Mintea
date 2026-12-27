@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { evaluate, evaluateFreeLaunch, budgetIssues, costIssues, annualPriceWindow, monthlyPriceWindow, compareMonthlyPrice,
   bankRateCeilings, affordableLoginLimit, pilotAllowance,
-  cohortSensitivity, connectionCapacity, openingCostIssues, replacementCapacity, validateScenario, validateFreeScenario } from './households.mjs';
+  cohortSensitivity, connectionCapacity, openingCostIssues, replacementCapacity,
+  validateOpening, validateScenario, validateFreeScenario } from './households.mjs';
 
 // Deliberately separate the economic decision from store or provider access.
 // Dates describe private evidence reviewed by an operator. No contract,
@@ -25,8 +26,11 @@ function idFor(input, model) {
   return createHash('sha256').update(JSON.stringify([model, ordered])).digest('hex');
 }
 
-export function scenarioId(input) {
-  return idFor(validateScenario(input), 'household-plan-11');
+export function scenarioId(input, opening) {
+  const scenario = validateScenario(input);
+  const { minimumPaidServiceDays, otherUnsettledItems } = validateOpening(opening);
+  return minimumPaidServiceDays === null && otherUnsettledItems === null ? idFor(scenario, 'household-plan-11') :
+    idFor({ ...scenario, minimumPaidServiceDays, otherUnsettledItems }, 'household-plan-opening-1');
 }
 
 export function freeScenarioId(input) {
@@ -56,10 +60,10 @@ function reviewIssues(evidence, template, id, now) {
   return blockers;
 }
 
-export function checkEconomics(input, evidence, now = new Date()) {
+export function checkEconomics(input, evidence, now = new Date(), opening) {
   const result = evaluate(input);
-  const blockers = [...reviewIssues(evidence, reviewExample, scenarioId(input), now), ...budgetIssues(input, result)];
-  const capacity = connectionCapacity(input);
+  const blockers = [...reviewIssues(evidence, reviewExample, scenarioId(input, opening), now), ...budgetIssues(input, result)];
+  const capacity = connectionCapacity(input, opening);
   const openingBlockers = [...new Set([...blockers, ...openingCostIssues(input, capacity)])];
   return { economicsPass: blockers.length === 0, blockers,
     openingCostPass: openingBlockers.length === 0, openingBlockers, annualPriceWindow: annualPriceWindow(input),

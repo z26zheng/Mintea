@@ -891,6 +891,17 @@ function compareWebPrices(input) {
   results.hidden = false;
 }
 
+const openingFields = new Map([
+  ['minimumPaidServiceDays', get('openingServiceDays')], ['otherUnsettledItems', get('openingOtherItems')],
+]);
+const openingLabels = new Map([
+  ['minimumPaidServiceDays', 'the minimum paid service days'], ['otherUnsettledItems', 'the other possible billed logins'],
+]);
+for (const [key, field] of openingFields) {
+  field.value = initialOpening[key] ?? '';
+  field.addEventListener('input', render);
+}
+
 function compareConnections(input, result) {
   const unavailable = get('connectionUnavailable');
   const action = get('modelConnectionCap');
@@ -901,7 +912,8 @@ function compareConnections(input, result) {
   if (result.reason) {
     unavailable.textContent = result.reason === 'no_subscribers' ?
       'Enter a paying household count to model everyone connecting at once.' :
-      'Enter the applicable bank rates, service costs and overhead to model connection costs.';
+      result.reason === 'missing_costs' ?
+        'Enter the applicable bank rates, service costs and overhead to model connection costs.' : '';
     return;
   }
   unavailable.textContent = '';
@@ -912,22 +924,24 @@ function compareConnections(input, result) {
     'Both margins require ' + possibleLogins(first.unsettledItemCap) + ' and ' + fundingAmount(first.launchReserveUsd) +
       ' in cash at that count. ' + (first.reserveCovered ? 'Cash covered.' : 'More cash needed.') :
     'Even if every household paid, at least one margin would fall short.';
-  const cohortCap = input.paying * input.monthlyBillableItemsCap;
   get('connectionCurrent').textContent = 'The current forecast models ' + possibleLogins(result.unsettledItemCap) + ' across the service, including canceled plans.';
   get('connectionMarginLimit').textContent = result.marginLimit === null ? 'No fit, even at zero' : count(result.marginLimit);
   get('connectionFundedLimit').textContent = result.fundedLimit === null ? 'No fit, even at zero' : count(result.fundedLimit);
   get('connectionCohort').textContent = 'If all ' + count(input.paying) +
-    ' paying households use their full billing allowance at once, start with no unresolved Links or carryovers and allow one extra possible charge per new login. ' +
+    ' paying households use their full billing allowance at once, allow one extra possible charge per new login and ' +
+    possibleLogins(result.openingAssumptions.otherUnsettledItems ?? 0) + ' from other attempts. ' +
+    'Each paying household earns ' + count(result.earnedDays) + (result.earnedDays === 1 ? ' day' : ' days') + ' of service. ' +
     'This models ' + possibleLogins(result.allNewCap) +
-    (result.allNewCap > cohortCap ? ' to keep the larger cap already entered.' : '.') + ' Existing billed logins and other costs stay in the forecast.';
+    (result.allNewCap > result.openingRequiredItemCap ? ' to keep the larger cap already entered.' : '.') + ' Existing billed logins and other costs stay in the forecast.';
   get('connectionStress').textContent = money(result.allNewStressProfitUsd) + ' · ' +
-    marginText({ marginPct: result.allNewStressMarginPct, meetsTarget: result.allNewStressMeetsTarget }, stressPolicy.marginPct);
+    (result.earnedDays === 0 ? 'No revenue earned' :
+      marginText({ marginPct: result.allNewStressMarginPct, meetsTarget: result.allNewStressMeetsTarget }, stressPolicy.marginPct));
   get('connectionMargins').textContent = result.allNewMeetsMargins ? 'Both margins met.' : 'At least one margin falls short.';
   get('connectionCash').textContent = fundingAmount(result.allNewReserveUsd);
   get('connectionCashStatus').textContent = result.allNewReserveCovered ? 'Covered by entered cash.' : 'More cash is needed.';
   get('connectionRate').textContent = result.allNewRateCeilingUsd === null ? 'No rate fits' : quote(result.allNewRateCeilingUsd);
 
-  action.hidden = result.unsettledItemCap === result.allNewCap;
+  action.hidden = result.unsettledItemCap === result.allNewCap || result.allNewCap > fieldSpec('unsettledItemCap').max;
   if (action.hidden) return;
   action.textContent = 'Model ' + possibleLogins(result.allNewCap);
   action.onclick = () => {
@@ -935,6 +949,40 @@ function compareConnections(input, result) {
     render();
     get('connectionCurrent').focus();
   };
+}
+
+function renderOpening(input, issues) {
+  const parameters = {};
+  for (const [key, field] of openingFields) {
+    field.removeAttribute('aria-invalid');
+    field.removeAttribute('aria-describedby');
+    parameters[key] = field.value === '' && !field.validity?.badInput ? null : field.valueAsNumber;
+  }
+  const summary = get('openingSummary');
+  let opening;
+  try {
+    opening = connectionCapacity(input, parameters);
+  } catch (error) {
+    validationMessage('openingError', error, openingFields, openingLabels);
+    compareConnections(input, { reason: 'invalid_opening' });
+    summary.className = 'warn';
+    summary.textContent = 'Check the opening assumptions.';
+    return;
+  }
+  validationMessage('openingError');
+  const openingIssues = openingCostIssues(input, opening);
+  summary.className = issues.length || openingIssues.length ? 'warn' : '';
+  summary.textContent = opening.reason ? 'Enter a paying household count to check costs.' :
+    !opening.allNewMeetsMargins ? 'Hold. If everyone connects at once, the ' + opening.earnedDays + '-day result is ' +
+      money(opening.allNewStressProfitUsd) + ' and at least one margin falls short.' :
+    !opening.allNewReserveCovered ? 'Hold. Connecting everyone needs ' + fundingAmount(opening.allNewReserveUsd) + ' in cash.' :
+    openingIssues.includes('unreviewed_offer') ? 'Use a proposed Connect offer to check opening costs.' :
+    openingIssues.includes('opening_exceeds_reviewed_cap') ? 'Allow for ' + possibleLogins(opening.allNewCap) + ' before opening.' :
+    issues.length ? 'Check the monthly plan before opening.' :
+    openingIssues.includes('opening_assumptions_unverified') ?
+      'Modeled costs covered in the illustration. Enter service days and other possible charges before review.' :
+      'Modeled costs covered. Verify actual provider terms and limits.';
+  compareConnections(input, opening);
 }
 
 function compareCohorts(input) {
@@ -1108,17 +1156,7 @@ function render() {
     stress_margin: 'Heavy use falls below the safety margin',
     launch_reserve: 'The launch reserve needs funding',
   };
-  const opening = connectionCapacity(input);
-  const openingIssues = openingCostIssues(input, opening);
-  const summary = get('openingSummary');
-  summary.className = issues.length || openingIssues.length ? 'warn' : '';
-  summary.textContent = opening.reason ? 'Enter a paying household count to check costs.' :
-    !opening.allNewMeetsMargins ? 'Hold. If everyone connects at once, the 28-day result is ' +
-      money(opening.allNewStressProfitUsd) + ' and at least one margin falls short.' :
-    !opening.allNewReserveCovered ? 'Hold. Connecting everyone needs ' + fundingAmount(opening.allNewReserveUsd) + ' in cash.' :
-    openingIssues.includes('unreviewed_offer') ? 'Use a proposed Connect offer to check opening costs.' :
-    openingIssues.includes('opening_exceeds_reviewed_cap') ? 'Allow for ' + possibleLogins(opening.allNewCap) + ' before opening.' :
-    issues.length ? 'Check the monthly plan before opening.' : 'Modeled costs covered. Verify actual provider terms and limits.';
+  renderOpening(input, issues);
   get('result').className = issues.length ? 'warn' : '';
   get('result').textContent = issues.length ? explanations[issues[0]] : 'Monthly cost targets met · Review still required';
   get('review').textContent = (issues.length ? issues.map(code => explanations[code]).join('. ') + '. ' : '') +
@@ -1128,7 +1166,6 @@ function render() {
   compareWebPrices(input);
   compareOffers(input);
   renderRefreshPack(input);
-  compareConnections(input, opening);
   compareCohorts(input);
   ratesAndAlternatives(input, data);
   compareDemand(input, data);
@@ -1219,6 +1256,7 @@ get('reset').addEventListener('click', () => {
   resetPack();
   for (const field of freeBankLimitFields.values()) field.value = '';
   for (const [key, field] of controls) field.value = initial[key] ?? freeExample[key];
+  for (const [key, field] of openingFields) field.value = initialOpening[key] ?? '';
   for (const [, field] of webCostControls) field.value = '0';
   resetMix();
   render();
