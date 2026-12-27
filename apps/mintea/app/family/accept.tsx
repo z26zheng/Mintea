@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Redirect, useIsFocused, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { Platform, ScrollView, Text, View } from 'react-native';
+import { AccessibilityInfo, Platform, ScrollView, Text, View } from 'react-native';
 import { onlineManager, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   acceptReviewedFamilyInvitation, fetchProfile, formatMonthLabel, previewFamilyInvitation,
@@ -57,7 +57,8 @@ function invitationToken(input: string) {
   });
 }
 
-type PreviewRequest = { token: string; isCurrent: () => boolean; controller: AbortController };
+type PreviewRequest = { token: string; isCurrent: () => boolean; sameSession: () => boolean; controller: AbortController };
+type ConfirmedJoin = { familyName: string; sessionScope: object; sameSession: () => boolean };
 type JoinRequest = {
   token: string;
   isCurrent: () => boolean;
@@ -97,6 +98,7 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff, inv
   const [token, setToken] = useState(initialToken);
   const [error, setError] = useState<string | null>(null);
   const [review, setReview] = useState<FamilyInvitationReview | null>(null);
+  const [confirmedJoin, setConfirmedJoin] = useState<ConfirmedJoin | null>(null);
   const [checkStatus, setCheckStatus] = useState(false);
   const [inputRevision, setInputRevision] = useState(0);
   const [leaving, setLeaving] = useState(false);
@@ -106,11 +108,19 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff, inv
   const active = useRef<object | null>(focused ? {} : null);
   const latestInputRevision = useRef(0);
   const latestSession = useRef(sessionScope);
+  const joinedTitle = useRef<Text>(null);
   const validToken = invitationToken(token);
   const original = normalizeInviteToken(initialToken);
   const pasted = pastedHandoff || validToken !== original;
   const isActiveSession = () => navigation.isFocused() && active.current !== null && latestSession.current === sessionScope;
   const isCurrent = () => isActiveSession() && latestInputRevision.current === inputRevision;
+  const joined = focused && confirmedJoin?.sessionScope === sessionScope && confirmedJoin.sameSession() ? confirmedJoin : null;
+
+  useLayoutEffect(() => {
+    if (!joined || !joinedTitle.current) return;
+    if (Platform.OS === 'web') joinedTitle.current.focus();
+    else AccessibilityInfo.sendAccessibilityEvent(joinedTitle.current, 'focus');
+  }, [joined]);
 
   function bindSession(userId: string) {
     const epoch = authTask.getEpoch();
@@ -127,10 +137,15 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff, inv
     },
     onSuccess: (result, request) => {
       if (pendingPreview.current !== request || !request.isCurrent()) return;
+      if (result.status === 'joined') {
+        setConfirmedJoin({ familyName: result.target_name, sessionScope, sameSession: request.sameSession });
+        setCheckStatus(false);
+        void monitor?.verifyAfterMembershipChange();
+        return;
+      }
       reviewed.current = result;
       setReview(result);
       setCheckStatus(false);
-      if (result.status === 'joined') void monitor?.verifyAfterReturn();
     },
     onError: (caught, request) => {
       if (pendingPreview.current !== request || !request.isCurrent()) return;
@@ -196,8 +211,12 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff, inv
       requireConnection();
       try {
         const revision = decision.revision;
-        await withRequestDeadline((signal) => acceptReviewedFamilyInvitation(client, invite, revision, signal),
+        const result = await withRequestDeadline((signal) => acceptReviewedFamilyInvitation(client, invite, revision, signal),
           'Couldn’t confirm the Family join.');
+        if (typeof result?.household_id !== 'string' || !result.household_id || result.household_id === decision.source_household_id ||
+            result.role !== decision.invitation_role) {
+          throw new JoinUnconfirmed();
+        }
       } catch (error) {
         const rejected = invitationError(error);
         if (rejected) throw new Error(rejected);
@@ -205,15 +224,16 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff, inv
       }
     },
     onSuccess: (_, request) => {
+      if (request.isCurrent()) {
+        setConfirmedJoin({ familyName: request.review.target_name, sessionScope, sameSession: request.sameSession });
+      }
       // Membership can change after the reader leaves this route. Verify the
       // originating workspace, preserving its current personal plans.
-      if (request.sameSession()) void monitor?.verifyAfterReturn();
-      const openDashboard = request.isCurrent();
+      if (request.sameSession()) void monitor?.verifyAfterMembershipChange();
       if (request.sameReview()) {
         reviewed.current = null;
         setReview(null);
       }
-      if (openDashboard) router.replace('/(tabs)/dashboard');
     },
     onError: (caught, request) => {
       const unconfirmed = caught instanceof JoinUnconfirmed;
@@ -234,7 +254,7 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff, inv
   function inspect() {
     if (!session || !validToken || !isCurrent() || submitting.current || pendingPreview.current) return;
     const sameSession = bindSession(session.user.id);
-    const request = { token: validToken, isCurrent: () => isCurrent() && sameSession(), controller: new AbortController() };
+    const request = { token: validToken, sameSession, isCurrent: () => isCurrent() && sameSession(), controller: new AbortController() };
     pendingPreview.current = request;
     reviewed.current = null;
     setReview(null);
@@ -271,6 +291,25 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff, inv
   }
 
   if (!session) return <Loading />;
+
+  if (joined) return (
+    <Screen>
+      <ModalHeader title="Family joined" headingLevel={1} onClose={close} />
+      <ScrollView contentContainerClassName="flex-grow justify-center p-4 sm:p-6">
+        <Card className="w-full max-w-lg gap-3 self-center p-5">
+          <IconBadge name="people-outline" size={48} />
+          <Text ref={joinedTitle} tabIndex={Platform.OS === 'web' ? -1 : undefined} accessibilityRole="header" aria-level={2}
+            accessibilityLiveRegion="polite" className="text-2xl font-bold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+            You joined {joined.familyName}
+          </Text>
+          <Text className={detail}>Find your members and shared accounts in Family.</Text>
+          <Button label="Go to dashboard" className="self-start" onPress={() => {
+            if (isActiveSession() && joined.sameSession()) router.replace('/(tabs)/dashboard');
+          }} />
+        </Card>
+      </ScrollView>
+    </Screen>
+  );
 
   return (
     <Screen>
@@ -329,71 +368,65 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff, inv
             {review && !leaving ? (
               <View className="mt-4 gap-4 border-t border-ink-200 pt-4 dark:border-ink-700">
                 <Text accessibilityRole="header" aria-level={3} accessibilityLiveRegion="polite" className="text-lg font-semibold text-ink-900 dark:text-ink-50">
-                  {review.status === 'joined' ? `You already joined ${review.target_name}` : `Invitation to ${review.target_name}`}
+                  Invitation to {review.target_name}
                 </Text>
-                {review.status === 'joined' ? (
-                  <Button label="Go to dashboard" onPress={() => router.replace('/(tabs)/dashboard')} />
-                ) : (
-                  <>
-                    {review.status === 'blocked' ? (
-                      <View className="gap-2 rounded-xl bg-amber-50 p-3 dark:bg-amber-950/40">
-                        <Text accessibilityRole="header" aria-level={4} className={heading}>Your current family stays in place</Text>
-                        {review.blockers.map((blocker) => <Text key={blocker} className={detail}>{blockerMessages[blocker]}</Text>)}
-                        {review.blockers.includes('bank_connections') ? <Button label="Open Bank connections" variant="secondary" disabled={busy}
-                          onPress={() => router.push({ pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } })} /> : null}
-                        {review.blockers.includes('bank_connections') || review.blockers.includes('retained_records') ? (
-                          <Button label="Open Mintea support" variant="ghost" disabled={busy} onPress={() => router.push('/help')} />
-                        ) : null}
-                        {review.orphan_tag_months.length ? (
-                          <Text className={detail}>
-                            Affected months include {review.orphan_tag_months.map(formatMonthLabel).join(', ')}.
-                          </Text>
-                        ) : null}
-                      </View>
-                    ) : (
-                      <Text className={detail}>
-                        You’ll join as a {review.invitation_role}. The inviting family replaces your signup household. Members can see your sign-in email and any display name.
-                      </Text>
-                    )}
-
-                    <View className="gap-1">
-                      <Text accessibilityRole="header" aria-level={4} className={heading}>
-                        {review.status === 'ready' ? 'What stays private when you join' : 'What can move when you’re eligible'}
-                      </Text>
-                      {review.private_goal_count ? <Text className={detail}>
-                        {review.private_goal_count.toLocaleString()} private savings {review.private_goal_count === 1 ? 'goal and its' : 'goals and their'} contribution history.
-                      </Text> : null}
-                      {review.private_savings_plan_count ? <Text className={detail}>
-                        {review.private_savings_plan_count.toLocaleString()} private savings contribution {review.private_savings_plan_count === 1 ? 'plan' : 'plans'}.
-                      </Text> : null}
-                      {review.private_report_count ? <Text className={detail}>
-                        {review.private_report_count.toLocaleString()} private saved {review.private_report_count === 1 ? 'report' : 'reports'}.
-                        Review filters that reference your previous family’s categories after joining.
-                      </Text> : null}
-                      <Text className={detail}>Your notification preferences and personal plans on this device stay with you.</Text>
-                      {review.private_search_count ? <Text className={detail}>
-                        {review.private_search_count.toLocaleString()} private Activity {review.private_search_count === 1 ? 'search moves' : 'searches move'} with you.
-                        {review.searches_with_family_filters ? ` Review filters on ${review.searches_with_family_filters.toLocaleString()} ${review.searches_with_family_filters === 1 ? 'search' : 'searches'} that may refer to your previous Family.` : ''}
-                      </Text> : null}
-                    </View>
-                    {review.status === 'ready' ? (
-                      <Button label={accept.isPending ? 'Joining…' : 'Join family'} loading={accept.isPending} disabled={busy}
-                        onPress={() => {
-                          if (!validToken || !isCurrent() || submitting.current || pendingPreview.current || reviewed.current !== review) return;
-                          const focus = active.current;
-                          const userId = session.user.id;
-                          const sameSession = bindSession(userId);
-                          const sameReview = () => sameSession() && latestInputRevision.current === inputRevision && reviewed.current === review;
-                          submitting.current = true;
-                          setError(null);
-                          accept.mutate({
-                            token: validToken, userId, review, sameSession, sameReview,
-                            isCurrent: () => isActiveSession() && active.current === focus && sameReview(),
-                          });
-                        }} />
+                {review.status === 'blocked' ? (
+                  <View className="gap-2 rounded-xl bg-amber-50 p-3 dark:bg-amber-950/40">
+                    <Text accessibilityRole="header" aria-level={4} className={heading}>Your current family stays in place</Text>
+                    {review.blockers.map((blocker) => <Text key={blocker} className={detail}>{blockerMessages[blocker]}</Text>)}
+                    {review.blockers.includes('bank_connections') ? <Button label="Open Bank connections" variant="secondary" disabled={busy}
+                      onPress={() => router.push({ pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } })} /> : null}
+                    {review.blockers.includes('bank_connections') || review.blockers.includes('retained_records') ? (
+                      <Button label="Open Mintea support" variant="ghost" disabled={busy} onPress={() => router.push('/help')} />
                     ) : null}
-                  </>
+                    {review.orphan_tag_months.length ? (
+                      <Text className={detail}>
+                        Affected months include {review.orphan_tag_months.map(formatMonthLabel).join(', ')}.
+                      </Text>
+                    ) : null}
+                  </View>
+                ) : (
+                  <Text className={detail}>
+                    You’ll join as a {review.invitation_role}. The inviting family replaces your signup household. Members can see your sign-in email and any display name.
+                  </Text>
                 )}
+
+                <View className="gap-1">
+                  <Text accessibilityRole="header" aria-level={4} className={heading}>
+                    {review.status === 'ready' ? 'What stays private when you join' : 'What can move when you’re eligible'}
+                  </Text>
+                  {review.private_goal_count ? <Text className={detail}>
+                    {review.private_goal_count.toLocaleString()} private savings {review.private_goal_count === 1 ? 'goal and its' : 'goals and their'} contribution history.
+                  </Text> : null}
+                  {review.private_savings_plan_count ? <Text className={detail}>
+                    {review.private_savings_plan_count.toLocaleString()} private savings contribution {review.private_savings_plan_count === 1 ? 'plan' : 'plans'}.
+                  </Text> : null}
+                  {review.private_report_count ? <Text className={detail}>
+                    {review.private_report_count.toLocaleString()} private saved {review.private_report_count === 1 ? 'report' : 'reports'}.
+                    Review filters that reference your previous family’s categories after joining.
+                  </Text> : null}
+                  <Text className={detail}>Your notification preferences and personal plans on this device stay with you.</Text>
+                  {review.private_search_count ? <Text className={detail}>
+                    {review.private_search_count.toLocaleString()} private Activity {review.private_search_count === 1 ? 'search moves' : 'searches move'} with you.
+                    {review.searches_with_family_filters ? ` Review filters on ${review.searches_with_family_filters.toLocaleString()} ${review.searches_with_family_filters === 1 ? 'search' : 'searches'} that may refer to your previous Family.` : ''}
+                  </Text> : null}
+                </View>
+                {review.status === 'ready' ? (
+                  <Button label={accept.isPending ? 'Joining…' : 'Join family'} loading={accept.isPending} disabled={busy}
+                    onPress={() => {
+                      if (!validToken || !isCurrent() || submitting.current || pendingPreview.current || reviewed.current !== review) return;
+                      const focus = active.current;
+                      const userId = session.user.id;
+                      const sameSession = bindSession(userId);
+                      const sameReview = () => sameSession() && latestInputRevision.current === inputRevision && reviewed.current === review;
+                      submitting.current = true;
+                      setError(null);
+                      accept.mutate({
+                        token: validToken, userId, review, sameSession, sameReview,
+                        isCurrent: () => isActiveSession() && active.current === focus && sameReview(),
+                      });
+                    }} />
+                ) : null}
               </View>
             ) : null}
           </Card>

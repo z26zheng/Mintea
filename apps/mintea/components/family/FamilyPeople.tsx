@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Platform, Pressable, Text, TextInput, View } from 'react-native';
 import * as Linking from 'expo-linking';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -7,7 +7,7 @@ import {
   type FamilyWorkspace,
 } from '@mintea/core';
 
-import { useClient } from '../../lib/auth';
+import { useAuth } from '../../lib/auth';
 import { browserFamilyInviteUrl, productionFamilyInviteUrl, validateAuthEmail } from '../../lib/authFlow';
 import { useFamilyReveal } from './useFamilyReveal';
 import { BudgetDialog } from '../budget/BudgetDialog';
@@ -21,7 +21,8 @@ type OwnerAction =
   | { kind: 'revoke'; id: string; email: string }
   | { kind: 'role'; userId: string; name: string; role: 'owner' | 'member' };
 type Review = Exclude<OwnerAction, { kind: 'name' }>;
-type GeneratedInvite = { id: string; email: string; expiresAt: string; link: string };
+type GeneratedInvite = { id: string; email: string; expiresAt: string; link: string; isCurrent: () => boolean };
+type OwnerRequest = { action: OwnerAction; isCurrent: () => boolean };
 
 const heading = 'text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50';
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
@@ -39,7 +40,7 @@ function inviteUrl(token: string) {
     Linking.createURL('/family/accept', { queryParams: { token } });
 }
 
-function inviteMailto({ email, link }: GeneratedInvite) {
+function inviteMailto({ email, link }: Pick<GeneratedInvite, 'email' | 'link'>) {
   const subject = encodeURIComponent('Join my Mintea family');
   const body = encodeURIComponent(
     `I invited you to share selected financial accounts in Mintea. Open this link to review and join:\n\n${link}\n\nThe invitation works only for ${email}.`,
@@ -76,7 +77,7 @@ export function FamilyPeople({ workspace, readerId, checking, section, afterMemb
   section: Section;
   afterMembers?: ReactNode;
 }) {
-  const client = useClient();
+  const { client, sessionScope, isCurrentSession } = useAuth();
   const queryClient = useQueryClient();
   const writing = useRef(false);
   const emailInput = useRef<TextInput>(null);
@@ -90,17 +91,22 @@ export function FamilyPeople({ workspace, readerId, checking, section, afterMemb
   const [review, setReview] = useState<Review | null>(null);
   const [invite, setInvite] = useState<GeneratedInvite | null>(null);
   const [showLink, setShowLink] = useState(false);
+  const householdId = workspace.household.id;
+  const ownerScope = useMemo(() => ({}), [householdId, readerId, sessionScope]);
+  const ownerView = useRef(ownerScope);
+  ownerView.current = ownerScope;
   const isOwner = workspace.members.some((member) => member.user_id === readerId && member.role === 'owner');
   const invites = isOwner ? workspace.invitations.filter((invitation) =>
-    invitation.household_id === workspace.household.id && Date.parse(invitation.expires_at) > Date.now()) : [];
-  const availableInvite = !checking && invite && invites.some(({ id }) => invite.id === id) ? invite : null;
+    invitation.household_id === householdId && Date.parse(invitation.expires_at) > Date.now()) : [];
+  const availableInvite = !checking && invite?.isCurrent() && invites.some(({ id }) => invite.id === id) ? invite : null;
   const canCopy = Platform.OS === 'web' && typeof navigator !== 'undefined' && Boolean(navigator.clipboard);
   const { reveal, rowRef } = useFamilyReveal(!checking && section === 'invitations');
 
   const write = useMutation({
-    mutationFn: async (action: OwnerAction) => {
+    mutationFn: async ({ action, isCurrent }: OwnerRequest) => {
+      if (!isCurrent()) throw new Error('Your family access changed. Refresh to try again.');
       const profile = await fetchProfile(client);
-      if (profile.id !== readerId || profile.household_id !== workspace.household.id) {
+      if (!isCurrent() || profile.id !== readerId || profile.household_id !== householdId) {
         throw new Error('Your family access changed. Refresh to try again.');
       }
       switch (action.kind) {
@@ -116,10 +122,11 @@ export function FamilyPeople({ workspace, readerId, checking, section, afterMemb
           return { notice: 'Family role updated.' };
       }
     },
-    onSuccess: async (result, action) => {
+    onSuccess: async (result, { action, isCurrent }) => {
+      if (!isCurrent()) return;
       if (result.invitation) {
         const issued = result.invitation;
-        setInvite({ id: issued.id, email: issued.email, expiresAt: issued.expires_at, link: inviteUrl(issued.token) });
+        setInvite({ id: issued.id, email: issued.email, expiresAt: issued.expires_at, link: inviteUrl(issued.token), isCurrent });
         setEmail('');
         setShowLink(false);
         reveal([], [issued.id], inviteTrigger.current);
@@ -128,20 +135,27 @@ export function FamilyPeople({ workspace, readerId, checking, section, afterMemb
       } else if (action.kind === 'name') setNameDraft(null);
       setNotice(result.notice);
       await queryClient.invalidateQueries({ queryKey: ['family'] });
-      setReview(null);
+      if (isCurrent()) setReview(null);
     },
-    onError: (cause) => setError(cause instanceof Error ? cause.message : 'Could not update your family. Try again.'),
+    onError: (cause, request) => {
+      if (request.isCurrent()) setError(cause instanceof Error ? cause.message : 'Could not update your family. Try again.');
+    },
     onSettled: () => { writing.current = false; },
     gcTime: 0,
   });
   const busy = checking || write.isPending;
 
   function run(action: OwnerAction) {
-    if (!isOwner || busy || writing.current) return;
+    const isCurrent = () => ownerView.current === ownerScope && isCurrentSession();
+    if (!isOwner || busy || writing.current || !isCurrent()) return;
     writing.current = true;
     setError(undefined);
     setNotice(undefined);
-    write.mutate(action);
+    write.mutate({ action, isCurrent });
+  }
+
+  function canShare(invitation: GeneratedInvite) {
+    return invitation.isCurrent() && Date.parse(invitation.expiresAt) > Date.now();
   }
 
   function openReview(action: Review) {
@@ -210,7 +224,7 @@ export function FamilyPeople({ workspace, readerId, checking, section, afterMemb
                     }} />
                   <View className="flex-row flex-wrap gap-2">
                     <Button label="Save name" disabled={busy || !nameDraft.trim() || nameDraft.trim() === workspace.household.name}
-                      loading={write.isPending && write.variables?.kind === 'name'} onPress={() => run({ kind: 'name', name: nameDraft.trim() })} />
+                      loading={write.isPending && write.variables?.action.kind === 'name'} onPress={() => run({ kind: 'name', name: nameDraft.trim() })} />
                     <Button label="Cancel" variant="ghost" disabled={busy} onPress={() => setNameDraft(null)} />
                   </View>
                 </>
@@ -222,7 +236,7 @@ export function FamilyPeople({ workspace, readerId, checking, section, afterMemb
         <>
           <Card className="gap-2 p-4 sm:p-5">
             <Text ref={sectionHeading} tabIndex={-1} accessibilityRole="header" aria-level={3} className={heading}>{isOwner ? 'Invite a family member' : 'Family invitations'}</Text>
-            <Text className={detail}>{isOwner ? 'Create a link for someone with a new or empty Mintea account. It works only for their email and expires after 7 days. Members can see each other’s email addresses and display names.'
+            <Text className={detail}>{isOwner ? 'Create a private link for someone with a new or empty Mintea account, then send it to them. It works only for their email and expires after 7 days. Members can see each other’s email addresses and display names.'
               : 'An owner can invite someone with a new or empty Mintea account.'}</Text>
             {isOwner ? (
               <View className="gap-3 pt-1">
@@ -231,7 +245,7 @@ export function FamilyPeople({ workspace, readerId, checking, section, afterMemb
                   onChangeText={(value) => { setEmail(value); setEmailError(undefined); }} submitBehavior="submit"
                   returnKeyType="go" onSubmitEditing={inspectInvite} error={emailError} />
                 <Button ref={inviteTrigger} label="Create invitation" onPress={inspectInvite} disabled={busy}
-                  loading={write.isPending && write.variables?.kind === 'invite'} className="self-start" />
+                  loading={write.isPending && write.variables?.action.kind === 'invite'} className="self-start" />
               </View>
             ) : null}
           </Card>
@@ -239,23 +253,30 @@ export function FamilyPeople({ workspace, readerId, checking, section, afterMemb
             <Card className="items-start gap-3 border-mint-200 bg-mint-50 p-4 dark:border-mint-900 dark:bg-mint-950/40 sm:p-5">
               <Text ref={(node) => rowRef(availableInvite.id, node)} tabIndex={-1} accessibilityRole="header" aria-level={3} className={heading}>Invitation link ready</Text>
               <Text className={`${detail} web:[overflow-wrap:anywhere]`}>
-                For {availableInvite.email} · Expires {new Date(availableInvite.expiresAt).toLocaleDateString()}
+                Send this private link to {availableInvite.email}. Copy it or open an email draft and send it from your mail app.
               </Text>
+              <Text className={detail}>Expires {new Date(availableInvite.expiresAt).toLocaleDateString()}</Text>
               <View className="flex-row flex-wrap gap-2">
                 {canCopy ? <Button label="Copy link" variant="secondary" disabled={busy} onPress={() => {
-                  void navigator.clipboard.writeText(availableInvite.link).then(() => setNotice('Invitation link copied.')).catch(() => {
+                  if (!canShare(availableInvite)) return;
+                  void navigator.clipboard.writeText(availableInvite.link).then(() => {
+                    if (canShare(availableInvite)) setNotice('Invitation link copied. Send it privately.');
+                  }).catch(() => {
+                    if (!canShare(availableInvite)) return;
                     setShowLink(true);
                     setError('Could not copy the invitation. Select the link to copy it.');
                   });
                 }} /> : null}
                 <Button label="Open email draft" variant="secondary" disabled={busy} onPress={() => {
+                  if (!canShare(availableInvite)) return;
                   void Linking.openURL(inviteMailto(availableInvite)).catch(() => {
+                    if (!canShare(availableInvite)) return;
                     setShowLink(true);
                     setError('Could not open an email app. You can copy the invitation link.');
                   });
                 }} />
                 <Pressable accessibilityRole="button" accessibilityState={{ expanded: showLink }} aria-expanded={showLink}
-                  onPress={() => setShowLink(!showLink)} className={focus}>
+                  onPress={() => { if (canShare(availableInvite)) setShowLink(!showLink); }} className={focus}>
                   <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">{showLink ? 'Hide link' : 'Show link'}</Text>
                 </Pressable>
               </View>

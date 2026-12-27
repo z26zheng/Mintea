@@ -440,7 +440,8 @@ function invitationScreen({ token = 'a'.repeat(64), fetchProfile = async () => (
   const dismissals = [];
   const destinations = [];
   const checks = [];
-  const monitor = { verifyAfterReturn: () => { checks.push('membership'); return Promise.resolve(); } };
+  const verifyMembership = () => { checks.push('membership'); return Promise.resolve(); };
+  const monitor = { verifyAfterReturn: verifyMembership, verifyAfterMembershipChange: verifyMembership };
   const queryClient = new QueryClient();
   let focused = true;
   let index = 0;
@@ -477,7 +478,7 @@ function invitationScreen({ token = 'a'.repeat(64), fetchProfile = async () => (
         const slot = index++;
         const previous = slots[slot];
         if (previous && deps.every((value, i) => value === previous.deps[i])) return;
-        previous?.cleanup();
+        previous?.cleanup?.();
         slots[slot] = { deps, cleanup: effect() };
       },
     },
@@ -502,7 +503,8 @@ function invitationScreen({ token = 'a'.repeat(64), fetchProfile = async () => (
       fetchProfile,
       acceptReviewedFamilyInvitation: (_client, requestedToken, revision, signal) => {
         const request = Promise.withResolvers();
-        joins.push({ ...request, token: requestedToken, revision, signal });
+        joins.push({ ...request, token: requestedToken, revision, signal,
+          resolve: (result = { household_id: 'joined-family', role: 'member' }) => request.resolve(result) });
         return request.promise;
       },
     },
@@ -539,6 +541,8 @@ function invitationScreen({ token = 'a'.repeat(64), fetchProfile = async () => (
         button: (label) => findElement(tree, Button, ({ label: text }) => text === label)?.props,
         field: findElement(tree, Field)?.props,
         header: findElement(tree, ModalHeader)?.props,
+        joinedText: findElement(tree, pass, (props) => props.accessibilityRole === 'header' && props['aria-level'] === 2)
+          ?.props.children.flat?.().join(''),
         switchAction: findElement(tree, SessionSettings)?.props.invitationSwitch,
         error: findElement(tree, ErrorNotice)?.props.message,
       };
@@ -547,7 +551,7 @@ function invitationScreen({ token = 'a'.repeat(64), fetchProfile = async () => (
 }
 
 const settleInvitation = () => new Promise((resolve) => setImmediate(resolve));
-const joinableInvitation = { status: 'ready', revision: 'reviewed', source_household_id: 'current', target_name: 'New family' };
+const joinableInvitation = { status: 'ready', revision: 'reviewed', source_household_id: 'current', target_name: 'New family', invitation_role: 'member' };
 
 test('a verified user can replace a malformed invitation without putting their pasted token in the route', async () => {
   const screen = invitationScreen({ token: 'oops' });
@@ -754,7 +758,7 @@ test('a new invitation or account review retires a join waiting on its profile o
   }
 });
 
-test('a dispatched Family join refreshes only its original login and never redirects a departed screen', async () => {
+test('a dispatched Family join confirms only the current review and waits for the reader to continue', async () => {
   for (const outcome of ['current', 'blur', 'reopened', 'replacement', 'same-user replacement']) {
     const screen = invitationScreen();
     screen.render().button('Check invitation').onPress();
@@ -777,9 +781,43 @@ test('a dispatched Family join refreshes only its original login and never redir
     screen.joins[0].resolve();
     await settleInvitation();
     assert.deepEqual(screen.checks, outcome.includes('replacement') ? [] : ['membership'], outcome);
-    assert.deepEqual(screen.destinations, outcome === 'current' ? ['/(tabs)/dashboard'] : [], outcome);
-    if (outcome === 'reopened') assert.equal(screen.render().button('Join family'), undefined);
+    assert.deepEqual(screen.destinations, [], outcome);
+    const result = screen.render();
+    if (outcome === 'current') {
+      assert.equal(result.header.title, 'Family joined');
+      assert.equal(result.joinedText, 'You joined New family');
+      assert.equal(result.field, undefined);
+      result.button('Go to dashboard').onPress();
+      assert.deepEqual(screen.destinations, ['/(tabs)/dashboard']);
+      screen.retireCredential();
+      result.button('Go to dashboard').onPress();
+      assert.deepEqual(screen.destinations, ['/(tabs)/dashboard']);
+      assert.equal(screen.render().button('Go to dashboard'), undefined);
+    } else {
+      assert.equal(result.button('Go to dashboard'), undefined, outcome);
+    }
+    if (outcome === 'reopened') assert.equal(result.button('Join family'), undefined);
   }
+});
+
+test('an inconsistent join response stays unconfirmed and a status check can establish membership', async () => {
+  const screen = invitationScreen();
+  screen.render().button('Check invitation').onPress();
+  await settleInvitation();
+  screen.previews[0].resolve(joinableInvitation);
+  await settleInvitation();
+  screen.render().button('Join family').onPress();
+  await settleInvitation();
+  screen.joins[0].resolve({ household_id: 'current', role: 'member' });
+  await settleInvitation();
+  assert.match(screen.render().error, /confirm whether you joined/);
+  assert.equal(screen.render().button('Go to dashboard'), undefined);
+  screen.render().button('Check join status').onPress();
+  await settleInvitation();
+  assert.equal(screen.joins.length, 1);
+  screen.previews[1].resolve({ ...joinableInvitation, status: 'joined', revision: null });
+  await settleInvitation();
+  assert.equal(screen.render().joinedText, 'You joined New family');
 });
 
 test('a committed Family join cannot redirect after credentials change before the auth event', async () => {
