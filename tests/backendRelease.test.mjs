@@ -561,6 +561,16 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
           const path = join('functions', name, 'index.ts');
           assert.deepEqual(readFileSync(join(base, path)), readFileSync(join('supabase', path)));
         }
+        const dwollaAccess = join('functions', 'savings-transfer-worker', 'dwollaAccess.mjs');
+        assert.deepEqual(readFileSync(join(base, dwollaAccess)), readFileSync(join('supabase', dwollaAccess)));
+        for (const entry of readdirSync(join(base, 'functions'), { recursive: true, withFileTypes: true })) {
+          if (entry.isDirectory()) {
+            assert.doesNotMatch(entry.name, /^\.|node_modules$/);
+          } else {
+            assert.ok(entry.isFile(), 'The release staging tree must omit symlinks');
+            assert.match(entry.name, /\.(?:ts|mjs)$|^deno\.(?:jsonc?|lock)$/);
+          }
+        }
       }
     }
     if (args.includes('--file')) {

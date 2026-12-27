@@ -1,9 +1,8 @@
 // Dwolla Me-to-Me is two linked ACH transfers. Only the second, verified
 // destination leg completes the user's request. Never follow provider links.
+import { createDwollaSandboxAccess, sandboxMediaType as accept, sandboxOrigin as origin } from './dwollaAccess.mjs';
 import type { ProcessorObservation, SourceAvailability, TransferIntent, TransferProcessor } from './processor.ts';
 
-const origin = 'https://api-sandbox.dwolla.com';
-const accept = 'application/vnd.dwolla.v1.hal+json';
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 type Json = Record<string, unknown>;
 type Requester = (url: string, init: RequestInit) => Promise<Response>;
@@ -15,6 +14,7 @@ type FundingPair = {
 };
 type Routes = { customer: string; source: string; balance: string; destination: string };
 type DwollaSandboxProcessor = TransferProcessor & {
+  verifyAccess: ReturnType<typeof createDwollaSandboxAccess>['verifyAccess'];
   verifyCustomer(customerReference: string): Promise<boolean>;
   verifyEnrollment(pair: FundingPair): Promise<boolean>;
 };
@@ -138,32 +138,9 @@ const unknown = (transferId: string | null = null): ProcessorObservation => ({ s
 export function createDwollaSandboxProcessor(
   { key, secret, request = fetch, now = Date.now }: Options,
 ): DwollaSandboxProcessor {
-  // This module has no live host, configurable base URL, redirect or provider-chosen path.
-  async function send(path: string, init: RequestInit = {}) {
-    return await request(origin + path, {
-      ...init,
-      redirect: 'error',
-      cache: 'no-store',
-      signal: AbortSignal.timeout(6500),
-    });
-  }
+  const { send, verifyAccess, sessionHeaders } = createDwollaSandboxAccess({ key, secret, request });
   async function session() {
-    if (!key || !secret || /[:\s]/.test(key) || /\s/.test(secret)) throw new Error('Not configured');
-    const response = await send('/token', {
-      method: 'POST',
-      headers: {
-        Authorization: 'Basic ' + btoa(key + ':' + secret),
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: 'grant_type=client_credentials',
-    });
-    if (response.status !== 200) throw new Error('Service unavailable');
-    const token = object(await response.json());
-    if (
-      typeof token.access_token !== 'string' || !token.access_token || /\s/.test(token.access_token) ||
-      typeof token.token_type !== 'string' || token.token_type.toLowerCase() !== 'bearer'
-    ) throw new Error('Service unavailable');
-    const headers = { Accept: accept, Authorization: 'Bearer ' + token.access_token };
+    const headers = await sessionHeaders();
     async function read(path: string) {
       const response = await send(path, { headers });
       if (response.status !== 200) throw new Error('Unable to verify provider response');
@@ -319,6 +296,7 @@ export function createDwollaSandboxProcessor(
     }
   }
   return {
+    verifyAccess,
     async verifyCustomer(customerReference) {
       if (!recordId(customerReference)) return false;
       try {

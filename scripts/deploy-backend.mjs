@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, copyFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import project from './production-supabase.json' with { type: 'json' };
@@ -174,8 +174,9 @@ function deployWorkers(run, deploy, version, pauseNames) {
         recursive: true,
         filter: (path) => {
           const entry = lstatSync(path);
-          return entry.isDirectory() ? !path.split('/').at(-1).startsWith('.') && !path.endsWith('node_modules')
-            : entry.isFile() && /(?:\.ts|deno\.jsonc?|deno\.lock)$/.test(path);
+          const name = basename(path);
+          return entry.isDirectory() ? !name.startsWith('.') && !name.endsWith('node_modules')
+            : entry.isFile() && /\.(?:ts|mjs)$|^deno\.(?:jsonc?|lock)$/.test(name);
         },
       });
       writeFileSync(join(functions, '_shared', 'release.ts'), `export const workerRelease = ${JSON.stringify(version)};\n`);

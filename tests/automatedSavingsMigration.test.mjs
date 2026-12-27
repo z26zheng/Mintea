@@ -271,7 +271,7 @@ test('scheduled worker reconciles a lost submission response once and leaves Min
     await setDue(db, rule.id, 14);
 
     const initial = await work(db);
-    assert.deepEqual(initial, { staged: 3, submitted: 1, reconciled: 0, skipped: 0, uncertain: 1 });
+    assert.deepEqual(initial, { staged: 3, submitted: 1, reconciled: 0, skipped: 0, uncertain: 1, unsuccessful: 0 });
     const { rows: dates } = await db.query('select status, reason from automated_savings_occurrences order by due_on');
     assert.deepEqual(dates, [
       { status: 'skipped', reason: 'missed-date' }, { status: 'skipped', reason: 'missed-date' },
@@ -286,7 +286,7 @@ test('scheduled worker reconciles a lost submission response once and leaves Min
     const otherGoal = await privateGoal(db, otherDestination, 'concurrent');
     const other = await activate(db, household, otherGoal, source);
     await setDue(db, other.id);
-    assert.deepEqual(await work(db), { staged: 1, submitted: 0, reconciled: 0, skipped: 1, uncertain: 0 });
+    assert.deepEqual(await work(db), { staged: 1, submitted: 0, reconciled: 0, skipped: 1, uncertain: 0, unsuccessful: 0 });
     const { rows: [skipped] } = await db.query('select status, reason from automated_savings_occurrences where rule_id = $1', [other.id]);
     assert.deepEqual(skipped, { status: 'skipped', reason: 'another-transfer' });
 
@@ -296,8 +296,8 @@ test('scheduled worker reconciles a lost submission response once and leaves Min
       update automated_savings_occurrences set check_after = now() - interval '1 second' where status = 'unknown';
       update automated_savings_simulator_entries set ready_at = now() - interval '1 second';
     `);
-    assert.deepEqual(await work(db), { staged: 0, submitted: 0, reconciled: 1, skipped: 0, uncertain: 0 });
-    assert.deepEqual(await work(db), { staged: 0, submitted: 0, reconciled: 0, skipped: 0, uncertain: 0 });
+    assert.deepEqual(await work(db), { staged: 0, submitted: 0, reconciled: 1, skipped: 0, uncertain: 0, unsuccessful: 0 });
+    assert.deepEqual(await work(db), { staged: 0, submitted: 0, reconciled: 0, skipped: 0, uncertain: 0, unsuccessful: 0 });
     const { rows: [summary] } = await db.query(`
       select count(*)::int as count, max(status) as status from automated_savings_simulator_entries`);
     assert.deepEqual(summary, { count: 1, status: 'settled' });
@@ -351,7 +351,7 @@ test('worker enforces reserve, expires a stale availability check and pauses an 
       update automated_savings_occurrences set check_after = now() - interval '1 second' where status = 'pending';
       update automated_savings_simulator_entries set ready_at = now() - interval '1 second';
     `);
-    assert.equal((await work(db)).reconciled, 1);
+    assert.deepEqual(await work(db), { staged: 0, submitted: 0, reconciled: 1, skipped: 0, uncertain: 0, unsuccessful: 1 });
     const { rows: [returnState] } = await db.query(`
       select work.status, rule.committed_cents::int,
         (select available_cents::int from automated_savings_simulator_accounts where account_id = $2) as source,
@@ -728,7 +728,7 @@ test('legacy Dwolla settlements get one read-only final recheck when the upgrade
         },
       };
     }));
-    assert.deepEqual(await reconcile(), { staged: 0, submitted: 0, reconciled: 2, skipped: 0, uncertain: 1 });
+    assert.deepEqual(await reconcile(), { staged: 0, submitted: 0, reconciled: 2, skipped: 0, uncertain: 1, unsuccessful: 0 });
     assert.deepEqual(new Set(lookups), new Set([uncertain.id, settled.id]));
     await remove(settled);
     await assert.rejects(remove(uncertain), { code: 'MT423' });
@@ -873,6 +873,29 @@ test('a worker returning after its dispatch deadline makes no provider write', a
   assert.deepEqual(observed, { state: 'failed', transferId: null });
   assert.equal(result.skipped, 1);
   assert.equal(result.submitted, 0);
+  assert.equal(result.unsuccessful, 1);
+});
+
+test('a failure inside the adapter before a provider write counts as an unsuccessful attempt', async () => {
+  let claimed = false;
+  const result = await runSavingsWorker({
+    stage: async () => 0,
+    claim: async () => {
+      if (claimed) return null;
+      claimed = true;
+      return { kind: 'evaluate', checkAvailability: true, intent: { provider: 'dwolla-sandbox' } };
+    },
+    authorize: async () => new Date(Date.now() + 1000).toISOString(),
+    observe: async (_work, observation) => {
+      assert.deepEqual(observation, { state: 'failed', transferId: null });
+      return true;
+    },
+  }, 'dwolla-sandbox', () => ({
+    readAvailability: async () => ({ availableCents: 20000, observedAt: new Date().toISOString() }),
+    submit: async () => ({ state: 'failed', transferId: null }),
+    lookup: async () => { assert.fail('The authorized call has not reached reconciliation'); },
+  }));
+  assert.deepEqual(result, { staged: 0, submitted: 1, reconciled: 0, skipped: 0, uncertain: 0, unsuccessful: 1 });
 });
 
 test('Expired leases, a paused schedule, and a lost worker cannot create another debit or extend the cap', async () => {
@@ -888,7 +911,7 @@ test('Expired leases, a paused schedule, and a lost worker cannot create another
       rpc(db, 'change_automated_savings', household, goal.id, rule.id, rule.revision, 'pause'));
 
     await setDue(db, rule.id, 14);
-    assert.deepEqual(await work(db), { staged: 0, submitted: 0, reconciled: 0, skipped: 0, uncertain: 0 });
+    assert.deepEqual(await work(db), { staged: 0, submitted: 0, reconciled: 0, skipped: 0, uncertain: 0, unsuccessful: 0 });
     const resumed = await asRole(db, 'authenticated', alice, () =>
       rpc(db, 'change_automated_savings', household, goal.id, rule.id, paused.revision, 'resume'));
     assert.ok(resumed.nextOn > new Date().toISOString().slice(0, 10));
@@ -913,7 +936,7 @@ test('Expired leases, a paused schedule, and a lost worker cannot create another
     // Simulate a worker termination right after database authorization.
     // The new claim must reconcile rather than invoke submit.
     await db.query(`update automated_savings_occurrences set lease_until = now() - interval '1 second' where id = $1`, [firstClaim.intent.id]);
-    assert.deepEqual(await work(db), { staged: 0, submitted: 0, reconciled: 1, skipped: 0, uncertain: 0 });
+    assert.deepEqual(await work(db), { staged: 0, submitted: 0, reconciled: 1, skipped: 0, uncertain: 0, unsuccessful: 1 });
     const { rows: [finished] } = await db.query(`select status, committed_cents::int, reason
       from automated_savings_rules where id = $1`, [rule.id]);
     assert.deepEqual(finished, { status: 'completed', committed_cents: 5000, reason: 'cap' });
