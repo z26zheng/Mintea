@@ -119,6 +119,30 @@ input[type=range] { padding:4px 0; accent-color:var(--green); cursor:pointer }
 .compare-table td small { display:block; font-weight:400; margin-top:2px }
 #discountResults td span { font-size:16px }
 #discountNote { margin-top:4px }
+.web-cost-fields { grid-template-columns:repeat(2,minmax(0,1fr)); margin-bottom:12px }
+#webComparisonError:empty,#webComparisonStatus:empty { display:none }
+#webComparisonResults .note { margin-bottom:12px }
+#webComparisonResults .note.hold { color:#704010; background:#fff4e6 }
+.web-offers th:first-child { width:35% }
+.web-offers thead th { padding-top:12px; font-size:15px; letter-spacing:-.02em }
+.web-offers thead small { display:block; font-weight:500; letter-spacing:0 }
+.web-offers tr>:last-child { background:transparent }
+.web-offers tr>.match { background:#ebf7ee; color:#135036 }
+.web-offers thead .match { border-radius:12px 12px 0 0 }
+.web-offers tr:last-child td.match { border-radius:0 0 12px 12px }
+.web-offers tbody tr:last-child>* { border-bottom:0 }
+.web-offers td small { font-size:12px }
+#webCash { margin-top:8px; font-weight:550; font-size:14px }
+#webCostNotes { margin-top:8px }
+@media(max-width:950px) and (min-width:831px), (max-width:540px) {
+  .web-offers tr { display:grid; grid-template-columns:repeat(var(--offers,3),minmax(0,1fr)) }
+  .web-offers,.web-offers thead,.web-offers tbody { display:block }
+  .web-offers[data-offers="2"] { --offers:2 }
+  .web-offers th:first-child { grid-column:1/-1; width:auto !important; border-bottom:0; font-size:13px; padding:8px 0 1px }
+  .web-offers thead th:first-child { position:absolute; width:1px !important; height:1px; overflow:hidden; clip-path:inset(50%) }
+  .web-offers tr>:not(:first-child) { text-align:left; padding:6px 3px 9px; font-size:13px }
+  .web-offers thead small { font-size:12px }
+}
 #modelConnectionCap { max-width:100%; overflow-wrap:anywhere; margin-bottom:10px }
 #alternativeNote { margin-top:6px }
 #alternativeResult p+p { margin-top:4px }
@@ -170,6 +194,7 @@ footer p+p { margin-top:9px }
 <a href="#offersTitle" id="offersLink">Bank limits</a>
 <a href="#connectionTitle" id="connectionLink">Simultaneous linking</a>
 <a href="#priceTitle" id="priceLink">Price test</a>
+<a href="#webChannelTitle" id="webChannelLink">Web pricing</a>
 <a href="#scaleTitle" id="scaleLink">Pilot size</a>
 <a href="#demandTitle" id="demandLink">Demand</a>
 <a href="#ratesTitle" id="ratesLink">Provider rates</a>
@@ -271,6 +296,36 @@ footer p+p { margin-top:9px }
 </tbody>
 </table>
 <p id="discountDecision" class="note"></p>
+</div>
+</section>
+<section class="panel" aria-labelledby="webChannelTitle">
+<h2 id="webChannelTitle" tabindex="-1">Could web subscriptions cost less?</h2>
+<p class="muted" style="margin-top:5px">Research only. Payments are off. Compare an independent US web offer with the app stores at the same demand and bank limits.</p>
+<div class="alternatives web-cost-fields">
+<label for="webMonthlyOverhead">Extra fixed cost per month ($)
+<input id="webMonthlyOverhead" type="number" min="0" max="1000000000" step="0.01" inputmode="decimal" value="0" required autocomplete="off">
+</label>
+<label for="webPerPayer">Extra monthly cost per subscriber ($)
+<input id="webPerPayer" type="number" min="0" max="1000000000" step="0.01" inputmode="decimal" value="0" required autocomplete="off">
+</label>
+<label for="webSetupCost">One-time web launch cost ($)
+<input id="webSetupCost" type="number" min="0" max="1000000000" step="0.01" inputmode="decimal" value="0" required autocomplete="off">
+</label>
+<label for="webSalesTax">Sales tax added at checkout (%)
+<input id="webSalesTax" type="number" min="0" max="100" step="0.01" inputmode="decimal" value="0" required autocomplete="off">
+</label>
+</div>
+<p id="webComparisonError" role="alert"></p>
+<p id="webComparisonStatus" class="muted" role="status"></p>
+<div id="webComparisonResults" hidden>
+<p id="webDecision" class="note" role="status"></p>
+<p id="webBaseline" class="muted"></p>
+<table class="compare-table web-offers" id="webComparisonTable" role="table" aria-label="Direct web pricing and required subscriptions">
+<thead role="rowgroup"><tr id="webTitles" role="row"></tr></thead>
+<tbody role="rowgroup" id="webOffers"></tbody>
+</table>
+<p id="webCash"></p>
+<p class="muted" id="webCostNotes">Domestic US cards. Estimate 2.9% + $0.30 per charge, 0.7% for billing and 0.5% for tax software on the full charge. Pass sales tax through and spread annual fees over 12 months. Test actual fees, funding and demand separately.</p>
 </div>
 </section>
 <div class="panel"><h2>Can we hold the price?</h2>

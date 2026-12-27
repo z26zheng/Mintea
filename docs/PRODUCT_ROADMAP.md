@@ -27,6 +27,13 @@ lower price needs 56 more paying households per 10,000 to preserve profit.
 Verify conversion, annual billing share, support costs and cash at the new
 volume. Keep the comparison separate from the rollout decision.
 
+Test [direct US web pricing](roadmap/P14-pricing.md#compare-direct-web-pricing)
+at **$4.49 monthly or $44.99 yearly**. In the fictional example, app store
+fees exceed the bank bill. The web offer earns $351.72 more per month at
+1,000 payers before extra costs. If both stores charge 15%, it earns $45.45
+less. Verify fees, tax, refunds, support, conversion and payout timing before
+selecting the channel and price. Keep checkout disabled during research.
+
 Before selling Connect, [fund uncertain bank charges](roadmap/P14-pricing.md#fund-new-bank-connections).
 Verify both logins can be completed and confirm the cost of starting and
 finishing a connection. At the example rates, 118 possible additional
@@ -62,6 +69,7 @@ work without a bank login.
 |---|---|
 | [Competitive value](roadmap/P14-pricing.md#competitive-check) | Recheck US list prices and offers. Demonstrate the free workflows on web, iOS and Android. Spell out differences in bank connectivity. |
 | [Fund the free service](roadmap/P14-pricing.md#fund-the-free-launch) | Compare a private inventory snapshot with approved funding. Include Family exits, the [signup limit](BANK_COST_RECONCILIATION.md#activate-a-funded-pilot), [receipt uploads and downloads](BANK_COST_RECONCILIATION.md#budget-for-receipts), removed but billable connections, overlapping provider periods and early invoices. Verify three months of coverage at enforced limits. |
+| [Select a price and channel](roadmap/P14-pricing.md#compare-direct-web-pricing) | Compare fees at each billing period, test affordable price points with volunteers and verify cash at the actual volume. Prevent double subscriptions. |
 | [Model the paid pilot](roadmap/P14-pricing.md#release-criteria) | Require 20% operating margin at expected use and 5% with full bills, 28 days of earnings, higher fees and deductions, and at most 12 paid months. Cover the larger of zero-sales and full-use costs for at least three months and through the first payout. |
 | [Prove profitability](PRICING_ACTUALS.md) | Reconcile both latest closed UTC months at 20% or better before credits in each. Fund current obligations, match invoices to billed quantities and test both margins at observed adoption, paid seconds, cadence mix, commissions and losses for the exact offer. Verify renewal and retention when due. |
 

@@ -216,7 +216,8 @@ function scenario(input, options) {
   return scenarioModel(input, options).result;
 }
 
-function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = false, replacementStartRate } = {}) {
+function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = false, replacementStartRate,
+  web, webCadence } = {}) {
   const n = BigInt(input.households);
   const paid = BigInt(input.paying);
   const life = BigInt(input.retainedMonths);
@@ -231,16 +232,25 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
   const dollars = value => units(value) * (scale / basis);
   const display = scaled => Number(scaled / scale) + Number(scaled % scale) / Number(scale);
   const annual = pct(input.annualPct);
-  const annualTicket = shortMonth ? dollars(input.annualUsd) * hours / yearHours : dollars(input.annualUsd) / 12n;
-  const monthlyTicket = shortMonth ? dollars(input.monthlyUsd) * hours / monthHours : dollars(input.monthlyUsd);
-  const gross = fullUse ? min(monthlyTicket, annualTicket) :
-    (monthlyTicket * (basis - annual) + annualTicket * annual) / basis;
-  // Apply each commission to the revenue on that platform. Annual and
-  // monthly households need not have the same platform mix.
+  const earnAnnual = amount => shortMonth ? amount * hours / yearHours : amount / 12n;
+  const earnMonthly = amount => shortMonth ? amount * hours / monthHours : amount;
+  const annualTicket = earnAnnual(dollars(input.annualUsd));
+  const monthlyTicket = earnMonthly(dollars(input.monthlyUsd));
+  const blend = (monthlyAmount, annualAmount) =>
+    (monthlyAmount * (basis - annual) + annualAmount * annual) / basis;
+  const webTerm = (monthlyAmount, annualAmount) => webCadence === 'annual' ? annualAmount :
+    webCadence === 'monthly' ? monthlyAmount : blend(monthlyAmount, annualAmount);
+  const gross = web ? webTerm(monthlyTicket, annualTicket) :
+    fullUse ? min(monthlyTicket, annualTicket) : blend(monthlyTicket, annualTicket);
+  // Direct subscriptions pay once per charge, including the fixed card
+  // component. Recognize that cost over the same service as the ticket.
+  // Store comparisons keep the original revenue-weighted commissions.
   const fee = ios => pct(ios) * pct(input.iosFeePct) + (basis - pct(ios)) * pct(input.androidFeePct);
-  const stores = fullUse ? gross * max(pct(input.iosFeePct), pct(input.androidFeePct)) / basis :
-    (monthlyTicket * (basis - annual) * fee(input.iosMonthlyPct)
-      + annualTicket * annual * fee(input.iosAnnualPct)) / (basis ** 3n);
+  const stores = web ? webTerm(earnMonthly(web.monthlyFeeCents * (scale / 100n)),
+    earnAnnual(web.annualFeeCents * (scale / 100n))) :
+    fullUse ? gross * max(pct(input.iosFeePct), pct(input.androidFeePct)) / basis :
+      (monthlyTicket * (basis - annual) * fee(input.iosMonthlyPct)
+        + annualTicket * annual * fee(input.iosAnnualPct)) / (basis ** 3n);
   const losses = gross * pct(fullUse ? Math.max(input.lossesPct, input.worstLossesPct) : input.lossesPct) / basis;
   const net = gross - stores - losses;
   const startCost = dollars(input.acquisitionUsd);
@@ -248,11 +258,12 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
   // same acquisition expense, so charge the higher one, never their sum.
   const replacementRate = pct(input.monthlyReplacementPct);
   const acquisition = max(startCost / life, startCost * replacementRate / basis);
-  const heavyService = dollars(input.paidServiceUsd) + dollars(input.extraSupportUsd);
-  const paidService = fullUse ? heavyService : dollars(input.paidServiceUsd);
+  const servicePerPayer = dollars(input.paidServiceUsd) + dollars(web?.perPayerUsd ?? 0);
+  const heavyService = servicePerPayer + dollars(input.extraSupportUsd);
+  const paidService = fullUse ? heavyService : servicePerPayer;
   const freeService = dollars(input.freeServiceUsd);
   const floors = billing(input, dollars);
-  const fixed = dollars(input.fixedUsd) + dollars(input.otherProviderUsd);
+  const fixed = dollars(input.fixedUsd) + dollars(input.otherProviderUsd) + dollars(web?.monthlyOverheadUsd ?? 0);
   const billableItems = units(fullUse ? input.monthlyBillableItemsCap : input.avgItems);
   const calls = units(fullUse ? input.monthlyBillableCallsCap : input.avgCalls);
   const itemRate = dollars(input.itemUsd);
@@ -310,7 +321,7 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
   const fundedStarts = max(plannedReplacements, measuredReplacements) + BigInt(input.additionalPaidStarts);
   const launchAcquisition = (paid + fundedStarts) * startCost;
   const launchReserve = BigInt(reserveMonths) * max(noSalesCost, fullUsageCost)
-    + launchAcquisition + dollars(input.pendingCostsUsd) + advances;
+    + launchAcquisition + dollars(input.pendingCostsUsd) + dollars(web?.setupUsd ?? 0) + advances;
   const funded = dollars(input.reserveBudgetUsd);
   const result = {
     grossUsd: display(revenue), storeUsd: display(stores * paid),
@@ -383,11 +394,11 @@ export function costIssues(input) {
   return Object.keys(required).filter(code => required[code].some(key => !input[key]));
 }
 
-function stressModel(input) {
+function stressModel(input, web, webCadence) {
   return scenarioModel({
     ...input, retainedMonths: Math.min(input.retainedMonths, stressPolicy.retainedMonths),
     minimumMarginPct: stressPolicy.marginPct,
-  }, { fullUse: true, shortMonth: true });
+  }, { fullUse: true, shortMonth: true, web, webCadence });
 }
 
 function stressScenario(input) {
@@ -684,6 +695,81 @@ export function compareMonthlyPrice(input, monthlyUsd = monthlyComparisonOffer.t
     ...comparison, monthlyUsd, annualUsd: input.annualUsd,
     parityReserveUsd: parity?.launchReserveUsd ?? null, parityReserveCovered: parity?.reserveCovered ?? null,
     parityShortfallUsd: parity?.shortfallUsd ?? null,
+  };
+}
+
+// Independent US web research. These are reference costs, not verified
+// merchant terms. Expose the assumptions in each private report. Web-only
+// tickets have no purchase identifier and cannot pass a store offer check.
+export const webCostExample = Object.freeze({ monthlyOverheadUsd: 0, perPayerUsd: 0, setupUsd: 0, salesTaxPct: 0 });
+export const webRates = Object.freeze({
+  minimumChargeUsd: 0.50, cardPct: 2.9, fixedUsd: 0.30, billingPct: 0.7, taxSoftwarePct: 0.5,
+});
+
+function webPaymentCents(ticket, salesTaxPct) {
+  // Tax is collected on top of the US price. Pass it through in full,
+  // but conservatively budget all three fees on the total card charge.
+  // Round the tax and each fee up to cents. Annual plans pay one fixed fee.
+  const cents = ceil(units(ticket) / 100n * (basis + pct(salesTaxPct)), basis);
+  const fee = rate => ceil(cents * pct(rate), basis);
+  return units(webRates.fixedUsd) / 100n + fee(webRates.cardPct) + fee(webRates.billingPct) + fee(webRates.taxSoftwarePct);
+}
+
+export function compareWebChannel(input, webCosts = webCostExample) {
+  validateScenario(input);
+  validateFields(webCosts, webCostExample, 'web costs');
+  if (Object.values(webCosts).some(value => Number(value.toFixed(2)) !== value) || webCosts.salesTaxPct > 100) {
+    throw new Error('Enter web costs in whole cents and a sales tax of 0 to 100 percent with up to two decimal places.');
+  }
+  if (costIssues(input).length) return { reason: 'missing_costs' };
+  if (!input.paying) return { reason: 'no_subscribers' };
+  if (input.monthlyUsd < webRates.minimumChargeUsd || input.annualUsd < webRates.minimumChargeUsd ||
+      input.monthlyUsd >= monthlyCeiling || input.annualUsd >= annualCeiling ||
+      units(input.monthlyUsd) * 12n <= units(input.annualUsd)) return { reason: 'unsupported_price' };
+  const current = scenarioModel(input);
+  const prices = [[input.monthlyUsd, input.annualUsd], [4.49, 44.99], [3.99, 39.99]]
+    .filter(([month, year], index) => !index || month !== input.monthlyUsd || year !== input.annualUsd);
+  const rows = prices.map(([monthlyUsd, annualUsd]) => {
+    const plan = withMarginFloor({ ...input, monthlyUsd, annualUsd });
+    const web = {
+      ...webCosts,
+      monthlyFeeCents: webPaymentCents(monthlyUsd, webCosts.salesTaxPct),
+      annualFeeCents: webPaymentCents(annualUsd, webCosts.salesTaxPct),
+    };
+    const base = scenarioModel(plan, { web });
+    // A fixed fee has a different impact on each cadence. Stress both
+    // separately. The lower profit need not imply the tighter margin.
+    const monthly = stressModel(plan, web, 'monthly');
+    const annual = stressModel(plan, web, 'annual');
+    const worst = monthly.profit <= annual.profit ? monthly : annual;
+    const thresholds = [base, monthly, annual].map(model => model.result.targetPaying);
+    const marginPaying = thresholds.includes(null) ? null : Math.max(...thresholds);
+    const parityPaying = marginPaying === null ? null :
+      base.thresholds(0n, BigInt(marginPaying), current.profit);
+    const parity = parityPaying === null ? null : scenario({ ...plan, paying: parityPaying }, { web });
+    return {
+      monthlyUsd, annualUsd, monthlyFeeUsd: Number(web.monthlyFeeCents) / 100,
+      annualFeeUsd: Number(web.annualFeeCents) / 100,
+      grossUsd: base.result.grossUsd, feesUsd: base.result.storeUsd, profitUsd: base.result.profitUsd,
+      profitChangeUsd: base.display(base.profit - current.profit), marginPct: base.result.marginPct,
+      stressProfitUsd: worst.result.profitUsd, stressCadence: worst === monthly ? 'monthly' : 'annual',
+      stressMarginPct: Math.min(monthly.result.marginPct, annual.result.marginPct),
+      marginPaying, parityPaying, parityCashUsd: parity?.launchReserveUsd ?? null,
+      parityShortfallUsd: parity?.shortfallUsd ?? null,
+      meetsMargins: base.result.meetsTarget && monthly.result.meetsTarget && annual.result.meetsTarget,
+      preservesProfit: base.profit >= current.profit,
+      launchReserveUsd: base.result.launchReserveUsd, reserveCovered: base.result.reserveCovered,
+      shortfallUsd: base.result.shortfallUsd,
+    };
+  });
+  // Both fixed research offers are ordered from higher to lower on each
+  // cadence. A custom app pair can be cheaper on just one cadence.
+  const discount = rows.findLast(row => row.monthlyUsd < input.monthlyUsd && row.annualUsd < input.annualUsd &&
+    row.meetsMargins && row.preservesProfit);
+  return {
+    currentProfitUsd: current.result.profitUsd, currentFeesUsd: current.result.storeUsd,
+    lowestDiscountMatchingProfit: discount ? { monthlyUsd: discount.monthlyUsd, annualUsd: discount.annualUsd } : null,
+    rows,
   };
 }
 
