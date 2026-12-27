@@ -54,8 +54,12 @@ test('receipt metadata and Storage lifecycle follow owner, household, MFA and ac
       create policy test_bucket_allow on storage.buckets using (true) with check (true);
       create policy test_object_allow on storage.objects using (true) with check (true);
     `);
-    for (const file of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) {
-      if (file === budgetMigration) continue;
+    // Create an existing reservation immediately before the budget upgrade.
+    // Later migrations require that contract, so apply them after the fixture.
+    const ordered = (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort();
+    const budgetIndex = ordered.indexOf(budgetMigration);
+    assert.ok(budgetIndex > 0, 'receipt budget migration must follow the legacy schema');
+    for (const file of ordered.slice(0, budgetIndex)) {
       let sql = await readFile(new URL(file, migrations), 'utf8');
       if (file === '20260727000100_initial_schema.sql') {
         sql = sql.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
@@ -88,7 +92,9 @@ test('receipt metadata and Storage lifecycle follow owner, household, MFA and ac
     ));
     await assert.rejects(reserve(member), /Transaction not found/);
     const { rows: [{ id }] } = await reserve(owner);
-    await db.exec(await readFile(new URL(budgetMigration, migrations), 'utf8'));
+    for (const file of ordered.slice(budgetIndex)) {
+      await db.exec(await readFile(new URL(file, migrations), 'utf8'));
+    }
     const usage = async () => (await db.query('select used_bytes::text from mintea_receipt_budget.policy')).rows[0].used_bytes;
     const setLimit = (limit) => db.query('update mintea_receipt_budget.policy set activated = true, lifetime_limit_bytes = $1', [limit]);
     const unavailable = { code: 'MTR02', message: /New receipt uploads are unavailable/ };
