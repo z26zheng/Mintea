@@ -1402,6 +1402,36 @@ test('sign-in restoration Help renders at 320px while signed out and returns thr
   assert.deepEqual(actions, ['back', '/']);
 });
 
+test('Free Help explains paused signups and links to the demo and free workflows', () => {
+  for (const status of ['signed out', 'verified', 'stale']) {
+    const session = status === 'signed out' ? null : { user: { id: 'reader' } };
+    const links = [];
+    const { Guide } = loadRoute('components/Guide.tsx', {
+      'expo-router': { useFocusEffect: empty, useLocalSearchParams: () => ({ topic: 'pricing' }),
+        Link: ({ href, children }) => { links.push(href); return children; } },
+      'react-native': {
+        Platform: { OS: 'web' }, ScrollView: pass, View: pass, KeyboardAvoidingView: pass, TextInput: empty, Text: pass,
+        Pressable: pass, useWindowDimensions: () => ({ width: 320, fontScale: 1.5 }),
+      },
+      'react-native-safe-area-context': { SafeAreaView: pass },
+      '../lib/auth': { useAuth: () => ({ session, mfaStatus: 'ready', retainingSession: status === 'stale' }) },
+      '../lib/guideTopics': guideTopics, '../lib/publicResources': publicResources, '../lib/formKeyboard': formKeyboard,
+      '../lib/routeModal': { useRememberRouteModal: () => empty }, '../lib/supabase': { isSupabaseConfigured: true },
+      '../lib/theme': theme, '../lib/useDismiss': { useDismiss: () => empty }, '../lib/workspaceCommands': { workspaceCommands },
+      './ui': { DecorativeIcon: empty }, ...billGuideComponents,
+      './PublicResources': { PublicResourceLink: ({ href, label }) => { links.push(href); return label; },
+        PublicResourceHeader: empty, PublicSupportContact: empty },
+    });
+    const html = renderToStaticMarkup(createElement(Guide, { kind: 'help' }));
+    assert.match(html, /When signups are open, you can create an account without a payment card/);
+    assert.equal(links.includes('/preview'), status === 'signed out');
+    assert.equal(links.includes('/import'), status === 'verified');
+    for (const topic of ['split-purchase', 'organize-purchase', 'manual-rules']) {
+      assert.ok(links.some((href) => href?.pathname === '/help' && href.params?.topic === topic), topic);
+    }
+  }
+});
+
 test('a public bill guide exposes provider instructions and a template without an account or a service request', () => {
   for (const [topic, kind, trackedAction, intent] of [
     ['subscriptions', 'cancel', 'View active subscriptions', 'cancel'],

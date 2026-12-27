@@ -2,6 +2,7 @@ import type { ComponentProps } from 'react';
 import type Ionicons from '@expo/vector-icons/Ionicons';
 import type { Href } from 'expo-router';
 import { sessionSearch } from '../../lib/sessionSearch.js';
+import { serviceSearch } from '../../lib/serviceSearch.js';
 import type { SettingsDrafts } from './settingsDrafts';
 
 export const settingsSections = [
@@ -51,7 +52,9 @@ export type SettingsDestination = {
   exactAliases?: readonly string[];
 };
 
-export const familyLinks = [
+export const profileLinks = [
+  { id: 'mintea-free', label: 'Mintea Free', detail: 'See what’s included for your household. No trial or renewal.',
+    icon: 'leaf-outline', path: { pathname: '/help', params: { topic: 'pricing' } }, keywords: '' },
   { id: 'family', label: 'Family sharing', detail: 'Invite members and choose which accounts to share.', path: '/family', icon: 'people-outline', keywords: 'household partner invite account visibility permissions separation leave family stop sharing' },
   { id: 'notifications', label: 'Notifications', detail: 'Review alerts and choose how you hear from Mintea.', path: '/(tabs)/notifications', icon: 'notifications-outline', keywords: 'alerts emails reminders inbox' },
 ] as const satisfies readonly SettingsDestination[];
@@ -103,7 +106,7 @@ const searchIndex: SettingsResult[] = [
   ...(Object.keys(settingsTopics) as SettingsTopic[]).map((topic) => ({
     ...settingsTopics[topic], id: topic, topic,
   })),
-  ...destinations('profile', familyLinks),
+  ...destinations('profile', profileLinks),
   { id: 'account-sharing', label: 'Account sharing', detail: 'Family → Choose who can see your accounts.', section: 'profile', icon: 'people-outline',
     path: { pathname: '/family', params: { task: 'account-sharing' } }, keywords: 'private visibility privacy family share',
     exactAliases: ['make account private', 'make accounts private', 'keep account private', 'keep accounts private', 'stop sharing',
@@ -147,8 +150,11 @@ export function searchSettings(query: string, native: boolean, drafts?: Settings
   const taskWords = words.length > 1 ? words.filter((word) => !conversationalWords.has(word)) : words;
   const task = taskWords.join(' ');
   const signOut = sessionSearch(task);
+  const pricing = serviceSearch(text)?.topic === 'pricing';
   return searchIndex.flatMap((entry) => {
     if ((entry.nativeOnly && !native) || (entry.webOnly && native)) return [];
+    // Keep subscription bills and bank fees separate from Mintea's own price.
+    if (entry.id === 'mintea-free') return pricing || text === 'free' ? [{ entry, rank: -1 }] : [];
     if (signOut && (entry.id === 'session' || entry.id === 'other-sessions')) {
       return entry.id === signOut ? [{ entry, rank: -1 }] : [];
     }

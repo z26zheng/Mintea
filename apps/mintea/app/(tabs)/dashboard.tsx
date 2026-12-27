@@ -283,8 +283,13 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     privacyFocus.request('privacy');
     void privacy.setHidden(false);
   };
-  const sync = useAccountRefresh(accounts.some((a) => a.plaid_item_id && a.owner_user_id === profile.id), profile.household_id);
-  const { refreshing, refresh } = sync;
+  const hasOwnedBanks = accounts.some((a) => a.plaid_item_id && a.owner_user_id === profile.id);
+  const sync = useAccountRefresh(hasOwnedBanks, profile.household_id);
+  const { refreshing, reload, refresh } = sync;
+  const refreshLabel = hasOwnedBanks
+    ? sync.syncingBanks ? 'Refreshing banks…' : 'Refresh banks'
+    : refreshing ? 'Refreshing overview…' : 'Refresh overview';
+  const refreshAction = hasOwnedBanks ? refresh : reload;
   const [chosen, choose] = useState<string | null>(null);
   const [{ choice: balanceChoice, purpose: pickerPurpose }, setBalancePicker] = useState<{
     choice: BalanceChoice | null; purpose: BalanceChoice['purpose'];
@@ -692,7 +697,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
       className="max-w-full shrink-0 flex-row flex-wrap items-center gap-1 self-start rounded-xl bg-ink-100/75 dark:bg-ink-900">
       {privacyButton}
       <IconButton ref={prefs.trigger} label="Edit overview" className={controlTarget} name="options-outline" disabled={!prefs.ready} onPress={prefs.edit} />
-      <IconButton label={refreshing ? 'Refreshing' : 'Refresh overview'} className={controlTarget} name="refresh-outline" onPress={refresh} disabled={refreshing} />
+      {hasOwnedBanks ? <Button label={refreshLabel} variant="ghost" className="px-3" onPress={refreshAction} disabled={refreshing} />
+        : <IconButton label={refreshLabel} className={controlTarget} name="refresh-outline" onPress={refreshAction} disabled={refreshing} />}
     </View>
   );
   const directBillReview = billOnlyReview && !weeklyInTools;
@@ -892,7 +898,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   return <SpendingEvidenceAccounts accounts={verified ? accounts : undefined} viewerId={profile.id} householdId={household}>
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <ScrollView ref={scroll} contentContainerClassName="pb-16"
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}>
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={reload} tintColor={colors.accent} />}>
         <View ref={scrollContent} collapsable={false} className={`w-full max-w-[1272px] self-center ${condensed ? 'px-[16px]' : 'px-4 sm:px-7 lg:px-9'}`}>
           {textScaleProbe}
           <View className={shortcuts ? undefined : 'flex-row flex-wrap items-center justify-between gap-y-3 pt-4 sm:pt-7 gap-x-3 pb-3 sm:pb-5'}>
@@ -922,8 +928,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
                       optionsTrigger.current, () => optionsTrigger.current ?? overviewHeading.current);
                   }} /> : null}
                   <OverviewToolButton ref={prefs.trigger} label="Edit overview" disabled={!prefs.ready} onPress={prefs.edit} />
-                  <OverviewToolButton label={refreshing ? 'Refreshing overview…' : 'Refresh overview'}
-                    disabled={refreshing} onPress={refresh} />
+                  <OverviewToolButton label={refreshLabel} disabled={refreshing} onPress={refreshAction} />
                 </View>
               ) : null}
             </View>
@@ -933,8 +938,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
               : 'Couldn’t save this view on your device. It may change when you reopen Mintea.'}
               onRetry={() => { void privacy.setHidden(privacy.hidden); }} />
           ) : null}
-          {unavailable ? <ErrorNotice message={details && summary ? 'Showing last loaded balances. Refresh to verify balances and activity.'
-            : 'Refresh to verify accounts and activity.'} onRetry={retry} /> : null}
+          {unavailable ? <ErrorNotice message={details && summary ? 'Showing the last loaded balances. Try again to reload accounts from Mintea.'
+            : 'Couldn’t reload accounts from Mintea.'} onRetry={retry} /> : null}
           {details ? <><PlaidConnectionFeedback /><RefreshFeedback state={sync} /></>
             : sync.notice?.severity === 'warning' ? <ErrorNotice message="Bank activity may be out of date." onRetry={refresh} /> : null}
           {details && !chartVisible && (currencies.length > 1 || currency !== 'USD') ? (

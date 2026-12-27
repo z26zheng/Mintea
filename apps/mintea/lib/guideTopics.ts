@@ -11,6 +11,7 @@ export type GuideTopic = {
   exactAliases?: readonly string[];
   exactMatchOnly?: boolean;
   command?: string;
+  relatedTopics?: readonly string[];
   billGuide?: 'cancel' | 'negotiate';
   creditReportLinkLabel?: string;
 };
@@ -30,11 +31,12 @@ const help: readonly GuideTopic[] = [
   {
     id: 'pricing', group: 'Getting started', title: 'How much does Mintea cost?', exactMatchOnly: true,
     paragraphs: [
-      'Mintea is free to use today. You can create an account without a payment card. Manual accounts, statement imports, budgets, bills, savings goals, reports and data exports are included.',
+      'Mintea is free to use today. When signups are open, you can create an account without a payment card. There’s no Mintea trial, recurring charge or subscription to cancel. Manual accounts, statement imports, budgets, bills, savings goals, reports and data exports are included.',
+      'You can record transactions, add memos and tags, create categories, split purchases and track net worth for free. Family members can sign in separately and choose which accounts to share.',
       'In Overview, choose Import statements or Add manual account. For a file, look for Download or Export transactions at your bank and choose CSV, OFX, QFX, QBO or CAMT.053. Pick the matching account or add a manual account, then review the entries before saving.',
       'To organize future entries, open a saved purchase or deposit in a private manual cash, bank or credit card account. Under Organize, choose Set up a rule. Rules fill missing details on matching manual entries and supported statement imports in that account.',
-      'Bank connections are optional. Where available, SimpleFIN Bridge is a separate paid service.',
-    ], command: 'import',
+      'Bank connections are optional. Where available, SimpleFIN Bridge is a separate paid service. Manage that subscription directly with SimpleFIN.',
+    ], command: 'import', relatedTopics: ['split-purchase', 'organize-purchase', 'manual-rules'],
   },
   {
     id: 'manual-rules', group: 'Getting started', title: 'How do rules work without a bank connection?',
@@ -57,6 +59,7 @@ const help: readonly GuideTopic[] = [
       'Imported card payments count as transfers even if you have no checking account in Mintea. You can link each card payment to its bank withdrawal in Activity. Refunds and credits reduce spending. Choose the original purchase category in Activity to reduce spending in that category. The import does not update your balance.',
       'If a bank posts a second copy, choose Review overlaps in Import transactions. You can compare purchases, refunds and card payments, plus some deposits and refunds in linked checking and savings accounts. If no match appears, check Activity. Compare both entries with your statement before hiding an extra copy. The bank entry stays visible. You can undo a hide.',
       'Choose the original account in the statement’s currency. For CSV, match the columns and check the dates and amount signs. Review possible duplicates and charges that may still be pending before importing.',
+      'When Plan next import appears after a completed statement import, choose one check-in or Monthly for 6 months. Review the dates and import the calendar file yourself. You still need to download and import each statement.',
     ], command: 'import',
   },
   {
@@ -116,7 +119,8 @@ const help: readonly GuideTopic[] = [
     aliases: 'stale disconnected plaid reconnect delayed refresh sync balance',
     paragraphs: [
       'Open Settings → Banks → Bank connections and check the latest update. A bank can send a balance before its transaction history. Follow any reconnect prompt for the existing connection.',
-      'If history is still loading, retry the update there. Adding the same bank again can create duplicate accounts. Check your bank directly for the latest available funds.',
+      'Choose Refresh banks to sync transactions and check the latest balances available from Plaid. On a phone, pulling down on Overview or Accounts reloads the data already saved in Mintea.',
+      'Check your bank directly for current balances. Adding the same bank again can create duplicate accounts.',
     ], command: 'bank-settings',
   },
   {
@@ -188,6 +192,21 @@ const help: readonly GuideTopic[] = [
       'Your edits can stay in Mintea after a bank refresh. Open a posted purchase in your own private connected account. Save or reset any draft. Under Details → Bank import, choose Review bank amount or Review bank date.',
       'Compare the values and restore one field at a time. That field will follow future bank updates. Other edits stay in place. Restoring a value changes only your records in Mintea.',
       'Pending charges, transfers, splits and some purchases linked to bills are ineligible. Older purchases may have no verified bank value yet. Check your statement if there’s no comparison available.',
+    ], command: 'transactions',
+  },
+  {
+    id: 'split-purchase', group: 'Accounts and activity', title: 'How do I split a transaction?',
+    paragraphs: [
+      'In Activity, open a saved purchase. Choose Actions → Add split. Enter amounts or percentages for at least two parts, choose a category for each and select Save split. The parts must add up to the purchase total.',
+      'To change the parts later, open the original transaction and choose Actions → Edit split. Transfers can’t be split.',
+    ], command: 'transactions', relatedTopics: ['receipt-prices'],
+  },
+  {
+    id: 'organize-purchase', group: 'Accounts and activity', title: 'How do I add a memo, tag or category?', exactMatchOnly: true,
+    paragraphs: [
+      'When recording a purchase by hand, open Add tags or memo to enter a note or choose tags. In the tag picker, type a name to find an existing tag or create a new one.',
+      'For a saved purchase, open Details in Activity. Use Memo to add a note. Under Organize, choose tags or a category and save your changes.',
+      'To make a custom category, open Categories, choose a group and select Add category. Then choose the new category on your transaction.',
     ], command: 'transactions',
   },
   {

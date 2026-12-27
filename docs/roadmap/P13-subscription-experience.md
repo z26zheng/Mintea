@@ -8,6 +8,13 @@ free features, proposed Connect terms and evidence required for a paid
 pilot. Keep live bureau reports, staffed cancellation and negotiation,
 and automated money movement outside the offer.
 
+**Current free experience.** Open **Settings → Profile → Mintea Free** to
+see included features, the free import route and third-party costs. Search
+for “Mintea billing” or “Cancel my Mintea subscription” to see the same
+answer. A search for “Cancel a subscription” still goes to bill support.
+When purchases launch, replace the free-only label and answer together
+with the household's verified coverage and source-specific controls.
+
 ## The state model
 
 Household billing controls purchased bank automation. Separate logins

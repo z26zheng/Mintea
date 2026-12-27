@@ -32,7 +32,7 @@ export function Guide({ kind }: { kind: GuideKind }) {
   // These routes also work in a demo-only build and during account recovery.
   return isSupabaseConfigured
     ? <ConfiguredGuide key={initial?.id} {...props} />
-    : <GuideBody key={initial?.id} {...props} canOpenAccount={false} />;
+    : <GuideBody key={initial?.id} {...props} canOpenAccount={false} canOpenSample />;
 }
 
 type GuideProps = { kind: GuideKind; initial: GuideTopic | undefined; fromVerification: boolean; simplefinActivityAllowed: boolean };
@@ -46,6 +46,7 @@ function ConfiguredGuide(props: GuideProps) {
     : !session ? 'reset' : mfaStatus !== 'ready' ? 'verify'
     : isRecoveringPassword ? 'finish-reset' : undefined;
   const canOpenAccount = Boolean(session && !isLoading && !retainingSession && !isRecoveringPassword && mfaStatus === 'ready');
+  const canOpenSample = !session && !isLoading && !retainingSession && !props.fromVerification;
   // Only a direct Help visit needs a destination. Leave verification and
   // unfinished account flows to their usual routes.
   const returnToOverview = props.kind === 'help' && !props.fromVerification &&
@@ -54,11 +55,11 @@ function ConfiguredGuide(props: GuideProps) {
     !authReturn?.invite && !authReturn?.reviewFamily &&
     !authTask.peek() && !authTask.signInStatus();
   return <GuideBody {...props} key={session?.user.id}
-    signInAction={signInAction} canOpenAccount={canOpenAccount} returnToOverview={returnToOverview} />;
+    signInAction={signInAction} canOpenAccount={canOpenAccount} canOpenSample={canOpenSample} returnToOverview={returnToOverview} />;
 }
 
-function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, canOpenAccount, returnToOverview, signInAction }: GuideProps & {
-  canOpenAccount: boolean; returnToOverview?: boolean; signInAction?: 'reset' | 'verify' | 'finish-reset' | undefined;
+function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, canOpenAccount, canOpenSample, returnToOverview, signInAction }: GuideProps & {
+  canOpenAccount: boolean; canOpenSample: boolean; returnToOverview?: boolean; signInAction?: 'reset' | 'verify' | 'finish-reset' | undefined;
 }) {
   const dismiss = useDismiss(returnToOverview ? '/(tabs)/dashboard' : '/');
   // Return to the original screen so it can resume its invitation or recovery.
@@ -169,6 +170,11 @@ function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, 
             {entry.paragraphs.map((paragraph) => (
               <Text selectable key={paragraph} className={`text-base leading-6 web:[overflow-wrap:anywhere] ${muted}`}>{paragraph}</Text>
             ))}
+            {entry.id === 'pricing' && canOpenSample ? <PublicResourceLink href="/preview" label="Try the demo" /> : null}
+            {entry.relatedTopics?.map((id) => {
+              const related = guideTopic(kind, id, simplefinActivityAllowed);
+              return related ? <PublicResourceLink key={id} href={{ pathname: '/help', params: { topic: id } }} label={related.title} /> : null;
+            })}
             {entry.id === 'credit-score' ? <OfficialLink url={creditScoreGuideSite} label="Where to get credit scores · CFPB" /> : null}
             {entry.creditReportLinkLabel ? <OfficialLink url={creditReportSite} label={entry.creditReportLinkLabel} /> : null}
             {entry.id === 'credit-protection' ? creditProtectionDirectory.map(({ bureau, links }) => (

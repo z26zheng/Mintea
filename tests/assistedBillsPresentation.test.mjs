@@ -9,7 +9,7 @@ import * as concierge from '../packages/core/src/domain/assistedBills.ts';
 import { formatFullDate, isValidIsoDate, tryToIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
 import { addBillDays, canRecordBillCancellation } from '../packages/core/src/domain/recurring.ts';
 
-const ui = Object.fromEntries(['Button', 'DecorativeIcon', 'ErrorNotice', 'Field', 'Loading'].map((name) => [name, name]));
+const ui = Object.fromEntries(['Button', 'DecorativeIcon', 'ErrorNotice', 'Field', 'Loading', 'SegmentedControl'].map((name) => [name, name]));
 const directory = new URL('../apps/mintea/components/', import.meta.url);
 const assistedBillDb = {};
 const { outputText: assistedBillDbJs } = ts.transpileModule(
@@ -1087,6 +1087,7 @@ function calendarView({ platform = 'web', signedIn = true, configured = true, pu
 test('a public calendar follow-up needs a future date, review, and explicit download', async () => {
   const screen = calendarView({ signedIn: false, configured: false });
   screen.open();
+  assert.equal(screen.render().get('SegmentedControl'), undefined);
   assert.equal(screen.date().min, '2026-12-25');
   assert.equal(screen.button('Review check-in').disabled, true);
   for (const invalid of ['2026-12-23', '2026-12-24', '2027-02-29', '2027-01-3']) {
@@ -1158,6 +1159,7 @@ test('the optional import check-in suggests next month and saves only one generi
     screen.open();
     assert.equal(screen.date().min, '2027-02-01');
     assert.equal(screen.date().value, '2027-02-28');
+    assert.equal(screen.render().get('SegmentedControl').value, 'once');
     assert.equal(screen.button(screen.action), undefined);
     screen.date().onChange('2027-03-01');
     screen.press('Review check-in');
@@ -1182,6 +1184,85 @@ test('the optional import check-in suggests next month and saves only one generi
     screen.press('Done');
     screen.unmount();
   }
+});
+
+test('statement imports can review six exact all-day dates before exporting the same private file on repeat saves', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    let issued = 0;
+    const screen = calendarView({ platform, purpose: 'statement', now: '2026-12-24T12:00:00Z',
+      calendarUUID: () => `00000000-0000-4000-8000-${String(++issued).padStart(12, '0')}`,
+    });
+    screen.open();
+    const frequency = screen.render().get('SegmentedControl');
+    assert.equal(frequency.options.find(({ value }) => value === 'monthly').label, 'Monthly for 6 months');
+    frequency.onChange('monthly');
+    screen.date().onChange('2027-01-31');
+    screen.press('Review check-ins');
+    const review = screen.render();
+    assert.match(review.text, /Review six calendar check-ins.*Personal check-in · All day/);
+    assert.match(review.text, /avoid duplicates.*Download and import each statement yourself/);
+    const list = review.get('View', 'Check-in dates');
+    assert.equal(list.role, 'list');
+    const days = ['2027-01-31', '2027-02-28', '2027-03-31', '2027-04-30', '2027-05-31', '2027-06-30'];
+    assert.deepEqual(list.children.map(({ props }) => [props.role, props.children.props.children]),
+      days.map((day) => ['listitem', formatFullDate(day)]));
+    assert.deepEqual(screen.calls.saves, []);
+    screen.save();
+    await flush();
+    assert.equal(screen.calls.saves.length, 1);
+    const [filename, contents, mime] = screen.calls.saves[0];
+    assert.equal(filename, 'mintea-personal-check-in.ics');
+    assert.equal(mime, 'text/calendar');
+    assert.deepEqual(contents.match(/^DTSTART;VALUE=DATE:\d{8}/gm), days.map((day) => `DTSTART;VALUE=DATE:${day.replaceAll('-', '')}`));
+    assert.equal(contents.match(/BEGIN:VEVENT/g).length, 6);
+    assert.equal(new Set(contents.match(/^UID:.+$/gm)).size, 6);
+    assert.equal(contents.match(/SUMMARY:Personal check-in\r\nCLASS:PRIVATE\r\nTRANSP:TRANSPARENT/g).length, 6);
+    assert.doesNotMatch(contents, /private-user|statement|account|LOCATION|DESCRIPTION|ATTENDEE|ORGANIZER|RRULE/i);
+    screen.clock.instant = '2026-12-24T12:30:00Z';
+    screen.save();
+    await flush();
+    assert.deepEqual(screen.calls.saves[1], screen.calls.saves[0]);
+    assert.equal(issued, 6);
+    screen.press('Change date or frequency');
+    assert.equal(screen.date().value, '2027-01-31');
+    assert.equal(screen.render().get('SegmentedControl').value, 'monthly');
+    screen.press('Cancel check-in');
+    screen.open();
+    assert.equal(screen.render().get('SegmentedControl').value, 'once');
+    screen.unmount();
+  }
+});
+
+test('monthly statement check-ins stop at the calendar boundary and expire before file handoff', async () => {
+  const outOfRange = calendarView({ purpose: 'statement' });
+  outOfRange.open();
+  outOfRange.render().get('SegmentedControl').onChange('monthly');
+  outOfRange.date().onChange('9999-08-01');
+  assert.equal(outOfRange.button('Review check-ins').disabled, true);
+  outOfRange.date().onSubmitEditing();
+  assert.match(outOfRange.date().error, /all six check-ins fit/);
+  assert.equal(outOfRange.button(outOfRange.action), undefined);
+  outOfRange.unmount();
+
+  const preparation = Promise.withResolvers();
+  const expired = calendarView({ purpose: 'statement', prepareSave: () => preparation.promise,
+    calendarUUID: () => globalThis.crypto.randomUUID(),
+  });
+  expired.open();
+  expired.render().get('SegmentedControl').onChange('monthly');
+  expired.date().onChange('2027-01-31');
+  expired.press('Review check-ins');
+  expired.save();
+  expired.clock.day = '2027-01-31';
+  preparation.resolve();
+  await flush();
+  assert.deepEqual(expired.calls.saves, []);
+  assert.equal(expired.button(expired.action).disabled, true);
+  assert.match(expired.render().get('ErrorNotice').message, /Choose a date after today/);
+  expired.press('Change date or frequency');
+  assert.equal(expired.date().min, '2027-02-01');
+  assert.equal(expired.render().get('SegmentedControl').value, 'monthly');
+  expired.unmount();
 });
 
 test('saving the same calendar review again reuses its file, and a fresh review gets a new event', async () => {

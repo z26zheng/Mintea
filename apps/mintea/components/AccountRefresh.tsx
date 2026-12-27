@@ -8,11 +8,16 @@ const refreshKey = ['refresh-finances'] as const;
 type RefreshFeedbackResult = PlaidBalanceRefreshState & { notice: PlaidSyncNotice | null };
 type RefreshAttempt = { sessionScope: object; householdId: string | null | undefined; previous?: PlaidBalanceRefreshState };
 
-/** Manual-only households can simply refresh Mintea, without calling a bank. */
+/** Reload saved Mintea data separately from a requested bank sync. */
 export function useAccountRefresh(hasConnections: boolean, householdId: string | null | undefined) {
   const { client, sessionScope } = useAuth();
   const queries = useQueryClient();
   const count = useIsMutating({ mutationKey: refreshKey });
+  const reloadMutation = useMutation({
+    mutationKey: refreshKey,
+    meta: { shareChanges: false },
+    mutationFn: () => queries.invalidateQueries(),
+  });
   const mutation = useMutation({
     mutationKey: refreshKey,
     mutationFn: async ({ previous }: RefreshAttempt): Promise<RefreshFeedbackResult> => {
@@ -33,13 +38,20 @@ export function useAccountRefresh(hasConnections: boolean, householdId: string |
     onSettled: () => queries.invalidateQueries(),
   });
   const sameScope = mutation.variables?.sessionScope === sessionScope && mutation.variables?.householdId === householdId;
+  const reload = () => {
+    if (!queries.isMutating({ mutationKey: refreshKey })) reloadMutation.mutate();
+  };
   const refresh = () => {
+    if (!hasConnections) {
+      reload();
+      return;
+    }
     if (!queries.isMutating({ mutationKey: refreshKey })) {
       mutation.mutate({ sessionScope, householdId, previous: sameScope && householdId ? mutation.data : undefined });
     }
   };
   const notice = sameScope ? mutation.data?.notice ?? null : null;
-  return { refreshing: count > 0, refresh, notice, dismiss: mutation.reset };
+  return { refreshing: count > 0, syncingBanks: sameScope && mutation.isPending, reload, refresh, notice, dismiss: mutation.reset };
 }
 
 export function RefreshFeedback({ state }: { state: ReturnType<typeof useAccountRefresh> }) {

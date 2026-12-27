@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref, type RefObject } from 'react';
 import { AccessibilityInfo, AppState, Keyboard, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
-import { useIsFocused, useLocalSearchParams, useNavigation, useRoute, useRouter } from 'expo-router';
+import { useIsFocused, useLocalSearchParams, useNavigation, useRoute, useRouter, type Href } from 'expo-router';
 import type { NavigationProp, ParamListBase } from 'expo-router/react-navigation';
 import { randomUUID } from 'expo-crypto';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -8,7 +8,8 @@ import {
   accountsQuery, ACTIVITY_SETUP_HELP, buildImportRows, categoryTreeQuery, centsToCsvAmount, CSV_IMPORT_ROW_LIMIT, csvCategorySuggestions,
   csvAmountHeaderCurrency, csvCurrencySymbolsMatch, csvSourceAccountLabel, csvSourceAccounts, defaultCsvSourceAccount, detectColumns,
   canConfirmManualAccountBalance, checkSimplefinImportReceipt, fetchAccounts, fetchActiveAccountsForExport, fetchProfile, fetchSimplefinDestinationMatches, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvForReview, prepareCsvImport,
-  isManualAccountCurrency, isValidIsoDate, manualActivityAccounts, maskCsvAccountText, parseAppleCardStatement, parseCamtStatement, parseCsvAmount, parseOfxStatement, profileQuery, suggestedCsvAmountSign, sumImportAmounts,
+  isManualAccountCurrency, isValidIsoDate, manualActivityAccounts, maskCsvAccountText, parseAppleCardStatement, parseCamtStatement, parseCsvAmount, parseOfxStatement, profileQuery, reportCurrencyCode,
+  suggestedCsvAmountSign, sumImportAmounts, validateReportDateSelection,
   type AccountRow, type AmountSign, type ColumnMapping, type CsvAmountFormat, type CsvImportApproval, type CsvImportInput,
   type CsvSourceAccount, type CsvSourceField, type DateOrder, type ImportPlan,
   type MinteaClient,
@@ -113,6 +114,7 @@ type AppleCardSelection = { key: string; excluded: ReadonlySet<number> };
 type PostedImport = {
   count: number; categorized: number; transferHints: number; currency: string;
   totals: ReturnType<typeof sumImportAmounts> | null; scope: ImportScope; outcome: CsvImportOutcome;
+  reportPeriod: { start: string; end: string } | null;
 };
 type SourceChange = { group: CsvSourceAccount; attempt: string; phase: 'closing-picker' | 'request' | 'confirming' };
 type BridgePreview = {
@@ -1008,8 +1010,11 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         const postedRows = result.imported === lines.size ? input.rows.filter(({ line }) => lines.has(line)) : null;
         const totals = postedRows ? sumImportAmounts(postedRows) : null;
         const transferHints = input.bankStatement ? 0 : postedRows?.filter((row) => row.transferCandidate && !row.hidden).length ?? 0;
+        const reportDates = postedRows?.filter(({ hidden }) => !hidden).map(({ date }) => date).sort();
+        const start = reportDates?.at(0);
+        const end = reportDates?.at(-1);
         setDone({ count: result.imported, categorized: totals ? approval.categoryReview?.assignments.length ?? 0 : 0,
-          transferHints, currency: input.currency, scope, totals, outcome });
+          transferHints, currency: input.currency, scope, totals, outcome, reportPeriod: start && end ? { start, end } : null });
         setReview(null);
         void queryClient.invalidateQueries();
       } else {
@@ -1655,6 +1660,17 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         exit.confirmReset(() => { if (liveBridge.current === bridge.snapshot) clearBridge(false); });
       }} />
   ) : null;
+  function openImportReview(href: Href) {
+    function isCurrent() {
+      const access = monitor.getSnapshot();
+      return !profileUnavailable && currentReview.current === reviewAttempt && navigation.isFocused() && isCurrentSession() &&
+        access.status === 'ready' && access.revision === revision;
+    }
+    if (!exitBusy && isCurrent()) exit.confirmExit(() => {
+      if (isCurrent()) router.dismissTo(href);
+    });
+  }
+
   const excludedTransfers = transferProblems.length;
   const transferNotice = excludedTransfers ? (
     <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-950" accessibilityLiveRegion="polite" aria-live="polite">
@@ -1666,17 +1682,15 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         use Add activity and choose Transfer.
       </Text>
       <Button label="Review activity" variant="secondary" className="self-start" disabled={exitBusy || profileUnavailable} onPress={() => {
-        const current = () => {
-          const access = monitor.getSnapshot();
-          return !profileUnavailable && currentReview.current === reviewAttempt && navigation.isFocused() && isCurrentSession() &&
-            access.status === 'ready' && access.revision === revision;
-        };
-        if (!exitBusy && !activeRequest.current && current()) exit.confirmExit(() => {
-          if (current()) router.dismissTo({ pathname: '/(tabs)/transactions', params: { resetFilters: '1' } });
-        });
+        if (!activeRequest.current) openImportReview({ pathname: '/(tabs)/transactions', params: { resetFilters: '1' } });
       }} />
     </View>
   ) : null;
+  const reportPeriod = done?.reportPeriod;
+  const reportCurrency = reportCurrencyCode(done?.currency);
+  const receiptReport = !bridge && reportCurrency && reportPeriod &&
+    !validateReportDateSelection({ preset: 'custom', ...reportPeriod }, today)
+    ? { currency: reportCurrency, reportStart: reportPeriod.start, reportEnd: reportPeriod.end } : null;
   const otherSkipped = Math.max(0, (done?.outcome.skipped ?? 0) - excludedTransfers);
   const canPlanNextImport = done?.scope.statementCheckIn && done.totals && done.count > 0 &&
     !(done.outcome.possible || done.outcome.pendingBank || done.outcome.changedPostings || done.outcome.skipped || done.scope.appleSkipped);
@@ -1896,6 +1910,10 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   <Button label="Review account in Activity" variant="secondary" disabled={exitBusy} onPress={() => exit.confirmExit(() => router.dismissTo({
                     pathname: '/(tabs)/transactions', params: { accountId: done.scope.destination.id, review: '1', resetFilters: '1' },
                   }))} />
+                ) : null}
+                {receiptReport ? (
+                  <Button label="View period in Reports" variant="secondary" disabled={exitBusy || !verifiedAccess || confirmingDiscard}
+                    onPress={() => openImportReview({ pathname: '/(tabs)/reports', params: receiptReport })} />
                 ) : null}
                 {!done.totals || done.outcome.possible > 0 || done.outcome.pendingBank > 0 ? <Button label="Preview again" variant="secondary"
                   onPress={() => submit(false)} loading={run.isPending} disabled={!canPreview || busy} /> : null}
