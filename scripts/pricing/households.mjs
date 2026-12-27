@@ -143,6 +143,14 @@ function billing(input, dollars) {
 export function evaluateFreeLaunch(input) {
   validateFreeScenario(input);
   const billableItems = input.legacyItems + input.pendingItems + input.newItemsCap;
+  const exposure = { billableItems, monthlyCallCap: input.monthlyCallCap };
+  const blockers = [];
+  if (!input.freeServiceUsd || !input.fixedUsd) blockers.push('missing_operating_cost');
+  if ((billableItems > 0 && !input.itemUsd) || (input.monthlyCallCap > 0 && !input.callUsd)) {
+    blockers.push('missing_unit_cost');
+  }
+  if (blockers.length) return { ...exposure, reserveCovered: null, fundedMonths: null, blockers };
+
   const itemCost = BigInt(billableItems) * units(input.itemUsd);
   const callCost = BigInt(input.monthlyCallCap) * units(input.callUsd);
   const bank = billing(input, units).bill(itemCost, callCost);
@@ -154,20 +162,14 @@ export function evaluateFreeLaunch(input) {
   const reserve = units(input.reserveBudgetUsd);
   const required = 3n * monthly + pending + advances;
   const display = amount => Number(amount) / Number(basis);
-  const blockers = [];
-  if (!input.freeServiceUsd || !input.fixedUsd) blockers.push('missing_operating_cost');
-  if ((billableItems > 0 && !input.itemUsd) || (input.monthlyCallCap > 0 && !input.callUsd)) {
-    blockers.push('missing_unit_cost');
-  }
-  const costsKnown = blockers.length === 0;
   if (reserve < required) blockers.push('free_launch_reserve');
   return {
-    billableItems, monthlyCallCap: input.monthlyCallCap,
+    ...exposure,
     itemUsd: display(itemCost), callUsd: display(callCost), minimumTopUpUsd: display(bank - itemCost - callCost),
     bankUsd: display(bank), serviceUsd: display(service), fixedUsd: display(fixed), monthlyCostUsd: display(monthly),
     pendingCostsUsd: display(pending), providerAdvancesUsd: display(advances), launchReserveUsd: display(required),
-    shortfallUsd: display(max(0n, required - reserve)), reserveCovered: costsKnown ? reserve >= required : null,
-    fundedMonths: costsKnown ? Number(max(0n, reserve - pending - advances) / monthly) : null, blockers,
+    shortfallUsd: display(max(0n, required - reserve)), reserveCovered: reserve >= required,
+    fundedMonths: Number(max(0n, reserve - pending - advances) / monthly), blockers,
   };
 }
 

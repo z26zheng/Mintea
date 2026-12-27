@@ -764,6 +764,17 @@ test('free launch CLI needs no prices, shows the reserve privately, and rejects 
   assert.equal(JSON.parse(cli('--report-free', input).stdout).launchReserveUsd, 67.1234);
   const underfunded = { ...fundedFree, reserveBudgetUsd: 67.1233 };
   assert.equal(cli('--check-free', { scenario: underfunded, evidence: freeEvidence(underfunded, today) }).status, 1);
+  const incompleteScenario = { ...fundedFree, freeServiceUsd: 0, itemUsd: 0, reserveBudgetUsd: 0 };
+  const incomplete = { scenario: incompleteScenario, evidence: freeEvidence(incompleteScenario, today) };
+  const expectedHold = { freeLaunchPass: false, blockers: ['missing_operating_cost', 'missing_unit_cost'] };
+  const incompleteCheck = cli('--check-free', incomplete);
+  assert.equal(incompleteCheck.status, 1);
+  assert.deepEqual(JSON.parse(incompleteCheck.stdout), expectedHold);
+  const incompleteReport = cli('--report-free', incomplete);
+  assert.equal(incompleteReport.status, 1);
+  assert.deepEqual(JSON.parse(incompleteReport.stdout), {
+    ...expectedHold, billableItems: 6, monthlyCallCap: 10, reserveCovered: null, fundedMonths: null,
+  });
   assert.equal(cli('--check-free', { scenario: example, evidence: reviews }).status, 2);
   assert.equal(cli('--check-free', { ...input, evidence: { label: 'PRIVATE' } }).status, 2);
 });
@@ -834,6 +845,18 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.equal(get('bundles').hidden, true);
   get('reset').handlers.get('click')();
   assert.match(get('freeFunding').textContent, /\$3,000.00 still to fund/);
+  set('freeServiceUsd', 0);
+  assert.equal(get('freeMonthly').textContent, 'Monthly costs are incomplete');
+  assert.equal(get('freeRunway').textContent, '');
+  assert.equal(get('freeFunding').textContent, 'Enter fixed overhead and the cost of serving a free household.');
+  assert.doesNotMatch(get('freeSpend').textContent, /\$/);
+  set('freeServiceUsd', freeExample.freeServiceUsd);
+  set('newItemsCap', 1);
+  set('itemUsd', 0);
+  assert.equal(get('freeMonthly').textContent, 'Monthly costs are incomplete');
+  assert.equal(get('freeFunding').textContent, 'Enter rates for every billable login and call.');
+  assert.doesNotMatch(get('freeSpend').textContent, /\$/);
+  get('reset').handlers.get('click')();
   assert.match(get('allowance').textContent, /Test 2 logins and one live balance request.*\$238.70.*6.24%/);
   set('avgItems', 1);
   assert.equal(get('trial').textContent, 'Model 2 logins and 1 live request');

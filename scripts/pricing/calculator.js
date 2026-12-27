@@ -296,8 +296,8 @@ function renderFree(input) {
   const explanations = {
     missing_operating_cost: 'Enter fixed overhead and the cost of serving a free household.',
     missing_unit_cost: 'Enter rates for every billable login and call.',
-    free_launch_reserve: money(result.shortfallUsd) + ' still to fund.',
   };
+  if (result.reserveCovered === false) explanations.free_launch_reserve = money(result.shortfallUsd) + ' still to fund.';
   get('freeFunding').textContent = result.blockers.length ? result.blockers.map(key => explanations[key]).join(' ') :
     'Modeled funding requirement met. Review evidence and verify the spending limits separately.';
 }

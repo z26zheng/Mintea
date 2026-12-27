@@ -76,6 +76,9 @@ test('checks every exposure separately at the funded bounds in the same free sce
   assert.deepEqual(score({ ...gate, providerBudget: { ...gate.providerBudget, otherMonthlyCostUsd: 8.9102 } }).blockers,
     ['other_provider_funding']);
   assert.deepEqual(score(inputFor(now, { ...scenario, reserveBudgetUsd: 0 })).blockers, ['free_launch_reserve']);
+  assert.deepEqual(score(inputFor(now, { ...scenario, freeServiceUsd: 0, itemUsd: 0, reserveBudgetUsd: 0 })), {
+    freeRolloutPass: false, blockers: ['missing_operating_cost', 'missing_unit_cost'],
+  });
 });
 
 test('a funded free launch covers family separation, outstanding commitments and the entire verified signup allowance', () => {
