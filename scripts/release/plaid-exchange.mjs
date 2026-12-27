@@ -7,6 +7,9 @@ const migration = '20261225081000_fence_plaid_exchange_cleanup.sql';
 const pilotRelease = '20261227080000';
 const pilotMigration = `${pilotRelease}_limit_live_plaid_connections.sql`;
 const pilotApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${pilotRelease}')`;
+const pilotAdmissionRelease = '20261227120000';
+const pilotAdmissionMigration = `${pilotAdmissionRelease}_require_plaid_link_headroom.sql`;
+const pilotAdmissionApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${pilotAdmissionRelease}')`;
 const legacyBeginExchange = 'public.begin_plaid_exchange(uuid,uuid,text,text,uuid,text)';
 const sql = readFileSync(new URL('../../supabase/migrations/' + migration, import.meta.url), 'utf8')
   .replaceAll('\r\n', '\n');
@@ -163,14 +166,19 @@ export function plaidPilotGuard(migrationDigest) {
     const names = returnsTable ? `${argNames}, ${exchangeResultNames}` : argNames;
     const types = returnsTable ? `string_to_array('${inputs},text,uuid', ',')::regtype[]` : 'null::regtype[]';
     const modes = returnsTable ? `array_fill('i'::pg_catalog."char", array[${inputs.split(',').length}]) || array['t', 't']::pg_catalog."char"[]` : 'null::pg_catalog."char"[]';
+    const originalDigest = `'${migrationDigest(pilotMigration, name, schema)}'`;
+    const digest = name === 'reserve'
+      ? `case when ${pilotAdmissionApplied} then '${migrationDigest(pilotAdmissionMigration, name, schema)}' else ${originalDigest} end`
+      : originalDigest;
     return `('${schema}.${name}(${inputs})', array[${names}], ${types}, ${modes}, '${language}',
       '${returnsTable ? 'record' : 'boolean'}'::regtype, ${returnsTable}, ${schema === 'public'},
-      '${migrationDigest(pilotMigration, name, schema)}')`;
+      ${digest})`;
   }).join(',\n      ');
 
   return `
   ${pilotApplied}
   and split_part(public.mintea_release_version(), '@', 1) >= '${pilotRelease}'
+  and (${pilotAdmissionApplied}) = (split_part(public.mintea_release_version(), '@', 1) >= '${pilotAdmissionRelease}')
   and exists (
     select 1 from pg_catalog.pg_namespace n where n.nspname = '${pilotSchema}'
       and not exists (select 1 from ${pilotRoles} where has_schema_privilege(api.role, n.oid, 'USAGE, CREATE'))

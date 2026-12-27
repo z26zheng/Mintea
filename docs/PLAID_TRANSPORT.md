@@ -24,7 +24,8 @@ enrollment to expressly approved pilot use. [Plaid trial billing](https://plaid.
 New live connections start paused. First verify [recurring exposure](BANK_COST_RECONCILIATION.md)
 against provider records. After approving one pilot household, check the
 available Item quota and configure the [private pilot budget](PLAID_PILOT_BUDGET.md).
-Each new production Link and fresh exchange needs a separate reservation.
+Each new Production Link and fresh exchange spends one unit. Link starts only
+when both caps have two units available. A fresh exchange can use the final unit.
 Only then set `MINTEA_PLAID_PRODUCTION_ENROLLMENT=pilot`
 and set `MINTEA_PLAID_PRODUCTION_PILOT_USER_ID` to that reader's exact lowercase
 Mintea UUID in the private Edge settings. Production Link issuance and fresh

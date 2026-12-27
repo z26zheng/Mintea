@@ -8,6 +8,7 @@ const source = (name) => readFile(new URL(name, migrations), 'utf8');
 const base = await source('20261221003300_resumable_plaid_setup.sql');
 const migration = await source('20261225081000_fence_plaid_exchange_cleanup.sql');
 const pilotBudget = await source('20261227080000_limit_live_plaid_connections.sql');
+const pilotAdmission = await source('20261227120000_require_plaid_link_headroom.sql');
 // The full-history lifecycle tests cover the preview functions and their own
 // schema dependencies. This small fixture applies the escrow and removal DDL.
 const fencing = migration.replace(/-- Deletion and Family previews[\s\S]*?(?=create function mintea_plaid_escrow\.bump_review_id)/, '');
@@ -662,7 +663,12 @@ async function applyPilotBudget(db) {
   await rows(db, "update households set plaid_environment = 'production' where id = $1", [household]);
 }
 
-test('pilot budget migration requires its predecessor and keeps policy and receipts private', () => scenario(async (db) => {
+async function applyPilotAdmission(db) {
+  await db.exec("update mintea_deploy.backend set contract = '20261227110000', revision = 'previous-revision'");
+  await db.exec(pilotAdmission);
+}
+
+test('pilot migrations require their predecessors and keep policy and receipts private', () => scenario(async (db) => {
   await assert.rejects(db.exec('begin;\n' + pilotBudget + '\ncommit;'), /previous Mintea backend contract/);
   await db.exec('rollback');
   assert.deepEqual(await rows(db, "select to_regnamespace('mintea_plaid_pilot') as schema"), [{ schema: null }]);
@@ -671,6 +677,22 @@ test('pilot budget migration requires its predecessor and keeps policy and recei
   assert.equal(await claimPilotLink(db), false);
   assert.equal((await claimPilotExchange(db, 'a'.repeat(64))).phase, 'paused');
   assert.equal(await spent(db), 0);
+
+  await setPilotPolicy(db, 3, 3);
+  assert.equal(await claimPilotLink(db), true);
+  await assert.rejects(db.exec('begin;\n' + pilotAdmission + '\ncommit;'), /previous Mintea backend contract/);
+  await db.exec('rollback');
+  await applyPilotAdmission(db);
+  assert.deepEqual(await rows(db, 'select contract, revision from mintea_deploy.backend'),
+    [{ contract: '20261227120000', revision: null }]);
+  assert.equal(await spent(db), 1);
+  assert.equal(await claimPilotLink(db), true);
+  assert.equal(await claimPilotLink(db), false);
+  assert.equal(await spent(db), 2);
+  assert.equal((await claimPilotExchange(db, 'a'.repeat(64))).phase, 'exchange');
+  assert.equal(await spent(db), 3);
+  assert.deepEqual(await rows(db, 'select action from mintea_plaid_pilot.receipts order by id'),
+    [{ action: 'link' }, { action: 'link' }, { action: 'exchange' }]);
 
   for (const role of ['anon', 'authenticated', 'service_role']) {
     assert.deepEqual(await rows(db, `select
@@ -685,9 +707,10 @@ test('pilot budget migration requires its predecessor and keeps policy and recei
   }
 }));
 
-test('overlapping Link and exchange claims share the final household unit and the pilot lifetime cap survives changes', () => scenario(async (db) => {
+test('only exchange can use the last household or pilot unit and rotating pilots preserves spend', () => scenario(async (db) => {
   await applyPilotBudget(db);
-  await setPilotPolicy(db, 2, 1);
+  await applyPilotAdmission(db);
+  await setPilotPolicy(db, 2, 2);
   const fingerprint = 'a'.repeat(64);
   const otherReader = [member, household, 'production', unrelatedLogin, 'aal1'];
   assert.equal(await claimPilotLink(db, otherReader), false);
@@ -697,8 +720,10 @@ test('overlapping Link and exchange claims share the final household unit and th
   assert.deepEqual(await start(db, fingerprint, live), [{ phase: 'fresh', claim_id: null }]);
   assert.deepEqual(await receipt(db, fingerprint), []);
 
-  const [linkReserved, exchange] = await Promise.all([claimPilotLink(db), claimPilotExchange(db, fingerprint)]);
-  assert.equal(Number(linkReserved) + Number(exchange.phase === 'exchange'), 1);
+  await setPilotPolicy(db, 2, 1);
+  assert.equal(await claimPilotLink(db), false);
+  assert.equal(await spent(db), 0);
+  assert.equal((await claimPilotExchange(db, fingerprint)).phase, 'exchange');
   assert.equal(await spent(db), 1);
   assert.equal(await claimPilotLink(db), false);
   assert.equal((await claimPilotExchange(db, 'b'.repeat(64))).phase, 'paused');
@@ -710,7 +735,9 @@ test('overlapping Link and exchange claims share the final household unit and th
   await rows(db, 'insert into household_members (user_id, household_id) values ($1,$2)', [member, anotherHome]);
   const moved = [member, anotherHome, 'production', unrelatedLogin, 'aal1'];
   await setPilotPolicy(db, 2, 2, moved);
-  assert.equal(await claimPilotLink(db, moved), true);
+  assert.equal(await claimPilotLink(db, moved), false);
+  assert.equal(await spent(db), 1);
+  assert.equal((await claimPilotExchange(db, 'c'.repeat(64), moved)).phase, 'exchange');
   assert.equal(await claimPilotLink(db, moved), false);
   assert.equal(await spent(db), 2);
   assert.deepEqual(await rows(db, 'select household_id from mintea_plaid_pilot.receipts order by id'),
@@ -719,6 +746,7 @@ test('overlapping Link and exchange claims share the final household unit and th
 
 test('ambiguous exchanges keep their debit and saved recovery, removal, and Sandbox work at the cap', () => scenario(async (db) => {
   await applyPilotBudget(db);
+  await applyPilotAdmission(db);
   await setPilotPolicy(db, 2, 2);
   const uncertain = 'a'.repeat(64);
   const saved = 'b'.repeat(64);
