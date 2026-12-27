@@ -132,7 +132,7 @@ const skip = !process.env.MINTEA_LOCAL_LEDGER_PG_BIN || !process.env.MINTEA_LOCA
 for (const store of stores) {
   test(store.label + ' Connect billing scopes and verifies a subscription through expiry', { skip },
     () => exerciseBilling(store, false));
-  test(store.label + ' client restores a late purchase through the billing worker and ledger', { skip },
+  test(store.label + ' client restores a late purchase after demotion through the billing worker and ledger', { skip },
     () => exerciseBilling(store, true));
 }
 
@@ -241,7 +241,16 @@ async function exerciseBilling(store, interactive) {
           assert.equal(waiting.remainingBalanceChecks, undefined);
           assert.equal(await issued(), 1);
           assert.equal((await send(member, { action: 'status' })).canRestore, false);
+          const setRole = async (reader, role) => data(await service.from('household_members').update({ role })
+            .eq('household_id', householdId).eq('user_id', reader.id).select('role').single());
+          assert.equal((await setRole(member, 'owner')).role, 'owner');
+          assert.equal((await setRole(owner, 'member')).role, 'member');
           data(await service.rpc('qa_connect_store_delay', { p_household_id: householdId }));
+          const pending = await send(owner, { action: 'status' });
+          assert.equal(pending.status, 'checkout_pending');
+          assert.equal(pending.canRestore, true);
+          assert.equal(pending.available, false);
+          assert.equal(pending.canResume, false);
           // The real confirmation throttle remains active even after a restore.
           await sleep(5_050, undefined, { signal });
           const restored = await settle('active', view => view.restore());

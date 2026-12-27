@@ -495,7 +495,13 @@ begin
       order by (p.provider_closed and p.store_next_cadence is null), p.verified_at desc limit 1
     ) subscription on true
     where s.payer_id = p_user_id and s.household_id = p_household_id
-      and (member.role = 'owner' or subscription.checkout_id is not null);
+      -- An unresolved checkout remains verifiable after a role change or
+      -- lease expiry, within the purchaser's original membership and source.
+      and (member.role = 'owner' or subscription.checkout_id is not null or exists (
+        select 1 from mintea_billing.checkouts c where c.subject_id = s.id and c.household_id = p_household_id
+          and c.membership_token = member.membership_token and c.source = p_source
+          and c.resolved_at is null and c.released_at is null
+      ));
 end;
 $$;
 

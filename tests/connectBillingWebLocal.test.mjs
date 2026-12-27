@@ -170,6 +170,18 @@ test('Stripe checkout, recovery, coverage and management round-trip through the 
           assert.equal(attempt.cancelUrl, attempt.successUrl);
         }
 
+        const setRole = async (reader, role) => checked(await service.from('household_members').update({ role })
+          .eq('household_id', firstHome).eq('user_id', reader.id).select('role').single());
+        assert.equal((await setRole(readers.member, 'owner')).role, 'owner');
+        assert.equal((await setRole(readers.owner, 'member')).role, 'member');
+        const demoted = await status();
+        assert.equal(demoted.status, 'checkout_pending');
+        assert.equal(demoted.canResume, false);
+        assert.equal(demoted.available, false);
+        assert.deepEqual(success(await send(readers.owner, firstHome, 'confirm')), demoted);
+        assert.equal((await setRole(readers.owner, 'owner')).role, 'owner');
+        assert.equal((await setRole(readers.member, 'member')).role, 'member');
+
         // The fake provider captures the base price plus tax with Canadian billing
         // and US shipping. Mintea grants coverage at the unchanged base plan price.
         const paid = await control({ kind: 'paid', sessionId: paidId });
@@ -207,6 +219,7 @@ test('Stripe checkout, recovery, coverage and management round-trip through the 
 
         assert.deepEqual(await status(), active);
         assert.deepEqual(await status(readers.member), covered);
+        await sleep(5_050, undefined, { signal });
         assert.deepEqual(success(await send(readers.owner, firstHome, 'confirm')), active);
         const existingPortal = success(await send(readers.owner, firstHome, 'manage'));
         assert.equal(existingPortal.url, 'https://billing.stripe.com/p/session/local_fixture');
