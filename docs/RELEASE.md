@@ -846,7 +846,9 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    Apply [deletion receipts](../supabase/migrations/20261228064000_private_account_deletion_receipts.sql).
    Verify worker-only preparation, the Auth deletion cascade and an anonymous
    POST with a private receipt. Check a lost response, rollback, expiry and
-   [same-device recovery](DELETION_RECEIPTS.md). Disable request body logging.
+   [same-device recovery](DELETION_RECEIPTS.md). Repeat the
+   [GoTrue rehearsal](DELETION_RECEIPTS.md#real-gotrue-rehearsal)
+   with the actual deletion worker. Disable request body logging.
    Apply the [membership-bound sharing review](../supabase/migrations/20261228065000_bind_family_visibility_to_memberships.sql).
    A preview from before the upgrade or a member's departure and return
    must fail. Review again with the current audience to change sharing.

@@ -276,6 +276,11 @@ completed cleanup and verifies the remaining member’s ledger and subscriptions
 It simulates connection acknowledgements and authentication. It never
 contacts a hosted account, a bank or an identity provider.
 
+For receipt verification, run the [anonymous receipt and real GoTrue checks](docs/DELETION_RECEIPTS.md#local-verification).
+The second check runs the actual deletion worker and a disposable Supabase
+Auth server. It tests missing confirmations, removal of sessions and a new
+account with the same email. Keep the fixture separate from hosted data.
+
 ### Optional local email delivery checks
 
 Use the same disposable database tools as the deletion check. Install Deno

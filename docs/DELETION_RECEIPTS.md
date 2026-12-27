@@ -22,4 +22,19 @@ With the PostgreSQL 17 and PostgREST tools described in `CONTRIBUTING.md`, run t
 MINTEA_LOCAL_DELETION_RECEIPT_QA=1 node --experimental-strip-types scripts/test-local-deletion-receipts.mjs
 ```
 
-It applies the release migrations, checks permissions and anonymous POST behavior, and exercises the actual `auth.users` foreign-key cascade with fictional users. It tests an unacknowledged commit, transaction rollback, identity deletion without completed data cleanup, direct request removal, multiple devices, retries, expiry, and pruning. It simulates GoTrue’s hard delete in PostgreSQL through a loopback-only fixture. Before release, repeat the full worker and device flow against a disposable Auth project to exercise GoTrue and physical-device secure storage.
+It applies the release migrations, checks permissions and anonymous POST behavior, and exercises the actual `auth.users` foreign-key cascade with fictional users. It tests an unacknowledged commit, transaction rollback, identity deletion without completed data cleanup, direct request removal, multiple devices, retries, expiry, and pruning. It simulates GoTrue’s hard delete in PostgreSQL through a loopback-only fixture.
+
+### Real GoTrue rehearsal
+
+Use the official Supabase Auth v2.200.0 release for your platform. Verify the archive against the SHA-256 digest in the GitHub release API and extract the binary and its `migrations` directory together. Install Deno and cache the worker dependencies before starting the offline rehearsal. [Release archive](https://github.com/supabase/auth/releases/tag/v2.200.0)
+
+```sh
+deno cache --no-lock --node-modules-dir=none supabase/functions/delete-account/index.ts
+MINTEA_LOCAL_DELETION_GOTRUE_QA=1 \
+MINTEA_LOCAL_DELETION_GOTRUE="$LOCAL_GOTRUE_EXE" \
+node --experimental-strip-types scripts/test-local-deletion-gotrue.mjs
+```
+
+Use the same PostgreSQL and PostgREST binary settings as the simulated check. Set `MINTEA_LOCAL_DELETION_AUTH_MIGRATIONS` to the extracted migrations directory if it is separate from the executable. The harness starts and removes a new database and all services. Auth and the Deno worker listen on ephemeral loopback ports. The run creates its own fictional users and signing key and needs no hosted credentials, mail, bank connections, or storage objects.
+
+The real delete-account worker rejects a stale review, finishes database cleanup before hard-deleting the Auth identity, and leaves the receipt unconfirmed when Auth deletion initially fails. The harness then drops GoTrue's real successful DELETE reply. It checks the receipt through anonymous PostgREST, verifies that the old identity and sessions are gone, creates a fresh identity with the same fictional email, and rejects replay of the old review. It also discards the worker's successful response to a fresh deletion and checks its separate receipt. A real soft delete after database cleanup leaves the receipt unconfirmed. Separately rehearse the same-device receipt flow on signed physical devices to verify secure storage.
