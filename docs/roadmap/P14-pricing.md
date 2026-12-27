@@ -65,8 +65,9 @@ fall and the two margin tests still pass. Recheck adoption at that price.
 Before adding a fourth bank slot, rerun the model with four billed logins
 and include any same-month replacements allowed on top of those four.
 
-**If the quote is too high, test two logins at the same price before
-raising it.** One login can cover multiple accounts. Measure how many
+**Pilot two logins first at the proposed price under the example costs.**
+The three-login offer needs better rates or more paying households. One
+login can cover multiple accounts. Measure how many
 households can connect the banks they actually need and whether they
 keep paying. Choose the allowance before selling a plan. Preserve the
 terms already purchased. If neither offer can fund the free service, keep
@@ -265,6 +266,33 @@ proposal that meets both margins. The calculation keeps the same number
 of extra billable replacements, average billed use and live calls. It
 cannot reduce the ceiling below the measured average or predict lost
 conversions. Review pricing, funding, contracts and demand separately.
+
+### Test the effect on demand
+
+Use **Would fewer bank logins still pay off?** to change the smaller
+allowance, the number of households willing to pay and their average billed
+logins. This side-by-side comparison leaves the current forecast untouched.
+Unedited fields follow the current plan, with one fewer login and an average
+no higher than the smaller billing ceiling. The live call limits and number
+of allowed replacements stay fixed. The forecast cannot predict conversions.
+
+In the example, a two-login offer needs **848** payers to meet both margins.
+At that volume it earns **$756.68** per month, **$314.88 less** than the
+three-login forecast at 1,000 payers. With two billed logins on average,
+preserving the original profit takes **1,000** payers. At 1.8 billed logins
+it takes **963**, so the smaller plan can lose up to 37 payers. The calculator
+compares unrounded amounts. If two UTC call allowances land on one invoice,
+set the billed call ceiling to four. That raises the two-login margin
+threshold to **981** and the reserve at 1,000 payers to **$10,690**. An extra
+billable replacement restores the third login's cost.
+
+Before selling anything, test both descriptions at the same price with
+consenting households. Record aggregate counts for offer views, households
+whose banks fit, willingness to pay and expected login use. Keep the free
+option visible. Do not present an interest response as a purchase. Compare
+the lower end of plausible conversion with each threshold. If neither
+offer meets the margins, renegotiate the contract or defer the paid pilot.
+Use actual paid retention and costs before expanding.
 
 **Cash before the first payout.** Hold at least three months of operating
 costs, or more if the payout delay is longer. Use the higher monthly cost

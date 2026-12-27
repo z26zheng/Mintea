@@ -148,15 +148,121 @@ function plot(input, data) {
   svg.setAttribute('aria-label', 'Operating result by paying households. ' + note);
 }
 
-function validationMessage(id, error) {
+function validationMessage(id, error, fields = controls, labels = fieldLabels) {
   get(id).textContent = error?.message.replace(/^Check (\w+)\./,
-    (message, key) => fieldLabels.has(key) ? `Check ${fieldLabels.get(key)}.` : message) ?? '';
+    (message, key) => labels.has(key) ? `Check ${labels.get(key)}.` : message) ?? '';
   for (const key of error?.fields ?? []) {
-    const field = controls.get(key);
+    const field = fields.get(key);
+    if (!field) continue;
     field.setAttribute('aria-invalid', 'true');
     const description = field.getAttribute('aria-describedby');
     field.setAttribute('aria-describedby', description ? description + ' ' + id : id);
   }
+}
+
+const alternativeLabels = new Map([
+  ['includedItems', 'Smaller login allowance'],
+  ['paying', 'Expected paying households'],
+  ['avgItems', 'Average billed logins'],
+]);
+const alternativeFields = new Map();
+const changedAlternative = new Set();
+for (const [key, name] of alternativeLabels) {
+  const label = element('label', name);
+  const field = element('input');
+  const { min, precision } = fieldSpec(key);
+  field.id = 'alternative-' + key;
+  field.type = 'number';
+  field.required = true;
+  field.autocomplete = 'off';
+  field.min = String(min);
+  field.step = String(10 ** -precision);
+  field.addEventListener('input', () => {
+    changedAlternative.add(key);
+    render();
+  });
+  alternativeFields.set(key, field);
+  label.append(field);
+  get('alternativeFields').append(label);
+}
+get('resetAlternative').addEventListener('click', () => {
+  changedAlternative.clear();
+  render();
+});
+
+function compareDemand(input, data) {
+  const single = input.includedItems === 1;
+  get('oneLogin').hidden = !single;
+  get('alternatives').hidden = single;
+  get('resetAlternative').hidden = single;
+  if (single) {
+    changedAlternative.clear();
+    return;
+  }
+  const values = {};
+  const replacements = input.monthlyBillableItemsCap - input.includedItems;
+  // Track the main inputs until a field is edited. Never silently change
+  // the operator's alternative if a later edit makes it invalid.
+  for (const [key, field] of alternativeFields) {
+    const max = key === 'includedItems' ? input.includedItems - 1 : key === 'paying' ? input.households :
+      (Number.isInteger(values.includedItems) && values.includedItems > 0 && values.includedItems < input.includedItems
+        ? values.includedItems : input.includedItems - 1) + replacements;
+    field.max = String(max);
+    if (!changedAlternative.has(key)) field.value = Math.min(max, input[key]);
+    values[key] = field.valueAsNumber;
+    field.removeAttribute('aria-invalid');
+    field.setAttribute('aria-describedby', 'alternativeNote');
+  }
+  get('alternativeNote').textContent = (input.includedItems === 2 ? 'Compare one login' :
+    'Compare 1 to ' + count(input.includedItems - 1) + ' logins') +
+    ' with up to ' + count(input.households) + ' paying households. The average starts at current usage, capped at the smaller billing ceiling.';
+  let result;
+  try {
+    result = compareSmallerPlan(input, values);
+    if (result.reason) throw inputError('Enter all required costs in Assumptions.', []);
+  } catch (error) {
+    get('alternativeResults').hidden = true;
+    validationMessage('alternativeError', error, alternativeFields, alternativeLabels);
+    return;
+  }
+  validationMessage('alternativeError');
+  get('alternativeResults').hidden = false;
+  const loginText = n => count(n) + (n === 1 ? ' login' : ' logins');
+  get('currentPlan').textContent = loginText(input.includedItems);
+  get('smallerPlan').textContent = loginText(values.includedItems);
+  const rows = get('demandRows');
+  rows.replaceChildren();
+  const average = x => x.toLocaleString('en-US', { maximumFractionDigits:4 });
+  for (const [label, a, b, format] of [
+    ['Paying households', input.paying, values.paying, count],
+    ['Average billed logins', input.avgItems, values.avgItems, average],
+    ['Billing ceiling', input.monthlyBillableItemsCap, result.monthlyBillableItemsCap, count],
+    ['Monthly profit', data.base.profitUsd, result.profitUsd, money],
+    ['Heavy-use profit', data.stress.profitUsd, result.stressProfitUsd, money],
+    ['Launch reserve', data.base.launchReserveUsd, result.launchReserveUsd, money],
+  ]) {
+    const row = element('tr');
+    const title = element('th', label);
+    title.setAttribute('scope', 'row');
+    row.append(title, element('td', format(a)), element('td', format(b)));
+    rows.append(row);
+  }
+  get('marginFloor').textContent = count(result.marginPaying);
+  get('marginPolicy').textContent = percent(Math.max(input.minimumMarginPct, proposal.minimumMarginPct)) +
+    ' expected and ' + percent(stressPolicy.marginPct) + ' at heavy use.';
+  get('parityFloor').textContent = count(result.parityPaying);
+  const change = result.parityPaying === null ? null : result.parityPaying - input.paying;
+  get('parityChange').textContent = result.parityPaying === null ? 'Unattainable with this household count.' :
+    change === 0 ? 'Keep the current paying household count.' :
+      count(Math.abs(change)) + (change < 0 ? ' fewer' : ' more') +
+      (Math.abs(change) === 1 ? ' payer' : ' payers') + ' than the current plan.';
+  get('profitDifference').textContent = result.profitChangeUsd === 0 ? 'Expected monthly profit is unchanged.' :
+    'Expected monthly profit ' + (result.profitChangeUsd < 0 ? 'falls by ' : 'rises by ') +
+      money(Math.abs(result.profitChangeUsd)) + '.';
+  get('demandDecision').textContent = !result.meetsMargins ?
+    'The smaller plan falls short of at least one margin target.' :
+    result.preservesProfit ? 'The smaller plan meets both margins and keeps at least the current profit.' :
+      'The smaller plan meets both margins, but earns less than the current plan.';
 }
 
 function renderFree(input) {
@@ -319,6 +425,7 @@ function render() {
     percent(range.minimumMarginPct) + ' expected and ' + percent(range.stressMarginPct) +
     ' heavy-use margin targets. Each price saves money over twelve monthly payments.';
   ratesAndAlternatives(input, data);
+  compareDemand(input, data);
   plot(input, data);
   get('decision').textContent = main.targetPaying === null ?
     'The target margin is out of reach at this scale. Try lower costs or a different price.' :
@@ -383,6 +490,7 @@ if (isCustom) {
   get('intro').textContent = 'Illustrative rates and household counts. Change the assumptions to test a plan. This calculator cannot enable billing.';
 }
 get('reset').addEventListener('click', () => {
+  changedAlternative.clear();
   for (const [key, field] of controls) field.value = initial[key] ?? freeExample[key];
   render();
 });
