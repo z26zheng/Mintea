@@ -94,6 +94,12 @@ test('Stripe checkout, recovery, coverage and management round-trip through the 
           assert.deepEqual(response.body, { received: true });
         };
 
+        await control({ kind: 'price_tax', taxBehavior: 'inclusive' });
+        assert.equal((await status(readers.newcomer, secondHome)).available, false);
+        assert.equal((await buy(readers.newcomer, secondHome)).status, 409);
+        assert.equal((await control({ kind: 'stats' })).checkoutAttempts.length, 0);
+        await control({ kind: 'price_tax', taxBehavior: 'exclusive' });
+
         const free = await status();
         assert.equal(free.status, 'free');
         assert.equal(free.available, true);
@@ -143,6 +149,8 @@ test('Stripe checkout, recovery, coverage and management round-trip through the 
           assert.equal(attempt.cancelUrl, attempt.successUrl);
         }
 
+        // The fake provider captures the base price plus tax with Canadian billing
+        // and US shipping. Mintea grants coverage at the unchanged base plan price.
         const paid = await control({ kind: 'paid', sessionId: paidId });
         await deliver(paid);
         const active = await status();

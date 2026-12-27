@@ -23,6 +23,7 @@ const env = {
 const get = name => env[name];
 const price = (id, amount, interval) => ({
   id, type: 'recurring', livemode: true, active: true, billing_scheme: 'per_unit', currency: 'usd',
+  tax_behavior: 'exclusive',
   unit_amount: amount, recurring: { interval, interval_count: 1, usage_type: 'licensed', trial_period_days: null },
 });
 const prices = new Map([
@@ -37,7 +38,9 @@ const idempotency = new Map();
 let loseNextCreate = false;
 let eventSequence = 0;
 const tax = { enabled: true, status: 'complete' };
+const taxCents = 42;
 const us = { address: { country: 'US' } };
+const foreignBilling = { address: { country: 'CA' } };
 const fake = {
   webhooks: Stripe.webhooks,
   prices: { retrieve: id => prices.get(id) },
@@ -64,8 +67,9 @@ const fake = {
         id, metadata: input.metadata, livemode: true, mode: 'subscription', status: 'open', subscription: null,
         client_reference_id: input.client_reference_id, expires_at: input.expires_at, created: Math.floor(Date.now() / 1000),
         url: `https://checkout.stripe.com/c/pay/${id}#local_fixture`, recovered_from: null,
-        amount_subtotal: sku.unit_amount, currency: 'usd', total_details: { amount_discount: 0 },
-        automatic_tax: tax, customer_details: us, collected_information: { shipping_details: us },
+        amount_subtotal: sku.unit_amount, amount_total: sku.unit_amount + taxCents, currency: 'usd',
+        total_details: { amount_discount: 0, amount_tax: taxCents, amount_shipping: 0 },
+        automatic_tax: tax, customer_details: foreignBilling, collected_information: { shipping_details: us },
         line_items: { data: [{ price: sku, quantity: 1 }], has_more: false },
       };
       sessions.set(id, session);
@@ -109,6 +113,7 @@ function completeCheckout(session) {
   const itemId = 'si_' + suffix;
   const sku = session.line_items.data[0].price;
   const cents = sku.unit_amount;
+  const total = cents + taxCents;
   const start = Math.floor(Date.now() / 1000);
   const end = start + (sku.recurring.interval === 'month' ? 30 : 365) * 86_400;
   Object.assign(session, { status: 'complete', subscription: subscriptionId, customer, payment_status: 'paid' });
@@ -125,19 +130,20 @@ function completeCheckout(session) {
       id: invoiceId, livemode: true, status: 'paid', test_clock: null, collection_method: 'charge_automatically',
       billing_reason: 'subscription_create', currency: 'usd', automatic_tax: tax,
       parent: { type: 'subscription_details', subscription_details: { subscription: subscriptionId } },
-      customer, customer_address: us.address, shipping_cost: null, subtotal: cents, total: cents,
-      amount_paid: cents, amount_due: cents, amount_remaining: 0, discounts: [], total_discount_amounts: [],
+      customer, customer_address: foreignBilling.address, customer_shipping: us, shipping_cost: null,
+      subtotal: cents, total_excluding_tax: cents, total_taxes: [{ amount: taxCents, tax_behavior: 'exclusive' }], total,
+      amount_paid: total, amount_due: total, amount_remaining: 0, discounts: [], total_discount_amounts: [],
       lines: { has_more: false, data: [{ currency: 'usd', quantity: 1, pricing: { price_details: { price: sku.id } },
         parent: { type: 'subscription_item_details', subscription_item_details: {
           subscription: subscriptionId, subscription_item: itemId, proration: false,
         } }, period: { start, end } }] },
     },
-    payment: { livemode: true, invoice: invoiceId, status: 'paid', currency: 'usd', amount_paid: cents,
+    payment: { livemode: true, invoice: invoiceId, status: 'paid', currency: 'usd', amount_paid: total,
       payment: { type: 'payment_intent', payment_intent: intentId } },
-    intent: { id: intentId, livemode: true, status: 'succeeded', currency: 'usd', amount_received: cents,
+    intent: { id: intentId, livemode: true, status: 'succeeded', currency: 'usd', amount_received: total,
       customer, latest_charge: chargeId },
     charge: { id: chargeId, livemode: true, status: 'succeeded', currency: 'usd', paid: true, captured: true,
-      amount_captured: cents, refunded: false, amount_refunded: 0, disputed: false,
+      amount_captured: total, refunded: false, amount_refunded: 0, disputed: false,
       payment_intent: intentId, customer, payment_method_details: { type: 'card' } },
   });
 }
@@ -157,9 +163,13 @@ const serve = handler(async req => {
   if (!stripe) throw new Error('Fictional Stripe fixture could not configure the adapter');
   if (path === '/fixture') {
     if (req.headers.get('X-Fixture-Control') !== Deno.env.get('STRIPE_FIXTURE_CONTROL')) throw new HttpError(403, 'Fixture control unavailable');
-    const { kind, enabled, sessionId } = await req.json();
+    const { kind, enabled, sessionId, taxBehavior } = await req.json();
     if (kind === 'lose_next') { loseNextCreate = true; return json({ ok: true }); }
     if (kind === 'sales') { env.MINTEA_CONNECT_STRIPE_SALES = String(enabled); return json({ ok: true }); }
+    if (kind === 'price_tax' && ['exclusive', 'inclusive'].includes(taxBehavior)) {
+      prices.get(env.MINTEA_STRIPE_MONTHLY_PRICE).tax_behavior = taxBehavior;
+      return json({ ok: true });
+    }
     if (kind === 'stats') return json({ checkoutAttempts, portalRequests, sessions: [...sessions.keys()] });
     const session = sessions.get(sessionId);
     if (!session) throw new HttpError(404, 'Fictional Checkout is missing');

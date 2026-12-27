@@ -61,6 +61,7 @@ export function readBinding(metadata: Stripe.Metadata | null | undefined): Bindi
 export function priceMatches(price: Stripe.Price, offer: Offer, forSale = false): boolean {
   return price.id === offer.id && price.livemode === true && (!forSale || price.active === true) &&
     price.type === 'recurring' && price.billing_scheme === 'per_unit' && price.currency === 'usd' &&
+    price.tax_behavior === 'exclusive' &&
     price.unit_amount === offer.cents && price.recurring?.interval === offer.interval &&
     price.recurring.interval_count === 1 && price.recurring.usage_type === 'licensed' &&
     price.recurring.trial_period_days == null;
@@ -113,8 +114,9 @@ function paidInvoiceTerm(
   const line = invoice.lines?.data[0];
   const lineParent = line?.parent;
   const priceDetail = line?.pricing?.price_details;
-  const billingCountry = invoice.customer_address?.country;
-  const taxCountry = invoice.customer_shipping?.address?.country ?? billingCountry;
+  const taxCountry = invoice.customer_shipping?.address?.country ?? invoice.customer_address?.country;
+  const taxes = invoice.total_taxes ?? [];
+  const taxAmount = taxes.reduce((sum, { amount }) => sum + amount, 0);
   if (
     invoiceSubscription(invoice) !== subscription.id || invoice.status !== 'paid' ||
     stripeId(invoice.customer, 'cus_') !== stripeId(subscription.customer, 'cus_') ||
@@ -122,9 +124,11 @@ function paidInvoiceTerm(
     (invoice.billing_reason !== 'subscription_create' && invoice.billing_reason !== 'subscription_cycle') ||
     invoice.currency !== 'usd' || invoice.automatic_tax?.enabled !== true ||
     invoice.automatic_tax.status !== 'complete' ||
-    taxCountry !== 'US' || (billingCountry != null && billingCountry !== 'US') ||
-    invoice.subtotal !== offer.cents || (invoice.shipping_cost?.amount_total ?? 0) !== 0 ||
-    invoice.total < offer.cents || invoice.amount_paid !== invoice.total || invoice.amount_due !== invoice.total ||
+    taxCountry !== 'US' || (invoice.shipping_cost?.amount_total ?? 0) !== 0 ||
+    invoice.subtotal !== offer.cents || invoice.total_excluding_tax !== offer.cents ||
+    taxes.some(({ amount, tax_behavior }) => tax_behavior !== 'exclusive' || !Number.isSafeInteger(amount) || amount < 0) ||
+    !Number.isSafeInteger(invoice.total) || invoice.total !== offer.cents + taxAmount ||
+    invoice.amount_paid !== invoice.total || invoice.amount_due !== invoice.total ||
     invoice.amount_remaining !== 0 || invoice.discounts.length ||
     invoice.total_discount_amounts?.some(({ amount }) => amount !== 0) ||
     !line || invoice.lines.has_more || invoice.lines.data.length !== 1 || line.currency !== 'usd' ||
@@ -268,9 +272,12 @@ export async function subscriptionOutcome(
   ) return ignored;
   const purchasedAt = isoSeconds(subscription.start_date);
   if (!purchasedAt) return ignored;
+  const taxAmount = session.total_details?.amount_tax;
   const eligible = session.currency === 'usd' &&
     session.amount_subtotal === offer.cents && session.total_details?.amount_discount === 0 &&
-    session.customer_details?.address?.country === 'US' &&
+    (session.total_details?.amount_shipping ?? 0) === 0 &&
+    typeof taxAmount === 'number' && Number.isSafeInteger(taxAmount) && taxAmount >= 0 &&
+    Number.isSafeInteger(session.amount_total) && session.amount_total === offer.cents + taxAmount &&
     session.collected_information?.shipping_details?.address.country === 'US' &&
     session.automatic_tax?.enabled === true && session.automatic_tax.status === 'complete';
   const item = subscriptionItem(subscription, offer);

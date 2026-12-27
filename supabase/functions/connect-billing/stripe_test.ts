@@ -35,11 +35,12 @@ const metadata = {
   mintea_cadence: 'monthly',
 };
 
-function fixture(cadence: 'monthly' | 'annual' = 'monthly') {
+function fixture(cadence: 'monthly' | 'annual' = 'monthly', { taxAmount = 0, billingCountry = 'US' } = {}) {
   const priceId = cadence === 'monthly' ? settings.MINTEA_STRIPE_MONTHLY_PRICE : settings.MINTEA_STRIPE_ANNUAL_PRICE;
   const paidThrough = cadence === 'monthly' ? '2027-02-01T00:00:00.000Z' : '2028-01-01T00:00:00.000Z';
   const periodEnd = second(paidThrough);
   const cents = cadence === 'monthly' ? 499 : 4999;
+  const total = cents + taxAmount;
   const price = (id: string, amount: number, interval: string) => ({
     id,
     type: 'recurring',
@@ -48,6 +49,7 @@ function fixture(cadence: 'monthly' | 'annual' = 'monthly') {
     billing_scheme: 'per_unit',
     currency: 'usd',
     unit_amount: amount,
+    tax_behavior: 'exclusive' as Stripe.Price['tax_behavior'],
     recurring: { interval, interval_count: 1, usage_type: 'licensed', trial_period_days: null as number | null },
   });
   const prices: Record<string, ReturnType<typeof price>> = {
@@ -79,8 +81,9 @@ function fixture(cadence: 'monthly' | 'annual' = 'monthly') {
     payment_status: 'paid',
     currency: 'usd',
     amount_subtotal: cents,
-    total_details: { amount_discount: 0 },
-    customer_details: { address: { country: 'US' } },
+    amount_total: total,
+    total_details: { amount_discount: 0, amount_tax: taxAmount, amount_shipping: 0 },
+    customer_details: { address: { country: billingCountry } },
     collected_information: { shipping_details: { address: { country: 'US' } } },
     automatic_tax: { enabled: true, status: 'complete' },
     url: `https://checkout.stripe.com/c/pay/${sessionId}#fixture`,
@@ -126,12 +129,15 @@ function fixture(cadence: 'monthly' | 'annual' = 'monthly') {
     automatic_tax: { enabled: true, status: 'complete' },
     parent: { type: 'subscription_details', subscription_details: { subscription: subscriptionId } },
     customer: customerId,
-    customer_address: { country: 'US' },
+    customer_address: { country: billingCountry },
+    customer_shipping: { address: { country: 'US' } },
     shipping_cost: null,
     subtotal: cents,
-    total: cents,
-    amount_paid: cents,
-    amount_due: cents,
+    total_excluding_tax: cents,
+    total_taxes: taxAmount ? [{ amount: taxAmount, tax_behavior: 'exclusive' }] : [],
+    total,
+    amount_paid: total,
+    amount_due: total,
     amount_remaining: 0,
     discounts: [] as string[],
     total_discount_amounts: [] as Array<{ amount: number }>,
@@ -154,7 +160,7 @@ function fixture(cadence: 'monthly' | 'annual' = 'monthly') {
     invoice: invoiceId,
     status: 'paid',
     currency: 'usd',
-    amount_paid: cents,
+    amount_paid: total,
     payment: { type: 'payment_intent', payment_intent: paymentId },
   };
   const intent = {
@@ -162,7 +168,7 @@ function fixture(cadence: 'monthly' | 'annual' = 'monthly') {
     livemode: true,
     status: 'succeeded',
     currency: 'usd',
-    amount_received: cents,
+    amount_received: total,
     customer: customerId,
     latest_charge: chargeId,
   };
@@ -173,7 +179,7 @@ function fixture(cadence: 'monthly' | 'annual' = 'monthly') {
     currency: 'usd',
     paid: true,
     captured: true,
-    amount_captured: cents,
+    amount_captured: total,
     refunded: false,
     amount_refunded: 0,
     disputed: false,
@@ -393,6 +399,9 @@ Deno.test('mismatched Stripe SKUs, unsafe portal settings, expiration, and URL o
       (v: ReturnType<typeof fixture>) => {
         v.prices.price_annual_fixture.livemode = false;
       },
+      ...(['inclusive', 'unspecified', null] as const).map(taxBehavior => (v: ReturnType<typeof fixture>) => {
+        v.prices.price_annual_fixture.tax_behavior = taxBehavior;
+      }),
       (v: ReturnType<typeof fixture>) => {
         v.portal.features.subscription_update.enabled = true;
       },
@@ -535,6 +544,51 @@ Deno.test('paid coverage requires one matching captured card charge and uses the
   }
 });
 
+Deno.test('exclusive tax and US shipping verify for a payer with a foreign billing address', async () => {
+  for (const cadence of ['monthly', 'annual'] as const) {
+    const view = fixture(cadence, { taxAmount: 42, billingCountry: 'CA' });
+    const checkout = await signed('checkout.session.completed', { id: sessionId });
+    assert.equal(event(await view.adapter.webhook(checkout.raw, checkout.signature)).paidThrough, view.paidThrough);
+
+    const start = second(view.paidThrough);
+    const nextEnd = cadence === 'monthly' ? '2027-03-01T00:00:00.000Z' : '2029-01-01T00:00:00.000Z';
+    const end = second(nextEnd);
+    const observedAt = start + 3600;
+    view.time(observedAt * 1000);
+    view.subscription.items.data[0].current_period_start = start;
+    view.subscription.items.data[0].current_period_end = end;
+    const invoice = structuredClone(view.invoice);
+    invoice.id = 'in_renewal_fixture';
+    invoice.billing_reason = 'subscription_cycle';
+    invoice.lines.data[0].period = { start, end };
+    view.setLatest(invoice);
+    view.payment.invoice = invoice.id;
+    view.payment.payment.payment_intent = view.intent.id = 'pi_renewal_fixture';
+    view.intent.latest_charge = view.charge.id = 'ch_renewal_fixture';
+    view.charge.payment_intent = view.intent.id;
+    const renewal = await signed('invoice.paid', { id: invoice.id }, true, observedAt);
+    assert.equal(event(await view.adapter.webhook(renewal.raw, renewal.signature)).paidThrough, nextEnd);
+  }
+});
+
+Deno.test('Stripe payments must match the exclusive tax and confirmed charge totals', async () => {
+  for (const mutate of [
+    (v: ReturnType<typeof fixture>) => { v.checkout.amount_total -= 1; },
+    (v: ReturnType<typeof fixture>) => { v.checkout.total_details.amount_shipping = 1; },
+    (v: ReturnType<typeof fixture>) => { v.invoice.total_excluding_tax -= 1; },
+    (v: ReturnType<typeof fixture>) => { v.invoice.total_taxes[0].tax_behavior = 'inclusive'; },
+    (v: ReturnType<typeof fixture>) => { v.invoice.total_taxes[0].amount -= 1; },
+    (v: ReturnType<typeof fixture>) => { v.invoice.total_taxes = []; },
+    (v: ReturnType<typeof fixture>) => { v.charge.amount_captured -= 1; },
+  ]) {
+    const view = fixture('monthly', { taxAmount: 42 });
+    mutate(view);
+    const result = await view.inspect();
+    if (result.kind === 'event') assert.equal(result.event.paidThrough, null);
+    else assert.equal(result.kind, 'ignored');
+  }
+});
+
 Deno.test('only cancellation or an expired incomplete subscription proves Stripe cannot bill again', async () => {
   for (
     const [status, closed] of [
@@ -564,7 +618,7 @@ Deno.test('wrong subjects, paid outside the US, and fake or unpaid periods never
         v.checkout.livemode = false;
       },
       (v: ReturnType<typeof fixture>) => {
-        v.checkout.customer_details.address.country = 'CA';
+        v.invoice.customer_shipping.address.country = 'CA';
       },
       (v: ReturnType<typeof fixture>) => {
         v.checkout.collected_information.shipping_details.address.country = 'CA';
