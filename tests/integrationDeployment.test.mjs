@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clientFunctions, origin, release } from '../scripts/verify-production-readiness.mjs';
+import { clientFunctions, connectFunctions, origin, release } from '../scripts/verify-production-readiness.mjs';
 import { inspectDeployment } from '../scripts/check-integration-deployment.mjs';
 
 const sha = 'a4bd6100'.repeat(5);
@@ -48,6 +48,7 @@ test('reads a public release marker around the complete worker inventory and rep
   });
   assert.equal(result.workers['native-push-dispatch'], 'matched');
   assert.equal(result.workers['notification-email-feedback'], 'matched');
+  assert.deepEqual(connectFunctions.map((name) => result.workers[name]), ['matched', 'matched', 'matched']);
   assert.doesNotMatch(JSON.stringify(result), /never-echo|publishable|https:|aaaa|a4bd6100/);
 });
 

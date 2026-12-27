@@ -9,7 +9,7 @@ import { FunctionRegion } from '@supabase/supabase-js';
 import { ignoreLegacyProduction } from '../scripts/ignore-legacy-production.mjs';
 import { ledgerReadySql } from '../scripts/local-ledger-fixture.mjs';
 import { bankCutoverFunctions, checkRegions, confirmRevision, deployBackend, edgeRegions, readUpgradeState, releasedSchemaSql } from '../scripts/deploy-backend.mjs';
-import { checkWorkers, clientFunctions, legacyFunctions, origin, ready, release, releaseRevision, waitForRelease } from '../scripts/verify-production-readiness.mjs';
+import { checkWorkers, clientFunctions, connectFunctions, legacyFunctions, origin, ready, release, releaseRevision, waitForRelease } from '../scripts/verify-production-readiness.mjs';
 import { scenario as householdScenario, asUser, owner, home, cash, rows } from './support/household.mjs';
 
 const previousBillRelease = '20261224070000';
@@ -935,18 +935,37 @@ test('registration release verifies the Auth trigger and status permissions with
     }
   }));
 
-test('each deployed Edge entry point has exactly one release probe', () => {
+function assertConnectGatewayAuth(config) {
+  for (const [name, verifyJwt] of [
+    ['connect-billing', true],
+    ['connect-balance', true],
+    ['connect-billing-webhook', false],
+  ]) {
+    const sections = config.split(`\n[functions.${name}]\n`);
+    assert.equal(sections.length, 2, name);
+    const settings = sections[1].split('\n[', 1)[0];
+    assert.equal(settings.match(/^verify_jwt[ \t]*=[ \t]*(true|false)$/m)?.[1], String(verifyJwt), name);
+  }
+}
+
+test('each deployed Edge entry point is in the release inventory with its expected Connect gateway policy', () => {
   const directory = 'supabase/functions';
   const functions = readdirSync(directory).filter((name) => existsSync(join(directory, name, 'index.ts')));
   assert.deepEqual([...clientFunctions].sort(), functions.sort());
   for (const name of ['notification-email-feedback', 'native-push-dispatch']) {
     assert.match(readFileSync(join(directory, name, 'index.ts'), 'utf8'), /Deno\.serve\(withServicePreflight\(/);
   }
+  for (const name of connectFunctions) {
+    assert.ok(!legacyFunctions.includes(name));
+    assert.match(readFileSync(join(directory, name, 'index.ts'), 'utf8'), /Deno\.serve\(handler\(/);
+  }
+  assertConnectGatewayAuth(readFileSync('supabase/config.toml', 'utf8'));
 });
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
   assert.ok(release >= connectBillingRelease);
   const observed = [];
+  const authProbes = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
     assert.equal(options.cache, 'no-store');
@@ -955,6 +974,10 @@ test('web promotion verifies the exact schema and all client endpoints without s
       assert.deepEqual(options.headers, { apikey: 'sb_publishable_fixture' });
       return Response.json(version);
     }
+    if (options.method === 'POST') {
+      authProbes.push(url.split('/').at(-1));
+      return new Response(null, { status: 401 });
+    }
     assert.equal(options.method, 'OPTIONS');
     assert.equal(options.headers, undefined);
     observed.push(url.split('/').at(-1));
@@ -962,6 +985,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
   };
   assert.equal(await ready(env, request), true);
   assert.deepEqual(observed, clientFunctions);
+  assert.deepEqual(authProbes.sort(), ['connect-balance', 'connect-billing', 'connect-billing-webhook', 'connect-billing-webhook']);
   let markerReads = 0;
   assert.equal(await ready(env, (url, options) => url.endsWith('/mintea_release_version') && ++markerReads === 2
     ? Response.json(release)
@@ -1042,6 +1066,41 @@ test('web promotion verifies the exact schema and all client endpoints without s
   }, 141, async (ms) => { elapsed += ms; }, () => elapsed), /unavailable/);
   assert.equal(attempts, Math.ceil(timeout / 39000));
   assert.equal(elapsed, timeout);
+});
+
+test('Connect release checks require 401 on empty and untrusted requests without sending a client secret', async () => {
+  const region = 'eu-west-1';
+  for (const [failedWorker, failedAuth] of [
+    [null, null], ['connect-balance', null], ['connect-billing', null],
+    ['connect-billing-webhook', null], ['connect-billing-webhook', 'invalid'],
+  ]) {
+    const calls = [];
+    const result = await checkWorkers(connectFunctions, version, async (url, options) => {
+      const target = new URL(url);
+      const name = target.pathname.split('/').at(-1);
+      assert.equal(target.origin, origin);
+      assert.equal(target.searchParams.get('forceFunctionRegion'), region);
+      assert.equal(options.headers['x-region'], region);
+      if (options.method === 'OPTIONS') {
+        return new Response(null, { headers: { ...clientHeaders, 'x-sb-edge-region': region } });
+      }
+      assert.equal(options.method, 'POST');
+      assert.equal(options.credentials, 'omit');
+      assert.equal(options.body, '{}');
+      const authorization = options.headers.authorization;
+      assert.deepEqual(options.headers, authorization === undefined
+        ? { 'x-region': region, 'content-type': 'application/json' }
+        : { 'x-region': region, 'content-type': 'application/json', authorization: 'Bearer mintea-release-probe-invalid' });
+      calls.push([name, authorization ?? null]);
+      const unexpected = failedWorker === name && (authorization === undefined ? null : 'invalid') === failedAuth;
+      return new Response(null, { status: unexpected ? 200 : 401 });
+    }, region);
+    assert.equal(result, failedWorker === null);
+    assert.deepEqual(calls.sort(), [
+      ['connect-balance', null], ['connect-billing', null], ['connect-billing-webhook', null],
+      ['connect-billing-webhook', 'Bearer mintea-release-probe-invalid'],
+    ]);
+  }
 });
 
 test('the drain requires each SDK region to serve its new handlers locally', async () => {
@@ -1246,6 +1305,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         }
       } else {
         const shared = join(base, 'functions', '_shared');
+        assertConnectGatewayAuth(readFileSync(join(base, 'config.toml'), 'utf8'));
         assert.ok(readFileSync(join(shared, 'release.ts'), 'utf8').includes(version));
         assert.ok(readFileSync(join(shared, 'http.ts'), 'utf8').includes("'X-Mintea-Release': workerRelease"));
         for (const name of clientFunctions) {
