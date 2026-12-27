@@ -149,6 +149,20 @@ test('late evidence for a removed login keeps one charge through this window onl
   assert.throws(() => replay([...removed, pair(1, 2, 3)]), /correlation login/);
 });
 
+test('a confirmed Link removal reaches the saved login only with exact same-Item evidence', () => {
+  const start = [link(1), exchange(2), save(2, 1), resolve(1, 'removed')];
+  const proof = pair(1, 2);
+  const report = replay([...start, repair(1), proof, repair(1), remove(1), proof, newWindow(2), proof]);
+  assert.deepEqual(decisions(report).slice(4), ['same-login', 'pair-settled', 'login-unavailable',
+    'existing-outcome', 'existing-pair', 'window-opened', 'existing-pair']);
+  assert.deepEqual(held(report.steps[4]), [1, 1, 2]);
+  assert.deepEqual(held(report.steps[5]), [0, 1, 1]);
+  assert.deepEqual(held(report.steps[8]), [0, 1, 1]);
+  assert.deepEqual(held(report.steps.at(-1)), [0, 0, 0]);
+  assert.throws(() => replay([...start, pair(1, 2, 2)]), /correlation login/);
+  assert.throws(() => replay([...start, newWindow(2), proof]), /correlation window/);
+});
+
 test('pairing requires positive evidence and a saved exchange following the exact Link attempt', () => {
   const admitted = [link(1), exchange(2)];
   const saved = [...admitted, save(2, 1)];

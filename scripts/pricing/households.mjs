@@ -453,31 +453,32 @@ export function coversObservedAcquisitionReserve(input, { replacementStarts, mon
 // The two limits are independent negotiations. Raise one unit price at
 // a time, keeping the other fixed. Rounding up a quoted rate could turn
 // a failing offer into an apparent pass, so search units of $0.0001.
+function bankRateCeiling(plan, key) {
+  const feasible = units => {
+    const test = { ...plan, [key]: units / 10000 };
+    return scenario(test).meetsTarget && stressScenario(test).meetsTarget;
+  };
+  if (!feasible(1)) return null;
+  let low = 1;
+  let high = fieldSpec(key).max * 10000;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (feasible(middle)) low = middle;
+    else high = middle - 1;
+  }
+  return low / 10000;
+}
+
 export function bankRateCeilings(input) {
   validateScenario(input);
   if (costIssues(input).length) return { reason: 'missing_costs' };
   if (!input.paying) return { reason: 'no_subscribers' };
   const plan = withMarginFloor(input);
-  function ceiling(key) {
-    const feasible = units => {
-      const test = { ...plan, [key]: units / 10000 };
-      return scenario(test).meetsTarget && stressScenario(test).meetsTarget;
-    };
-    if (!feasible(1)) return null;
-    let low = 1;
-    let high = fieldSpec(key).max * 10000;
-    while (low < high) {
-      const middle = Math.ceil((low + high) / 2);
-      if (feasible(middle)) low = middle;
-      else high = middle - 1;
-    }
-    return low / 10000;
-  }
   const base = scenario(plan);
   const stress = stressScenario(plan);
   return {
-    itemUsd: ceiling('itemUsd'),
-    callUsd: plan.monthlyBillableCallsCap || plan.extraCalls ? ceiling('callUsd') : null,
+    itemUsd: bankRateCeiling(plan, 'itemUsd'),
+    callUsd: plan.monthlyBillableCallsCap || plan.extraCalls ? bankRateCeiling(plan, 'callUsd') : null,
     sponsoredItems: Math.min(base.additionalItemsAtTarget ?? 0, stress.additionalItemsAtTarget ?? 0),
   };
 }
@@ -522,7 +523,7 @@ export function connectionCapacity(input) {
     allNewStressProfitUsd: stress.profitUsd, allNewStressMarginPct: stress.marginPct,
     allNewReserveUsd: stress.launchReserveUsd, allNewMeetsMargins: meets(allNew, false),
     allNewStressMeetsTarget: stress.meetsTarget,
-    allNewReserveCovered: stress.reserveCovered, allNewRateCeilingUsd: bankRateCeilings(allNew).itemUsd,
+    allNewReserveCovered: stress.reserveCovered, allNewRateCeilingUsd: bankRateCeiling(allNew, 'itemUsd'),
   };
 }
 

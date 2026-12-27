@@ -116,16 +116,16 @@ export function replayConnectLogins(input) {
     // separate reconciliation of both windows.
     if (!settled) {
       expect(link.window === window, 'correlation window');
-      // A saved Item removed in this window still occupies its billed slot.
-      // Share that hold as-is so pairing cannot renew it or refund it early.
       expect(!link.pairedWith && !exchange.pairedWith && link.outcome !== 'not-dispatched' &&
-        exchange.outcome === 'saved' && link.hold.removedIn === undefined, 'correlation outcome');
+        exchange.outcome === 'saved', 'correlation outcome');
     }
     expect(logins.get(event.login) === exchange.hold, 'correlation login');
     if (settled) return 'existing-pair';
 
-    // Only the provider holds consolidate. The customer seat stays with the
-    // original exchange, and earlier admission decisions remain unchanged.
+    // Confirmed same-Item evidence also identifies a remote removal recorded
+    // against the original Link. Preserve a removal from either side without
+    // reviving the login or refunding its billed slot before rollover.
+    if (link.hold.removedIn !== undefined) exchange.hold.removedIn = link.hold.removedIn;
     link.hold = exchange.hold;
     link.pairedWith = event.exchangeAttempt;
     exchange.pairedWith = event.linkAttempt;
