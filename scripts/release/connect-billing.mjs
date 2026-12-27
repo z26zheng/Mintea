@@ -162,7 +162,9 @@ export function connectBillingGuard(migrationDigest) {
           select 1 from pg_catalog.pg_trigger t where t.tgrelid = to_regclass(expected.relation)
             and t.tgname = expected.name and t.tgfoid = to_regprocedure(expected.handler)
             and t.tgtype = expected.trigger_type and t.tgenabled in ('O','A')
-            and not t.tgisinternal and t.tgqual is null and t.tgnargs = 0
+            and not t.tgisinternal and t.tgqual is null and t.tgnargs = 0 and t.tgattr = ''::int2vector
+            and t.tgconstraint = 0 and not t.tgdeferrable and not t.tginitdeferred
+            and t.tgoldtable is null and t.tgnewtable is null
       ))
     ))
   `;
