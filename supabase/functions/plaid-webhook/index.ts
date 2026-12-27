@@ -10,11 +10,8 @@
  */
 import type { JWK } from 'npm:jose@5.10.0';
 import { handler, json } from '../_shared/http.ts';
-import { plaid } from '../_shared/plaid.ts';
-import {
-  parsePlaidEnvironment,
-  type PlaidEnvironment,
-} from '../_shared/plaidEnvironment.ts';
+import { preparePlaidRequest } from '../_shared/plaid.ts';
+import { parsePlaidEnvironment } from '../_shared/plaidEnvironment.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 import {
   syncCachedBalances,
@@ -22,7 +19,8 @@ import {
   syncTransactions,
 } from '../_shared/sync.ts';
 import { handlePlaidLinkWebhook, type LinkWebhookFields } from './linkConfirmation.ts';
-import { createPlaidWebhookVerifier } from './verification.ts';
+import { createPlaidWebhookVerifier, verificationFailure } from './verification.ts';
+import { createPlaidKeyLookup } from './verificationKeys.ts';
 
 type WebhookBody = LinkWebhookFields & {
   webhook_type?: string;
@@ -32,35 +30,13 @@ type WebhookBody = LinkWebhookFields & {
   consent_expiration_time?: string | null;
 };
 
-// Keyed by environment as well as key id: the two environments issue different
-// keys and a `kid` collision across them would otherwise verify a sandbox
-// webhook against a production key, or the reverse. Cache in-flight lookups
-// as well so concurrent deliveries for an unknown key share the same request.
-const keyCache = new Map<string, Promise<JWK>>();
-
-async function verificationKey(
-  keyId: string,
-  environment: PlaidEnvironment,
-): Promise<JWK> {
-  const cacheKey = `${environment}:${keyId}`;
-  const cached = keyCache.get(cacheKey);
-  if (cached) return cached;
-
-  const lookup = plaid<{ key: JWK }>(
-    '/webhook_verification_key/get',
-    { key_id: keyId },
-    environment,
-  ).then(({ key }) => key);
-  keyCache.set(cacheKey, lookup);
-  try {
-    return await lookup;
-  } catch (error) {
-    keyCache.delete(cacheKey);
-    throw error;
-  }
-}
-
-const isFromPlaid = createPlaidWebhookVerifier(verificationKey);
+const verificationKey = createPlaidKeyLookup(async (keyId, environment) => {
+  const { key } = await preparePlaidRequest<{ key: JWK }>(
+    '/webhook_verification_key/get', { key_id: keyId }, environment, { timeoutMs: 5_000 },
+  )();
+  return key;
+});
+const verifyPlaidWebhook = createPlaidWebhookVerifier(verificationKey);
 
 Deno.serve(
   handler(async (req) => {
@@ -92,7 +68,7 @@ Deno.serve(
     if (!body || typeof body !== 'object' || Array.isArray(body)) return unauthorized();
 
     if (body.webhook_type === 'LINK') {
-      return await handlePlaidLinkWebhook(body, rawBody, token, isFromPlaid, (fingerprints) =>
+      return await handlePlaidLinkWebhook(body, rawBody, token, verifyPlaidWebhook, (fingerprints) =>
         serviceClient().rpc('confirm_plaid_pilot_link', fingerprints));
     }
     if (!body.item_id) return json({ ignored: true });
@@ -115,9 +91,8 @@ Deno.serve(
 
     const plaidEnvironment = parsePlaidEnvironment(item.plaid_environment);
 
-    if (!(await isFromPlaid(token, rawBody, plaidEnvironment))) {
-      return unauthorized();
-    }
+    const rejected = verificationFailure(await verifyPlaidWebhook(token, rawBody, plaidEnvironment));
+    if (rejected) return rejected;
     if (item.disconnect_requested_at) return json({ ignored: true });
 
     const code = body.webhook_code;
