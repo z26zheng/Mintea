@@ -851,6 +851,63 @@ test('a lost Android reply offers one status check, hides transport errors and r
   }
 });
 
+test('offline native deletion status tells the reader to reconnect and preserves any device-plan pause', async () => {
+  const wasOnline = onlineManager.isOnline();
+  const reconnectMessage = 'Connect to the internet to check your deletion status.';
+  try {
+    for (const platform of ['ios', 'android']) {
+      for (const removeFirst of [false, true]) {
+        onlineManager.setOnline(true);
+        const screen = deletionScreen({ platform, profile: { id: 'reader', household_id: planHousehold } });
+        screen.render();
+        await screen.read();
+        if (removeFirst) screen.render()('Switch').onValueChange(true);
+        screen.confirm();
+        screen.setDeleteReply(() => { throw new Error('Lost reply'); });
+        screen.render()('Button', removeFirst ? beforeDelete : 'Delete permanently').onPress();
+        await screen.mutation();
+        await screen.read();
+        const requests = screen.requests.length;
+
+        onlineManager.setOnline(false);
+        screen.render()('Button', 'Check deletion status').onPress();
+        await screen.checkedStatus();
+        assert.equal(screen.render()('ErrorNotice').message, reconnectMessage);
+        assert.equal(screen.requests.length, requests);
+        assert.deepEqual(screen.clearedGenerations, []);
+
+        onlineManager.setOnline(true);
+        screen.render()('Button', 'Check deletion status').onPress();
+        await screen.checkedStatus();
+        assert.equal(screen.render()('ErrorNotice'), undefined);
+        assert.equal(screen.render()('Button', 'Check deletion status'), undefined);
+        assert.deepEqual(screen.clearedGenerations, removeFirst ? ['reader'] : []);
+        assert.equal(screen.writes.length, 1);
+      }
+    }
+  } finally {
+    onlineManager.setOnline(wasOnline);
+  }
+});
+
+test('reopening a paused native deletion review while offline gives reconnect guidance immediately', async () => {
+  const wasOnline = onlineManager.isOnline();
+  try {
+    onlineManager.setOnline(false);
+    const screen = deletionScreen({ platform: 'android' });
+    screen.setRestorePause(async (publish) => publish(true));
+    screen.render();
+    await screen.read();
+    const paused = screen.render();
+    assert.equal(paused('ErrorNotice').message, 'Connect to the internet to check your deletion status.');
+    assert.ok(paused('Button', 'Check deletion status'));
+    assert.deepEqual(screen.requests, []);
+    assert.deepEqual(screen.clearedGenerations, []);
+  } finally {
+    onlineManager.setOnline(wasOnline);
+  }
+});
+
 test('web does not display private error details after an unconfirmed deletion', async () => {
   const screen = deletionScreen();
   screen.render();

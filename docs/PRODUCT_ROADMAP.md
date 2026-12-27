@@ -57,9 +57,9 @@ default is to clear saved copies on this phone after Mintea confirms
 account deletion. If the reply is lost, those copies can remain. Turn on
 **Remove device copies first** to clear them before sending the request.
 They stay removed even if account deletion fails. Changing this choice
-clears the typed confirmation. After a lost reply, use **Check deletion
-status**. If you chose to remove device copies first, the updated app
-remembers that it needs to check even after you restart the phone.
+clears the typed confirmation. After a lost reply, connect to the internet
+and choose **Check deletion status**. If you chose to remove device copies
+first, Mintea remembers the pending check across a restart.
 If deletion has not started, the check stops the old request from
 starting later and lets you save plans again. If it has started, follow
 the recovery steps before saving. Other people who use the phone can still save their plans.

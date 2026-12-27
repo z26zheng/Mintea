@@ -152,7 +152,7 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
   const [confirmation, setRenderedConfirmation] = useState<Confirmation | null>(null);
   const [completed, setCompleted] = useState<CompletedDeletion | null>(null);
   const [removedDeviceCopies, setRemovedDeviceCopies] = useState(false);
-  const [statusError, setStatusError] = useState(false);
+  const [statusError, setStatusError] = useState<'offline' | 'unverified' | null>(null);
   const [statusPending, setStatusPending] = useState(false);
   const [finishError, setFinishError] = useState<'plans' | 'session' | null>(null);
   const [finishing, setFinishing] = useState(false);
@@ -366,6 +366,11 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
   const cleanupUnconfirmed = Platform.OS !== 'web' && !!user && hasUnconfirmedDeviceRemoval(user);
   const hasStatusAction = deviceDeletionStatus === 'unconfirmed' || cleanupUnconfirmed;
   const removalMessage = remove.isError ? deletionErrorMessage(remove.error, hasStatusAction) : null;
+  const reviewOffline = review.isError && review.error?.message === offline;
+  const statusOffline = statusError === 'offline' || (!statusError && hasStatusAction && reviewOffline);
+  const unverifiedStatus = cleanupUnconfirmed ? 'Device plan saving is still paused. Check deletion status again.'
+    : 'Mintea couldn’t verify the result. Check deletion status again.';
+  const statusMessage = statusOffline ? offline : statusError ? unverifiedStatus : null;
 
   function editConfirmation(text: string, cleanup: CleanupChoice, choiceChanged = false) {
     if (!active.current || !sameSessionScope() || submitting.current || checkingStatus.current || busy || !review.data ||
@@ -396,8 +401,12 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
     const before = queries.getQueryState<DeletionReviewResult>(reviewKey);
     const stillCurrent = (state: typeof before) => sameSessionScope() && active.current && !submitting.current &&
       queries.getQueryState(reviewKey) === state;
+    const reportFailure = (error?: unknown) => {
+      const disconnected = !onlineManager.isOnline() || (error instanceof Error && error.message === offline);
+      setStatusError(disconnected ? 'offline' : 'unverified');
+    };
     setConfirmation(null);
-    setStatusError(false);
+    setStatusError(null);
     try {
       if (generation) {
         const recoveryCurrent = () => stillCurrent(before) && getUnconfirmedDeviceRemovalGeneration(user) === generation;
@@ -408,7 +417,7 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
         if (!recoveryCurrent()) return;
         if (!recovery || !isDeletionStatus(recovery.preview) ||
             recovery.canResumeDevicePlanSaving !== !recovery.preview.inProgress) {
-          setStatusError(true);
+          reportFailure();
           return;
         }
         queries.setQueryData<DeletionReviewResult>(reviewKey, { preview: recovery.preview, pauseUnreadable: false });
@@ -421,7 +430,7 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
       // A refetch can resolve with an error result without throwing.
       if (state.status !== 'success' || state.isInvalidated || !state.data || state.data === previous ||
           state.data.pauseUnreadable || !isDeletionStatus(state.data.preview)) {
-        setStatusError(true);
+        reportFailure(state.error);
         return;
       }
       if (state.data.preview.inProgress) return;
@@ -431,8 +440,8 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
       }
       remove.reset();
       clearDeviceDeletion();
-    } catch {
-      if (sameSessionScope() && active.current) setStatusError(true);
+    } catch (error) {
+      if (sameSessionScope() && active.current) reportFailure(error);
     } finally {
       checkingStatus.current = false;
       if (sameSessionScope()) setStatusPending(false);
@@ -503,18 +512,16 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
                     onPress={() => { void checkDeletionStatus(); }} />
                 </View>
               ) : null}
-              {statusError ? <ErrorNotice message={cleanupUnconfirmed
-                ? 'Device plan saving is still paused. Check deletion status again.'
-                : 'Mintea couldn’t verify the result. Check deletion status again.'} /> : null}
+              {statusMessage ? <ErrorNotice message={statusMessage} /> : null}
               {review.data?.pauseUnreadable && !review.isFetching ? (
                 <ErrorNotice message="Couldn’t check device plan saving. Unlock your device and try again." onRetry={refreshReview} />
               ) : null}
-              {removalMessage ? <ErrorNotice message={removalMessage} /> : null}
+              {removalMessage && removalMessage !== statusMessage ? <ErrorNotice message={removalMessage} /> : null}
               {review.isFetching ? (
                 <Text className="text-sm text-ink-600 dark:text-ink-300">Checking your deletion status and bank connections…</Text>
               ) : review.isError || !preview ? (
                 <>
-                  {hasStatusAction ? null : <ErrorNotice message={review.error?.message === offline ? offline : 'Couldn’t check your deletion details.'}
+                  {hasStatusAction ? null : <ErrorNotice message={reviewOffline ? offline : 'Couldn’t check your deletion details.'}
                     onRetry={refreshReview} />}
                   {deletionHelp}
                 </>
