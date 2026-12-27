@@ -5,6 +5,7 @@ import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 
 const migrations = new URL('../supabase/migrations/', import.meta.url);
+const budgetMigration = '20261227150000_limit_receipt_storage.sql';
 const owner = '31000000-0000-4000-8000-000000000001';
 const member = '31000000-0000-4000-8000-000000000002';
 const session = '31000000-0000-4000-8000-000000000003';
@@ -54,6 +55,7 @@ test('receipt metadata and Storage lifecycle follow owner, household, MFA and ac
       create policy test_object_allow on storage.objects using (true) with check (true);
     `);
     for (const file of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) {
+      if (file === budgetMigration) continue;
       let sql = await readFile(new URL(file, migrations), 'utf8');
       if (file === '20260727000100_initial_schema.sql') {
         sql = sql.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
@@ -86,6 +88,11 @@ test('receipt metadata and Storage lifecycle follow owner, household, MFA and ac
     ));
     await assert.rejects(reserve(member), /Transaction not found/);
     const { rows: [{ id }] } = await reserve(owner);
+    await db.exec(await readFile(new URL(budgetMigration, migrations), 'utf8'));
+    const usage = async () => (await db.query('select used_bytes::text from mintea_receipt_budget.policy')).rows[0].used_bytes;
+    const setLimit = (limit) => db.query('update mintea_receipt_budget.policy set activated = true, lifetime_limit_bytes = $1', [limit]);
+    const unavailable = { code: 'MTR02', message: /New receipt uploads are unavailable/ };
+    assert.equal(await usage(), '0');
     await assert.rejects(reserve(owner), /duplicate key/);
     await assert.rejects(asRole(db, 'authenticated', { sub: owner }, () => db.query(
       'select reserve_transaction_receipt($1, $2, $3, $4, $5)', [owner, household, transaction, 'image/png', 25],
@@ -134,9 +141,47 @@ test('receipt metadata and Storage lifecycle follow owner, household, MFA and ac
     `);
     await assert.rejects(reserveGallery(owner, missingRequest), { code: '55000', message: /could not be verified/ });
     await db.exec('drop trigger test_skip_receipt_request on receipt_upload_requests; drop function test_skip_receipt_request()');
+    // A pre-upgrade reservation can finish, and new reservations cost nothing
+    // until the private policy is activated.
+    await db.exec('begin');
+    try {
+      assert.equal((await reserveGallery(owner)).phase, 'reserved');
+      assert.equal(await usage(), '0');
+    } finally {
+      await db.exec('rollback');
+    }
+    await setLimit(26);
+
+    await db.exec('begin');
+    try {
+      // Reach the bigint boundary without overflowing, then roll back both the
+      // debit and the idempotency marker from the reservation.
+      await setLimit('9223372036854775807');
+      await db.exec('update mintea_receipt_budget.policy set used_bytes = 9223372036854775781');
+      const trial = await reserveGallery(owner);
+      assert.equal(trial.phase, 'reserved');
+      assert.equal(await usage(), '9223372036854775807');
+      await setLimit(0);
+      assert.deepEqual(await reserveGallery(owner), { receipt_id: trial.receipt_id, phase: 'uploading' });
+      await assert.rejects(db.query("select * from reserve_transaction_receipt_upload_v2($1,$2,$3,'image/png',1,$4,$5)",
+        [owner, household, transaction, missingRequest, 'a'.repeat(64)]), unavailable);
+    } finally {
+      await db.exec('rollback');
+    }
+    assert.equal(await usage(), '0');
+    assert.deepEqual((await db.query('select request_id from receipt_upload_requests')).rows, []);
+
     const added = await reserveGallery(owner);
     assert.equal(added.phase, 'reserved');
     assert.notEqual(added.receipt_id, id);
+    assert.equal(await usage(), '26');
+    await assert.rejects(reserveGallery(owner, missingRequest, 1), unavailable);
+    assert.deepEqual((await db.query('select request_id from receipt_upload_requests')).rows, [{ request_id: receiptRequest }]);
+    await db.query(`insert into transaction_receipts (id,transaction_id,household_id,owner_user_id,content_type,size_bytes,legacy_primary)
+      values ($1,$2,$3,$4,'image/png',26,false) on conflict (id) do nothing`, [added.receipt_id, transaction, household, owner]);
+    assert.equal(await usage(), '26');
+    await assert.rejects(db.query('update transaction_receipts set size_bytes = 25 where id = $1', [added.receipt_id]),
+      { code: '23514', message: /reserved receipt size/ });
     assert.deepEqual(await reserveGallery(owner), { receipt_id: added.receipt_id, phase: 'uploading' });
     await assert.rejects(reserveGallery(owner, receiptRequest, 27), /already in use/);
     await assert.rejects(reserveGallery(owner, receiptRequest, 26, 'b'.repeat(64)), { code: '40001', message: /another file/ });
@@ -145,6 +190,25 @@ test('receipt metadata and Storage lifecycle follow owner, household, MFA and ac
     assert.deepEqual(await reserveGallery(owner), { receipt_id: added.receipt_id, phase: 'available' });
     await assert.rejects(reserveGallery(owner, receiptRequest, 26, 'b'.repeat(64)), { code: '40001', message: /another file/ });
     assert.deepEqual(await reserveGallery(owner), { receipt_id: added.receipt_id, phase: 'available' });
+    for (const brokenPolicy of [
+      `alter table mintea_receipt_budget.policy disable trigger receipt_budget_keep_lifetime_usage;
+       delete from mintea_receipt_budget.policy`,
+      `alter table mintea_receipt_budget.policy drop constraint policy_check;
+       update mintea_receipt_budget.policy set lifetime_limit_bytes = null`,
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(brokenPolicy);
+        assert.deepEqual(await reserveGallery(owner), { receipt_id: added.receipt_id, phase: 'available' });
+        const named = await db.query('update transaction_receipts set description = $2 where id = $1 returning id',
+          [added.receipt_id, 'Temporary name']);
+        assert.deepEqual(named.rows, [{ id: added.receipt_id }]);
+        await assert.rejects(db.query("select * from reserve_transaction_receipt_upload_v2($1,$2,$3,'image/png',1,$4,$5)",
+          [owner, household, transaction, missingRequest, 'a'.repeat(64)]), unavailable);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
     await db.query('update receipt_upload_requests set sha256 = null where request_id = $1', [receiptRequest]);
     await assert.rejects(reserveGallery(owner), { code: '40001', message: /no longer available/ });
     await db.query('update receipt_upload_requests set sha256 = $2 where request_id = $1', [receiptRequest, 'a'.repeat(64)]);
@@ -201,6 +265,16 @@ test('receipt metadata and Storage lifecycle follow owner, household, MFA and ac
       [{ receipt_id: null, sha256: null }]);
     assert.deepEqual((await db.query('select id from transaction_receipts')).rows, [{ id }]);
     assert.equal(await canRead(owner), true);
+    assert.equal(await usage(), '26');
+    await assert.rejects(reserveGallery(owner, missingRequest, 1), unavailable);
+    for (const reset of [
+      'update mintea_receipt_budget.policy set activated = false, lifetime_limit_bytes = null, used_bytes = 0',
+      'update mintea_receipt_budget.policy set used_bytes = 0',
+      'delete from mintea_receipt_budget.policy',
+      'truncate mintea_receipt_budget.policy',
+    ]) {
+      await assert.rejects(db.exec(reset), { code: '23514', message: /allowance cannot be reset|allowance policy cannot be removed/ });
+    }
 
     // A trusted account-ownership change must not expose the old receipt or
     // prevent the successor from attaching their own separate receipt.
@@ -210,7 +284,10 @@ test('receipt metadata and Storage lifecycle follow owner, household, MFA and ac
     await asRole(db, 'authenticated', { sub: owner, aal: 'aal2', session_id: session }, async () => {
       assert.deepEqual(await portableReceipts(), []);
     });
+    await assert.rejects(reserve(member), unavailable);
+    await setLimit(51);
     const { rows: [{ id: successorReceipt }] } = await reserve(member);
+    assert.equal(await usage(), '51');
     assert.notEqual(successorReceipt, id);
     await asRole(db, 'service_role', {}, async () => {
       await db.query('select mark_transaction_receipt_for_removal($1, $2)', [member, successorReceipt]);
@@ -240,8 +317,10 @@ test('receipt metadata and Storage lifecycle follow owner, household, MFA and ac
       await assert.rejects(db.query('select finish_account_deletion($1)', [owner]), /foreign key constraint/);
       await assert.rejects(db.query('select finish_transaction_receipt_removal($1)', [id]), /still exists/);
     });
+    await setLimit(51 + 51 * 26);
     await db.query(`insert into transaction_receipts (transaction_id,household_id,owner_user_id,content_type,size_bytes,legacy_primary)
       select $1,$2,$3,'image/png',26,false from generate_series(1,51)`, [transaction, household, owner]);
+    assert.equal(await usage(), '1377');
     // Simulate the Storage API's successful removal of the object.
     await db.query("delete from storage.objects where bucket_id = 'transaction-receipts' and name = $1", [id]);
     await assert.rejects(writeObject(), /no active reservation/);
@@ -263,6 +342,7 @@ test('receipt metadata and Storage lifecycle follow owner, household, MFA and ac
     assert.deepEqual((await db.query('select id from transaction_receipts')).rows, []);
     assert.deepEqual((await db.query('select id from households where id = $1', [household])).rows, []);
     await assert.rejects(writeObject(), /no active reservation/);
+    assert.equal(await usage(), '1377');
     // The auth deletion that follows household cleanup removes the upload tombstone.
     await db.query('delete from auth.users where id=$1', [owner]);
     assert.deepEqual((await db.query('select request_id from receipt_upload_requests where owner_user_id=$1', [owner])).rows, []);

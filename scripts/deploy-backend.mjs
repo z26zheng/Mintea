@@ -14,6 +14,7 @@ import { manualCaptureSkipApplied, manualRuleGuard, manualRulesApplied, withManu
 import { migrationDigest } from './release/migration-digest.mjs';
 import { checkMigrationHistory, pushMigrations } from './release/migration-history.mjs';
 import { plaidExchangeGuard, plaidPilotGuard } from './release/plaid-exchange.mjs';
+import { receiptBudgetGuard } from './release/receipt-budget.mjs';
 import { registrationBudgetGuard } from './release/registration-budget.mjs';
 import { serviceConsentGuard } from './release/service-consent.mjs';
 import { subscriptionRateReviewGuard } from './release/subscription-rate-review.mjs';
@@ -432,6 +433,7 @@ export const releasedSchemaSql = `
   select public.mintea_release_version() as contract,
     to_regprocedure('public.mintea_hold_upgrade_writes()') is null as released,
     (${registrationBudgetGuard(migrationDigest)}) as registration_budget_guard,
+    (${receiptBudgetGuard(migrationDigest)}) as receipt_budget_guard,
     exists (
       select 1 from pg_catalog.pg_trigger
       where tgrelid = 'public.recurring_bill_plans'::regclass
@@ -1968,6 +1970,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].registration_budget_guard !== true) {
     throw new DeploymentError('Could not verify the registration allowance and status permissions. Keep the current workers in place.');
+  }
+  if (schema[0].receipt_budget_guard !== true) {
+    throw new DeploymentError('Could not verify the receipt storage allowance and reservation guards. Keep the current workers in place.');
   }
   if (schema[0].deletion_recovery_guard !== true) {
     throw new DeploymentError('Could not verify interrupted account deletion recovery. Keep the current workers in place.');
