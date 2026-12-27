@@ -21,6 +21,7 @@ const manualOccurrencesMigration = '20261225152000_match_manual_statement_occurr
 const reassignmentMigration = '20261225161000_reassign_manual_statement_matches.sql';
 const lateCardCreditsMigration = '20261226000500_review_late_card_credits.sql';
 const simplefinReceiptsMigration = '20261226113000_review_simplefin_posting_receipts.sql';
+const adjacentCsvMigration = '20261227160000_review_adjacent_csv_postings.sql';
 const id = (n) => `65000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const [owner, other, household, otherHousehold, account, privateAccount, item, parent] =
   Array.from({ length: 8 }, (_, index) => id(index + 1));
@@ -33,7 +34,7 @@ const rows = [
 ];
 
 async function withDb(run, { staged = false, beforeCamt = false, beforeManualOccurrences = false, beforeReassignment = false,
-  beforeLateCardCredits = false, beforeSimplefinReceipts = false } = {}) {
+  beforeLateCardCredits = false, beforeSimplefinReceipts = false, beforeAdjacentCsv = false } = {}) {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -54,6 +55,7 @@ async function withDb(run, { staged = false, beforeCamt = false, beforeManualOcc
       if (beforeReassignment && file >= reassignmentMigration) continue;
       if (beforeLateCardCredits && file >= lateCardCreditsMigration) continue;
       if (beforeSimplefinReceipts && file >= simplefinReceiptsMigration) continue;
+      if (beforeAdjacentCsv && file >= adjacentCsvMigration) continue;
       let sql = await readFile(new URL(file, dir), 'utf8');
       if (file === '20260727000100_initial_schema.sql') {
         sql = sql.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
@@ -108,10 +110,11 @@ async function applyV2(db, data, { approved = null, possible = null, overrides =
   [account, 'CAD', JSON.stringify(data), approved, possible, overrides, pending])).rows[0];
 }
 
-async function applyV3(db, data, { approved = null, possible = null, overrides = null, pending = null } = {}) {
+async function applyV3(db, data, { approved = null, possible = null, overrides = null, pending = null,
+  target = account, currency = 'CAD' } = {}) {
   return (await db.query(`select * from public.import_reviewed_csv_transactions_v3(
     $1, $2, $3::jsonb, $4::integer[], $5::integer[], $6::integer[], $7::integer[])`,
-  [account, 'CAD', JSON.stringify(data), approved, possible, overrides, pending])).rows[0];
+  [target, currency, JSON.stringify(data), approved, possible, overrides, pending])).rows[0];
 }
 
 const reviewedDestination = { name: 'CAD account', owner_user_id: owner, household_id: household, visibility: 'family', type: 'other' };
@@ -803,6 +806,120 @@ async function applyBankStatement(db, data, {
   [target, currency, JSON.stringify(data), format, reader, requestId, JSON.stringify(destination),
     approved, possible, overrides, pending, previousRequestId])).rows[0];
 }
+
+test('ordinary CSV reviews adjacent dates across a month boundary before saving either approval path', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  const choice = await setupCsvCategories(db);
+  await db.query(`insert into transactions(household_id,account_id,date,amount_cents,description,original_description,currency)
+    values ($1,$2,'2027-01-01',-1250,'My grocery label','NORTHSIDE-GROCERY #204','CAD'),
+      ($1,$2,'2026-12-30',-1725,'Acme Market','Old memo','CAD'),
+      ($1,$2,'2026-12-30',-3300,'Exact posting',null,'CAD'),
+      ($1,$2,'2026-12-30',-4400,'Same-day posting',null,'CAD')`, [household, statementDestination]);
+  const on = (line, cents, description, date = '2026-12-31') => ({ ...statementRow(line, cents, description), date });
+  const data = [
+    { ...on(2, -1250, 'Imported grocery label'), original_description: 'Northside Grocery #204' },
+    { ...on(3, -1250, 'Imported grocery label'), original_description: 'Northside Grocery #204' },
+    { ...on(4, -1725, 'ACME-MARKET'), original_description: 'New memo' },
+    on(5, -3300, 'Exact posting'),
+    on(6, -3300, 'Exact posting', '2026-12-30'),
+    on(7, -4400, 'Same-day posting'),
+    on(8, -4400, 'Changed label', '2026-12-30'),
+  ];
+  const target = { target: statementDestination };
+  await asOwner(db);
+  const original = await applyV3(db, data, target);
+  assert.deepEqual(original.new_lines, [2, 3, 4, 5, 7]);
+  assert.deepEqual(original.exact_match_lines, [6]);
+  assert.deepEqual(original.possible_match_lines, [8]);
+  const bankTarget = { format: 'qfx' };
+  const originalStatement = await applyBankStatement(db, data, bankTarget);
+
+  await db.exec('reset role');
+  await db.exec(await readFile(new URL(adjacentCsvMigration, dir), 'utf8'));
+  await asOwner(db);
+  const preview = await applyV3(db, data, target);
+  assert.deepEqual(preview.new_lines, [3, 5, 7]);
+  assert.deepEqual(preview.exact_match_lines, [6]);
+  assert.deepEqual(preview.possible_match_lines, [2, 4, 8]);
+  assert.deepEqual(await applyBankStatement(db, data, bankTarget), originalStatement);
+
+  const outdated = { approved: original.new_lines, possible: original.possible_match_lines, overrides: [], pending: [] };
+  assert.deepEqual(await applyV3(db, data, { ...target, ...outdated }), { ...preview, preview_changed: true });
+  const assignments = [{ line: 3, ...choice }];
+  const categorized = { ...target, data, destination: {
+    name: statementAccount.name, owner_user_id: owner, household_id: household, visibility: 'private', type: 'depository',
+  } };
+  assert.deepEqual(await applyV4(db, assignments, { ...categorized, lines: outdated }), { ...preview, preview_changed: true });
+
+  const approved = { approved: [2, 3, 5, 7], possible: [2, 4, 8], pending: [], overrides: [2] };
+  assert.deepEqual(await applyV4(db, assignments, { ...categorized, lines: approved }), { ...preview, inserted_count: 4 });
+  const retry = await applyV3(db, data, { ...target, ...approved });
+  assert.equal(retry.preview_changed, true);
+  assert.equal(retry.inserted_count, 0);
+  assert.deepEqual(retry.exact_match_lines, [2, 3, 5, 6, 7]);
+  assert.deepEqual((await db.query(`select category_id, category_overridden from transactions
+    where account_id = $1 and date = '2026-12-31' and original_description = 'Northside Grocery #204'
+    order by category_overridden`, [statementDestination])).rows, [
+    { category_id: null, category_overridden: false },
+    { category_id: categoryId, category_overridden: true },
+  ]);
+}, { beforeAdjacentCsv: true }));
+
+test('adjacent CSV assigns each nearby posting once and rechecks an override when the posting changes', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  const [earlier, later, peerAccount] = [id(975), id(976), id(977)];
+  await db.query(`insert into accounts(id,household_id,owner_user_id,name,type,currency,visibility,is_manual)
+    values ($1,$2,$3,'Shared manual account','depository','CAD','family',true)`, [peerAccount, household, other]);
+  await db.query(`insert into transactions(id,household_id,account_id,date,amount_cents,description,currency)
+    values ($1,$3,$4,'2026-12-20',-4400,'City Market','CAD'),
+      ($2,$3,$4,'2026-12-22',-4400,'City Market','CAD'),
+      ($5,$3,$4,'2026-12-20',-5100,'CAD only','USD'),
+      ($6,$3,$4,'2026-12-20',5900,'Credit','CAD'),
+      ($7,$3,$8,'2026-12-20',-6200,'Shared manual','CAD'),
+      ($9,$10,$11,'2026-12-20',-7300,'Other household','USD'),
+      ($12,$3,$4,'2026-12-20',-9500,'Nearby Shop','CAD'),
+      ($13,$3,$4,'2026-12-20',-9500,'Another shop','CAD')`,
+    [earlier, later, household, statementDestination, id(978), id(979), id(980), peerAccount,
+      id(981), otherHousehold, privateAccount, id(982), id(983)]);
+  await db.query(`insert into transactions(household_id,account_id,date,amount_cents,description,currency,is_pending,deleted_at)
+    values ($1,$2,'2026-12-20',-6400,'Pending','CAD',true,null),
+      ($1,$2,'2026-12-20',-6500,'Deleted','CAD',false,now())`, [household, statementDestination]);
+  await asOwner(db);
+  const data = [
+    { ...statementRow(2, -4400, 'City-Market'), date: '2026-12-21' },
+    { ...statementRow(3, -4400, 'City Market'), date: '2026-12-19' },
+    { ...statementRow(40000, -4400, 'City Market'), date: '2026-12-19' },
+    { ...statementRow(5, -5100, 'CAD only'), date: '2026-12-19' },
+    { ...statementRow(6, -5900, 'Credit'), date: '2026-12-19' },
+    { ...statementRow(7, -6200, 'Shared manual'), date: '2026-12-19' },
+    { ...statementRow(8, -6400, 'Pending'), date: '2026-12-19' },
+    { ...statementRow(9, -6500, 'Deleted'), date: '2026-12-19' },
+    { ...statementRow(10, -4400, 'City Market'), date: '2026-12-18' },
+    { ...statementRow(11, -4400, 'Other Market'), date: '2026-12-19' },
+    { ...statementRow(12, -9500, 'Nearby Shop'), date: '2026-12-21' },
+    statementRow(13, -9500, 'Same-day amount'),
+  ];
+  const target = { target: statementDestination };
+  const preview = await applyV3(db, data, target);
+  assert.deepEqual(preview.possible_match_lines, [2, 3, 12, 13]);
+  assert.deepEqual(preview.new_lines, [5, 6, 7, 8, 9, 10, 11, 40000]);
+  assert.deepEqual((await applyV3(db, [data[5]], { target: peerAccount })).new_lines, [7]);
+  await assert.rejects(applyV3(db, data, { target: privateAccount, currency: 'USD' }), /destination account not found/i);
+
+  const reviewed = { ...target, approved: [3, ...preview.new_lines], possible: [2, 3, 12, 13], overrides: [3], pending: [] };
+  await db.exec('reset role');
+  await db.query("update transactions set date = '2026-12-25' where id = $1", [earlier]);
+  await asOwner(db);
+  const changed = await applyV3(db, data, reviewed);
+  assert.equal(changed.preview_changed, true);
+  assert.equal(changed.inserted_count, 0);
+  assert.deepEqual(changed.possible_match_lines, [2, 12, 13]);
+
+  const included = { ...target, approved: [2, 3, ...preview.new_lines], possible: [2, 12, 13], overrides: [2], pending: [] };
+  assert.equal((await applyV3(db, data, included)).inserted_count, included.approved.length);
+  assert.equal((await applyV3(db, data, included)).inserted_count, 0);
+  assert.deepEqual((await applyV3(db, data, target)).exact_match_lines, included.approved);
+}));
 
 test('adjacent-day statements flag punctuation variants without merging unrelated payees or references', () => withDb(async (db) => {
   await setupBankStatementAccount(db);
