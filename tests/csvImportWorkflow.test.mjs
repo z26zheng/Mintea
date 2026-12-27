@@ -11,6 +11,7 @@ import { parseOfxStatement } from '../packages/core/src/domain/ofxStatement.ts';
 import { centsToCsvAmount } from '../packages/core/src/domain/csv.ts';
 import { isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
+import { reportCurrencyCode, validateReportDateSelection } from '../packages/core/src/domain/reports.ts';
 import * as checklist from '../apps/mintea/lib/csvImportChecklist.ts';
 import * as categoryReview from '../apps/mintea/lib/csvCategoryReview.ts';
 import { withQueryDeadline, withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
@@ -257,7 +258,8 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         };
       },
     },
-    '@mintea/core': { ...csv, parseAppleCardStatement, parseCamtStatement, parseOfxStatement, ...manualAccounts, centsToCsvAmount, isValidIsoDate, accountsQuery: () => ({ queryKey: ['accounts'] }),
+    '@mintea/core': { ...csv, parseAppleCardStatement, parseCamtStatement, parseOfxStatement, ...manualAccounts, centsToCsvAmount, isValidIsoDate,
+      reportCurrencyCode, validateReportDateSelection, accountsQuery: () => ({ queryKey: ['accounts'] }),
       fetchProfile: (...args) => backend.profile(...args),
       fetchActiveAccountsForExport: (...args) => backend.accounts(...args),
       fetchAccounts: (...args) => backend.accountList(...args),
@@ -4291,6 +4293,72 @@ async function previewExitFile(os, outcome, destination = account, accounts = [d
 
 const balanceAccount = { ...account, current_balance_cents: 74000, is_asset: true };
 
+test('a file receipt opens Reports for the saved dates and currency across accounts', async () => {
+  const destination = { ...account, currency: 'CAD' };
+  const file = ['Date,Description,Amount,Currency',
+    '2026-10-22,Later expense,-13.00,CAD',
+    '2026-08-19,Previously recorded,-9.00,CAD',
+    '2026-10-03,Earlier expense,-15.00,CAD',
+    '2026-11-01,Unposted charge,-6.00,CAD',
+  ].join('\n');
+  const label = 'View period in Reports';
+  for (const os of ['web', 'ios', 'android']) {
+    const view = workflow([destination], file, undefined, os);
+    await view.show().button('Choose statement file').onPress();
+    view.show().accountPicker.onSelect(destination);
+    view.show().singleAccount.onPress();
+    view.show().control('positive-inflow').onChange('positive-inflow');
+    view.show().button('Preview import').onPress();
+    const rows = view.requests.at(-1).input.rows;
+    const [later, duplicate, earlier, pending] = rows;
+    const plan = { rows, toImport: [later, earlier], duplicates: [duplicate], possibleMatches: [], pendingMatches: [pending] };
+    await view.complete({ plan, imported: 0, changed: false });
+    assert.equal(view.show().button(label), undefined);
+    view.show().button('Import 2 transactions').onPress();
+    assert.equal(view.show().button(label), undefined);
+    await view.complete({ plan, imported: 2, changed: false });
+
+    const button = view.show().button(label);
+    view.setAccessStatus('checking');
+    button.onPress();
+    assert.deepEqual(view.departures, []);
+    view.setAccessStatus('ready');
+    view.show().button(label).onPress();
+    assert.deepEqual(view.departures, [
+      ['dismissTo', { pathname: '/(tabs)/reports', params: {
+        currency: 'CAD', reportStart: '2026-10-03', reportEnd: '2026-10-22',
+      } }],
+    ]);
+    assert.equal(view.requests.length, 2);
+  }
+});
+
+test('Reports stays unavailable without confirmed saved dates', async () => {
+  const label = 'View period in Reports';
+  const duplicate = await previewExitFile('web', (rows) => ({ duplicates: rows }));
+  assert.equal(duplicate.view.show().button(label), undefined);
+
+  for (const imported of [0, 1]) {
+    const { view, plan } = await previewExitFile('web', (rows) => ({ toImport: rows }));
+    view.show().button('Import 2 transactions').onPress();
+    await view.complete({ plan, imported, changed: false });
+    assert.equal(view.show().button(label), undefined);
+  }
+
+  const view = workflow([account], 'Date,Description,Amount\n2027-01-02,Future entry,-12.00');
+  await view.show().button('Choose statement file').onPress();
+  view.show().accountPicker.onSelect(account);
+  view.show().singleAccount.onPress();
+  view.show().control('positive-inflow').onChange('positive-inflow');
+  view.show().button('Preview import').onPress();
+  const rows = view.requests.at(-1).input.rows;
+  const plan = { rows, toImport: rows, duplicates: [], possibleMatches: [], pendingMatches: [] };
+  await view.complete({ plan, imported: 0, changed: false });
+  view.show().button('Import 1 transaction').onPress();
+  await view.complete({ plan, imported: 1, changed: false });
+  assert.equal(view.show().button(label), undefined);
+});
+
 test('a completed statement opens a separate balance review for the imported account on web, iOS and Android', async () => {
   for (const os of ['web', 'ios', 'android']) {
     const destination = { ...balanceAccount, id: 'credit', name: 'Card', type: 'credit', is_asset: false, current_balance_cents: -5200 };
@@ -4879,6 +4947,10 @@ test('a posted source discloses unfinished destination mapping and guards receip
     ['web', (view) => view.show().button('Done').onPress(), ['dismiss']],
     ['web', (view) => view.show().button('Review account in Activity').onPress(),
       ['dismissTo', { pathname: '/(tabs)/transactions', params: { accountId: card.id, review: '1', resetFilters: '1' } }]],
+    ['web', (view) => view.show().button('View period in Reports').onPress(),
+      ['dismissTo', { pathname: '/(tabs)/reports', params: { currency: 'USD', reportStart: '2026-12-14', reportEnd: '2026-12-14' } }]],
+    ['ios', (view) => view.show().button('View period in Reports').onPress(),
+      ['dismissTo', { pathname: '/(tabs)/reports', params: { currency: 'USD', reportStart: '2026-12-14', reportEnd: '2026-12-14' } }]],
     ['web', (view) => view.show().close.onClose(), ['dismiss']],
     ['web', (view) => assert.equal(view.browserBack(), false), ['history', -1]],
     ['android', (view) => assert.equal(view.back(), true), ['dismiss']],

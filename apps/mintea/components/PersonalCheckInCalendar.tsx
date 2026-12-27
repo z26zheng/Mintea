@@ -5,8 +5,8 @@ import { randomUUID } from 'expo-crypto';
 import { formatFullDate, todayIso } from '@mintea/core';
 
 import {
-  creditCheckInCalendar as personalCheckInCalendar, creditCheckInTitle as personalCheckInTitle,
-  firstCheckInDay, isFutureCheckInDay, nextMonthCheckInDay,
+  creditCheckInTitle as personalCheckInTitle, personalCheckInCalendar,
+  firstCheckInDay, isFutureCheckInDay, monthlyImportCheckInDays, nextMonthCheckInDay,
 } from '../lib/creditCheckInCalendar';
 import { useDeviceLock } from '../lib/deviceLock';
 import { deviceLockCoversSession } from '../lib/deviceLockState';
@@ -14,12 +14,18 @@ import { watchBrowserFileHandoff } from '../lib/fileHandoff';
 import { canSaveFiles, saveTextFile } from '../lib/saveFile';
 import { inlineEscape, useInlineFocus } from '../lib/useInlineFocus';
 import { DateInput } from './DateInput';
-import { Button, ErrorNotice } from './ui';
+import { Button, ErrorNotice, SegmentedControl } from './ui';
 
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const filename = 'mintea-personal-check-in.ics';
-type Draft = { step: 'date'; day: string } | { step: 'review'; day: string; contents: string };
+type Frequency = 'once' | 'monthly';
+type Draft = { day: string; frequency: Frequency } &
+  ({ step: 'date' } | { step: 'review'; days: string[]; contents: string });
 type Preparation = { controller: AbortController; started: boolean; resumeGeneration: number | undefined };
+const frequencies: { value: Frequency; label: string }[] = [
+  { value: 'once', label: 'One time' }, { value: 'monthly', label: 'Monthly for 6 months' },
+];
+const monthlyRangeError = 'Choose an earlier date so all six check-ins fit on the calendar.';
 
 export function PersonalCheckInCalendar({ viewer, sessionScope, isCurrentSession, purpose = 'bill', disabled = false }: {
   viewer: string | null;
@@ -96,6 +102,8 @@ export function PersonalCheckInCalendar({ viewer, sessionScope, isCurrentSession
   const valid = !!draft && isFutureCheckInDay(draft.day, today);
   const saving = saveStage !== null;
   const nextImport = purpose === 'statement';
+  const monthly = nextImport && draft?.frequency === 'monthly';
+  const monthlyOutOfRange = draft?.step === 'date' && monthly && valid && !monthlyImportCheckInDays(draft.day);
 
   function canPresent(lock = device?.getSnapshot()) {
     const foreground = Platform.OS === 'web'
@@ -120,11 +128,16 @@ export function PersonalCheckInCalendar({ viewer, sessionScope, isCurrentSession
       setError('Choose a future date in YYYY-MM-DD format.');
       return;
     }
+    const days = monthly ? monthlyImportCheckInDays(draft.day) : [draft.day];
+    if (!days) {
+      setError(monthlyRangeError);
+      return;
+    }
     try {
-      // Each reviewed date has one calendar identity, even after a second file handoff.
-      const contents = personalCheckInCalendar(draft.day, latestDay, randomUUID(), new Date());
+      // Each reviewed event keeps its calendar identity across file handoffs.
+      const contents = personalCheckInCalendar(days.map((day) => ({ day, uid: randomUUID() })), latestDay, new Date());
       focus.request('review');
-      show({ step: 'review', day: draft.day, contents });
+      show({ ...draft, step: 'review', days, contents });
     } catch {
       setError('Could not prepare the calendar file. Try again.');
     }
@@ -134,7 +147,7 @@ export function PersonalCheckInCalendar({ viewer, sessionScope, isCurrentSession
     if (draft?.step !== 'review' || currentDraft.current !== draft || preparation.current || !canPresent()) return;
     if (!isFutureCheckInDay(draft.day, todayIso())) {
       focus.request('date');
-      show({ step: 'date', day: draft.day });
+      show({ step: 'date', day: draft.day, frequency: draft.frequency });
       setError('Choose a date after today.');
       return;
     }
@@ -163,10 +176,12 @@ export function PersonalCheckInCalendar({ viewer, sessionScope, isCurrentSession
         },
       });
       if (preparation.current !== operation || currentDraft.current !== draft || !canPresent()) return;
-      if (prepared && operation.started) setFeedback(Platform.OS === 'web'
-        ? 'Download started. Import the file into your calendar to add the event.'
-        : 'If you saved a copy, import it into your calendar to add the event.');
-      else setError('The calendar file wasn’t opened. Review the date and try again.');
+      if (prepared && operation.started) {
+        const events = monthly ? 'the six check-ins' : 'the event';
+        setFeedback(Platform.OS === 'web'
+          ? `Download started. Import the file into your calendar to add ${events}.`
+          : `If you saved a copy, import it into your calendar to add ${events}.`);
+      } else setError('The calendar file wasn’t opened. Review the date and try again.');
     } catch {
       if (preparation.current === operation && currentDraft.current === draft && canPresent()) {
         setError(Platform.OS === 'web'
@@ -190,7 +205,7 @@ export function PersonalCheckInCalendar({ viewer, sessionScope, isCurrentSession
         variant={nextImport ? 'ghost' : 'secondary'} className="self-start" expanded={!!draft} disabled={disabled || !!draft || saving} onPress={() => {
           if (!canPresent() || currentDraft.current || preparation.current) return;
           focus.request('date');
-          show({ step: 'date', day: nextImport ? nextMonthCheckInDay(todayIso()) ?? '' : '' });
+          show({ step: 'date', day: nextImport ? nextMonthCheckInDay(todayIso()) ?? '' : '', frequency: 'once' });
         }} />
       {draft ? <View {...(saveStage === 'handoff' ? {} : inlineEscape(close))}
         className="gap-3 rounded-xl border border-ink-200 p-3 dark:border-ink-800">
@@ -199,24 +214,38 @@ export function PersonalCheckInCalendar({ viewer, sessionScope, isCurrentSession
             className="font-semibold text-ink-900 dark:text-ink-50">{nextImport ? 'Choose your next import date' : 'Choose a follow-up date'}</Text>
           <DateInput label={nextImport ? 'Next import date' : 'Follow-up date'} today={today} min={earliest} value={draft.day} returnKeyType="done"
             onSubmitEditing={review} onChange={(day) => { if (currentDraft.current === draft) show({ ...draft, day }); }}
-            error={error || (draft.day.length === 10 && !valid ? 'Choose a future date in YYYY-MM-DD format.' : undefined)} />
+            error={error || (monthlyOutOfRange ? monthlyRangeError
+              : draft.day.length === 10 && !valid ? 'Choose a future date in YYYY-MM-DD format.' : undefined)} />
+          {nextImport ? <View role="group" accessibilityLabel="Check-in frequency">
+            <SegmentedControl options={frequencies} value={draft.frequency} onChange={(frequency) => {
+              if (currentDraft.current === draft) show({ ...draft, frequency });
+            }} />
+          </View> : null}
         </> : <>
           <Text ref={focus.target('review')} tabIndex={-1} accessibilityRole="header" aria-level={3}
-            className="font-semibold text-ink-900 dark:text-ink-50">Review calendar event</Text>
-          <Text className={detail}>{`${personalCheckInTitle} · All day on ${formatFullDate(draft.day)}`}</Text>
-          <Text className={detail}>The file contains one event with a generic title. Anyone with access to the destination calendar can see the event. Import it yourself to add the check-in.</Text>
+            className="font-semibold text-ink-900 dark:text-ink-50">{monthly ? 'Review six calendar check-ins' : 'Review calendar event'}</Text>
+          {monthly ? <>
+            <Text className={detail}>{`${personalCheckInTitle} · All day`}</Text>
+            <View role="list" accessibilityLabel="Check-in dates" className="gap-1">
+              {draft.days.map((day) => <View key={day} role="listitem"><Text className={detail}>{formatFullDate(day)}</Text></View>)}
+            </View>
+            <Text className={detail}>People with access to your calendar can see these generic check-ins. Import one calendar file for these dates to avoid duplicates. Download and import each statement yourself.</Text>
+          </> : <>
+            <Text className={detail}>{`${personalCheckInTitle} · All day on ${formatFullDate(draft.day)}`}</Text>
+            <Text className={detail}>The file contains one event with a generic title. Anyone with access to the destination calendar can see the event. Import it yourself to add the check-in.</Text>
+          </>}
           {!valid && !feedback ? <ErrorNotice message="Choose a date after today." /> : null}
           {error ? <ErrorNotice message={error} /> : null}
           {feedback ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>{feedback}</Text> : null}
         </>}
         <View className="flex-row flex-wrap gap-2">
-          {draft.step === 'date' ? <Button label="Review check-in" disabled={!valid} onPress={review} /> : <>
+          {draft.step === 'date' ? <Button label={monthly ? 'Review check-ins' : 'Review check-in'} disabled={!valid || monthlyOutOfRange} onPress={review} /> : <>
             <Button label={Platform.OS === 'web' ? 'Download calendar file' : 'Save or share calendar file'}
               loading={saving} disabled={saving || !valid} onPress={() => void save()} />
-            <Button label="Change date" variant="ghost" disabled={saving} onPress={() => {
+            <Button label={monthly ? 'Change date or frequency' : 'Change date'} variant="ghost" disabled={saving} onPress={() => {
               if (currentDraft.current !== draft || preparation.current) return;
               focus.request('date');
-              show({ step: 'date', day: draft.day });
+              show({ step: 'date', day: draft.day, frequency: draft.frequency });
             }} />
           </>}
           <Button label={feedback ? 'Done' : nextImport ? 'Cancel check-in' : 'Cancel follow-up'}

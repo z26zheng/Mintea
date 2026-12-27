@@ -253,11 +253,15 @@ SimpleFIN reviews keep their own balance workflows.
 
 After an eligible single-account bank or card file import completes,
 **Plan next import** offers a date one month ahead, using the last day
-when that month is shorter. Choose a date, review the event and save the
-one-time calendar file. Its event is titled **Personal check-in** and
-contains no statement or account details. Import the file into your own
-calendar to use it. Saving again from the same review gives you the same
-event file. Mintea needs no calendar permission. The check-in is available
+when that month is shorter. It defaults to one check-in. For regular
+imports, choose **Monthly for 6 months** and review all six dates. If you
+choose January 31, the next check-in is on February 28 in a non-leap year,
+then March 31. Save one `.ics` file with all the reviewed dates. Each
+all-day event is titled **Personal check-in** and contains no statement or
+account details. Import one calendar file for those dates to avoid duplicate
+events. Saving again from the same review gives you the same file. Mintea
+needs no calendar permission. You still download and import each statement
+yourself. The check-in is available
 for supported bank statement formats and clean CSVs you confirm as one
 account. CSVs that group rows by an account column can still be imported.
 
@@ -664,6 +668,12 @@ and flags currency mismatches. After a confirmed import, the receipt shows when 
 accounts in the file still need review and puts **Choose another account
 from this file** first. You can close the importer with **Done**. Repeat
 an import to check duplicate handling before accepting any additional entries.
+
+Choose **View period in Reports** on a confirmed file receipt to see activity
+in that currency across your accessible accounts. The dates span the saved
+rows visible in Activity. Skipped rows and possible matches left out of the
+import do not extend the range. If another source has an unfinished mapping,
+choose whether to keep editing before leaving for Reports.
 
 Account and card numbers are masked in the review. An account identifier
 or name takes priority over an optional card column. A row without a card

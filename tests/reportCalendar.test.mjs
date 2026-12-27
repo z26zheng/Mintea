@@ -8,6 +8,7 @@ import ts from 'typescript';
 
 import { tryToIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
 import * as reports from '../packages/core/src/domain/reports.ts';
+import { manualActivityAccounts } from '../packages/core/src/domain/manualAccounts.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 
 const require = createRequire(import.meta.url);
@@ -43,7 +44,7 @@ function render(reader, params = {}, viewport = { width: 1200 }, visit) {
   const modules = {
     ...(visit ? { react: visit.react } : {}),
     'expo-router': {
-      useRouter: () => ({}), useIsFocused: () => visit?.focused ?? true, useNavigation: () => ({}),
+      useRouter: () => ({ navigate: visit?.navigate }), useIsFocused: () => visit?.focused ?? true, useNavigation: () => ({}),
       useLocalSearchParams: () => params, useFocusEffect: visit?.onFocus ?? skip,
     },
     'react-native': { Platform: { OS: 'web' }, Text: wrap, ScrollView: wrap, Pressable: button,
@@ -61,7 +62,7 @@ function render(reader, params = {}, viewport = { width: 1200 }, visit) {
         return options.queryKey[0] === 'profile' ? reader : visit?.query(options.queryKey) ?? { isPending: true };
       },
     },
-    '@mintea/core': { ...reports, queryKeys: { profile: ['profile'], accounts: ['accounts'] } },
+    '@mintea/core': { ...reports, manualActivityAccounts, queryKeys: { profile: ['profile'], accounts: ['accounts'] } },
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, mfaStatus: 'ready' }) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/useInlineFocus': { inlineEscape: (close) => ({
@@ -77,7 +78,8 @@ function render(reader, params = {}, viewport = { width: 1200 }, visit) {
     },
     '../../components/AppNavigation': { ProfileShortcut: () => viewport.isCompact ? 'Profile & sign out' : null },
     '../../components/ui': {
-      Card: wrap, Skeleton: () => 'Loading', Button: button, IconButton: button, EmptyState: ({ title }) => title,
+      Card: wrap, Skeleton: () => 'Loading', Button: button, IconButton: button,
+      EmptyState: ({ title, message, action }) => React.createElement(React.Fragment, null, title, message, action),
       SegmentedControl: ({ options, columns }) => `Choose view (${columns ?? options.length} columns)`, ErrorNotice: ({ message }) => message,
     },
     '../../components/UncategorizedIncomeReview': {
@@ -400,6 +402,61 @@ test('returning to a personal report keeps its evidence mounted behind the accou
   assert.equal(revoked.body, undefined);
   assert.doesNotMatch(revoked.html, /Fir workshop/);
   assert.match(revoked.html, /Start with an account/);
+});
+
+test('an empty manual account can start Activity from Reports and retains the usual date and filter controls', async () => {
+  const account = { id: 'manual', name: 'Cash', household_id: 'home', owner_user_id: 'reader', visibility: 'private',
+    is_manual: true, type: 'depository', currency: 'CAD' };
+  const slots = [];
+  const destinations = [];
+  let cursor;
+  let verify;
+  let previous = [];
+  const visit = {
+    onFocus: (effect) => { verify = effect; },
+    navigate: (href) => destinations.push(href),
+    query(key) {
+      if (key[0] === 'accounts') return { isSuccess: true, data: [account], refetch: async () => ({ isSuccess: true }) };
+      if (key[1] === 'view') return { isSuccess: true, fetchStatus: 'idle', data: {
+        categories: [], groups: [], truncated: false, transactions: key.at(-2) === '2026-12-01' ? [] : previous,
+      } };
+      return { isPending: true };
+    },
+    react: {
+      ...React,
+      useState(initial) {
+        const index = cursor++;
+        if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial;
+        return [slots[index], (value) => { slots[index] = typeof value === 'function' ? value(slots[index]) : value; }];
+      },
+      useEffect() {},
+    },
+  };
+  function renderVisit() {
+    cursor = 0;
+    return render({ isSuccess: true, data: profile }, {}, { width: 1200 }, visit);
+  }
+
+  renderVisit();
+  verify();
+  await Promise.resolve();
+  let screen = renderVisit();
+  assert.match(screen.html, /Record a purchase or deposit, or import a statement/);
+  assert.ok(screen.controls.has('Choose dates'));
+  screen.controls.get('Open Activity').onPress();
+  assert.deepEqual(destinations, ['/(tabs)/transactions']);
+
+  screen.controls.get('Report filters').onPress();
+  screen = renderVisit();
+  screen.filterBar.changeFilters({ ...screen.filterBar.filters, accountIds: [account.id] });
+  screen = renderVisit();
+  assert.equal(screen.controls.has('Open Activity'), false);
+  screen.controls.get('Clear filters').onPress();
+  previous = [{ id: 'past', household_id: 'home', account_id: account.id, account, date: '2026-11-20', currency: 'CAD',
+    amount_cents: -500, description: 'Past purchase', tags: [] }];
+  screen = renderVisit();
+  assert.ok(screen.controls.has('View previous period'));
+  assert.equal(screen.controls.has('Open Activity'), false);
 });
 
 test('a Weekly review link never displays the old period before applying its dates', () => {
