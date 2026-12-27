@@ -156,7 +156,7 @@ function MfaSettings({ setup }: { setup: AuthenticatorSetup }) {
   const verifiedCount = factors?.filter((factor) => factor.status === 'verified').length ?? 0;
 
   return (
-    <Screen maxWidth="3xl">
+    <Screen maxWidth="3xl" standalone>
       <ModalHeader title="Authenticator app" onClose={dismiss}
         subtitle={busy ? 'You can close now. Reopen to check whether the change went through.' : undefined} />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerClassName="gap-4 p-4 pb-12">

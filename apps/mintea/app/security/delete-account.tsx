@@ -59,7 +59,7 @@ export default function DeleteAccountRoute() {
   if (!session && deviceDeletion) {
     const title = statusTitles[deviceDeletion.status];
     return (
-      <Screen>
+      <Screen standalone>
         <ModalHeader title={title} onClose={() => router.replace('/(auth)/sign-in')} />
         <ScrollView contentContainerClassName="p-5">
           <Card className="gap-4 p-5">
@@ -90,6 +90,27 @@ class UnverifiedDevicePlanCleanup extends Error {}
 const changedReview = 'Your deletion details changed. Review them again before confirming.';
 const changedSession = 'Your session changed. Open the deletion review again.';
 const offline = 'Connect to the internet to check your deletion status.';
+// Transport, storage and response parsing errors can contain private details.
+// Keep explicit instructions, otherwise let the fresh review guide the next step.
+const publicDeletionErrors = new Set([
+  changedReview, changedSession, offline, reviewTimeout,
+  'Device plan saving changed. Review your plans again.',
+  'Could not save the deletion status on this device.',
+  'Could not save the deletion status on this device. Try again.',
+  'Mintea couldn’t confirm your deletion details. Review them again before confirming.',
+  'Update Mintea and review your account before confirming deletion.',
+  'A bank connection could not be disconnected. Your account data is still here. Retry deletion.',
+  'Receipt cleanup is pending. Retry deletion.',
+  'Your financial data was removed. Retry to finish deleting your sign-in.',
+]);
+
+function deletionErrorMessage(error: unknown, hasStatusAction: boolean) {
+  if (error instanceof UnverifiedDevicePlanCleanup || (error instanceof Error && publicDeletionErrors.has(error.message))) {
+    return error.message;
+  }
+  return hasStatusAction ? null : 'Mintea couldn’t verify the result. Review your deletion status before trying again.';
+}
+
 const bankConnections = { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } } as const;
 const accounts = Platform.OS === 'ios' ? { pathname: '/(tabs)/accounts', params: { fromDeletionReview: '1' } } as const : '/(tabs)/accounts';
 const banks = Platform.OS === 'ios'
@@ -343,6 +364,8 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
     : needsCleanupDecision ? 'Retry deletion with cleanup check'
     : preview?.inProgress ? 'Resume deletion' : 'Delete permanently';
   const cleanupUnconfirmed = Platform.OS !== 'web' && !!user && hasUnconfirmedDeviceRemoval(user);
+  const hasStatusAction = deviceDeletionStatus === 'unconfirmed' || cleanupUnconfirmed;
+  const removalMessage = remove.isError ? deletionErrorMessage(remove.error, hasStatusAction) : null;
 
   function editConfirmation(text: string, cleanup: CleanupChoice, choiceChanged = false) {
     if (!active.current || !sameSessionScope() || submitting.current || checkingStatus.current || busy || !review.data ||
@@ -394,9 +417,14 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
         await review.refetch();
       }
       const state = queries.getQueryState<DeletionReviewResult>(reviewKey);
-      if (!stillCurrent(state) || state?.fetchStatus !== 'idle' || state.status !== 'success' || state.isInvalidated ||
-          !state.data || state.data === previous || state.data.pauseUnreadable ||
-          !isDeletionStatus(state.data.preview) || state.data.preview.inProgress) return;
+      if (!stillCurrent(state) || state?.fetchStatus !== 'idle') return;
+      // A refetch can resolve with an error result without throwing.
+      if (state.status !== 'success' || state.isInvalidated || !state.data || state.data === previous ||
+          state.data.pauseUnreadable || !isDeletionStatus(state.data.preview)) {
+        setStatusError(true);
+        return;
+      }
+      if (state.data.preview.inProgress) return;
       if (generation) {
         await clearUnconfirmedDeviceRemoval(user, generation, () => stillCurrent(state));
         if (!stillCurrent(state) || hasUnconfirmedDeviceRemoval(user)) return;
@@ -435,9 +463,10 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
     onPress={() => openReviewDestination('/delete-account', deletionHelpOpener.current)} />;
 
   return (
-    <Screen>
+    <Screen standalone>
       <ModalHeader title={title} titleRef={titleRef} closeDisabled={busy} onClose={() => { if (!busy) dismiss(); }} />
-      <ScrollView contentContainerClassName="gap-3 p-5 sm:p-7" keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerClassName="gap-3 p-5 sm:p-7" keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
         <Card className="gap-4 p-5">
           {completed ? (
             <>
@@ -464,7 +493,7 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
                   No account deletion request was sent.
                 </Text>
               ) : null}
-              {deviceDeletionStatus === 'unconfirmed' || cleanupUnconfirmed ? (
+              {hasStatusAction ? (
                 <View className="gap-2">
                   <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-700 dark:text-ink-200">
                     {preview?.inProgress ? 'Account deletion is in progress.' : unconfirmedDeletion}
@@ -474,17 +503,19 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
                     onPress={() => { void checkDeletionStatus(); }} />
                 </View>
               ) : null}
-              {statusError ? <ErrorNotice message="Device plan saving is still paused. Check deletion status again." /> : null}
+              {statusError ? <ErrorNotice message={cleanupUnconfirmed
+                ? 'Device plan saving is still paused. Check deletion status again.'
+                : 'Mintea couldn’t verify the result. Check deletion status again.'} /> : null}
               {review.data?.pauseUnreadable && !review.isFetching ? (
                 <ErrorNotice message="Couldn’t check device plan saving. Unlock your device and try again." onRetry={refreshReview} />
               ) : null}
-              {remove.isError ? <ErrorNotice message={remove.error.message} /> : null}
+              {removalMessage ? <ErrorNotice message={removalMessage} /> : null}
               {review.isFetching ? (
                 <Text className="text-sm text-ink-600 dark:text-ink-300">Checking your deletion status and bank connections…</Text>
               ) : review.isError || !preview ? (
                 <>
-                  <ErrorNotice message={review.error?.message === offline ? offline : 'Couldn’t check your deletion details.'}
-                    onRetry={refreshReview} />
+                  {hasStatusAction ? null : <ErrorNotice message={review.error?.message === offline ? offline : 'Couldn’t check your deletion details.'}
+                    onRetry={refreshReview} />}
                   {deletionHelp}
                 </>
               ) : resumeOnly && !preview.inProgress ? (

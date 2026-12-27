@@ -858,6 +858,9 @@ test('scrolling forms keep the close header above the scroll and handle action t
     ['ios', 'interactive', true], ['android', 'on-drag', false], ['web', 'none', false],
   ]) {
     platform.OS = os;
+    assert.deepEqual(Screen({ children, standalone: true }).props.edges,
+      os === 'web' ? ['top'] : ['top', 'right', 'bottom', 'left']);
+    assert.deepEqual(Screen({ children }).props.edges, os === 'web' ? ['top'] : ['top', 'right']);
     const [fixed, scroll] = Screen({ children, header, scroll: 'form' }).props.children.props.children;
     assert.equal(fixed, header);
     assert.equal(scroll.type, 'scroll');
