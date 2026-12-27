@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { evaluate, evaluateFreeLaunch, budgetIssues, costIssues, annualPriceWindow, bankRateCeilings, affordableLoginLimit, pilotAllowance,
+import { evaluate, evaluateFreeLaunch, budgetIssues, costIssues, annualPriceWindow, monthlyPriceWindow, compareMonthlyPrice,
+  bankRateCeilings, affordableLoginLimit, pilotAllowance,
   cohortSensitivity, connectionCapacity, validateScenario, validateFreeScenario } from './households.mjs';
 
 // Deliberately separate the economic decision from store or provider access.
@@ -59,6 +60,7 @@ export function checkEconomics(input, evidence, now = new Date()) {
   const result = evaluate(input);
   const blockers = [...reviewIssues(evidence, reviewExample, scenarioId(input), now), ...budgetIssues(input, result)];
   return { economicsPass: blockers.length === 0, blockers, annualPriceWindow: annualPriceWindow(input),
+    monthlyPriceWindow: monthlyPriceWindow(input), monthlyComparison: compareMonthlyPrice(input),
     bankRateCeilings: bankRateCeilings(input), affordableLoginLimit: affordableLoginLimit(input),
     pilotAllowance: pilotAllowance(input), cohortSensitivity: cohortSensitivity(input), connectionCapacity: connectionCapacity(input),
     ...(costIssues(input).length ? {} : result) };

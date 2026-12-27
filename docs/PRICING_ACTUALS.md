@@ -8,8 +8,9 @@ allocation. The check requires at least 20% operating margin before credits
 in each month and revenue from paying households in both. It uses whole-cent
 arithmetic, even at the margin boundary.
 
-Each US Connect proposal costs $4.99 monthly or $49.99 annually. The login
-limit applies both concurrently and to billed logins per provider month.
+The US Connect offers eligible for rollout review cost $4.99 monthly or
+$49.99 annually. The login limit applies both concurrently and to billed
+logins per provider month.
 The live request limit applies to both the household's UTC calendar month
 and its billed requests per provider month.
 
@@ -23,6 +24,11 @@ A replacement counts toward that month's billed login limit. No offer
 includes extra billed slots for replacements. A change in price, login or
 call terms requires two new comparable closed months. If a cohort mixes
 offers, collect new evidence for the selected offer before expanding.
+
+For closed-month comparison only, `connect-us-449-4999-2-logins-1-call-comparison-v1`
+uses $4.49 monthly or $49.99 annually and the same two-login, one-request
+limits. This code is available for standalone analysis. Keep fictional
+records marked `illustration`.
 
 ## Run privately
 
@@ -38,10 +44,11 @@ node scripts/pricing-actuals.mjs --example > "$ACTUALS_DIR/input.json"
 ```
 
 Fill in aggregates from the closed records. Set the top-level `plan` to the
-offer selected for rollout. In each month, set `plan` to the offer actually
-sold that month after checking the terms against the closed records. The check
-holds if a month's plan differs from the selected rollout. Use `null` for an
-unverified total or a month with mixed or unverified offers. Keep `source`
+offer under review. In each month, set `plan` to the offer actually sold that
+month after checking the terms against the closed records. The check holds if
+a month's plan differs from the selected offer. Use `null` for an unverified
+total or a month with mixed or unverified offers. An unconfirmed plan holds
+the check, and an unknown code is invalid input. Keep `source`
 marked `illustration` while preparing the review. Once each month is
 reconciled, set its `reconciledOn` date and change `source` to `reconciled`.
 Leave a month unreconciled while a material invoice or expense is unresolved.
@@ -81,7 +88,9 @@ file above. Keep the command piped directly into the checker.
 The combined check reruns both reviews on the same UTC date. It matches
 the forecast's monthly and annual prices, simultaneous and monthly billed
 login limits, and included and billed call limits to the closed-month offer.
-`forecast_plan_mismatch` holds expansion when any term differs. The prefixes
+`forecast_plan_mismatch` holds expansion when any term differs.
+`comparison_offer_analysis_only` holds the illustrative $4.49 offer even
+when its terms and closed months match. The prefixes
 `forecast_` and `actuals_` identify the individual review that failed.
 
 Once those checks pass, the combined review tests the proposed population
@@ -104,12 +113,12 @@ full provider charge. Round households with costs up. Preserve the exact
 share of paid seconds, including when the cap binds. Use the lowest revenue
 supported by the forecast, the observed monthly and annual service mix and
 the actual recognized receipts. For each cadence, divide the recognized
-amount by its exact earnings at list price, capped at 100%. Apply this
-fraction to the forecast and the 28-day yields. A long pilot month can
-otherwise hide a discount that causes a short-month loss. This test
-cannot authorize a change of offer. For store commissions and losses separately,
-use the higher of the forecast and reconciled percentage of gross. A lower
-loss rate cannot cancel out a higher store fee. The ratios use integer
+amount by its exact earnings at the confirmed offer's list price, capped at
+100%. Apply this fraction to the forecast and the 28-day yields. A long
+pilot month can otherwise hide a discount that causes a short-month loss.
+This test cannot authorize a change of offer. For store commissions and
+losses separately, use the higher of the forecast and reconciled percentage
+of gross. A lower loss rate cannot cancel out a higher store fee. The ratios use integer
 arithmetic independently of displayed percentages.
 
 For example, in a plan for 10,000 households with capacity for 1,000
@@ -223,11 +232,12 @@ in November before rounding. A $49.99 charge with 365 paid days uses a
 31,622,400-second row. Record payouts in `cash` and allocate annual revenue
 over the earned service period.
 
-For each cadence, the checker adds the ticket price times the fraction of
-service earned in each term group using exact arithmetic. The total is a
-revenue ceiling with an allowance of less than one cent of rounding per
-household and cadence. Sum each household's earned revenue for the cadence
-before allocating whole cents. The reported cadence gross must add to the
+For each cadence, the checker uses the ticket price of that month's confirmed
+offer. It multiplies that price by the fraction of service earned in each term
+group using exact arithmetic. The total is a revenue ceiling with an
+allowance of less than one cent of rounding per household and cadence.
+Sum each household's earned revenue for the cadence before allocating whole
+cents. The reported cadence gross must add to the
 independently reconciled month gross. The check also holds when the reported
 household counts or service seconds do not fit.
 

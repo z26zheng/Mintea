@@ -6,9 +6,11 @@ Plan in the development branch includes savings tracking and debt payoff estimat
 
 Automated savings schedules are test-only. Enrolled households use verified
 synthetic accounts in a simulator or separately gated Dwolla Sandbox. Keep
-ordinary savings on linked balances and recorded contributions. External
-Sandbox integration, processor approval and live transfer operations are
-pending. An activation waiting on another edit rechecks the review and
+ordinary savings on linked balances and recorded contributions. Dwolla
+verified a fictional customer. [Open Banking](../AUTOMATED_SAVINGS.md#verify-open-banking-access)
+is disabled, so the two test banks, available balance and transfer cycle
+still need external verification. Processor approval and live transfer
+operations are pending. An activation waiting on another edit rechecks the review and
 account verification deadlines before creating a schedule. Reopen the
 review after either expires. [Automated savings](../AUTOMATED_SAVINGS.md)
 

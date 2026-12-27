@@ -86,7 +86,7 @@ the UI or a scheduler can leave billable connections open. Review older
 connections with their owners and budget for them separately. Never convert
 a current reader into a subscriber without a deliberate purchase.
 
-Do not include bureau reports, automated transfers, staffed cancellation,
+Do not include bureau reports, [automated transfers](../AUTOMATED_SAVINGS.md#price-automated-savings-separately), staffed cancellation,
 bill negotiation or unlimited third-party calls in this price. Price each
 service from its own terms, expected use and complaint costs before offering
 it. Keep the free alternatives available. A bank provider's approval grants
@@ -238,7 +238,9 @@ calculation fixes the total household count and finds the first whole number
 of subscribers covering both the usage and minimum obligations. It reports
 an unreachable target explicitly. At zero revenue the margin is undefined.
 
-The calculator and `--report` show which annual prices meet both targets.
+The calculator and `--report` show which monthly and annual prices meet
+both targets. Test one price at a time. Each range holds the other price
+fixed and keeps a genuine annual discount. Changing both requires a new run.
 Require **20% expected operating margin** or a higher chosen target. Require
 **5% in a 28-day month at full use**. Compare 672 hours of earnings
 across the longest monthly and annual terms, allowing one extra hour for
@@ -302,6 +304,45 @@ It tests three logins and two requests, two and two, or two and one. It preserve
 measured use and never drops extra commitments from the billing ceilings.
 An unsupported custom offer gets no recommendation. Neither calculation
 verifies funding, contracts or demand.
+
+### Test a lower monthly price
+
+**Lead with $4.99 monthly or $49.99 annually.** Compare $4.49 monthly
+with the same annual price and benefits before choosing the offer. At $4.49
+the annual saving falls to $3.89. A smaller discount could change the share
+of households choosing yearly billing. Check adoption and cash timing again.
+
+Use **Price test** in the offline calculator or `monthlyPriceWindow` and
+`monthlyComparison` in the private report. With the fictional costs above,
+holding 70% annual billing and the same service-wide limit on uncertain
+charges, the lower price reduces monthly operating profit by $109.50 at
+1,000 paying households. The following figures cover two logins and one
+live request. Required cash includes acquisition at the new volume.
+
+| Extra possible billed logins | Monthly range at $49.99 annually | Payers needed at $4.49 for both margins | Payers to also preserve $4.99 profit | Cash at that volume |
+|---|---|---:|---:|---:|
+| 0 | $4.17–$6.99 | 955 | 1,056 | $10,360.32 |
+| 118 | $4.24–$6.99 | 1,000 | 1,056 | $10,501.92 |
+
+The ranges apply at 1,000 paying households. At 118 extra charges the
+annual floor is $49.99 with the proposed monthly price. The lower monthly
+price alone cannot improve the full-use margin because the annual plan
+already earns less per day. Recheck provider capacity for each cohort.
+The 118 extra charges require a real enforceable limit.
+
+1. Invite volunteers into a clearly labeled price study. Show the same free
+   tools, bank coverage, renewal terms and limits in both versions. Assign
+   each household one price. Collect aggregate interest and preferred billing
+   period without taking payment or asking for bank details.
+2. In this example, the $4.49 option must lift paid adoption from 10% to at
+   least 10.56%, or 56 additional households per 10,000. That is a 5.6%
+   relative increase. Treat stated intent as a signal only. Check actual
+   conversion, retention, channel mix, acquisition and support costs in an
+   approved pilot before choosing a lower renewal price.
+3. Verify the store price points, service terms, affordability of any
+   additional connections and funding at the new scale. Keep prior purchases
+   on their agreed terms. Review [closed-month results](../PRICING_ACTUALS.md)
+   for the exact offer. The $4.49 comparison code cannot authorize expansion.
 
 ### Fund new bank connections
 

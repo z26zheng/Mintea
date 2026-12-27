@@ -356,6 +356,61 @@ function compareOffers(input) {
   }
 }
 
+function comparePrices(input) {
+  const monthly = monthlyPriceWindow(input);
+  const annual = annualPriceWindow(input);
+  const noDemand = 'Enter a paid household count to estimate a price.';
+  const band = range => range.reason ? 'No range' :
+    money(range.minimumUsd) + ' to ' + money(range.maximumUsd);
+  get('monthlyBand').textContent = band(monthly);
+  get('annualBand').textContent = band(annual);
+  const monthlyAdvice = {
+    no_subscribers: noDemand,
+    annual_ceiling: 'Choose an annual price below $60.',
+    stress_margin: 'No monthly price below $7 clears the heavy-use margin with this annual price.',
+    base_margin: 'No monthly price below $7 meets both margins with this annual price.',
+  };
+  const annualAdvice = {
+    no_subscribers: noDemand,
+    monthly_ceiling: 'Choose a monthly price below $7 to stay within the proposed price limits.',
+    stress_margin: 'No discounted annual price under $60 clears the full-use safety margin. Reduce costs or test a larger paid cohort.',
+    base_margin: 'No discounted annual price under $60 meets both cost targets at this monthly price.',
+  };
+  get('monthlyWindow').textContent = monthly.reason ? monthlyAdvice[monthly.reason] :
+    'At ' + money(input.annualUsd) + ' per year, meeting ' + percent(monthly.minimumMarginPct) +
+    ' expected and ' + percent(monthly.stressMarginPct) + ' heavy-use margins.';
+  get('annualWindow').textContent = annual.reason ? annualAdvice[annual.reason] :
+    'At ' + money(input.monthlyUsd) + ' per month, including a discount over twelve payments.';
+
+  const test = compareMonthlyPrice(input);
+  get('discountResults').hidden = Boolean(test.reason);
+  if (test.reason) {
+    get('discountNote').textContent = test.reason === 'no_discount' ?
+      'The current monthly price is already $4.49 or less.' : test.reason === 'price_limits' ?
+        'At $4.49 a month, the annual price must be below $53.88 to offer a saving.' : noDemand;
+    return;
+  }
+  get('discountNote').textContent = 'Compare ' + money(input.monthlyUsd) + ' with ' + money(test.monthlyUsd) +
+    ' per month. Keep the annual price at ' + money(input.annualUsd) + ' and the same bank limits.';
+  get('discountProfit').textContent = money(test.profitUsd);
+  get('discountDifference').textContent = test.preservesProfit ? 'No profit lost at current demand.' :
+    money(-test.profitChangeUsd) + ' less each month';
+  get('discountFloor').textContent = count(test.marginPaying);
+  get('discountMargins').textContent = test.meetsMargins ? 'Both margins met at current demand.' :
+    'At least one margin falls short at current demand.';
+  get('discountParity').textContent = count(test.parityPaying);
+  const extra = test.parityPaying === null ? null : Math.max(0, test.parityPaying - input.paying);
+  get('discountDemand').textContent = extra === null ? 'Exceeds the available market or margin limits.' :
+    extra === 0 ? 'No additional payers required.' : count(extra) + ' more than today’s forecast';
+  get('discountCash').textContent = extra === null ? 'Unavailable' : fundingAmount(test.parityReserveUsd);
+  get('discountFunding').textContent = extra === null ? '' : test.parityReserveCovered ?
+    'Covered by entered cash.' : !input.reserveBudgetUsd ? 'No funding entered.' :
+      fundingAmount(test.parityShortfallUsd) + ' still to fund';
+  get('discountDecision').textContent = extra === null ?
+    'At this scale the discount cannot meet both margins and preserve expected profit.' :
+    'Test demand before offering a discount. Verify the share paying annually, acquisition costs and ability to connect at this volume. No prices have changed.';
+}
+
 function compareConnections(input) {
   const result = connectionCapacity(input);
   const unavailable = get('connectionUnavailable');
@@ -519,7 +574,7 @@ function ratesAndAlternatives(input, data) {
 
 function showPaidResults(visible) {
   get('noResult').hidden = visible;
-  for (const id of ['results', 'offersLink', 'connectionLink', 'scaleLink', 'demandLink', 'ratesLink', 'costsLink']) get(id).hidden = !visible;
+  for (const id of ['results', 'offersLink', 'connectionLink', 'priceLink', 'scaleLink', 'demandLink', 'ratesLink', 'costsLink']) get(id).hidden = !visible;
   if (!visible) {
     const action = get('modelConnectionCap');
     action.hidden = true;
@@ -570,18 +625,7 @@ function render() {
   get('review').textContent = (issues.length ? issues.map(code => explanations[code]).join('. ') + '. ' : '') +
     'Review the plan separately. This calculator does not verify contracts, enrollment, evidence dates or customer demand.';
   get('price').textContent = money(input.monthlyUsd) + ' monthly · ' + money(input.annualUsd) + ' yearly';
-  const range = annualPriceWindow(input);
-  const priceAdvice = {
-    missing_costs: 'Enter the applicable bank rates, service costs and overhead to calculate a price.',
-    no_subscribers: 'Enter a paid household count to estimate an annual price.',
-    monthly_ceiling: 'Choose a monthly price below $7 to stay within the proposed price limits.',
-    stress_margin: 'No discounted annual price under $60 clears the full-use safety margin. Reduce costs or test a larger paid cohort.',
-    base_margin: 'No discounted annual price under $60 meets both cost targets at this monthly price.',
-  };
-  get('annualWindow').textContent = range.reason ? priceAdvice[range.reason] :
-    'From ' + money(range.minimumUsd) + ' to ' + money(range.maximumUsd) + ' per year meets the ' +
-    percent(range.minimumMarginPct) + ' expected and ' + percent(range.stressMarginPct) +
-    ' heavy-use margin targets. Each price saves money over twelve monthly payments.';
+  comparePrices(input);
   compareOffers(input);
   compareConnections(input);
   compareCohorts(input);
