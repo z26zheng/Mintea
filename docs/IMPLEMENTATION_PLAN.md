@@ -198,8 +198,8 @@ The [ledger review](../supabase/migrations/20261226160000_serialize_simplefin_le
 waits for edits to existing transactions before comparing an approved import.
 It checks the session and preview expiration again after the wait.
 
-The release gate requires schema contract `20261227054000` with the matching
-Edge revision. Expect 287 migrations on a clean database or 290 records after
+The release gate requires schema contract `20261227080000` with the matching
+Edge revision. Expect 289 migrations on a clean database or 292 records after
 [upgrading the Family preview](RELEASE.md#family-preview-history).
 The [category suggestion check](../supabase/migrations/20261226193000_review_private_purchase_suggestions.sql)
 rechecks the private account and the exact purchases behind the suggested

@@ -31,6 +31,14 @@ No credit pull, money movement or bank import took place.
 The bill partner acknowledged an inquiry. No staffed service is active.
 Plaid remains the only automatic bank feed. [Coverage checks](INSTITUTION_COVERAGE.md)
 
+**What happens when live bank setup is paused?** The updated app offers
+free statement import and manual entry before a new Link session. If a
+bank authorization already started, open **Bank connections** to check
+it before another attempt. Keep existing sync, repairs and removal available.
+The [pilot budget](PLAID_PILOT_BUDGET.md) limits new production work.
+[Real-time balances](PLAID_BALANCE_COSTS.md) default to cached data until
+both monthly budgets are approved. These changes require the new backend.
+
 **Can Mintea connect a real bank through Mastercard?** No. On December 27,
 the Open Finance project showed **Sandbox ready** and **Production not
 requested**. Mastercard accepted the company details. The submitted due
@@ -555,7 +563,7 @@ before importing again.
 The [Teller rehearsal](roadmap/P8-connectivity.md) now separates preview,
 confirmation and read-only recovery. It uses fictional responses.
 
-The release contains 287 migrations plus three earlier records on a Family
+The release contains 289 migrations plus three earlier records on a Family
 preview installation. In an earlier rehearsal, a local database restored an encrypted
 22-record Family fixture and upgraded it to 272 records. The local checks
 passed 35 ledger and six account-deletion scenarios. Both preview and

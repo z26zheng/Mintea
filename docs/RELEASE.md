@@ -8,9 +8,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261227054000` and the exact build
-revision on the schema and Edge Functions. A clean database has 287 migration
-records. A project with the [Family preview](#family-preview-history) has 290.
+The current candidate requires contract `20261227080000` and the exact build
+revision on the schema and Edge Functions. A clean database has 289 migration
+records. A project with the [Family preview](#family-preview-history) has 292.
 
 Track [each integration's production approval](PRODUCTION_INTEGRATIONS.md)
 separately from the release revision. A deployed worker can be disabled,
@@ -260,7 +260,7 @@ corrupt file and a revoked Storage grant.
 
 The final restore checks the owner's Auth identity link, owner and Family
 visibility, denial for an unrelated reader and the bytes behind the Storage
-metadata. The upgrade to 290 records must preserve the original migration
+metadata. The upgrade to 292 records must preserve the original migration
 versions, names and SQL. Each fixture migration uses one statement array
 entry containing the full SQL file. Use the CLI rehearsal to check its own
 statement splitting. The test discards both clusters, files, archives and
@@ -688,7 +688,14 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    Apply the [SimpleFIN activity control](../supabase/migrations/20261227054000_stop_simplefin_activity.sql).
    Check the [database switch](SIMPLEFIN_ACTIVITY.md) is closed. Rehearse an
    interrupted save, a pause during review, and a new preview after reopening.
-   Require `20261227054000` and a cleared deployment revision before
+   Apply the [paid balance limit](../supabase/migrations/20261227070000_limit_paid_plaid_balances.sql)
+   and the [new connection budget](../supabase/migrations/20261227080000_limit_live_plaid_connections.sql).
+   Keep both policies and the Edge enrollment setting off. Verify the
+   [cached fallback](PLAID_BALANCE_COSTS.md), permissions and exact worker
+   revisions. Check [recurring exposure](BANK_COST_RECONCILIATION.md)
+   before approving a separate [pilot](PLAID_PILOT_BUDGET.md). A local
+   count cannot establish the provider’s remaining quota.
+   Require `20261227080000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -903,7 +910,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    all 17 Edge preflights. The push scheduler and email feedback handler
    return the release header on an empty response without reading credentials,
    processing an event or sending anything. Each result must equal
-   `20261227054000@<full commit SHA>` for the exact build.
+   `20261227080000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -1701,6 +1708,12 @@ Register the precise paths in the Plaid Dashboard. Keep Supabase Auth
 callbacks separate. The Edge Function uses the household’s environment
 for new connections and the saved Item’s original environment for reconnects.
 Confirm Sandbox access for the test household and any existing Item first.
+
+The workspace reviewed December 27 had the correct Android package and
+no registered redirect URIs. Verify the approved site serves each intended
+return, including the iOS association, before registering its exact URI.
+Recheck the application profile and contract for business use. Keep live
+enrollment paused while the website or provider registration is incomplete.
 
 | Client | Configuration | Verification |
 |---|---|---|

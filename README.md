@@ -20,8 +20,8 @@ and JSON exports are included in the development branch.
 
 ## What the development candidate includes
 
-The current development candidate requires schema contract `20261227054000`
-after 287 migrations and the matching Edge revision before publication.
+The current development candidate requires schema contract `20261227080000`
+after 289 migrations and the matching Edge revision before publication.
 The [Activity search migration](supabase/migrations/20261225060000_find_activity_by_words.sql)
 uses PostgreSQL 17's built-in Unicode support. Hosted verification,
 physical-device checks and signed store distribution are pending.
@@ -209,7 +209,10 @@ flags through the Supabase Management API. Published security notices use
 Local and self-hosted Auth instances that load the HTML directly use their
 configured Site URL.
 
-4. Use a controlled delivery to check that the inbox shows **Mintea**, the
+4. Run the [read-only production check](docs/AUTH_EMAIL.md) to compare all
+   six templates, security notices, sender, SMTP and Auth return rules with
+   the pinned project. Verify delivery separately. Use a controlled delivery
+   to check that the inbox shows **Mintea**, the
    sender address is verified and the action opens the approved origin.
    Check support replies separately. Inbound forwarding alone cannot send a
    reply from the public address. [Release checks](docs/STORE_SUBMISSION.md#sign-in-and-email-display-names)
@@ -325,8 +328,15 @@ every connected account. The following Deno functions handle the bank connection
 Reading transactions, editing categories and adding manual accounts go
 straight from the app to Postgres over PostgREST, protected by RLS.
 
+New production connections start paused. The [pilot budget](docs/PLAID_PILOT_BUDGET.md)
+requires a specific reader, household and server allowance. The legacy hosted
+workers predate these safeguards. [Check the installation](docs/RELEASE.md#inspect-the-deployed-integrations)
+before relying on them.
+
 Plaid's real-time `/accounts/balance/get` endpoint is isolated to authenticated
-user refreshes and limited to once per Item per hour with an atomic database claim.
+user refreshes. The candidate defaults to cached production balances. Enabling
+paid requests requires [household and service caps](docs/PLAID_BALANCE_COSTS.md)
+in addition to the per-Item hourly limit.
 Transaction webhooks use the free cached `/accounts/get` endpoint instead, preserving
 automatic balance history without turning Plaid's background polling into per-request
 Balance charges. If only some balances arrive, Mintea keeps the last recorded
@@ -336,7 +346,8 @@ For banks that open an external sign-in page, follow the
 [Plaid return checklist](docs/RELEASE.md#bank-connection-returns).
 The optional web handoff is limited to Sandbox test builds. iOS uses
 its own Universal Link and Android uses its registered package name.
-All three require provider setup before end-to-end verification.
+The December 27 Plaid review found the expected Android package and an
+empty redirect list. Verify both return hosts before registering links.
 
 ### Sandbox and production, side by side
 

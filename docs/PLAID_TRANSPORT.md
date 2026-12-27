@@ -21,8 +21,11 @@ Production Items. Removing an Item leaves the slot used. A paid upgrade can
 start subscription charges for existing Items. Mintea restricts trial
 enrollment to expressly approved pilot use. [Plaid trial billing](https://plaid.com/docs/account/billing/#trial-plans)
 
-New live connections start paused. After approving a specific pilot reader and
-checking the available Item quota, set `MINTEA_PLAID_PRODUCTION_ENROLLMENT=pilot`
+New live connections start paused. First verify [recurring exposure](BANK_COST_RECONCILIATION.md)
+against provider records. After approving one pilot household, check the
+available Item quota and configure the [private pilot budget](PLAID_PILOT_BUDGET.md).
+Each new production Link and fresh exchange needs a separate reservation.
+Only then set `MINTEA_PLAID_PRODUCTION_ENROLLMENT=pilot`
 and set `MINTEA_PLAID_PRODUCTION_PILOT_USER_ID` to that reader's exact lowercase
 Mintea UUID in the private Edge settings. Production Link issuance and fresh
 token exchange both check that reader. To pause enrollment, set
@@ -30,8 +33,9 @@ token exchange both check that reader. To pause enrollment, set
 configuration also closes enrollment. Check the updated Link and exchange
 workers before relying on a pause.
 
-Sandbox, existing refreshes and repairs, disconnection and account deletion
-continue using their existing settings. A pending exchange stays available for
+Sandbox, existing transaction sync and repairs, disconnection and account
+deletion continue independently. [Paid balance requests](PLAID_BALANCE_COSTS.md)
+have a separate policy. A pending exchange stays available for
 status and recovery. A saved result can be recovered by its original token or
 through the existing saved-authorization review when eligible.
 

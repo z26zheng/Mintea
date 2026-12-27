@@ -46,7 +46,9 @@ flow. Remove the worktree after the branch is no longer needed.
 
    **You almost certainly don't need Plaid or RentCast credentials.** The app
    never sees one — every Plaid call goes through an Edge Function that holds the
-   secret server-side, and those are already deployed. `supabase/.env.local`
+   secret server-side. The hosted workers can lag the development branch.
+   [Check the deployment](docs/RELEASE.md#inspect-the-deployed-integrations)
+   before testing behavior that depends on a particular version. `supabase/.env.local`
    feeds only `npm run fn:serve`, which runs the functions locally and needs
    Docker. So it matters just if you're editing an Edge Function locally, or
    deploying functions to your own Supabase project. Expect it to be empty.
@@ -400,8 +402,8 @@ before reusing its run ID.
 
 1. **Start the stack:** `npm run web`. For Edge Function work, run them locally with
    `npm run fn:serve` (needs Docker, plus `supabase/.env.local` with Plaid sandbox
-   keys — ask if you don't have them). For everything else the functions already
-   deployed on that project are fine, and most work never touches them.
+   keys — ask if you don't have them). Match the worker and schema revisions
+   when exercising bank setup, account deletion or recovery.
 2. **Auth:** sign up, sign out, sign back in, reset password.
 3. **Plaid flow:** link a sandbox institution with `user_good`/`pass_good`, confirm
    accounts import, run a sync, and check transactions appear with correct signs
