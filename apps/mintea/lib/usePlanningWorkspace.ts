@@ -51,6 +51,11 @@ const deviceStorage: PlanStorage = {
   remove: (key) => SecureStore.deleteItemAsync(key, KEYCHAIN_OPTIONS),
 };
 
+// The AbortSignal supplied by React Native may only expose aborted.
+function checkPlanRequest(signal?: AbortSignal) {
+  if (signal?.aborted) throw signal.reason ?? Object.assign(new Error('Plan request cancelled.'), { name: 'AbortError' });
+}
+
 function guardDevicePlanWrites(requireCurrent: () => void): PlanStorage {
   return {
     ...deviceStorage,
@@ -139,11 +144,11 @@ function inDevicePlanOrder<T>(userId: string, operation: () => Promise<T>): Prom
 }
 
 async function restoreDevicePauseInOrder(userId: string, signal?: AbortSignal) {
-  signal?.throwIfAborted();
+  checkPlanRequest(signal);
   if (Platform.OS === 'web' || restoredDevicePauses.has(userId)) return;
   const stored = await withRequestDeadline(() => deviceStorage.read(devicePauseKey(userId)),
     PAUSE_STORAGE_ERROR, CLEANUP_STORAGE_TIMEOUT_MS);
-  signal?.throwIfAborted();
+  checkPlanRequest(signal);
   const removal = planRemovals.get(userId) ?? NO_PLAN_REMOVAL;
   if (stored !== null && !removal.deleted && !removal.unconfirmed) {
     setPlanRemoval(userId, { ...removal, unconfirmed: Symbol() });
@@ -159,13 +164,13 @@ export async function restoreDevicePlanPause(userId: string) {
 
 async function removeDevicePauseInOrder(userId: string, signal?: AbortSignal) {
   await deviceStorage.remove(devicePauseKey(userId));
-  signal?.throwIfAborted();
+  checkPlanRequest(signal);
   preparedDevicePauses.delete(userId);
 }
 
 export function finishDevicePlanRemoval(userId: string) {
   return withRequestDeadline((signal) => inDevicePlanOrder(userId, () => {
-    signal.throwIfAborted();
+    checkPlanRequest(signal);
     if (!planRemovals.get(userId)?.deleted) throw new Error(PLAN_REMOVAL_ERROR);
     return removeDevicePauseInOrder(userId, signal);
   }), CLEANUP_STORAGE_ERROR, CLEANUP_STORAGE_TIMEOUT_MS);
@@ -179,7 +184,7 @@ export async function rememberDevicePlanCleanup(userId: string, householdId: str
     await withRequestDeadline((signal) => {
       const previous = cleanupMarkerWrites.get(userId) ?? Promise.resolve();
       const write = previous.catch(() => {}).then(() => {
-        signal.throwIfAborted();
+        checkPlanRequest(signal);
         if (removal !== planRemovals.get(userId)) return;
         return deviceStorage.write(pendingCleanupKey(userId), householdId);
       });
@@ -243,7 +248,7 @@ export function getUnconfirmedDeviceRemovalGeneration(userId: string) {
 /** Pass the generation captured before starting an asynchronous status check. */
 export function clearUnconfirmedDeviceRemoval(userId: string, generation: symbol, isCurrent: () => boolean) {
   return withRequestDeadline((signal) => inDevicePlanOrder(userId, async () => {
-    signal.throwIfAborted();
+    checkPlanRequest(signal);
     if (!generation || !isCurrent() || getUnconfirmedDeviceRemovalGeneration(userId) !== generation) return;
     await removeDevicePauseInOrder(userId, signal);
     if (getUnconfirmedDeviceRemovalGeneration(userId) === generation) setPlanRemoval(userId, { ...NO_PLAN_REMOVAL });
@@ -262,7 +267,7 @@ export function beginDevicePlanRemoval(
   cancelPlanReads(queries, userId);
   const cleared = withRequestDeadline((signal) => inDevicePlanOrder(userId, async () => {
     const requireRemoval = () => {
-      signal.throwIfAborted();
+      checkPlanRequest(signal);
       if (!planRemovals.get(userId)?.active.has(attempt)) throw new Error(PLAN_REMOVAL_ERROR);
     };
     requireRemoval();
@@ -288,7 +293,7 @@ export function beginDevicePlanRemoval(
     prepareDispatch(verifyCurrent: () => void) {
       return withRequestDeadline((signal) => inDevicePlanOrder(userId, async () => {
         const requireAttempt = () => {
-          signal.throwIfAborted();
+          checkPlanRequest(signal);
           if (!planRemovals.get(userId)?.active.has(attempt)) throw new Error(PLAN_REMOVAL_ERROR);
           verifyCurrent();
         };
@@ -313,7 +318,7 @@ export function beginDevicePlanRemoval(
       // A newer attempt will check the old fence and write its own marker
       // before dispatch. Serialize with any native write still settling.
       void withRequestDeadline((signal) => inDevicePlanOrder(userId, async () => {
-        signal.throwIfAborted();
+        checkPlanRequest(signal);
         if (planRemovals.get(userId) !== next) return;
         await removeDevicePauseInOrder(userId, signal);
       }), PAUSE_STORAGE_ERROR, CLEANUP_STORAGE_TIMEOUT_MS).catch(() => {
@@ -329,7 +334,7 @@ async function loadWorkspace(userId: string, householdId: string, options: {
   if (Platform.OS === 'web') return EMPTY_WORKSPACE;
   const removal = planRemovals.get(userId);
   const canRead = () => {
-    options.signal?.throwIfAborted();
+    checkPlanRequest(options.signal);
     return (options.isCurrentSession?.() ?? true) && removal === planRemovals.get(userId) && !planSavingBlocked(removal);
   };
   return inDevicePlanOrder(userId, async () => {

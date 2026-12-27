@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
+import { createRequire, registerHooks } from 'node:module';
 import test from 'node:test';
 import { QueryClient, QueryObserver, onlineManager } from '@tanstack/query-core';
 import { MAX_SECURE_CHUNK_BYTES, utf8ByteLength } from '../packages/core/src/domain/secureChunks.ts';
@@ -787,6 +787,43 @@ function removalFixture(t, user, store = memory()) {
     begin: (verify = async () => {}) => beginDevicePlanRemoval(client, user, household, verify),
     save: () => usePlanningWorkspace().update((previous) => ({ ...previous, remember: true })) };
 }
+
+test('React Native signals allow plan reads, cleanup and recovery and still stop cancelled work', async (t) => {
+  // Use the polyfill resolved by React Native's setUpXHR, not Node's richer implementation.
+  const requireNative = createRequire(import.meta.resolve('react-native'));
+  const { AbortController: MobileController } = requireNative('abort-controller/dist/abort-controller');
+  const original = globalThis.AbortController;
+  t.after(() => { globalThis.AbortController = original; delete native.captureQuery; });
+  globalThis.AbortController = MobileController;
+  const user = 'mobile-device-signal';
+  const { begin, save, store, personal, household } = removalFixture(t, user);
+  native.platform = 'android';
+  const plan = { goals: [goalDraft], scenarios: [], remember: true };
+  await store.write(personal, JSON.stringify(plan));
+  let load;
+  native.captureQuery = (options) => { if (options.queryKey[0] === 'personal-plans') load = options.queryFn; };
+  usePlanningWorkspace();
+  delete native.captureQuery;
+  const request = new MobileController();
+  assert.deepEqual(await load({ signal: request.signal }), plan);
+  request.abort();
+  await assert.rejects(load({ signal: request.signal }), { name: 'AbortError' });
+  assert.equal(store.data.get(personal), JSON.stringify(plan));
+
+  await rememberDevicePlanCleanup(user, household);
+  assert.equal(store.data.get('mintea.plans.cleanup.' + user), household);
+  const removal = begin();
+  await removal.cleared;
+  await removal.prepareDispatch(() => {});
+  removal.release('unconfirmed');
+  assert.equal(store.data.has(personal), false);
+  assert.equal(store.data.get('mintea.plans.paused.' + user), '1');
+  await assert.rejects(save(), /Device plan saving changed/);
+  await clearUnconfirmedDeviceRemoval(user, getUnconfirmedDeviceRemovalGeneration(user), () => true);
+  assert.equal(store.data.has('mintea.plans.paused.' + user), false);
+  await save();
+  assert.equal(JSON.parse(store.data.get(personal)).remember, true);
+});
 
 test('an unconfirmed deletion allows retries and blocks saves until the current status is verified', async (t) => {
   const user = 'unconfirmed-removal';
