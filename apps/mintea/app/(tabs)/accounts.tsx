@@ -51,6 +51,7 @@ function AccountsSummary({ accounts, currency }: { accounts: AccountWithInstitut
   const web = Platform.OS === 'web';
   const summary = summarizeNetWorth(accounts);
   const included = accounts.filter((account) => account.include_in_net_worth);
+  const includesBankBalances = included.some((account) => account.plaid_item_id || account.plaid_account_id);
   const excluded = accounts.length - included.length;
   const hidden = included.filter((account) => account.is_hidden).length;
   const disclosure = [
@@ -102,6 +103,9 @@ function AccountsSummary({ accounts, currency }: { accounts: AccountWithInstitut
       ) : null}
       {disclosure ? (
         <Text className="text-xs leading-4 text-ink-600 dark:text-ink-400 sm:text-sm">{disclosure}</Text>
+      ) : null}
+      {includesBankBalances ? (
+        <Text className="text-xs leading-4 text-ink-600 dark:text-ink-400 sm:text-sm">Uses the last available bank balances.</Text>
       ) : null}
     </Card>
   );
@@ -183,10 +187,10 @@ export default function Accounts() {
   const readerId = session?.user.id;
   const householdId = !profile.isError && !profile.isPaused && !profile.isPlaceholderData && profile.data?.id === readerId
     ? profile.data?.household_id : undefined;
-  const hasOwnedBanks = connections.length > 0 ||
-    !!accounts.data?.some((a) => a.plaid_item_id && a.owner_user_id === readerId);
+  const hasOwnedBanks = Boolean(householdId && (connections.length > 0 ||
+    accounts.data?.some((a) => a.plaid_item_id && a.owner_user_id === readerId)));
   const sync = useAccountRefresh(hasOwnedBanks, householdId);
-  const { refreshing, reload, refresh } = sync;
+  const { refreshing, syncingBanks, reloading, reload, refresh } = sync;
   const creditLink = useRef<View>(null);
   const creditTarget = useCallback(() => creditLink.current ?? undefined, []);
   const creditFocus = useEvidenceFocus(readerId ?? '', accounts.isFetched, heading, creditTarget);
@@ -344,9 +348,9 @@ export default function Accounts() {
     <View className="max-w-full flex-row flex-wrap items-center gap-2">
       {!desktop ? <Button label="Add account" variant={isCompact ? 'primary' : 'secondary'} expanded={adding}
         className="px-3" onPress={() => setAdding((open) => !open)} /> : null}
-      {hasOwnedBanks ? <Button label={sync.syncingBanks ? 'Refreshing banks…' : 'Refresh banks'}
-        variant="secondary" onPress={refresh} disabled={refreshing} />
-        : <IconButton onPress={reload} name="refresh" label="Refresh accounts" disabled={refreshing} />}
+      {hasOwnedBanks ? <Button label={syncingBanks ? 'Refreshing banks…' : 'Refresh banks'}
+        variant="secondary" onPress={refresh} disabled={syncingBanks} />
+        : <IconButton onPress={reload} name="refresh" label="Refresh accounts" disabled={reloading} />}
     </View>
   );
   const creditTools = (
@@ -363,7 +367,7 @@ export default function Accounts() {
   return (
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <ScrollView ref={scroll} contentContainerClassName="pb-16" keyboardShouldPersistTaps="handled"
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={reload} tintColor={colors.accent} />}>
+        refreshControl={<RefreshControl refreshing={reloading} onRefresh={reload} tintColor={colors.accent} />}>
         <View className="w-full max-w-[1272px] self-center sm:px-3 lg:px-5">
           <PageHeader title="Accounts" titleRef={heading} compact={isCompact}
             action={profileLink ?? accountActions} />

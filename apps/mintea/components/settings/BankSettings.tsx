@@ -562,7 +562,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
           <SettingsHeading ref={connectionsHeading}>Connections</SettingsHeading>
           {canSync ? <Button label={refresh.syncingBanks ? 'Refreshing banks…' : 'Refresh banks'} variant="ghost"
             describedBy={refreshBalanceNoteId} accessibilityHint={Platform.OS === 'web' ? undefined : refreshBalanceNote}
-            onPress={refresh.refresh} disabled={busy || refresh.refreshing} /> : null}
+            onPress={refresh.refresh} disabled={busy || refresh.syncingBanks} /> : null}
         </View>
         {canSync ? <Text nativeID={refreshBalanceNoteId} className="text-sm leading-5 text-ink-600 dark:text-ink-400">
           {refreshBalanceNote}

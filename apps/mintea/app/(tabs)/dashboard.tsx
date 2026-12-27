@@ -285,11 +285,12 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   };
   const hasOwnedBanks = accounts.some((a) => a.plaid_item_id && a.owner_user_id === profile.id);
   const sync = useAccountRefresh(hasOwnedBanks, profile.household_id);
-  const { refreshing, reload, refresh } = sync;
+  const { refreshing, syncingBanks, reloading, reload, refresh } = sync;
   const refreshLabel = hasOwnedBanks
-    ? sync.syncingBanks ? 'Refreshing banks…' : 'Refresh banks'
-    : refreshing ? 'Refreshing overview…' : 'Refresh overview';
+    ? syncingBanks ? 'Refreshing banks…' : 'Refresh banks'
+    : reloading ? 'Refreshing overview…' : 'Refresh overview';
   const refreshAction = hasOwnedBanks ? refresh : reload;
+  const refreshDisabled = hasOwnedBanks ? syncingBanks : reloading;
   const [chosen, choose] = useState<string | null>(null);
   const [{ choice: balanceChoice, purpose: pickerPurpose }, setBalancePicker] = useState<{
     choice: BalanceChoice | null; purpose: BalanceChoice['purpose'];
@@ -311,6 +312,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const activityVisible = details && visible.includes('activity');
   const monthlyVisible = details ? visible.some(usesMonthlyActivity) : budgetVisible || visible.includes('cash');
   const currencyAccounts = accounts.filter((account) => reportCurrencyCode(account.currency) === currency);
+  const includesBankBalances = currencyAccounts.some((account) => account.include_in_net_worth && (account.plaid_item_id || account.plaid_account_id));
   const summary = currencyAccounts.some((account) => account.include_in_net_worth) ? summarizeNetWorth(currencyAccounts) : null;
   const household = profile.household_id;
   const historyAccounts = verified && chartVisible ? currencyAccounts.filter((account) =>
@@ -564,7 +566,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const emptyActivity = overviewEmptyActivity({ page, accounts: entryAccounts.eligible, viewer: profile.id,
     verified: verified && !entryAccounts.scopeChanged && activityVisible && !activityFailed &&
       recent.isSuccess && !recent.isFetching && !recent.isPlaceholderData && categories.isSuccess });
-  const importWhileSyncing = Boolean(emptyActivity?.canImportLinked && !emptyActivity.canImportManual && refreshing);
+  const importWhileSyncing = Boolean(emptyActivity?.canImportLinked && !emptyActivity.canImportManual && syncingBanks);
   const firstTransaction = !!emptyActivity?.firstManualCurrency && isManualAccountCurrency(emptyActivity.firstManualCurrency);
   const firstLinkedLedger = entryAccounts.eligible.length === 1 && Boolean(emptyActivity?.hasLinkedLedger);
   const [onlyLedger] = entryAccounts.eligible;
@@ -697,8 +699,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
       className="max-w-full shrink-0 flex-row flex-wrap items-center gap-1 self-start rounded-xl bg-ink-100/75 dark:bg-ink-900">
       {privacyButton}
       <IconButton ref={prefs.trigger} label="Edit overview" className={controlTarget} name="options-outline" disabled={!prefs.ready} onPress={prefs.edit} />
-      {hasOwnedBanks ? <Button label={refreshLabel} variant="ghost" className="px-3" onPress={refreshAction} disabled={refreshing} />
-        : <IconButton label={refreshLabel} className={controlTarget} name="refresh-outline" onPress={refreshAction} disabled={refreshing} />}
+      {hasOwnedBanks ? <Button label={refreshLabel} variant="ghost" className="px-3" onPress={refreshAction} disabled={refreshDisabled} />
+        : <IconButton label={refreshLabel} className={controlTarget} name="refresh-outline" onPress={refreshAction} disabled={refreshDisabled} />}
     </View>
   );
   const directBillReview = billOnlyReview && !weeklyInTools;
@@ -753,7 +755,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
         revealChart={width < BREAKPOINTS.md || landscapeChart ? revealChart : undefined}
         onCurrency={choose} preset={preset} onPreset={setPreset}
         error={historyError}
-        balancesStale={unavailable}
+        balancesStale={unavailable} includesBankBalances={includesBankBalances}
         retry={() => earliestFailed ? earliest.refetch() : chart.refetch()}
         noBalanceHistory={noBalanceHistory} todayBalance={todayBalance} updateBalance={updateBalance}
         earlierBalances={earlierBalances}
@@ -898,7 +900,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   return <SpendingEvidenceAccounts accounts={verified ? accounts : undefined} viewerId={profile.id} householdId={household}>
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <ScrollView ref={scroll} contentContainerClassName="pb-16"
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={reload} tintColor={colors.accent} />}>
+        refreshControl={<RefreshControl refreshing={reloading} onRefresh={reload} tintColor={colors.accent} />}>
         <View ref={scrollContent} collapsable={false} className={`w-full max-w-[1272px] self-center ${condensed ? 'px-[16px]' : 'px-4 sm:px-7 lg:px-9'}`}>
           {textScaleProbe}
           <View className={shortcuts ? undefined : 'flex-row flex-wrap items-center justify-between gap-y-3 pt-4 sm:pt-7 gap-x-3 pb-3 sm:pb-5'}>
@@ -928,7 +930,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
                       optionsTrigger.current, () => optionsTrigger.current ?? overviewHeading.current);
                   }} /> : null}
                   <OverviewToolButton ref={prefs.trigger} label="Edit overview" disabled={!prefs.ready} onPress={prefs.edit} />
-                  <OverviewToolButton label={refreshLabel} disabled={refreshing} onPress={refreshAction} />
+                  <OverviewToolButton label={refreshLabel} disabled={refreshDisabled} onPress={refreshAction} />
                 </View>
               ) : null}
             </View>
@@ -941,6 +943,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
           {unavailable ? <ErrorNotice message={details && summary ? 'Showing the last loaded balances. Try again to reload accounts from Mintea.'
             : 'Couldn’t reload accounts from Mintea.'} onRetry={retry} /> : null}
           {details ? <><PlaidConnectionFeedback /><RefreshFeedback state={sync} /></>
+            : syncingBanks || sync.notice?.kind === 'deferred' ? <RefreshFeedback state={sync} />
             : sync.notice?.severity === 'warning' ? <ErrorNotice message="Bank activity may be out of date." onRetry={refresh} /> : null}
           {details && !chartVisible && (currencies.length > 1 || currency !== 'USD') ? (
             <View className="mb-4 flex-row flex-wrap items-center gap-2">

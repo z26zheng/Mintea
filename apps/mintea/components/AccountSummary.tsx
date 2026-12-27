@@ -12,9 +12,10 @@ export function AccountSummary({ account, accountLabel, children }: {
   account: AccountWithInstitution; accountLabel: string; children: ReactNode;
 }) {
   const { cents, isOwed } = accountDisplayBalance(account);
+  const linked = Boolean(account.plaid_item_id || account.plaid_account_id);
   const label = !account.is_asset && account.current_balance_cents > 0 ? 'Credit balance'
-    : isOwed ? 'Currently owed' : account.type === 'depository' && account.current_balance_cents < 0
-      ? 'Overdrawn balance' : 'Current balance';
+    : isOwed ? linked ? 'Amount owed' : 'Currently owed' : account.type === 'depository' && account.current_balance_cents < 0
+      ? 'Overdrawn balance' : linked ? 'Last available balance' : 'Current balance';
   const value = Number.isSafeInteger(cents) ? formatMoney(cents, { currency: account.currency }) : 'Balance unavailable';
   const size = value.length > 16 ? 'text-xl sm:text-3xl' : value.length > 11 ? 'text-2xl sm:text-4xl' : 'text-[32px] sm:text-[40px]';
   return (
@@ -31,6 +32,9 @@ export function AccountSummary({ account, accountLabel, children }: {
         <Text className="text-xs leading-5 text-mint-100 web:[overflow-wrap:anywhere] sm:text-sm">
           {label} · {account.currency}{account.institution?.name ? ` · ${account.institution.name}` : ''}
         </Text>
+        {linked && Number.isSafeInteger(cents) ? (
+          <Text className="mt-1 text-xs leading-5 text-mint-100 sm:text-sm">Check your bank for its current balance.</Text>
+        ) : null}
       </View>
       <View className="flex-row flex-wrap items-stretch justify-center gap-1 p-1.5">{children}</View>
     </View>

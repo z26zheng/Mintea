@@ -33,7 +33,7 @@ function PaymentEstimate({ card, draft }: { card?: VerifiedCard; draft?: CardPay
   return (
     <View className="gap-3 rounded-xl border border-mint-200 bg-mint-50/70 p-3 dark:border-mint-900 dark:bg-mint-950/40">
       <Text className={detail}>See how much it would take to reach your target. This stays on your device and sends no payment.</Text>
-      {card ? <Text className={detail}>Based on the card balance dated {formatFullDate(card.date)} · {currencyCode}</Text> : (
+      {card ? <Text className={detail}>Based on the card balance recorded {formatFullDate(card.date)} · {currencyCode}</Text> : (
         <>
           <Field label="Amount owed" compact value={balance} onChangeText={setBalance} inputMode="decimal" autoComplete="off"
             maxLength={24} error={balance.trim() && owedCents === null ? 'Enter an amount of zero or more, with up to two decimal places.' : undefined} />
