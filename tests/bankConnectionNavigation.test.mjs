@@ -95,7 +95,7 @@ function bankPanel() {
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { Text: 'Text', View: 'View', Platform: { OS: 'web' } },
     'expo-router': { useIsFocused: () => data.focused, useNavigation: () => ({ isFocused: () => data.focused }) },
-    '@tanstack/react-query': { useIsMutating: () => 0, useQuery: ({ queryKey }) =>
+    '@tanstack/react-query': { useQueryClient: () => ({}), useIsMutating: () => 0, useQuery: ({ queryKey }) =>
       queryKey[0] === 'items' ? data.items : queryKey[0] === 'profile' ? data.profile : {} },
     '@mintea/core': { queryKeys: { plaidItems: ['items'] }, profileQuery: () => ({ queryKey: ['profile'] }) },
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: data.userId } }, isCurrentSession: () => true }) },
@@ -111,6 +111,7 @@ function bankPanel() {
     '../AccountRefresh': { useAccountRefresh: () => ({ refreshing: false }), RefreshFeedback: 'RefreshFeedback' },
     './SettingsLinks': { SettingsDisclosure: 'SettingsDisclosure', SettingsHeading: 'SettingsHeading' },
     './settingsMutations': { settingsBankDisconnectKey },
+    './ConnectBankBalance': { ConnectBankBalance: 'ConnectBankBalance' },
     './settingsCatalog': { settingsTopics: { connect: { label: 'Connect a bank', icon: 'add' } } },
     './settingsDrafts': {}, './DisconnectBank': {}, './PlaidActivityReviews': { PlaidActivityReviews: 'ActivityReviews' },
     '../PlaidConnectOptions': { PlaidConnectOptions: 'PlaidConnectOptions', PlaidConnectionFeedback: 'ConnectionFeedback' },

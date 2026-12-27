@@ -142,7 +142,7 @@ function paidStatus(state: ConnectBillingState, stale: boolean, billingOwner: bo
     const expires = end ? `Access ends ${end}` : 'Access through the current period';
     return { label: 'Renewal canceled', detail: term ? `${term} · ${expires}` : expires };
   }
-  return { label: 'Active for your household', detail: term && end ? `${term} · Renews ${end}` : term };
+  return { label: 'Active for your household', detail: term && end ? `${term} · Paid through ${end} (UTC)` : term };
 }
 
 function BalanceAllowance({ remaining, resetAt, status }: {
@@ -191,35 +191,22 @@ export function HouseholdPlanView({ billing }: { billing: ConnectBillingView }) 
   const renewalCents = billing.renewalAmountCents;
   const showRenewal = state.kind === 'active' && purchaser && !stale && renewalCents !== undefined &&
     Number.isSafeInteger(renewalCents) && renewalCents > 0;
-  const billingPrivacy = paid && (purchaser && source
-    ? (matchesPlatform ? `Manage payment, renewal and cancellation through ${sourceNames[source]}.`
+  const missingManagement = paid && purchaser && !stale && matchesPlatform && !canManage;
+  const billingPrivacy = paid && !stale && (purchaser && source
+    ? (missingManagement ? (source === 'stripe'
+      ? 'The billing portal is temporarily unavailable. Contact Mintea support for help with renewal or cancellation.'
+      : `You can check renewal or cancel in your subscriptions in ${sourceNames[source]}.`)
+      : matchesPlatform ? `Manage payment, renewal and cancellation through ${sourceNames[source]}.`
       : `To manage payments, renewal and cancellation, open ${billingDevices[source]}.`)
     : 'Connect benefits are shared. The person who purchased Connect manages payments and renewal.');
-  return (
-    <View className="gap-3">
-      <View className={showPlan ? 'flex-row flex-wrap gap-3' : 'gap-3'}>
-        <View className={showPlan ? 'min-w-0 grow shrink basis-[268px]' : 'min-w-0'}>
-          <FreePlan current={currentFree} />
-        </View>
-        {showPlan ? (
-          <View testID="household-plan-connect" className="min-w-0 grow shrink basis-[268px] gap-3 rounded-[22px] border border-mint-200 bg-mint-50 p-4 dark:border-mint-800 dark:bg-mint-950 sm:p-5">
-            <View className="gap-1">
-              <Text accessibilityRole="header" aria-level={3} className={heading}>Mintea Connect</Text>
-              {paid ? <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">{paid.label}</Text> : null}
-              {paid?.detail ? <Text className={body}>{paid.detail}</Text> : null}
-              {showRenewal ? <Text className={body}>Plan price is {amount(renewalCents)} USD before tax. Check your billing provider for the next charge.</Text> : null}
-            </View>
-            <ConnectBenefits />
-            {showQuota ? <BalanceAllowance remaining={quota} resetAt={billing.balanceResetAt} status={billing.balanceStatus} /> : null}
-            {offer && checkout ? <CheckoutOptions offer={offer} checkout={checkout} busy={busy} opening={action === 'checkout'} /> : null}
-            {paid ? <Text className={body}>{afterPaidAccess}</Text> : null}
-            {billingPrivacy ? <Text className={body}>{billingPrivacy}</Text> : null}
-            {canManage ? <Button label="Manage Connect" variant="secondary" disabled={busy && action !== 'manage'} loading={action === 'manage'}
-              onPress={() => { if (!busy) manage?.(); }} className="self-start" /> : null}
-          </View>
-        ) : null}
-      </View>
-      <View accessibilityLiveRegion="polite" aria-live="polite" className="gap-1">
+  const free = (
+    <View className={showPlan ? 'min-w-0 grow shrink basis-[268px]' : 'min-w-0'}>
+      <FreePlan current={currentFree} />
+    </View>
+  );
+  const statusActions = (
+    <>
+      {statusMessage || feedback ? <View accessibilityLiveRegion="polite" aria-live="polite" className="gap-1">
         {statusMessage ? <Text className={body}>{statusMessage}</Text> : null}
         {state.kind === 'pending' && !stale ? <Text className={body}>{canResume
           ? 'Resume your checkout if you haven’t paid. After you return, check plan status.'
@@ -231,7 +218,7 @@ export function HouseholdPlanView({ billing }: { billing: ConnectBillingView }) 
           Check your billing provider for any pending renewal. You can still manage this subscription here.
         </Text> : null}
         {feedback && state.kind !== 'off' ? <Text className={feedback.kind === 'error' ? 'text-sm leading-5 text-negative' : body}>{feedback.message}</Text> : null}
-      </View>
+      </View> : null}
       {canResume || canRestore || canRefresh || (state.kind === 'ended' && canManage) ? (
         <View className="flex-row flex-wrap gap-2">
           {state.kind === 'ended' && canManage ? <Button label="Manage Connect" variant="secondary" disabled={busy && action !== 'manage'}
@@ -244,8 +231,36 @@ export function HouseholdPlanView({ billing }: { billing: ConnectBillingView }) 
             onPress={() => { if (!busy) restore?.(); }} /> : null}
         </View>
       ) : null}
+    </>
+  );
+  return (
+    <View className="gap-3">
+      {!paid && !offer ? statusActions : null}
+      <View className={showPlan ? 'flex-row flex-wrap gap-3' : 'gap-3'}>
+        {!paid ? free : null}
+        {showPlan ? (
+          <View testID="household-plan-connect" className="min-w-0 grow shrink basis-[268px] gap-3 rounded-[22px] border border-mint-200 bg-mint-50 p-4 dark:border-mint-800 dark:bg-mint-950 sm:p-5">
+            <View className="gap-1">
+              <Text accessibilityRole="header" aria-level={3} className={heading}>Mintea Connect</Text>
+              {paid ? <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">{paid.label}</Text> : null}
+              {paid?.detail ? <Text className={body}>{paid.detail}</Text> : null}
+              {showRenewal ? <Text className={body}>Plan price is {amount(renewalCents)} USD before tax. Check your billing provider for the next charge.</Text> : null}
+            </View>
+            {showQuota ? <BalanceAllowance remaining={quota} resetAt={billing.balanceResetAt} status={billing.balanceStatus} /> : null}
+            {billingPrivacy ? <Text className={body}>{billingPrivacy}</Text> : null}
+            {canManage ? <Button label="Manage Connect" variant="secondary" disabled={busy && action !== 'manage'} loading={action === 'manage'}
+              onPress={() => { if (!busy) manage?.(); }} className="self-start" /> : null}
+            {paid ? statusActions : null}
+            <ConnectBenefits />
+            {offer && checkout ? <CheckoutOptions offer={offer} checkout={checkout} busy={busy} opening={action === 'checkout'} /> : null}
+            {paid ? <Text className={body}>{afterPaidAccess}</Text> : null}
+          </View>
+        ) : null}
+        {paid ? free : null}
+      </View>
+      {offer ? statusActions : null}
       {paid || state.kind === 'pending' || state.kind === 'ended' ? <PlanResources /> : null}
-      {state.kind === 'pending' && purchaser ? <PublicSupportContact kind="terms" /> : null}
+      {(state.kind === 'pending' && purchaser) || missingManagement ? <PublicSupportContact kind="terms" /> : null}
       <Text className={body}>SimpleFIN Bridge has its own subscription, billed separately by SimpleFIN.</Text>
     </View>
   );

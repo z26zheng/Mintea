@@ -162,7 +162,7 @@ function SettingsWorkspace() {
       return;
     }
     const reveal = currentTopic === 'session' || currentTopic === 'other-sessions' ? node : visibleControl;
-    reveal.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    reveal.scrollIntoView({ block: currentTopic === 'household-plan' ? 'start' : 'nearest', inline: 'nearest' });
   }, [current.key, currentTopic, focused, isWeb, mountedTarget, requestedFocus, searching]);
 
   function navigate(key: SettingsSection, next: SettingsTopic | null = null) {

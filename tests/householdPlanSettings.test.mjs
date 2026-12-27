@@ -154,7 +154,12 @@ for (const platform of ['web', 'ios', 'android']) {
       manage: () => actions.push('manage'), restore: () => actions.push('restore'),
     };
     const payer = view.plan(billing);
-    assert.match(payer.text, /Active for your household.*Annual · Renews Jan 4, 2027/);
+    assert.match(payer.text, /Active for your household.*Annual · Paid through Jan 4, 2027 \(UTC\)/);
+    assert.ok(payer.text.indexOf('Manage Connect') < payer.text.indexOf('Mintea Free'));
+    const offline = view.plan({ ...billing, manage: undefined, renewalAmountCents: undefined });
+    assert.doesNotMatch(offline.text, /Renews |Manage payment|Plan price|Manage Connect/);
+    assert.match(offline.text, platform === 'web' ? /temporarily unavailable.*Contact Mintea support/ : /cancel in your subscriptions/);
+    assert.ok(offline.controls.some(node => node.type === 'Support'));
     assert.match(payer.text, /Plan price is \$49\.99 USD before tax/);
     assert.match(payer.text, /No current balance checks available.*Resets Jan 1, 2027 \(UTC\)/);
     assert.ok(payer.text.includes(`through ${providerName[platform]}`));
@@ -164,7 +169,7 @@ for (const platform of ['web', 'ios', 'android']) {
     assert.deepEqual(actions, ['manage', 'restore']);
     const member = view.plan({ ...billing, isBillingOwner: false });
     assert.match(member.text, /Connect benefits are shared\. The person who purchased Connect manages payments and renewal/);
-    assert.doesNotMatch(member.text, /billing portal|App Store|Google Play|Annual|Renews Jan 4|Next renewal|\$49\.99|Manage Connect|Restore purchase/);
+    assert.doesNotMatch(member.text, /billing portal|App Store|Google Play|Annual|Paid through Jan 4|Next renewal|\$49\.99|Manage Connect|Restore purchase/);
     const canceled = view.plan({ ...billing, state: { ...billing.state, kind: 'cancelled' } });
     assert.match(canceled.text, /Renewal canceled.*Access ends Jan 4, 2027/);
     assert.doesNotMatch(canceled.text, /Next renewal/);
