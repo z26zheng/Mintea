@@ -5,6 +5,7 @@ import { registerHooks } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { previewBankFeedFixture } from '../tests/fixtures/bank-feed/runner.ts';
 import { categorySuggestionFixtureSql, checkReviewedCategorySuggestions } from './local-ledger-category-suggestions.mjs';
+import { checkPlaidPilotBudget, plaidPilotFixtureSql } from './local-ledger-plaid-pilot.mjs';
 import { checkSubscriptionRates, subscriptionRateFixtureSql } from './local-ledger-subscription-rates.mjs';
 
 const core = new URL('../packages/core/src/', import.meta.url);
@@ -170,6 +171,7 @@ const fixtureSql = `
   ${assistedBillConfirmationFixtureSql()}
   ${savingsActivationFixtureSql()}
   ${categorySuggestionFixtureSql}
+  ${plaidPilotFixtureSql}
   ${subscriptionRateFixtureSql}
   ${readFileSync(new URL('pilot.sql', bankFeedFixtures), 'utf8')}
   ${readFileSync(new URL('postgrest.sql', bankFeedFixtures), 'utf8')}
@@ -2400,6 +2402,8 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
     setGate: setVisibilityGate, waitForLock: waitForVisibilityLock, signal });
   await checkPlaidBalanceCosts({ client, readers, service, householdId, outsiderHome,
     setGate: setVisibilityGate, waitForLock: waitForVisibilityLock, signal });
+  await checkPlaidPilotBudget({ client, readers, service, householdId, outsiderHome,
+    setGate: setVisibilityGate, waitForLock: waitForVisibilityLock, loseReply, signal });
 }
 
 async function checkPlaidBalanceCosts({ client, readers, service, householdId, outsiderHome, setGate, waitForLock, signal }) {
