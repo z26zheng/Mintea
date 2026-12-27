@@ -8,6 +8,7 @@ import { evaluate, evaluateFreeLaunch, budgetIssues, costIssues, annualPriceWind
 export const reviewExample = Object.freeze({
   ratesReviewedOn: null, inventoryReconciledOn: null, overheadReviewedOn: null,
   cohortMeasuredOn: null, competitorPricesReviewedOn: null, limitsTestedOn: null, fundingReviewedOn: null,
+  supportStressReviewedOn: null,
   reviewedScenario: null,
 });
 
@@ -24,7 +25,7 @@ function idFor(input, model) {
 }
 
 export function scenarioId(input) {
-  return idFor(validateScenario(input), 'household-plan-6');
+  return idFor(validateScenario(input), 'household-plan-7');
 }
 
 export function freeScenarioId(input) {

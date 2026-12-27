@@ -30,7 +30,7 @@ export const example = Object.freeze({
   lossesPct: 3, worstLossesPct: 3,
   avgItems: 2, avgCalls: 0.5, itemUsd: 0.40, callUsd: 0.08,
   legacyItems: 0, extraCalls: 0, minimumUsd: 0, itemMinimumUsd: 0, callMinimumUsd: 0, otherProviderUsd: 0,
-  freeServiceUsd: 0.04, paidServiceUsd: 0.15, acquisitionUsd: 4,
+  freeServiceUsd: 0.04, paidServiceUsd: 0.15, extraSupportUsd: 0, acquisitionUsd: 4,
   retainedMonths: 20, fixedUsd: 600, pendingCostsUsd: 0, extraBankInvoices: 0, otherProviderAdvanceUsd: 0,
   reserveBudgetUsd: 0, payoutLagMonths: 2,
 });
@@ -221,7 +221,8 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
   const losses = gross * pct(fullUse ? Math.max(input.lossesPct, input.worstLossesPct) : input.lossesPct) / basis;
   const net = gross - stores - losses;
   const acquisition = dollars(input.acquisitionUsd) / life;
-  const paidService = dollars(input.paidServiceUsd);
+  const heavyService = dollars(input.paidServiceUsd) + dollars(input.extraSupportUsd);
+  const paidService = fullUse ? heavyService : dollars(input.paidServiceUsd);
   const freeService = dollars(input.freeServiceUsd);
   const floors = billing(input, dollars);
   const fixed = dollars(input.fixedUsd) + dollars(input.otherProviderUsd);
@@ -261,7 +262,7 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
     itemRate * (paid * BigInt(input.monthlyBillableItemsCap) + BigInt(input.legacyItems) + (freeBank ? n - paid : 0n)),
     callRate * (paid * BigInt(input.monthlyBillableCallsCap) + BigInt(input.extraCalls)),
   );
-  const fullUsageCost = fixed + (n - paid) * freeService + paid * paidService + fullUsageBank;
+  const fullUsageCost = fixed + (n - paid) * freeService + paid * heavyService + fullUsageBank;
   const reserveMonths = Math.max(3, input.payoutLagMonths);
   // Cash timing is separate from monthly expense. A 30-day billing cycle
   // can collect four times in three calendar months. Cover the largest bank
@@ -289,10 +290,28 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
     shortfallUsd: display(max(0n, launchReserve - funded)),
     meetsTarget: atTarget, coversCosts: meetingCost,
   };
-  // A subscriber who only used a few days of paid service can still incur
-  // an entire provider bill. Leave costs intact and reduce revenue only.
-  const supportsPaidService = earned => earned > 0n && earned <= paid &&
-    (profit - (paid - earned) * net) * basis >= gross * earned * target;
+  // Apply the observed fraction of a month to earnings only. Preserve
+  // fractions down to the second, including when paid capacity binds.
+  function supportsPaidService(observed) {
+    const { factor, divisor, monthSeconds, monthlySeconds, annualSeconds,
+      grossCents, storeFeesCents, lossesCents } = observed;
+    const seconds = monthlySeconds + annualSeconds;
+    const denominator = monthSeconds * divisor;
+    if (seconds <= 0n || seconds * factor > paid * denominator || grossCents <= 0n) return false;
+    // Cap projected revenue by the reviewed scenario, the observed
+    // cadence mix and the reconciled yield (including any discounts).
+    const cadence = monthlyTicket * monthlySeconds + annualTicket * annualSeconds;
+    const recognized = grossCents * (scale / 100n) * monthSeconds;
+    const projected = factor * min(gross * seconds, min(cadence, recognized));
+    // Use the worse rate independently for each deduction. Across unlike
+    // cadences, keep the reviewed commission mix as a floor as well.
+    const rateScale = gross * grossCents;
+    const commission = max(stores * grossCents, storeFeesCents * gross);
+    const deductions = max(losses * grossCents, lossesCents * gross);
+    const room = (basis - target) * rateScale - basis * (commission + deductions);
+    const expenses = net * paid - profit;
+    return projected * room >= expenses * basis * rateScale * denominator;
+  }
   return { result, profit, display, thresholds, supportsPaidService };
 }
 
@@ -327,16 +346,45 @@ function withMarginFloor(input) {
   return { ...input, minimumMarginPct: Math.max(input.minimumMarginPct, proposal.minimumMarginPct) };
 }
 
-// The rollout check supplies whole-household equivalents from a reconciled
-// cohort. Never increase the paid capacity or change its reviewed terms.
-export function observedMarginIssues(input, served, earned) {
-  if (![served, earned].every(Number.isSafeInteger) || earned < 0 || earned > served || served > input.paying) {
+// Check closed invoices at the observed volume before applying a rate to
+// more customers. A future discount is not evidence for the pilot price.
+// Allow a single final rounding up to cents, including for provider minimums.
+export function observedCostIssues(input, month) {
+  const { providerUsage: usage, payingHouseholds, households } = month;
+  if (!usage || Object.values(usage).includes(null)) return ['missing_provider_usage'];
+  const issues = [];
+  const paid = BigInt(payingHouseholds);
+  const free = BigInt(households) - paid;
+  const items = BigInt(usage.billedLogins);
+  const calls = BigInt(usage.billedCalls);
+  const cents = amount => ceil(amount, 100n);
+  const bank = billing(input, units).bill(items * units(input.itemUsd), calls * units(input.callUsd));
+  const bankCents = BigInt(usage.bankCents);
+  if (bankCents > cents(bank) || bankCents > BigInt(month.providerCents) ||
+      BigInt(month.providerCents) - bankCents > cents(units(input.otherProviderUsd))) {
+    issues.push('provider_cost');
+  }
+  // Reforecast if either invoice includes more activity than the reviewed
+  // averages. Extra obligations count once, outside the per-payer amount.
+  if ((items - BigInt(input.legacyItems)) * basis > paid * units(input.avgItems) ||
+      (calls - BigInt(input.extraCalls)) * basis > paid * units(input.avgCalls)) {
+    issues.push('provider_volume');
+  }
+  if (BigInt(month.serviceCents) > cents(free * units(input.freeServiceUsd) + paid * units(input.paidServiceUsd)) ||
+      BigInt(month.overheadCents) > cents(units(input.fixedUsd))) issues.push('operating_cost');
+  return issues;
+}
+
+// The reconciled cohort supplies exact paid service time. Households that
+// incur costs round up, without increasing the funded capacity.
+export function observedMarginIssues(input, served, observed) {
+  if (!Number.isSafeInteger(served) || served < 0 || served > input.paying) {
     throw new Error('Use paid service within the reviewed capacity.');
   }
   const plan = withMarginFloor({ ...validateScenario(input), paying: served });
   const issues = [];
-  if (!scenarioModel(plan).supportsPaidService(BigInt(earned))) issues.push('base_margin');
-  if (!stressModel(plan).supportsPaidService(BigInt(earned))) issues.push('stress_margin');
+  if (!scenarioModel(plan).supportsPaidService(observed)) issues.push('base_margin');
+  if (!stressModel(plan).supportsPaidService(observed)) issues.push('stress_margin');
   return issues;
 }
 

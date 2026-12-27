@@ -28,8 +28,8 @@ offers, collect new evidence for the selected offer before expanding.
 
 From the repository root, use Node 22. Create a private directory outside Git,
 shared folders and CI. The starter leaves all financial totals and counts blank.
-Regenerate inputs that contain a single `serviceSeconds` total per cadence.
-The checker now requires service time grouped by the duration of the paid term.
+Generate a fresh template for the combined review. It includes billed bank
+quantities and groups service time by the duration of the paid term.
 
 ```sh
 umask 077
@@ -85,23 +85,46 @@ login limits, and included and billed call limits to the closed-month offer.
 `forecast_` and `actuals_` identify the individual review that failed.
 
 Once those checks pass, the combined review tests the proposed population
-at **each month's observed demand**. A household paying for a few days can
-incur a full provider charge. Apply the observed paying share to all the
-planned households, capped at the funded number of subscribers. Apply the
-same fraction of paid service time per subscriber even if that cap binds.
-Round households with costs up and full-month revenue equivalents down.
-Charge for the whole month of connections and operating costs. The exact
-ratios drive the decision, independently of the percentages shown.
+at **each month's observed demand and cost**. Expansion must fund at least
+as many households and subscribers as each closed pilot month. A cap on
+future sales cannot end existing paid terms. Reconcile current inventory,
+annual commitments and recent signups separately before each increase.
+
+Apply the observed paying share to all planned households, up to the funded
+number of subscribers. A household paying for a few days can still incur a
+full provider charge. Round households with costs up. Preserve the exact
+share of paid seconds, including when the cap binds. Use the lowest revenue
+supported by the forecast, the observed monthly and annual service mix and
+the actual recognized receipts. For store commissions and losses separately,
+use the higher of the forecast and reconciled percentage of gross. A lower
+loss rate cannot cancel out a higher store fee. The ratios use integer
+arithmetic independently of displayed percentages.
 
 For example, in a plan for 10,000 households with capacity for 1,000
-subscribers, 2,000 subscribers who each paid for half a month in a
-10,000-household pilot support only 500 equivalent months at that capacity.
+subscribers, 200 subscribers who each paid for half a month in a
+1,000-household pilot support only 500 equivalent months at that capacity.
 The review still counts 1,000 paying households for expenses. With P14's
 example rates that fails the expected and heavy-use margins.
 
-Codes such as `observed_month_1_stress_margin` flag a failure under the
-older month's demand. Revisit support costs, pricing, allowance or the
-affordable launch population. Keep demand, retention and acquisition
+The first month is the older one. Each code below has the prefix
+`observed_month_1_` or `observed_month_2_`.
+
+| Code | What to check before expanding |
+|---|---|
+| `capacity_exceeded` | Increase the funded household or subscriber count. Resolve past obligations before relying on a smaller cohort. |
+| `missing_provider_usage` | Supply both billed quantities and the bank subtotal. Earlier records without these totals can still produce a standalone margin report. |
+| `provider_cost` | Reconcile actual login, call and minimum charges at observed quantities and the remaining nonbank provider charges. Allow one rounding up to cents per subtotal. |
+| `provider_volume` | The forecast needs higher usage or extra commitments. Include retries, replacements and billed connections outside paid allowances. |
+| `operating_cost` | Compare actual service costs at observed household counts and the fixed overhead with the forecast. Escalate the forecast before relying on a saving. |
+| `base_margin`, `stress_margin` | Revisit adoption, paid time, recognized prices, commissions, refunds, service and provider limits. |
+
+For example, 200 billed logins at $0.40 and 50 live requests at $0.08 cost
+$84 without minimums. A reconciled $124 invoice at those quantities requires a
+review even if the pilot earned 20%. A minimum can hide a higher unit rate.
+Check the per-product tariff and contract independently. Never replace
+observations with a desired cost to pass the review.
+
+Keep demand, retention and acquisition
 evidence current. These checks cannot establish demand beyond the pilot.
 The command prints only the decision and blocker codes. It grants no
 entitlement and cannot turn on purchases or bank access.
@@ -124,6 +147,7 @@ separate from the underlying expense.
 | Each row in `terms` | `termSeconds` is the full duration from start to end of a store charge's paid term. `serviceSeconds` is the sum of the seconds of service in the closed UTC month from charges with that duration. Both are positive whole seconds. |
 | `storeFeesCents`, `lossesCents` | Recognized store and billing fees, plus refunds, chargebacks and other reconciled revenue deductions outside those fees. Record each deduction once. Enter expenses before credits. |
 | `providerCents` | Provider charges attributable to the month, including invoice minimums, calls, retained or replaced connections, legacy items and other charges. Reconcile recurring obligations to the period and enter expenses before credits. |
+| `providerUsage` | For expansion, include whole `billedLogins` and `billedCalls` from the invoices within the same reporting period and `bankCents` for those products including applicable minimums. Count every billed login-month and call, including charges for prior commitments. Use `null` for each missing value. The bank subtotal is included in `providerCents` and is never deducted twice. Enter additional commitments in the remainder. |
 | `acquisitionCents` | Actual acquisition costs assigned to the month. Include each expense once. Exclude this amount from service and overhead and leave modeled lifetime amortization out of the actuals. |
 | `serviceCents`, `overheadCents` | Direct costs of serving both free and paying households, and business overhead. Include support, infrastructure and labor. Exclude the amounts already entered in other fields. |
 | Optional `creditsCents` | Documented credits against expenses in the closed records. Enter the aggregate once. The reported operating result includes these credits. The expansion threshold uses the margin before credits. |

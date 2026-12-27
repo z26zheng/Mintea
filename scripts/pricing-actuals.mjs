@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { fileURLToPath } from 'node:url';
 import { checkEconomics } from './pricing/decision.mjs';
-import { connectOffers, matchesOffer, observedMarginIssues } from './pricing/households.mjs';
+import { connectOffers, matchesOffer, observedCostIssues, observedMarginIssues } from './pricing/households.mjs';
 
 const minimumMarginPct = 20n;
 const maxCents = 1_000_000_000_000;
@@ -26,6 +26,7 @@ const coreCosts = ['storeFeesCents', 'providerCents', 'serviceCents', 'overheadC
 const totals = ['households', 'payingHouseholds', 'grossCents', ...costs];
 const required = ['period', 'plan', 'reconciledOn', 'revenueByCadence', ...totals];
 const cashFields = ['receivedCents', 'paidCents'];
+const providerFields = ['billedLogins', 'billedCalls', 'bankCents'];
 const usage = 'Use --example or provide private JSON on standard input with --report, --check or --check-rollout.';
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const hasFields = (value, keys, optional = []) => record(value) &&
@@ -55,7 +56,7 @@ function validTerms(terms) {
 }
 
 function checkMonthShape(month) {
-  if (!hasFields(month, required, ['creditsCents', 'cash'])) throw new Error('Use the monthly fields in the example.');
+  if (!hasFields(month, required, ['creditsCents', 'cash', 'providerUsage'])) throw new Error('Use the monthly fields in the example.');
   if (!validPlan(month.plan)) throw new Error('Use a supported US Connect plan code or null for each month.');
   if (typeof month.period !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month.period)) {
     throw new Error('Use YYYY-MM for each UTC month.');
@@ -82,6 +83,14 @@ function checkMonthShape(month) {
   }
   if (Object.hasOwn(month, 'creditsCents') && !cents(month.creditsCents)) {
     throw new Error('Use nonnegative whole USD cents for credits, or omit the field.');
+  }
+  if (Object.hasOwn(month, 'providerUsage')) {
+    const usage = month.providerUsage;
+    if (!hasFields(usage, providerFields) || !providerFields.every(key =>
+      usage[key] === null || (key === 'bankCents' ? cents(usage[key]) : count(usage[key]))) ||
+      (month.providerCents !== null && usage.bankCents > month.providerCents)) {
+      throw new Error('Enter whole billed login and call counts and a bank subtotal within provider costs, or null while preparing.');
+    }
   }
   if (Object.hasOwn(month, 'cash') && (!hasFields(month.cash, cashFields) ||
       !cashFields.every(key => cents(month.cash[key])))) {
@@ -276,20 +285,29 @@ export function evaluatePricingActuals(input, now = new Date()) {
     minimumMarginPct: Number(minimumMarginPct), expectedPeriods, months };
 }
 
-// Apply each observed rate to the planned population, up to the funded
-// payer count. Round households with costs up and paid months down. When
-// capacity binds, keep the same fraction of a month served per subscriber.
+// Apply each observed rate to the planned population. Limit projected new
+// sales, but never treat that cap as a release from existing obligations.
 function checkObservedDemand(scenario, month) {
+  if (month.households > scenario.households || month.payingHouseholds > scenario.paying) {
+    return ['capacity_exceeded'];
+  }
   const subscribers = BigInt(month.payingHouseholds);
   const population = BigInt(month.households);
   const capacity = BigInt(scenario.paying);
   const projected = BigInt(scenario.households) * subscribers;
   const limited = projected > capacity * population;
   const served = limited ? capacity : (projected + population - 1n) / population;
-  const earned = limited ?
-    capacity * paidSeconds(month) / (subscribers * secondsInMonth(month.period)) :
-    BigInt(scenario.households) * paidSeconds(month) / (population * secondsInMonth(month.period));
-  return observedMarginIssues(scenario, Number(served), Number(earned));
+  const seconds = name => month.revenueByCadence[name].terms
+    .reduce((sum, term) => sum + BigInt(term.serviceSeconds), 0n);
+  const margins = observedMarginIssues(scenario, Number(served), {
+    factor: limited ? capacity : BigInt(scenario.households),
+    divisor: limited ? subscribers : population,
+    monthSeconds: secondsInMonth(month.period),
+    monthlySeconds: seconds('monthly'), annualSeconds: seconds('annual'),
+    grossCents: BigInt(month.grossCents), storeFeesCents: BigInt(month.storeFeesCents),
+    lossesCents: BigInt(month.lossesCents),
+  });
+  return [...observedCostIssues(scenario, month), ...margins];
 }
 
 // Re-evaluate the original inputs together. Neither two passing reports nor
@@ -321,6 +339,7 @@ function example(now = new Date()) {
     months: [2, 1].map(prior => ({
       period: utcMonth(now, prior), plan: null, reconciledOn: null,
       ...Object.fromEntries(totals.map(key => [key, null])),
+      providerUsage: Object.fromEntries(providerFields.map(key => [key, null])),
       revenueByCadence: Object.fromEntries(cadenceNames.map(name => [name,
         Object.fromEntries(cadenceFields.map(key => [key, null])),
       ])),

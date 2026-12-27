@@ -297,6 +297,26 @@ test('only supported pilot offers are recommended, even with low observed usage'
   assert.throws(() => pilotAllowance({ ...low, itemUsd: -1 }), /itemUsd/);
 });
 
+test('additional heavy-use support reduces stress profit and increases cash needed before payouts', () => {
+  const ordinary = { ...example, includedItems: 2, monthlyBillableItemsCap: 2,
+    includedCalls: 1, monthlyBillableCallsCap: 1, reserveBudgetUsd: 9970 };
+  const heavy = { ...ordinary, extraSupportUsd: 0.25 };
+  const before = evaluate(ordinary);
+  const { base, full, stress } = evaluate(heavy);
+  assert.equal(base.profitUsd, before.base.profitUsd);
+  assert.equal(stress.profitUsd.toFixed(2), '-11.30');
+  assert.equal(full.paidServiceUsd, 400);
+  assert.equal(stress.targetPaying, 1254);
+  assert.equal(base.launchReserveUsd, 10720);
+  assert.equal(base.shortfallUsd, 750);
+  assert.equal(bankRateCeilings(heavy).itemUsd, 0.2987);
+  assert.equal(checkEconomics(heavy, { ...reviews, reviewedScenario: scenarioId(ordinary) }, day).economicsPass, false);
+  const result = checkEconomics(ordinary, { ...reviews, supportStressReviewedOn: null,
+    reviewedScenario: scenarioId(ordinary) }, day);
+  assert.deepEqual(result.blockers, ['supportStressReviewedOn']);
+  assert.throws(() => evaluate({ ...ordinary, extraSupportUsd: -1 }), /extraSupportUsd/);
+});
+
 test('holding the price keeps replacement room, measured usage and live calls intact', () => {
   assert.equal(affordableLoginLimit(example).reason, 'stress_margin');
   const affordable = affordableLoginLimit({ ...example, itemUsd: 0.38 });

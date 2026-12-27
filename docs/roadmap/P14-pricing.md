@@ -165,7 +165,8 @@ Use Node 22 from the repository root. The self-contained calculator works
 offline. Its built-in example is fictional, including **all provider rates**.
 Generate both templates again when updating an earlier review. Both now
 separate provider minimums and early payments. Paid reviews also need both
-billing ceilings, worst-case deductions, one-time costs, payout delays and a funding date. Recalculate the review IDs
+billing ceilings, worst-case deductions, heavy-use support, one-time costs,
+payout delays and a funding date. Recalculate the review IDs
 after checking the new inputs.
 
 ```sh
@@ -213,6 +214,7 @@ applicable bank rates, household service costs and overhead first.
 | `minimumUsd`, `itemMinimumUsd`, `callMinimumUsd` | Use one shared monthly minimum covering both charges, **or** model each product's own minimum. Set unused minimums to zero. A $100 login minimum with $80 of logins and $30 of calls costs $130. The same usage with a shared $100 minimum costs $110. |
 | `otherProviderUsd`, `pendingCostsUsd` | Add monthly commitments outside these products and any outstanding one-time cash expenses respectively. Count each cost once. Review stepped pricing and annual commitments separately before relying on a monthly estimate. |
 | `freeServiceUsd`, `paidServiceUsd`, `fixedUsd` | Monthly operating cost per household of each kind and fixed overhead for the entire business. Exclude amounts counted elsewhere. |
+| `extraSupportUsd` | Additional monthly support and service cost per paying household at full use. Include it in the heavy-use margin and launch reserve. Use zero only when `paidServiceUsd` already covers that load. Budget the busy month for free households in `freeServiceUsd`. |
 | `acquisitionUsd`, `retainedMonths` | Cost to acquire one paying household and expected paid lifetime. Amortize for operating results. Recheck after churn changes. |
 | `payoutLagMonths` | Months from first sale to available store proceeds, rounded up. Use the slower store and include settlement delays and holds. |
 | `extraBankInvoices`, `otherProviderAdvanceUsd` | Extra full bank invoices and additional cash due to other providers above one month of expense per month of runway. See [invoice timing](#invoice-timing). |
@@ -251,9 +253,17 @@ retention. All inputs, including labor and acquisition, need real evidence.
 | Three logins and two calls, 28 days at full use, 12 paid months | −$241.30 | Hold. Both margins require 1,763 paying households. |
 | Two logins and two calls, 28 days at full use, 12 paid months | +$158.70 | 4.15% margin. Needs 1,034 paying households or better rates. |
 | **Two logins and one call, 28 days at full use, 12 paid months** | **+$238.70** | **6.24% margin.** Test whether this offer can attract and keep at least 955 paying households. |
+| Two logins, one call and an additional $0.25 per payer for support, 28 days at full use | −$11.30 | Hold. Needs 1,254 payers or a rate of $0.2987 per login with calls at $0.08. |
 | Half the expected payers, two logins and one call, 28 days at full use | −$380.65 | Cut acquisition spend if conversion slips. Review the runway immediately. |
 | Four billed logins and two calls, 28 days at full use | −$641.30 | Do not promise unlimited replacements. |
 | One extra bank login for every free household at expected paid use | −$2,528.45 | Keep free manual entry and imports. |
+
+The illustration assumes $0.15 per paying household covers all service
+costs. The heavy-use margin has only about $47.51 of monthly room above
+the 5% floor. If 5% of payers need ten extra minutes of help at $30 per
+hour, add $0.25 per payer. Three months of launch funding rise from
+$9,970 to $10,720. Record the workload and labor-rate review in
+`supportStressReviewedOn` even if the extra cost is zero.
 
 At 1,000 paying households, two logins and one live request support an annual
 price of **$48.99–$59.87**. A second request raises the floor to **$50.68**.
@@ -275,11 +285,12 @@ The calculator opens on the richer three-login, two-request scenario.
 Select **Model 2 logins and 1 live request** to try the recommended pilot.
 The report's `affordableLoginLimit` tests the largest allowance up to the
 entered proposal while preserving average billed use, live calls and extra
-replacement slots. If no such allowance passes, `pilotAllowance` can test
-one live request at the proposed price. That suggestion requires usage
-within the smaller plan and no overlapping limits, retries or additional
-replacement slots in the current ceilings. Neither calculation verifies
-funding, contracts or demand.
+replacement slots. This sensitivity analysis can include a single login.
+`pilotAllowance` recommends only the three [supported offers](../PRICING_ACTUALS.md):
+three logins and two requests, two and two, or two and one. It preserves
+measured use and never drops extra commitments from the billing ceilings.
+An unsupported custom offer gets no recommendation. Neither calculation
+verifies funding, contracts or demand.
 
 ### Test the effect on demand
 
@@ -419,7 +430,7 @@ The free rollout uses the [funded free-launch check](#fund-the-free-launch).
 The following thresholds apply to introducing or expanding paid services.
 
 1. Confirm current contracts, cohorts, total costs, store mix, comparative
-   prices, funding and active limits. Keep the evidence private. Record the seven UTC
+   prices, support at full use, funding and active limits. Keep the evidence private. Record the eight UTC
    review dates in `evidence` as `YYYY-MM-DD` and put the current `--id` value
    in `reviewedScenario` after review. Dates expire after 30 days. A change
    to any scenario field invalidates the previous review. These fields record
@@ -447,7 +458,9 @@ The following thresholds apply to introducing or expanding paid services.
    new two-month window if any term changes. Keep distinct cohorts separate.
    Require 20% operating margin before credits in each. Also require both
    forecast margins to hold at each month's observed adoption and earned
-   service time, with full connection costs for partial subscribers. Compare household
+   service time, with full connection costs for partial subscribers. Fund
+   existing obligations. Match observed invoices, service costs, cadence mix,
+   realized revenue and gross deductions to the forecast. Compare household
    retention, conversion, support time, store proceeds,
    API costs and cash spending to the model. Match monthly and annual revenue
    to the service delivered in each month. Keep cash from annual prepayments

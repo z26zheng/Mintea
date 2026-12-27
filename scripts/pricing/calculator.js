@@ -44,9 +44,10 @@ const groups = [
   ], 'Include refunds, tax leakage and billing services as a share of gross revenue. Check each store and billing period separately. Full use takes the higher deduction rate.'],
   ['Operating costs', [
     ['freeServiceUsd', 'Per free household ($)'], ['paidServiceUsd', 'Per paying household ($)'],
+    ['extraSupportUsd', 'Extra support per payer at full use ($)'],
     ['acquisitionUsd', 'Acquire one payer ($)'], ['retainedMonths', 'Paid lifetime (months)'],
     ['fixedUsd', 'Fixed monthly costs ($)'],
-  ], 'Count hosting, payroll, compliance, support and overhead once.'],
+  ], 'Count hosting, payroll, compliance, support and overhead once. Include extra support at full use above the ordinary cost. This also increases the cash reserve.'],
   ['Cash before payouts', [
     ['payoutLagMonths', 'Months until payout'], ['pendingCostsUsd', 'Unpaid one-time costs ($)'],
     ['extraBankInvoices', 'Extra bank invoices'], ['otherProviderAdvanceUsd', 'Other provider advances ($)'],
