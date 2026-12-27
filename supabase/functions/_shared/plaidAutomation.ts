@@ -26,3 +26,22 @@ export async function plaidAutomationSignal(
   const cutoff = AbortSignal.timeout(remaining);
   return signal ? AbortSignal.any([signal, cutoff]) : cutoff;
 }
+
+
+export class PlaidAutomationPaused extends Error {
+  constructor() {
+    super('Bank refresh is paused.');
+  }
+}
+
+/** Recheck at the dispatch site. A previous stage's signal only limits time. */
+export async function plaidAutomationDispatchSignal(
+  admin: SupabaseClient,
+  item: { id: string; householdId: string; plaidEnvironment: PlaidEnvironment },
+  signal?: AbortSignal,
+): Promise<AbortSignal | undefined> {
+  signal?.throwIfAborted();
+  const dispatch = await plaidAutomationSignal(admin, item.householdId, item, signal);
+  if (dispatch === null) throw new PlaidAutomationPaused();
+  return dispatch;
+}

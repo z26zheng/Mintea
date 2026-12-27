@@ -15,6 +15,7 @@ import {
   type PlaidAccount,
   type TransactionsSyncResponse,
 } from './plaid.ts';
+import { plaidAutomationDispatchSignal, PlaidAutomationPaused } from './plaidAutomation.ts';
 import { collectPlaidTransactionDelta } from './plaidTransactionDelta.ts';
 import { plaidTransactionCurrency } from './plaidTransactionCurrency.ts';
 import { isPermanentPlaidCoverageError } from './plaidConsent.ts';
@@ -101,14 +102,14 @@ export async function syncTransactions(
   const startedAt = new Date().toISOString();
   try {
     const delta = await collectPlaidTransactionDelta(
-      (cursor) => plaid<TransactionsSyncResponse>(
+      async (cursor) => plaid<TransactionsSyncResponse>(
         '/transactions/sync',
         {
           access_token: item.accessToken,
           ...(cursor ? { cursor } : {}),
           count: PAGE_SIZE,
         },
-        item.plaidEnvironment, signal,
+        item.plaidEnvironment, await plaidAutomationDispatchSignal(admin, item, signal),
       ),
       item.cursor,
       (error) => error instanceof PlaidApiError && error.code === 'TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION',
@@ -164,7 +165,7 @@ export async function syncTransactions(
         // Plaid's billable real-time Balance endpoint.
         let available: PlaidAccount[];
         try {
-          available = await loadBalancesFromPlaid(item, '/accounts/get', signal);
+          available = await loadBalancesFromPlaid(item, '/accounts/get', await plaidAutomationDispatchSignal(admin, item, signal));
         } catch (failure) {
           if (!(failure instanceof PlaidApiError) || !isPermanentPlaidCoverageError(failure.code)) throw failure;
           // /transactions/sync succeeded. A rejection during discovery
@@ -291,7 +292,7 @@ async function observeCachedBalances(
   const startedAt = await beginBalanceObservation(admin, item, false);
   if (!startedAt) return null;
   try {
-    const accounts = await loadBalancesFromPlaid(item, '/accounts/get', signal);
+    const accounts = await loadBalancesFromPlaid(item, '/accounts/get', await plaidAutomationDispatchSignal(admin, item, signal));
     return await persistBalances(admin, item, accounts, startedAt, includeCoverage ? 'cached-coverage' : 'cached');
   } catch (error) {
     const saved = await recordItemError(admin, item, error, { startedAt, balance: 'cached' });
@@ -531,6 +532,7 @@ export function currentConnectionFailure(error: unknown, saved: boolean) {
 }
 
 export function syncFailureInfo(error: unknown) {
+  if (error instanceof PlaidAutomationPaused) return { code: 'MPC01', stage: 'dispatch', reconnect: false };
   if (error instanceof PlaidApiError) {
     const code = error.code;
     return {

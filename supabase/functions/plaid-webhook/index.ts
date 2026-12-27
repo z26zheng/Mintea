@@ -185,6 +185,7 @@ Deno.serve(
       result = await syncTransactions(admin, syncContext, dispatchSignal);
     } catch (error) {
       const issue = syncFailureInfo(error);
+      if (issue.code === 'MPC01') return json({ handled: code, refreshPaused: true });
       if (issue.code === 'MTS02' || issue.code === 'MPL02') return json({ ignored: true });
       console.warn('Plaid transaction webhook will retry', issue);
       return json({ error: 'Transaction sync temporarily unavailable' }, 503);
@@ -199,7 +200,9 @@ Deno.serve(
     try {
       accountsUpdated = await syncCachedBalances(admin, syncContext, new Date(), dispatchSignal);
     } catch (error) {
-      console.warn('Could not sync cached balances after webhook', syncFailureInfo(error));
+      const issue = syncFailureInfo(error);
+      if (issue.code === 'MPC01') return json({ handled: code, ...result, accountsUpdated, refreshPaused: true });
+      console.warn('Could not sync cached balances after webhook', issue);
     }
 
     return json({ handled: code, ...result, accountsUpdated });

@@ -27,6 +27,7 @@ Deno.test('signed transaction notifications respect paid coverage while signed I
     last_balance_refreshed_at: new Date().toISOString(), updated_at: new Date().toISOString(),
   };
   let budget = 0;
+  let pauseFollowingPage = false;
   try {
     Deno.env.get = (name) => name === 'SUPABASE_URL' ? database : 'synthetic';
     globalThis.fetch = (input, init) => {
@@ -47,7 +48,9 @@ Deno.test('signed transaction notifications respect paid coverage while signed I
           return Promise.resolve(Response.json([{ access_token: 'fixture-provider-secret' }]));
         case 'sync':
           assert.equal(url.pathname, '/transactions/sync');
-          return Promise.resolve(Response.json({ added: [], modified: [], removed: [], next_cursor: 'later-cursor', has_more: false }));
+          if (pauseFollowingPage) budget = 0;
+          return Promise.resolve(Response.json({ added: [], modified: [], removed: [], next_cursor: 'later-cursor',
+            has_more: pauseFollowingPage }));
         case 'apply_reviewed_plaid_transaction_sync_with_history':
           return Promise.resolve(Response.json({ applied: true, added: 0, modified: 0, removed: 0, accounts_imported: 0 }));
         default:
@@ -77,8 +80,15 @@ Deno.test('signed transaction notifications respect paid coverage while signed I
     const active = await send(transactions);
     assert.equal(active.status, 200);
     assert.equal((await active.json()).applied, true);
+    assert.deepEqual(paths.splice(0), ['plaid_items', 'read_plaid_automation_budget_v1', 'plaid_item_secrets', 'plaid_items',
+      'read_plaid_automation_budget_v1', 'sync', 'apply_reviewed_plaid_transaction_sync_with_history']);
+
+    pauseFollowingPage = true;
+    const interrupted = await send(transactions);
+    assert.equal(interrupted.status, 200);
+    assert.deepEqual(await interrupted.json(), { handled: transactions.webhook_code, refreshPaused: true });
     assert.deepEqual(paths, ['plaid_items', 'read_plaid_automation_budget_v1', 'plaid_item_secrets', 'plaid_items',
-      'sync', 'apply_reviewed_plaid_transaction_sync_with_history']);
+      'read_plaid_automation_budget_v1', 'sync', 'read_plaid_automation_budget_v1']);
   } finally {
     globalThis.fetch = originalFetch;
     Deno.env.get = originalEnv;

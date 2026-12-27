@@ -7,7 +7,6 @@ import { handler, HttpError, json, readJson } from '../_shared/http.ts';
 import { requireCaller } from '../_shared/supabase.ts';
 import { parsePlaidEnvironment } from '../_shared/plaidEnvironment.ts';
 import { plaid, PlaidApiError } from '../_shared/plaid.ts';
-import { plaidAutomationSignal } from '../_shared/plaidAutomation.ts';
 import { isPermanentPlaidCoverageError, readPlaidConsent, readPlaidItemErrorCode } from '../_shared/plaidConsent.ts';
 import { finishPlaidSetup } from '../_shared/plaidSetup.ts';
 import { readDatabasePages } from '../_shared/readDatabasePages.ts';
@@ -113,7 +112,6 @@ Deno.serve(
         };
         const recoveringSetup = item.setup_pending === true;
         let finishingSetup = false;
-        let dispatchSignal: AbortSignal | undefined;
         try {
           context = {
             id: item.id as string,
@@ -157,15 +155,9 @@ Deno.serve(
             // The transaction commit still rejects a concurrent revocation or
             // disconnect, even if it happened after Plaid verified the Item.
           }
-          const automationSignal = await plaidAutomationSignal(caller.admin, caller.householdId, context, syncSignal);
-          if (automationSignal === null) {
-            pausedConnections += 1;
-            continue;
-          }
-          dispatchSignal = automationSignal;
           if (recoveringSetup) {
             finishingSetup = true;
-            const setup = await finishPlaidSetup(caller.admin, { ...context, ownerId: caller.userId }, dispatchSignal);
+            const setup = await finishPlaidSetup(caller.admin, { ...context, ownerId: caller.userId }, syncSignal);
             finishingSetup = false;
             totals.accountsImported += setup.accounts_imported;
             if (setup.setup_pending) {
@@ -173,7 +165,7 @@ Deno.serve(
               continue;
             }
           }
-          const transactions = await syncTransactions(caller.admin, context, dispatchSignal);
+          const transactions = await syncTransactions(caller.admin, context, syncSignal);
           succeeded = (transactions.applied || transactions.superseded) && !transactions.historyPending && !transactions.reviewRequired;
           totals.added += transactions.added;
           totals.modified += transactions.modified;
@@ -189,7 +181,9 @@ Deno.serve(
           if (!transactions.applied && transactions.historyPending) continue;
         } catch (failure) {
           const issue = syncFailureInfo(failure);
-          if (issue.code === 'PRODUCT_NOT_READY') {
+          if (issue.code === 'MPC01') {
+            pausedConnections += 1;
+          } else if (issue.code === 'PRODUCT_NOT_READY') {
             if (finishingSetup) pendingSetup += 1;
             else totals.pendingHistory += 1;
           } else {
@@ -214,7 +208,7 @@ Deno.serve(
           // consent. Ordinary refreshes use the cached observation path.
           if (context.plaidEnvironment === 'production') {
             totals.cachedBalanceFallback = true;
-            const cached = await syncCachedBalancesWithCoverage(caller.admin, context, dispatchSignal);
+            const cached = await syncCachedBalancesWithCoverage(caller.admin, context, syncSignal);
             if (!cached?.applied) continue;
             totals.accountsUpdated += cached.accounts_updated;
             if (cached.accounts_expected != null && cached.accounts_updated < cached.accounts_expected) {
@@ -233,7 +227,7 @@ Deno.serve(
             }
             continue;
           }
-          const balances = await refreshRealtimeBalancesIfDue(caller.admin, context, new Date(), dispatchSignal);
+          const balances = await refreshRealtimeBalancesIfDue(caller.admin, context, new Date(), syncSignal);
           totals.accountsUpdated += balances.accountsUpdated;
           totals.balanceRefreshes += Number(balances.refreshed);
           totals.balanceRefreshesSkipped += Number(balances.skipped);
@@ -245,6 +239,10 @@ Deno.serve(
           } else if (balances.refreshed && balances.accountsUpdated > 0) observation.outcome = 'complete';
         } catch (failure) {
           const issue = syncFailureInfo(failure);
+          if (issue.code === 'MPC01') {
+            pausedConnections += 1;
+            continue;
+          }
           succeeded = false;
           totals.balanceRefreshesFailed += 1;
           totals.reconnectRequired += Number(issue.reconnect);
