@@ -68,7 +68,7 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
   const { colors } = useTheme();
   const intake = intakeFor(sessionScope);
   const key = JSON.stringify([queryViewer, target.billId, target.revision, target.kind, currency]);
-  const ready = visible && mfaStatus === 'ready' && Boolean(session && queryViewer && session.user.id === queryViewer);
+  const ready = visible && mfaStatus === 'ready' && Boolean(session && queryViewer && session.user.id === queryViewer) && isCurrentSession();
   const options = useQuery({
     queryKey: ['assisted-bill-options', queryViewer, target.billId, target.revision, target.kind, intake.id],
     queryFn: ({ signal }) => withQueryDeadline(signal, async (read) => {
@@ -112,6 +112,16 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
   const canReplaceProvider = canRetry && Boolean(submittedProvider &&
     !list.some((provider) => sameProvider(provider, submittedProvider)));
   const matching = list.filter((provider) => `${provider.name} ${provider.market}`.toLowerCase().includes(search.trim().toLowerCase()));
+  const selfService = (
+    <View className="items-start gap-2">
+      <Text accessibilityRole="header" aria-level={3} className={heading}>Contact your provider directly</Text>
+      <Text className={detail}>{cancellation
+        ? 'Open the subscription in the provider or app store account that bills you. Check the notice deadline, any final charges, and the effective date.'
+        : 'Open your provider’s official app or website. Find billing or retention support and ask for a written quote for the same service.'}</Text>
+      <BillProviderDirectory kind={target.kind} />
+      <BillPrivateRequest kind={target.kind} />
+    </View>
+  );
 
   useLayoutEffect(() => {
     active.current = { intake, key, ready, canSend, canRetry, provider: selected, isCurrentSession, history };
@@ -253,7 +263,8 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
           {working ? <Loading label={working === 'check' ? 'Checking your private request…' : 'Verifying and retrying your request…'} /> :
             feedback?.canRetry ? (
               <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>
-                {feedback.message} {canReplaceProvider ? 'Review an available provider to continue.' : reviewingConsent ?
+                {feedback.message} {canReplaceProvider ? (list.length ? 'Review an available provider to continue.' :
+                  'Use the provider guide while concierge help is unavailable.') : reviewingConsent ?
                   'You can check again or retry the same request.' : 'Review the same provider to retry.'}
               </Text>
             ) : <ErrorNotice message={feedback?.message ?? unconfirmed} />}
@@ -295,17 +306,11 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
               <Button label="View my bill requests" variant="ghost" onPress={() => showHistory()} />
             ) : null}
           </View>
+          {!current || !providerStillCurrent || optionsUnavailable ? selfService : null}
         </>
       ) : (
         <>
-          <View className="items-start gap-2">
-            <Text accessibilityRole="header" aria-level={3} className={heading}>Contact your provider directly</Text>
-            <Text className={detail}>{cancellation
-              ? 'Open the subscription in the provider or app store account that bills you. Check the notice deadline, any final charges, and the effective date.'
-              : 'Open your provider’s official app or website. Find billing or retention support and ask for a written quote for the same service.'}</Text>
-            <BillProviderDirectory kind={target.kind} />
-            <BillPrivateRequest kind={target.kind} />
-          </View>
+          {selfService}
           {ready && options.isPending && !optionsUnavailable ? <Loading label="Checking concierge availability…" /> : null}
           {ready && optionsUnavailable ? <ErrorNotice message={unavailable} onRetry={() => void options.refetch()} /> : null}
           {openRequestId ? (

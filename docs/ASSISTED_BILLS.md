@@ -80,6 +80,8 @@ cancellation or negotiation flow. It checks coverage and keeps the provider
 directory and request template available. Concierge intake starts disabled
 and requires an enabled provider with a current approved playbook and an on-duty concierge. Each
 request requires separate authorization and appears under **Bill requests**.
+If concierge becomes unavailable while you review consent, the review shows
+the provider directory and request template so you can continue directly.
 
 If sending takes longer than 15 seconds, choose **Check request status**.
 Closing the dialog keeps the interrupted request available in the same
@@ -91,6 +93,15 @@ arrived late, review it in **Bill requests** before taking further action.
 After signing out, check **Bill requests** first.
 
 The concierge works through the provider’s verified billing channel. In a provider-supported process, a concierge can initiate a handoff for the owner to verify and finish directly. If the provider requires the customer to begin, the concierge supplies the verified next steps. For negotiation, the concierge asks for a nonbinding quote in the schedule’s currency and reports the full terms. The owner decides and confirms any change directly with the provider.
+
+Use the request reference only while the concierge handoff is available.
+If the desk is paused, permission ends, the quote expires or the provider
+requires you to proceed directly, use the public directory or the billing
+channel on your receipt. If an unexpected charge posts after a provider
+confirmation, use that confirmation and your statement when contacting
+the provider’s billing support. A saved request or quote records progress.
+Projected price differences compare the quoted terms with your recorded
+schedule. Use the provider’s confirmation and posted bill to check the actual charge.
 
 When a private request needs attention, Bills shows **Review bill requests**.
 Open it to see requests with a reply, paused service, permission that
@@ -133,7 +144,10 @@ to check it again. The server uses the time zone to check the date and
 saves the date alone with the outcome. The event history labels dates in
 UTC. A rejected date stays in the form for correction and requires a new
 confirmation. A changed request must be reviewed at its latest revision.
-If the reply is lost, check the recorded outcome before trying again.
+If the reply is lost, select **Check status** to read the case before trying
+again. You can reopen the interrupted check from the same request in **Bill
+requests** during the same sign-in. If you signed out, open **Bill requests**
+to check the recorded outcome before deciding what to do next.
 
 You can record a past acceptance after an offer expires. The date must
 fall between the local day the offer was published and the last eligible
@@ -156,6 +170,13 @@ The [guide catalog](../packages/core/src/domain/billProviderGuides.ts) covers di
 ## Availability and operation
 
 Intake and desk work start disabled. A new deployment has no providers, approved playbooks, or staff. There is no external vendor, scheduled job, messaging integration, or payment integration. This first version supports monthly quotes with a verified fixed price, currency, taxes, fees, intro rate, term, renewal, and offer deadline. A provider that can’t confirm all material terms can still receive a verified next-step handoff.
+
+Keep staffed intake closed. ApexEdge acknowledged the inquiry. Opening any
+staffed service still requires a verified service agreement or an approved
+internal staffing plan, signed-off provider playbooks, named coverage and
+escalation owners, and an authorized provider rehearsal for cancellation,
+quote, withdrawal and complaint handling. Self-service guidance remains
+available during that review.
 
 Before enabling a provider, a database maintainer verifies its jurisdiction, currencies, public billing or support page, and permitted process for each supported action. Keep the playbook and approval evidence in the private operations workspace. Include the public entry point, handoff phrases, how the owner verifies directly, and whether the provider accepts a Mintea reference. Configure one provider row per region or billing channel when their processes differ.
 
@@ -235,17 +256,20 @@ working a case. Expired, withdrawn and invalid cases require the applicable
 owner or provider review. Reclaimable assignments require a fresh claim.
 
 Review audit gaps against the case history. A missing submission, a
-revision discrepancy or an owner-ready case without a publication event
-needs investigation before acting on the case. Contact counts show desk
-records on the current assignment. Verify the provider’s evidence
-separately. Record the snapshot, playbook revision and the reviewer’s
+revision discrepancy or a publication that differs from the current result
+needs investigation before acting on the case. The outcome counts require
+an owner event at the final revision that matches the action and date in the
+case. An offer acceptance also requires the exact published quote. These
+counts represent owner-recorded outcomes. Verify provider evidence directly
+and check posted bills before reporting realized savings. Contact counts show
+desk records on the current assignment. Record the snapshot, playbook revision and the reviewer’s
 decision in the private operations log, then use the existing verified
 desk and owner workflows for any case action. The readiness command
 neither changes case state nor starts provider contact.
 
 ## Concierge procedure
 
-1. Check the desk in a verified MFA session, start a shift, and claim an available case. Use **Check contact permission** immediately before any provider contact. A fresh scoped check shows the approved provider channel and separate reference as text. The permission ends by the close of the playbook’s final UTC day, even when the current assignment lasts longer. Use your organization’s approved contact channel outside the desk. An assignment can expire or be withdrawn while a human is working outside Mintea.
+1. Check the desk in a verified MFA session, start a shift, and claim an available case. Use **Check contact permission** immediately before any provider contact. The check must match the case revision, request type, exact provider scope and separate reference. It ends by the earliest shift, assignment, case or playbook deadline. Use your organization’s approved contact channel outside the desk. An assignment can expire or be withdrawn while a human is working outside Mintea.
 2. Use the approved public provider channel from the case. Introduce yourself as Mintea concierge, explain the scoped request, and ask for the approved owner handoff or nonbinding quote. If the provider can attach a reference, use the case’s separate `MT-…` reference and ask the provider to tell the owner where to enter or mention it. The reference identifies a request and grants no access. The provider must verify the owner directly and wait for the owner to confirm any change.
 3. Use **Record contact** after you contact the provider on the current assignment. If the process requires the owner, publish the verified steps or the owner-required handoff. Staff have no customer account identifier, personal contact details, or login information. Ask the owner to contact their provider directly if the provider requires any of that information.
 4. The currently assigned concierge must record their provider contact before publishing a quote. A new assignment needs its own contact record. Publication rechecks the shift, assignment, owner permission and offer deadline after waiting for concurrent edits. Verify the quote against the provider’s written terms. The recurring and one-time figures must include taxes and required fees. Record the maximum early exit fee separately from the full-period total. Report a limitation if you cannot verify the offer or represent its material conditions in the supported fields. Sign-up restrictions, service credits, rebates and plan changes that alter the cost outside these fields need direct review with the provider.

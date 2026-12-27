@@ -494,10 +494,21 @@ test('off-shift, expired, moved, or withdrawn work is withheld and an older assi
   assert.equal((await queue(db)).assigned[0].id, id);
   const [claimed] = await history(db, owner);
   await staff(db, claimed, 'provider_contacted');
-  await resolve(db, claimed, 'withdrawn');
+  const withdrawalId = randomUUID();
+  await resolveLocal(db, claimed, 'withdrawn', null, 'UTC', withdrawalId);
   assert.deepEqual((await queue(db)).assigned, []);
   await assert.rejects(staff(db, { id, revision: 3 }, 'cancellation_steps', { next_step: 'contact_support' }), { code: '40001' });
-  assert.equal((await history(db, owner))[0].status, 'withdrawn');
+  const detail = (actor) => call(db, actor, 'assisted_bill_request($1)', [id]);
+  assert.equal(await detail(member), null);
+  assert.equal(await detail(outsider), null);
+  await db.exec('update bill_concierge.settings set enabled=false');
+  assert.equal(await resolveLocal(db, claimed, 'withdrawn', null, 'UTC', withdrawalId), id);
+  const withdrawn = await detail(owner);
+  assert.equal(withdrawn.status, 'withdrawn');
+  assert.equal(withdrawn.authorized, false);
+  assert.equal(withdrawn.result, null);
+  assert.deepEqual(withdrawn.history.map(({ action }) => action), ['submitted', 'claim', 'provider_contacted', 'withdrawn']);
+  await db.exec('update bill_concierge.settings set enabled=true');
 
   const second = await submit(db, owner, bill, 'cancel', provider);
   await db.query("update bill_concierge.cases set expires_at=statement_timestamp()-interval '1 second' where id=$1", [second]);

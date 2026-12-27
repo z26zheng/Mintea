@@ -139,7 +139,11 @@ test('readiness exposes aggregate operational counts while keeping assisted-bill
   });
   assert.deepEqual(active.audit, {
     openCasesWithoutSubmission: 1, openCasesWithRevisionMismatch: 2,
-    readyCasesWithoutPublication: 1, currentAssignmentsWithContact: 1, currentAssignmentsWithoutContact: 0,
+    readyCasesWithoutPublication: 1, readyCasesWithDifferentPublication: 0,
+    terminalCasesWithoutMatchingHistory: 1, currentAssignmentsWithContact: 1, currentAssignmentsWithoutContact: 0,
+  });
+  assert.deepEqual(active.ownerRecordedOutcomes, {
+    cancellationConfirmations: 0, offerAcceptances: 0, closedWithoutProviderOutcome: 0, withdrawals: 0,
   });
   assert.deepEqual(paused.cases, active.cases);
   const output = JSON.stringify(active);
@@ -151,4 +155,46 @@ test('readiness exposes aggregate operational counts while keeping assisted-bill
   await asUser(db, owner, () => assert.rejects(rows(db, sql), { code: '42501' }));
   await db.exec('set role service_role');
   try { await assert.rejects(rows(db, sql), { code: '42501' }); } finally { await db.exec('reset role'); }
+
+  async function record(id, { status, action, date = null, kind = 'cancel', result = null, actor = owner,
+    eventDate = date, revision = 2 }) {
+    const resolution = JSON.stringify({ action, date });
+    await db.query(`update bill_concierge.cases set status=$2,kind=$3,result=$4,resolution=$5,revision=$6 where id=$1`,
+      [id, status, kind, result && JSON.stringify(result), resolution, revision]);
+    await db.query(`insert into bill_concierge.events(case_id,revision,actor_id,request_id,action,details)
+      values ($1,$2,$3,$4,$5,$6)`, [id, revision, actor, randomUUID(), action, eventDate && JSON.stringify({ date: eventDate })]);
+  }
+  const cancellation = await seedCase();
+  await record(cancellation, { status: 'closed', action: 'confirmed_cancelled', date: day() });
+  const acceptance = await seedCase();
+  const offer = { monthly_cents: 3400, intro_cents: null, intro_months: 0, setup_cents: 0, exit_cents: 0,
+    commitment_months: 0, expires_on: day(7), renewal: 'month_to_month', service: 'same', verified_terms: true };
+  await db.query(`insert into bill_concierge.events(case_id,revision,actor_id,request_id,action,details)
+    values ($1,2,$2,$3,'quote',$4)`, [acceptance, outsider, randomUUID(), JSON.stringify(offer)]);
+  await record(acceptance, { status: 'closed', action: 'confirmed_offer', date: day(), kind: 'negotiate',
+    result: { ...offer, type: 'quote' }, revision: 3 });
+  await record(await seedCase(), { status: 'closed', action: 'confirmed_offer', date: day(), kind: 'negotiate',
+    result: { ...offer, type: 'quote' }, revision: 3 });
+  await record(await seedCase(), { status: 'closed', action: 'closed_without_change' });
+  await record(await seedCase(), { status: 'withdrawn', action: 'withdrawn' });
+  await record(await seedCase(), { status: 'closed', action: 'confirmed_cancelled', date: day(), eventDate: day(-1) });
+  await record(await seedCase(), { status: 'closed', action: 'confirmed_cancelled', date: day(), actor: member });
+  const proposed = await seedCase({ status: 'ready', revision: 2 });
+  const mismatched = await seedCase({ status: 'ready', revision: 2 });
+  await db.query(`update bill_concierge.cases set result='{"type":"cancellation_steps","next_step":"contact_support"}'
+    where id in ($1,$2)`, [proposed, mismatched]);
+  await db.query(`insert into bill_concierge.events(case_id,revision,actor_id,request_id,action,details) values
+    ($1,2,$3,$4,'cancellation_steps','{"next_step":"contact_support"}'),
+    ($2,2,$3,$5,'cancellation_steps','{"next_step":"cancel_online"}')`,
+  [proposed, mismatched, outsider, randomUUID(), randomUUID()]);
+  const withOutcomes = await report();
+  assert.deepEqual(withOutcomes.ownerRecordedOutcomes, {
+    cancellationConfirmations: 1, offerAcceptances: 1, closedWithoutProviderOutcome: 1, withdrawals: 1,
+  });
+  assert.equal(withOutcomes.audit.readyCasesWithoutPublication, 1);
+  assert.equal(withOutcomes.audit.readyCasesWithDifferentPublication, 1);
+  assert.equal(withOutcomes.audit.terminalCasesWithoutMatchingHistory, 4);
+  for (const privateValue of [cancellation, proposed, mismatched, JSON.stringify({ date: day() })]) {
+    assert.ok(!JSON.stringify(withOutcomes).includes(privateValue));
+  }
 }));

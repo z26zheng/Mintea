@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { randomUUID } from 'expo-crypto';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Linking, Platform, Pressable, Text, View } from 'react-native';
 import {
   ASSISTED_BILL_EVENT_LABELS,
@@ -30,6 +30,7 @@ import { withQueryDeadline, withRequestDeadline } from '../lib/requestDeadline';
 import { useTheme } from '../lib/theme';
 import { BillDateInput } from './BillDateInput';
 import { BillPrivateRequest } from './BillPrivateRequest';
+import { BillProviderDirectory } from './BillProviderDirectory';
 import { BudgetDialog } from './budget/BudgetDialog';
 import { Button, DecorativeIcon, ErrorNotice, Loading } from './ui';
 
@@ -85,9 +86,9 @@ export function AssistedBillOffer({ quote, currency, baseline, today, accepted =
   return (
     <View className="gap-3 rounded-2xl bg-mint-50 p-4 dark:bg-mint-950">
       <View className="gap-1">
-        <Text accessibilityRole="header" aria-level={3} className={strong}>{accepted ? 'Accepted quote' : 'Provider offer'} · {serviceLabels[quote.service]}</Text>
+        <Text accessibilityRole="header" aria-level={3} className={strong}>{accepted ? 'Offer acceptance recorded' : 'Provider offer'} · {serviceLabels[quote.service]}</Text>
         <Text className="text-2xl font-semibold tabular-nums text-mint-900 dark:text-mint-100 web:[overflow-wrap:anywhere]">{currency} · {money(cost.totalCents)}</Text>
-        <Text className={detail}>Total over {cost.months} months if you keep this plan for the full comparison period.</Text>
+        <Text className={detail}>Projected total over {cost.months} months at the quoted terms.</Text>
       </View>
       <View className="gap-1.5">
         {quote.intro_cents === null ? null : <Text className={detail}>First {quote.intro_months} {quote.intro_months === 1 ? 'month' : 'months'} · {money(quote.intro_cents)} per month</Text>}
@@ -103,7 +104,7 @@ export function AssistedBillOffer({ quote, currency, baseline, today, accepted =
       {cost.differenceCents !== null && cost.baselineCents !== null ? (
         <Text className={strong}>
           Recorded schedule at intake over the same period · {money(cost.baselineCents)}. {cost.differenceCents === 0 ? 'Same projected cost.'
-            : `Offer is ${money(Math.abs(cost.differenceCents))} ${cost.differenceCents > 0 ? 'lower' : 'higher'} than your recorded schedule.`}
+            : `Projected cost is ${money(Math.abs(cost.differenceCents))} ${cost.differenceCents > 0 ? 'lower' : 'higher'} than your recorded schedule.`}
         </Text>
       ) : null}
       {!accepted ? <Text className={detail}>Verify the written terms, start date, and final price directly with the provider before accepting.</Text> : null}
@@ -111,9 +112,9 @@ export function AssistedBillOffer({ quote, currency, baseline, today, accepted =
   );
 }
 
-function ProviderHandoff({ item, authorized }: { item: AssistedBillCase; authorized: boolean }) {
+function ProviderHandoff({ item }: { item: AssistedBillCase }) {
   const [notice, setNotice] = useState('');
-  const canLink = authorized && officialLink.test(item.provider.url);
+  const canLink = officialLink.test(item.provider.url);
   const href = item.provider.url;
   return (
     <View className={panel}>
@@ -204,13 +205,29 @@ function CaseSummary({ summary }: { summary: RequestSummary }) {
 
 type Confirmation = { caseId: string; revision: number; action: AssistedBillResolution };
 type ConfirmationDraft = {
+  scope: object;
   review: Confirmation;
   date: string;
   timeZone: string;
   acknowledged: boolean;
   rejection?: AssistedBillOutcomeRejected | undefined;
 };
-type OutcomeAttempt = Confirmation & { date: string | null; viewer: string; acknowledged: boolean };
+type OutcomeAttempt = Confirmation & { date: string | null; viewer: string; requestId: string; acknowledged: boolean };
+type OutcomeCheck = { attempt: OutcomeAttempt; stillOpen: boolean };
+type OutcomeOperation = { controller: AbortController };
+
+// Retain an interrupted update across history dialogs in this sign-in only.
+const outcomeChecks = new WeakMap<object, Map<string, OutcomeCheck>>();
+
+function outcomesFor(sessionScope: object) {
+  let checks = outcomeChecks.get(sessionScope);
+  if (!checks) {
+    checks = new Map();
+    outcomeChecks.set(sessionScope, checks);
+  }
+  return checks;
+}
+
 const confirmsWithDate = (action: AssistedBillResolution) => action === 'confirmed_cancelled' || action === 'confirmed_offer';
 const isTerminal = (item: AssistedBillCase) => item.status === 'closed' || item.status === 'withdrawn';
 const billHistoryKey = (viewer: string | null) => ['assisted-bill-history', viewer] as const;
@@ -347,7 +364,7 @@ export function AssistedBillHistory({ initialId, initialFollowUp = false, close,
   scheduleReviews?: AssistedBillSchedules | undefined;
   refreshSchedules?: (() => void) | undefined;
 }) {
-  const { client, session, queryViewer, mfaStatus, isCurrentSession } = useAuth();
+  const { client, session, sessionScope, queryViewer, mfaStatus, isCurrentSession } = useAuth();
   const { colors } = useTheme();
   const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState(initialId);
@@ -357,17 +374,22 @@ export function AssistedBillHistory({ initialId, initialFollowUp = false, close,
   const [confirmation, setConfirmationState] = useState<ConfirmationDraft | null>(null);
   const liveConfirmation = useRef<ConfirmationDraft | null>(null);
   const [updating, setUpdating] = useState(false);
-  const [outcomeCheck, setOutcomeCheck] = useState<{ attempt: OutcomeAttempt; stillOpen: boolean } | null>(null);
-  const pending = useRef(false);
+  const [outcomeState, setOutcomeState] = useState<{ scope: object; check: OutcomeCheck } | null>(null);
+  const pending = useRef<OutcomeOperation | null>(null);
   const requestRow = useRef<View>(null);
-  const active = useRef(false);
-  const intent = useRef<{ input: string; key: string } | null>(null);
-  useEffect(() => {
-    active.current = true;
-    return () => { active.current = false; };
-  }, []);
-
   const owner = mfaStatus === 'ready' && queryViewer === session?.user.id && isCurrentSession() ? queryViewer : null;
+  const recoveries = outcomesFor(sessionScope);
+  const active = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    active.current = visible && owner ? sessionScope : null;
+    setUpdating(false);
+    return () => {
+      active.current = null;
+      pending.current?.controller.abort();
+      pending.current = null;
+    };
+  }, [visible, owner, sessionScope]);
+  const isCurrentView = () => active.current === sessionScope && isCurrentSession();
   const history = useInfiniteQuery({
     queryKey: billHistoryKey(owner),
     initialPageParam: null as string | null,
@@ -385,7 +407,7 @@ export function AssistedBillHistory({ initialId, initialFollowUp = false, close,
   const verifiedHistory = visible && Boolean(owner) && history.isSuccess && history.isFetchedAfterMount &&
     !history.isError && !history.isPaused && !history.isPlaceholderData;
   const verifiedSchedules = verifiedHistory && !history.isFetching ? scheduleReviews : undefined;
-  const rows = requestHistoryRows(owner ? history.data?.pages.flat() ?? [] : [], titleFor, summaryTime, verifiedSchedules);
+  const rows = requestHistoryRows(owner && !history.isPlaceholderData ? history.data?.pages.flat() ?? [] : [], titleFor, summaryTime, verifiedSchedules);
   const followUps = verifiedHistory ? rows.filter(({ entry }) => needsFollowUp(entry, summaryTime.getTime(), verifiedSchedules)) : [];
   const olderCursor = findOlderFollowUps && onlyFollowUp && !selectedId && verifiedHistory && !followUps.length && history.hasNextPage
     ? nextHistoryCursor(history.data?.pages.at(-1) ?? []) : undefined;
@@ -450,17 +472,25 @@ export function AssistedBillHistory({ initialId, initialFollowUp = false, close,
     refetchInterval: unlisted ? 30_000 : false,
     refetchOnWindowFocus: 'always',
   });
-  const checkedDetail = owner && detailQuery.data?.id === selectedId ? detailQuery.data : null;
+  const checkedDetail = owner && !detailQuery.isPlaceholderData && detailQuery.data?.id === selectedId ? detailQuery.data : null;
   const item = checkedDetail && (!listed || checkedDetail.revision > listed.entry.revision) ? checkedDetail : listed?.entry;
   const selectedSummary = item && (item === listed?.entry
     ? listed.summary : caseSummary(item, requestScheduleTitle(item, titleFor), summaryTime));
   const detailError = unlisted && detailQuery.isError;
   const terminal = item ? isTerminal(item) : false;
-  const currentConfirmation = item && !terminal && confirmation?.review.caseId === item.id &&
+  const currentConfirmation = item && !terminal && confirmation?.scope === sessionScope && confirmation.review.caseId === item.id &&
     (confirmation.review.action === 'withdrawn' || confirmation.review.revision === item.revision) ? confirmation : null;
   const action = currentConfirmation?.review.action;
-  const currentCheck = outcomeCheck?.attempt.caseId === selectedId && outcomeCheck?.attempt.viewer === queryViewer ? outcomeCheck : null;
+  const localOutcome = outcomeState?.scope === sessionScope && outcomeState.check.attempt.caseId === selectedId ? outcomeState.check : null;
+  const savedCheck = selectedId ? localOutcome ?? recoveries.get(selectedId) : null;
+  const currentCheck = owner && savedCheck?.attempt.viewer === owner ? savedCheck : null;
   const verifiedTerminal = currentCheck && item && terminal && item.revision > currentCheck.attempt.revision;
+  useEffect(() => {
+    if (!selectedId || !currentCheck || !verifiedTerminal || recoveries.get(selectedId) !== currentCheck) return;
+    // Keep the feedback in this view. Fresh visits can read the terminal history.
+    setOutcomeState({ scope: sessionScope, check: currentCheck });
+    recoveries.delete(selectedId);
+  }, [currentCheck, verifiedTerminal, recoveries, selectedId, sessionScope]);
   const matchesAttempt = verifiedTerminal && item.resolution?.action === currentCheck.attempt.action &&
     item.resolution.date === currentCheck.attempt.date;
   const awaitingHistory = Boolean(currentCheck?.attempt.acknowledged && !verifiedTerminal);
@@ -476,6 +506,10 @@ export function AssistedBillHistory({ initialId, initialFollowUp = false, close,
   const permissionEnd = item?.authorized ? utcTimestamp(item.expires_at) : null;
   const permissionCurrent = Boolean(permissionEnd && Date.parse(permissionEnd) > now);
   const quote = item?.result?.type === 'quote' ? item.result : null;
+  const offerCurrent = !quote || (isValidIsoDate(quote.expires_on) && quote.expires_on >= utcToday);
+  const canShowHandoff = item?.status === 'ready' && item.result && item.result.type !== 'unavailable' && !item.service_paused &&
+    offerCurrent && permissionCurrent && !updating && (!currentCheck || currentCheck.stillOpen) &&
+    !(unlisted ? detailQuery.isError || detailQuery.isPaused : history.isError || history.isPaused);
   const dated = Boolean(action && confirmsWithDate(action));
   const days = item && currentConfirmation && dated ? confirmationDays(item, currentConfirmation, now) : null;
   const timeZoneChanged = Boolean(currentConfirmation && dated && getDeviceTimeZone() !== currentConfirmation.timeZone);
@@ -508,13 +542,14 @@ export function AssistedBillHistory({ initialId, initialFollowUp = false, close,
     setReturnId(id ?? selectedId);
     setSelectedId(id);
     setConfirmation(null);
-    if (id && id !== outcomeCheck?.attempt.caseId) setOutcomeCheck(null);
+    if (id && id !== localOutcome?.attempt.caseId) setOutcomeState(null);
   }
 
   function ask(action: AssistedBillResolution) {
-    if (!item || pending.current || (currentCheck && !currentCheck.stillOpen)) return;
+    if (!item || !isCurrentView() || pending.current || (currentCheck && !currentCheck.stillOpen)) return;
     setNow(Date.now());
     setConfirmation({
+      scope: sessionScope,
       review: { caseId: item.id, revision: item.revision, action },
       date: '',
       timeZone: confirmsWithDate(action) ? getDeviceTimeZone() : 'UTC',
@@ -541,16 +576,23 @@ export function AssistedBillHistory({ initialId, initialFollowUp = false, close,
     setConfirmation({ ...currentConfirmation, acknowledged: !currentConfirmation.acknowledged });
   }
 
-  async function verifyOutcome(attempt: OutcomeAttempt) {
+  function rememberOutcome(check: OutcomeCheck) {
+    recoveries.set(check.attempt.caseId, check);
+    if (isCurrentView()) setOutcomeState({ scope: sessionScope, check });
+  }
+
+  async function verifyOutcome(attempt: OutcomeAttempt, operation: OutcomeOperation) {
+    const canVerify = () => pending.current === operation && isCurrentView() && recoveries.get(attempt.caseId)?.attempt === attempt;
+    if (!canVerify()) return;
     // Read the exact case even when it is outside the loaded pages. A direct
     // lookup can fail promptly while a list refresh is waiting for connectivity.
     let latest: AssistedBillCase | null = null;
     try {
       const result = await withRequestDeadline((signal) => assistedBillRequestDetail(client, attempt.caseId, signal),
-        'Could not refresh this private request.', 10_000);
+        'Could not refresh this private request.', 10_000, operation.controller);
       if (result?.id === attempt.caseId) latest = result;
     } catch { /* A failed read leaves this attempt unconfirmed. */ }
-    if (!active.current || !isCurrentSession()) return;
+    if (!canVerify()) return;
     if (latest) {
       const verified = latest;
       const key = ['assisted-bill-detail', attempt.viewer, attempt.caseId] as const;
@@ -559,7 +601,7 @@ export function AssistedBillHistory({ initialId, initialFollowUp = false, close,
         queryClient.cancelQueries({ queryKey: key, exact: true }),
         queryClient.cancelQueries({ queryKey: historyKey, exact: true }),
       ]);
-      if (!active.current || !isCurrentSession()) return;
+      if (!canVerify()) return;
       queryClient.setQueryData<AssistedBillCase | null>(key, (previous) =>
         previous && previous.revision > verified.revision ? previous : verified);
       queryClient.setQueryData<InfiniteData<AssistedBillCase[]>>(historyKey, (previous) => previous && ({
@@ -570,24 +612,27 @@ export function AssistedBillHistory({ initialId, initialFollowUp = false, close,
     }
     void history.refetch();
     void queryClient.invalidateQueries({ queryKey: followUpKey(attempt.viewer) });
-    setOutcomeCheck({ attempt, stillOpen: !attempt.acknowledged && Boolean(latest && latest.revision >= attempt.revision && !isTerminal(latest)) });
+    rememberOutcome({ attempt, stillOpen: !attempt.acknowledged && Boolean(latest && latest.revision >= attempt.revision && !isTerminal(latest)) });
   }
 
   async function checkStatus() {
-    if (!currentCheck || verifiedTerminal || !visible || !session || pending.current) return;
-    pending.current = true;
+    if (!currentCheck || !owner || verifiedTerminal || !isCurrentView() || pending.current) return;
+    const operation = { controller: new AbortController() };
+    pending.current = operation;
     setUpdating(true);
     try {
-      await verifyOutcome(currentCheck.attempt);
+      await verifyOutcome(currentCheck.attempt, operation);
     } finally {
-      pending.current = false;
-      if (active.current) setUpdating(false);
+      if (pending.current === operation) {
+        pending.current = null;
+        setUpdating(false);
+      }
     }
   }
 
   async function confirm() {
     if (!visible || !session || !owner || !item || !currentConfirmation || liveConfirmation.current !== currentConfirmation ||
-        pending.current || staleReview || !isCurrentSession()) return;
+        pending.current || staleReview || !isCurrentView()) return;
     const { review: { action }, date, timeZone } = currentConfirmation;
     const checkedAt = Date.now();
     if (confirmsWithDate(action) && (!currentConfirmation.acknowledged || timeZone !== getDeviceTimeZone() ||
@@ -596,35 +641,39 @@ export function AssistedBillHistory({ initialId, initialFollowUp = false, close,
       return;
     }
     const confirmationDate = confirmsWithDate(action) ? date : null;
-    const input = JSON.stringify([item.id, item.revision, action, confirmationDate]);
-    if (intent.current?.input !== input) intent.current = { input, key: randomUUID() };
-    pending.current = true;
-    setOutcomeCheck(null);
+    const previous = recoveries.get(item.id)?.attempt;
+    const retry = previous?.viewer === owner && previous.revision === item.revision && previous.action === action && previous.date === confirmationDate;
+    const attempt: OutcomeAttempt = { caseId: item.id, revision: item.revision, action, date: confirmationDate,
+      viewer: owner, requestId: retry ? previous.requestId : randomUUID(), acknowledged: false };
+    const operation = { controller: new AbortController() };
+    pending.current = operation;
     setUpdating(true);
-    const key = intent.current.key;
+    rememberOutcome({ attempt, stillOpen: false });
+    setConfirmation(null);
     try {
-      let acknowledged = false;
       try {
-        await withRequestDeadline((signal) => resolveAssistedBill(client, item, key, action, confirmationDate, timeZone, signal),
-          'Could not confirm this update.');
-        acknowledged = true;
+        await withRequestDeadline((signal) => resolveAssistedBill(client, item, attempt.requestId, action, confirmationDate, timeZone, signal),
+          'Could not confirm this update.', undefined, operation.controller);
+        attempt.acknowledged = true;
       } catch (error) {
         if (error instanceof AssistedBillOutcomeRejected) {
-          if (!active.current || !isCurrentSession() || liveConfirmation.current !== currentConfirmation) return;
+          if (recoveries.get(item.id)?.attempt === attempt) recoveries.delete(item.id);
+          if (pending.current !== operation || !isCurrentView()) return;
+          setOutcomeState(null);
           setConfirmation({ ...currentConfirmation, acknowledged: false, rejection: error });
           if (error.changed) void (unlisted ? detailQuery.refetch() : history.refetch());
           return;
         }
         // A timeout or unrecognized reply can still mean the write succeeded.
       }
-      if (!active.current) return;
-      const attempt = { viewer: owner, caseId: item.id, revision: item.revision, action, date: confirmationDate, acknowledged };
-      setConfirmation(null);
-      setOutcomeCheck({ attempt, stillOpen: false });
-      await verifyOutcome(attempt);
+      if (pending.current !== operation || !isCurrentView()) return;
+      operation.controller = new AbortController();
+      await verifyOutcome(attempt, operation);
     } finally {
-      pending.current = false;
-      if (active.current) setUpdating(false);
+      if (pending.current === operation) {
+        pending.current = null;
+        setUpdating(false);
+      }
     }
   }
 
@@ -744,11 +793,11 @@ export function AssistedBillHistory({ initialId, initialFollowUp = false, close,
           {selectedSummary ? <CaseSummary summary={selectedSummary} /> : null}
           {!terminal ? (
             <Text className={detail}>{permissionCurrent && permissionEnd
-              ? `Concierge permission ends at ${permissionEnd.slice(11, 16)} UTC on ${dayLabel(permissionEnd.slice(0, 10))} unless you withdraw sooner.`
+              ? `Concierge permission lasts until at most ${permissionEnd.slice(11, 16)} UTC on ${dayLabel(permissionEnd.slice(0, 10))}. You can withdraw it sooner.`
               : item.authorized && !permissionEnd ? 'Could not verify when permission ends. Refresh the request to check its status.'
               : 'Concierge permission has ended. You can record an outcome from your provider or close the request.'}</Text>
           ) : null}
-          {!terminal && item.service_paused && item.status !== 'ready' ? (
+          {!terminal && item.service_paused ? (
             <Text className={detail}>The concierge desk is paused. Use the provider directly or withdraw your request.</Text>
           ) : null}
           {item.resolution ? <Text className={strong}>{ASSISTED_BILL_EVENT_LABELS[item.resolution.action]}{item.resolution.date ? ` · ${dayLabel(item.resolution.date)}` : ''}</Text> : null}
@@ -756,12 +805,13 @@ export function AssistedBillHistory({ initialId, initialFollowUp = false, close,
             accepted={item.resolution?.action === 'confirmed_offer'} /> : null}
           {item.result?.type === 'cancellation_steps' ? <Text className={detail}>{handoffs[item.result.next_step]}</Text> : null}
           {item.result?.type === 'unavailable' ? <Text className={detail}>{resultLabels[item.result.reason]}</Text> : null}
-          {item.status === 'ready' && (!quote || (isValidIsoDate(quote.expires_on) && quote.expires_on >= utcToday)) ? <ProviderHandoff key={item.id} item={item} authorized={permissionCurrent &&
-            !updating && (!currentCheck || currentCheck.stillOpen) &&
-            !(unlisted ? detailQuery.isError || detailQuery.isPaused : history.isError || history.isPaused)} /> : null}
+          {canShowHandoff ? <ProviderHandoff key={`${item.id}:${item.revision}`} item={item} /> : null}
           {!terminal && item.result ? <Text className={detail}>{assistedBillEvidenceGuide(item.kind)}</Text> : null}
-          {!terminal && (item.service_paused || !permissionCurrent || item.result?.type === 'unavailable') ? (
-            <BillPrivateRequest kind={item.kind} />
+          {!terminal && (item.service_paused || !permissionCurrent || !offerCurrent || item.result?.type === 'unavailable') ? (
+            <View className="items-start gap-2">
+              <BillProviderDirectory kind={item.kind} />
+              <BillPrivateRequest kind={item.kind} />
+            </View>
           ) : null}
           {!terminal && !updating && (!currentCheck || currentCheck.stillOpen) ? (
             <View className="flex-row flex-wrap gap-2">
