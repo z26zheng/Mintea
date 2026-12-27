@@ -1132,6 +1132,21 @@ test('the calculator preserves exact gate meaning in its displays and highlights
     assert.equal(get('mixResults').hidden, false);
     assert.equal(field(key).getAttribute('aria-invalid'), null);
   }
+  set('fixedUsd', 20);
+  set('acquisitionUsd', 10);
+  set('webAcquisitionUsd', 1);
+  set('reserveBudgetUsd', 10030);
+  assert.equal(get('mixReserve').textContent, '$14,530.00');
+  assert.equal(get('mixCash').textContent, '$4,500.00 still to fund if everyone pays through stores.');
+  assert.equal(get('mixVerdict').className, 'note hold');
+  assert.match(get('mixVerdict').textContent, /Both margin targets.*Cash target unfunded/);
+  assert.equal(get('mixDownsideRows').children[1].children[0].children[1].textContent, '$14,530.00 cash needed');
+  set('reserveBudgetUsd', 14530);
+  assert.equal(get('mixVerdict').className, 'note');
+  assert.match(get('mixVerdict').textContent, /Cash target covered/);
+  set('reserveBudgetUsd', 0);
+  set('fixedUsd', 600);
+  set('acquisitionUsd', 4);
   set('webLossesPct', 65);
   get('resetMix').handlers.get('click')();
   assert.equal(field('webLossesPct').value, '');

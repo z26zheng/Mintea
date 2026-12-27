@@ -983,18 +983,16 @@ function profitParityRange(zero, full) {
 }
 
 // Keep fixed commitments at the original size, including when nobody
-// chooses web. A lower adoption case describes earnings only. It cannot
-// replace the reserve for the full cohort the service promises to support.
-function mixedDemandCase(plan, web, paying) {
-  const smaller = { ...plan, paying };
-  const expected = scenario(smaller, { web });
-  const monthly = stressModel(smaller, web, 'monthly');
-  const annual = stressModel(smaller, web, 'annual');
+// chooses web. Lower subscriber counts help assess earnings.
+function mixedDemandCase(plan, web, base = scenarioModel(plan, { web })) {
+  const { paying } = plan;
+  const monthly = stressModel(plan, web, 'monthly');
+  const annual = stressModel(plan, web, 'annual');
   const worst = monthly.profit <= annual.profit ? monthly : annual;
   return {
-    paying, profitUsd: expected.profitUsd, stressProfitUsd: worst.result.profitUsd,
+    paying, profitUsd: base.result.profitUsd, stressProfitUsd: worst.result.profitUsd,
     stressCadence: paying ? (worst === monthly ? 'monthly' : 'annual') : null,
-    meetsMargins: expected.meetsTarget && monthly.result.meetsTarget && annual.result.meetsTarget,
+    meetsMargins: base.result.meetsTarget && monthly.result.meetsTarget && annual.result.meetsTarget,
   };
 }
 
@@ -1047,7 +1045,8 @@ function compareMixedPricing(input, options, overrides) {
   const monthly = stressModel(alternative, web, 'monthly');
   const annual = stressModel(alternative, web, 'annual');
   const worst = monthly.profit <= annual.profit ? monthly : annual;
-  const outcomes = [base.result, monthly.result, annual.result];
+  const mixedModels = [base, monthly, annual];
+  const outcomes = mixedModels.map(model => model.result);
   const thresholds = outcomes.map(result => result.targetPaying);
   const currentProfit = current.profit * (base.scale / current.scale);
   const change = base.profit - currentProfit;
@@ -1065,6 +1064,15 @@ function compareMixedPricing(input, options, overrides) {
   const paid = BigInt(input.paying);
   const half = Math.floor(plan.paying / 2);
   const withoutWebSales = { ...web, mix: { ...mix, monthlyWebPct: 0, annualWebPct: 0 } };
+  // At full capacity buyers can all choose stores while web bills stay due.
+  // Before payouts, store acquisition and service costs are cadence-independent.
+  const allStore = scenarioModel(plan, { web: withoutWebSales });
+  const allStoreFunding = {
+    requiredUsd: allStore.fundingUsd, shortfallUsd: allStore.fundingGapUsd, covered: allStore.result.reserveCovered,
+  };
+  const mixedFundingUsd = Math.max(...mixedModels.map(model => model.fundingUsd));
+  const mixedFundingGapUsd = Math.max(...mixedModels.map(model => model.fundingGapUsd));
+  const mixedReserveCovered = outcomes.every(result => result.reserveCovered);
   const channels = base.channels.map(({ channel, cadence, weight, gross, fees }) => ({
     channel, cadence, paying: base.display((base.scale / channelWeight) * weight * paid),
     grossUsd: base.display(gross * paid), feesUsd: base.display(fees * paid),
@@ -1092,18 +1100,23 @@ function compareMixedPricing(input, options, overrides) {
       stressCadence: worst === monthly ? 'monthly' : 'annual',
       stressLaunchReserveUsd: Math.max(...outcomes.map(result => result.launchReserveUsd)),
       stressShortfallUsd: Math.max(...outcomes.map(result => result.shortfallUsd)),
-      stressReserveCovered: outcomes.every(result => result.reserveCovered),
-      stressFundingUsd: Math.max(...[base, monthly, annual].map(model => model.fundingUsd)),
-      stressFundingGapUsd: Math.max(...[base, monthly, annual].map(model => model.fundingGapUsd)),
+      stressReserveCovered: mixedReserveCovered,
+      stressFundingUsd: mixedFundingUsd,
+      stressFundingGapUsd: mixedFundingGapUsd,
       marginPaying: thresholds.includes(null) ? null : Math.max(...thresholds),
       meetsMargins: outcomes.every(result => result.meetsTarget),
       meetsStressMargin: monthly.result.meetsTarget && annual.result.meetsTarget,
       profitChangeUsd: base.display(change), preservesStoreProfit: input.paying ? change >= 0n : null,
     },
+    funding: {
+      requiredUsd: Math.max(mixedFundingUsd, allStoreFunding.requiredUsd),
+      shortfallUsd: Math.max(mixedFundingGapUsd, allStoreFunding.shortfallUsd),
+      covered: mixedReserveCovered && allStoreFunding.covered,
+    },
     downside: {
-      halfAdoption: mixedDemandCase(alternative, web, half),
-      noWebSales: mixedDemandCase(plan, withoutWebSales, plan.paying),
-      halfAdoptionNoWebSales: mixedDemandCase(plan, withoutWebSales, half),
+      halfAdoption: mixedDemandCase({ ...alternative, paying: half }, web),
+      noWebSales: { ...mixedDemandCase(plan, withoutWebSales, allStore), funding: allStoreFunding },
+      halfAdoptionNoWebSales: mixedDemandCase({ ...plan, paying: half }, withoutWebSales),
     },
     firstWebFeesUsd: {
       expected: firstWebFees(base, web, paid),

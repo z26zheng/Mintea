@@ -597,7 +597,7 @@ function compareSalesMix(input, webCosts) {
       : 'Complete the paid plan costs to see the combined result.';
     return;
   }
-  const { blended: mix, store, noSales, parity, channels, downside, firstWebFeesUsd } = report;
+  const { blended: mix, store, funding, noSales, parity, channels, downside, firstWebFeesUsd } = report;
   const labels = { apple: 'Apple', play: 'Play', web: 'Web' };
   get('mixChart').hidden = !input.paying;
   if (input.paying) {
@@ -622,14 +622,14 @@ function compareSalesMix(input, webCosts) {
       'The profit comparison holds the remaining Apple share fixed as web adoption changes. ' +
       'The all-store downside uses the original store shares.';
   }
-  verdict.className = !requiresNewDemand && mix.meetsMargins && mix.preservesStoreProfit && mix.stressReserveCovered ? 'note' : 'note hold';
+  verdict.className = !requiresNewDemand && mix.meetsMargins && mix.preservesStoreProfit && funding.covered ? 'note' : 'note hold';
   const comparison = !input.paying ? 'No subscriptions. Fixed costs and existing obligations still apply.' :
     mix.profitChangeUsd === 0 ? 'Monthly profit matches selling through stores alone.' :
       money(Math.abs(mix.profitChangeUsd)) + (mix.preservesStoreProfit ? ' more' : ' less') +
       ' monthly profit than stores alone at ' + money(store.profitUsd) + '.';
   verdict.textContent = comparison + (input.paying ? (mix.meetsMargins ?
     ' Both margin targets are met.' : ' At least one margin falls short.') : '') +
-    (mix.stressReserveCovered ? ' Cash target covered.' : ' Cash target unfunded.');
+    (funding.covered ? ' Cash target covered.' : ' Cash target unfunded.');
   get('mixProfit').textContent = money(mix.profitUsd);
   get('mixProfit').className = positive(mix.profitUsd);
   get('mixChange').textContent = input.paying ?
@@ -640,9 +640,12 @@ function compareSalesMix(input, webCosts) {
   get('mixMargin').textContent = input.paying ? 'Lowest margin across both plans is ' +
     marginText({ marginPct: mix.stressMarginPct, meetsTarget: mix.meetsStressMargin }, stressPolicy.marginPct) + '.' :
     'No paying households';
-  get('mixReserve').textContent = fundingAmount(mix.stressFundingUsd);
-  get('mixCash').textContent = mix.stressReserveCovered ? 'Covered for the forecast and both full-use cases.' :
-    fundingAmount(mix.stressFundingGapUsd) + ' still to fund across ' + count(mix.reserveMonths) + ' months';
+  const allStoreFunding = downside.noWebSales.funding;
+  const cashScope = allStoreFunding.requiredUsd > mix.stressFundingUsd ? ' if everyone pays through stores.' :
+    ' across ' + count(mix.reserveMonths) + ' months.';
+  get('mixReserve').textContent = fundingAmount(funding.requiredUsd);
+  get('mixCash').textContent = funding.covered ? 'Covers the forecast, full use and all-store sales.' :
+    fundingAmount(funding.shortfallUsd) + ' still to fund' + cashScope;
   get('mixNoSales').textContent = fundingAmount(noSales.noSalesCostUsd);
   get('mixNoSalesCash').textContent = fundingAmount(noSales.launchReserveUsd) + ' needed at launch if nobody pays';
   get('mixTarget').textContent = mix.marginPaying === null ? 'The current audience cannot meet both margins.' :
@@ -668,6 +671,7 @@ function compareSalesMix(input, webCosts) {
       row.className = 'compare';
       const description = element('div', label);
       description.append(element('small', count(result.paying) + (result.paying === 1 ? ' paying household' : ' paying households')));
+      if (result.funding) description.append(element('small', fundingAmount(result.funding.requiredUsd) + ' cash needed'));
       const amount = element('b', money(result.stressProfitUsd));
       amount.className = positive(result.stressProfitUsd);
       row.append(description, amount);

@@ -468,14 +468,14 @@ If only 50% of annual buyers do, even moving all monthly buyers to web
 falls short. Test the separate shares. A lower store fee can reverse
 the benefit, in which case the calculator shows a maximum share.
 
-Check expected profit, both margins and cash separately. The full-use
-cases test all monthly or all annual at the corresponding entered web share
-and higher commission for remaining store sales. The lowest profit, lowest
-margin and highest cash requirement can occur in different cases. Use the
-largest reserve across those cases and the forecast. The funding display
-rounds up to the nearest $0.0001 the budget accepts. Also test **zero web
-adoption** at committed costs and **zero sales** to size the downside.
-Free rollout uses its [own caps and inventory](#fund-the-free-launch).
+Check expected profit, both margins and cash separately. The full-use cases
+test all monthly or all annual at the corresponding entered web share and
+higher commission for remaining store sales. Fund the highest reserve across
+the forecast, full use and all-store sales at the full subscriber count.
+The all-store case keeps committed web setup and overhead and uses the store
+acquisition and replacement costs. The cash target rounds up to the nearest
+$0.0001 the budget accepts. Review the zero-sales costs before committing
+to a channel. Free rollout uses its [own caps and inventory](#fund-the-free-launch).
 
 **Check when fees leave the account.** The forecast assumes the processor
 deducts them from proceeds. At 10% added sales tax, the example’s 150
@@ -496,7 +496,9 @@ node scripts/pricing.mjs --example-mix > "$REVIEW_DIR/mix-template.json"
 node scripts/pricing.mjs --report-mix < "$MIX_PLAN" > "$REVIEW_DIR/mix-report.json"
 ```
 
-The report is research only. Use verified regional terms and a common
+The report gives the cash target, shortfall and coverage under `funding`.
+`downside.noWebSales.funding` gives the all-store requirement with committed
+web costs. The report is research only. Use verified regional terms and a common
 household entitlement before offering payments across channels. Check
 sales by store and billing period, price differences, cost of acquisition,
 retention, refunds and payout dates against actual settlements. Keep an
@@ -545,6 +547,12 @@ subscriptions costs $1,000 a month. The three-month launch funding
 requirement rises to $15,270. Recheck channel terms, retention by billing
 period, support needs and actual bank usage before selecting a price.
 Both channels still share the same bank usage model.
+
+If store buyers cost $10 to acquire and web buyers cost $1, low web uptake
+can raise the cash requirement even when both cases meet their margins. At
+1,000 subscribers, $20 fixed overhead and $100 in monthly web costs, the
+50% web mix needs $10,030. The same cohort buying entirely through stores
+needs $14,530. Set aside the higher amount before committing to web costs.
 
 ### Fund new bank connections
 

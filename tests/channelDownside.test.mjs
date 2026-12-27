@@ -82,6 +82,28 @@ test('cash tests both adjacent whole-household allocations of fractional shares'
   assert.equal(zero.blended.marginPct, null);
 });
 
+test('the funding target keeps full-capacity store acquisition and committed web costs', () => {
+  const plan = { ...example, acquisitionUsd: 10, fixedUsd: 20, reserveBudgetUsd: 10030 };
+  const changes = overrides({ webAcquisitionUsd: 1 });
+  const report = compareChannelDownside(plan, mix, changes);
+  assert.equal(report.blended.stressFundingUsd, 10030);
+  assert.equal(report.blended.stressReserveCovered, true);
+  assert.equal(report.blended.meetsMargins, true);
+  assert.equal(report.downside.noWebSales.meetsMargins, true);
+  assert.deepEqual(report.downside.noWebSales.funding, { requiredUsd: 14530, shortfallUsd: 4500, covered: false });
+  assert.deepEqual(report.funding, report.downside.noWebSales.funding);
+
+  const funded = reserveBudgetUsd => compareChannelDownside({ ...plan, reserveBudgetUsd }, mix, changes).funding;
+  assert.deepEqual(funded(14529.9999), { requiredUsd: 14530, shortfallUsd: 0.0001, covered: false });
+  assert.deepEqual(funded(14530), { requiredUsd: 14530, shortfallUsd: 0, covered: true });
+
+  const response = spawnSync(process.execPath, ['scripts/pricing.mjs', '--report-channel-downside'], {
+    input: JSON.stringify({ scenario: plan, channels: mix, assumptions: changes }), encoding: 'utf8',
+  });
+  assert.equal(response.status, 0);
+  assert.deepEqual(JSON.parse(response.stdout).funding, report.funding);
+});
+
 test('store profit parity stays affine when route-specific cash rounds in whole-household steps', () => {
   const plan = { ...acquisition, paying: 1001, monthlyReplacementPct: 1.23 };
   const profile = overrides({ webAcquisitionUsd: 4.8791, webMonthlyReplacementPct: 4.56, webRetainedMonths: 27 });

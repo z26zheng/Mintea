@@ -57,6 +57,8 @@ test('zero subscriptions preserve the bank bill, cash commitments and future mar
   assert.equal(noSales.shortfallUsd, 26.40);
   assert.equal(blended.stressLaunchReserveUsd, noSales.launchReserveUsd);
   assert.equal(blended.stressShortfallUsd, noSales.shortfallUsd);
+  assert.deepEqual(report.funding, { requiredUsd: 3726.40, shortfallUsd: 26.40, covered: false });
+  assert.deepEqual(report.downside.noWebSales.funding, report.funding);
   assert.ok(report.channels.every(row => !row.paying && !row.grossUsd && !row.feesUsd));
 });
 
@@ -171,6 +173,7 @@ test('the private research CLI handles no sales, holds incomplete costs and reje
   assert.equal(data.assumedRates.cardPct, 2.9);
   assert.equal(data.blended.profitUsd, -1000);
   assert.equal(data.noSales.launchReserveUsd, 3000);
+  assert.deepEqual(data.funding, { requiredUsd: 3000, shortfallUsd: 3000, covered: false });
   assert.equal(data.parity, null);
   assert.ok(!Object.hasOwn(data, 'economicsPass'));
   assert.equal(cli('--check', template).status, 2);
@@ -208,6 +211,7 @@ test('slower demand and lost web adoption test the same committed business witho
   assert.equal(result.blended.stressFundingUsd, 10720);
   assert.equal(result.blended.stressReserveCovered, false);
   assert.equal(result.blended.stressFundingGapUsd, 0.01);
+  assert.deepEqual(result.funding, { requiredUsd: 10720, shortfallUsd: 0.01, covered: false });
   assert.equal(compareBlendedChannels({ ...plan, payoutLagMonths: 4 }, options).blended.stressFundingUsd, 12960);
 });
 
@@ -227,7 +231,12 @@ test('each demand case rechecks the two billing periods with one set of minimums
       assert.equal(row.paying, count);
       for (const key of ['profitUsd', 'stressProfitUsd', 'meetsMargins']) assert.equal(row[key], standalone[key]);
       assert.equal(row.stressCadence, count ? standalone.stressCadence : null);
-      assert.equal(Object.hasOwn(row, 'launchReserveUsd'), false);
+      if (row === result.downside.noWebSales) {
+        assert.deepEqual(row.funding, { requiredUsd: standalone.stressFundingUsd,
+          shortfallUsd: standalone.stressFundingGapUsd, covered: standalone.stressReserveCovered });
+      } else {
+        assert.equal(Object.hasOwn(row, 'funding'), false);
+      }
     }
   }
 });
