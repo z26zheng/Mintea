@@ -136,6 +136,30 @@ function possibleTermService(period, termMonths) {
   return coverage;
 }
 
+function fitsCadenceWindows(period, { termMonths, terms, households }) {
+  if (!terms.length) return true;
+  const windows = [...possibleTermService(period, termMonths)].map(([duration, window]) => ({
+    duration, ...window, serviceSeconds: 0n,
+  }));
+  for (const { termSeconds, serviceSeconds } of terms) {
+    const window = windows.find(({ duration }) => Math.abs(termSeconds - duration) <= secondsPerHour);
+    if (!window) return false;
+    window.serviceSeconds += BigInt(serviceSeconds);
+  }
+
+  // Service confined to an interval shares the household capacity in that
+  // interval. Only the endpoints of windows with reported service can tighten
+  // this bound. The duration mapping also groups daylight-time variants.
+  const usedWindows = windows.filter(({ serviceSeconds }) => serviceSeconds > 0n);
+  return usedWindows.every(({ first }) => usedWindows.every(({ last }) => {
+    if (last <= first) return true;
+    const service = usedWindows.reduce((seconds, window) => {
+      return window.first >= first && window.last <= last ? seconds + window.serviceSeconds : seconds;
+    }, 0n);
+    return service <= households * BigInt((last - first) / 1000);
+  }));
+}
+
 function grossCeiling({ households, priceCents, terms }, monthSeconds) {
   if (households === 0n) return 0n;
   const roundUp = (numerator, denominator) => (numerator + denominator - 1n) / denominator;
@@ -178,13 +202,7 @@ function checkRecognizedRevenue(month, prefix, blockers) {
     blockers.push(prefix + '_inconsistent_cadence_service');
     return;
   }
-  const implausibleDuration = cadences.some(({ termMonths, terms, households }) => {
-    if (!terms.length) return false;
-    const possible = [...possibleTermService(month.period, termMonths)];
-    return terms.some(({ termSeconds, serviceSeconds }) => !possible.some(([duration, { first, last }]) =>
-      Math.abs(termSeconds - duration) <= secondsPerHour && BigInt(serviceSeconds) <= households * BigInt((last - first) / 1000)));
-  });
-  if (implausibleDuration) {
+  if (cadences.some(cadence => !fitsCadenceWindows(month.period, cadence))) {
     blockers.push(prefix + '_invalid_cadence_term');
     return;
   }

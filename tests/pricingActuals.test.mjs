@@ -337,6 +337,39 @@ test('overstated monthly revenue cannot turn two under-margin months into a pass
   ), { rolloutPass: false, blockers: ['actuals_month_1_invalid_cadence_term', 'actuals_month_2_invalid_cadence_term'] });
 });
 
+test('overlapping term windows share one service allowance per household', () => {
+  const now = new Date('2027-03-07T01:00:00Z');
+  const january = {
+    ...november, period: '2027-01', reconciledOn: '2027-02-02', households: 1, payingHouseholds: 1,
+    storeFeesCents: 15, providerCents: 15, serviceCents: 20, overheadCents: 10, lossesCents: 0, acquisitionCents: 0,
+  };
+  const february = withCadence({ ...january, period: '2027-02', reconciledOn: '2027-03-02', grossCents: 499 });
+  const reviewed = forecast({}, now);
+  const run = (changes, terms) => checkPricingRollout({
+    forecast: reviewed,
+    actuals: { source: 'reconciled', plan, months: [withCadence({ ...january, ...changes }, 'monthly', terms), february] },
+  }, now);
+
+  // The 28-day and 29-day terms can cover at most the final three UTC days
+  // together, even with the billing time-zone allowance. Five reported days
+  // falsely put the month above the operating margin threshold.
+  assert.deepEqual(run({ grossCents: 87 }, [term(28, 2 * secondsPerDay), term(29, 3 * secondsPerDay)]),
+    { rolloutPass: false, blockers: ['actuals_month_1_invalid_cadence_term'] });
+  assert.deepEqual(run({ grossCents: 53 }, [term(28, 2 * secondsPerDay), term(29, secondsPerDay)]),
+    { rolloutPass: false, blockers: ['actuals_month_1_below_margin'] });
+
+  const clockVariant = { termSeconds: 28 * secondsPerDay + 3600, serviceSeconds: 1.5 * secondsPerDay };
+  assert.deepEqual(run({ grossCents: 54, serviceCents: 1 }, [term(28, 1.5 * secondsPerDay), clockVariant]),
+    { rolloutPass: false, blockers: ['actuals_month_1_invalid_cadence_term'] });
+
+  // A December 31 term can serve January 1–30 before a January 31 renewal.
+  assert.deepEqual(run({ grossCents: 500 }, [term(31, 30 * secondsPerDay), term(28, secondsPerDay)]),
+    { rolloutPass: true, blockers: [] });
+  // Two households can each receive service during the same UTC seconds.
+  assert.deepEqual(run({ grossCents: 69, households: 2, payingHouseholds: 2, serviceCents: 1 },
+    [term(28, 1.5 * secondsPerDay), term(29, 2.5 * secondsPerDay)]), { rolloutPass: true, blockers: [] });
+});
+
 test('expansion checks every reviewed price and allowance against the reconciled cohort', () => {
   const actuals = { source: 'reconciled', plan, months: [november, december] };
   const two = forecast({ paying: 1000, includedItems: 2, monthlyBillableItemsCap: 2, reserveBudgetUsd: 10210 });
