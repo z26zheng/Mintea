@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { example, evaluate, connectionCapacity, bankRateCeilings, connectPilot, pilotAllowance, connectPilotCode } from '../scripts/pricing/households.mjs';
 import { checkConnectPilot, scenarioId, reviewExample } from '../scripts/pricing/decision.mjs';
@@ -56,7 +57,7 @@ test('a reviewed, funded scenario only passes the Connect check for the actual o
 
 test('neither the full opening nor the calculator can forget a funded retry', () => {
   for (const monthlyBillableCallsCap of [2, 3, 4]) {
-    const input = { ...plan, monthlyBillableCallsCap, avgCalls: 0, itemUsd: 0.05, iosFeePct: 15, reserveBudgetUsd: 20000 };
+    const input = { ...plan, minimumMarginPct: 30, monthlyBillableCallsCap, avgCalls: 0, itemUsd: 0.05, iosFeePct: 15, reserveBudgetUsd: 20000 };
     const selected = pilotAllowance(input);
     assert.equal(selected.code, connectPilotCode);
     assert.equal(selected.includedCalls, 1);
@@ -64,10 +65,29 @@ test('neither the full opening nor the calculator can forget a funded retry', ()
     assert.equal(selected.stressProfitUsd, evaluate(input).stress.profitUsd);
     const light = connectionCapacity(input, days);
     const all = connectionCapacity({ ...input, avgCalls: monthlyBillableCallsCap }, days);
+    assert.ok(light.allNewMinimum);
     assert.deepEqual(light.allNewMinimum, all.allNewMinimum);
+    assert.equal(light.allNewRateCeilingUsd, all.allNewRateCeilingUsd);
     assert.equal(light.allNewBaseProfitUsd, all.allNewBaseProfitUsd);
     assert.equal(light.allNewBaseProfitUsd, evaluate({ ...input, avgCalls: monthlyBillableCallsCap,
       unsettledItemCap: light.allNewCap }).base.profitUsd);
   }
-  assert.deepEqual(pilotAllowance(plan), { reason: 'stress_margin' });
+  const borderline = { ...plan, itemUsd: 0.25 };
+  assert.equal(pilotAllowance({ ...borderline, monthlyBillableCallsCap: 1 }).includedCalls, 1);
+  assert.deepEqual(pilotAllowance(borderline), { reason: 'stress_margin' });
+});
+
+test('review evidence from the average-call opening cannot endorse a full-attempt opening', () => {
+  const input = { ...plan, itemUsd: 0.09, reserveBudgetUsd: 20000, unsettledItemCap: 2000 };
+  const combined = { ...input, ...days };
+  const ordered = Object.keys(combined).sort().map(key => [key, combined[key]]);
+  const old = createHash('sha256').update(JSON.stringify(['household-plan-opening-1', ordered])).digest('hex');
+  const day = new Date().toISOString().slice(0, 10);
+  const evidence = { ...Object.fromEntries(Object.keys(reviewExample).map(key => [key, day])), reviewedScenario: old };
+  assert.notEqual(old, scenarioId(input, days));
+  for (const mode of ['--check-connect', '--check-opening']) {
+    const result = run(mode, { scenario: input, opening: days, evidence });
+    assert.equal(result.status, 1);
+    assert.deepEqual(JSON.parse(result.stdout).blockers, ['reviewedScenario']);
+  }
 });

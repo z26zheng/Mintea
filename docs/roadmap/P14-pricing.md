@@ -17,6 +17,10 @@ before expanding paid access.
 
 ## Launch bundle and comparison scenarios
 
+Refresh any opening review recorded before the full-attempt model. Its older
+review ID no longer passes. Recheck both the subscriber threshold and the
+bank rate ceiling with the entire attempt allowance.
+
 Use [the household strategy](../CONNECT_STRATEGY.md) and `--example-connect`
 for the candidate sold on web, iOS and Android. It budgets **two provider
 attempts for one delivered check**. `--check-connect` requires matching terms,
