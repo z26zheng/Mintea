@@ -1015,6 +1015,7 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.equal(get('discountFloor').textContent, '955');
   assert.equal(get('discountParity').textContent, '1,056');
   assert.equal(get('discountCash').textContent, '$10,360.32');
+  assert.equal(get('discountFunding').textContent, 'No funding entered.');
   assert.match(get('discountDemand').textContent, /56 more/);
   assert.match(get('requiredPaying').textContent, /955 of 10,000 households need to pay/);
   assert.match(get('reserve').textContent, /\$9,970.00/);
@@ -1113,6 +1114,7 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.equal(get('connectionFundedLimit').textContent, '0');
   set('reserveBudgetUsd', 10111.6);
   assert.equal(get('connectionFundedLimit').textContent, '118');
+  assert.equal(get('discountFunding').textContent, '$248.72 still to fund');
   set('reserveBudgetUsd', 12370);
   assert.equal(get('connectionCashStatus').textContent, 'Covered by entered cash.');
   set('pendingCostsUsd', 0.0001);

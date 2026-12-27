@@ -116,7 +116,9 @@ input[type=range] { padding:4px 0; accent-color:var(--green); cursor:pointer }
 .compare-table td { font-weight:600 }
 .compare-table tr>:last-child { background:#f3f7f3 }
 .compare-table thead th:last-child { border-radius:12px 12px 0 0 }
-.connection-table small { display:block; font-weight:400 }
+.compare-table td small { display:block; font-weight:400; margin-top:2px }
+#discountResults td span { font-size:16px }
+#discountNote { margin-top:4px }
 #modelConnectionCap { max-width:100%; overflow-wrap:anywhere; margin-bottom:10px }
 #alternativeNote { margin-top:6px }
 #alternativeResult p+p { margin-top:4px }
@@ -212,7 +214,7 @@ footer p+p { margin-top:9px }
 <div><small>Total extra logins allowed by both margins and funded cash</small><b id="connectionFundedLimit"></b></div>
 </div>
 <p id="connectionCohort" class="muted"></p>
-<table class="compare-table connection-table" aria-label="Cost of simultaneous linking">
+<table class="compare-table" aria-label="Cost of simultaneous linking">
 <tbody>
 <tr><th scope="row">28-day profit and margin</th><td><span id="connectionStress"></span><small id="connectionMargins"></small></td></tr>
 <tr><th scope="row">Cash needed before payouts</th><td><span id="connectionCash"></span><small id="connectionCashStatus"></small></td></tr>

@@ -404,7 +404,8 @@ function comparePrices(input) {
     extra === 0 ? 'No additional payers required.' : count(extra) + ' more than today’s forecast';
   get('discountCash').textContent = extra === null ? 'Unavailable' : fundingAmount(test.parityReserveUsd);
   get('discountFunding').textContent = extra === null ? '' : test.parityReserveCovered ?
-    'Covered by entered cash.' : fundingAmount(test.parityShortfallUsd) + ' still to fund';
+    'Covered by entered cash.' : !input.reserveBudgetUsd ? 'No funding entered.' :
+      fundingAmount(test.parityShortfallUsd) + ' still to fund';
   get('discountDecision').textContent = extra === null ?
     'At this scale the discount cannot meet both margins and preserve expected profit.' :
     'Test demand before offering a discount. Verify the share paying annually, acquisition costs and ability to connect at this volume. No prices have changed.';
