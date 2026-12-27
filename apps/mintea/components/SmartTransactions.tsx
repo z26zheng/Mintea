@@ -8,6 +8,7 @@ import {
   TextInput,
   useWindowDimensions,
   View,
+  type GestureResponderEvent,
 } from 'react-native';
 import { Switch } from './Switch';
 import type { MerchantRow, TransactionRuleRow } from '@mintea/core';
@@ -409,12 +410,12 @@ export function TransactionRuleCard({
   confirmingDelete?: boolean;
   busy: boolean;
   onToggle: (enabled: boolean) => void;
-  onRequestDelete: () => void;
+  onRequestDelete: (event: GestureResponderEvent) => void;
   onCancelDelete?: () => void;
   onDelete?: () => void;
-  onPreviewHistory: () => void;
-  onEditConditions: () => void;
-  onEditTag?: () => void;
+  onPreviewHistory: (event: GestureResponderEvent) => void;
+  onEditConditions: (event: GestureResponderEvent) => void;
+  onEditTag?: (event: GestureResponderEvent) => void;
 }) {
   const { colors } = useTheme();
   const needsAction = !rule.enabled && !rule.merchant_id && !rule.category_id && !rule.tag_id && !rule.flag_for_review;
