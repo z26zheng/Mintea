@@ -2,61 +2,20 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { checkConnectBudget, connectBudgetExample, connectBudgetSnapshotSql, connectBudgetSql } from '../scripts/pricing/connect-budget.mjs';
-import { reviewExample, scenarioId } from '../scripts/pricing/decision.mjs';
+import { scenarioId } from '../scripts/pricing/decision.mjs';
 import { operatingExample, projectOperations } from '../scripts/pricing/operations.mjs';
-import { fixtureOperations } from './support/pricingOperations.mjs';
-import { connectPilot, connectionCapacity, example } from '../scripts/pricing/households.mjs';
+import { fixtureConnectBudget } from './support/connectBudget.mjs';
+import { connectionCapacity } from '../scripts/pricing/households.mjs';
 import { randomUUID } from 'node:crypto';
 import { reviewFixtureConnectRenewal } from '../scripts/local-ledger-connect-opening.mjs';
 import { home, otherHome, outsider, owner, rows, scenario as withDatabase } from './support/household.mjs';
 
 const now = new Date('2027-01-02T18:00:00Z');
-const backendRelease = '20261228060000@' + 'b'.repeat(40);
 const iso = date => date.toISOString().split('.')[0] + 'Z';
-const asDay = date => date.toISOString().slice(0, 10);
-const asOf = 60000;
 const dayMs = 86400000;
-const monthNumber = stamp => 12 * stamp.getUTCFullYear() + stamp.getUTCMonth();
-
-function launch(at = now) {
-  const windowStart = new Date(at.getTime() - dayMs);
-  const windowEnd = new Date(at.getTime() + 29 * dayMs);
-  const openingUtcBuckets = monthNumber(new Date(windowEnd.getTime() - 1)) - monthNumber(windowStart) + 1;
-  const scenario = { ...example, ...connectPilot, households: 3, paying: 1, unsettledItemCap: 2,
-    iosFeePct: 15, itemUsd: 0.05, callUsd: 0.01, fixedUsd: 0.10, paidServiceUsd: 0.10, extraSupportUsd: 0.02,
-    acquisitionUsd: 0.05, reserveBudgetUsd: 100, extraCalls: 2 * (openingUtcBuckets - 1) };
-  const opening = { minimumPaidServiceDays: 28, otherUnsettledItems: 0 };
-  const day = asDay(at);
-  const evidence = Object.fromEntries(Object.keys(reviewExample).map(key => [key, day]));
-  evidence.reviewedScenario = scenarioId(scenario, opening);
-  return {
-    scenario, opening, evidence, operations: fixtureOperations(), expectedRelease: backendRelease,
-    plan: {
-      checkoutLimit: 1, otherMonthlyUsd: 0, otherUnpaidUsd: 0, additionalHouseholds: 0, providerExistingItems: 0, providerUnresolvedItems: 0,
-      providerNewItemCapacity: 4, otherProjectBalanceCalls: 0, otherServiceBalanceCalls: 0,
-      salesThrough: iso(new Date(at.getTime() + dayMs / 2)), lateApprovalReserveUsd: 1, billableUtcBuckets: openingUtcBuckets,
-      feesPct: { appleMonthly: 15, appleAnnual: 15, googleMonthly: 15, googleAnnual: 15, stripeMonthly: 11, stripeAnnual: 6 },
-    },
-    approval: { kind: 'approved-private-evidence', approvedOn: day,
-      sources: Object.fromEntries(Object.keys(connectBudgetExample.approval.sources).map(key => [key, 'fixture-' + key])) },
-    snapshot: {
-      schema: 3, snapshotUtc: iso(new Date(at.getTime() - asOf)),
-      state: {
-        backendRelease, checkoutLimit: null, hasBudgetReview: false, issued: 0, checkouts: 0, subscriptions: 0,
-        balanceAttempts: 0, enabledSalesPolicies: 0, readyHouseholds: 1,
-        coverageThrough: iso(new Date(at.getTime() + 730 * dayMs)), coverageFingerprint: 'f'.repeat(64),
-        openingProviderThrough: iso(windowEnd), openingUtcBuckets,
-        households: 2, familySeparationSlots: 1, legacyItems: 0, unresolvedItems: 0,
-        pilotEnabled: true, pilotSpent: 0, pilotReceipts: 0, pilotLimit: 4, legacyDispatchHeadroom: 0,
-        paidReservedDispatches: 4, balanceEnabled: false, balanceHouseholdLimit: 2, balanceServiceLimit: 2,
-        balanceUsage: [[0, 0], [0, 0], [0, 0]],
-      },
-    },
-  };
-}
 
 function marketLaunch({ checkoutLimit = 1500, monthlyReplacementPct = 10, payoutLagMonths = 2 } = {}) {
-  const input = launch();
+  const input = fixtureConnectBudget();
   Object.assign(input.scenario, {
     households: 10000, paying: 1500, monthlyReplacementPct, payoutLagMonths, unsettledItemCap: 2 * checkoutLimit,
     itemUsd: 0.25, callUsd: 0.08, fixedUsd: 600, extraSupportUsd: 0.25, acquisitionUsd: 4,
@@ -76,7 +35,7 @@ const run = (mode, input, id) => spawnSync(process.execPath, ['scripts/pricing.m
   { encoding: 'utf8', input: input === undefined ? '' : JSON.stringify(input) });
 
 test('the initial checkout budget requires a separate approved fingerprint for the entire plan', () => {
-  const input = launch();
+  const input = fixtureConnectBudget();
   const result = checkConnectBudget(input, now);
   assert.deepEqual(result.blockers, []);
   assert.equal(result.pass, true);
@@ -137,7 +96,7 @@ test('fresh private inputs cannot bypass approved contract, usage and funding ev
     [input => { input.plan.feesPct.stripeMonthly = 80; }, 'unfunded_monthly_cohort'],
     [input => { input.plan.feesPct.googleAnnual = 80; }, 'unfunded_annual_cohort'],
   ]) {
-    const input = launch();
+    const input = fixtureConnectBudget();
     change(input);
     const result = checkConnectBudget(input, now);
     assert.ok(result.blockers.includes(blocker), JSON.stringify(result));
@@ -169,7 +128,7 @@ test('paused work, paid commitments, and outstanding service capacity are counte
     [input => { input.plan.otherProjectBalanceCalls = 1; }, 'unfunded_balance_attempts'],
     [input => { input.snapshot.state.balanceServiceLimit = 3; }, 'unfunded_balance_attempts'],
   ]) {
-    const input = launch();
+    const input = fixtureConnectBudget();
     change(input);
     const result = checkConnectBudget(input, now);
     assert.ok(result.blockers.includes(blocker), JSON.stringify(result));
@@ -177,7 +136,7 @@ test('paused work, paid commitments, and outstanding service capacity are counte
 });
 
 test('a short provider period must clear the opening test at the earned days that can actually be sold', () => {
-  const input = launch();
+  const input = fixtureConnectBudget();
   input.plan.salesThrough = '2027-01-02T23:00:00Z';
   Object.assign(input.snapshot.state, { openingProviderThrough: '2027-01-07T00:00:00Z', openingUtcBuckets: 2 });
   input.plan.billableUtcBuckets = 2;
@@ -216,7 +175,7 @@ test('the operating budget includes potentially syncing legacy logins at the pai
 });
 
 test('late native approvals need a distinct provision from the same verified cash total', () => {
-  const input = launch();
+  const input = fixtureConnectBudget();
   const { lateApprovalReserveRequiredUsd } = checkConnectBudget(input, now);
   assert.ok(lateApprovalReserveRequiredUsd > 0);
   input.plan.lateApprovalReserveUsd = lateApprovalReserveRequiredUsd - 0.01;
@@ -233,7 +192,7 @@ test('late native approvals need a distinct provision from the same verified cas
 
 test('the latest permitted purchase is funded through the longest annual billing period', () => {
   for (const when of [now, new Date('2028-02-29T09:00:00Z')]) {
-    const review = launch(when);
+    const review = fixtureConnectBudget(when);
     const required = Date.parse(review.plan.salesThrough) + 368 * dayMs;
     review.snapshot.state.coverageThrough = iso(new Date(required - 1000));
     assert.ok(checkConnectBudget(review, when).blockers.includes('unfunded_paid_coverage'));
@@ -243,7 +202,7 @@ test('the latest permitted purchase is funded through the longest annual billing
 });
 
 test('the offline CLI only emits review SQL on an exact approved plan', () => {
-  const review = launch(new Date());
+  const review = fixtureConnectBudget(new Date());
   review.snapshot.snapshotUtc = iso(new Date());
   assert.equal(run('--example-connect-budget').status, 0);
   assert.match(run('--sql-connect-snapshot').stdout, /^begin read only;/);
@@ -274,7 +233,7 @@ test('the offline CLI only emits review SQL on an exact approved plan', () => {
 
 test('the owner review transaction runs on the schema and rejects changed commitments', async () => {
   await withDatabase(async db => {
-    const [contract, revision] = backendRelease.split('@');
+    const [contract, revision] = fixtureConnectBudget().expectedRelease.split('@');
     await db.query("update mintea_deploy.backend set contract = $1, revision = $2 where singleton", [contract, revision]);
     await db.query("update public.households set plaid_environment = 'production' where id = $1", [home]);
     await db.query(`update mintea_plaid_pilot.policy set enabled = true, reader_id = $1, household_id = $2,
@@ -302,7 +261,7 @@ test('the owner review transaction runs on the schema and rejects changed commit
         assert.equal(snapshot.state.openingUtcBuckets, buckets);
 
         const at = new Date(reviewTime);
-        const input = { ...launch(at), snapshot };
+        const input = { ...fixtureConnectBudget(at), snapshot };
         const review = (billableUtcBuckets, extraCalls) => {
           input.plan.billableUtcBuckets = billableUtcBuckets;
           input.scenario.extraCalls = extraCalls;
@@ -337,7 +296,7 @@ test('the owner review transaction runs on the schema and rejects changed commit
     const snapshotResults = await db.exec(connectBudgetSnapshotSql());
     const [{ connect_budget_snapshot: snapshot }] = snapshotResults.flatMap(result => result.rows);
     const at = new Date();
-    const input = { ...launch(at), snapshot };
+    const input = { ...fixtureConnectBudget(at), snapshot };
     input.plan.billableUtcBuckets = snapshot.state.openingUtcBuckets;
     input.scenario.extraCalls = 2 * (snapshot.state.openingUtcBuckets - 1);
     input.evidence.reviewedScenario = scenarioId(input.scenario, input.opening);
