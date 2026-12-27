@@ -734,7 +734,10 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    Verify that the initial policy preserves account creation. In the local
    fixture, contend for the last slot and verify that existing profiles,
    Family changes, and deletion still work when the allowance is exhausted.
-   Activate only after reviewing the funded allowance.
+   Activate only after reviewing the [funded allowance](BANK_COST_RECONCILIATION.md#activate-a-funded-pilot).
+   Keep the policy inactive for an ordinary upgrade. Before a bounded
+   pilot, verify the anonymous status, enrollment cap and Family budget
+   in the same private review.
    Require `20261227140000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.

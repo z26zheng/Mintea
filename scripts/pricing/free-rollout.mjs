@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { release } from '../verify-production-readiness.mjs';
+import { migrationDigest } from '../release/migration-digest.mjs';
+import { registrationBudgetGuard } from '../release/registration-budget.mjs';
 import { checkFreeLaunch } from './decision.mjs';
 import { validProviderBudget, providerIssues, providerWindow } from './provider-exposure.mjs';
 
@@ -11,8 +13,8 @@ const snapshotCounts = [
   'unattributed_removal_fences', 'households', 'family_separation_slots',
 ];
 
-// Auth signup settings, outside commitments and enrollment limits aren't
-// visible in the database inventory. Require a separate operator review.
+// The inventory reads the live database allowance. Keep planned increases
+// and commitments outside that allowance in the separate operator review.
 export const enrollmentExample = Object.freeze({
   snapshotUtc: null, mode: null, remainingRegistrations: null, pendingHouseholds: null,
 });
@@ -28,6 +30,7 @@ export function freeRolloutSnapshotSql() {
     throw new Error('Could not prepare the inventory query.');
   }
   return begin + '\nwith inventory as (\n' + inventory.slice(0, -1) + '\n),\n' +
+    'registration_guard as (select (' + registrationBudgetGuard(migrationDigest) + ') as verified),\n' +
     read('./free-rollout-snapshot.sql') + end;
 }
 
@@ -48,22 +51,34 @@ function householdIssues(limit, snapshot, enrollment) {
   const existing = total(snapshot.households, snapshot.family_separation_slots);
   const funded = BigInt(limit);
   const blockers = existing > funded ? ['household_exposure'] : [];
+  const policy = snapshot.registration;
+  const verified = hasFields(policy, ['verified', 'activated', 'lifetime_limit', 'used']) &&
+    policy.verified === true && policy.activated === true && count(policy.lifetime_limit) && count(policy.used);
+  if (!verified) blockers.push('unverified_registration_policy');
   if (!hasFields(enrollment, Object.keys(enrollmentExample)) ||
       enrollment.snapshotUtc !== snapshot.snapshot_utc || !count(enrollment.pendingHouseholds) ||
       !count(enrollment.remainingRegistrations) ||
       !['paused', 'limited'].includes(enrollment.mode) ||
       (enrollment.mode === 'paused' && enrollment.remainingRegistrations !== 0)) {
     blockers.push('unverified_enrollment_limit');
-  } else if (existing <= funded && existing + total(enrollment.pendingHouseholds, enrollment.remainingRegistrations) > funded) {
-    blockers.push('unfunded_enrollment');
+  } else {
+    // An operator may budget for a planned increase while the database
+    // stays paused. A worksheet must never understate actual headroom.
+    const remaining = verified ? Math.max(0, policy.lifetime_limit - policy.used) : 0;
+    if (remaining > enrollment.remainingRegistrations) blockers.push('unreviewed_registrations');
+    const exposure = Math.max(remaining, enrollment.remainingRegistrations);
+    if (existing <= funded && existing + total(enrollment.pendingHouseholds, exposure) > funded) {
+      blockers.push('unfunded_enrollment');
+    }
   }
   return blockers;
 }
 
 function exposureIssues(scenario, { expectedRevision, snapshot, providerBudget, pilotReconciliation, enrollment }, now) {
   if (snapshot == null) return ['missing_exposure_snapshot'];
-  if (!hasFields(snapshot, ['snapshot_schema', 'snapshot_utc', 'month_utc', 'backend_release', 'monthly', 'plaid_pilot', ...snapshotCounts]) ||
-      snapshot.snapshot_schema !== 3 || !snapshotCounts.every(key => count(snapshot[key]))) {
+  if (!hasFields(snapshot, ['snapshot_schema', 'snapshot_utc', 'month_utc', 'backend_release', 'monthly', 'plaid_pilot',
+    'registration', ...snapshotCounts]) ||
+      snapshot.snapshot_schema !== 4 || !snapshotCounts.every(key => count(snapshot[key]))) {
     return ['invalid_exposure_snapshot'];
   }
   const blockers = [];
@@ -138,7 +153,7 @@ export function freeRolloutId(input) {
     throw new Error('Provide the private free rollout inputs.');
   }
   const { reviewedRollout, ...evidence } = input;
-  const ordered = JSON.stringify(['free-rollout-4', evidence], (_key, value) =>
+  const ordered = JSON.stringify(['free-rollout-5', evidence], (_key, value) =>
     record(value) ? Object.fromEntries(Object.keys(value).sort().map(k => [k, value[k]])) : value);
   return createHash('sha256').update(ordered).digest('hex');
 }

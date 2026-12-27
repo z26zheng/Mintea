@@ -101,9 +101,66 @@ entire allowance. This is a fictional example.
 
 ### Budget for new households
 
-Create a separate enrollment worksheet. This check reads aggregate counts
-and relies on the operator to verify the signup controls. It does not pause
-registrations, change Supabase Auth or limit anyone's ability to leave Family.
+The [registration policy](../supabase/migrations/20261227140000_limit_new_registrations.sql)
+starts inactive so deploying it preserves existing signup behavior. The
+funded launch check requires an active policy. The [read-only inventory](../scripts/pricing/free-rollout-snapshot.sql)
+reads its lifetime limit and usage alongside household counts. It also
+verifies that the same bootstrap, trigger and permissions checked for
+deployment are still in place. The check changes no settings.
+
+Each new Auth record uses one slot when the transaction commits, including
+unconfirmed accounts, first-time OAuth and admin-created users. A failed
+bootstrap rolls back. A lost reply after commit still counts. Confirmation
+of an existing record, sign-in, profile edits and Family moves do not use
+slots. Deletion and expiration do not refill them. A Family invitation
+may require the recipient to create a new account. Budget promised seats.
+
+### Activate a funded pilot
+
+Before first activation, review the intended rollout, freeze new signup
+and admin provisioning during cutover, and confirm sign-in and recovery
+still work for existing users. The operator can set an initial limit of
+zero in a private database owner session. This also closes first-time
+signup by clients that do not check availability. Activation is permanent.
+Only an authorized operator can change the cumulative limit afterward.
+
+```sql
+update mintea_registration.policy
+set activated = true, lifetime_limit = 0
+where singleton and not activated
+returning activated, lifetime_limit, used;
+```
+
+Run the inventory and funding checks below while signup is closed. Review
+the proposed number of remaining registrations and any commitments. After
+a pass, use the snapshot's exact `used` and `lifetime_limit` as the two
+reviewed values below. Set `approved_remaining` to the funded additional
+seats. This is a cumulative limit, with no monthly reset.
+
+```sql
+update mintea_registration.policy
+set lifetime_limit = used + :'approved_remaining'::bigint
+where singleton and activated
+  and used = :'reviewed_used'::bigint
+  and lifetime_limit = :'reviewed_limit'::bigint
+  and :'approved_remaining'::bigint >= 0
+returning activated, lifetime_limit, used;
+```
+
+If no row changes, take a fresh snapshot and review the new state. Repeat
+the funded check with the **actual** remaining allowance before reopening
+signup. Test registration with a disposable identity in the intended
+environment and count that slot. Verify returning email and OAuth users,
+existing confirmations, password recovery, Family actions, export and
+deletion. To stop allocating new slots immediately, set `lifetime_limit`
+to zero on the active singleton. Preserve `used` and the policy row.
+
+Only a boolean is public. A full pilot offers sign-in, resend, a sample
+household, Help and another availability check. A timeout or older server
+leaves the normal form usable. The database decides on creation. The
+boolean does not measure unrelated Auth provider or rate-limit settings.
+
+### Prepare the enrollment worksheet
 
 ```sh
 ENROLLMENT="$FREE_DIR/enrollment.json"
@@ -116,7 +173,7 @@ After the snapshot below, fill in these fields before assembling the input.
 | --- | --- |
 | `snapshotUtc` | Copy the exact `snapshot_utc` from this inventory. Check settings and outstanding registrations against the same snapshot. |
 | `mode` | Use `paused` when new registrations are closed, or `limited` after testing an enforced upper bound across email, OAuth, invitations and admin-created users. An open signup page, a campaign target or an email rate limit cannot prove this bound. Leave it blank if unknown or unrestricted. |
-| `remainingRegistrations` | Maximum additional registrations the controls can allow over the funded period. Use zero while paused. Include future resets. |
+| `remainingRegistrations` | Maximum additional registrations allowed over the funded period, including planned increases. Cover at least `max(0, lifetime_limit - used)` from the same snapshot. Use zero for a paused plan. |
 | `pendingHouseholds` | Additional households that can still be created outside that limit, including in-flight work and outstanding commitments missing from the inventory. Count each once. |
 
 The inventory counts existing households and sets aside space for every
@@ -127,8 +184,10 @@ and $100 fixed costs per month, three months cost $900. Allowing 50 more
 registrations raises the reserve to $1,200. Include a separately funded
 buffer for support, storage and changes in cost per person.
 
-If the check reports `unverified_enrollment_limit`, establish a verified
-bound first. For `unfunded_enrollment` or `household_exposure`, raise
+For `unverified_registration_policy`, verify the active policy, bootstrap,
+trigger, permissions and deployed release first. For `unverified_enrollment_limit`
+or `unreviewed_registrations`, check the updated worksheet against the
+database. For `unfunded_enrollment` or `household_exposure`, raise
 the funded household count and cash reserve or reduce future admissions.
 Do not restrict sign-in, recovery, Family exit, export or deletion. Monitor
 remaining capacity and recheck before adding seats or renewing a limit.
@@ -158,7 +217,7 @@ jq -s --arg revision "$EXPECTED_REVISION" \
 
 The read-only query collects the inventory, household count, policy limits,
 receipts and reservations for the current and two previous UTC months in one
-statement. Snapshot version 3 must match the published contract and revision,
+statement. Snapshot version 4 must match the published contract and revision,
 be from the current UTC month and be at most 15 minutes old. Missing policy
 migrations or an unpublished backend hold rollout. The original inventory
 query above remains available when its tables exist.

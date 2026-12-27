@@ -44,7 +44,8 @@ function inputFor(date = now, plan = scenario) {
       otherMonthlyCostUsd: 8.9101, outstandingCostsUsd: 0,
     },
     snapshot: {
-      snapshot_schema: 3, snapshot_utc: stamp, month_utc: stamp.slice(0, 7),
+      snapshot_schema: 4, snapshot_utc: stamp, month_utc: stamp.slice(0, 7),
+      registration: { verified: true, activated: true, lifetime_limit: 0, used: 0 },
       backend_release: release + '@' + revision,
       households: 31, family_separation_slots: 0, production_saved_items: 28, production_detached_items: 15,
       production_unidentified_exchanges: 12, unattributed_removal_fences: 2,
@@ -100,6 +101,31 @@ test('a funded free launch covers family separation, outstanding commitments and
   assert.deepEqual(score({ ...limited, remainingRegistrations: Number.MAX_SAFE_INTEGER }), ['unfunded_enrollment']);
   const approved = review({ ...gate, enrollment: limited, snapshot });
   assert.deepEqual(checkFreeRollout({ ...approved, enrollment: gate.enrollment }, now).blockers, ['reviewedRollout']);
+});
+
+test('verified registration headroom and outstanding commitments cannot be hidden by a smaller worksheet', () => {
+  const gate = inputFor();
+  const snapshot = { ...gate.snapshot, households: 25, family_separation_slots: 2 };
+  const policy = { verified: true, activated: true, lifetime_limit: 23, used: 20 };
+  const limited = { ...gate.enrollment, mode: 'limited', remainingRegistrations: 3, pendingHouseholds: 1 };
+  const score = (registration, enrollment = limited) =>
+    checked({ ...gate, snapshot: { ...snapshot, registration }, enrollment }).blockers;
+  assert.deepEqual(score(policy), []);
+  assert.deepEqual(score(policy, gate.enrollment), ['unreviewed_registrations']);
+  assert.deepEqual(score({ ...policy, lifetime_limit: 24 }), ['unreviewed_registrations', 'unfunded_enrollment']);
+  // A lowered limit keeps historical use. A larger, pre-funded plan is
+  // allowed while the database stays paused for a capacity review.
+  assert.deepEqual(score({ ...policy, lifetime_limit: 0 }, gate.enrollment), []);
+  assert.deepEqual(score({ ...policy, lifetime_limit: 0 }), []);
+  const admitted = { ...snapshot, households: 26, registration: { ...policy, used: 21 } };
+  assert.deepEqual(checked({ ...gate, snapshot: admitted,
+    enrollment: { ...limited, remainingRegistrations: 2 } }).blockers, []);
+  assert.deepEqual(checked({ ...gate, snapshot: admitted, enrollment: limited }).blockers, ['unfunded_enrollment']);
+  for (const change of [{ activated: false, lifetime_limit: null, used: 0 }, { verified: false },
+    { lifetime_limit: null }, { lifetime_limit: 20.1 }, { used: -1 }, { used: '20' }, { extra: 3 }]) {
+    assert.deepEqual(score({ ...policy, ...change }), ['unverified_registration_policy']);
+  }
+  assert.deepEqual(score(null), ['unverified_registration_policy']);
 });
 
 test('pausing or lowering the caps preserves prior usage and checks counter consistency', () => {
@@ -182,6 +208,7 @@ test('holds for absent, invalid, stale, future and cross-month evidence or a dif
   const checks = [
     [{ snapshot_schema: 1 }, 'invalid_exposure_snapshot'],
     [{ snapshot_schema: 2 }, 'invalid_exposure_snapshot'],
+    [{ snapshot_schema: 3 }, 'invalid_exposure_snapshot'],
     [{ production_saved_items: -1 }, 'invalid_exposure_snapshot'],
     [{ snapshot_utc: '2026-12-27T16:37:50Z' }, 'stale_exposure_snapshot'],
     [{ snapshot_utc: '2026-12-27T16:52:52Z' }, 'stale_exposure_snapshot'],

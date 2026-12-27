@@ -2,7 +2,6 @@
 // Run from the project root on the main branch deployment job. Never install
 // old-schema workers after starting an upgrade, including on a failed retry.
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { appendFileSync, copyFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -12,6 +11,7 @@ import project from './production-supabase.json' with { type: 'json' };
 import { balanceCoverageGuard, plaidBalanceCostGuard, propertyEstimateGuard, propertyEstimateRelease } from './release/balance-coverage.mjs';
 import { categorySuggestionGuard } from './release/category-suggestion.mjs';
 import { manualCaptureSkipApplied, manualRuleGuard, manualRulesApplied, withManualRules } from './release/manual-account-rules.mjs';
+import { migrationDigest } from './release/migration-digest.mjs';
 import { checkMigrationHistory, pushMigrations } from './release/migration-history.mjs';
 import { plaidExchangeGuard, plaidPilotGuard } from './release/plaid-exchange.mjs';
 import { registrationBudgetGuard } from './release/registration-budget.mjs';
@@ -248,15 +248,6 @@ export function confirmRevision(run, env) {
   }
 }
 
-// Check each stored body without invoking it as the deployment role. Match
-// by name because earlier migrations can define several functions.
-function migrationDigest(filename, name, schema = 'public', transform = (body) => body) {
-  const source = readFileSync(new URL('../supabase/migrations/' + filename, import.meta.url), 'utf8');
-  const definitions = [...source.matchAll(/create (?:or replace )?function (\w+)\.(\w+)\([\s\S]*?as \$\$([\s\S]*?)\$\$;/gi)]
-    .filter(([, namespace, candidate]) => namespace === schema && candidate === name);
-  if (definitions.length !== 1 || !definitions[0][3]) throw new Error('Expected one body for ' + name + ' in ' + filename);
-  return createHash('sha256').update(transform(definitions[0][3].replaceAll('\r\n', '\n'))).digest('hex');
-}
 const previousCaptureRpc = 'public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text)';
 const skipRulesCaptureRpc = 'public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text,boolean)';
 const skipRulesCaptureDigest = migrationDigest('20261227130000_skip_manual_rules_for_capture.sql', 'capture_manual_transaction');

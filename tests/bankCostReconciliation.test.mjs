@@ -150,10 +150,28 @@ test('empty inventories are explicit and a scoped role cannot produce misleading
 test('free rollout snapshot adds verified policy and three ordered UTC reservation months to Production inventory', async () => {
   await scenario(async db => {
     const revision = 'a'.repeat(40);
+    const registration = await readFile(new URL(
+      '../supabase/migrations/20261227140000_limit_new_registrations.sql', import.meta.url), 'utf8');
     await db.exec(`
+      create role anon;
+      create role authenticated;
+      create role service_role;
+      create schema auth;
+      create table auth.users (id uuid);
+      create function public.handle_new_user() returns trigger language plpgsql as $$ begin return new; end; $$;
+      create trigger on_auth_user_created after insert on auth.users
+        for each row execute function public.handle_new_user();
+      create schema supabase_migrations;
+      create table supabase_migrations.schema_migrations (version text);
+      insert into supabase_migrations.schema_migrations values ('20261227140000');
       create schema mintea_deploy;
       create table mintea_deploy.backend (singleton boolean, contract text, revision text);
-      insert into mintea_deploy.backend values (true, '${release}', '${revision}');
+      insert into mintea_deploy.backend values (true, '20261227130000', null);
+      create function public.mintea_release_version() returns text stable language sql as $$
+        select contract from mintea_deploy.backend where singleton
+      $$;
+      ${registration}
+      update mintea_deploy.backend set contract = '${release}', revision = '${revision}';
 
       create table public.households (id uuid, plaid_environment text);
       insert into public.households values ('${id(101)}', 'production'), ('${id(102)}', 'sandbox');
@@ -209,6 +227,9 @@ test('free rollout snapshot adds verified policy and three ordered UTC reservati
       return rows[0].free_rollout_snapshot;
     };
 
+    assert.deepEqual((await rolloutSnapshot()).registration,
+      { verified: true, activated: false, lifetime_limit: null, used: 0 });
+    await db.exec('update mintea_registration.policy set activated = true, lifetime_limit = 9, used = 2;');
     const report = await rolloutSnapshot();
     const previous = [
       { service_reserved: 1000, household_reserved: 1000 },
@@ -216,7 +237,8 @@ test('free rollout snapshot adds verified policy and three ordered UTC reservati
     ];
     assert.match(report.snapshot_utc, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
     assert.deepEqual(report, {
-      snapshot_schema: 3,
+      snapshot_schema: 4,
+      registration: { verified: true, activated: true, lifetime_limit: 9, used: 2 },
       backend_release: release + '@' + revision,
       snapshot_utc: report.snapshot_utc,
       month_utc: report.snapshot_utc.slice(0, 7),
@@ -233,6 +255,10 @@ test('free rollout snapshot adds verified policy and three ordered UTC reservati
       },
     });
     assert.doesNotMatch(JSON.stringify(report), /fixture-|c0130000|item_digest/);
+    await db.exec('alter table auth.users disable trigger on_auth_user_created;');
+    assert.equal((await rolloutSnapshot()).registration.verified, false);
+    await db.exec('alter table auth.users enable trigger on_auth_user_created;');
+    await db.exec('update mintea_registration.policy set lifetime_limit = 0;');
     await db.exec(`
       update mintea_plaid_pilot.policy set enabled = false;
       update mintea_property_estimates.policy set enabled = false;
@@ -240,6 +266,7 @@ test('free rollout snapshot adds verified policy and three ordered UTC reservati
     `);
     const paused = await rolloutSnapshot();
     assert.equal(paused.backend_release, null);
+    assert.deepEqual(paused.registration, { verified: true, activated: true, lifetime_limit: 0, used: 2 });
     assert.deepEqual(paused.plaid_pilot, { enabled_remaining: 0, spent: 2, receipt_count: 2 });
     assert.deepEqual(paused.monthly.rentcast, { enabled_service_cap: 0, service_reserved: 8, household_reserved: 8, previous });
 
