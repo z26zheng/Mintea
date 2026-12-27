@@ -177,6 +177,11 @@ Mintea's code with fictional provider responses. No provider sandbox,
 signed purchase or live deposit is established by those tests. Each
 channel needs its own evidence.
 
+Include the [required notice review](FINANCIAL_NOTICES.md#connect-receipt-reconciliation)
+for every seller. Run `--check-with-notices` to compare the original payer,
+payment, sale or refund entry and single delivery receipt. A balanced
+payout alone leaves customer communication unverified.
+
 | Channel | Before commissioning | Before inviting paying households |
 |---|---|---|
 | Web | Verify Stripe merchant and payout eligibility, tax registration, both prices, card-only checkout and cancellation portal. Rehearse signed notifications, support, renewal, lapse, refund and dispute recovery in a separate test environment. | Match captured cards to paid invoices, balance transactions, fees, refunds, tax liability and the bank payout. Confirm the live endpoint and management path. |

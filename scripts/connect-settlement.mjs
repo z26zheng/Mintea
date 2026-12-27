@@ -3,6 +3,8 @@
 // database or sales-switch access. Never echo input rows, amounts or IDs.
 import { fileURLToPath } from 'node:url';
 import { prices } from '../supabase/functions/connect-billing/verified.ts';
+import { checkFinancialNotices } from './financial-notices/policy.mjs';
+import { noticeExample } from './check-financial-notices.mjs';
 
 const example = {
   channel: 'stripe', stage: 'fixture', currency: 'USD', asOf: '2025-03-15',
@@ -123,11 +125,88 @@ export function checkSettlement(input, today = new Date().toISOString().slice(0,
   return { channel, stage, decision: issues.size ? 'hold' : 'matched', issues: [...issues].sort(), untested };
 }
 
+// Compare an independent seller order and receipt export to the verified
+// checkout history. All keys, including payer, are local numeric aliases.
+const validBundle = shape({
+  settlement: valid, notices: value => value && typeof value === 'object',
+  bindings: rows({
+    entry: positive, invoice: positive, record: positive, event: positive, receipt: positive, payer: positive,
+    adjustment: value => value === null || positive(value), baseCents: amount, taxCents: amount,
+    occurredAt: value => typeof value === 'string' && value.length === 24 && Number.isFinite(Date.parse(value)) &&
+      new Date(value).toISOString() === value,
+  }),
+});
+
+export function checkSettlementWithNotices(input, now = Date.now()) {
+  if (!validBundle(input)) throw new Error('Invalid settlement and notice evidence.');
+  const { settlement, notices, bindings } = input;
+  const ledger = checkSettlement(settlement, new Date(now).toISOString().slice(0, 10));
+  const issues = new Set(ledger.issues);
+  if (notices.channel !== ledger.channel || notices.stage !== ledger.stage ||
+      notices.asOf !== settlement.asOf + 'T23:59:59.999Z') issues.add('evidence_scope_mismatch');
+  if (ledger.untested.length) issues.add('untested_settlement');
+  const invoices = new Map(settlement.invoices.map(row => [row.invoice, row]));
+  const entries = new Map(settlement.entries.map(row => [row.entry, row]));
+  const used = new Set();
+  const payments = new Map();
+  const refunded = new Map();
+  for (const row of bindings) {
+    const invoice = invoices.get(row.invoice);
+    const entry = entries.get(row.entry);
+    if (used.has(row.entry) || payments.has(row.receipt)) issues.add('reused_binding');
+    used.add(row.entry);
+    if (!invoice || !entry || invoice.charge !== entry.charge) {
+      issues.add('unmatched_binding');
+      continue;
+    }
+    if (row.occurredAt.slice(0, 10) > entry.date || row.baseCents + row.taxCents !== entry.grossCents ||
+        (entry.kind === 'refund') !== (row.adjustment !== null)) issues.add('receipt_mismatch');
+    if (entry.kind === 'sale') {
+      if (invoice.baseCents !== row.baseCents || invoice.taxCents !== row.taxCents) issues.add('receipt_mismatch');
+    } else {
+      const total = refunded.get(row.invoice) ?? { base: 0, tax: 0 };
+      total.base += row.baseCents;
+      total.tax += row.taxCents;
+      if (total.base > invoice.baseCents || total.tax > invoice.taxCents) issues.add('receipt_mismatch');
+      refunded.set(row.invoice, total);
+    }
+    payments.set(row.receipt, { ...row, kind: entry.kind, charge: entry.charge, cadence: invoice.cadence });
+  }
+  if (entries.size !== used.size || [...entries.keys()].some(entry => !used.has(entry))) issues.add('missing_binding');
+  const delivery = checkFinancialNotices(notices, now, payments);
+  for (const issue of delivery.issues) issues.add(issue);
+  return { channel: ledger.channel, stage: ledger.stage, decision: issues.size ? 'hold' : 'matched',
+    issues: [...issues].sort(), untested: { settlement: ledger.untested, notices: delivery.untested } };
+}
+
+function exampleWithNotices() {
+  const paid = { status: 'active', cadence: 'monthly', charge: 1, closed: false, fact: 'paid', adjustment: null };
+  const notices = noticeExample('stripe', [
+    [paid, { ...paid, status: 'refunded', fact: 'refund', adjustment: 1 }],
+    [{ ...paid, charge: 2, cadence: 'annual' }],
+  ]);
+  notices.asOf = example.asOf + 'T23:59:59.999Z';
+  const bindings = example.entries.map(entry => {
+    const refund = entry.kind === 'refund';
+    const record = notices.records[entry.charge - 1];
+    const event = record.events[refund ? 1 : 0];
+    const proof = notices.receipts.find(item => item.event === event.event);
+    event.at = entry.date + 'T12:00:00.000Z';
+    proof.at = entry.date + 'T12:01:00.000Z';
+    const baseCents = refund ? 100 : example.invoices[entry.charge - 1].baseCents;
+    return { entry: entry.entry, invoice: entry.charge, record: record.record, event: event.event,
+      receipt: proof.receipt, payer: record.owner, adjustment: event.state.adjustment,
+      baseCents, taxCents: entry.grossCents - baseCents, occurredAt: event.at };
+  });
+  return { settlement: example, notices, bindings };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     if (process.argv.length !== 3) throw new Error();
     if (process.argv[2] === '--example') console.log(JSON.stringify(example, null, 2));
-    else if (process.argv[2] === '--check') {
+    else if (process.argv[2] === '--example-with-notices') console.log(JSON.stringify(exampleWithNotices(), null, 2));
+    else if (['--check', '--check-with-notices'].includes(process.argv[2])) {
       const chunks = [];
       let size = 0;
       for await (const chunk of process.stdin) {
@@ -135,12 +214,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         if (size > 8 * 1024 * 1024) throw new Error();
         chunks.push(chunk);
       }
-      const result = checkSettlement(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      const check = process.argv[2] === '--check' ? checkSettlement : checkSettlementWithNotices;
+      const result = check(JSON.parse(Buffer.concat(chunks).toString('utf8')));
       console.log(JSON.stringify(result));
       if (result.decision === 'hold') process.exitCode = 1;
     } else throw new Error();
   } catch {
-    console.error('Invalid input. Use --example or --check with private settlement JSON on stdin.');
+    console.error('Invalid input. Use --example or --check, optionally suffixed with -with-notices. Supply private JSON on stdin.');
     process.exitCode = 2;
   }
 }
