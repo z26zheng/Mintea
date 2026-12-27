@@ -1,8 +1,10 @@
 # Releasing Mintea
 
 Before public rollout, confirm the [free service budget and spending limits](roadmap/P14-pricing.md#release-criteria).
-Before charging, also verify the household economics check against current
-private evidence, the store products and the free experience after lapse.
+Before charging, follow the [Connect billing runbook](CONNECT_BILLING.md).
+Verify the opening economics against current private evidence, the store
+products and the free experience after lapse. Check [renewal funding](CONNECT_RENEWALS.md)
+with the reviewed households in scope and all server sales switches off.
 Before expanding a paid pilot, reconcile [two closed months](PRICING_ACTUALS.md)
 and review actual operating margin and cash movement separately.
 An economic pass cannot activate billing or unlock provider access.

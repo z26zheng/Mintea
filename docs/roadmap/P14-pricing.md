@@ -29,6 +29,18 @@ remain useful benchmarks. Their results alone cannot clear the release.
 Compare [additional providers](../CONNECT_STRATEGY.md#when-does-a-second-connector-help)
 and [refresh packs](../CONNECT_STRATEGY.md#why-skip-refresh-bundles) separately.
 
+At 10,000 households and 1,000 payers, the current illustrative offer
+earns $1,027.42 per month at expected use and loses $129.54 at full
+use under stress. A simultaneous opening loses $929.54. The steady-state
+model requires 1,473 payers for both margins. These are modeled outcomes.
+No public competitor price establishes Mintea's private cost.
+Check the [full assumptions](../CONNECT_STRATEGY.md#model-decisions).
+
+The server and three clients implement the guarded household offer.
+[Payment setup](../CONNECT_BILLING.md) still requires commercial access,
+signed store verification, a real cost review and reconciled funding.
+Free remains the default.
+
 ## What a household gets
 
 | | Free · $0 | Connect · proposed $4.99 monthly or $49.99 annually |
@@ -85,9 +97,10 @@ fall and the two margin tests still pass. Recheck adoption at that price.
 Before adding a fourth bank slot, rerun the model with four billed logins
 and include any same-month replacements allowed on top of those four.
 
-**Choose a single offer before taking payment.** With the illustrative
-costs, two logins and one live request clear both margin tests at 10%
-adoption. Compare that with two requests and with a third bank login.
+**Choose a single offer before taking payment.** The earlier one-attempt
+example cleared both margin tests at 10% adoption. With a second attempt
+and support costs the proposed bundle misses the stress margin at that
+same adoption. Compare that with two requests and with a third bank login.
 Both upgrades need better rates or more paying households. Measure how many
 households can connect the banks they actually need and whether they
 keep paying. Preserve the terms already purchased. If no offer can fund the free service, keep
@@ -1042,7 +1055,13 @@ private review. Require this in addition to release and deployment checks.
    Verify free use, consent, receipt validation, restore, refund, downgrade,
    revocation and deletion on web and signed store clients. Block enrollment
    first during a cost incident. Preserve cleanup, recovery and free work.
-5. Before wider release, run the [combined forecast and closed-month check](../PRICING_ACTUALS.md#match-the-forecast-before-expansion)
+5. For the first sale, follow the [initial budget procedure](../CONNECT_BILLING.md#approve-the-first-cohort).
+   Check the exact provider windows, household cap and both paid attempts.
+   Fund late approvals separately within available cash. Recheck
+   [renewal funding](../CONNECT_RENEWALS.md) daily, including possible
+   switches to annual terms. Confirm the departure and bank retirement
+   reviews remain current before accepting another purchase.
+6. Before wider release, run the [combined forecast and closed-month check](../PRICING_ACTUALS.md#match-the-forecast-before-expansion)
    with `node scripts/pricing-actuals.mjs --check-rollout`.
    Match the price, concurrent and monthly login limits, replacement
    policy and live request limits to the offer being expanded. Start a

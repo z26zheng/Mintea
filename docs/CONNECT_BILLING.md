@@ -1,0 +1,244 @@
+# Connect billing and operations
+
+**Release decision · Hold sales.** Mintea Free needs no card. The proposed
+US price is **$4.99 monthly or $49.99 annually per household**, before tax.
+The offer `connect-us-499-4999-2-logins-1-check-v1` covers two eligible US
+bank logins per provider month, incremental updates, cached balances and
+one saved current balance check on a selected bank per UTC month. A
+household has at most two confirmed provider attempts to get that check.
+A failed attempt can cost Mintea money. There are no overages.
+
+Use the [economic review](CONNECT_STRATEGY.md), [release criteria](roadmap/P14-pricing.md#release-criteria),
+[store checks](STORE_SUBMISSION.md#connect-paid-review) and [deployment procedure](RELEASE.md)
+together. Local rehearsals use fictional people and payment responses.
+They do not demonstrate authorization to sell or successful store settlement.
+
+## Prepare the deployment with sales off
+
+1. Confirm the publisher, US market, commercial hosting, provider agreements,
+   support coverage, privacy, terms, refunds, tax and payout accounts. Verify
+   the exact production bank products, signed Link results, billable starts,
+   removal process, affected institutions and [inventory](BANK_COST_RECONCILIATION.md).
+   Record approvals privately. Keep the free service funded independently.
+2. Apply the ordered migrations through at least `20261228060000` on the
+   intended release. Deploy the complete matching worker set, including
+   `connect-billing`, `connect-billing-webhook` and `connect-balance`. Verify
+   the backend revision, schema, authenticated reads and rejection of
+   unauthorized calls. A webhook needs the provider's authentication.
+   A customer API needs the current Mintea session and household.
+3. Start with the flags in [the server example](../supabase/.env.example)
+   off. Use separate server secrets for each system. Keep them out of app
+   bundles, Git, analytics, screenshots, URLs and operator reports. Use
+   restricted credentials where supported. Test key rotation and webhook
+   redelivery before admitting purchases.
+4. Build the reviewed clients from [the public settings](../apps/mintea/.env.example).
+   Set `EXPO_PUBLIC_MINTEA_CONNECT=true` for billing discovery on reviewed
+   clients. Keep it on for access to status, recovery and management after
+   first sale. The two `EXPO_PUBLIC_REVENUECAT_*` values are platform-specific
+   public SDK keys. Never use the server key there. Inspect both signed
+   packages, the web return path, support links and sign-out on the intended
+   build. Verify Free with no purchase settings.
+
+## Web checkout
+
+Use a dedicated Stripe account configuration and the approved web origin
+[https://mintea-ai.app](https://mintea-ai.app). Stripe returns to
+`/settings?section=profile&task=household-plan` for payment, cancellation
+and portal exit. The return URL cannot grant access.
+
+| Setting | Required evidence |
+|---|---|
+| `MINTEA_STRIPE_SECRET_KEY` | Live server key. Verify read access to the catalog, portal configuration, sessions, subscriptions, invoices, payments, charges, refunds and disputes. Verify creation of Checkout and portal sessions. Use separate restricted operator access for expiring sessions and cancelling departed payers' subscriptions. |
+| `MINTEA_STRIPE_MONTHLY_PRICE`, `MINTEA_STRIPE_ANNUAL_PRICE` | Two distinct active, fixed, recurring USD prices at 499 cents per month and 4,999 cents per year. One unit, no trial, adjustable quantity, promotion or adaptive pricing. |
+| `MINTEA_STRIPE_PORTAL_CONFIGURATION` | Active dedicated portal. Disable standalone login and plan updates. Enable cancellation at the end of the paid period with no proration. Verify payment updates, invoices and support from the portal. |
+| `MINTEA_STRIPE_WEBHOOK_SECRET` | Signing secret for the exact live endpoint. Deliver the original body and Stripe signature directly. Keep clocks synchronized. Do not add an Authorization header to Stripe requests. |
+
+Use hosted subscription checkout with cards, automatic tax, billing address
+and US shipping address collection. Verify registration and remittance with
+the publisher. Check tax previews, receipt and cancellation disclosures,
+including why Stripe requests both addresses. Test the approved
+`checkout.stripe.com` and `billing.stripe.com` destinations.
+
+Route these account events to the project's
+`/functions/v1/connect-billing-webhook` using the API contract reviewed in
+[the adapter](../supabase/functions/connect-billing/stripe.ts).
+
+- `checkout.session.completed`, `checkout.session.expired`,
+  `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`
+- `customer.subscription.created`, `customer.subscription.updated`,
+  `customer.subscription.deleted`, `customer.subscription.paused`,
+  `customer.subscription.resumed`
+- `invoice.paid`, `invoice.payment_failed`, `invoice.payment_action_required`,
+  `invoice.voided`, `invoice.marked_uncollectible`
+- `charge.refunded`, `refund.created`, `refund.updated`, `charge.refund.updated`,
+  `charge.dispute.created`, `charge.dispute.closed`
+
+## App Store and Google Play
+
+Configure one RevenueCat project, one app per store and one subscription
+group or subscription with the following US base products. Match each
+store price to the web price. Verify purchase eligibility, approval status
+and subscription management on signed test installs.
+
+| Client | Monthly | Annual | Public SDK key |
+|---|---|---|---|
+| iOS | `com.mintea.app.connect.monthly` | `com.mintea.app.connect.annual` | `EXPO_PUBLIC_REVENUECAT_IOS_KEY` |
+| Android | `mintea_connect:monthly` | `mintea_connect:annual` | `EXPO_PUBLIC_REVENUECAT_ANDROID_KEY` |
+
+- Configure `MINTEA_RC_PROJECT`, `MINTEA_RC_APPLE_APP`,
+  `MINTEA_RC_GOOGLE_APP` and each
+  `MINTEA_RC_{APPLE,GOOGLE}_{MONTHLY,ANNUAL}_PRODUCT` with **RevenueCat**
+  project, app and product IDs. The store identifiers above are distinct.
+  Set `MINTEA_RC_READ_KEY` for API v2 customer subscriptions and
+  subscription transactions. Confirm rate limits and transaction fields.
+- Configure the Apple and Play server notifications in RevenueCat. Deliver
+  production lifecycle notifications for both apps to the same webhook
+  path as Stripe, with `Authorization: Bearer <secret>` and no Stripe
+  signature. Use a separate random `MINTEA_RC_WEBHOOK_SECRET` of 32–256
+  printable non-space ASCII characters. Confirm delivery and freshness.
+- Keep purchase ownership with the original pseudonymous Mintea purchaser.
+  Disable receipt transfers, store family sharing, trials and discounted
+  offers. Verify that a switch to a different cadence preserves the same
+  subscription identity and takes effect at a non-overlapping term boundary.
+  If the store can issue overlapping, prorated or unrelated replacement
+  subscriptions, hold that channel until supported. Test a late approval,
+  account switch, restore, grace, pending payment, cancellation and refund.
+- Verify the actual store, product, environment, term, country, ownership
+  and USD transaction amount from the provider. A webhook or SDK reply is
+  a signal to check. An alias, test transaction or store transfer cannot be
+  used to claim another household's subscription.
+
+## Approve the first cohort
+
+Use a private owner console and reviewed inputs outside the checkout. Each
+step depends on a successful previous step. Never paste customer identifiers,
+provider invoices or real rate cards into a PR. Keep a dated record of the
+release, reviewers, gates, evidence references and the decision.
+
+1. Run the [free rollout checks](roadmap/P14-pricing.md#fund-the-free-launch)
+   and `node scripts/pricing.mjs --check-connect < private-scenario.json`.
+   Model both attempts, provider minimums, early invoices, lost replies,
+   actual channel costs, payout timing, support, acquisition and the worst
+   opening month. The fictional example intentionally fails.
+2. With all sales off, identify only consenting production pilot households.
+   Review each [bank window and pilot limit](PLAID_PILOT_BUDGET.md).
+   In the private owner schema, opt in under `mintea_billing.policy` with
+   `checkout_enabled=false` and a verified `funded_through` date. A policy
+   places that household under paid automation controls until deletion.
+   Preserve and reconcile existing bank service before changing its scope.
+   Fund both Link and exchange for every possible slot, legacy work, the
+   household and service balance limits and all overlapping UTC months.
+3. Generate `node scripts/pricing.mjs --sql-connect-snapshot`. Run it
+   read-only on the intended deployment. Save `connect_budget_snapshot` in
+   the shape from `node scripts/pricing.mjs --example-connect-budget`.
+   Independently verify `expectedRelease` as the migration version, an
+   `@` and the deployed commit. Supply the approved scenario, opening
+   exposure, evidence, service limits, sales deadline and six all-in
+   channel and cadence fee bounds. Include fixed per-charge costs as a
+   percentage at that price. Avoid double-counting shared deductions.
+4. Allow at least 60 minutes per new checkout and the modeled paid days
+   before the earliest provider cutoff. Reserve a separate
+   `lateApprovalReserveUsd` **within** verified cash for a full-cohort
+   opening invoice with zero earnings. The remainder must cover the
+   normal opening and payout delay. Use `approved-private-evidence` only
+   after independent approval with dated source references.
+5. Within 15 minutes of capture and in the same UTC month, run
+   `node scripts/pricing.mjs --id-connect-budget < private-budget.json`.
+   Review the resulting digest against the approved input. Use
+   `node scripts/pricing.mjs --sql-connect-budget APPROVED_DIGEST < private-budget.json`.
+   Inspect and rehearse the generated transaction. It rolls back by default.
+   Only an approved operator may commit it in the verified project before
+   expiry. The transaction rechecks inventory under lock and binds the
+   initial cap to the reviewed households and provider windows. If it
+   fails, review the new snapshot. Never reset issued places to admit more.
+6. Keep all three server sales switches off. Set `MINTEA_CONNECT_COST_MODEL`
+   to the approved digest. Enable checkout policies only for the reviewed
+   cohort, then run the [renewal funding review](CONNECT_RENEWALS.md).
+   Confirm `potentialNewCheckouts` includes the intended opening capacity.
+   A snapshot captured before enabling household policies will miss it.
+   Complete both operational checks below and verify funding through every
+   possible term. The initial budget writer cannot extend an existing
+   program. Expansion requires [two reconciled months](PRICING_ACTUALS.md)
+   and a separately approved change to the cap and coverage.
+7. Only after the eligibility, deployment, payment and lifecycle checks
+   pass, enable `MINTEA_PLAID_PAID_CONNECT_ENABLED=true` for the reviewed
+   bank rollout. Set only the commissioned `MINTEA_CONNECT_STRIPE_SALES`,
+   `MINTEA_CONNECT_APPLE_SALES` or `MINTEA_CONNECT_GOOGLE_SALES` to
+   `true`. Verify an unapproved household still cannot buy. Recheck the
+   commercial evidence before 30 days or any earlier cutoff.
+
+## Daily operations and incidents
+
+Run the [renewal review](CONNECT_RENEWALS.md) before selling, daily and
+before its reported next check. Include possible renewals and late native
+approvals during a sales pause. Recheck after every change to pricing,
+provider coverage, funding or enrollment. Reconcile store dashboards,
+invoices, webhook failures and unresolved purchases with the private
+ledger. Alert on missing deliveries, increased failures, ambiguous
+charges, duplicate purchases, stale monitors, quota exhaustion and
+expiring provider windows. Retain aggregate counts and restricted
+references. Exclude card details, receipts, webhook bodies and credentials.
+
+Both operational reviews below must be current within 24 hours. A clean
+read-only check alone does not renew either timestamp.
+
+1. **Payer departures.** In the approved operator environment with the
+   intended `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`, run
+   `deno run --allow-env --allow-net scripts/connect-departures.ts --check`.
+   Exit 2 reports unresolved work and exit 1 an execution failure. Inspect
+   the queue and confirm authority for closure. With a restricted Stripe
+   operator key in `MINTEA_STRIPE_SECRET_KEY`, `--process` can expire
+   or cancel up to ten exact departed Stripe purchases and records the
+   check. Confirm the resulting counts. An interrupted claim or uncertain
+   result needs provider review. Keep account deletion available.
+2. **Paid bank retirement.** Follow the [sweep and reconciliation procedure](CONNECT_PLAID_RETIREMENT.md).
+   Confirm closure before authorizing remote removal. Verify the exact
+   sweep and acknowledge its timestamp. Preserve manual history and
+   account access. Track older Items independently.
+
+| Symptom | Response |
+|---|---|
+| Payment page closed, missing response or duplicated event | Check plan status. Resume only the eligible original web checkout. Verify the authoritative store record and retry delivery, keeping a competing checkout blocked. An expired handoff does not establish cancellation. |
+| Delayed store approval or restore | Reconcile the original subject, checkout, household and subscription. Use the originating store. Check for a still-pending authorization before any release. Never grant access from a screenshot. |
+| Refund, dispute or billing retry | Re-read the exact payment and covered period. Preserve verified grace. A confirmed dispute win or a later valid paid term can restore eligible service. Reconcile outstanding refunds independently. |
+| Payer leaves or deletes their account | Confirm the originating provider's action. Direct native payers to their store to stop renewal. Review any remaining obligation with support. The owner-only `mintea_billing.resolve_reviewed_checkout` takes the exact checkout and a private review digest only after proving no remaining payment or renewal is possible. Never clear an open store purchase by age. |
+| Bank service or funding fails | Pause enrollment immediately, preserve paid obligations, investigate provider access, disclose interruptions and arrange assistance or refunds as required. Keep imports, saved history, correction, export, revocation and deletion available. |
+| Uncertain current balance request | Read its saved receipt first. Show the last saved date. A fresh attempt requires explicit confirmation and remaining capacity. Never automatically repeat a paid request. |
+
+**Stop new sales** by setting the three server sales flags to false and
+pausing household checkout policies. Existing hosted sessions and store
+approvals can still complete. Continue verification, webhooks, billing
+management, paid bank service, customer support, funding reviews and
+removals. Keep all identifiers and credentials necessary for those
+obligations. Roll back clients or workers only to a version that honors
+the current ledger and access boundaries. Use a forward repair when a
+previous release cannot safely read the ledger.
+
+## Rehearsal and sign-off
+
+Run the following with the [local ledger](../CONTRIBUTING.md) tools
+configured. The integration cases use disposable PostgreSQL and PostgREST,
+Deno workers and synthetic provider responses.
+
+```sh
+deno test --no-lock --node-modules-dir=none supabase/functions
+MINTEA_LOCAL_CONNECT_BILLING=1 node --experimental-strip-types scripts/test-local-connect-billing.mjs
+MINTEA_LOCAL_CONNECT_BILLING_WORKERS=1 MINTEA_LOCAL_CONNECT_BALANCE_WORKER=1 \
+  node --experimental-strip-types --test --test-concurrency=1 \
+  tests/connectBillingLocal.test.mjs tests/connectBillingWebLocal.test.mjs \
+  tests/connectDeparturesLocal.test.mjs tests/connectPlaidRetirementLocal.test.mjs \
+  tests/connectBalanceLocal.test.mjs tests/paidPlaidConnectLocal.test.mjs \
+  tests/paidPlaidAutomationLocal.test.mjs tests/connectStripeTermsLocal.test.mjs \
+  tests/connectStoreTermsLocal.test.mjs
+```
+
+Repeat with isolated provider test systems and approved signed builds.
+Never enable sandbox evidence on the production verifier. Record an
+end-to-end receipt, webhook, payment reconciliation, refund, renewal,
+management, service expiry, separation and deletion rehearsal on every
+channel. Verify two users on separate devices cannot spend a third bank
+slot, receive a second check or reveal another payer's details. Check
+recovery after lost replies, outages and late approval, plus the
+[client state matrix](roadmap/P13-subscription-experience.md). Require
+publisher approval for live commissioning and verify settlement and
+support before inviting households. Keep any unverified channel closed.

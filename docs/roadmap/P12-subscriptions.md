@@ -57,8 +57,9 @@ disclosures and platform rules for each intended channel. Follow the
 ## P12.3 — Web billing
 
 Mintea's publisher sells the web plan through Stripe hosted checkout
-on the approved Mintea web origin. Stripe collects payment and the billing
-address, calculates applicable tax and provides the billing portal.
+on the approved Mintea web origin. Stripe collects payment, billing and
+US shipping addresses, calculates applicable tax and provides the billing
+portal.
 The server checks the approved USD price and interval before offering
 checkout and verifies the exact paid checkout or subscription before
 granting coverage. The payer can resume an eligible open checkout or
