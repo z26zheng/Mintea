@@ -1,8 +1,9 @@
 # Google Play Console · en-US
 
-Initial phone and tablet listing. Choose **Finance**, free distribution and
-**Contains ads: No** for the audited candidate. Confirm the final artifact and
-vendor settings support that declaration. [Store listing fields](https://support.google.com/googleplay/android-developer/answer/9859152?hl=en) · [App content declarations](https://support.google.com/googleplay/android-developer/answer/9859455?hl=en)
+Initial phone and tablet listing for Mintea Free. Choose **Finance** and free
+distribution, and answer **No** for **Contains ads**. Confirm the signed
+artifact and production settings support the listing and declarations.
+[Store listing fields](https://support.google.com/googleplay/android-developer/answer/9859152?hl=en) · [App content declarations](https://support.google.com/googleplay/android-developer/answer/9859455?hl=en)
 
 ## Organization, developer name and contacts
 
@@ -35,44 +36,43 @@ Track spending, budget for bills, and follow your savings goals.
 ## Full description
 
 ```text
-Mintea helps you track spending, keep up with bills, and plan for savings.
+Mintea Free helps you track spending, keep up with bills, and plan for savings.
 
-See balances and net worth in one place. Add accounts manually or connect a supported U.S. bank to sync account activity. Free imports accept supported CSV, OFX, QFX and CAMT.053 files, plus QuickBooks Web Connect (.qbo) bank and credit card statements.
+Add accounts and purchases by hand, or review statement transactions before importing them. Free imports accept supported CSV, OFX, QFX and CAMT.053 files, plus QuickBooks Web Connect (.qbo) bank and credit card statements. See balances and net worth in one place.
 
 Create a monthly budget, categorize transactions, and see how much you have left to spend. Review recurring payments and upcoming bills. Set savings goals and compare cash-flow scenarios before changing your plan.
 
-Find subscription cancellation guides and compare what a quote would cost in the first year before switching plans.
+Find guides for canceling subscriptions yourself and compare first-year costs using a quote you enter.
 
 Keep a private history of credit scores you enter, record when you reviewed each bureau’s report, and find official U.S. credit report resources. Choose which eligible accounts to share with invited household members, and export a copy of your records when you need it.
 
-Explore the built-in fictional sample with no sign-in. Create a Mintea account to save your own records.
+Explore the built-in fictional sample without signing in. Sign in to save your own records.
 ```
 
 ## Release notes
 
 ```text
-Set up a monthly budget, track upcoming bills, and follow savings goals. Explore the fictional sample household, or sign in to save your own records and connect a supported U.S. bank.
+Start with a manual account or review a supported statement before importing it. Track spending, upcoming bills and savings goals with Mintea Free. Explore the fictional sample household without signing in.
 ```
 
 ## App access notes
 
 ```text
-Choose Sign in and use the review email and password in App access. Explore a sample household is available signed out. Open Credit center from More or the sidebar to add fictional scores and report review dates. Signed-out Help links to AnnualCreditReport.com. See the bank review instructions in App access. To test permanent deletion, use the separate deletion account and go to Settings > Access > Review account deletion.
+Choose Sign in and use the review credentials in App access. In Accounts, choose Add manual account. Choose Import statements to review a fictional file. Open More > Credit center for fictional scores and report review dates. Settings > Profile > Household plan shows Mintea Free. To test permanent deletion, use the separate deletion account and open Settings > Access > Review account deletion. The sample household is available signed out.
 ```
 
 Declare that **some functionality is restricted**. Provide usable, durable
 access to the signed-in paths even though the sample is public. In the
 console's secure form, supply a confirmed Mintea email and password for a
-dedicated review account with fictional records and no MFA challenge.
-Include prelinked synthetic activity for the reviewer to inspect or provide
-separately labeled access to a verified Plaid Sandbox household for new bank
-linking. For a new link, guide the reviewer to **Settings → Banks → Connect a
-bank**, then into Plaid Link with the Sandbox institution and credentials.
-Use **Refresh banks** to import activity if needed. Label the separate,
-expendable Mintea account for permanent deletion testing.
-If the exact candidate includes optional paid SimpleFIN access, update the
-review notes and declarations after confirming the release configuration and
-platform payments treatment.
+dedicated review account with fictional records and no MFA challenge. Verify
+manual setup, statement preview, budgets and exports with that account. Label
+the separate, expendable Mintea account for permanent deletion testing.
+
+Use a separately labeled fictional fixture if review covers existing read-only
+Plaid history or an eligible saved authorization. Verify that new public Plaid
+enrollment, Connect purchases, SimpleFIN, staffed bill requests, in-app bureau
+access and automated transfers are disabled for this Free submission.
+
 The release notes field allows up to 500 Unicode characters per language.
 [App access](https://support.google.com/googleplay/android-developer/answer/9859455?hl=en) · [Release notes](https://support.google.com/googleplay/android-developer/answer/9859348?hl=en)
 
