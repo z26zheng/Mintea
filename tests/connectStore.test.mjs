@@ -15,6 +15,18 @@ const publicSettings = {
 const monthlyApple = 'com.mintea.app.connect.monthly';
 const annualApple = 'com.mintea.app.connect.annual';
 
+test('the RevenueCat dependency tarballs point to public npm for CI and EAS', () => {
+  const lock = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8')).packages;
+  const packages = ['react-native-purchases', ...Object.keys(lock)
+    .filter(path => path.startsWith('node_modules/@revenuecat/'))
+    .map(path => path.slice('node_modules/'.length))];
+  for (const name of packages) {
+    const { resolved, integrity } = lock[`node_modules/${name}`];
+    assert.equal(new URL(resolved).origin, 'https://registry.npmjs.org');
+    assert.match(integrity, /^sha512-[A-Za-z0-9+/]+=*$/);
+  }
+});
+
 function compile(platform) {
   const text = readFileSync(new URL(`../apps/mintea/lib/connectStore${platform}.ts`, import.meta.url), 'utf8');
   return ts.transpileModule(text, {

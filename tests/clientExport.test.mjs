@@ -420,6 +420,16 @@ test('the export check inspects referenced web and Hermes entries, ignoring stal
       assert.throws(() => checkClientExport(platform, folder, {}), /both public/);
       assert.throws(() => checkClientExport(platform, folder, { ...hosted, EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_rotated' }),
         (error) => !/rotated|fixture-key|example\.test/.test(error.message));
+      if (platform !== 'web') {
+        const keyName = platform === 'ios' ? 'EXPO_PUBLIC_REVENUECAT_IOS_KEY' : 'EXPO_PUBLIC_REVENUECAT_ANDROID_KEY';
+        const key = platform === 'ios' ? 'appl_mintea_fixture' : 'goog_mintea_fixture';
+        const billing = { ...hosted, [keyName]: key };
+        assert.throws(() => checkClientExport(platform, folder, billing), /missing the configured RevenueCat/);
+        writeFileSync(join(folder, entry), contents(billing));
+        checkClientExport(platform, folder, billing);
+        assert.throws(() => checkClientExport(platform, folder, { ...hosted, [keyName]: 'sk_fixture' }),
+          error => error.message.includes(keyName) && !error.message.includes('sk_fixture'));
+      }
     }
   } finally {
     rmSync(folder, { recursive: true, force: true });

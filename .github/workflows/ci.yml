@@ -191,6 +191,7 @@ jobs:
         env:
           EXPO_PUBLIC_SUPABASE_URL: https://ios.example.test
           EXPO_PUBLIC_SUPABASE_ANON_KEY: sb_publishable_mintea-ios-export-fixture
+          EXPO_PUBLIC_REVENUECAT_IOS_KEY: appl_mintea-ios-export-fixture
         run: |
           npx expo export --platform ios --output-dir /tmp/export-ios
           node ../../scripts/check-client-export.mjs ios /tmp/export-ios
@@ -200,6 +201,7 @@ jobs:
         env:
           EXPO_PUBLIC_SUPABASE_URL: https://android.example.test
           EXPO_PUBLIC_SUPABASE_ANON_KEY: sb_publishable_mintea-android-export-fixture
+          EXPO_PUBLIC_REVENUECAT_ANDROID_KEY: goog_mintea-android-export-fixture
         run: |
           npx expo export --platform android --output-dir /tmp/export-android
           node ../../scripts/check-client-export.mjs android /tmp/export-android

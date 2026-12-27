@@ -34,6 +34,7 @@ WALLET_PICKER_ENTITLEMENT = f"{FINANCEKIT_ENTITLEMENT}.transaction-picker"
 WALLET_PICKER_MARKER = "MinteaWalletPickerEnabled"
 IOS_PRIVACY_MANIFEST = "PrivacyInfo.xcprivacy"
 POST_NOTIFICATIONS_PERMISSION = "android.permission.POST_NOTIFICATIONS"
+PLAY_BILLING_PERMISSION = "com.android.vending.BILLING"
 
 REQUIRED_PERMISSIONS = {
     "android.permission.ACCESS_NETWORK_STATE", "android.permission.CAMERA",
@@ -41,7 +42,7 @@ REQUIRED_PERMISSIONS = {
 }
 OPTIONAL_PERMISSIONS = {
     "android.permission.CHANGE_NETWORK_STATE", "android.permission.DETECT_SCREEN_CAPTURE",
-    POST_NOTIFICATIONS_PERMISSION, "android.permission.READ_APP_BADGE",
+    POST_NOTIFICATIONS_PERMISSION, PLAY_BILLING_PERMISSION, "android.permission.READ_APP_BADGE",
     "android.permission.READ_BASIC_PHONE_STATE", "android.permission.RECEIVE_BOOT_COMPLETED",
     "android.permission.USE_FINGERPRINT", "android.permission.VIBRATE", "android.permission.WAKE_LOCK",
     "com.google.android.c2dm.permission.RECEIVE",
@@ -135,7 +136,20 @@ def check_store_contact_strings(strings, env):
     require(site and hermes_string(site) in strings, "The entry bundle is missing the configured Mintea website.")
 
 
-def check_bundle(data, url, key):
+def check_native_billing_strings(strings, platform, env):
+    switch, pattern = {
+        "ios": ("EXPO_PUBLIC_REVENUECAT_IOS_KEY", rb"appl_[A-Za-z0-9_-]+"),
+        "android": ("EXPO_PUBLIC_REVENUECAT_ANDROID_KEY", rb"goog_[A-Za-z0-9_-]+"),
+    }[platform]
+    key = env.get(switch, "").encode()
+    require(not key or re.fullmatch(pattern, key), f"Supply a RevenueCat public app key for {switch}, or omit it.")
+    embedded = {value for value in strings if re.fullmatch(pattern, value)}
+    require(embedded == ({key} if key else set()),
+            "The entry bundle's RevenueCat public app key does not match the reviewed build.")
+    return bool(key)
+
+
+def check_bundle(data, url, key, target):
     require(data.startswith(HERMES_MAGIC), "Expected the release Hermes entry bundle.")
     platform = {"darwin": "osx-bin", "linux": "linux64-bin", "win32": "win64-bin"}.get(sys.platform)
     require(platform, "Unsupported platform for the Hermes bundle check.")
@@ -149,8 +163,10 @@ def check_bundle(data, url, key):
     _, _, table = dump.stdout.partition(b"Global String Table:\n")
     strings = set(re.findall(rb"^[si][0-9]+\[(ASCII|UTF-16), [^\]]+\](?: #[A-Fa-f0-9]+)?: ([^\r\n]+)$",
                              table.partition(b"\n\n")[0], re.M))
-    check_client_strings({value for encoding, value in strings if encoding == b"ASCII"}, url, key)
+    ascii_strings = {value for encoding, value in strings if encoding == b"ASCII"}
+    check_client_strings(ascii_strings, url, key)
     check_store_contact_strings(strings, os.environ)
+    return check_native_billing_strings(ascii_strings, target, os.environ)
 
 
 def check_android_launcher(application, package):
@@ -186,7 +202,7 @@ def check_android_launcher(application, package):
     require(False, "The packaged Android launcher is missing its browsable Mintea callback intent filter.")
 
 
-def check_android_manifest(manifest, build_number, *, push=False):
+def check_android_manifest(manifest, build_number, *, push=False, billing=False):
     root = ElementTree.fromstring(manifest)
     package = APP["android"]["package"]
     require(root.get("package") == package, "Unexpected Android package name.")
@@ -208,6 +224,11 @@ def check_android_manifest(manifest, build_number, *, push=False):
     allowed = REQUIRED_PERMISSIONS | OPTIONAL_PERMISSIONS | {f"{package}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}
     require(REQUIRED_PERMISSIONS <= permissions, "The AAB is missing expected Android permissions.")
     require(permissions <= allowed, "Unexpected permission in the AAB manifest.")
+    if billing:
+        require(any(tag.tag in {"uses-permission", "uses-permission-sdk-23"}
+                    and tag.get(ANDROID + "name") == PLAY_BILLING_PERMISSION
+                    and ANDROID + "maxSdkVersion" not in tag.attrib for tag in declarations),
+                "An Android build configured for Connect must declare the Play Billing permission.")
     notification_permissions = [tag for tag in declarations if tag.get(ANDROID + "name") == POST_NOTIFICATIONS_PERMISSION]
     if push:
         require(any(tag.tag in {"uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m"}
@@ -279,12 +300,12 @@ def check_android(bundle, bundletool, build_number, url, key):
         check_native_sign_in(embedded_config, "android", os.environ)
         check_native_simplefin(embedded_config, os.environ)
         push = check_native_push_config(embedded_config, os.environ)
-        check_bundle(archive.read("base/assets/index.android.bundle"), url, key)
+        billing = check_bundle(archive.read("base/assets/index.android.bundle"), url, key, "android")
     command = ["java", "-jar", str(bundletool)]
     bundle_arg = f"--bundle={bundle}"
     run([*command, "validate", bundle_arg], "bundletool rejected the AAB.")
     manifest = run([*command, "dump", "manifest", bundle_arg], "Could not read the base AAB manifest.")
-    check_android_manifest(manifest.stdout.decode(), build_number, push=push)
+    check_android_manifest(manifest.stdout.decode(), build_number, push=push, billing=billing)
     run(["java", "--class-path", str(bundletool), str(SCRIPTS / "release/VerifyAndroidLabels.java"),
          str(bundle), APP["android"]["package"], APP_NAME],
         "The AAB must use the Mintea application and launcher labels in every configuration.")
@@ -550,7 +571,7 @@ def check_ios_app(app, build_number, url, key):
     check_native_sign_in(config, "ios", os.environ)
     check_native_simplefin(config, os.environ)
     check_native_push_config(config, os.environ)
-    check_bundle((app / "main.jsbundle").read_bytes(), url, key)
+    check_bundle((app / "main.jsbundle").read_bytes(), url, key, "ios")
 
 
 def extract_ipa(package, directory):

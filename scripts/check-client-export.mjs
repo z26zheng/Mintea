@@ -5,7 +5,7 @@ import { closeSync, constants, fstatSync, openSync, readFileSync, readdirSync, r
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs, parseEnv } from 'node:util';
-import { assertPublicClient, checkProductionClientTarget, checkReleaseIdentity, checkStorePublicConfig, checkStoreSupportContact, isStoreBuild } from './public-client.cjs';
+import { assertPublicClient, checkProductionClientTarget, checkReleaseIdentity, checkStorePublicConfig, checkStoreSupportContact, isStoreBuild, nativeBillingKey } from './public-client.cjs';
 import { createRequire } from 'node:module';
 import { landingImagePins, maximumLandingImageBytes } from './landing-webp.mjs';
 import { checkIosAssociation } from './plaid-ios-association.mjs';
@@ -259,6 +259,12 @@ export function checkClientExport(platform, directory, env, { productionWeb = fa
   const entries = files.map((file) => readFileSync(join(directory, file)));
   if (!entries.some((entry) => entry.includes(url) && entry.includes(key))) {
     throw new Error(`The ${platform} export does not contain the expected public client configuration. Check the environment and rebuild.`);
+  }
+  if (platform !== 'web') {
+    const billingKey = nativeBillingKey(env, platform);
+    if (billingKey && !entries.some(entry => entry.includes(billingKey))) {
+      throw new Error(`The ${platform} export is missing the configured RevenueCat public app key.`);
+    }
   }
   const site = env.EXPO_PUBLIC_MINTEA_SITE_URL;
   if (site && !(platform === 'web' ? hasWebValue(entries, site) : entries.some((entry) => entry.includes(site)))) {
