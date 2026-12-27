@@ -197,16 +197,16 @@ function fileRevision(key: Uint8Array, session: string, task: Claim, file: unkno
 
 async function bytes(response: Response, max: number) {
   const reader = response.body?.getReader();
-  requireData(reader);
+  if (!reader) return null;
   let length = 0;
   const chunks: Uint8Array[] = [];
   try {
-    if (Number(response.headers.get('content-length') ?? '0') > max) throw new Error('File too large');
+    if (Number(response.headers.get('content-length') ?? '0') > max) return null;
     for (;;) {
       const next = await reader.read();
       if (next.done) break;
       length += next.value.length;
-      requireData(length <= max);
+      if (length > max) return null;
       chunks.push(next.value);
     }
   } finally {
@@ -219,6 +219,17 @@ async function bytes(response: Response, max: number) {
     offset += chunk.length;
   }
   return output;
+}
+
+async function jsonBody(response: Response) {
+  if (response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return null;
+  const payload = await bytes(response, 8 * 1024 * 1024);
+  if (!payload) return null;
+  try {
+    return fields(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(payload)));
+  } catch {
+    return null;
+  }
 }
 
 type Options = {
@@ -256,11 +267,9 @@ export function spinwheelSandbox({ apiKey, phone, reviewKey, reviewSession, requ
     }
     async function receiveJson(path: string, method: string, body?: Fields) {
       const res = await send(path, method, body);
-      requireData(res.headers.get('content-type')?.split(';')[0].trim().toLowerCase() === 'application/json');
-      return {
-        httpStatus: res.status,
-        doc: fields(JSON.parse(new TextDecoder().decode(await bytes(res, 8 * 1024 * 1024)))),
-      };
+      const doc = await jsonBody(res);
+      requireData(doc);
+      return { httpStatus: res.status, doc };
     }
     async function json(path: string, method = 'GET', body?: Fields) {
       const { httpStatus, doc } = await receiveJson(path, method, body);
@@ -362,12 +371,16 @@ export function spinwheelSandbox({ apiKey, phone, reviewKey, reviewSession, requ
       // Check the file the tester reviewed on both sides of the PDF fetch.
       // The user-scoped endpoint provides no independent PDF revision.
       async function matchesReview() {
-        // A failed request can be retried. A profile we actually received
-        // must prove the reviewed identity and file again, even on a 200.
-        const profile = await json(byExternalId);
-        if (!profile || profile.partialProfile) return false;
+        // Request and stream failures remain retryable. A successful profile
+        // response must prove the reviewed identity and file again.
+        const response = await send(byExternalId);
+        requireData(response.ok);
+        if (response.status !== 200) return false;
+        const profile = await jsonBody(response);
+        if (!profile) return false;
         try {
-          const current = reviewReport(profile.data).report?.fileRevision;
+          if (fields(profile.status).code !== 200) return false;
+          const current = reviewReport(fields(profile.data)).report?.fileRevision;
           return current !== undefined && timingSafeEqual(Buffer.from(current), reviewedBytes);
         } catch {
           // Ambiguous files, changed identities and malformed summaries
@@ -382,6 +395,7 @@ export function spinwheelSandbox({ apiKey, phone, reviewKey, reviewSession, requ
           response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() === 'application/pdf',
       );
       const pdf = await bytes(response, 5 * 1024 * 1024);
+      requireData(pdf);
       requireData(
         new TextDecoder().decode(pdf.slice(0, 5)) === '%PDF-' &&
           new TextDecoder().decode(pdf.slice(-1024)).trimEnd().endsWith('%%EOF'),

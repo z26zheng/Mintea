@@ -313,25 +313,68 @@ Deno.test('PDF requires a fresh review after an invisible file change, without o
 });
 
 Deno.test('An ambiguous or malformed profile requires a fresh review on either side of a PDF request', async () => {
-  for (const evidence of [
+  const malformedReports = [
     { ...profile, creditReports: [report, report] },
     { ...profile, creditReports: [{ ...report, updatedOn: 'invalid' }] },
     { ...profile, creditReports: [null] },
     { ...profile, creditReports: {} },
     { ...profile, userId: owner },
+  ];
+  const jsonHeaders = { 'content-type': 'application/json' };
+  const encoder = new TextEncoder();
+  const invalidUtf8 = new Uint8Array([
+    ...encoder.encode(`{"status":{"code":200},"data":${JSON.stringify(profile)},"notes":"`),
+    0xff,
+    ...encoder.encode('"}'),
+  ]);
+  for (const evidence of [
+    ...malformedReports.map((data) => () => reply(data)),
+    () => reply(null),
+    () => reply([]),
+    () => reply('malformed'),
+    () => Response.json(null),
+    () => Response.json([]),
+    () => Response.json({ status: null, data: profile }),
+    () => Response.json({ status: { code: 503 }, data: profile }),
+    () => Response.json({ status: { code: 200 } }),
+    () => new Response('{', { headers: jsonHeaders }),
+    () => new Response(null, { headers: jsonHeaders }),
+    () => new Response(invalidUtf8, { headers: jsonHeaders }),
+    () => new Response('<p>Unexpected response</p>', { headers: { 'content-type': 'text/html' } }),
+    () => new Response('{}', { headers: { ...jsonHeaders, 'content-length': String(9 * 1024 * 1024) } }),
+    () => new Response(new Uint8Array(8 * 1024 * 1024 + 1), { headers: jsonHeaders }),
   ]) {
-    const before = mock(reply(evidence));
+    const before = mock(evidence());
     equal(await before.send(task, 'pdf', pdfReview), { pdfState: 'review-required' });
     equal(before.calls.map(call => call.url), [cache]);
     const after = mock(reply(profile), new Response('%PDF-1.7\nfixture\n%%EOF\n', {
       headers: { 'content-type': 'application/pdf' },
-    }), reply(evidence));
+    }), evidence());
     equal(await after.send(task, 'pdf', pdfReview), { pdfState: 'review-required' });
     equal(after.calls.map(call => call.url), [cache, user + '/creditReport', cache]);
   }
-  const unavailable = mock(new Response(null, { status: 503 }));
-  await rejects(unavailable.send(task, 'pdf', pdfReview));
-  equal(unavailable.calls.map(call => call.url), [cache]);
+});
+
+Deno.test('Failed requests and interrupted profile streams remain retryable on both sides of a PDF read', async () => {
+  const prefix = () => [reply(profile), new Response('%PDF-1.7\nfixture\n%%EOF\n', {
+    headers: { 'content-type': 'application/pdf' },
+  })];
+  for (const afterPdf of [false, true]) {
+    const failedRequest = mock(...(afterPdf ? prefix() : []));
+    await rejects(failedRequest.send(task, 'pdf', pdfReview), /No response/);
+
+    const unavailable = mock(...(afterPdf ? prefix() : []), new Response(null, { status: 503 }));
+    await rejects(unavailable.send(task, 'pdf', pdfReview), /could not be verified/);
+
+    const interrupted = new Response(new ReadableStream({
+      start: (controller) => controller.error(new Error('Profile stream interrupted')),
+    }), { headers: { 'content-type': 'application/json' } });
+    const failure = mock(...(afterPdf ? prefix() : []), interrupted);
+    await rejects(failure.send(task, 'pdf', pdfReview), /Profile stream interrupted/);
+    for (const attempt of [failedRequest, unavailable, failure]) {
+      equal(attempt.calls.map(call => call.url), afterPdf ? [cache, user + '/creditReport', cache] : [cache]);
+    }
+  }
 });
 
 Deno.test('A PDF review cannot be replayed under another grant, session, or signing key', async () => {
