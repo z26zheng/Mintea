@@ -327,9 +327,24 @@ const simplefinImportBody = (body) =>
     .replace('  available := array(select unnest(requested_lines) as line except select unnest(exact || changed || possible || pending) order by line);',
       (availability) => overlapPossible + availability);
 const simplefinImportDigest = migrationDigest(simplefinPostingMigration, 'import_reviewed_simplefin_statement', 'public', simplefinImportBody);
-const simplefinPendingFactsDigest = migrationDigest(simplefinPostingMigration, 'import_reviewed_simplefin_statement', 'public', (body) =>
+const simplefinPendingFactsBody = (body) =>
   simplefinImportBody(body).replace(bankQuery, bankEvidence).replace(oldFacts, newFacts)
-    .replace(holdRank, rankedHold).replace(holdFilter, verifiedHold).replace(holdEnd, holdEnd + '))'));
+    .replace(holdRank, rankedHold).replace(holdFilter, verifiedHold).replace(holdEnd, holdEnd + '))');
+const simplefinPendingFactsDigest = migrationDigest(simplefinPostingMigration, 'import_reviewed_simplefin_statement', 'public', simplefinPendingFactsBody);
+const simplefinReviewBindingRelease = '20261227021000';
+const simplefinReviewBindingMigration = simplefinReviewBindingRelease + '_bind_simplefin_changed_preview_evidence.sql';
+const simplefinReviewBindingSource = readFileSync(new URL('../supabase/migrations/' + simplefinReviewBindingMigration, import.meta.url), 'utf8')
+  .replaceAll('\r\n', '\n');
+const [oldAmount, bankAmount, oldAccountScope, bankAccountScope, oldPreview, currentPreview] =
+  ['old_amount', 'bank_amount', 'old_account_scope', 'bank_account_scope', 'old_preview', 'current_preview']
+    .map((name) => simplefinReviewBindingSource.split('$' + name + '$')[1]);
+if (![oldAmount, bankAmount, oldAccountScope, bankAccountScope, oldPreview, currentPreview].every(Boolean)) {
+  throw new Error('Could not identify the changed SimpleFIN review in the release migration.');
+}
+const simplefinReviewBindingApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${simplefinReviewBindingRelease}')`;
+const simplefinReviewBindingDigest = migrationDigest(simplefinPostingMigration, 'import_reviewed_simplefin_statement', 'public', (body) =>
+  simplefinPendingFactsBody(body).replace(oldAmount, bankAmount).replace(oldAccountScope, bankAccountScope)
+    .replace(oldPreview, currentPreview));
 const simplefinReceiptDigest = migrationDigest(simplefinReceiptMigration, 'check_simplefin_import_receipt');
 const savingsReviewQueueDigest = migrationDigest('20261222121000_automated_savings_recovery.sql', 'automated_savings_review_queue');
 const savingsReviewPageDigest = migrationDigest('20261226011000_page_sandbox_savings_recovery_queue.sql', 'automated_savings_review_queue_page');
@@ -1095,6 +1110,7 @@ export const releasedSchemaSql = `
     and exists (select 1 from supabase_migrations.schema_migrations where version = '20261226160000')
     and exists (select 1 from supabase_migrations.schema_migrations where version = '20261227003000')
     and (split_part(public.mintea_release_version(), '@', 1) < '${pendingFactsRelease}' or ${pendingFactsApplied})
+    and (split_part(public.mintea_release_version(), '@', 1) < '${simplefinReviewBindingRelease}' or ${simplefinReviewBindingApplied})
     and (not (${pendingFactsApplied}) or (
       exists (
         select 1 from pg_catalog.pg_proc rpc
@@ -1146,7 +1162,8 @@ export const releasedSchemaSql = `
             'p_approved_lines','p_reviewed_possible_lines','p_override_lines','p_reviewed_pending_lines','p_previous_request_id',
             'new_lines','exact_match_lines','possible_match_lines','changed_posting_lines','pending_match_lines',
             'pending_match_deadlines','inserted_count','preview_changed','statement_saved'],
-          case when ${pendingFactsApplied} then '${simplefinPendingFactsDigest}' else '${simplefinImportDigest}' end),
+          case when ${simplefinReviewBindingApplied} then '${simplefinReviewBindingDigest}'
+            when ${pendingFactsApplied} then '${simplefinPendingFactsDigest}' else '${simplefinImportDigest}' end),
         ('public.check_simplefin_import_receipt(uuid,uuid)', 'integer'::regtype, false, 0, true,
           array['p_household_id','p_request_id'], '${simplefinReceiptDigest}')
       ) as expected(signature, return_type, returns_rows, defaults, reader, argument_names, digest)

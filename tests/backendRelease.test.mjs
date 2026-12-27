@@ -88,6 +88,8 @@ const finalReturnCheckRelease = '20261227004500';
 const finalReturnCheckMigration = 'supabase/migrations/20261227004500_confirm_final_savings_return_check.sql';
 const pendingFactsRelease = '20261227010000';
 const pendingFactsMigration = 'supabase/migrations/20261227010000_preserve_simplefin_pending_bank_facts.sql';
+const simplefinReviewBindingRelease = '20261227021000';
+const simplefinReviewBindingMigration = 'supabase/migrations/20261227021000_bind_simplefin_changed_preview_evidence.sql';
 const finalReturnCheckRpc = 'public.record_automated_savings_observation(uuid,uuid,text,text,boolean,boolean)';
 const suggestionLockRelease = '20261227001000';
 const suggestionLockMigration = 'supabase/migrations/20261227001000_reject_busy_category_suggestions.sql';
@@ -229,6 +231,39 @@ const savedActivityPage = 'public.read_saved_activity_transaction_page_v2(uuid,u
 const activityPageRpcs = [ledgerActivityPage, savedActivityPage];
 const activityTimestamp = 'public.activity_recorded_at(public.transactions)';
 const activityPurchase = 'public.activity_purchase_id(public.transactions)';
+
+test('the release check recognizes the changed SimpleFIN review and rejects overlap guard drift', () =>
+  scenario(async (db) => {
+    await db.exec('create schema supabase_migrations; create table supabase_migrations.schema_migrations (version text primary key)');
+    await db.query('insert into supabase_migrations.schema_migrations select unnest($1::text[])', [canonicalVersions]);
+    const read = async () => (await rows(db, releasedSchemaSql))[0];
+    const clean = await read();
+    assert.equal(clean.contract, simplefinReviewBindingRelease);
+    assert.equal(clean.simplefin_posting_guard, true);
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '${simplefinReviewBindingRelease}'`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${simplefinImportRpc}'::regprocedure),
+          'and (not tx.is_pending or account.type = destination.type)', '');
+      end; $drift$`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${simplefinImportRpc}'::regprocedure),
+          'case when tx.is_pending or not tx.amount_overridden then tx.amount_cents end', 'tx.amount_cents');
+      end; $drift$`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${simplefinImportRpc}'::regprocedure),
+          'if linked_evidence =', 'if p_approved_lines is not null or linked_evidence =');
+      end; $drift$`,
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.equal((await read()).simplefin_posting_guard, false, drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+  }));
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
   assert.equal(release, pendingFactsRelease);
@@ -452,7 +487,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       for (const marker of [playbookRelease, returnChecksRelease, recentMatchRelease, plannedUndoRelease, chargeReadRelease,
         savingsAttentionRelease, publicationRelease, simplefinPostingRelease, simplefinReceiptRelease, simplefinRecheckRelease,
         simplefinLedgerLockRelease, versionedUndoRelease, scheduleReviewRelease, plannedOutcomeRelease, rateRelease, suggestionRelease,
-        suggestionLockRelease, simplefinOverlapRelease, finalReturnCheckRelease, pendingFactsRelease]) {
+        suggestionLockRelease, simplefinOverlapRelease, finalReturnCheckRelease, pendingFactsRelease, simplefinReviewBindingRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -997,7 +1032,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= finalReturnCheckRelease ? finalReturnCheckRelease
+        const expected = step >= pendingFactsRelease ? pendingFactsRelease
+          : step >= finalReturnCheckRelease ? finalReturnCheckRelease
           : step >= simplefinOverlapRelease ? simplefinOverlapRelease
           : step >= suggestionLockRelease ? suggestionLockRelease
           : step >= subscriptionTransferEvidenceRelease ? subscriptionTransferEvidenceRelease
@@ -1174,6 +1210,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [suggestionLockRelease, simplefinOverlapMigration, subscriptionTransferEvidenceRelease],
           [simplefinOverlapRelease, finalReturnCheckMigration, suggestionLockRelease],
           [finalReturnCheckRelease, pendingFactsMigration, simplefinOverlapRelease],
+          [pendingFactsRelease, simplefinReviewBindingMigration, finalReturnCheckRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
