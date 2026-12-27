@@ -262,7 +262,8 @@ lock table mintea_deploy.backend, mintea_billing.policy, mintea_billing.checkout
   mintea_connect.policy, mintea_connect.provider_windows, mintea_connect.link_starts, mintea_connect.retirements,
   mintea_connect_balance.attempts, mintea_plaid_pilot.policy, mintea_plaid_pilot.receipts,
   mintea_plaid_balance.policy, mintea_plaid_balance.service_usage, mintea_plaid_balance.household_usage,
-  mintea_plaid_escrow.removed_items, public.plaid_items, public.plaid_disconnect_receipts, public.plaid_exchange_requests,
+  mintea_plaid_escrow.removed_items, public.plaid_items, public.plaid_item_secrets, public.plaid_disconnect_receipts,
+  public.plaid_exchange_requests,
   public.households, public.household_members, public.account_deletion_requests, public.profiles, public.accounts
   in share mode nowait;
 do $connect_budget$

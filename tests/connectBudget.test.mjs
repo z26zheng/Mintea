@@ -5,7 +5,7 @@ import { checkConnectBudget, connectBudgetExample, connectBudgetSnapshotSql, con
 import { reviewExample, scenarioId } from '../scripts/pricing/decision.mjs';
 import { connectPilot, connectionCapacity, example } from '../scripts/pricing/households.mjs';
 import { randomUUID } from 'node:crypto';
-import { home, otherHome, owner, rows, scenario as withDatabase } from './support/household.mjs';
+import { home, otherHome, outsider, owner, rows, scenario as withDatabase } from './support/household.mjs';
 
 const now = new Date('2026-12-27T18:00:00Z');
 const backendRelease = '20261228060000@' + 'b'.repeat(40);
@@ -236,5 +236,35 @@ test('the owner review transaction runs on the schema and rejects changed commit
     const [checkout] = await beginCheckout();
     assert.ok(checkout.checkout_id);
     assert.ok(Date.parse(checkout.expires_at) <= Date.parse(input.plan.salesThrough));
+
+    // In a full provider window, checkout and the capture need the same
+    // usable saved service. A carried unsupported Item still costs money.
+    await db.query('update mintea_connect.policy set enabled = true where household_id = $1', [otherHome]);
+    await db.query('update mintea_connect.provider_windows set carried_slots = 2 where household_id = $1', [otherHome]);
+    const item = randomUUID();
+    await db.query(`insert into public.plaid_items (id, household_id, owner_user_id, plaid_item_id,
+      plaid_environment, status, setup_pending) values ($1,$2,$3,'fixture-paid-bank','production','good',false)`,
+    [item, otherHome, outsider]);
+    const assertReady = async ready => {
+      const [decision] = await rows(db, 'select mintea_connect.paid_checkout_available($1) as ready', [otherHome]);
+      assert.equal(decision.ready, ready);
+      const result = (await db.exec(connectBudgetSnapshotSql())).flatMap(statement => statement.rows);
+      assert.equal(result[0].connect_budget_snapshot.state.readyHouseholds, ready ? 2 : 1);
+    };
+    await assertReady(false);
+    await db.query(`insert into public.accounts (household_id, owner_user_id, plaid_item_id, plaid_account_id,
+      name, type, is_manual, visibility, is_asset, current_balance_cents, currency)
+      values ($1,$2,$3,'fixture-linked-account','Fixture bank','depository',false,'private',true,100,'USD')`,
+    [otherHome, outsider, item]);
+    await assertReady(false);
+    await db.query("insert into public.plaid_item_secrets (item_id, access_token) values ($1, 'fixture-bank-token')", [item]);
+    await db.query("update public.plaid_items set status = 'error', error_code = 'ITEM_NOT_SUPPORTED' where id = $1", [item]);
+    await assertReady(false);
+    await db.query("update public.plaid_items set status = 'good', error_code = null, setup_pending = true where id = $1", [item]);
+    await assertReady(false);
+    await db.query("update public.plaid_items set setup_pending = false, consent_expires_at = clock_timestamp() - interval '1 second' where id = $1", [item]);
+    await assertReady(false);
+    await db.query("update public.plaid_items set consent_expires_at = clock_timestamp() + interval '1 hour' where id = $1", [item]);
+    await assertReady(true);
   });
 });

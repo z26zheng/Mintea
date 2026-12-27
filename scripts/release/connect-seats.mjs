@@ -65,6 +65,7 @@ export function connectSeatsGuard(migrationDigest) {
     [schema, 'paid_reserved_units', 'timestamptz', 'bigint', 'sql', 's', paidConnectRelease],
     [schema, 'paid_window_is_funded', 'mintea_connect.provider_windows,timestamptz', 'boolean', 'sql', 's', paidConnectRelease],
     [schema, 'lock_funded_paid_window', 'uuid', 'mintea_connect.provider_windows', 'plpgsql', 'v', paidConnectRelease],
+    [schema, 'has_paid_checkout_bank', 'uuid,timestamptz', 'boolean', 'sql', 's', paidConnectRelease],
     [schema, 'paid_checkout_available', 'uuid', 'boolean', 'plpgsql', 'v', paidConnectRelease],
     [schema, 'allow_window_reservation', 'uuid,text,boolean,bigint,uuid,uuid,text,boolean,timestamptz', 'record', 'plpgsql', 'v', paidConnectRelease],
     [schema, 'reserve_paid', 'uuid,uuid,text,uuid,text', 'record', 'plpgsql', 'v', paidConnectRelease],

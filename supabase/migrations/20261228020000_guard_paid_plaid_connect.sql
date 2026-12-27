@@ -48,8 +48,31 @@ exception when no_data_found or too_many_rows then return null;
 end;
 $$;
 
--- Require service the payer can use when checkout completes. Restoring a
--- saved login is useful even when the current window has no new seats left.
+-- A carried provider charge is not necessarily usable inventory. Reuse
+-- this predicate when reviewing funding and when presenting checkout.
+create function mintea_connect.has_paid_checkout_bank(p_household_id uuid, p_checked_at timestamptz)
+returns boolean language sql stable set search_path = '' as $$
+  select exists (
+    select 1 from public.plaid_items i
+    join public.profiles profile on profile.id = i.owner_user_id and profile.household_id = i.household_id
+    join public.household_members member on member.user_id = i.owner_user_id and member.household_id = i.household_id
+    where i.household_id = p_household_id and i.plaid_environment = 'production'
+      and i.status = 'good' and not i.setup_pending and i.disconnect_requested_at is null
+      and (i.consent_expires_at is null or i.consent_expires_at > p_checked_at + interval '25 seconds')
+      and i.error_code is distinct from 'ITEM_NOT_SUPPORTED'
+      and i.error_code is distinct from 'INSTITUTION_NO_LONGER_SUPPORTED'
+      and i.cached_balance_error_code is null and i.realtime_balance_error_code is null
+      and exists (select 1 from public.plaid_item_secrets secret
+        where secret.item_id = i.id and nullif(secret.access_token, '') is not null)
+      and not exists (select 1 from public.account_deletion_requests deletion where deletion.user_id = i.owner_user_id)
+      and exists (select 1 from public.accounts account
+        where account.plaid_item_id = i.id and account.household_id = i.household_id and account.owner_user_id = i.owner_user_id
+          and account.plaid_account_id is not null and not account.is_manual
+          and account.deleted_at is null and account.merged_into_account_id is null)
+  );
+$$;
+
+-- Require usable saved service or a funded seat for a new login.
 create function mintea_connect.paid_checkout_available(p_household_id uuid)
 returns boolean language plpgsql set search_path = '' as $$
 declare
@@ -60,10 +83,7 @@ begin
   select budget.lifetime_limit - budget.spent into available_units
     from mintea_plaid_pilot.policy budget where budget.singleton;
   return coalesce(mintea_connect.link_dispatch_budget_ms(allowance, available_units, clock_timestamp()) > 0, false)
-    or exists (
-      select 1 from public.plaid_items i where i.household_id = p_household_id and i.plaid_environment = 'production'
-        and i.status <> 'revoked' and i.disconnect_requested_at is null
-    );
+    or mintea_connect.has_paid_checkout_bank(p_household_id, clock_timestamp());
 end;
 $$;
 
@@ -530,9 +550,10 @@ create function public.read_plaid_automation_budget_v1(p_item_id uuid, p_househo
 returns bigint language plpgsql stable security definer set search_path = '' as $$
 declare
   item_environment public.plaid_items.plaid_environment%type;
+  consent_end timestamptz;
   coverage_end timestamptz;
 begin
-  select i.plaid_environment into item_environment from public.plaid_items i
+  select i.plaid_environment, i.consent_expires_at into item_environment, consent_end from public.plaid_items i
     where i.id = p_item_id and i.household_id = p_household_id
       and i.disconnect_requested_at is null and i.status <> 'revoked';
   if not found then return 0; end if;
@@ -542,6 +563,9 @@ begin
   end if;
   coverage_end := mintea_billing.coverage_ends_at(p_household_id);
   if coverage_end is null then return 0; end if;
+  -- Plaid does not always supply a consent deadline. Honor known dates
+  -- without changing explicit repair or grandfathered and Sandbox work.
+  coverage_end := least(coverage_end, consent_end);
   -- The relative budget discloses no purchase identifier, amount or record.
   return least(395000, greatest(0, floor(extract(epoch from (coverage_end - statement_timestamp())) * 1000)))::bigint;
 end;
@@ -551,6 +575,7 @@ revoke all on function mintea_connect.paid_reserved_units(timestamptz),
   mintea_connect.paid_window_is_funded(mintea_connect.provider_windows,timestamptz),
   mintea_connect.lock_funded_paid_window(uuid),
   mintea_connect.paid_checkout_available(uuid),
+  mintea_connect.has_paid_checkout_bank(uuid,timestamptz),
   mintea_connect.allow_window_reservation(uuid,text,boolean,bigint,uuid,uuid,text,boolean,timestamptz),
   mintea_connect.reserve_paid(uuid,uuid,text,uuid,text),
   mintea_connect.begin_live_exchange(uuid,uuid,text,text,uuid,text,boolean,boolean,boolean),

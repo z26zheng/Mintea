@@ -12,11 +12,13 @@ create trigger connect_automation_lock_billing_opt_in
 before insert on mintea_billing.policy
 for each row execute function mintea_connect.lock_billing_opt_in_for_automation();
 
-create function mintea_connect.assert_plaid_automation_coverage(p_household_id uuid)
+create function mintea_connect.assert_plaid_automation_coverage(p_household_id uuid, p_item_id uuid)
 returns void language plpgsql set search_path = '' as $$
 begin
   if not exists (select 1 from mintea_connect.policy p where p.household_id = p_household_id and p.enabled)
-    or mintea_billing.coverage_ends_at(p_household_id) is null then
+    or mintea_billing.coverage_ends_at(p_household_id) is null
+    or exists (select 1 from public.plaid_items i where i.id = p_item_id and i.household_id = p_household_id
+      and i.consent_expires_at <= clock_timestamp()) then
     raise exception 'Bank refresh is paused' using errcode = 'MPC01';
   end if;
 end;
@@ -48,7 +50,7 @@ begin
   perform 1 from public.plaid_items i where i.id = p_item_id and i.household_id = p_household_id
     and i.disconnect_requested_at is null and i.status <> 'revoked' for update;
   if not found then return false; end if;
-  perform mintea_connect.assert_plaid_automation_coverage(p_household_id);
+  perform mintea_connect.assert_plaid_automation_coverage(p_household_id, p_item_id);
   return true;
 end;
 $$;
@@ -72,7 +74,7 @@ declare
 begin
   select * into strict result from mintea_connect.apply_reviewed_plaid_transaction_sync(
     p_item_id, p_household_id, p_start_cursor, p_next_cursor, p_started_at, p_accounts, p_changes, p_removed);
-  if paid then perform mintea_connect.assert_plaid_automation_coverage(p_household_id); end if;
+  if paid then perform mintea_connect.assert_plaid_automation_coverage(p_household_id, p_item_id); end if;
   return query select result.applied, result.added, result.modified, result.removed, result.accounts_imported, result.review_required;
 end;
 $$;
@@ -92,7 +94,7 @@ begin
       where id = p_item_id and household_id = p_household_id and not initial_history_complete;
     if mintea_billing.is_managed(p_household_id) and exists (select 1 from public.plaid_items i
         where i.id = p_item_id and i.household_id = p_household_id and i.plaid_environment = 'production') then
-      perform mintea_connect.assert_plaid_automation_coverage(p_household_id);
+      perform mintea_connect.assert_plaid_automation_coverage(p_household_id, p_item_id);
     end if;
   end if;
   return query select result.applied, result.added, result.modified, result.removed, result.accounts_imported, result.review_required;
@@ -115,7 +117,7 @@ begin
   end if;
   select * into strict result from mintea_connect.apply_plaid_balance_observation(
     p_item_id, p_household_id, p_started_at, p_realtime, p_accounts);
-  if paid then perform mintea_connect.assert_plaid_automation_coverage(p_household_id); end if;
+  if paid then perform mintea_connect.assert_plaid_automation_coverage(p_household_id, p_item_id); end if;
   return query select result.applied, result.accounts_updated;
 end;
 $$;
@@ -133,12 +135,12 @@ declare
 begin
   select * into strict result from mintea_connect.finish_plaid_setup(p_item_id, p_household_id, p_owner_id, p_accounts,
     p_institution_id, p_institution_name, p_institution_logo, p_expected_updated_at);
-  if paid then perform mintea_connect.assert_plaid_automation_coverage(p_household_id); end if;
+  if paid then perform mintea_connect.assert_plaid_automation_coverage(p_household_id, p_item_id); end if;
   return query select result.accounts_linked, result.accounts_imported, result.setup_pending, result.institution_name;
 end;
 $$;
 
-revoke all on function mintea_connect.lock_billing_opt_in_for_automation(), mintea_connect.assert_plaid_automation_coverage(uuid),
+revoke all on function mintea_connect.lock_billing_opt_in_for_automation(), mintea_connect.assert_plaid_automation_coverage(uuid,uuid),
   mintea_connect.lock_plaid_automation_commit(uuid,uuid),
   mintea_connect.apply_reviewed_plaid_transaction_sync(uuid,uuid,text,text,timestamptz,jsonb,jsonb,text[]),
   mintea_connect.apply_plaid_balance_observation(uuid,uuid,timestamptz,boolean,jsonb),

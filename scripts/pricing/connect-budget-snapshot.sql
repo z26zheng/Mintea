@@ -26,8 +26,7 @@ balance_usage as (
             where deletion.user_id = member.user_id or (deletion.household_id = member.household_id
               and deletion.outcome = 'household-deleted' and deletion.database_completed_at is null)))
       and (mintea_connect.link_dispatch_budget_ms(w, pilot.lifetime_limit - pilot.spent, statement_timestamp()) > 0
-        or exists (select 1 from public.plaid_items item where item.household_id = billing.household_id
-          and item.plaid_environment = 'production' and item.status <> 'revoked' and item.disconnect_requested_at is null))
+        or mintea_connect.has_paid_checkout_bank(billing.household_id, statement_timestamp()))
 ), rollout_state as (
   select jsonb_build_object(
     'backendRelease', public.mintea_release_version(),

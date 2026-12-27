@@ -54,7 +54,7 @@ const fixtureSql = `
   create function public.qa_plaid_automation_expire_during_sync() returns trigger
     language plpgsql set search_path = '' as $$
   begin
-    if new.transactions_cursor = 'expires-in-writer' then
+    if new.transactions_cursor in ('expires-in-writer','consent-expires-in-writer') then
       perform nextval('public.qa_plaid_automation_writer_entered');
       perform pg_sleep(1.5);
     end if;
@@ -69,16 +69,21 @@ const fixtureSql = `
       set paid_through = clock_timestamp() + case when p_soon then interval '1 second' else interval '1 hour' end
       where subject_id = p_subject;
   $$;
-  create function public.qa_plaid_automation_writer_ran()
-  returns boolean language sql security definer set search_path = '' as $$
-    select is_called from public.qa_plaid_automation_writer_entered;
+  create function public.qa_plaid_automation_set_consent(p_item uuid, p_seconds integer)
+  returns void language sql security definer set search_path = '' as $$
+    update public.plaid_items set consent_expires_at = clock_timestamp() + p_seconds * interval '1 second'
+      where id = p_item;
+  $$;
+  create function public.qa_plaid_automation_writer_calls()
+  returns integer language sql security definer set search_path = '' as $$
+    select case when is_called then last_value::integer else 0 end from public.qa_plaid_automation_writer_entered;
   $$;
   revoke all on function public.qa_plaid_automation_item(uuid,boolean,boolean),
     public.qa_plaid_automation_subscribe(uuid,text), public.qa_plaid_automation_set_end(uuid,boolean),
-    public.qa_plaid_automation_writer_ran() from public, anon, authenticated, service_role;
+    public.qa_plaid_automation_set_consent(uuid,integer), public.qa_plaid_automation_writer_calls() from public, anon, authenticated, service_role;
   grant execute on function public.qa_plaid_automation_item(uuid,boolean,boolean),
     public.qa_plaid_automation_subscribe(uuid,text), public.qa_plaid_automation_set_end(uuid,boolean),
-    public.qa_plaid_automation_writer_ran() to service_role;
+    public.qa_plaid_automation_set_consent(uuid,integer), public.qa_plaid_automation_writer_calls() to service_role;
 `;
 
 const data = result => {
@@ -87,7 +92,7 @@ const data = result => {
 };
 const paused = result => assert.equal(result.error?.code, 'MPC01', JSON.stringify(result));
 
-test('paid Plaid automation commits stop on expiry and verified refunds through loopback PostgREST', {
+test('paid Plaid automation commits stop on consent expiry, paid expiry, and verified refunds through loopback PostgREST', {
   skip: !process.env.MINTEA_LOCAL_LEDGER_PG_BIN || !process.env.MINTEA_LOCAL_LEDGER_POSTGREST,
 }, async () => {
   const signal = AbortSignal.timeout(120_000);
@@ -118,11 +123,24 @@ test('paid Plaid automation commits stop on expiry and verified refunds through 
 
     data(await rpc('qa_plaid_automation_set_end', { p_subject: subject, p_soon: true }));
     paused(await sync(paid, null, 'expires-in-writer'));
-    assert.equal(data(await rpc('qa_plaid_automation_writer_ran')), true);
+    assert.equal(data(await rpc('qa_plaid_automation_writer_calls')), 1);
     assert.equal((await current(paid)).transactions_cursor, null);
     assert.equal((await current(paid)).initial_history_complete, false);
 
     data(await rpc('qa_plaid_automation_set_end', { p_subject: subject, p_soon: false }));
+    const consent = (item, p_seconds) => rpc('qa_plaid_automation_set_consent', { p_item: item.p_item_id, p_seconds }).then(data);
+    await consent(paid, 60);
+    const consentBudget = data(await rpc('read_plaid_automation_budget_v1', paid));
+    assert.ok(consentBudget > 0 && consentBudget <= 60_000);
+    await consent(paid, 1);
+    paused(await sync(paid, null, 'consent-expires-in-writer'));
+    assert.equal(data(await rpc('qa_plaid_automation_writer_calls')), 2);
+    assert.equal(data(await rpc('read_plaid_automation_budget_v1', paid)), 0);
+    assert.equal((await current(paid)).transactions_cursor, null);
+    assert.equal((await current(paid)).initial_history_complete, false);
+    paused(await sync(paid, null, 'already-expired'));
+
+    await consent(paid, 3600);
     assert.equal(data(await sync(paid, null, 'active')).applied, true);
     const startedAt = data(await rpc('begin_plaid_balance_observation', { ...paid, p_realtime: false }));
     const refund = await rpc('apply_verified_connect_event', {
@@ -146,6 +164,7 @@ test('paid Plaid automation commits stop on expiry and verified refunds through 
     assert.equal((await current(pendingSetup)).setup_pending, true);
 
     for (const item of [await scope(readers.outsider), await scope(readers.newcomer, true)]) {
+      await consent(item, -60);
       assert.equal(data(await rpc('read_plaid_automation_budget_v1', item)), null);
       assert.equal(data(await sync(item, null, 'available')).applied, true);
       assert.equal((await current(item)).initial_history_complete, true);

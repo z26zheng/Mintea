@@ -82,7 +82,7 @@ const internalAutomationWriters = [
 function automationPolicyGuard(migrationDigest) {
   const helpers = [
     ['lock_billing_opt_in_for_automation', '', 'trigger'],
-    ['assert_plaid_automation_coverage', 'uuid', 'void'],
+    ['assert_plaid_automation_coverage', 'uuid,uuid', 'void'],
     ['lock_plaid_automation_commit', 'uuid,uuid', 'boolean'],
   ].map(([name, args, result]) =>
     `('mintea_connect.${name}(${args})', '${result}'::regtype, '${migrationDigest(automationMigration, name, 'mintea_connect')}')`).join(',\n      ');
