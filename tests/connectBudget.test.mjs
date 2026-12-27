@@ -5,6 +5,7 @@ import { checkConnectBudget, connectBudgetExample, connectBudgetSnapshotSql, con
 import { reviewExample, scenarioId } from '../scripts/pricing/decision.mjs';
 import { connectPilot, connectionCapacity, example } from '../scripts/pricing/households.mjs';
 import { randomUUID } from 'node:crypto';
+import { reviewFixtureConnectRenewal } from '../scripts/local-ledger-connect-opening.mjs';
 import { home, otherHome, outsider, owner, rows, scenario as withDatabase } from './support/household.mjs';
 
 const now = new Date('2026-12-27T18:00:00Z');
@@ -297,8 +298,12 @@ test('the owner review transaction runs on the schema and rejects changed commit
     const session = randomUUID();
     await db.query("insert into auth.sessions (id, user_id, aal) values ($1, $2, 'aal1')", [session, owner]);
     await db.query('update mintea_billing.policy set checkout_enabled = true where household_id = $1', [home]);
-    const beginCheckout = () => rows(db, "select * from public.begin_connect_checkout($1, $2, $3, 'aal1', 'apple', 'annual')",
-      [owner, home, session]);
+    await db.exec(`update mintea_plaid_balance.policy set enabled = true where singleton;
+      select public.confirm_connect_plaid_retirement_monitor(public.sweep_connect_plaid_retirement());
+      select public.connect_closure_work('acknowledge', null);
+      ${reviewFixtureConnectRenewal}`);
+    const beginCheckout = () => rows(db, "select * from public.begin_connect_checkout($1, $2, $3, 'aal1', 'apple', 'annual', $4)",
+      [owner, home, session, id]);
     await db.exec(`update mintea_billing.budget set reviewed_checkout_through = clock_timestamp() + interval '59 minutes'`);
     assert.deepEqual(await rows(db, 'select mintea_billing.opening_is_funded($1) as resume_funded', [home]),
       [{ resume_funded: true }]);

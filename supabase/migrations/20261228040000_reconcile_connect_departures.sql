@@ -65,6 +65,11 @@ returns boolean language sql set search_path = '' as $$
     where m.singleton and m.renewal_review is not null
       and m.renewal_as_of <= clock_timestamp() and m.renewal_expires_at > clock_timestamp()
       and m.renewal_scope = mintea_billing.renewal_review_scope()
+  ) and not exists (
+    -- An unresolved authorization can pass its deadline between daily reviews.
+    select 1 from mintea_billing.checkouts c
+    where c.resolved_at is null and c.released_at is null
+      and (c.expires_at <= clock_timestamp() or not isfinite(c.expires_at))
   );
 $$;
 revoke all on function mintea_billing.renewal_review_scope(), mintea_billing.renewal_sales_ready()

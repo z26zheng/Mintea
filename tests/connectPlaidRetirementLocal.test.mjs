@@ -50,6 +50,26 @@ const fixtureSql = `
   end;
   $$;
 
+  -- Seed the held purchase that existed before removal started. Live checkout
+  -- correctly rejects while the retirement queue is dispatching.
+  create function public.qa_connect_retirement_pending(
+    p_user_id uuid, p_household_id uuid, p_session_id uuid, p_aal text
+  ) returns table (billing_subject uuid, checkout_id uuid)
+  language plpgsql security definer set search_path = '' as $$
+  declare
+    member public.household_members%rowtype := mintea_billing.current_membership(
+      p_user_id, p_household_id, p_session_id, p_aal);
+    started timestamptz := clock_timestamp();
+  begin
+    if member.role <> 'owner' then return; end if;
+    return query
+      insert into mintea_billing.checkouts as c (subject_id, household_id, membership_token, source, cadence, created_at, expires_at)
+        select s.id, s.household_id, member.membership_token, 'stripe', 'monthly', started, started + interval '60 minutes'
+        from mintea_billing.subjects s where s.payer_id = p_user_id and s.household_id = p_household_id
+        returning c.subject_id, c.id;
+  end;
+  $$;
+
   create function public.qa_connect_retirement_expire(p_checkout_id uuid)
   returns void language sql security definer set search_path = '' as $$
     update mintea_billing.subscriptions set paid_through = clock_timestamp() - interval '1 minute' where checkout_id = p_checkout_id;
@@ -67,10 +87,10 @@ const fixtureSql = `
   $$;
 
   revoke all on function public.qa_connect_retirement_paid(uuid,uuid,boolean),
-    public.qa_connect_retirement_expire(uuid), public.qa_connect_retirement_ready(),
+    public.qa_connect_retirement_pending(uuid,uuid,uuid,text), public.qa_connect_retirement_expire(uuid), public.qa_connect_retirement_ready(),
     public.qa_connect_retirement_activity(uuid,uuid) from public, anon, authenticated, service_role;
   grant execute on function public.qa_connect_retirement_paid(uuid,uuid,boolean),
-    public.qa_connect_retirement_expire(uuid), public.qa_connect_retirement_ready(),
+    public.qa_connect_retirement_pending(uuid,uuid,uuid,text), public.qa_connect_retirement_expire(uuid), public.qa_connect_retirement_ready(),
     public.qa_connect_retirement_activity(uuid,uuid) to service_role;
 `;
 
@@ -131,10 +151,14 @@ test('paid Plaid retirement preserves ledger data and requires proof after expir
       }).then(checked);
     };
     const renewalCheckout = async ({ scope }) => {
-      const grant = await rpc('begin_connect_checkout', {
+      const checkoutScope = {
         p_user_id: scope.p_owner_id, p_household_id: scope.p_household_id,
-        p_session_id: scope.p_session_id, p_aal: scope.p_aal, p_source: 'stripe', p_cadence: 'monthly',
-      }).single().then(checked);
+        p_session_id: scope.p_session_id, p_aal: scope.p_aal,
+      };
+      assert.deepEqual(await rpc('begin_connect_checkout', {
+        ...checkoutScope, p_source: 'stripe', p_cadence: 'monthly', p_model: 'a'.repeat(64),
+      }).then(checked), []);
+      const grant = await rpc('qa_connect_retirement_pending', checkoutScope).single().then(checked);
       return { billing: { subject: grant.billing_subject, checkout: grant.checkout_id,
         purchasedAt: new Date().toISOString(), lineage: 'new-subscription-' + randomUUID() } };
     };

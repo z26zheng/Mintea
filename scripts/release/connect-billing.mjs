@@ -11,7 +11,7 @@ const functions = [
     ['status', 'text'], ['checkout_available', 'boolean'], ['is_billing_owner', 'boolean'],
     ['purchase_source', 'text'], ['cadence', 'text'], ['coverage_ends_at', 'timestamptz'], ['provider_open', 'boolean'],
   ]],
-  ['begin_connect_checkout', [...scope, source, ['p_cadence', 'text']], [
+  ['begin_connect_checkout', [...scope, source, ['p_cadence', 'text'], ['p_model', 'text']], [
     ['billing_subject', 'uuid'], ['checkout_id', 'uuid'], ['expires_at', 'timestamptz'],
   ]],
   ['release_connect_checkout', [...scope, ['p_checkout_id', 'uuid']], 'boolean'],
@@ -100,6 +100,7 @@ export function connectBillingGuard(migrationDigest) {
         field(name, type) where not exists (select 1 from pg_catalog.pg_attribute column_info
           where column_info.attrelid = to_regclass('mintea_billing.subscriptions') and column_info.attname = field.name
             and column_info.atttypid = to_regtype(field.type) and column_info.attnum > 0 and not column_info.attisdropped))
+      and to_regprocedure('public.begin_connect_checkout(uuid,uuid,uuid,text,text,text)') is null
       and not exists (select 1 from (values ${expected})
         expected(signature, return_type, worker, definer, later, returns_table, volatility, defaults, digest, names, types, modes)
         where (not expected.later or ${closureApplied}) and not exists (select 1 from pg_catalog.pg_proc p

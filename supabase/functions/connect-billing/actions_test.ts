@@ -82,3 +82,33 @@ for (const store of ['apple', 'google'] as const) {
     assert.equal(beginRestore, 1);
   });
 }
+
+Deno.test('checkout submits the configured model and stops when the transactional review no longer qualifies', async () => {
+  const model = 'a'.repeat(64);
+  const scope = { p_household_id: household, p_user_id: subject, p_session_id: other, p_aal: 'aal1' };
+  let rechecked = false;
+  const response = billingAction(new Request('http://localhost', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'checkout', source: 'apple', householdId: household, cadence: 'annual', confirmed: true }),
+  }), {
+    scope, stripe: null,
+    get: name => name === 'MINTEA_CONNECT_COST_MODEL' ? model : 'true',
+    stores: { available: () => true, verify: () => assert.fail('Checkout never calls the verifier') },
+    db: {
+      one: <T>(name: Parameters<BillingDatabase['one']>[0], args: Parameters<BillingDatabase['one']>[1]) => {
+        if (name === 'read_connect_billing') return Promise.resolve({ status: 'free', checkout_available: true } as T);
+        assert.equal(name, 'begin_connect_checkout');
+        assert.deepEqual(args, { ...scope, p_source: 'apple', p_cadence: 'annual', p_model: model });
+        rechecked = true;
+        return Promise.resolve(null);
+      },
+      check: (name, args) => {
+        if (name === 'connect_sales_funded') assert.deepEqual(args, { ...scope, p_model: model });
+        else assert.equal(name, 'reserve_connect_billing_request');
+        return Promise.resolve(true);
+      },
+    },
+  });
+  await assert.rejects(response, (error: unknown) => error instanceof HttpError && error.status === 409);
+  assert.equal(rechecked, true);
+});

@@ -1,16 +1,20 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { reviewFixtureConnectOpening } from '../scripts/local-ledger-connect-opening.mjs';
+import { reviewFixtureConnectOpening, reviewFixtureConnectRenewal } from '../scripts/local-ledger-connect-opening.mjs';
 import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
 
 const fixtureSql = `
   update public.households set plaid_environment = 'production';
+  update mintea_plaid_balance.policy set enabled = true, household_monthly_limit = 2, service_monthly_limit = 2;
+  select public.confirm_connect_plaid_retirement_monitor(public.sweep_connect_plaid_retirement());
+  select public.connect_closure_work('acknowledge', null);
 
   create function public.qa_paid_connect_fund(p_pilot_owner uuid, p_pilot_household uuid, p_limit integer)
   returns void language sql security definer set search_path = '' as $$
     update mintea_plaid_pilot.policy set enabled = true, reader_id = p_pilot_owner,
       household_id = p_pilot_household, lifetime_limit = p_limit, household_lifetime_limit = p_limit where singleton;
+    ${reviewFixtureConnectRenewal}
   $$;
 
   create function public.qa_paid_connect_manage(p_household_id uuid)
@@ -66,7 +70,7 @@ test('funded Connect admits two shared seats, preserves exact recovery, and paus
     const pilot = bankScope(outsider, pilotHome);
     const checkoutScope = (request) => ({
       p_user_id: request.p_owner_id, p_household_id: request.p_household_id, p_session_id: request.p_session_id,
-      p_aal: request.p_aal, p_source: 'stripe', p_cadence: 'monthly',
+      p_aal: request.p_aal, p_source: 'stripe', p_cadence: 'monthly', p_model: 'a'.repeat(64),
     });
     const rpc = (name, args = {}) => service.rpc(name, args).abortSignal(signal);
     const fund = (request, limit) => rpc('qa_paid_connect_fund', {

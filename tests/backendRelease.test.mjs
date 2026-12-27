@@ -2457,7 +2457,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       'alter table mintea_billing.events disable row level security',
       'grant select (source_reference) on mintea_billing.subscriptions to authenticated',
       'grant execute on function public.read_connect_billing(uuid,uuid,uuid,text) to anon',
-      'revoke execute on function public.begin_connect_checkout(uuid,uuid,uuid,text,text,text) from service_role',
+      'revoke execute on function public.begin_connect_checkout(uuid,uuid,uuid,text,text,text,text) from service_role',
+      "create function public.begin_connect_checkout(uuid,uuid,uuid,text,text,text) returns void language sql as 'select'",
     ]) {
       await db.exec('begin');
       try {

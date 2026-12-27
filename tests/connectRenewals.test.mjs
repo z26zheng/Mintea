@@ -402,7 +402,7 @@ test('the owner can confirm a reviewed sales cohort without disclosing funding o
   await scenario(async db => {
     const [contract, revision] = release.split('@');
     await db.query('update mintea_deploy.backend set contract = $1, revision = $2 where singleton', [contract, revision]);
-    await db.query("update public.households set plaid_environment = 'production' where id = $1", [home]);
+    await db.query("update public.households set plaid_environment = 'production' where id in ($1, $2)", [home, otherHome]);
     await db.query(`update mintea_plaid_pilot.policy set enabled = true, reader_id = $1, household_id = $2,
       lifetime_limit = 4, household_lifetime_limit = 4 where singleton`, [owner, home]);
     await db.query(`insert into mintea_billing.policy (household_id, funded_through)
@@ -428,7 +428,16 @@ test('the owner can confirm a reviewed sales cohort without disclosing funding o
       cashBudgetThrough: stamp(instant.getTime() + 800 * day),
     });
     const ready = async () => (await db.query('select mintea_billing.renewal_sales_ready() as ready')).rows[0].ready;
+    const session = randomUUID();
+    await db.query("insert into auth.sessions (id, user_id, aal) values ($1, $2, 'aal1')", [session, owner]);
+    await db.exec(`select public.confirm_connect_plaid_retirement_monitor(public.sweep_connect_plaid_retirement());
+      select public.connect_closure_work('acknowledge', null)`);
+    const checkout = async (model = 'a'.repeat(64)) => (await db.query(
+      "select * from public.begin_connect_checkout($1, $2, $3, 'aal1', 'apple', 'annual', $4)",
+      [owner, home, session, model],
+    )).rows;
     assert.equal(await ready(), false);
+    assert.deepEqual(await checkout(), []);
     const check = checkConnectRenewals(plan, instant);
     assert.deepEqual(check.blockers, []);
     assert.ok(check.reviewId);
@@ -447,15 +456,52 @@ test('the owner can confirm a reviewed sales cohort without disclosing funding o
     await db.exec('rollback; update mintea_plaid_balance.policy set service_monthly_limit = 2');
     await db.exec(sql.replace(/rollback;\n$/, 'commit;\n'));
     assert.equal(await ready(), true);
+    await db.exec('set role authenticated');
+    await assert.rejects(checkout(), /permission denied/);
+    await db.exec('reset role');
+    await db.exec('set role service_role');
+    assert.deepEqual(await checkout('b'.repeat(64)), []);
+    await db.exec('reset role');
+    const originalScope = (await db.query('select mintea_billing.renewal_review_scope() as scope')).rows[0].scope;
+    await db.query(`
+      with subject as (
+        insert into mintea_billing.subjects (payer_id, household_id) values ($1,$2) returning id
+      )
+      insert into mintea_billing.checkouts (subject_id, household_id, membership_token, source, cadence, created_at, expires_at)
+      select subject.id, $2, m.membership_token, 'apple', 'annual',
+        statement_timestamp() - interval '2 hours', statement_timestamp() - interval '1 hour'
+      from subject join public.household_members m on m.user_id = $1
+    `, [outsider, otherHome]);
+    assert.equal((await db.query('select mintea_billing.renewal_review_scope() as scope')).rows[0].scope, originalScope);
+    assert.equal(await ready(), false);
+    assert.equal((await db.query('select mintea_billing.closure_sales_ready() as ready')).rows[0].ready, true);
+    assert.deepEqual(await checkout(), []);
+    await db.query("update mintea_billing.checkouts set released_at = statement_timestamp() where household_id = $1", [otherHome]);
+    assert.equal(await ready(), true);
     await assert.rejects(db.exec(sql), /newer or already recorded/);
     await db.exec('rollback');
+    await db.exec('update mintea_plaid_balance.policy set service_monthly_limit = 3');
+    assert.equal(await ready(), false);
+    assert.deepEqual(await checkout(), []);
+    await db.exec('update mintea_plaid_balance.policy set service_monthly_limit = 2');
+    assert.equal(await ready(), true);
     await db.exec('update mintea_billing.policy set checkout_enabled = false');
     assert.equal(await ready(), false);
+    assert.deepEqual(await checkout(), []);
     await db.exec('update mintea_billing.policy set checkout_enabled = true');
     assert.equal(await ready(), true);
     await db.exec(`update mintea_billing.monitor set renewal_as_of = statement_timestamp() - interval '2 hours',
       renewal_expires_at = statement_timestamp() - interval '1 hour'`);
     assert.equal(await ready(), false);
+    assert.deepEqual(await checkout(), []);
     assert.equal((await db.query('select issued from mintea_billing.budget')).rows[0].issued, 0);
+    assert.equal((await db.query('select count(*)::integer as holds from mintea_billing.checkouts where released_at is null')).rows[0].holds, 0);
+    await db.exec(`update mintea_billing.monitor set renewal_as_of = statement_timestamp(),
+      renewal_expires_at = statement_timestamp() + interval '1 hour'`);
+    await db.exec('set role service_role');
+    const [grant] = await checkout();
+    assert.ok(grant.checkout_id);
+    await db.exec('reset role');
+    assert.equal((await db.query('select issued from mintea_billing.budget')).rows[0].issued, 1);
   });
 });

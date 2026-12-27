@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { withLedgerFixture } from './local-ledger-fixture.mjs';
-import { fixtureConnectProviderWindows, reviewFixtureConnectOpening } from './local-ledger-connect-opening.mjs';
+import { fixtureConnectProviderWindows, reviewFixtureConnectOpening, reviewFixtureConnectRenewal } from './local-ledger-connect-opening.mjs';
 
 if (process.env.MINTEA_LOCAL_CONNECT_BILLING !== '1') {
   process.exitCode = 2;
@@ -11,6 +11,9 @@ if (process.env.MINTEA_LOCAL_CONNECT_BILLING !== '1') {
     insert into mintea_billing.policy (household_id, funded_through)
       select id, clock_timestamp() + interval '2 years' from public.households;
     update mintea_billing.budget set checkout_limit = 7 where singleton;
+    update mintea_plaid_balance.policy set enabled = true, household_monthly_limit = 2, service_monthly_limit = 14;
+    select public.confirm_connect_plaid_retirement_monitor(public.sweep_connect_plaid_retirement());
+    select public.connect_closure_work('acknowledge', null);
     ${fixtureConnectProviderWindows}
     ${reviewFixtureConnectOpening}
     create or replace function mintea_connect.paid_checkout_available(p_household_id uuid) returns boolean
@@ -20,8 +23,12 @@ if (process.env.MINTEA_LOCAL_CONNECT_BILLING !== '1') {
     declare disposable uuid;
     begin
       case p_action
-        when 'enable' then update mintea_billing.policy set checkout_enabled = true where household_id = p_id;
-        when 'pause' then update mintea_billing.policy set checkout_enabled = false where household_id = p_id;
+        when 'enable' then
+          update mintea_billing.policy set checkout_enabled = true where household_id = p_id;
+          ${reviewFixtureConnectRenewal}
+        when 'pause' then
+          update mintea_billing.policy set checkout_enabled = false where household_id = p_id;
+          ${reviewFixtureConnectRenewal}
         when 'promote' then update public.household_members set role = 'owner' where user_id = p_id;
         when 'demote' then update public.household_members set role = 'member' where user_id = p_id;
         when 'expire' then update mintea_billing.checkouts set created_at = created_at - interval '2 hours',
@@ -58,7 +65,7 @@ async function rehearse({ service, client, readers }) {
   const newcomer = await scope(readers.newcomer);
   const status = args => service.rpc('read_connect_billing', args).single().then(checked);
   const begin = (args, p_source, p_cadence = 'annual') =>
-    service.rpc('begin_connect_checkout', { ...args, p_source, p_cadence });
+    service.rpc('begin_connect_checkout', { ...args, p_source, p_cadence, p_model: 'a'.repeat(64) });
   const manage = (args, p_source) => service.rpc('read_connect_billing_owner', { ...args, p_source }).then(checked);
   const apply = body => service.rpc('apply_verified_connect_event', body).then(checked);
   const release = (args, p_checkout_id) => service.rpc('release_connect_checkout', { ...args, p_checkout_id }).then(checked);
@@ -132,11 +139,6 @@ async function rehearse({ service, client, readers }) {
   assert.equal((await status(owner)).coverage_ends_at, null);
   assert.equal((await manage(purchase.payer, purchase.source))[0].billing_subject, purchase.billing_subject);
   assert.equal(await apply({ ...active, p_event_id: 'fixture-resurrect', p_verified_at: stamp(clock + 5_000) }), false);
-  await admin('depart', purchase.payer.p_user_id);
-  assert.equal((await status(purchase.other)).status, 'free');
-  await admin('redact', purchase.payer.p_user_id);
-  assert.equal(await apply({ ...refund, p_event_id: 'fixture-detached', p_verified_at: stamp(clock + 6_000) }), false);
-
   await admin('enable', newcomer.p_household_id);
   const [abandoned] = checked(await begin(newcomer, 'stripe'));
   assert.equal(await release(purchase.other, abandoned.checkout_id), false);
@@ -147,5 +149,9 @@ async function rehearse({ service, client, readers }) {
   assert.equal(await apply({ ...active, p_billing_subject: abandoned.billing_subject, p_source: 'stripe',
     p_event_id: 'fixture-released', p_lineage: 'released-lineage', p_checkout_id: abandoned.checkout_id,
     p_purchased_at: stamp(Date.parse(abandoned.expires_at) - 60 * 60_000), p_verified_at: stamp(Date.now()) }), false);
+  await admin('depart', purchase.payer.p_user_id);
+  assert.equal((await status(purchase.other)).status, 'free');
+  await admin('redact', purchase.payer.p_user_id);
+  assert.equal(await apply({ ...refund, p_event_id: 'fixture-detached', p_verified_at: stamp(clock + 6_000) }), false);
   console.log('Connect billing routes preserve household scope, paid terms and reserved checkout across real PostgreSQL transactions and PostgREST.');
 }

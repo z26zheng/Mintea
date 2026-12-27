@@ -346,7 +346,7 @@ end;
 $$;
 
 create function public.begin_connect_checkout(
-  p_user_id uuid, p_household_id uuid, p_session_id uuid, p_aal text, p_source text, p_cadence text
+  p_user_id uuid, p_household_id uuid, p_session_id uuid, p_aal text, p_source text, p_cadence text, p_model text
 ) returns table (billing_subject uuid, checkout_id uuid, expires_at timestamptz)
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -360,8 +360,12 @@ begin
   select b.reviewed_checkout_through into reviewed_end from mintea_billing.budget b where b.singleton for update;
   perform 1 from mintea_billing.policy p where p.household_id = p_household_id for update;
   if mintea_billing.checkout_available(p_household_id) is not true then return; end if;
-  -- Bank readiness locked the current provider window. Recheck the exact
-  -- reviewed window and the advertised checkout lease under both locks.
+  -- Check the current approval after locking the checkout budget, household,
+  -- and provider window. The preceding Edge check may have expired in flight.
+  if to_regclass('mintea_billing.monitor') is null then return; end if;
+  perform 1 from mintea_billing.monitor where singleton for share;
+  perform 1 from mintea_plaid_balance.policy where singleton for share;
+  if public.connect_sales_funded(p_user_id, p_household_id, p_session_id, p_aal, p_model) is not true then return; end if;
   started := clock_timestamp();
   if reviewed_end is null or started + interval '60 minutes' > reviewed_end
     or mintea_billing.opening_is_funded(p_household_id) is not true then return; end if;
@@ -855,7 +859,7 @@ $$;
 
 revoke all on all functions in schema mintea_billing from public, anon, authenticated, service_role;
 revoke all on function public.read_connect_billing(uuid,uuid,uuid,text),
-  public.begin_connect_checkout(uuid,uuid,uuid,text,text,text),
+  public.begin_connect_checkout(uuid,uuid,uuid,text,text,text,text),
   public.release_connect_checkout(uuid,uuid,uuid,text,uuid),
   public.read_connect_billing_owner(uuid,uuid,uuid,text,text),
   public.read_connect_pending_checkout(uuid,uuid,uuid,text),
@@ -866,7 +870,7 @@ revoke all on function public.read_connect_billing(uuid,uuid,uuid,text),
   public.apply_verified_connect_event(text,text,text,text,uuid,uuid,uuid,text,text,timestamptz,timestamptz,timestamptz,timestamptz,boolean,jsonb,timestamptz,jsonb)
   from public, anon, authenticated, service_role;
 grant execute on function public.read_connect_billing(uuid,uuid,uuid,text),
-  public.begin_connect_checkout(uuid,uuid,uuid,text,text,text),
+  public.begin_connect_checkout(uuid,uuid,uuid,text,text,text,text),
   public.release_connect_checkout(uuid,uuid,uuid,text,uuid),
   public.read_connect_billing_owner(uuid,uuid,uuid,text,text),
   public.read_connect_pending_checkout(uuid,uuid,uuid,text),

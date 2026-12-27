@@ -71,8 +71,8 @@ export async function billingAction(req: Request, service: Service): Promise<Res
   const pending = () => db.one<Pending>('read_connect_pending_checkout', scope);
   const owner = () => db.one<Owner>('read_connect_billing_owner', ownerArgs);
   const providerReady = source === 'stripe' ? Boolean(stripe) : stores.available(source);
+  const model = get('MINTEA_CONNECT_COST_MODEL');
   const sales = async () => {
-    const model = get('MINTEA_CONNECT_COST_MODEL');
     return Boolean(providerReady && get('MINTEA_CONNECT_' + source.toUpperCase() + '_SALES') === 'true' &&
       permitsPaidPlaidEnrollment('production', get) && model && /^[0-9a-f]{64}$/.test(model) &&
       await db.check('connect_sales_funded', { ...scope, p_model: model }));
@@ -139,7 +139,7 @@ export async function billingAction(req: Request, service: Service): Promise<Res
     }
     const term = previous?.cadence ?? cadence;
     if (term !== 'monthly' && term !== 'annual') throw conflict();
-    const grant = previous ?? await db.one<Checkout>('begin_connect_checkout', { ...ownerArgs, p_cadence: term });
+    const grant = previous ?? await db.one<Checkout>('begin_connect_checkout', { ...ownerArgs, p_cadence: term, p_model: model });
     if (!grant || !isUuid(grant.billing_subject) || !isUuid(grant.checkout_id)) throw conflict();
     // The idempotency key for a lost initial hosted response is this same
     // checkout ID. Never create a replacement while a payment is uncertain.

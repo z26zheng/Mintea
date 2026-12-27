@@ -10,6 +10,7 @@ const fixtureSql = `
     from public.households;
   update mintea_billing.policy set checkout_enabled = true;
   update mintea_billing.budget set checkout_limit = 12 where singleton;
+  update mintea_plaid_balance.policy set enabled = true, household_monthly_limit = 2, service_monthly_limit = 24;
   ${fixtureConnectProviderWindows}
   ${reviewFixtureConnectOpening}
   create or replace function mintea_connect.paid_checkout_available(p_household_id uuid) returns boolean
@@ -56,7 +57,7 @@ test('a departing payer can be reconciled after deletion, and a refund alone nev
       p_household_id: checked(await service.from('profiles').select('household_id').eq('id', reader.id).single()).household_id,
     });
     const begin = async (reader, p_source) => service.rpc('begin_connect_checkout', {
-      ...await scope(reader), p_source, p_cadence: 'monthly',
+      ...await scope(reader), p_source, p_cadence: 'monthly', p_model: 'a'.repeat(64),
     }).then(checked);
     const status = async reader => service.rpc('read_connect_billing', await scope(reader)).single().then(checked);
     const work = (p_action, p_lease = null) => service.rpc('connect_closure_work', { p_action, p_lease });
@@ -64,7 +65,12 @@ test('a departing payer can be reconciled after deletion, and a refund alone nev
     const apply = event => service.rpc('apply_verified_connect_event', event).then(checked);
     assert.equal(await admin('operational', owner.id), false);
     assert.ok((await client(owner).rpc('connect_closure_work', { p_action: 'claim', p_lease: null })).error);
-    assert.deepEqual(await ok('check'), { ready: 0, working: 0, review: 0, unsettled: 0 });
+    const emptyQueue = { ready: 0, working: 0, review: 0, unsettled: 0 };
+    assert.deepEqual(await ok('check'), emptyQueue);
+    const sweptAt = checked(await service.rpc('sweep_connect_plaid_retirement'));
+    assert.equal(checked(await service.rpc('confirm_connect_plaid_retirement_monitor', { p_swept_at: sweptAt })), true);
+    assert.deepEqual(await ok('acknowledge'), emptyQueue);
+    assert.equal(await admin('operational', owner.id), true);
     await admin('enable-member', member.id);
     const [web] = await begin(owner, 'stripe');
     const time = Date.now();
