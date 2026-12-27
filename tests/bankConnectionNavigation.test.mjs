@@ -7,6 +7,7 @@ import { bankConnectionLabels } from '../apps/mintea/lib/bankConnectionLabels.ts
 import { bankConnectionsHref, createBankConnectionIntent, simplefinAccessLabel, simplefinImportHref } from '../apps/mintea/lib/bankConnectionNavigation.ts';
 import { settingsBankDisconnectKey } from '../apps/mintea/components/settings/settingsMutations.ts';
 import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
+import { deviceLockCoversSession } from '../apps/mintea/lib/deviceLockState.ts';
 
 const reader = { userId: 'reader', householdId: 'current-home' };
 const source = readFileSync(new URL('../apps/mintea/components/settings/BankSettings.tsx', import.meta.url), 'utf8');
@@ -85,20 +86,23 @@ function bankPanel() {
   };
   const exchange = { read: () => data.latestExchangeReview, isEnrollmentPaused: () => false };
   const modules = {
-    react: { Fragment: 'Fragment', useRef: () => ({ current: null }), useLayoutEffect: (effect) => { layout = effect; },
+    react: { Fragment: 'Fragment', useId: () => 'refresh-balance-guidance', useRef: () => ({ current: null }), useLayoutEffect: (effect) => { layout = effect; },
       useState(initial) {
         const slot = cursor++;
         if (!(slot in state)) state[slot] = initial;
         return [state[slot], (next) => { state[slot] = next; }];
       } },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { Text: 'Text', View: 'View' },
+    'react-native': { Text: 'Text', View: 'View', Platform: { OS: 'web' } },
     'expo-router': { useIsFocused: () => data.focused, useNavigation: () => ({ isFocused: () => data.focused }) },
     '@tanstack/react-query': { useIsMutating: () => 0, useQuery: ({ queryKey }) =>
       queryKey[0] === 'items' ? data.items : queryKey[0] === 'profile' ? data.profile : {} },
     '@mintea/core': { queryKeys: { plaidItems: ['items'] }, profileQuery: () => ({ queryKey: ['profile'] }) },
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: data.userId } }, isCurrentSession: () => true }) },
     '../../lib/accountDisambiguation': { accountTypeLabels },
+    '../../lib/accountAccessBoundary': { useAccountAccess: () => null },
+    '../../lib/deviceLock': { useDeviceLock: () => null },
+    '../../lib/deviceLockState': { deviceLockCoversSession },
     '../../lib/bankConnectionLabels': { bankConnectionLabels },
     '../../lib/bankConnectionNavigation': { bankConnectionIntent, simplefinAccessLabel, simplefinImportHref },
     '../../lib/routeModal': { useRouteModal: () => (...args) => modals.push(args) },
@@ -114,6 +118,7 @@ function bankPanel() {
       statementAccountGuidance: 'Choose the matching account.' },
     '../ConnectionHealth': {}, '../SimplefinConnection': { SimplefinConnection: 'SimplefinConnection' },
     '../../lib/usePlaidConnect': { plaidExchangeReviewBusy: (review) => ['exchanging', 'recovering'].includes(review?.phase),
+      usePlaidConnect: () => ({ retryConfirmation: () => assert.fail('Navigation must not retry a bank exchange') }),
       usePlaidExchangeReview: () => ({ review: data.exchangeReview, store: exchange }) },
     './SavedBankAuthorization': { SavedBankAuthorization: 'SavedBankAuthorization', bankConnectionSnapshot: JSON.stringify },
   };
@@ -173,7 +178,7 @@ test('Bank settings opens the SimpleFIN status shortcut without overlooking an u
 });
 
 test('an unresolved Plaid decision or unavailable item list still allows scoped Bridge management', () => {
-  for (const phase of ['pending', 'unconfirmed', 'saved', 'exchanging', 'recovering']) {
+  for (const phase of ['pending', 'unconfirmed', 'saved', 'awaiting-confirmation', 'exchanging', 'recovering']) {
     const panel = bankPanel();
     panel.data.exchangeReview = panel.data.latestExchangeReview = { phase, differentBank: 'pending' };
     panel.data.items = { isError: true, isSuccess: false };
