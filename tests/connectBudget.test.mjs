@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { checkConnectBudget, connectBudgetExample, connectBudgetSnapshotSql, connectBudgetSql } from '../scripts/pricing/connect-budget.mjs';
 import { reviewExample, scenarioId } from '../scripts/pricing/decision.mjs';
+import { fixtureOperations } from './support/pricingOperations.mjs';
 import { connectPilot, connectionCapacity, example } from '../scripts/pricing/households.mjs';
 import { randomUUID } from 'node:crypto';
 import { reviewFixtureConnectRenewal } from '../scripts/local-ledger-connect-opening.mjs';
@@ -17,16 +18,16 @@ const dayMs = 86400000;
 
 function launch(at = now) {
   const scenario = { ...example, ...connectPilot, households: 3, paying: 1, unsettledItemCap: 2,
-    iosFeePct: 15, itemUsd: 0.05, callUsd: 0.01, fixedUsd: 0.05, extraSupportUsd: 0.02,
+    iosFeePct: 15, itemUsd: 0.05, callUsd: 0.01, fixedUsd: 0.10, paidServiceUsd: 0.10, extraSupportUsd: 0.02,
     acquisitionUsd: 0.05, reserveBudgetUsd: 100 };
   const opening = { minimumPaidServiceDays: 28, otherUnsettledItems: 0 };
   const day = asDay(at);
   const evidence = Object.fromEntries(Object.keys(reviewExample).map(key => [key, day]));
   evidence.reviewedScenario = scenarioId(scenario, opening);
   return {
-    scenario, opening, evidence, expectedRelease: backendRelease,
+    scenario, opening, evidence, operations: fixtureOperations(), expectedRelease: backendRelease,
     plan: {
-      checkoutLimit: 1, additionalHouseholds: 0, providerExistingItems: 0, providerUnresolvedItems: 0,
+      checkoutLimit: 1, otherMonthlyUsd: 0, otherUnpaidUsd: 0, additionalHouseholds: 0, providerExistingItems: 0, providerUnresolvedItems: 0,
       providerNewItemCapacity: 4, otherProjectBalanceCalls: 0, otherServiceBalanceCalls: 0,
       salesThrough: iso(new Date(at.getTime() + dayMs / 2)), lateApprovalReserveUsd: 1, billableUtcBuckets: 1,
       feesPct: { appleMonthly: 15, appleAnnual: 15, googleMonthly: 15, googleAnnual: 15, stripeMonthly: 11, stripeAnnual: 6 },
@@ -110,6 +111,13 @@ test('run-off can pass and follows a payout lag longer than the sold annual hori
 test('fresh private inputs cannot bypass approved contract, usage and funding evidence', () => {
   assert.equal(checkConnectBudget(connectBudgetExample, now).pass, false);
   for (const [change, blocker] of [
+    [input => { input.operations = null; }, 'invalid_operating_budget'],
+    [input => { input.operations.seats = 2; }, 'underfunded_operations'],
+    [input => { input.operations.setupDueUsd = 1; }, 'underfunded_operations'],
+    [input => { input.plan.otherUnpaidUsd = 0.01; }, 'underfunded_operations'],
+    [input => { input.plan.otherMonthlyUsd = 0.01; }, 'underfunded_operations'],
+    [input => { input.operations.invocations = 0; }, 'unverified_operating_costs'],
+    [input => { input.approval.sources.loadTest = null; }, 'unapproved_launch_evidence'],
     [input => { input.approval.kind = 'hypothetical'; }, 'unapproved_launch_evidence'],
     [input => { input.approval.sources.rates = null; }, 'unapproved_launch_evidence'],
     [input => { input.approval.approvedOn = '2026-12-28'; }, 'unapproved_launch_evidence'],

@@ -242,13 +242,22 @@ node scripts/pricing.mjs --sql-free-rollout > "$FREE_DIR/snapshot.sql"
 psql -XqAt -v ON_ERROR_STOP=1 -f "$FREE_DIR/snapshot.sql" > "$FREE_DIR/exposure.json"
 ```
 
-Verify the enrollment and receipt worksheets against that inventory. Then
-combine the five private files.
+Verify enrollment, receipt usage and [operating expenses](OPERATING_COSTS.md)
+against that inventory. Generate `node scripts/pricing.mjs --example-operations`
+into `$FREE_DIR/operations.json` and replace the illustrative values. For
+`--report-operations`, use the funded household count, zero payers and a
+three-month payout period. Use the smaller of the household count and the
+sum of legacy, pending and new Item limits as `checkoutLimit` to budget
+incremental bank traffic. This reserves capacity only. Free has no checkout.
+The rollout digest binds the numeric worksheet, prices and snapshot. Cover
+at least `busy.fixedUsd` in fixed costs, `busy.receiptUsd` in the receipt
+worksheet and `busy.pendingCostsUsd` **in addition** to outstanding provider
+invoices. Combine the six private files.
 
 ```sh
 jq -s --arg revision "$EXPECTED_REVISION" \
-  '{plan: .[0], providerBudget: .[1], snapshot: .[2], enrollment: .[3], receiptBudget: .[4], expectedRevision: $revision}' \
-  "$FREE_PLAN" "$PROVIDER_BUDGET" "$FREE_DIR/exposure.json" "$ENROLLMENT" "$RECEIPT_BUDGET" > "$FREE_DIR/rollout-input.json"
+  '{plan: .[0], providerBudget: .[1], snapshot: .[2], enrollment: .[3], receiptBudget: .[4], operations: .[5].operations, expectedRevision: $revision}' \
+  "$FREE_PLAN" "$PROVIDER_BUDGET" "$FREE_DIR/exposure.json" "$ENROLLMENT" "$RECEIPT_BUDGET" "$FREE_DIR/operations.json" > "$FREE_DIR/rollout-input.json"
 ```
 
 The read-only query collects the inventory, household count, policy limits,
@@ -320,8 +329,8 @@ node scripts/pricing.mjs --report-free-rollout < "$FREE_DIR/rollout-input.json" 
 
 `cashFundedRemainingRegistrations` subtracts existing households, possible
 Family separations and commitments outside the signup limit.
-`remainingRegistrationsWithinPlan` also respects the reviewed household
-count. `additionalRegistrationSlots` shows the room beyond the larger of
+Both cash and registration counts stop at the reviewed household limit.
+Reprice the next tier and verify performance before increasing capacity. `additionalRegistrationSlots` shows the room beyond the larger of
 the live and planned allowances. Check `liveSlotsToCut` and
 `plannedSlotsToCut` if either allowance exceeds the funded plan. If
 `existingObligationsCovered` is false, fund current obligations before

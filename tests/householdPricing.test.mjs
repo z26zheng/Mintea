@@ -576,7 +576,7 @@ test('the offline Connect calculator and CLI share the public launch example wit
   assert.match(code, /const isCustom = false/);
   assert.equal(input.scenario.monthlyBillableCallsCap, 2);
   assert.equal(input.scenario.includedCalls, 1);
-  assert.equal(evaluate(input.scenario).base.profitUsd.toFixed(2), '1027.42');
+  assert.equal(evaluate(input.scenario).base.profitUsd.toFixed(2), '560.36');
   assert.doesNotMatch(built.stdout, /ratesReviewedOn|fetch\(|localStorage|sessionStorage|XMLHttpRequest|<script src/);
 });
 
@@ -866,7 +866,7 @@ test('a CRLF checkout generates the same executable offline calculator and inlin
   const root = mkdtempSync(join(tmpdir(), 'mintea-pricing-crlf-'));
   t.after(() => rmSync(root, { force: true, recursive: true }));
   mkdirSync(join(root, 'pricing'));
-  for (const file of ['pricing.mjs', 'pricing/decision.mjs', 'pricing/households.mjs', 'pricing/provider-comparison.mjs', 'pricing/calculator.html', 'pricing/calculator.js']) {
+  for (const file of ['pricing.mjs', 'pricing/decision.mjs', 'pricing/households.mjs', 'pricing/operations.mjs', 'pricing/provider-comparison.mjs', 'pricing/calculator.html', 'pricing/calculator.js']) {
     const source = readFileSync(new URL('../scripts/' + file, import.meta.url), 'utf8');
     writeFileSync(join(root, file), source.replace(/\r?\n/g, '\r\n'));
   }

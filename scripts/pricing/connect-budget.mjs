@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { checkConnectPilot, reviewExample } from './decision.mjs';
+import { operatingCoverage, operatingVersion } from './operations.mjs';
 import { budgetIssues, connectPilotCode, connectionCapacity, evaluate, openingCostIssues,
   runoffAssumptions, validateOpening, validateScenario } from './households.mjs';
 
@@ -15,7 +16,7 @@ const sourcePattern = /^[A-Za-z][A-Za-z0-9_.-]{2,79}$/;
 const feeFields = ['appleMonthly', 'appleAnnual', 'googleMonthly', 'googleAnnual', 'stripeMonthly', 'stripeAnnual'];
 const countFields = ['checkoutLimit', 'additionalHouseholds', 'providerExistingItems', 'providerUnresolvedItems',
   'providerNewItemCapacity', 'otherProjectBalanceCalls', 'otherServiceBalanceCalls'];
-const sourceFields = ['approval', 'rates', 'inventory', 'cohorts', 'funding', 'limits', 'coverage'];
+const sourceFields = ['approval', 'rates', 'inventory', 'cohorts', 'funding', 'limits', 'coverage', 'operations', 'loadTest'];
 const stateCounts = ['issued', 'checkouts', 'subscriptions', 'balanceAttempts', 'enabledSalesPolicies',
   'readyHouseholds', 'households', 'familySeparationSlots', 'legacyItems', 'unresolvedItems',
   'pilotSpent', 'pilotReceipts', 'legacyDispatchHeadroom', 'paidReservedDispatches'];
@@ -24,8 +25,8 @@ const stateFlags = ['hasBudgetReview', 'pilotEnabled', 'balanceEnabled'];
 
 const blank = fields => Object.fromEntries(fields.map(field => [field, null]));
 export const connectBudgetExample = Object.freeze({
-  scenario: null, opening: null, evidence: reviewExample, snapshot: null, expectedRelease: null,
-  plan: { ...blank(countFields), salesThrough: null, lateApprovalReserveUsd: null, billableUtcBuckets: null, feesPct: blank(feeFields) },
+  scenario: null, opening: null, operations: null, evidence: reviewExample, snapshot: null, expectedRelease: null,
+  plan: { ...blank(countFields), otherMonthlyUsd: null, otherUnpaidUsd: null, salesThrough: null, lateApprovalReserveUsd: null, billableUtcBuckets: null, feesPct: blank(feeFields) },
   approval: { kind: null, approvedOn: null, sources: blank(sourceFields) },
 });
 
@@ -52,7 +53,7 @@ function sorted(value) {
 }
 
 function reviewId(input) {
-  return createHash('sha256').update(JSON.stringify(['mintea-initial-connect-budget-v4', connectPilotCode, sorted(input)])).digest('hex');
+  return createHash('sha256').update(JSON.stringify(['mintea-initial-connect-budget-v5', operatingVersion, connectPilotCode, sorted(input)])).digest('hex');
 }
 
 function validSnapshot(snapshot) {
@@ -75,6 +76,8 @@ function planValid(plan) {
   const lateReserve = plan?.lateApprovalReserveUsd;
   return hasFields(plan, Object.keys(connectBudgetExample.plan)) &&
     countFields.every(key => count(plan[key])) && cap(plan.checkoutLimit) &&
+    [plan.otherMonthlyUsd, plan.otherUnpaidUsd].every(value =>
+      Number.isFinite(value) && value >= 0 && value <= 1e9 && Number(value.toFixed(4)) === value) &&
     Number.isFinite(utcStamp(plan.salesThrough)) && [1, 2, 3].includes(plan.billableUtcBuckets) &&
     Number.isFinite(lateReserve) && lateReserve >= 0 && lateReserve <= 1e9 &&
     Number(lateReserve.toFixed(2)) === lateReserve &&
@@ -199,7 +202,8 @@ export function checkConnectBudget(input, now = new Date(), approvedId) {
   if (!matching(releasePattern, expectedRelease) || expectedRelease.slice(0, 14) < minimumRelease ||
       snapshot.state.backendRelease !== expectedRelease) blockers.push('unverified_backend_release');
   const cost = checkConnectPilot(scenario, evidence, now, opening);
-  blockers.push(...cost.blockers);
+  blockers.push(...cost.blockers, ...operatingCoverage(input.operations, scenario, input.plan.checkoutLimit,
+    input.plan.otherMonthlyUsd, input.plan.otherUnpaidUsd));
   if (!approved(approval, now, evidence, snapshot)) blockers.push('unapproved_launch_evidence');
   blockers.push(...commitmentIssues(input, now));
   let lateApprovalReserveRequiredUsd;

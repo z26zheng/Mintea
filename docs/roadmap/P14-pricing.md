@@ -30,11 +30,23 @@ Compare [additional providers](../CONNECT_STRATEGY.md#when-does-a-second-connect
 and [refresh packs](../CONNECT_STRATEGY.md#why-skip-refresh-bundles) separately.
 
 At 10,000 households and 1,000 payers, the current illustrative offer
-earns $1,027.42 per month at expected use and loses $142.97 at full
-use under stress. A simultaneous opening loses $942.97. The steady-state
-model requires 1,500 payers for both margins. These are modeled outcomes.
+earns $560.36 per month at expected use and loses $610.03 at full
+use under stress. A simultaneous opening loses $1,410.03. The steady-state
+model requires 2,200 payers for both margins. These are modeled outcomes.
 No public competitor price establishes Mintea's private cost.
 Check the [full assumptions](../CONNECT_STRATEGY.md#model-decisions).
+
+**Infrastructure and operating expenses are a release dependency.** The
+[operating worksheet](../OPERATING_COSTS.md) estimates $945.33 in a
+typical month and reserves $1,067.06 in a busy month. It covers Vercel
+Pro, Supabase compute, storage, egress, email, monitoring, mobile builds,
+annual store fees, security, insurance and maintenance labor. Verify the
+rate card, actual invoices and load-test capacity before admitting anyone.
+Use `--example-operations` and `--report-operations` to review the workload
+separately. The Connect approval digest covers the worksheet and references
+to the supporting evidence. Recheck after any tier or usage change.
+Older comparison examples with $600 flat overhead remain historical
+benchmarks. Use the current Connect calculation to decide whether to launch.
 
 The server and three clients implement the guarded household offer.
 [Payment setup](../CONNECT_BILLING.md) still requires commercial access,
@@ -520,6 +532,10 @@ their own service and acquisition costs. At the example rates, 1,001 subscribers
 with a 50% web share and $0.50 extra service cost per web buyer need $10,728.47
 for that mix. The 501-web-buyer allocation sets the mix amount. Fund
 $11,478.47 because all 1,001 buyers can choose web.
+When buyers choose the channel, fund the most expensive whole-household
+allocation, including mixes between the endpoints. Replacement starts round
+up separately on routes with different acquisition rates. Reserve other
+unallocated starts at the more expensive route.
 The cash target rounds up to the nearest $0.0001 the budget accepts. Review
 the zero-sales costs before committing to a channel. Free rollout uses its
 [own caps and inventory](#fund-the-free-launch).
@@ -878,7 +894,7 @@ using $0.25 per login, $0.08 per call, 15% store fees, $4 acquisition,
 4% deductions, $0.25 additional support under stress and 3,000 possible
 extra billed logins, the 10% case fails both cadence checks. The 2% case
 passes. Review this result with `--report-connect-budget` and obtain a fresh
-v4 budget digest. See [first cohort approval](../CONNECT_BILLING.md#approve-the-first-cohort).
+v5 budget digest. See [first cohort approval](../CONNECT_BILLING.md#approve-the-first-cohort).
 
 For cash, count the initial starts, the other starts entered and the higher
 of the recurring forecast across later months and the

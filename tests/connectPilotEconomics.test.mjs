@@ -12,7 +12,13 @@ const run = (flag, input) => spawnSync(process.execPath, ['scripts/pricing.mjs',
 
 test('Connect research funds two possible attempts for one success and reproduces downside sensitivities', () => {
   const sample = JSON.parse(run('--example-connect').stdout);
-  assert.deepEqual(sample.scenario, plan);
+  // Retain the old flat-overhead sensitivities below as a control. The
+  // published Connect worksheet now budgets the full operating envelope.
+  assert.deepEqual(sample.scenario, { ...plan, fixedUsd: 1062.42, otherProviderUsd: 4.64, pendingCostsUsd: 114.24 });
+  const projected = evaluate(sample.scenario);
+  assert.equal(projected.base.profitUsd.toFixed(2), '560.36');
+  assert.equal(projected.stress.profitUsd.toFixed(2), '-610.03');
+  assert.equal(projected.stress.targetPaying, 2200);
   assert.equal(plan.includedCalls, 1);
   assert.equal(plan.monthlyBillableCallsCap, 2);
   assert.equal(run('--check-connect', sample).status, 1);

@@ -7,13 +7,16 @@ import {
   example, freeBankLimitsExample, freeExample, openingExample, validateOpening, validateScenario, validateFreeScenario,
   webCostExample, webRates,
 } from './pricing/households.mjs';
+import { operatingExample, projectOperations, applyOperations } from './pricing/operations.mjs';
 import { providerComparisonExample, compareProviderCosts } from './pricing/provider-comparison.mjs';
 import { checkConnectPilot, checkEconomics, checkFreeLaunch, reviewExample, freeReviewExample, scenarioId, freeScenarioId } from './pricing/decision.mjs';
 
-const usage = 'Use --example-connect and --check-connect to check the launch bundle. For an initial checkout budget, use --example-connect-budget, --sql-connect-snapshot, --report-connect-budget, --id-connect-budget, or --sql-connect-budget with the privately approved fingerprint. Use --html-connect for the offline pilot calculator or --example, --example-free, --example-web or --html for comparisons. To compare bank feeds, use --example-providers and --report-providers. For optional live balance packs, use --example-refresh-pack and --report-refresh-pack. For web pricing research, pipe the private web scenario to --report-web. To combine Apple, Play and web, use --example-mix and --report-mix. To test separate channel assumptions, use --example-channel-downside and --report-channel-downside. With a private scenario on standard input, use --check, --check-opening, --report, --id, --html-input, --check-free, --report-free, or --id-free. To size free bank linking, use --example-free-bank-capacity and --report-free-bank-capacity. For a deployed free rollout, use --example-provider-budget, --example-enrollment, --example-receipt-budget, --sql-free-rollout, --id-free-rollout, --check-free-rollout or --report-free-rollout.';
+const usage = 'Use --example-operations and --report-operations to estimate shared infrastructure and overhead. Use --example-connect and --check-connect to check the launch bundle. For an initial checkout budget, use --example-connect-budget, --sql-connect-snapshot, --report-connect-budget, --id-connect-budget, or --sql-connect-budget with the privately approved fingerprint. Use --html-connect for the offline pilot calculator or --example, --example-free, --example-web or --html for comparisons. To compare bank feeds, use --example-providers and --report-providers. For optional live balance packs, use --example-refresh-pack and --report-refresh-pack. For web pricing research, pipe the private web scenario to --report-web. To combine Apple, Play and web, use --example-mix and --report-mix. To test separate channel assumptions, use --example-channel-downside and --report-channel-downside. With a private scenario on standard input, use --check, --check-opening, --report, --id, --html-input, --check-free, --report-free, or --id-free. To size free bank linking, use --example-free-bank-capacity and --report-free-bank-capacity. For a deployed free rollout, use --example-provider-budget, --example-enrollment, --example-receipt-budget, --sql-free-rollout, --id-free-rollout, --check-free-rollout or --report-free-rollout.';
 const renewalUsage = ' For renewal runway, use --example-connect-renewals, --sql-connect-renewals, --check-connect-renewals, or --sql-review-connect-renewals with the approved review ID.';
 const sample = { scenario: example, opening: openingExample, evidence: reviewExample };
-const connectExample = { ...example, ...connectPilot, lossesPct: 4, worstLossesPct: 4, extraSupportUsd: 0.25 };
+const connectDefaults = { ...example, ...connectPilot, lossesPct: 4, worstLossesPct: 4, extraSupportUsd: 0.25,
+  fixedUsd: 0, pendingCostsUsd: 0, otherProviderUsd: 0 };
+const connectExample = applyOperations(connectDefaults, operatingExample);
 
 async function readPrivateJson() {
   if (process.stdin.isTTY) throw new Error('Provide the private scenario through standard input.');
@@ -52,10 +55,12 @@ function html(scenario, custom, opening = openingExample) {
   // dates cannot be set here and the output cannot grant any entitlement.
   const code = [
     source('households.mjs'),
+    source('operations.mjs'),
     source('provider-comparison.mjs'),
     'const initial = ' + JSON.stringify(scenario) + ';',
     'const initialOpening = ' + JSON.stringify(opening) + ';',
     'const isCustom = ' + String(custom) + ';',
+    'const itemizeByDefault = ' + String(scenario === connectExample) + ';',
     source('calculator.js'),
   ].join('\n');
   const hash = createHash('sha256').update(code).digest('base64');
@@ -69,6 +74,19 @@ async function main() {
     case '--example':
       console.log(JSON.stringify(sample, null, 2));
       return;
+    case '--example-operations':
+      console.log(JSON.stringify({ households: example.households, paying: example.paying,
+        checkoutLimit: example.households, payoutLagMonths: example.payoutLagMonths, operations: operatingExample }, null, 2));
+      return;
+    case '--report-operations': {
+      const data = await readPrivateJson();
+      const fields = ['households', 'paying', 'checkoutLimit', 'payoutLagMonths', 'operations'];
+      if (!data || Object.keys(data).length !== fields.length || !fields.every(key => Object.hasOwn(data, key))) {
+        throw new Error('Enter only the inputs from the operating example.');
+      }
+      console.log(JSON.stringify(projectOperations(data.operations, data), null, 2));
+      return;
+    }
     case '--example-connect':
       console.log(JSON.stringify({ ...sample, scenario: connectExample }, null, 2));
       return;

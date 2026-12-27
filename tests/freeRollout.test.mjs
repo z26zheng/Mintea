@@ -5,6 +5,7 @@ import { release } from '../scripts/verify-production-readiness.mjs';
 import { freeReviewExample, freeScenarioId } from '../scripts/pricing/decision.mjs';
 import { checkFreeRollout, enrollmentExample, freeRolloutId, receiptBudgetExample } from '../scripts/pricing/free-rollout.mjs';
 import { providerBudgetExample } from '../scripts/pricing/provider-exposure.mjs';
+import { fixtureOperations } from './support/pricingOperations.mjs';
 import { freeExample } from '../scripts/pricing/households.mjs';
 
 const now = new Date('2026-12-27T16:52:51Z');
@@ -33,6 +34,7 @@ function inputFor(date = now, plan = scenario) {
       },
     },
     expectedRevision: revision,
+    operations: fixtureOperations(),
     enrollment: { snapshotUtc: stamp, mode: 'paused', remainingRegistrations: 0, pendingHouseholds: 0 },
     receiptBudget: {
       snapshotUtc: stamp, plannedRemainingBytes: 300, outsideLedgerBytes: 10, storageBudgetBytes: 800,
@@ -65,6 +67,25 @@ function inputFor(date = now, plan = scenario) {
     },
   };
 }
+
+test('a public Free rollout binds operating usage, actual receipt funding and existing unpaid invoices', () => {
+  const input = inputFor();
+  const original = review(input);
+  assert.equal(checked(input).freeRolloutPass, true);
+  assert.ok(checked({ ...input, operations: null }).blockers.includes('invalid_operating_budget'));
+  assert.ok(checkFreeRollout({ ...original,
+    operations: { ...input.operations, publicLoads: 2 } }, now).blockers.includes('reviewedRollout'));
+  assert.ok(checked({ ...input, operations: { ...input.operations, otherFixedUsd: 600 } })
+    .blockers.includes('underfunded_operations'));
+  const receipts = { ...input.operations, receiptMb: 4000 };
+  assert.ok(checked({ ...input, operations: receipts }).blockers.includes('underfunded_receipt_usage'));
+  const pending = inputFor(now, { ...scenario, pendingCostsUsd: 5 });
+  pending.operations.setupDueUsd = 4;
+  pending.providerBudget.outstandingCostsUsd = 1;
+  assert.equal(checked(pending).freeRolloutPass, true);
+  pending.providerBudget.outstandingCostsUsd = 1.0001;
+  assert.deepEqual(checked(pending).blockers, ['underfunded_operations']);
+});
 
 test('checks every exposure separately at the funded bounds in the same free scenario', () => {
   const gate = inputFor();
@@ -143,11 +164,11 @@ test('private rollout capacity accounts for Family splits, outside commitments a
   const enrollment = { ...gate.enrollment, mode: 'limited', remainingRegistrations: 2, pendingHouseholds: 1 };
   const report = reported({ ...gate, snapshot, enrollment });
   assert.deepEqual(report, { freeRolloutPass: true, blockers: [], capacity: {
-    maxFundedHouseholds: 296, reviewedHouseholdLimit: 31,
+    maxFundedHouseholds: 31, reviewedHouseholdLimit: 31,
     existingHouseholds: 25, familySeparationSlots: 2, pendingHouseholds: 1,
     reserveCoversFixedObligations: true, existingObligationsCovered: true,
     liveRemainingRegistrations: 1, plannedRemainingRegistrations: 2,
-    cashFundedRemainingRegistrations: 268, remainingRegistrationsWithinPlan: 3,
+    cashFundedRemainingRegistrations: 3, remainingRegistrationsWithinPlan: 3,
     additionalRegistrationSlots: 1, liveSlotsToCut: 0, plannedSlotsToCut: 0,
   } });
 
@@ -464,7 +485,7 @@ test('rollout CLI prints just the decision and fixed blocker names', () => {
   assert.deepEqual(JSON.parse(check.stdout), { freeRolloutPass: true, blockers: [] });
   const report = cli('--report-free-rollout', review(gate));
   assert.equal(report.status, 0);
-  assert.equal(JSON.parse(report.stdout).capacity.maxFundedHouseholds, 296);
+  assert.equal(JSON.parse(report.stdout).capacity.maxFundedHouseholds, 31);
   assert.doesNotMatch(report.stdout, new RegExp(gate.expectedRevision));
   const unreviewed = cli('--report-free-rollout', gate);
   assert.equal(unreviewed.status, 1);

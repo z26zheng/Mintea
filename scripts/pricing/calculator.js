@@ -97,6 +97,143 @@ for (const [title, entries, note] of groups) {
   get('fields').append(group);
 }
 
+const opInputs = new Map();
+const opLabels = new Map(operatingFields.map(([key, name]) => [key, name]));
+const costToggle = get('useOperations');
+const sharedRows = [
+  ['hosting', 'Vercel and CDN'], ['database', 'Supabase plan, compute and disk'],
+  ['auth', 'Auth overage'], ['edge', 'Edge Functions'], ['storageAndTraffic', 'Other storage and traffic'],
+  ['receipts', 'Receipts above shared quotas'], ['email', 'Resend'], ['mobile', 'Expo builds'],
+  ['monitoringAndTools', 'Monitoring, CI and tools'], ['annualMemberships', 'Apple and domain, monthly share'],
+  ['labor', 'Maintenance and payroll'], ['business', 'Business expenses'],
+];
+for (const [title, entries, note] of operatingGroups) {
+  const group = element('details');
+  const body = element('div');
+  body.className = 'alternatives';
+  group.append(element('summary', title));
+  for (const entry of entries) {
+    const [key, name] = entry;
+    const spec = operatingSpec(entry);
+    const label = element('label', name);
+    const field = element('input');
+    field.id = 'ops-' + key;
+    field.type = 'number';
+    field.required = true;
+    field.autocomplete = 'off';
+    field.min = String(spec.min);
+    field.max = String(spec.max);
+    field.step = String(10 ** -spec.precision);
+    field.addEventListener('input', render);
+    opInputs.set(key, field);
+    label.append(field);
+    body.append(label);
+  }
+  group.append(body, element('small', note));
+  get('operatingFields').append(group);
+}
+
+function resetOperatingInputs() {
+  for (const [key, field] of opInputs) field.value = operatingExample[key];
+}
+
+// Keep the private all-in version and the additional obligations of the
+// itemized version separate. A toggle or a reset never stacks the same bill.
+const operatingTotals = ['fixedUsd', 'pendingCostsUsd', 'otherProviderUsd'];
+let costModes;
+function resetOperatingMode() {
+  const totals = Object.fromEntries(operatingTotals.map(key => [key, initial[key]]));
+  costModes = { manual: totals, detailed: { ...totals, pendingCostsUsd: 0, otherProviderUsd: 0 } };
+  costToggle.checked = itemizeByDefault;
+  resetOperatingInputs();
+  for (const key of operatingTotals) controls.get(key).value = costModes[itemizeByDefault ? 'detailed' : 'manual'][key];
+}
+resetOperatingMode();
+costToggle.addEventListener('change', () => {
+  const [before, after] = costToggle.checked ? ['manual', 'detailed'] : ['detailed', 'manual'];
+  for (const key of operatingTotals) {
+    costModes[before][key] = controls.get(key).value;
+    controls.get(key).value = costModes[after][key];
+  }
+  render();
+});
+get('resetOperations').addEventListener('click', () => {
+  resetOperatingInputs();
+  render();
+});
+
+function renderOperatingReport(readings, ops) {
+  controls.get('fixedUsd').disabled = costToggle.checked;
+  for (const field of opInputs.values()) {
+    field.removeAttribute('aria-invalid');
+    field.removeAttribute('aria-describedby');
+  }
+  const { households, paying, payoutLagMonths } = readings;
+  let projection;
+  try {
+    projection = projectOperations(ops, { households, paying, payoutLagMonths, checkoutLimit: households });
+  } catch (error) {
+    validationMessage('operationsError', error, opInputs, opLabels);
+    get('operationsReport').hidden = true;
+    if (costToggle.checked) controls.get('fixedUsd').value = '';
+    return null;
+  }
+  validationMessage('operationsError');
+  get('operationsReport').hidden = false;
+  const { regular, busy, reserveMonths } = projection;
+  get('typicalOperating').textContent = money(regular.operatingUsd);
+  get('busyOperating').textContent = money(busy.operatingUsd);
+  get('typicalInfra').textContent = money(regular.infrastructureUsd) + ' infrastructure';
+  get('busyInfra').textContent = money(busy.infrastructureUsd) + ' infrastructure';
+  const impact = get('operationsImpact');
+  impact.className = costToggle.checked ? 'note' : 'note caution';
+  impact.textContent = costToggle.checked ?
+    'The forecast reserves the busy bill, including ' + money(busy.monthlyUsd.labor) +
+    ' for maintenance and payroll. It allows ' + count(households) + ' households to use paid features plus ' +
+    count(ops.headroomPct) + '% traffic headroom. Typical usage would leave ' +
+    money(busy.operatingUsd - regular.operatingUsd) + ' more each month.' :
+    'Comparison only. The model uses your manual totals. Turning on this worksheet replaces those three totals with its own cost assumptions and separate fields for additional obligations. Your manual amounts are preserved.';
+  const body = get('operatingRows');
+  body.replaceChildren();
+  for (const [key, name] of [...sharedRows, [null, 'All shared expenses']]) {
+    const tr = element('tr');
+    const th = element('th', name);
+    th.scope = 'row';
+    tr.append(th);
+    for (const data of [regular, busy]) tr.append(element('td', money(key ? data.monthlyUsd[key] : data.operatingUsd)));
+    body.append(tr);
+  }
+  const bar = get('operatingBar');
+  const legend = get('operatingLegend');
+  bar.replaceChildren();
+  legend.replaceChildren();
+  for (const [name, value, color] of [
+    ['Infrastructure', busy.infrastructureUsd, '#007057'], ['Payroll', busy.monthlyUsd.labor, '#68b788'],
+    ['Other overhead', busy.monthlyUsd.business + busy.monthlyUsd.annualMemberships, '#c08744'],
+  ]) {
+    const slice = element('span');
+    slice.style.width = (busy.operatingUsd ? 100 * value / busy.operatingUsd : 0) + '%';
+    slice.style.background = color;
+    bar.append(slice);
+    const dot = element('i');
+    dot.style.background = color;
+    const item = element('span');
+    item.append(dot, element('span', name + ' ' + money(value)));
+    legend.append(item);
+  }
+  const m = busy.meters;
+  get('operatingMeters').textContent = 'Busy month · ' + count(m.requests) + ' CDN requests, ' +
+    count(m.transfer / 1000000) + ' GB web transfer, ' + count(m.disk) + ' GB production disk, ' +
+    count(m.people) + ' active users, ' + count(m.edge) + ' Edge calls, ' +
+    count((m.api + m.reads) / 1000) + ' GB uncached egress and ' + count(m.messages) + ' emails.';
+  get('operatingFunds').textContent = 'The itemized budget allocates ' + money(busy.fixedUsd) +
+    ' to fixed costs and ' + money(busy.receiptUsd) + ' to receipt overages. It adds ' + money(busy.pendingCostsUsd) +
+    ' to the opening reserve, including ' + money(busy.annualAdvanceUsd) + ' above the annual fees already covered by ' +
+    count(reserveMonths) + ' months. Additional fees and unpaid costs in Assumptions are added separately.';
+  if (costToggle.checked) controls.get('fixedUsd').value = busy.fixedUsd;
+  return ops;
+}
+
 function plot(input, data) {
   const svg = get('curve');
   svg.replaceChildren();
@@ -337,10 +474,13 @@ function renderFreeBankCapacity(input) {
   }
 }
 
-function renderFree(input) {
-  let result;
+function renderFree(original, ops) {
+  let result, input, capacity, bankProjection;
   try {
+    input = ops ? applyFreeOperations(original, ops) : original;
     result = evaluateFreeLaunch(input);
+    if (ops) capacity = freeOperatingCapacity(original, ops, evaluateFreeLaunch);
+    bankProjection = ops ? applyFreeOperations(original, ops, true) : input;
   } catch (error) {
     validationMessage('freeError', error);
     get('freeResults').hidden = true;
@@ -357,6 +497,10 @@ function renderFree(input) {
     !result.reserveCoversFixedObligations ? 'The reserve falls short of three months of fixed obligations, even before serving households.' :
       'Cash funds up to ' + count(result.maxFundedHouseholds) +
       (result.maxFundedHouseholds === 1 ? ' household' : ' households') + ' in total for three months at these costs.';
+  if (ops && capacity !== null) {
+    get('freeCapacity').textContent = 'Three months of cash cover ' + count(capacity) +
+      ' households under these traffic rates at the selected compute tier and staffing. Verify capacity before adding households.';
+  }
   const logins = result.billableItems === 1 ? 'billable bank login' : 'billable bank logins';
   const calls = result.monthlyCallCap === 1 ? 'billable call' : 'billable calls';
   get('freeSpend').textContent = count(result.billableItems) + ' ' + logins + ' and up to ' + count(result.monthlyCallCap) +
@@ -369,7 +513,8 @@ function renderFree(input) {
   if (result.reserveCovered === false) explanations.free_launch_reserve = fundingAmount(result.shortfallUsd) + ' still to fund.';
   get('freeFunding').textContent = result.blockers.length ? result.blockers.map(key => explanations[key]).join(' ') :
     'Modeled funding requirement met. Review evidence and verify the spending limits separately.';
-  renderFreeBankCapacity(input);
+  renderFreeBankCapacity(bankProjection);
+  if (ops) get('freeBankFinancial').textContent += ' For this comparison, reserve bank traffic for every household.';
 }
 
 function applyOffer(terms) {
@@ -1120,12 +1265,24 @@ function renderOpening(input, issues) {
   compareConnections(input, opening, cash);
 }
 
-function compareCohorts(input) {
+function compareCohorts(input, original, ops) {
   const group = get('sizes');
   group.replaceChildren();
   get('sizeNote').textContent = 'Compare monthly profit at ' + percent(100 * input.paying / input.households) +
     ' paid adoption and ' + money(input.fixedUsd) + ' in fixed costs. Payer counts round down. Other commitments stay in place.';
-  const sizes = cohortSensitivity(input);
+  let sizes = cohortSensitivity(input);
+  if (ops) {
+    get('sizeNote').textContent = 'Monthly results at ' + percent(100 * input.paying / input.households) +
+      ' paid adoption. Reprice traffic at each size. Compute tier and staff hours stay fixed. Verify both at the target scale.';
+    sizes = sizes.map(row => {
+      try {
+        const next = applyOperations({ ...original, households: row.households, paying: row.paying }, ops);
+        return cohortSensitivity(next).find(value => value.households === row.households);
+      } catch {
+        return { ...row, unsupported: true };
+      }
+    });
+  }
   for (const cohort of sizes) {
     const chosen = cohort.households === input.households;
     const row = element('div');
@@ -1134,6 +1291,11 @@ function compareCohorts(input) {
     const label = element('strong', count(cohort.households));
     label.append(element('small', count(cohort.paying) + ' paying' + (chosen ? ' · Current' : '')));
     row.append(label);
+    if (cohort.unsupported) {
+      row.append(element('small', 'Review rates for this larger workload.'));
+      group.append(row);
+      continue;
+    }
     for (const [name, amount, style, format = money] of [
       ['Expected', cohort.profitUsd, positive(cohort.profitUsd)],
       ['Heavy use', cohort.stressProfitUsd, positive(cohort.stressProfitUsd)],
@@ -1148,7 +1310,12 @@ function compareCohorts(input) {
     group.append(row);
   }
   const first = sizes.find(c => c.households === 100);
-  const allPay = stressScenario({ ...input, households: 100, paying: 100 });
+  if (first.unsupported) {
+    get('firstHundred').textContent = 'Review infrastructure pricing at 100 households.';
+    return;
+  }
+  const allPay = stressScenario(ops ? applyOperations({ ...original, households: 100, paying: 100 }, ops) :
+    { ...input, households: 100, paying: 100 });
   const fixed = first.maximumFixedUsd === null ?
     'Even zero fixed overhead cannot deliver both margins.' :
     'Both margins allow up to ' + money(first.maximumFixedUsd) + ' in monthly fixed costs.';
@@ -1242,6 +1409,7 @@ function ratesAndAlternatives(input, data) {
 
 function showPaidResults(visible) {
   get('noResult').hidden = visible;
+  get('summaryHero').hidden = !visible;
   for (const id of ['results', 'offersLink', 'providerLink', 'packLink', 'connectionLink', 'priceLink', 'webChannelLink', 'mixLink', 'scaleLink', 'demandLink', 'ratesLink', 'retentionLink', 'costsLink']) get(id).hidden = !visible;
   if (!visible) {
     get('webComparisonResults').hidden = true;
@@ -1261,10 +1429,15 @@ function render() {
   }
   const readings = Object.fromEntries([...controls].map(([key, field]) => [key, field.valueAsNumber]));
   const fromControls = template => Object.fromEntries(Object.keys(template).map(key => [key, readings[key]]));
-  renderFree(fromControls(freeExample));
-  const input = fromControls(example);
-  let data;
+  const original = fromControls(example);
+  const values = Object.fromEntries([...opInputs].map(([key, field]) => [key, field.valueAsNumber]));
+  const ops = renderOperatingReport(readings, values);
+  const itemized = costToggle.checked;
+  renderFree(fromControls(freeExample), itemized ? values : null);
+  let input, data;
   try {
+    if (itemized && !ops) throw new Error('Check the operating worksheet and household counts.');
+    input = itemized ? applyOperations(original, ops) : original;
     data = evaluate(input);
     const missing = Object.values(requiredCostFields(input)).flat().filter(key => !input[key]);
     if (missing.length) {
@@ -1304,7 +1477,7 @@ function render() {
   compareOffers(input);
   renderProviderCosts(input, data);
   renderRefreshPack(input);
-  compareCohorts(input);
+  compareCohorts(input, original, itemized ? ops : null);
   ratesAndAlternatives(input, data);
   compareDemand(input, data);
   plot(input, data);
@@ -1400,7 +1573,9 @@ function render() {
 if (isCustom) {
   get('intro').textContent = 'Private scenario. This file contains the initial rates and costs. Keep it private. Household counts and usage are assumptions until verified.';
 } else {
-  get('intro').textContent = 'The example uses fictional costs for one bank provider. It includes only the other fees you enter. Add a second provider below to compare. No billing is enabled.';
+  get('intro').textContent = itemizeByDefault ?
+    'Explore a household subscription after bank fees, commercial hosting, database capacity, labor and business expenses. Prices and usage are estimates. No billing is enabled.' :
+    'The example uses fictional costs for one bank provider. Use the operating worksheet for itemized costs. No billing is enabled.';
 }
 get('reset').addEventListener('click', () => {
   changedAlternative.clear();
@@ -1408,6 +1583,7 @@ get('reset').addEventListener('click', () => {
   resetProvider();
   for (const field of freeBankLimitFields.values()) field.value = '';
   for (const [key, field] of controls) field.value = initial[key] ?? freeExample[key];
+  resetOperatingMode();
   for (const [key, field] of openingFields) field.value = initialOpening[key] ?? '';
   for (const [, field] of webCostControls) field.value = '0';
   resetMix();

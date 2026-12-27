@@ -25,6 +25,18 @@ nav a { color:var(--green); font-size:14px; font-weight:600; text-underline-offs
 [id] { scroll-margin-top:16px }
 .layout { display:grid; grid-template-columns:minmax(300px, .95fr) minmax(0,2fr); gap:22px; margin:26px 0 18px; align-items:start }
 .panel { background:white; border:1px solid var(--line); border-radius:22px; padding:23px; min-width:0 }
+.itemize { display:flex; flex-wrap:wrap; gap:9px; align-items:center; font-weight:600; cursor:pointer; margin:16px 0 }
+.itemize input { width:20px; height:20px; accent-color:var(--green); margin:0 }
+input:disabled { color:var(--quiet); background:#f1f5ef; opacity:1 }
+.cost-stack { display:flex; height:13px; border-radius:9px; overflow:hidden; margin:18px 0 10px; background:var(--line) }
+.cost-legend { display:flex; flex-wrap:wrap; gap:6px 16px; font-size:13px }
+.cost-legend i { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px }
+#operationsPanel .op-table { margin:12px 0 }
+#operationsPanel .op-table td { text-align:right; overflow-wrap:anywhere }
+#operationsPanel .op-table th { overflow-wrap:anywhere }
+#operationsPanel .op-table thead th:not(:first-child) { text-align:right }
+#operationsPanel .op-table tbody tr:last-child { font-weight:700 }
+#operatingMeters, #operatingFunds { margin-top:9px }
 .controls { padding:20px }
 @media(min-width:831px) and (min-height:560px) {
   .controls { position:sticky; top:16px; max-height:calc(100vh - 32px); overflow:auto; scrollbar-gutter:stable }
@@ -226,6 +238,7 @@ footer p+p { margin-top:9px }
 <p class="lead" id="intro">Test one paid plan against the cost of serving every household. No purchases or bank connections happen here.</p>
 <nav aria-label="Model sections">
 <a href="#inputs">Assumptions</a>
+<a href="#operationsTitle">Infrastructure and payroll</a>
 <a href="#freeTitle">Free launch</a>
 <a href="#offersTitle" id="offersLink">Bank limits</a>
 <a href="#providerTitle" id="providerLink">Bank providers</a>
@@ -248,8 +261,7 @@ footer p+p { margin-top:9px }
 </section>
 <div>
 <p id="noResult" hidden>Fix the indicated assumptions to recalculate the paid scenarios.</p>
-<section class="summary" id="results" aria-label="Monthly economics">
-<div class="panel hero">
+<div class="panel hero" id="summaryHero" style="margin-bottom:16px">
 <p class="muted">Estimated monthly operating result · App stores only</p>
 <div class="row" aria-live="polite" aria-atomic="true"><b id="profit"></b><span id="result"></span></div>
 <div class="stats">
@@ -260,6 +272,35 @@ footer p+p { margin-top:9px }
 <p class="flag" id="stressSummary"></p>
 <div class="opening"><a href="#connectionTitle">First month of linking</a><span id="openingSummary"></span></div>
 </div>
+<section class="panel" id="operationsPanel" aria-labelledby="operationsTitle">
+<div class="heading">
+<h2 id="operationsTitle" tabindex="-1">What does it cost to run Mintea?</h2>
+<button type="button" id="resetOperations" class="reset-link">Reset worksheet</button>
+</div>
+<p class="muted" style="margin-top:6px">US commercial pricing · December 27, 2026. Workload, contracts and staffing are examples. No usage data is collected here.</p>
+<label class="itemize"><input id="useOperations" type="checkbox">Use itemized costs throughout the model</label>
+<p class="muted">The worksheet and manual mode keep separate totals for fixed costs, extra monthly fees and unpaid costs. Switching back restores what you entered in that mode.</p>
+<p id="operationsError" role="alert"></p>
+<div id="operationsReport">
+<div class="insight">
+<div><small>Typical shared costs / month</small><b id="typicalOperating"></b><small id="typicalInfra"></small></div>
+<div><small>Busy month budget</small><b id="busyOperating"></b><small id="busyInfra"></small></div>
+</div>
+<p id="operationsImpact" class="note"></p>
+<div class="cost-stack" id="operatingBar" aria-hidden="true"></div>
+<div class="cost-legend" id="operatingLegend"></div>
+<details><summary>Monthly bills and capacity</summary>
+<table class="compare-table op-table" aria-label="Shared expenses by month and category">
+<thead><tr><th scope="col">Expense in USD</th><th scope="col">Typical</th><th scope="col">Busy</th></tr></thead>
+<tbody id="operatingRows"></tbody>
+</table>
+<p class="muted" id="operatingMeters"></p>
+<p class="muted" id="operatingFunds"></p>
+</details>
+</div>
+<div id="operatingFields"></div>
+</section>
+<section class="summary" id="results" aria-label="Monthly economics" style="margin-top:16px">
 <section class="panel" aria-labelledby="offersTitle">
 <h2 id="offersTitle">Which bank allowance fits?</h2>
 <p class="muted" id="offerHint" style="margin-top:5px"></p>

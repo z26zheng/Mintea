@@ -33,9 +33,11 @@ must demonstrate these outcomes.
   operations with new sales paused.
 
 **Current estimate for the proposed bundle.** At the illustrative rates,
-1,000 payers among 10,000 households produce $1,027.42 in monthly operating
-profit at expected use, a $142.97 loss under stress and a $942.97 loss
-under a simultaneous opening. The steady-state model needs 1,500 payers
+1,000 payers among 10,000 households produce $560.36 in monthly operating
+profit at expected use, a $610.03 loss under stress and a $1,410.03 loss
+under a simultaneous opening. The [operating budget](OPERATING_COSTS.md)
+includes commercial hosting, Supabase, delivery, security, staffing and overhead.
+The steady-state model needs 2,200 payers
 to meet both margin targets. Actual provider prices, store commissions
 and demand remain unverified. Keep sales closed.
 

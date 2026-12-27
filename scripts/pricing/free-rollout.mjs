@@ -5,6 +5,7 @@ import { migrationDigest } from '../release/migration-digest.mjs';
 import { registrationBudgetGuard } from '../release/registration-budget.mjs';
 import { receiptBudgetGuard } from '../release/receipt-budget.mjs';
 import { checkFreeLaunch } from './decision.mjs';
+import { freeOperatingLimit, operatingCoverage, operatingVersion, projectOperations } from './operations.mjs';
 import { maxUploadBytes } from '../receipt-capacity.mjs';
 import { validProviderBudget, providerAmount, providerIssues, providerWindow } from './provider-exposure.mjs';
 
@@ -88,7 +89,10 @@ function householdIssues(limit, snapshot, enrollment) {
 }
 
 function rolloutCapacity(scenario, model, snapshot, enrollment) {
-  const { maxFundedHouseholds, reserveCoversFixedObligations } = model;
+  // The reviewed service tier is valid only to this household count.
+  // More cash alone does not demonstrate capacity above that limit.
+  const { reserveCoversFixedObligations } = model;
+  const maxFundedHouseholds = Math.min(model.maxFundedHouseholds, scenario.households);
   const { households: existingHouseholds, family_separation_slots: familySeparationSlots } = snapshot;
   const { pendingHouseholds, remainingRegistrations: plannedRemainingRegistrations } = enrollment;
   const liveRemainingRegistrations = liveRegistrationSlots(snapshot.registration);
@@ -222,12 +226,12 @@ function exposureIssues(scenario, { expectedRevision, snapshot, providerBudget, 
 // snapshot together. Like the plan ID, this is not an authentication token.
 export function freeRolloutId(input) {
   if (!record(input) || Object.keys(input).some(key =>
-    !['plan', 'expectedRevision', 'snapshot', 'providerBudget', 'enrollment', 'receiptBudget', 'pilotReconciliation', 'reviewedRollout'].includes(key)) ||
+    !['plan', 'expectedRevision', 'snapshot', 'providerBudget', 'enrollment', 'receiptBudget', 'operations', 'pilotReconciliation', 'reviewedRollout'].includes(key)) ||
       !hasFields(input.plan, ['scenario', 'evidence'])) {
     throw new Error('Provide the private free rollout inputs.');
   }
   const { reviewedRollout, ...evidence } = input;
-  const ordered = JSON.stringify(['free-rollout-6', evidence], (_key, value) =>
+  const ordered = JSON.stringify(['free-rollout-7', operatingVersion, evidence], (_key, value) =>
     record(value) ? Object.fromEntries(Object.keys(value).sort().map(k => [k, value[k]])) : value);
   return createHash('sha256').update(ordered).digest('hex');
 }
@@ -237,6 +241,23 @@ export function checkFreeRollout(input, now = new Date(), { includeCapacity = fa
   const { scenario, evidence } = input.plan;
   const model = checkFreeLaunch(scenario, evidence, now);
   const blockers = [...model.blockers, ...exposureIssues(scenario, input, now)];
+  const funded = { ...scenario, paying: 0, payoutLagMonths: 3 };
+  const checkoutLimit = freeOperatingLimit(scenario);
+  const operations = operatingCoverage(input.operations, funded, checkoutLimit);
+  blockers.push(...operations);
+  if (!operations.includes('invalid_operating_budget')) {
+    const { busy } = projectOperations(input.operations, { ...funded, checkoutLimit });
+    // Reserve receipts once through providerIssues, and ensure that the
+    // separately entered receipt and invoice amounts can cover the meters.
+    if (providerAmount(input.receiptBudget?.monthlyCostUsd) && input.receiptBudget.monthlyCostUsd < busy.receiptUsd) {
+      blockers.push('underfunded_receipt_usage');
+    }
+    const due = input.providerBudget?.outstandingCostsUsd;
+    if (providerAmount(due) && busy.pendingCostsUsd > 0 &&
+        Math.round(due * 10000) + Math.round(busy.pendingCostsUsd * 10000) > Math.round(scenario.pendingCostsUsd * 10000)) {
+      if (!blockers.includes('underfunded_operations')) blockers.push('underfunded_operations');
+    }
+  }
   if (!reviewed) blockers.push('reviewedRollout');
   const result = { freeRolloutPass: blockers.length === 0, blockers };
   if (!includeCapacity) return result;

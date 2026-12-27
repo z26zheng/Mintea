@@ -187,7 +187,10 @@ release, reviewers, gates, evidence references and the decision.
    channel and cadence fee bounds. Include fixed per-charge costs as a
    percentage at that price. Use the highest service, support and acquisition
    costs among available channels for the shared inputs. Avoid double-counting
-   shared deductions.
+   shared deductions. Include the [itemized operating worksheet](OPERATING_COSTS.md),
+   references for `approval.sources.operations` and `approval.sources.loadTest`,
+   and the additional amounts in `plan.otherMonthlyUsd` and `plan.otherUnpaidUsd`.
+   The opening check reprices shared usage at the approved checkout limit.
 4. Allow at least 60 minutes per new checkout and the modeled paid days
    before the earliest provider cutoff. Fund at least 368 full days after
    the latest allowed checkout expiry. The daily review also includes a
@@ -201,7 +204,7 @@ release, reviewers, gates, evidence references and the decision.
    It reports the late approval provision and projected payer count without
    replacements. The `unfunded_monthly_runoff` and `unfunded_annual_runoff`
    holds require a new plan or stronger evidence before opening.
-   Generate the current v4 approval digest with
+   Generate the current v5 approval digest with
    `node scripts/pricing.mjs --id-connect-budget < private-budget.json`.
    Earlier digests are invalid.
    Review the resulting digest against the approved input. Use
