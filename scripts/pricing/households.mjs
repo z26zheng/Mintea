@@ -35,7 +35,7 @@ export const example = Object.freeze({
   avgItems: 2, avgCalls: 0.5, itemUsd: 0.40, callUsd: 0.08,
   legacyItems: 0, unsettledItemCap: 0, extraCalls: 0, minimumUsd: 0, itemMinimumUsd: 0, callMinimumUsd: 0, otherProviderUsd: 0,
   freeServiceUsd: 0.04, paidServiceUsd: 0.15, extraSupportUsd: 0, acquisitionUsd: 4,
-  additionalPaidStarts: 0,
+  monthlyReplacementPct: 0, additionalPaidStarts: 0,
   retainedMonths: 20, fixedUsd: 600, pendingCostsUsd: 0, extraBankInvoices: 0, otherProviderAdvanceUsd: 0,
   reserveBudgetUsd: 0, payoutLagMonths: 2,
 });
@@ -57,7 +57,7 @@ const integerRanges = {
   pendingItems: [0, 1000000000], newItemsCap: [0, 1000000000], monthlyCallCap: [0, 1000000000],
 };
 const percentFields = ['annualPct', 'iosMonthlyPct', 'iosAnnualPct', 'iosFeePct', 'androidFeePct',
-  'lossesPct', 'worstLossesPct', 'minimumMarginPct'];
+  'lossesPct', 'worstLossesPct', 'minimumMarginPct', 'monthlyReplacementPct'];
 const ticketFields = ['monthlyUsd', 'annualUsd'];
 const inputError = (message, fields) => Object.assign(new Error(message), { fields });
 
@@ -104,6 +104,10 @@ export function validateScenario(input) {
   if (Object.hasOwn(input ?? {}, 'includedItems') && !Object.hasOwn(input, 'unsettledItemCap')) {
     throw inputError('Enter unsettledItemCap for possible extra bank charges across the entire paid service.',
       ['unsettledItemCap']);
+  }
+  if (Object.hasOwn(input ?? {}, 'additionalPaidStarts') && !Object.hasOwn(input, 'monthlyReplacementPct')) {
+    throw inputError('Enter monthlyReplacementPct, the share of paying households replaced each month. Review the full reserve separately.',
+      ['monthlyReplacementPct']);
   }
   validateFields(input, example, 'pricing');
   if (input.paying > input.households) {
@@ -162,18 +166,22 @@ export function evaluateFreeLaunch(input) {
   if ((billableItems > 0 && !input.itemUsd) || (input.monthlyCallCap > 0 && !input.callUsd)) {
     blockers.push('missing_unit_cost');
   }
-  if (blockers.length) return { ...exposure, reserveCovered: null, fundedMonths: null, blockers };
+  if (blockers.length) return { ...exposure, reserveCovered: null, fundedMonths: null,
+    maxFundedHouseholds: null, reserveCoversFixedObligations: null, blockers };
 
   const itemCost = BigInt(billableItems) * units(input.itemUsd);
   const callCost = BigInt(input.monthlyCallCap) * units(input.callUsd);
   const bank = billing(input, units).bill(itemCost, callCost);
-  const service = BigInt(input.households) * units(input.freeServiceUsd);
+  const householdCost = units(input.freeServiceUsd);
+  const service = BigInt(input.households) * householdCost;
   const fixed = units(input.fixedUsd) + units(input.otherProviderUsd);
   const monthly = bank + service + fixed;
   const pending = units(input.pendingCostsUsd);
   const advances = bank * BigInt(input.extraBankInvoices) + units(input.otherProviderAdvanceUsd);
   const reserve = units(input.reserveBudgetUsd);
-  const required = 3n * monthly + pending + advances;
+  const fixedObligations = 3n * (bank + fixed) + pending + advances;
+  const required = fixedObligations + 3n * service;
+  const availableForHouseholds = reserve - fixedObligations;
   const display = amount => Number(amount) / Number(basis);
   if (reserve < required) blockers.push('free_launch_reserve');
   return {
@@ -182,7 +190,9 @@ export function evaluateFreeLaunch(input) {
     bankUsd: display(bank), serviceUsd: display(service), fixedUsd: display(fixed), monthlyCostUsd: display(monthly),
     pendingCostsUsd: display(pending), providerAdvancesUsd: display(advances), launchReserveUsd: display(required),
     shortfallUsd: display(max(0n, required - reserve)), reserveCovered: reserve >= required,
-    fundedMonths: Number(max(0n, reserve - pending - advances) / monthly), blockers,
+    fundedMonths: Number(max(0n, reserve - pending - advances) / monthly),
+    maxFundedHouseholds: Number(max(0n, availableForHouseholds) / (3n * householdCost)),
+    reserveCoversFixedObligations: availableForHouseholds >= 0n, blockers,
   };
 }
 
@@ -234,7 +244,10 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
   const losses = gross * pct(fullUse ? Math.max(input.lossesPct, input.worstLossesPct) : input.lossesPct) / basis;
   const net = gross - stores - losses;
   const startCost = dollars(input.acquisitionUsd);
-  const acquisition = startCost / life;
+  // A steady paid count can conceal churn. Both estimates describe the
+  // same acquisition expense, so charge the higher one, never their sum.
+  const replacementRate = pct(input.monthlyReplacementPct);
+  const acquisition = max(startCost / life, startCost * replacementRate / basis);
   const heavyService = dollars(input.paidServiceUsd) + dollars(input.extraSupportUsd);
   const paidService = fullUse ? heavyService : dollars(input.paidServiceUsd);
   const freeService = dollars(input.freeServiceUsd);
@@ -287,11 +300,15 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
   // can collect four times in three calendar months. Cover the largest bank
   // invoice even if the highest total monthly spend occurs at zero sales.
   const advances = max(noSalesBank, fullUsageBank) * BigInt(input.extraBankInvoices) + dollars(input.otherProviderAdvanceUsd);
-  // Acquisition is paid up front. Replacing a churned subscriber can
-  // spend another acquisition even if the peak paid count is unchanged.
+  // Acquisition is paid up front. Round each projected replacement count
+  // up once across the reserve window. Fund the higher projection plus
+  // all other starts beyond the initial paid cohort.
+  const subsequentMonths = paid * BigInt(reserveMonths - 1);
+  const plannedReplacements = ceil(subsequentMonths * replacementRate, basis);
   const measuredReplacements = replacementStartRate ?
-    ceil(paid * BigInt(reserveMonths - 1) * replacementStartRate.numerator, replacementStartRate.denominator) : 0n;
-  const launchAcquisition = (paid + max(BigInt(input.additionalPaidStarts), measuredReplacements)) * startCost;
+    ceil(subsequentMonths * replacementStartRate.numerator, replacementStartRate.denominator) : 0n;
+  const fundedStarts = max(plannedReplacements, measuredReplacements) + BigInt(input.additionalPaidStarts);
+  const launchAcquisition = (paid + fundedStarts) * startCost;
   const launchReserve = BigInt(reserveMonths) * max(noSalesCost, fullUsageCost)
     + launchAcquisition + dollars(input.pendingCostsUsd) + advances;
   const funded = dollars(input.reserveBudgetUsd);
@@ -310,7 +327,7 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
     // never the unspent portion of a separate live-call commitment.
     additionalItemsAtTarget: !atTarget || itemRate === 0n || freeBank ? null : Number(min(room / itemRate, n - paid)),
     breakEvenPaying: thresholds(0n, 0n), targetPaying: thresholds(target, 1n),
-    reserveMonths, launchAcquisitionUsd: display(launchAcquisition),
+    reserveMonths, fundedAdditionalStarts: Number(fundedStarts), launchAcquisitionUsd: display(launchAcquisition),
     noSalesCostUsd: display(noSalesCost), fullUsageCostUsd: display(fullUsageCost),
     providerAdvancesUsd: display(advances), launchReserveUsd: display(launchReserve), reserveCovered: funded >= launchReserve,
     shortfallUsd: display(max(0n, launchReserve - funded)),
@@ -489,6 +506,35 @@ export function bankRateCeilings(input) {
     callUsd: plan.monthlyBillableCallsCap || plan.extraCalls ? bankRateCeiling(plan, 'callUsd') : null,
     sponsoredItems: Math.min(base.additionalItemsAtTarget ?? 0, stress.additionalItemsAtTarget ?? 0),
   };
+}
+
+// Find the highest recurring replacement rate the launch can absorb.
+// At fixed enrollment, raising this rate can only increase cost. Search
+// whole basis points so a rounded display can never turn a loss into a pass.
+export function replacementCapacity(input) {
+  validateScenario(input);
+  if (costIssues(input).length) return { reason: 'missing_costs' };
+  if (!input.paying) return { reason: 'no_subscribers' };
+  const plan = withMarginFloor(input);
+  const fits = (points, cash) => {
+    const test = { ...plan, monthlyReplacementPct: points / 100 };
+    const base = scenario(test);
+    return base.meetsTarget && (!cash || base.reserveCovered) && stressScenario(test).meetsTarget;
+  };
+  function highest(upper, cash) {
+    if (upper === null || !fits(0, cash)) return null;
+    let low = 0;
+    while (low < upper) {
+      const mid = Math.ceil((low + upper) / 2);
+      if (fits(mid, cash)) low = mid;
+      else upper = mid - 1;
+    }
+    return low;
+  }
+  const margins = highest(10000, false);
+  const funded = highest(margins, true);
+  return { marginLimitPct: margins === null ? null : margins / 100,
+    fundedLimitPct: funded === null ? null : funded / 100 };
 }
 
 // Every new Link and its exchange can represent two independent provider

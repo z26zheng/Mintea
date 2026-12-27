@@ -150,11 +150,13 @@ service, or growth alongside departures. Review renewal and retention separately
 
 For the later month's margin checks, price those replacements at the reviewed
 acquisition cost per start and scale them with the projected paid service.
-Use the higher of this expense and the forecast's acquisition amortization.
+Use the highest of this expense, [planned replacement costs](roadmap/P14-pricing.md#pay-for-subscriber-turnover)
+and acquisition spread over the paid lifetime. Count the expense once.
 The launch reserve already funds an initial start for each paid household.
 For the rest of the runway, apply the observed replacement pace to the full
-funded paid capacity and round the cumulative start count up once. Use the
-higher of this count and the worksheet's additional paid starts.
+funded paid capacity and round the cumulative start count up once. Fund the
+higher of planned and observed replacement starts. Add the worksheet's
+`additionalPaidStarts` for commitments outside the replacement forecast.
 
 For example, 200 billed logins at $0.40 and 50 live requests at $0.08 cost
 $84 without minimums. A reconciled $124 invoice at those quantities requires a
@@ -243,11 +245,14 @@ household counts or service seconds do not fit.
 
 `invalid_cadence_term` indicates that a duration or the claimed service time
 cannot fit a calendar term intersecting the reporting month. The calendar
-check allows month-end billing anchors, leap years, adjacent UTC dates and
-up to one hour for daylight changes. Duration groups within each billing
-cadence share the same hours when their possible dates overlap. A household
-cannot claim five days of service across two groups confined to the same
-three dates. The aggregate is a reasonableness check.
+check allows month-end billing anchors, leap years and up to one hour for
+daylight changes. Each local billing date can extend into its adjacent UTC
+dates within the UTC+14 and UTC−12 offset limits. For example, a 28-day
+monthly term starting in February cannot earn 29 full UTC days in March.
+Duration groups within each billing cadence share the same hours when their
+possible dates overlap. A household cannot claim five days of service across
+two groups confined to the same three dates. The aggregate is a reasonableness
+check.
 Keep charge-level records private and reconcile actual service windows,
 rounding and any atypical store extension or nonstandard offer against those
 records. Leave that month unverified if you cannot prepare a supported

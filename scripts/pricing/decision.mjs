@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { evaluate, evaluateFreeLaunch, budgetIssues, costIssues, annualPriceWindow, monthlyPriceWindow, compareMonthlyPrice,
   bankRateCeilings, affordableLoginLimit, pilotAllowance,
-  cohortSensitivity, connectionCapacity, validateScenario, validateFreeScenario } from './households.mjs';
+  cohortSensitivity, connectionCapacity, replacementCapacity, validateScenario, validateFreeScenario } from './households.mjs';
 
 // Deliberately separate the economic decision from store or provider access.
 // Dates describe private evidence reviewed by an operator. No contract,
@@ -9,7 +9,7 @@ import { evaluate, evaluateFreeLaunch, budgetIssues, costIssues, annualPriceWind
 export const reviewExample = Object.freeze({
   ratesReviewedOn: null, inventoryReconciledOn: null, overheadReviewedOn: null,
   cohortMeasuredOn: null, competitorPricesReviewedOn: null, limitsTestedOn: null, fundingReviewedOn: null,
-  supportStressReviewedOn: null, connectionExposureReviewedOn: null,
+  supportStressReviewedOn: null, connectionExposureReviewedOn: null, acquisitionReviewedOn: null,
   reviewedScenario: null,
 });
 
@@ -26,7 +26,7 @@ function idFor(input, model) {
 }
 
 export function scenarioId(input) {
-  return idFor(validateScenario(input), 'household-plan-9');
+  return idFor(validateScenario(input), 'household-plan-11');
 }
 
 export function freeScenarioId(input) {
@@ -63,6 +63,7 @@ export function checkEconomics(input, evidence, now = new Date()) {
     monthlyPriceWindow: monthlyPriceWindow(input), monthlyComparison: compareMonthlyPrice(input),
     bankRateCeilings: bankRateCeilings(input), affordableLoginLimit: affordableLoginLimit(input),
     pilotAllowance: pilotAllowance(input), cohortSensitivity: cohortSensitivity(input), connectionCapacity: connectionCapacity(input),
+    replacementCapacity: replacementCapacity(input),
     ...(costIssues(input).length ? {} : result) };
 }
 

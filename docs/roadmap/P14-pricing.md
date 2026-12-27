@@ -172,7 +172,7 @@ Generate both templates again when updating an earlier review. Both now
 separate provider minimums and early payments. Paid reviews also need both
 billing ceilings, a service-wide limit for uncertain bank charges,
 worst-case deductions, heavy-use support, one-time costs, payout delays
-and a funding date. Recalculate the review IDs
+and a funding date. Enter the recurring replacement rate and verify acquisition costs before using a paid review. Recalculate the review IDs
 after checking the new inputs.
 
 ```sh
@@ -223,7 +223,8 @@ applicable bank rates, household service costs and overhead first.
 | `freeServiceUsd`, `paidServiceUsd`, `fixedUsd` | Monthly operating cost per household of each kind and fixed overhead for the entire business. Exclude amounts counted elsewhere. |
 | `extraSupportUsd` | Additional monthly support and service cost per paying household at full use. Include it in the heavy-use margin and launch reserve. Use zero only when `paidServiceUsd` already covers that load. Budget the busy month for free households in `freeServiceUsd`. |
 | `acquisitionUsd`, `retainedMonths` | Cost to acquire one paying household and expected paid lifetime. Amortize for operating results. Recheck after churn changes. |
-| `additionalPaidStarts` | Additional paid starts to fund over the reserve window beyond the initial subscriber count, including replacement and reactivation costs. Set zero only with an enforceable cap on cumulative starts or no further acquisition expense. |
+| `monthlyReplacementPct` | Percentage of paying households replaced each month to sustain the same paid count. Include returning subscribers who incur acquisition costs. Use zero only for a pilot without replacements. |
+| `additionalPaidStarts` | Other paid starts during the reserve window beyond the initial subscribers and the recurring replacement forecast. Include one-time reactivations or other planned starts outside that forecast. The reserve adds these starts to its replacement estimate. |
 | `payoutLagMonths` | Months from first sale to available store proceeds, rounded up. Use the slower store and include settlement delays and holds. |
 | `extraBankInvoices`, `otherProviderAdvanceUsd` | Extra full bank invoices and additional cash due to other providers above one month of expense per month of runway. See [invoice timing](#invoice-timing). |
 | `minimumMarginPct`, `reserveBudgetUsd` | Proposed minimum operating margin and separately committed cash reserve. A reserve is funding, never revenue. |
@@ -232,7 +233,7 @@ applicable bank rates, household service costs and overhead first.
 
 Monthly revenue combines monthly prices and one twelfth of annual prices.
 Deduct store fees on the matching revenue, reserves, household service,
-amortized acquisition, provider spend and fixed costs. Divide the remaining
+the higher of amortized and replacement acquisition expense, provider spend and fixed costs. Divide the remaining
 operating result by gross recognized revenue for the margin. The break-even
 calculation fixes the total household count and finds the first whole number
 of subscribers covering both the usage and minimum obligations. It reports
@@ -487,15 +488,53 @@ no additional starts incur acquisition costs. Include cash refunds and any
 separate debits due before settlement in outstanding costs. Never count
 unpaid store proceeds as cash.
 
-**Replacing subscribers costs money.** If 80 paying households leave and
-80 new ones join at each of the next two monthly resets, enter 160 extra
-starts. At $4 each, the reserve rises by $640 to $10,610. Count all
-households served within each month. A cancellation must never restore a
-billed login slot. If 160 additional logins can remain billable across a
-provider reset, fund them as extra exposure at $64 monthly, bringing this
-three-month requirement to $10,802. Count each charge only once.
-Track starts cumulatively through the reserve window and count logins
-per provider billing period. Pause new sales when either budget runs out.
+### Pay for subscriber turnover
+
+A steady subscriber count can hide expensive churn. Measure the percentage
+of paying households that leave and must be replaced each month. In
+**Operating costs**, change **Payers replaced each month**. The forecast
+takes the higher of the cost to replace these households and the cost of
+acquiring a subscriber spread over the expected paid lifetime. Charging
+both would count the same expense twice.
+
+For 1,000 subscribers at $4 per paid start, the example below holds all
+other costs and prices fixed. It assumes replacements begin after the first
+month, with no other starts or overlapping bank charges.
+
+| Replaced per month | Expected monthly profit | Heavy-use profit in 28 days | Three-month cash needed |
+|---:|---:|---:|---:|
+| 0% | +$1,071.55 | +$238.70 | $9,970 |
+| 8% | +$951.55 | +$238.70 | $10,610 |
+| 10% | +$871.55 | +$172.04 | $10,770 |
+| 40% | −$328.45 | −$1,027.96 | $13,170 |
+
+At 8%, replace 80 households a month for $320. The expected lifetime
+assumption covers $200 a month, so the replacement pace adds $120 of
+expense. The heavy-use calculation already includes $333.33 a month.
+Both margin targets still hold. At 10% the service earns money but fails
+both targets. The 40% case loses money even with the full reserve funded.
+
+**How many subscribers can we replace?** and `replacementCapacity` in the
+private report give the largest monthly percentages that preserve both
+margins and that also fit available cash. The example permits **9.52%**
+before the heavy-use margin fails at 9.53%. With $10,502 funded, cash
+limits replacements to **6.65%**. A ceiling of zero means the original
+cohort fits. A missing ceiling means it fails even with no replacements.
+These percentages measure acquisition costs only. They assume the same
+service time and fees. Validate retention and pricing separately.
+
+For cash, count the initial starts, the other starts entered and the higher
+of the recurring forecast across later months and the
+[observed replacement pace](../PRICING_ACTUALS.md#match-the-forecast-before-expansion)
+when available. Round each cumulative projection up to whole starts.
+At 8% over three months, the 160 replacements need $640 in cash. If another
+20 starts are possible, enter **20** in **Other paid starts during the
+reserve period**. The reserve funds 180 starts beyond the initial cohort
+and rises from $10,610 to $10,690. An extra 160 bank logins that remain
+billable at $0.40 cost $64 per month. With the 160 replacements alone, this
+raises the three-month requirement to $10,802. Reconcile charges per provider
+billing period and pause new sales before exceeding either budget. Confirm
+the acquisition cost, replacement pace and other starts in `acquisitionReviewedOn`.
 
 ### Invoice timing
 
@@ -575,6 +614,27 @@ deduct both amounts first. While operating costs or applicable rates are
 missing, the calculator and `--report-free` withhold the cost and funding
 estimates, and the launch check holds. Review the payment calendar again
 beyond month three.
+
+### How many free households can we support?
+
+Use the [private signup capacity report](../BANK_COST_RECONCILIATION.md#size-signup-from-available-cash)
+before increasing the registration limit. At the example $600 monthly overhead
+and $0.04 per free household per month, with no bank charges, advance payments
+or unpaid costs, cash covers these totals for three months.
+
+| Cash on hand | Total free households funded | Signups available after 1,000 existing households, 150 possible Family separations and 50 commitments |
+|---:|---:|---:|
+| $1,800 | 0 | 0, with $144 still needed for existing obligations |
+| $2,100 | 2,500 | 1,300 |
+| $3,000 | 10,000 | 8,800 |
+
+The last column assumes a reviewed limit at least as high as the funded
+household count. Live and planned signup slots already use part of this
+allowance. If 1,000 slots are open and the plan calls for 1,100, the
+$2,100 example leaves room for 200 beyond the plan. Test the new total
+against actual storage, support and provider capacity before increasing it.
+Recheck costs at the next hosting or provider tier.
+
 Include [future households](../BANK_COST_RECONCILIATION.md#budget-for-new-households)
 in that reserve. Each signup starts a household. Eligible non-owners may move
 to an individual household after [separation review](P6-family-accounts.md#self-service-eligibility).
@@ -606,7 +666,7 @@ The following thresholds apply to introducing or expanding paid services.
 
 1. Confirm current contracts, cohorts, total costs, store mix, comparative
    prices, support at full use, funding, [connection costs](#fund-new-bank-connections)
-   and active limits. Keep the evidence private. Record the nine UTC
+   and active limits. Keep the evidence private. Record the ten UTC
    review dates in `evidence` as `YYYY-MM-DD` and put the current `--id` value
    in `reviewedScenario` after review. Dates expire after 30 days. A change
    to any scenario field invalidates the previous review. These fields record

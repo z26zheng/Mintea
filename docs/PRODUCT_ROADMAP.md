@@ -34,11 +34,21 @@ charges fit both margin targets. The 2,000 extra charges possible if
 everyone connects at once would produce a loss. Keep paid enrollment
 closed until the cost and the server limits are verified.
 
-Size the first group from [available funding](roadmap/P14-pricing.md#start-with-a-funded-group).
+Set the [free signup limit](roadmap/P14-pricing.md#how-many-free-households-can-we-support)
+from three months of cash before counting any subscription sales. At the
+example costs with no bank charges, $2,100 funds 2,500 free households.
+Count existing households, possible Family separations and outstanding
+commitments before opening new places. Recheck support, storage and hosting.
+
+Size the first paid group from [available funding](roadmap/P14-pricing.md#start-with-a-funded-group).
 With the illustrative $600 monthly overhead, the 100-household case loses
 money even with everyone paying. At 10% adoption the 5,000-household case
 earns money in an average month and loses money in the short month.
-Measure acquisition spend, paid starts and support time before expanding.
+Track [subscriber turnover](roadmap/P14-pricing.md#pay-for-subscriber-turnover)
+even when enrollment is steady. Replacing 8% of 1,000 payers monthly in
+the example costs $320 a month and leaves $951.55 of expected profit.
+At 10% replacement, the plan misses both margin targets. Measure paid
+starts, acquisition spend and support time before expanding.
 
 Count replacements within the monthly billed login limit. Show the next
 available date before someone gives up a slot. The [calculator](roadmap/P14-pricing.md#what-the-numbers-mean)
