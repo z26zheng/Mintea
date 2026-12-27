@@ -183,9 +183,10 @@ export default function Accounts() {
   const readerId = session?.user.id;
   const householdId = !profile.isError && !profile.isPaused && !profile.isPlaceholderData && profile.data?.id === readerId
     ? profile.data?.household_id : undefined;
-  const sync = useAccountRefresh(connections.length > 0 ||
-    !!accounts.data?.some((a) => a.plaid_item_id && a.owner_user_id === readerId), householdId);
-  const { refreshing, refresh } = sync;
+  const hasOwnedBanks = connections.length > 0 ||
+    !!accounts.data?.some((a) => a.plaid_item_id && a.owner_user_id === readerId);
+  const sync = useAccountRefresh(hasOwnedBanks, householdId);
+  const { refreshing, reload, refresh } = sync;
   const creditLink = useRef<View>(null);
   const creditTarget = useCallback(() => creditLink.current ?? undefined, []);
   const creditFocus = useEvidenceFocus(readerId ?? '', accounts.isFetched, heading, creditTarget);
@@ -343,7 +344,9 @@ export default function Accounts() {
     <View className="max-w-full flex-row flex-wrap items-center gap-2">
       {!desktop ? <Button label="Add account" variant={isCompact ? 'primary' : 'secondary'} expanded={adding}
         className="px-3" onPress={() => setAdding((open) => !open)} /> : null}
-      <IconButton onPress={refresh} name="refresh" label="Refresh accounts" disabled={refreshing} />
+      {hasOwnedBanks ? <Button label={sync.syncingBanks ? 'Refreshing banks…' : 'Refresh banks'}
+        variant="secondary" onPress={refresh} disabled={refreshing} />
+        : <IconButton onPress={reload} name="refresh" label="Refresh accounts" disabled={refreshing} />}
     </View>
   );
   const creditTools = (
@@ -360,7 +363,7 @@ export default function Accounts() {
   return (
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <ScrollView ref={scroll} contentContainerClassName="pb-16" keyboardShouldPersistTaps="handled"
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}>
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={reload} tintColor={colors.accent} />}>
         <View className="w-full max-w-[1272px] self-center sm:px-3 lg:px-5">
           <PageHeader title="Accounts" titleRef={heading} compact={isCompact}
             action={profileLink ?? accountActions} />

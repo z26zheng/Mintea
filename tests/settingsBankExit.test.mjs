@@ -367,7 +367,7 @@ test('the refresh action explains balance freshness when a bank can sync', (t) =
   const bank = bankAction('BankSettings', 'BankSettings');
   t.after(() => bank.queryClient.clear());
   const props = { topic: 'connections', phoneDrafts: {} };
-  const note = 'Balances may still show the last available amounts.';
+  const note = 'Syncs transactions and checks the latest balances available from Plaid. Check your bank for current amounts.';
   const items = { isSuccess: true, isFetchedAfterMount: true, data: [item], refetch: async () => ({ isSuccess: true, data: [item] }) };
   bank.reads.set('profile', { isSuccess: true, data: { id: 'reader', household_id: 'household' } });
   bank.reads.set('plaid-disconnect-progress', { isSuccess: true, isFetchedAfterMount: true, data: [] });
@@ -378,6 +378,15 @@ test('the refresh action explains balance freshness when a bank can sync', (t) =
   bank.reads.set('plaid-items', { ...items, data: [] });
   assert.equal(bank.find(props, 'Button', 'Refresh banks'), undefined);
   assert.equal(bank.find(props, 'Text', note), undefined);
+
+  for (const platform of ['ios', 'android']) {
+    const native = bankAction('BankSettings', 'BankSettings', platform);
+    t.after(() => native.queryClient.clear());
+    native.reads.set('profile', { isSuccess: true, data: { id: 'reader', household_id: 'household' } });
+    native.reads.set('plaid-disconnect-progress', { isSuccess: true, isFetchedAfterMount: true, data: [] });
+    native.reads.set('plaid-items', items);
+    assert.equal(native.find(props, 'Button', 'Refresh banks').accessibilityHint, note);
+  }
 });
 
 test('a saving exchange also blocks statement import from Settings and stale presses', () => {
