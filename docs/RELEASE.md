@@ -15,9 +15,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261227230000` and the exact build
-revision on the schema and Edge Functions. A clean database has 304 migration
-records. A project with the [Family preview](#family-preview-history) has 307.
+The current candidate requires contract `20261228010000` and the exact build
+revision on the schema and Edge Functions. A clean database has 305 migration
+records. A project with the [Family preview](#family-preview-history) has 308.
 
 Track [each integration's production approval](PRODUCTION_INTEGRATIONS.md)
 separately from the release revision. A deployed worker can be disabled,
