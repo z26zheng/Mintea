@@ -303,13 +303,14 @@ function renderFree(input) {
 function ratesAndAlternatives(input, data) {
   const offer = pilotAllowance(input);
   const trial = get('trial');
-  const fewerCalls = offer.includedCalls === 1;
+  const fewerCalls = offer.includedCalls < input.includedCalls;
   trial.hidden = !offer.includedItems || (offer.includedItems === input.includedItems && !fewerCalls);
   const allowanceAdvice = {
     missing_costs: 'Include the bank, store and operating costs to check the login allowance.',
     no_subscribers: 'Enter a paid household count to check the login allowance.',
+    unsupported_offer: 'Custom scenario. The pilot requires a supported price and matching login and live request limits. Keep any extra billing commitments in your budget.',
     base_margin: 'Reducing the limit alone cannot fix the expected margin at current average use.',
-    stress_margin: 'No smaller login allowance covers current average use and the full-use margin. Try better rates or a larger paying cohort.',
+    stress_margin: 'No supported allowance at or below these limits covers current average use and the full-use margin. Try better rates or a larger paying cohort.',
   };
   get('allowance').textContent = offer.reason ? allowanceAdvice[offer.reason] :
     (trial.hidden ? 'The full login allowance meets both margins. ' :

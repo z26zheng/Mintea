@@ -10,6 +10,20 @@ export const proposal = Object.freeze({
 // margin target but cannot reduce the protection against heavy use.
 export const stressPolicy = Object.freeze({ marginPct: 5, retainedMonths: 12 });
 
+// A reviewed offer fixes both consumer promises and provider billing limits.
+// Keep these independent of mutable scenario defaults and order them from
+// most to least generous for the pilot recommendation.
+export const connectOffers = Object.freeze([[3, 2], [2, 2], [2, 1]].map(([logins, calls]) =>
+  Object.freeze({
+    code: 'connect-us-499-4999-' + logins + '-logins-' + calls + (calls === 1 ? '-call' : '-calls'),
+    terms: Object.freeze({ monthlyUsd: 4.99, annualUsd: 49.99, includedItems: logins,
+      monthlyBillableItemsCap: logins, includedCalls: calls, monthlyBillableCallsCap: calls }),
+  })));
+
+export function matchesOffer(input, terms) {
+  return Object.entries(terms).every(([key, value]) => input[key] === value);
+}
+
 export const example = Object.freeze({
   households: 10000, paying: 1000, ...proposal,
   annualPct: 70, iosMonthlyPct: 60, iosAnnualPct: 60, iosFeePct: 30, androidFeePct: 15,
@@ -385,15 +399,22 @@ export function affordableLoginLimit(input) {
 // Never erase the cost of overlapping resets, retries or replacements.
 // Leave the ordinary login-only sensitivity separate from this decision.
 export function pilotAllowance(input) {
-  const current = affordableLoginLimit(input);
-  if (current.reason !== 'stress_margin' || input.monthlyUsd !== proposal.monthlyUsd ||
-      input.annualUsd !== proposal.annualUsd || ![2, 3].includes(input.includedItems) ||
-      input.monthlyBillableItemsCap !== input.includedItems || input.includedCalls !== 2 ||
-      input.monthlyBillableCallsCap !== 2 || input.avgItems > 2 || input.avgCalls > 1) return current;
-  const smaller = affordableLoginLimit({
-    ...input, includedItems: 2, monthlyBillableItemsCap: 2, includedCalls: 1, monthlyBillableCallsCap: 1,
-  });
-  return smaller.includedItems === 2 ? { ...smaller, includedCalls: 1, monthlyBillableCallsCap: 1 } : current;
+  validateScenario(input);
+  if (costIssues(input).length) return { reason: 'missing_costs' };
+  if (!input.paying) return { reason: 'no_subscribers' };
+  if (!connectOffers.some(({ terms }) => matchesOffer(input, terms))) return { reason: 'unsupported_offer' };
+  const plan = withMarginFloor(input);
+  if (!scenario(plan).meetsTarget) return { reason: 'base_margin' };
+  for (const { code, terms } of connectOffers) {
+    if (terms.includedItems > plan.includedItems || terms.includedCalls > plan.includedCalls ||
+        terms.monthlyBillableItemsCap < plan.avgItems || terms.monthlyBillableCallsCap < plan.avgCalls) continue;
+    const stress = stressScenario({ ...plan, ...terms });
+    if (stress.meetsTarget) return {
+      code, ...terms, stressProfitUsd: stress.profitUsd, stressMarginPct: stress.marginPct,
+      launchReserveUsd: stress.launchReserveUsd,
+    };
+  }
+  return { reason: 'stress_margin' };
 }
 
 export function compareSmallerPlan(input, overrides) {

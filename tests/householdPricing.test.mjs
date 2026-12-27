@@ -274,7 +274,27 @@ test('pilot suggestion tries fewer live requests without removing measured costs
     assert.equal(pilotAllowance({ ...example, ...patch }).includedCalls, undefined);
   }
   const lessExpensive = { ...example, itemUsd: 0.38 };
-  assert.deepEqual(pilotAllowance(lessExpensive), affordableLoginLimit(lessExpensive));
+  assert.equal(pilotAllowance(lessExpensive).code, 'connect-us-499-4999-2-logins-2-calls');
+  assert.equal(pilotAllowance(viable).code, 'connect-us-499-4999-3-logins-2-calls');
+  assert.equal(pilotAllowance({ ...pilot, itemUsd: 0.1 }).code, offer.code);
+});
+
+test('only supported pilot offers are recommended, even with low observed usage', () => {
+  const low = { ...example, avgItems: 1 };
+  assert.equal(affordableLoginLimit(low).includedItems, 1);
+  assert.equal(pilotAllowance(low).code, 'connect-us-499-4999-2-logins-1-call');
+  for (const change of [{ avgCalls: 1.001 }, { itemUsd: 0.45 }, { extraCalls: 1000 }]) {
+    assert.deepEqual(pilotAllowance({ ...low, ...change }), { reason: 'stress_margin' });
+  }
+  for (const change of [
+    { annualUsd: 49 }, { includedItems: 1, monthlyBillableItemsCap: 1 },
+    { monthlyBillableItemsCap: 4 }, { monthlyBillableCallsCap: 3 },
+    { includedCalls: 1, monthlyBillableCallsCap: 1 },
+  ]) assert.deepEqual(pilotAllowance({ ...low, ...change }), { reason: 'unsupported_offer' });
+  assert.deepEqual(pilotAllowance({ ...low, itemUsd: 0 }), { reason: 'missing_costs' });
+  assert.deepEqual(pilotAllowance({ ...low, paying: 0 }), { reason: 'no_subscribers' });
+  assert.deepEqual(pilotAllowance({ ...low, paying: 1 }), { reason: 'base_margin' });
+  assert.throws(() => pilotAllowance({ ...low, itemUsd: -1 }), /itemUsd/);
 });
 
 test('holding the price keeps replacement room, measured usage and live calls intact', () => {
@@ -711,6 +731,13 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   const stressPoints = () => get('curve').children.find(el => el.getAttribute('class') === 'stress').getAttribute('points');
   assert.match(get('freeFunding').textContent, /\$3,000.00 still to fund/);
   assert.match(get('allowance').textContent, /Test 2 logins and one live balance request.*\$238.70.*6.24%/);
+  set('avgItems', 1);
+  assert.equal(get('trial').textContent, 'Model 2 logins and 1 live request');
+  set('monthlyBillableCallsCap', 3);
+  assert.match(get('allowance').textContent, /Custom scenario/);
+  assert.equal(get('trial').hidden, true);
+  assert.equal(get('trial').onclick, null);
+  get('reset').handlers.get('click')();
   const demandRow = name => get('demandRows').children.find(row => row.children[0].textContent === name).children
     .map(cell => cell.textContent);
   assert.equal(get('marginFloor').textContent, '1,034');

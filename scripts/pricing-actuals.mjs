@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { fileURLToPath } from 'node:url';
 import { checkEconomics } from './pricing/decision.mjs';
-import { observedMarginIssues } from './pricing/households.mjs';
+import { connectOffers, matchesOffer, observedMarginIssues } from './pricing/households.mjs';
 
 const minimumMarginPct = 20n;
 const maxCents = 1_000_000_000_000;
@@ -18,11 +18,7 @@ const cadenceTerms = {
 const cadenceNames = Object.keys(cadenceTerms);
 const cadenceFields = ['households', 'grossCents', 'terms'];
 const termFields = ['termSeconds', 'serviceSeconds'];
-const plans = new Map([[2, 1], [2, 2], [3, 2]].map(([logins, calls]) => [
-  'connect-us-' + monthlyPriceCents + '-' + annualPriceCents + '-' + logins + '-logins-' + calls + (calls === 1 ? '-call' : '-calls'),
-  { monthlyUsd: Number(monthlyPriceCents) / 100, annualUsd: Number(annualPriceCents) / 100,
-    includedItems: logins, monthlyBillableItemsCap: logins, includedCalls: calls, monthlyBillableCallsCap: calls },
-]));
+const plans = new Map(connectOffers.map(({ code, terms }) => [code, terms]));
 const costs = [
   'storeFeesCents', 'lossesCents', 'providerCents', 'acquisitionCents', 'serviceCents', 'overheadCents',
 ];
@@ -307,7 +303,7 @@ export function checkPricingRollout(input, now = new Date()) {
   const actuals = evaluatePricingActuals(input.actuals, now);
   const blockers = [...forecast.blockers.map(code => 'forecast_' + code), ...actuals.blockers.map(code => 'actuals_' + code)];
   const terms = plans.get(actuals.plan);
-  if (terms && !Object.entries(terms).every(([key, value]) => scenario[key] === value)) {
+  if (terms && !matchesOffer(scenario, terms)) {
     blockers.push('forecast_plan_mismatch');
   }
   if (blockers.length === 0) {
