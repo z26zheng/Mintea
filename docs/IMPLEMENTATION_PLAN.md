@@ -11,6 +11,11 @@ Android), Supabase for data/auth, Plaid for bank aggregation, no separate backen
 
 ## December implementation notes
 
+Treat [production access](PRODUCTION_INTEGRATIONS.md) as a release dependency
+for each external service. First check the approved product and environment,
+then the server's configuration, then a consented end-to-end test. Track
+provider approval separately from deployment and store review.
+
 The browser and native clients share financial logic and typed reads. The
 database commits each multi-row edit with its dependent records. Retry and
 stale-version checks belong at that boundary. A manual transfer, for example,
@@ -193,8 +198,8 @@ The [ledger review](../supabase/migrations/20261226160000_serialize_simplefin_le
 waits for edits to existing transactions before comparing an approved import.
 It checks the session and preview expiration again after the wait.
 
-The release gate requires schema contract `20261227030500` with the matching
-Edge revision. Expect 286 migrations on a clean database or 289 records after
+The release gate requires schema contract `20261227054000` with the matching
+Edge revision. Expect 287 migrations on a clean database or 290 records after
 [upgrading the Family preview](RELEASE.md#family-preview-history).
 The [category suggestion check](../supabase/migrations/20261226193000_review_private_purchase_suggestions.sql)
 rechecks the private account and the exact purchases behind the suggested

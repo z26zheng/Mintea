@@ -13,6 +13,21 @@ The baseline passed both workspace typechecks and 297 tests. A local staging ins
 Unless stated otherwise, these results came from synthetic fixtures in a local
 development environment. Hosted release checks remain separate.
 
+### Where development and production differ
+
+The December 27 [deployment diagnostic](RELEASE.md#inspect-the-deployed-integrations)
+checked the public release marker twice and all 17 worker preflights. The
+earlier hosted installation did not report the candidate revision. Hosted
+Auth reported email confirmation and Google sign-in enabled. Delivery to
+external inboxes and signed native sign-in remain separate tests.
+
+A [fictional transfer rehearsal](AUTOMATED_SAVINGS.md) dropped a successful
+reply and revoked enrollment. The operator recovered the original transfer
+and waited for both legs to settle. The test recorded one provider request,
+one charge against the savings limit and no change to the household ledger.
+This exercises the local integration. [Provider access and approval](PRODUCTION_INTEGRATIONS.md)
+still need separate evidence.
+
 ### Corrections after the first review
 
 In an imported Rocket Money file, two accounts had the same name,

@@ -23,10 +23,10 @@ commits, a previously issued review cannot authorize a new save. Existing
 receipts and exact retries continue to report saves already committed.
 People can still check their connection, forget it or delete their account.
 If an in-flight setup already consumed a one-time provider token, the existing
-lease can still save that grant so the owner can manage it. Assure remote
-revocation through SimpleFIN when removing the link.
+lease can still save that grant so the owner can manage it. Revoke access
+separately through SimpleFIN when removing the link.
 
-To resume after the approval and configuration checks, commit:
+After checking approval and configuration, resume with this command.
 
 ```sql
 select mintea_bridge.set_activity_enabled(true);
