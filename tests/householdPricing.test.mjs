@@ -67,7 +67,7 @@ test('annual price guidance keeps a genuine discount and tests both margins at w
   for (const patch of [
     {}, { annualPct: 0 }, { paying: 2000, minimumUsd: 4000, monthlyUsd: 6.25 },
     { monthlyUsd: 5.99, minimumMarginPct: 70, iosMonthlyPct: 0, iosAnnualPct: 100, iosFeePct: 65,
-      annualPct: 40, androidFeePct: 0, itemUsd: 0.001, fixedUsd: 175, acquisitionUsd: 0,
+      annualPct: 40, androidFeePct: 0.01, itemUsd: 0.001, fixedUsd: 175, acquisitionUsd: 0,
       paidServiceUsd: 0.01, freeServiceUsd: 0.003 },
   ]) {
     const input = { ...example, ...patch };
@@ -276,7 +276,12 @@ test('cash covers active customers before the stores pay, even if conversion is 
   const prepaid = evaluate({ ...example, freeServiceUsd: 2, minimumUsd: 2000, payoutLagMonths: 0 });
   assert.equal(prepaid.base.launchReserveUsd, 3 * (20000 + 600 + 2000) + 4000);
   for (const key of ['iosFeePct', 'androidFeePct']) {
-    assert.ok(check({ ...viable, [key]: 0 }).blockers.includes('missing_store_fee'));
+    const partial = check({ ...viable, [key]: 0 });
+    assert.ok(partial.blockers.includes('missing_store_fee'));
+    assert.equal(partial.annualPriceWindow.reason, 'missing_costs');
+    assert.equal(partial.bankRateCeilings.reason, 'missing_costs');
+    assert.equal(partial.affordableLoginLimit.reason, 'missing_costs');
+    assert.equal(Object.hasOwn(partial, 'base'), false);
   }
   for (const payoutLagMonths of [-1, 0.5, 25, null]) assert.throws(() => evaluate({ ...viable, payoutLagMonths }));
 });
@@ -552,7 +557,13 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.equal(get('callCeiling').textContent, 'No rate fits');
   assert.match(get('sponsorship').textContent, /No additional free bank logins/);
   assert.equal(get('comparisons').children.length, 4);
+  set('iosFeePct', 0);
+  assert.equal(get('results').hidden, true);
+  assert.equal(get('freeResults').hidden, false);
+  assert.match(get('error').textContent, /positive costs for iOS fee/);
+  assert.equal(field('iosFeePct').getAttribute('aria-invalid'), 'true');
   set('iosFeePct', 15);
+  assert.equal(get('results').hidden, false);
   assert.equal(get('callCeiling').textContent, '$0.2821');
   assert.match(get('sponsorship').textContent, /1,010 extra bank logins/);
   assert.equal(get('comparisons').children.length, 3);

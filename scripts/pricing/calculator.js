@@ -273,6 +273,11 @@ function render() {
   let data;
   try {
     data = evaluate(input);
+    const missing = Object.values(requiredCostFields(input)).flat().filter(key => !input[key]);
+    if (missing.length) {
+      const names = missing.map(key => fieldLabels.get(key)).join(', ');
+      throw inputError('Enter positive costs for ' + names + ' to calculate paid results.', missing);
+    }
   } catch (error) {
     validationMessage('error', error);
     get('noResult').hidden = false;
@@ -290,9 +295,6 @@ function render() {
   const issues = budgetIssues(input, data);
   const explanations = {
     competitive_price_or_annual_discount: 'Review prices and the annual discount',
-    missing_unit_cost: 'Confirm bank rates',
-    missing_operating_cost: 'Include operating costs',
-    missing_store_fee: 'Confirm both app store commissions',
     base_margin: input.minimumMarginPct < proposal.minimumMarginPct ?
       'The required target is at least ' + percent(proposal.minimumMarginPct) : 'Below the margin requirement',
     full_allowance_loss: 'A loss at full use',
@@ -325,8 +327,8 @@ function render() {
       'saves each household ' + money(data.annualSavingUsd) + ' a year.' : 'has no discount.');
   const standard = scenario(withMarginFloor(input));
   const required = Math.max(standard.targetPaying, data.stress.targetPaying);
-  get('requiredPaying').textContent = costIssues(input).length ? 'Include all costs before sizing a pilot.' :
-    standard.targetPaying === null || data.stress.targetPaying === null ? 'This cohort cannot meet both release margins.' :
+  get('requiredPaying').textContent = standard.targetPaying === null || data.stress.targetPaying === null ?
+    'This cohort cannot meet both release margins.' :
     'To meet both release margins at these prices, ' + count(required) + ' of ' + count(input.households) +
     ' households need to pay (' + percent(100 * required / input.households) + ').';
   const scenarios = get('scenarios');

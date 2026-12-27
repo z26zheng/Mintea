@@ -5,9 +5,10 @@ import test from 'node:test';
 import { evaluatePricingActuals } from '../scripts/pricing-actuals.mjs';
 
 const day = new Date('2027-01-07T01:00:00Z');
-const plan = 'connect-us-499-4999';
+const twoLoginPlan = 'connect-us-499-4999-2-logins-2-calls';
+const plan = 'connect-us-499-4999-3-logins-2-calls';
 const november = {
-  period: '2026-11', reconciledOn: '2026-12-06', households: 10000, payingHouseholds: 1000,
+  period: '2026-11', plan, reconciledOn: '2026-12-06', households: 10000, payingHouseholds: 1000,
   grossCents: 500000, storeFeesCents: 125000, lossesCents: 7500, providerCents: 100000,
   acquisitionCents: 12500, serviceCents: 25000, overheadCents: 100000,
 };
@@ -65,6 +66,27 @@ test('requires both latest closed months and a reconciliation after each closed'
   }
   const boundary = evaluatePricingActuals({ source: 'reconciled', plan, months: [] }, new Date('2027-01-01T00:00:00Z'));
   assert.deepEqual(boundary.expectedPeriods, ['2026-11', '2026-12']);
+});
+
+test('each closed month must attest to the selected rollout offer', () => {
+  const twoLoginMonths = [november, december].map(month => ({ ...month, plan: twoLoginPlan }));
+  const scoreTwoLogins = (...months) => evaluatePricingActuals({
+    source: 'reconciled', plan: twoLoginPlan, months,
+  }, day);
+  assert.equal(score(november, december).actualsPass, true);
+  const twoLoginReport = scoreTwoLogins(...twoLoginMonths);
+  assert.equal(twoLoginReport.actualsPass, true);
+  assert.equal(twoLoginReport.plan, twoLoginPlan);
+  assert.deepEqual(twoLoginReport.months.map(month => month.plan), [twoLoginPlan, twoLoginPlan]);
+  assert.deepEqual(score(twoLoginMonths[0], december).blockers, ['month_1_plan_mismatch']);
+  assert.deepEqual(scoreTwoLogins(twoLoginMonths[0], december).blockers, ['month_2_plan_mismatch']);
+  assert.deepEqual(score(...twoLoginMonths).blockers, ['month_1_plan_mismatch', 'month_2_plan_mismatch']);
+  assert.deepEqual(score({ ...november, plan: null }, december).blockers, ['month_1_plan_unconfirmed']);
+  for (const unsupported of ['connect-us-499-4999', 'connect-us-499-4999-3-logins-3-calls', 'connect-us-599-5999-3-logins-2-calls']) {
+    assert.throws(() => score({ ...november, plan: unsupported }, december), /supported US Connect plan/);
+    assert.throws(() => evaluatePricingActuals({ source: 'reconciled', plan: unsupported, months: [november, december] }, day),
+      /supported US Connect plan/);
+  }
 });
 
 test('requires all cost totals and rejects malformed numbers or dates', () => {
@@ -127,7 +149,8 @@ test('CLI refuses its example and limits check output to a decision and blocker 
   assert.equal(held.status, 1);
   assert.deepEqual(JSON.parse(held.stdout), {
     actualsPass: false, blockers: ['illustrative_data', 'plan_unconfirmed',
-      'month_1_unreconciled', 'month_1_missing_totals', 'month_2_unreconciled', 'month_2_missing_totals'],
+      'month_1_unreconciled', 'month_1_plan_unconfirmed', 'month_1_missing_totals',
+      'month_2_unreconciled', 'month_2_plan_unconfirmed', 'month_2_missing_totals'],
   });
   const starter = JSON.parse(printed.stdout);
   starter.source = 'reconciled';
@@ -136,7 +159,8 @@ test('CLI refuses its example and limits check output to a decision and blocker 
   const changedLabels = cli('--check', JSON.stringify(starter));
   assert.equal(changedLabels.status, 1);
   assert.deepEqual(JSON.parse(changedLabels.stdout), {
-    actualsPass: false, blockers: ['plan_unconfirmed', 'month_1_missing_totals', 'month_2_missing_totals'],
+    actualsPass: false, blockers: ['plan_unconfirmed',
+      'month_1_plan_unconfirmed', 'month_1_missing_totals', 'month_2_plan_unconfirmed', 'month_2_missing_totals'],
   });
   const privateData = {
     source: 'reconciled', plan,

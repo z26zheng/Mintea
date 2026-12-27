@@ -1,17 +1,21 @@
 #!/usr/bin/env node
 import { fileURLToPath } from 'node:url';
-import { proposal } from './pricing/households.mjs';
 
 const minimumMarginPct = 20n;
 const maxCents = 1_000_000_000_000;
-const monthlyPriceCents = BigInt(Math.round(proposal.monthlyUsd * 100));
-const plan = 'connect-us-' + monthlyPriceCents + '-' + Math.round(proposal.annualUsd * 100);
+// These codes identify fixed offers. Changes to the simulator's defaults
+// must not change the meaning of previously collected evidence.
+const monthlyPriceCents = 499n;
+const annualPriceCents = 4999;
+const plans = new Set([2, 3].map(logins => (
+  'connect-us-' + monthlyPriceCents + '-' + annualPriceCents + '-' + logins + '-logins-2-calls'
+)));
 const costs = [
   'storeFeesCents', 'lossesCents', 'providerCents', 'acquisitionCents', 'serviceCents', 'overheadCents',
 ];
 const coreCosts = ['storeFeesCents', 'providerCents', 'serviceCents', 'overheadCents'];
 const totals = ['households', 'payingHouseholds', 'grossCents', ...costs];
-const required = ['period', 'reconciledOn', ...totals];
+const required = ['period', 'plan', 'reconciledOn', ...totals];
 const cashFields = ['receivedCents', 'paidCents'];
 const usage = 'Use --example or provide private JSON on standard input with --report or --check.';
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -19,6 +23,7 @@ const hasFields = (value, keys, optional = []) => record(value) &&
   keys.every(key => Object.hasOwn(value, key)) && Object.keys(value).every(key => keys.includes(key) || optional.includes(key));
 const count = value => Number.isSafeInteger(value) && value >= 0;
 const cents = value => count(value) && value <= maxCents;
+const validPlan = value => value === null || plans.has(value);
 
 function utcMonth(now, prior) {
   const start = new Date(now);
@@ -35,6 +40,7 @@ function calendarDate(value) {
 
 function checkMonthShape(month) {
   if (!hasFields(month, required, ['creditsCents', 'cash'])) throw new Error('Use the monthly fields in the example.');
+  if (!validPlan(month.plan)) throw new Error('Use a supported US Connect plan code or null for each month.');
   if (typeof month.period !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month.period)) {
     throw new Error('Use YYYY-MM for each UTC month.');
   }
@@ -77,11 +83,13 @@ function grossCeiling(month) {
   return perHousehold * BigInt(month.payingHouseholds);
 }
 
-function summarizeMonth(month, position, today, blockers) {
+function summarizeMonth(month, position, rolloutPlan, today, blockers) {
   const prefix = 'month_' + position;
   if (!month.reconciledOn || month.reconciledOn.slice(0, 7) <= month.period || month.reconciledOn > today) {
     blockers.push(prefix + '_unreconciled');
   }
+  if (month.plan === null) blockers.push(prefix + '_plan_unconfirmed');
+  else if (rolloutPlan !== null && month.plan !== rolloutPlan) blockers.push(prefix + '_plan_mismatch');
   const netCashMovementCents = month.cash ? month.cash.receivedCents - month.cash.paidCents : null;
   if (totals.some(key => month[key] === null)) {
     blockers.push(prefix + '_missing_totals');
@@ -115,10 +123,10 @@ function summarizeMonth(month, position, today, blockers) {
 
 export function evaluatePricingActuals(input, now = new Date()) {
   if (!hasFields(input, ['source', 'plan', 'months']) || !['illustration', 'reconciled'].includes(input.source) ||
-      (input.plan !== null && input.plan !== plan) ||
       !Array.isArray(input.months) || input.months.length > 2) {
     throw new Error('Use the example format with up to two months.');
   }
+  if (!validPlan(input.plan)) throw new Error('Use a supported US Connect plan code or null for the rollout.');
   const expectedPeriods = [utcMonth(now, 2), utcMonth(now, 1)];
   const today = now.toISOString().slice(0, 10);
   for (const month of input.months) checkMonthShape(month);
@@ -129,8 +137,9 @@ export function evaluatePricingActuals(input, now = new Date()) {
   if (ordered.length !== 2) blockers.push('two_months_required');
   else if (ordered[0].period === ordered[1].period) blockers.push('duplicate_periods');
   else if (ordered.some((month, index) => month.period !== expectedPeriods[index])) blockers.push('latest_closed_periods_required');
-  const months = ordered.map((month, index) => summarizeMonth(month, index + 1, today, blockers));
-  return { actualsPass: blockers.length === 0, blockers, minimumMarginPct: Number(minimumMarginPct), expectedPeriods, months };
+  const months = ordered.map((month, index) => summarizeMonth(month, index + 1, input.plan, today, blockers));
+  return { actualsPass: blockers.length === 0, blockers, plan: input.plan,
+    minimumMarginPct: Number(minimumMarginPct), expectedPeriods, months };
 }
 
 function example(now = new Date()) {
@@ -138,7 +147,7 @@ function example(now = new Date()) {
     source: 'illustration',
     plan: null,
     months: [2, 1].map(prior => ({
-      period: utcMonth(now, prior), reconciledOn: null,
+      period: utcMonth(now, prior), plan: null, reconciledOn: null,
       ...Object.fromEntries(totals.map(key => [key, null])),
     })),
   };

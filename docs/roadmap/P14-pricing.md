@@ -182,6 +182,9 @@ The report includes modeled amounts. Thresholds use exact arithmetic before
 formatting the results. The check prints a decision and blocker names only.
 Both return 0 for passing economics, 1 for a hold, and 2 for invalid input.
 A pass never enables billing or provider access.
+If a required cost is zero, the calculator withholds paid results and the
+private report omits its projections. Enter both store commissions, the
+applicable bank rates, household service costs and overhead first.
 
 | Input | Meaning |
 |---|---|
@@ -343,6 +346,9 @@ The following thresholds apply to introducing or expanding paid services.
    revocation and deletion on web and signed store clients. Block enrollment
    first during a cost incident. Preserve cleanup, recovery and free work.
 5. Before wider release, review [two closed billing months](../PRICING_ACTUALS.md).
+   Match the price, concurrent and monthly login limits, replacement
+   policy and live request limits to the offer being expanded. Start a
+   new two-month window if any term changes. Keep distinct cohorts separate.
    Require 20% operating margin before credits in each. Compare household
    retention, conversion, support time, store proceeds,
    API costs and cash spending to the model. Check annual renewals separately

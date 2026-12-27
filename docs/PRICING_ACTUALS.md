@@ -3,10 +3,24 @@
 Use the two most recent completed UTC calendar months to review a paid pilot
 before any wider rollout. Close the books and reconcile each month against
 store reports, provider invoices, operating expenses and household counts.
-Use the same US Connect offer ($4.99 monthly or $49.99 annually) and cost
-allocation in both months. The check requires at least 20% operating
-margin before credits in each month and revenue from paying households in
-both. It uses whole-cent arithmetic, even at the margin boundary.
+Both months must use the exact offer selected for rollout and the same cost
+allocation. The check requires at least 20% operating margin before credits
+in each month and revenue from paying households in both. It uses whole-cent
+arithmetic, even at the margin boundary.
+
+Both supported US Connect offers cost $4.99 monthly or $49.99 annually.
+Each allows two live balance requests per household per UTC month and at most
+two billed requests per household per provider month.
+
+| Plan code | Simultaneous bank logins per household | Billed logins per household per provider month |
+|---|---:|---:|
+| `connect-us-499-4999-2-logins-2-calls` | 2 | 2 |
+| `connect-us-499-4999-3-logins-2-calls` | 3 | 3 |
+
+A replacement counts toward that month's billed login limit. Neither offer
+includes extra billed slots for replacements. A change in price, login or
+call terms requires two new comparable closed months. If a cohort mixes
+offers, collect new evidence for the selected offer before expanding.
 
 ## Run privately
 
@@ -19,16 +33,17 @@ ACTUALS_DIR=$(mktemp -d)
 node scripts/pricing-actuals.mjs --example > "$ACTUALS_DIR/input.json"
 ```
 
-Fill in aggregates from the closed records. Use `null` for an unverified total
-and keep `source` marked `illustration` while preparing the review. Set `plan`
-to `connect-us-499-4999` only after confirming both months contain revenue
-from that offer and the full costs of running the service. Once each month
-is reconciled, set its `reconciledOn` date and change `source` to
-`reconciled`. Leave a month unreconciled while a material invoice or expense
-is unresolved. The current month, duplicates, gaps and a stale pair produce
-a hold. A reconciliation date must be a real UTC date after its month ended
-and no later than today. For example, a check on January 7 needs November
-and December.
+Fill in aggregates from the closed records. Set the top-level `plan` to the
+offer selected for rollout. In each month, set `plan` to the offer actually
+sold that month after checking the terms against the closed records. The check
+holds if a month's plan differs from the selected rollout. Use `null` for an
+unverified total or a month with mixed or unverified terms. Keep `source`
+marked `illustration` while preparing the review. Once each month is
+reconciled, set its `reconciledOn` date and change `source` to `reconciled`.
+Leave a month unreconciled while a material invoice or expense is unresolved.
+The current month, duplicates, gaps and a stale pair produce a hold.
+A reconciliation date must be a real UTC date after its month ended and no
+later than today. For example, a check on January 7 needs November and December.
 
 ```sh
 node scripts/pricing-actuals.mjs --report < "$ACTUALS_DIR/input.json" > "$ACTUALS_DIR/report.json"
@@ -52,6 +67,7 @@ separate from the underlying expense.
 | Field | Monthly input |
 |---|---|
 | `period`, `reconciledOn` | The UTC month as `YYYY-MM` and the reconciliation date as `YYYY-MM-DD`. Use `null` while the month is open or unverified. |
+| `plan` | The supported offer actually used by the paying cohort that month. Use `null` for mixed or unverified terms. |
 | `households`, `payingHouseholds` | All households with ongoing service costs and the subset receiving paid service that month. Count each household once. Include relevant inactive households and annual subscribers during their recognized service months. |
 | `grossCents` | Gross recognized Connect subscription revenue before store commissions and refunds. Allocate every charge to its service period, including annual and partial months. Exclude tax collected on behalf of governments. |
 | `storeFeesCents`, `lossesCents` | Recognized store and billing fees, plus refunds, chargebacks and other reconciled revenue deductions outside those fees. Record each deduction once. Enter expenses before credits. |
@@ -78,8 +94,8 @@ paid from cash received and stays outside the margin decision. Annual
 collections and delayed payouts can make cash movement and recognized profit
 differ substantially.
 
-The plan, source and dates record the operator's review of the underlying
-records. This check measures two closed periods using the supplied totals.
-Forecasts, annual renewal rates, cash runway, provider limits and wider
-rollout still require the
-separate [pricing release criteria](roadmap/P14-pricing.md#release-criteria).
+The plan codes, source and dates record the operator's review of the
+underlying records. This check measures two closed periods using the supplied
+totals. Forecasts, annual renewal rates, cash runway, provider limits and
+wider rollout still require the separate
+[pricing release criteria](roadmap/P14-pricing.md#release-criteria).

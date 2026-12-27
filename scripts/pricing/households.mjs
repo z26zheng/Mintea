@@ -260,11 +260,17 @@ function scenario(input, { fullUse = false, freeBank = false } = {}) {
 const monthlyCeiling = 7;
 const annualCeiling = 60;
 
-function costIssues(input) {
-  const issues = [];
-  if (!input.itemUsd || (!input.callUsd && (input.monthlyBillableCallsCap || input.extraCalls))) issues.push('missing_unit_cost');
-  if (!input.fixedUsd || !input.freeServiceUsd || !input.paidServiceUsd) issues.push('missing_operating_cost');
-  return issues;
+function requiredCostFields(input) {
+  return {
+    missing_unit_cost: ['itemUsd', ...(input.monthlyBillableCallsCap || input.extraCalls ? ['callUsd'] : [])],
+    missing_operating_cost: ['fixedUsd', 'freeServiceUsd', 'paidServiceUsd'],
+    missing_store_fee: ['iosFeePct', 'androidFeePct'],
+  };
+}
+
+export function costIssues(input) {
+  const required = requiredCostFields(input);
+  return Object.keys(required).filter(code => required[code].some(key => !input[key]));
 }
 
 function stressScenario(input) {
@@ -314,7 +320,7 @@ export function bankRateCeilings(input) {
 // current usage, replacement room and every live balance call in the test.
 export function affordableLoginLimit(input) {
   validateScenario(input);
-  if (costIssues(input).length || !input.iosFeePct || !input.androidFeePct) return { reason: 'missing_costs' };
+  if (costIssues(input).length) return { reason: 'missing_costs' };
   if (!input.paying) return { reason: 'no_subscribers' };
   const plan = withMarginFloor(input);
   if (!scenario(plan).meetsTarget) return { reason: 'base_margin' };
@@ -374,7 +380,6 @@ export function budgetIssues(input, result) {
     issues.push('competitive_price_or_annual_discount');
   }
   issues.push(...costIssues(input));
-  if (!input.iosFeePct || !input.androidFeePct) issues.push('missing_store_fee');
   if (input.minimumMarginPct < proposal.minimumMarginPct || !result.base.meetsTarget) issues.push('base_margin');
   if (!result.full.coversCosts) issues.push('full_allowance_loss');
   else if (!result.stress.meetsTarget) issues.push('stress_margin');
