@@ -20,6 +20,7 @@ function cents(amount: number | null) {
 export async function finishPlaidSetup(
   admin: SupabaseClient,
   item: { id: string; householdId: string; ownerId: string; accessToken: string; plaidEnvironment: PlaidEnvironment },
+  signal?: AbortSignal,
 ): Promise<LinkedAccounts> {
   const { data: current, error } = await admin.from('plaid_items').select('setup_pending,institution_name,updated_at,status,error_code')
     .eq('id', item.id).eq('household_id', item.householdId).eq('owner_user_id', item.ownerId)
@@ -35,11 +36,15 @@ export async function finishPlaidSetup(
   };
 
   if (current.setup_pending) {
+    const metadataSignal = () => {
+      const timeout = AbortSignal.timeout(7000);
+      return signal ? AbortSignal.any([timeout, signal]) : timeout;
+    };
     const startedAt = new Date().toISOString();
     let accounts: PlaidAccount[];
     try {
       ({ accounts } = await plaid<{ accounts: PlaidAccount[] }>(
-        '/accounts/get', { access_token: item.accessToken }, item.plaidEnvironment,
+        '/accounts/get', { access_token: item.accessToken }, item.plaidEnvironment, signal,
       ));
     } catch (failure) {
       if (failure instanceof PlaidApiError) {
@@ -74,7 +79,7 @@ export async function finishPlaidSetup(
     if (!current.institution_name) {
       try {
         const info = await plaid<{ item: { institution_id: string | null } }>(
-          '/item/get', { access_token: item.accessToken }, item.plaidEnvironment, AbortSignal.timeout(7000),
+          '/item/get', { access_token: item.accessToken }, item.plaidEnvironment, metadataSignal(),
         );
         args.p_institution_id = info.item.institution_id;
         if (args.p_institution_id) {
@@ -82,7 +87,7 @@ export async function finishPlaidSetup(
             institution_id: args.p_institution_id,
             country_codes: (Deno.env.get('PLAID_COUNTRY_CODES') ?? 'US').split(',').map((x) => x.trim()).filter(Boolean),
             options: { include_optional_metadata: true },
-          }, item.plaidEnvironment, AbortSignal.timeout(7000));
+          }, item.plaidEnvironment, metadataSignal());
           args.p_institution_name = institution.institution.name;
           args.p_institution_logo = institution.institution.logo;
         }

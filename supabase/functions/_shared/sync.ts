@@ -85,6 +85,7 @@ export async function syncTransactions(
     cursor: string | null;
     plaidEnvironment: PlaidEnvironment;
   },
+  signal?: AbortSignal,
 ): Promise<TransactionSyncResult> {
   // The Item can wait behind other banks in a refresh. Check it again
   // immediately before dispatch and bind any negative result to this read.
@@ -107,7 +108,7 @@ export async function syncTransactions(
           ...(cursor ? { cursor } : {}),
           count: PAGE_SIZE,
         },
-        item.plaidEnvironment,
+        item.plaidEnvironment, signal,
       ),
       item.cursor,
       (error) => error instanceof PlaidApiError && error.code === 'TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION',
@@ -163,7 +164,7 @@ export async function syncTransactions(
         // Plaid's billable real-time Balance endpoint.
         let available: PlaidAccount[];
         try {
-          available = await loadBalancesFromPlaid(item, '/accounts/get');
+          available = await loadBalancesFromPlaid(item, '/accounts/get', signal);
         } catch (failure) {
           if (!(failure instanceof PlaidApiError) || !isPermanentPlaidCoverageError(failure.code)) throw failure;
           // /transactions/sync succeeded. A rejection during discovery
@@ -277,18 +278,18 @@ export async function syncCachedBalances(
   return (await observeCachedBalances(admin, item, now, false))?.accounts_updated ?? 0;
 }
 
-export function syncCachedBalancesWithCoverage(admin: SupabaseClient, item: BalanceItem) {
-  return observeCachedBalances(admin, item, new Date(), true);
+export function syncCachedBalancesWithCoverage(admin: SupabaseClient, item: BalanceItem, signal?: AbortSignal) {
+  return observeCachedBalances(admin, item, new Date(), true, signal);
 }
 
 async function observeCachedBalances(
-  admin: SupabaseClient, item: BalanceItem, now: Date, includeCoverage: boolean,
+  admin: SupabaseClient, item: BalanceItem, now: Date, includeCoverage: boolean, signal?: AbortSignal,
 ): Promise<BalanceCommit | null> {
   if (!cachedBalanceSyncDue(item.lastBalanceRefreshedAt, now)) return null;
   const startedAt = await beginBalanceObservation(admin, item, false);
   if (!startedAt) return null;
   try {
-    const accounts = await loadBalancesFromPlaid(item, '/accounts/get');
+    const accounts = await loadBalancesFromPlaid(item, '/accounts/get', signal);
     return await persistBalances(admin, item, accounts, startedAt, includeCoverage ? 'cached-coverage' : 'cached');
   } catch (error) {
     const saved = await recordItemError(admin, item, error, { startedAt, balance: 'cached' });
@@ -322,6 +323,7 @@ export async function refreshRealtimeBalancesIfDue(
   admin: SupabaseClient,
   item: BalanceItem,
   now: Date = new Date(),
+  signal?: AbortSignal,
 ): Promise<BalanceRefreshResult> {
   if (!balanceRefreshWindow(item.lastBalanceRefreshedAt, now).due) {
     return { accountsUpdated: 0, refreshed: false, skipped: true };
@@ -341,7 +343,7 @@ export async function refreshRealtimeBalancesIfDue(
   if (!startedAt) return { accountsUpdated: 0, refreshed: false, skipped: true };
 
   try {
-    const accounts = await loadBalancesFromPlaid(item, '/accounts/balance/get');
+    const accounts = await loadBalancesFromPlaid(item, '/accounts/balance/get', signal);
     const result = await persistBalances(admin, item, accounts, startedAt, 'realtime');
     if (item.plaidEnvironment === 'production' && !result.applied) {
       throw new BalanceSyncError('balance-commit');
@@ -402,11 +404,12 @@ async function beginBalanceObservation(admin: SupabaseClient, item: BalanceItem,
 async function loadBalancesFromPlaid(
   item: { accessToken: string; plaidEnvironment: PlaidEnvironment },
   endpoint: '/accounts/get' | '/accounts/balance/get',
+  signal?: AbortSignal,
 ): Promise<PlaidAccount[]> {
   const { accounts } = await plaid<{ accounts: PlaidAccount[] }>(
     endpoint,
     { access_token: item.accessToken },
-    item.plaidEnvironment,
+    item.plaidEnvironment, signal,
   );
 
   return accounts;
