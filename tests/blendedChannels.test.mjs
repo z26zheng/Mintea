@@ -57,6 +57,8 @@ test('zero subscriptions preserve the bank bill, cash commitments and future mar
   assert.equal(noSales.shortfallUsd, 26.40);
   assert.equal(blended.stressLaunchReserveUsd, noSales.launchReserveUsd);
   assert.equal(blended.stressShortfallUsd, noSales.shortfallUsd);
+  assert.deepEqual(report.funding, { requiredUsd: 3726.40, shortfallUsd: 26.40, covered: false });
+  assert.deepEqual(report.downside.noWebSales.funding, report.funding);
   assert.ok(report.channels.every(row => !row.paying && !row.grossUsd && !row.feesUsd));
 });
 
@@ -143,18 +145,35 @@ test('blended inputs require finite percentages, valid offers and known costs', 
   }
 });
 
-test('the operator can enter the displayed funding requirement for a fractional mix', () => {
+test('a tiny web share can still incur service costs for one web household', () => {
   const options = { ...atShares(0.01, 0.01), webCosts: { ...webCostExample, perPayerUsd: 0.01 } };
   const plan = { ...example, paying: 1 };
   const { blended } = compareBlendedChannels(plan, options);
-  assert.equal(blended.stressLaunchReserveUsd.toFixed(6), '3006.970003');
-  assert.equal(blended.stressFundingUsd, 3006.9701);
-  const almost = compareBlendedChannels({ ...plan, reserveBudgetUsd: 3006.97 }, options).blended;
+  assert.equal(blended.stressLaunchReserveUsd, 3007);
+  assert.equal(blended.stressFundingUsd, 3007);
+  const almost = compareBlendedChannels({ ...plan, reserveBudgetUsd: 3006.9999 }, options).blended;
   assert.equal(almost.stressFundingGapUsd, 0.0001);
   assert.equal(almost.stressReserveCovered, false);
   const covered = compareBlendedChannels({ ...plan, reserveBudgetUsd: blended.stressFundingUsd }, options).blended;
   assert.equal(covered.stressFundingGapUsd, 0);
   assert.equal(covered.stressReserveCovered, true);
+});
+
+test('mixed earnings keep exact route shares and cash funds whole web households', () => {
+  const plan = { ...example, paying: 1001, reserveBudgetUsd: 10727.72 };
+  const options = { ...blendedChannelExample, webCosts: { ...webCostExample, perPayerUsd: 0.50 } };
+  const mixed = compareBlendedChannels(plan, options);
+  assert.equal(mixed.blended.paidServiceUsd, 400.40); // Earnings allocate 500.5 web households.
+  assert.equal(mixed.blended.fullUsageCostUsd, 2241.49); // Cash funds 501.
+  assert.equal(mixed.blended.stressFundingUsd, 10728.47);
+  assert.deepEqual(mixed.funding, { requiredUsd: 10728.47, shortfallUsd: 0.75, covered: false });
+  const funded = compareBlendedChannels({ ...plan, reserveBudgetUsd: 10728.47 }, options);
+  assert.deepEqual(funded.funding, { requiredUsd: 10728.47, shortfallUsd: 0, covered: true });
+
+  const byCadence = compareBlendedChannels(plan, { ...options, monthlyWebPct: 80, annualWebPct: 20 });
+  assert.equal(byCadence.blended.paidServiceUsd, 340.34);
+  assert.equal(byCadence.blended.launchReserveUsd, 10548.47); // Combined share funds 381 web households.
+  assert.equal(byCadence.funding.requiredUsd, 11178.47); // All monthly funds 801 web households.
 });
 
 test('the private research CLI handles no sales, holds incomplete costs and rejects unexpected fields without echo', () => {
@@ -171,6 +190,7 @@ test('the private research CLI handles no sales, holds incomplete costs and reje
   assert.equal(data.assumedRates.cardPct, 2.9);
   assert.equal(data.blended.profitUsd, -1000);
   assert.equal(data.noSales.launchReserveUsd, 3000);
+  assert.deepEqual(data.funding, { requiredUsd: 3000, shortfallUsd: 3000, covered: false });
   assert.equal(data.parity, null);
   assert.ok(!Object.hasOwn(data, 'economicsPass'));
   assert.equal(cli('--check', template).status, 2);
@@ -208,6 +228,7 @@ test('slower demand and lost web adoption test the same committed business witho
   assert.equal(result.blended.stressFundingUsd, 10720);
   assert.equal(result.blended.stressReserveCovered, false);
   assert.equal(result.blended.stressFundingGapUsd, 0.01);
+  assert.deepEqual(result.funding, { requiredUsd: 10720, shortfallUsd: 0.01, covered: false });
   assert.equal(compareBlendedChannels({ ...plan, payoutLagMonths: 4 }, options).blended.stressFundingUsd, 12960);
 });
 
@@ -227,7 +248,12 @@ test('each demand case rechecks the two billing periods with one set of minimums
       assert.equal(row.paying, count);
       for (const key of ['profitUsd', 'stressProfitUsd', 'meetsMargins']) assert.equal(row[key], standalone[key]);
       assert.equal(row.stressCadence, count ? standalone.stressCadence : null);
-      assert.equal(Object.hasOwn(row, 'launchReserveUsd'), false);
+      if (row === result.downside.noWebSales) {
+        assert.deepEqual(row.funding, { requiredUsd: standalone.stressFundingUsd,
+          shortfallUsd: standalone.stressFundingGapUsd, covered: standalone.stressReserveCovered });
+      } else {
+        assert.equal(Object.hasOwn(row, 'funding'), false);
+      }
     }
   }
 });

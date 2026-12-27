@@ -224,7 +224,7 @@ applicable bank rates, household service costs and overhead first.
 | `unsettledItemCap` | Maximum extra possible billed logins across the entire service, including after cancellation. Count pending and abandoned connections, carryovers and independent charges until reconciled. Exclude charges already in forecast billed usage or confirmed inventory. Count a billed replacement only once. Use zero only with proof that no extra exposure is possible. |
 | `minimumUsd`, `itemMinimumUsd`, `callMinimumUsd` | Use one shared monthly minimum covering both charges, **or** model each product's own minimum. Set unused minimums to zero. A $100 login minimum with $80 of logins and $30 of calls costs $130. The same usage with a shared $100 minimum costs $110. |
 | `otherProviderUsd`, `pendingCostsUsd` | Add monthly commitments outside these products and any outstanding one-time cash expenses respectively. Count each cost once. Review stepped pricing and annual commitments separately before relying on a monthly estimate. |
-| `freeServiceUsd`, `paidServiceUsd`, `fixedUsd` | Monthly operating cost per household of each kind and fixed overhead for the entire business. Exclude amounts counted elsewhere. |
+| `freeServiceUsd`, `paidServiceUsd`, `fixedUsd` | Monthly operating cost per free and paying household, and fixed overhead for the entire business. Reconcile direct costs for each cohort before expanding. Exclude amounts counted elsewhere. |
 | `extraSupportUsd` | Additional monthly support and service cost per paying household at full use. Include it in the heavy-use margin and launch reserve. Use zero only when `paidServiceUsd` already covers that load. Budget the busy month for free households in `freeServiceUsd`. |
 | `acquisitionUsd`, `retainedMonths` | Cost to acquire one paying household and expected paid lifetime. Amortize for operating results. Recheck after churn changes. |
 | `monthlyReplacementPct` | Percentage of paying households replaced each month to sustain the same paid count. Include returning subscribers who incur acquisition costs. Use zero only for a pilot without replacements. |
@@ -472,14 +472,19 @@ If only 50% of annual buyers do, even moving all monthly buyers to web
 falls short. Test the separate shares. A lower store fee can reverse
 the benefit, in which case the calculator shows a maximum share.
 
-Check expected profit, both margins and cash separately. The full-use
-cases test all monthly or all annual at the corresponding entered web share
-and higher commission for remaining store sales. The lowest profit, lowest
-margin and highest cash requirement can occur in different cases. Use the
-largest reserve across those cases and the forecast. The funding display
-rounds up to the nearest $0.0001 the budget accepts. Also test **zero web
-adoption** at committed costs and **zero sales** to size the downside.
-Free rollout uses its [own caps and inventory](#fund-the-free-launch).
+Check expected profit, both margins and cash separately. The full-use cases
+test all monthly or all annual at the corresponding entered web share and
+higher commission for remaining store sales. Fund the highest reserve across
+the forecast, full use and all-store sales at the full subscriber count.
+The all-store case keeps committed web setup and overhead and uses the store
+acquisition and replacement costs. The profit forecast can use fractional
+households. For cash, test both adjacent whole-household allocations with
+their own service and acquisition costs. At the example rates, 1,001 subscribers
+with a 50% web share and $0.50 extra service cost per web buyer need $10,728.47
+in cash. The allocation with 501 web buyers sets that target.
+The cash target rounds up to the nearest $0.0001 the budget accepts. Review
+the zero-sales costs before committing to a channel. Free rollout uses its
+[own caps and inventory](#fund-the-free-launch).
 
 **Check when fees leave the account.** The forecast assumes the processor
 deducts them from proceeds. At 10% added sales tax, the example’s 150
@@ -500,7 +505,9 @@ node scripts/pricing.mjs --example-mix > "$REVIEW_DIR/mix-template.json"
 node scripts/pricing.mjs --report-mix < "$MIX_PLAN" > "$REVIEW_DIR/mix-report.json"
 ```
 
-The report is research only. Use verified regional terms and a common
+The report gives the cash target, shortfall and coverage under `funding`.
+`downside.noWebSales.funding` gives the all-store requirement with committed
+web costs. The report is research only. Use verified regional terms and a common
 household entitlement before offering payments across channels. Check
 sales by store and billing period, price differences, cost of acquisition,
 retention, refunds and payout dates against actual settlements. Keep an
@@ -550,6 +557,12 @@ requirement rises to $15,270. Recheck channel terms, retention by billing
 period, support needs and actual bank usage before selecting a price.
 Both channels still share the same bank usage model.
 
+If store buyers cost $10 to acquire and web buyers cost $1, low web uptake
+can raise the cash requirement even when both cases meet their margins. At
+1,000 subscribers, $20 fixed overhead and $100 in monthly web costs, the
+50% web mix needs $10,030. The same cohort buying entirely through stores
+needs $14,530. Set aside the higher amount before committing to web costs.
+
 ### Fund new bank connections
 
 The illustration above assumes **no extra unresolved charges**. A bank
@@ -589,6 +602,50 @@ Items in this example. With $10,111.60, 118 possible extras would cover at
 most 59 two-bank starts before reconciliation, assuming no other pending
 charges. That is a ceiling on new attempts under those assumptions. It
 does not establish that a 59-subscriber business is profitable.
+
+### Check the first provider month
+
+**Can the first paying group use everything we sell?** Run both checks
+against the same private file. The ordinary check covers monthly operations.
+The second assumes every paying household uses its entire billed login
+allowance in one provider month. Start with no unresolved requests and
+allow one extra possible charge per new login. Keep any larger reviewed
+ceiling. Add earlier unresolved requests, abandoned attempts and retries
+to that total before you review it.
+
+```sh
+node scripts/pricing.mjs --check < "$PLAN"
+node scripts/pricing.mjs --check-opening < "$PLAN"
+```
+
+The opening check requires the ordinary check to pass, a supported offer,
+a reviewed ceiling large enough for that volume, both margins and enough
+cash. It prints only a decision and blocker names. The private report
+includes `openingCostPass`, `openingBlockers` and
+`connectionCapacity.allNewMinimum`. In the calculator, follow **First
+month of linking** to see the change in operating result, cash and the
+maximum affordable rate. Modeling a different ceiling invalidates the
+prior review. Verify the new cost exposure before recording a new ID.
+
+| Fictional two-login offer, 10,000 households | Ongoing service with no extra charges | Everyone starts together |
+|---|---:|---:|
+| 28-day operating result at 1,000 paying households | +$238.70 | −$561.30 |
+| Cash needed at 1,000 paying households | $9,970 | $12,370 |
+| Paying households needed for both margins | 955 | 4,041 |
+
+The opening threshold grows the number of possible charges with the
+number of payers. At 4,041 payers, the estimate includes 8,082 possible
+additional charges and requires $40,864.17 in cash. It would be risky to
+plan on that level of adoption. Seek a lower rate or verified pairing of
+requests before expanding. More cash alone cannot repair a negative
+operating margin.
+
+This is a financial check for a simultaneous opening. It cannot verify
+the provider's real billing rules, available inventory, transaction limits
+or customer demand. Any different launch schedule needs its own evidence
+for the maximum number of overlapping requests. Recheck each offer at
+the lower paid volume before using a smaller group. Keep the current
+free service and all checkout controls unchanged.
 
 Use `node scripts/pricing/connect-login-example.mjs` to rehearse the
 following with fictional records. This exercise neither communicates with
@@ -954,17 +1011,21 @@ The following thresholds apply to introducing or expanding paid services.
    forecast margins to hold at each month's observed adoption and earned
    service time, with full connection costs for partial subscribers. Fund
    existing obligations. Match acquisition expense to observed paid starts.
-   Compare invoices, service costs, cadence mix,
+   Check replacements against the prior paid headcount for each month.
+   Compare each cohort's direct service costs with its reviewed rate. A
+   cap on paid subscriptions can change the mix as free households join.
+   Compare invoices, cadence mix,
    realized revenue and gross deductions to the forecast. Compare household
    retention, conversion, support time, store proceeds,
    API costs and cash spending to the model. Reconcile operating cash for both
-   months. Fund at least the [largest observed cash draw](../PRICING_ACTUALS.md#compare-reconciled-cash-draw)
-   for either month or both together, in addition to meeting the modeled
-   reserve threshold. Use the higher requirement and check payment dates
-   within each month. Match monthly and annual revenue
+   months. Fund the higher of the modeled reserve and the
+   [largest draw between payouts](../PRICING_ACTUALS.md#compare-reconciled-cash-draw).
+   Use dated daily totals to distinguish early bills from later payouts.
+   Match monthly and annual revenue
    to the service delivered in each month. Keep cash from annual prepayments
    separate from earned revenue. Check annual renewals separately
    when due. Recheck after any provider, price, feature
-   or commission change. Keep [billing infrastructure](P12-subscriptions.md)
+   or commission change. Check [the first provider month](#check-the-first-provider-month)
+   before offering a simultaneous start. Keep [billing infrastructure](P12-subscriptions.md)
    and [customer experience](P13-subscription-experience.md) disabled until
    their separate purchase and disclosure requirements pass.

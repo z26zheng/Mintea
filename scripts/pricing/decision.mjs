@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { evaluate, evaluateFreeLaunch, budgetIssues, costIssues, annualPriceWindow, monthlyPriceWindow, compareMonthlyPrice,
   bankRateCeilings, affordableLoginLimit, pilotAllowance,
-  cohortSensitivity, connectionCapacity, replacementCapacity, validateScenario, validateFreeScenario } from './households.mjs';
+  cohortSensitivity, connectionCapacity, openingCostIssues, replacementCapacity, validateScenario, validateFreeScenario } from './households.mjs';
 
 // Deliberately separate the economic decision from store or provider access.
 // Dates describe private evidence reviewed by an operator. No contract,
@@ -59,10 +59,13 @@ function reviewIssues(evidence, template, id, now) {
 export function checkEconomics(input, evidence, now = new Date()) {
   const result = evaluate(input);
   const blockers = [...reviewIssues(evidence, reviewExample, scenarioId(input), now), ...budgetIssues(input, result)];
-  return { economicsPass: blockers.length === 0, blockers, annualPriceWindow: annualPriceWindow(input),
+  const capacity = connectionCapacity(input);
+  const openingBlockers = [...new Set([...blockers, ...openingCostIssues(input, capacity)])];
+  return { economicsPass: blockers.length === 0, blockers,
+    openingCostPass: openingBlockers.length === 0, openingBlockers, annualPriceWindow: annualPriceWindow(input),
     monthlyPriceWindow: monthlyPriceWindow(input), monthlyComparison: compareMonthlyPrice(input),
     bankRateCeilings: bankRateCeilings(input), affordableLoginLimit: affordableLoginLimit(input),
-    pilotAllowance: pilotAllowance(input), cohortSensitivity: cohortSensitivity(input), connectionCapacity: connectionCapacity(input),
+    pilotAllowance: pilotAllowance(input), cohortSensitivity: cohortSensitivity(input), connectionCapacity: capacity,
     replacementCapacity: replacementCapacity(input),
     ...(costIssues(input).length ? {} : result) };
 }

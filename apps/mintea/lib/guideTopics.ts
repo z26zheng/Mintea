@@ -119,7 +119,8 @@ const help: readonly GuideTopic[] = [
     aliases: 'stale disconnected plaid reconnect delayed refresh sync balance',
     paragraphs: [
       'Open Settings → Banks → Bank connections and check the latest update. A bank can send a balance before its transaction history. Follow any reconnect prompt for the existing connection.',
-      'If history is still loading, retry the update there. Adding the same bank again can create duplicate accounts. Check your bank directly for the latest available funds.',
+      'Choose Refresh banks to sync transactions and check the latest balances available from Plaid. On a phone, pulling down on Overview or Accounts reloads the data already saved in Mintea.',
+      'Check your bank directly for current balances. Adding the same bank again can create duplicate accounts.',
     ], command: 'bank-settings',
   },
   {

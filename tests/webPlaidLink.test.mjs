@@ -182,13 +182,15 @@ test('only resuming a bank return sends the full received URI to the SDK', async
 const connectSource = await readFile(new URL('../apps/mintea/lib/usePlaidConnect.ts', import.meta.url), 'utf8');
 const { outputText: connectCode } = ts.transpileModule(connectSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
 
-function connectFixture({ createLinkToken, exchangePublicToken, monitor, platform = 'web', mfaStatus = 'ready', plaidIosLink }) {
+function connectFixture({ createLinkToken, exchangePublicToken, monitor, platform = 'web', mfaStatus = 'ready', plaidIosLink,
+  rotateSessionScope = false }) {
   const updates = [];
   const headers = [];
   let current = true;
-  const sessionScope = {};
+  let sessionScope = {};
   const authListeners = new Set();
   let session = { user: { id: 'reader' }, access_token: 'first-bearer', session_id: 'original-login' };
+  let profileHousehold = 'household';
   let readHousehold = async () => ({ data: { household_id: 'household' }, error: null });
   const client = {
     auth: {
@@ -217,11 +219,14 @@ function connectFixture({ createLinkToken, exchangePublicToken, monitor, platfor
     'expo-constants': { __esModule: true, default: { expoConfig: { extra: { plaidIosLink } } } },
     '@tanstack/react-query': {
       useQueryClient: () => ({ invalidateQueries: async () => {} }),
-      useQuery: () => ({ data: { id: 'reader', household_id: 'household' } }),
+      useQuery: () => ({ data: { id: session?.user.id, household_id: profileHousehold } }),
     },
     '@mintea/core': { EdgeFunctionResponseError, EdgeFunctionTransportError, profileQuery: () => ({}),
       createLinkToken, exchangePublicToken, fetchPlaidExchangeStatus: async () => 'none', queryKeys: { plaidItems: ['plaid-items'] } },
-    './auth': { useAuth: () => ({ client, session, sessionScope, mfaStatus, isCurrentSession: () => current }) },
+    './auth': { useAuth: () => {
+      const expected = sessionScope;
+      return { client, session, sessionScope, mfaStatus, isCurrentSession: () => current && sessionScope === expected };
+    } },
     './authSession': { localSessionId: (candidate) => candidate.session_id },
     './requestDeadline': deadlines,
     './siteUrl.js': siteUrl,
@@ -232,42 +237,52 @@ function connectFixture({ createLinkToken, exchangePublicToken, monitor, platfor
   return {
     hook: read(), read, review: exports.usePlaidExchangeReview, updates, headers, authListeners,
     replaceSession(next) {
+      if (rotateSessionScope && (session?.user.id !== next?.user.id || session?.session_id !== next?.session_id)) {
+        sessionScope = {};
+      }
       session = next;
       for (const listener of authListeners) listener(next ? 'SIGNED_IN' : 'SIGNED_OUT', next);
     },
+    showHousehold(next) { profileHousehold = next; },
     retire() { current = false; },
     holdHousehold(promise) { readHousehold = () => promise; },
   };
 }
 
-async function nativeOAuthFixture(platform, onExchange, linkLifetime = 300_000) {
-  const original = 'original-account-access';
+async function nativeOAuthFixture(platform, onExchange, linkLifetime = 300_000, linkToken = 'link-production-fixture') {
+  const original = JSON.stringify(['household', [], []]);
   let read = () => Promise.resolve(original);
   const monitor = createAccountAccessMonitor({ initialCache: {}, read: () => read(), replaceCache: () => ({}) });
   await monitor.activate();
   const sends = [];
+  const starts = [];
   const view = connectFixture({
-    platform, monitor,
-    createLinkToken: async (_, options) => ({
-      linkToken: 'link-production-fixture',
-      expiration: new Date(Date.now() + linkLifetime).toISOString(),
-      ...(platform === 'ios' ? { iosRedirectUri: options.iosRedirectUri } : {}),
-    }),
+    platform, monitor, rotateSessionScope: true,
+    createLinkToken: async (_, options) => {
+      starts.push(options);
+      return {
+        linkToken,
+        expiration: new Date(Date.now() + linkLifetime).toISOString(),
+        ...(platform === 'ios' ? { iosRedirectUri: options.iosRedirectUri } : {}),
+      };
+    },
     exchangePublicToken: async (_, request) => {
       sends.push(request);
       return onExchange(sends.length);
     },
   });
-  assert.equal(await view.hook.begin(), 'link-production-fixture');
+  assert.equal(await view.hook.begin(), linkToken);
   return {
-    ...view, monitor, sends,
+    ...view, monitor, sends, starts,
     foreground() {
       monitor.pause();
       const access = Promise.withResolvers();
       read = () => access.promise;
       const checked = monitor.activate();
       return async (fingerprint = original) => {
-        access.resolve(fingerprint);
+        read = () => Promise.resolve(original);
+        if (fingerprint instanceof Error) access.reject(fingerprint);
+        else access.resolve(fingerprint);
         await checked;
       };
     },
@@ -307,16 +322,18 @@ test('native OAuth success keeps the exact retry when original access clears dur
 });
 
 test('native OAuth drops the original result if the foreground scope changes or the login is replaced', async () => {
-  for (const changed of ['revision', 'reader', 'same-reader login']) {
+  for (const changed of ['household', 'reader', 'same-reader login', 'sign-out']) {
     const view = await nativeOAuthFixture('ios', () => assert.fail('must not exchange a stale token'));
+    const original = view.review().store;
     const ready = view.foreground();
     const completed = view.hook.complete('retired-public-token', {}, () => view.hook.readActiveToken(true));
     await flush();
     assert.equal(view.authListeners.size, 1);
-    if (changed === 'revision') {
-      await ready('changed-account-access');
+    if (changed === 'household') {
+      await ready(JSON.stringify(['another-household', [], []]));
+      view.showHousehold('another-household');
     } else {
-      view.replaceSession({ user: { id: changed === 'reader' ? 'another-reader' : 'reader' },
+      view.replaceSession(changed === 'sign-out' ? null : { user: { id: changed === 'reader' ? 'another-reader' : 'reader' },
         access_token: 'replacement', session_id: 'replacement-login' });
       assert.equal(await completed, null, 'auth changes retire the candidate while the monitor is still checking');
       await ready();
@@ -324,8 +341,45 @@ test('native OAuth drops the original result if the foreground scope changes or 
     assert.equal(await completed, null);
     assert.deepEqual(view.sends, []);
     assert.equal(view.authListeners.size, 0);
+    assert.equal(original.read(), null);
     assert.equal(view.review().review, null);
   }
+});
+
+test('an issued native Production Link needs review after verification fails, even after access recovers', async () => {
+  for (const cause of [new Error('fixture access verification failed'), JSON.stringify(['household', [['reader', 'owner']], []])]) {
+    const view = await nativeOAuthFixture('ios', () => assert.fail('must discard the unverified public token'));
+    const checked = view.foreground();
+    const completing = view.hook.complete('discarded-native-token', {}, () => view.hook.readActiveToken(true));
+    await flush();
+    await checked(cause);
+    assert.equal(await completing, null);
+    await view.monitor.verify();
+    const { review, store } = view.review();
+    assert.deepEqual(review, { phase: 'link-issuance-review' });
+    assert.equal(view.read().canLinkNewBank(), false);
+    assert.equal(await view.hook.begin(), null);
+    assert.equal(await view.read().retryConfirmation(review, () => true), null);
+    assert.equal(store.observe(review, 'none'), review);
+    assert.equal(await view.read().begin(), null);
+    assert.equal(view.starts.length, 1);
+    assert.deepEqual(view.sends, []);
+    assert.doesNotMatch(JSON.stringify(view.updates), /discarded-native-token/);
+    store.acknowledge(review, 'none');
+    assert.equal(view.read().canLinkNewBank(), true);
+    assert.equal(await view.read().begin(), 'link-production-fixture');
+    assert.equal(view.starts.length, 2);
+  }
+});
+
+test('a failed Sandbox completion leaves setup available', async () => {
+  const view = await nativeOAuthFixture('android', () => assert.fail('must not exchange without authorization'),
+    300_000, 'link-sandbox-fixture');
+  assert.equal(await view.hook.complete('sandbox-public-token', {}, () => { throw new Error('fixture lost access'); }), null);
+  assert.equal(view.review().review, null);
+  assert.equal(view.read().canLinkNewBank(), true);
+  assert.equal(await view.read().begin(), 'link-sandbox-fixture');
+  assert.equal(view.starts.length, 2);
 });
 
 test('a native confirmation reply waits for the original scope to clear a subsequent foreground check', async () => {
@@ -371,6 +425,10 @@ test('native OAuth access verification spends the original two-minute window', a
   t.mock.timers.tick(120_000);
   assert.equal(await expired, null);
   await stalled.monitor.activate();
+  assert.deepEqual(stalled.review().review, { phase: 'link-issuance-review' });
+  assert.equal(stalled.read().canLinkNewBank(), false);
+  assert.equal(await stalled.hook.begin(), null);
+  assert.equal(stalled.starts.length, 1);
   assert.deepEqual(stalled.sends, []);
   assert.equal(stalled.authListeners.size, 0);
 });
