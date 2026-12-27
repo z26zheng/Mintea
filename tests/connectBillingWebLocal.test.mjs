@@ -1,0 +1,188 @@
+import assert from 'node:assert/strict';
+import { setTimeout as sleep } from 'node:timers/promises';
+import test from 'node:test';
+import { withConnectStripeSnapshot, withConnectStripeWorker } from './support/connectStripeWorker.mjs';
+
+const fixtureSql = `
+  update public.households set plaid_environment = 'production';
+
+  create function public.qa_fund_web_connect(p_first_home uuid, p_second_home uuid, p_pilot_reader uuid, p_pilot_home uuid)
+  returns void language plpgsql security definer set search_path = '' as $$
+  begin
+    update mintea_plaid_pilot.policy set enabled = true, reader_id = p_pilot_reader,
+      household_id = p_pilot_home, lifetime_limit = 32, household_lifetime_limit = 32 where singleton;
+    insert into mintea_billing.policy (household_id) values (p_first_home), (p_second_home);
+    update mintea_billing.policy set checkout_enabled = true, funded_through = clock_timestamp() + interval '2 years'
+      where household_id in (p_first_home, p_second_home);
+    insert into mintea_connect.policy (household_id) values (p_first_home), (p_second_home);
+    update mintea_connect.policy set enabled = true where household_id in (p_first_home, p_second_home);
+    insert into mintea_connect.provider_windows (household_id, starts_at, ends_at, carried_slots)
+      values (p_first_home,clock_timestamp() - interval '1 day',clock_timestamp() + interval '29 days',0),
+        (p_second_home,clock_timestamp() - interval '1 day',clock_timestamp() + interval '29 days',0);
+    update mintea_billing.budget set checkout_limit = 3, reviewed_model = repeat('a',64), reviewed_at = clock_timestamp() where singleton;
+    update mintea_plaid_balance.policy set enabled = true, household_monthly_limit = 2, service_monthly_limit = 20 where singleton;
+  end;
+  $$;
+
+  create function public.qa_web_billing_ledger()
+  returns jsonb language sql stable security definer set search_path = '' as $$
+    select jsonb_build_object(
+      'issued',(select issued from mintea_billing.budget where singleton),
+      'checkouts',(select count(*) from mintea_billing.checkouts),
+      'released',(select count(*) from mintea_billing.checkouts where released_at is not null),
+      'resolved',(select count(*) from mintea_billing.checkouts where resolved_at is not null),
+      'states',(select jsonb_agg(status order by status) from mintea_billing.subscriptions));
+  $$;
+
+  revoke all on function public.qa_fund_web_connect(uuid,uuid,uuid,uuid),
+    public.qa_web_billing_ledger() from public, anon, authenticated, service_role;
+  grant execute on function public.qa_fund_web_connect(uuid,uuid,uuid,uuid),
+    public.qa_web_billing_ledger() to service_role;
+`;
+
+// Use MINTEA_LOCAL_CONNECT_STRIPE_SOURCE to verify a separate integration worktree.
+const localOnly = !process.env.MINTEA_LOCAL_LEDGER_PG_BIN || !process.env.MINTEA_LOCAL_LEDGER_POSTGREST;
+
+function checked(result) {
+  assert.ifError(result.error);
+  return result.data;
+}
+
+function success(result) {
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.equal(result.cacheControl, 'private, no-store');
+  return result.body;
+}
+
+function checkoutSession(url) {
+  const parsed = new URL(url);
+  assert.equal(parsed.origin, 'https://checkout.stripe.com');
+  assert.match(parsed.pathname, /^\/c\/pay\/cs_live_local_\d+$/);
+  return parsed.pathname.split('/').at(-1);
+}
+
+test('Stripe checkout, recovery, coverage and management round-trip through the disposable billing ledger', {
+  skip: localOnly,
+}, async () => {
+  const signal = AbortSignal.timeout(120_000);
+  await withConnectStripeSnapshot(async ({ withLedgerFixture, workerPath }) => {
+    await withLedgerFixture(async ({ client, readers, service, edge }) => {
+      const home = async reader => checked(await client(reader).from('profiles').select('household_id')
+        .eq('id', reader.id).abortSignal(signal).single()).household_id;
+      const [firstHome, memberHome, secondHome, pilotHome] = await Promise.all(
+        [readers.owner, readers.member, readers.newcomer, readers.outsider].map(home),
+      );
+      assert.equal(firstHome, memberHome);
+      assert.notEqual(firstHome, secondHome);
+      checked(await service.rpc('qa_fund_web_connect', {
+        p_first_home: firstHome, p_second_home: secondHome, p_pilot_reader: readers.outsider.id, p_pilot_home: pilotHome,
+      }));
+      const tally = async () => checked(await service.rpc('qa_web_billing_ledger'));
+
+      await withConnectStripeWorker({ edge, readers, signal, workerPath }, async ({ action, webhook, control }) => {
+        const send = (reader, householdId, name, input = {}) => action(reader, { householdId, source: 'stripe', action: name, ...input });
+        const status = async (reader = readers.owner, household = firstHome) => success(await send(reader, household, 'status'));
+        const buy = (reader = readers.owner, household = firstHome) => send(reader, household, 'checkout', { cadence: 'monthly', confirmed: true });
+        const deliver = async ({ raw, signature }) => {
+          const response = await webhook(raw, signature);
+          assert.equal(response.status, 200, JSON.stringify(response.body));
+          assert.deepEqual(response.body, { received: true });
+        };
+
+        const free = await status();
+        assert.equal(free.status, 'free');
+        assert.equal(free.available, true);
+        assert.deepEqual(free.prices, { monthly: 499, annual: 4999, currency: 'USD' });
+        assert.equal((await status(readers.member)).available, false);
+        assert.equal((await send(readers.newcomer, firstHome, 'status')).status, 400);
+        assert.equal((await send(readers.owner, firstHome, 'checkout', { cadence: 'monthly', confirmed: false })).status, 400);
+        assert.equal((await buy(readers.member)).status, 429);
+        assert.deepEqual(await tally(), { issued: 0, checkouts: 0, released: 0, resolved: 0, states: null });
+
+        const first = success(await buy());
+        const expiredId = checkoutSession(first.url);
+        assert.ok(Date.parse(first.expiresAt) > Date.now());
+        const pending = await status();
+        assert.equal(pending.status, 'checkout_pending');
+        assert.equal(pending.canResume, true);
+        assert.equal(pending.available, false);
+        const strangerPending = await status(readers.member);
+        assert.equal(strangerPending.source, null);
+        assert.equal(strangerPending.canResume, false);
+        assert.equal((await send(readers.member, firstHome, 'resume', { confirmed: true })).status, 429);
+        assert.deepEqual(success(await send(readers.owner, firstHome, 'resume', { confirmed: true })), first);
+        assert.equal((await control({ kind: 'stats' })).checkoutAttempts.length, 1);
+        assert.equal((await buy()).status, 429, 'checkout pacing does not permit a second attempt');
+        const expiration = await control({ kind: 'expire', sessionId: expiredId });
+        assert.equal((await webhook(expiration.raw + ' ', expiration.signature)).status, 401);
+        assert.equal((await status()).status, 'checkout_pending');
+        await deliver(expiration);
+        assert.equal((await status()).status, 'free');
+        assert.equal((await tally()).released, 1);
+
+        // The real RPC applies a five-second per-action window. Other status
+        // reads above do not consume it.
+        await sleep(5_050, undefined, { signal });
+        await control({ kind: 'lose_next' });
+        assert.equal((await buy()).status, 503);
+        assert.equal((await status()).status, 'checkout_pending');
+        assert.equal((await status()).canResume, true);
+        const recovered = success(await send(readers.owner, firstHome, 'resume', { confirmed: true }));
+        const paidId = checkoutSession(recovered.url);
+        const recoveredProvider = await control({ kind: 'stats' });
+        assert.equal(recoveredProvider.sessions.length, 2);
+        assert.equal(recoveredProvider.checkoutAttempts.length, 3);
+        assert.equal(recoveredProvider.checkoutAttempts[1].key, recoveredProvider.checkoutAttempts[2].key);
+        for (const attempt of recoveredProvider.checkoutAttempts) {
+          assert.equal(attempt.successUrl, 'https://mintea-ai.app/settings?section=profile&task=household-plan');
+          assert.equal(attempt.cancelUrl, attempt.successUrl);
+        }
+
+        const paid = await control({ kind: 'paid', sessionId: paidId });
+        await deliver(paid);
+        const active = await status();
+        assert.equal(active.status, 'active');
+        assert.equal(active.source, 'stripe');
+        assert.equal(active.term, 'monthly');
+        assert.equal(active.renewalAmountCents, 499);
+        assert.equal(active.canManage, true);
+        assert.equal(active.canResume, false);
+        assert.equal(active.balanceStatus, 'available');
+        const covered = await status(readers.member);
+        assert.equal(covered.status, 'active');
+        assert.equal(covered.endsAt, active.endsAt);
+        assert.equal(covered.isBillingOwner, false);
+        assert.equal(covered.source, null);
+        assert.equal(covered.canManage, false);
+        assert.equal(covered.renewalAmountCents, undefined);
+        assert.equal(covered.subject, undefined);
+
+        await control({ kind: 'sales', enabled: false });
+        assert.equal((await status()).canManage, true);
+        assert.equal((await status(readers.newcomer, secondHome)).available, false);
+        assert.equal((await send(readers.member, firstHome, 'manage')).status, 429);
+        const portal = success(await send(readers.owner, firstHome, 'manage'));
+        assert.equal(portal.url, 'https://billing.stripe.com/p/session/local_fixture');
+
+        const refund = await control({ kind: 'refund', sessionId: paidId });
+        await deliver(refund);
+        await deliver(paid);
+        const refunded = await status();
+        assert.equal(refunded.status, 'refunded');
+        assert.equal(refunded.endsAt, null);
+        assert.equal(refunded.renewalAmountCents, undefined);
+        assert.equal((await status(readers.member)).endsAt, null);
+
+        await control({ kind: 'sales', enabled: true });
+        const next = success(await buy(readers.newcomer, secondHome));
+        const nextId = checkoutSession(next.url);
+        await deliver(await control({ kind: 'paid', sessionId: nextId }));
+        assert.equal((await status(readers.newcomer, secondHome)).status, 'active');
+        await deliver(await control({ kind: 'lapse', sessionId: nextId }));
+        assert.equal((await status(readers.newcomer, secondHome)).status, 'lapsed');
+        assert.equal((await status(readers.newcomer, secondHome)).endsAt, null);
+        assert.deepEqual(await tally(), { issued: 3, checkouts: 3, released: 1, resolved: 2, states: ['lapsed', 'refunded'] });
+      });
+    }, signal, { fixtureSql, serviceAccess: true, edgeAccess: true });
+  });
+});
