@@ -15,9 +15,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261227220000` and the exact build
-revision on the schema and Edge Functions. A clean database has 303 migration
-records. A project with the [Family preview](#family-preview-history) has 306.
+The current candidate requires contract `20261227230000` and the exact build
+revision on the schema and Edge Functions. A clean database has 304 migration
+records. A project with the [Family preview](#family-preview-history) has 307.
 
 Track [each integration's production approval](PRODUCTION_INTEGRATIONS.md)
 separately from the release revision. A deployed worker can be disabled,
@@ -795,7 +795,14 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    session cannot read `plaid_items`. Verify that the authenticated owner
    can still read their connection and that a Family reader gets only the
    scoped connection summary.
-   Require `20261227220000` and a cleared deployment revision before
+   Apply the [manual Plaid refresh limit](../supabase/migrations/20261227230000_limit_manual_plaid_refreshes.sql).
+   From two signed-in clients, refresh the same bank and verify that one request
+   proceeds. With several banks, confirm another eligible bank can still
+   refresh. Verify a brief retry delay after failure, immediate repair after
+   an ordinary failure, and recovery after an abandoned lease. Confirm signed
+   webhooks still use the existing automatic sync path and Production keeps
+   serving cached balances.
+   Require `20261227230000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -1010,7 +1017,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    all 17 Edge preflights. The push scheduler and email feedback handler
    return the release header on an empty response without reading credentials,
    processing an event or sending anything. Each result must equal
-   `20261227220000@<full commit SHA>` for the exact build.
+   `20261227230000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
