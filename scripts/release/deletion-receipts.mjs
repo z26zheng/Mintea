@@ -31,9 +31,14 @@ export function deletionReceiptGuard(migrationDigest) {
               and a.atttypid = to_regtype(field.type) and a.attnotnull and a.attnum > 0 and not a.attisdropped))
           and exists (select 1 from pg_catalog.pg_constraint c where c.conrelid = t.oid and c.contype = 'p'
             and c.convalidated and pg_get_constraintdef(c.oid) = 'PRIMARY KEY (token_digest)')
+          and exists (select 1 from pg_catalog.pg_constraint c where c.conrelid = t.oid and c.contype = 'c'
+            and c.convalidated and pg_get_constraintdef(c.oid) = 'CHECK ((token_digest ~ ''^[0-9a-f]{64}$''::text))')
       )
       and exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = to_regclass('public.account_deletion_requests')
         and a.attname = 'outcome_receipt_digests' and a.atttypid = 'text[]'::regtype and a.attnotnull and not a.attisdropped)
+      and exists (select 1 from pg_catalog.pg_constraint c where c.conrelid = to_regclass('public.account_deletion_requests')
+        and c.contype = 'c' and c.convalidated
+        and pg_get_constraintdef(c.oid) = 'CHECK ((cardinality(outcome_receipt_digests) <= 16))')
       and exists (
         select 1 from pg_catalog.pg_constraint c
         join pg_catalog.pg_attribute request on request.attrelid = c.conrelid and request.attnum = c.conkey[1]

@@ -14,6 +14,7 @@ import { connectBalanceGuard } from './release/connect-balance.mjs';
 import { connectPlaidRetirementGuard } from './release/connect-plaid-retirement.mjs';
 import { connectBillingGuard } from './release/connect-billing.mjs';
 import { creditConsentGuard } from './release/credit-consent.mjs';
+import { deletionReceiptGuard } from './release/deletion-receipts.mjs';
 import { manualCaptureSkipApplied, manualRuleGuard, manualRulesApplied, withManualRules } from './release/manual-account-rules.mjs';
 import { migrationDigest } from './release/migration-digest.mjs';
 import { checkMigrationHistory, pushMigrations } from './release/migration-history.mjs';
@@ -459,6 +460,7 @@ export const releasedSchemaSql = `
     (${receiptBudgetGuard(migrationDigest)}) as receipt_budget_guard,
     (${connectBalanceGuard(migrationDigest)}) as connect_balance_guard,
     (${notificationEmailGuard(migrationDigest)}) as notification_email_guard,
+    (${deletionReceiptGuard(migrationDigest)}) as deletion_receipt_guard,
     (${connectBillingGuard(migrationDigest)}) as connect_billing_guard,
     exists (
       select 1 from pg_catalog.pg_trigger
@@ -2110,6 +2112,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].balance_coverage_guard !== true) {
     throw new DeploymentError('Could not verify the Plaid balance coverage migration and observation receipts. Keep the current workers in place.');
+  }
+  if (schema[0].deletion_receipt_guard !== true) {
+    throw new DeploymentError('Could not verify account deletion receipts and status permissions. Keep the current workers in place.');
   }
   if (schema[0].notification_email_guard !== true) {
     throw new DeploymentError('Could not verify alert email limits and unsubscribe permissions. Keep dispatch paused.');

@@ -492,6 +492,12 @@ account access screen. Mintea verifies the session and requires fresh typed
 confirmation before resuming a deletion already in progress. Financial screens
 remain covered while account access is unavailable.
 
+If the last reply went missing, open **Delete account → Check a recent
+deletion** on the same device or in the same web tab. The app can confirm
+completed deletion with a [private receipt](../DELETION_RECEIPTS.md)
+without a new sign-in. The receipt is usable for up to seven days.
+An unconfirmed check alone cannot establish whether the account still exists.
+
 The confirmation belongs to the membership, affected accounts and bank
 connections shown at review time. A change can invalidate it even when
 the counts stay the same. If an edit is still in progress, review again

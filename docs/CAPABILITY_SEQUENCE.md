@@ -58,7 +58,7 @@ The rest of the product depends on an accurate ledger.
 | 13 | Account grouping and visibility | Implemented — search by name, currency, institution, mask or access, group by bank, reveal hidden accounts and reflow the account and currency pickers for larger text |
 | 14 | Credit utilization | Implemented — dated balances, manual card limits, coverage and over-limit amounts by currency |
 | 15 | Full data export | Implemented — scoped CSV and reviewed JSON archive v2 with owner-only receipt metadata. Download receipt files and private credit history separately |
-| 16 | Self-service account deletion | Implemented — public request route, authenticated scope review, service cleanup checks and resumable deletion |
+| 16 | Self-service account deletion | Implemented — public request route, authenticated scope review, service cleanup, resumable deletion and a [private receipt after a lost reply](DELETION_RECEIPTS.md) |
 
 Keep export available to everyone, even if the pricing model changes.
 
