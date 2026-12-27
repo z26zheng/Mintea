@@ -989,8 +989,10 @@ verify its identifiers privately. No approved Mintea tenant has been
 verified. An offline check cannot establish additional institution coverage.
 
 The [read-only check](../../scripts/check-finicity-sandbox.mjs) uses a
-short-lived application token. Inject these operator settings privately
-for one invocation. Keep them out of client builds, shell history and logs.
+short-lived application token. For the [account type check](../INSTITUTION_COVERAGE.md#observe-account-types-for-a-fictional-finbank-login),
+pass `--accounts` and omit the account ID and date range. For transaction
+history include all fields below. Inject the settings privately for one
+invocation. Keep them out of client builds, shell history and logs.
 
 | Settings | What they identify |
 |---|---|

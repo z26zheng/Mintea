@@ -1,7 +1,8 @@
 # Competitive Gap Analysis: Monarch and Rocket Money
 
 Updated December 27, 2026. The local checks include the populated
-backend at `663448b1`, mobile Release builds at `1448b110`, browser
+backend at `3715deb3`, iOS simulator recovery at `2d326438`,
+mobile Release builds at `1448b110`, browser
 workflows at `406ca907` and `fe9c4e46`, and local Supabase Auth at
 `a39557c8`.
 The [release roadmap](PRODUCT_ROADMAP.md) tracks remaining validation
@@ -15,6 +16,14 @@ were checked for their current feature claims. Older tier and pricing details
 below come from August research. Tier names do not imply that we tested a paid
 plan. A missing competitor feature here means it was absent from the reviewed
 evidence. The [product review](PRODUCT_REVIEW.md) lists concrete test cases.
+
+Three new developer checks separate access from customer availability.
+The [credit check](CREDIT_CENTER.md#check-spinwheel-setup-without-sending-a-text)
+reads setup and enrollment status without sending an SMS. The [Dwolla
+check](AUTOMATED_SAVINGS.md#verify-dwolla-sandbox-api-access) verifies a
+test application without moving money. The [FinBank check](INSTITUTION_COVERAGE.md#observe-account-types-for-a-fictional-finbank-login)
+counts which account types a fictional login returns. A passing check
+does not establish live credit, transfer or additional bank coverage.
 
 - **Everyday tasks come first.** In the development build a reader can
   switch from Profile, find the sign-out review for another device,

@@ -175,7 +175,10 @@ this path. PDF download requires a server-only `MINTEA_CREDIT_REVIEW_SECRET`
 of 32 random bytes encoded as 64 lowercase hexadecimal characters. Generate
 it independently of provider, Supabase and cleanup credentials. With no
 valid key, testers can still read summaries. After a key rotation, read
-the existing report again before requesting its PDF.
+the existing report again before requesting its PDF. If a summary opened
+before PDF support was available, choose **Read existing test report** to
+check the file again. Older installed clients that cannot send a revision
+must upgrade before downloading.
 
 The three provider calls share 24 seconds of the 30-second download budget.
 The 45-second action limit includes a final grant check and local access

@@ -359,9 +359,12 @@ legal organization and developer display name in their respective fields.
 
 On December 27, Apple was still processing the organization application.
 Google Play matched the same entity and added a separate organization
-payments profile. Both contact mailboxes passed verification. The draft
-reached the agreements and registration fee. Resume it in Play Console
-and confirm membership before treating either platform as ready for uploads.
+payments profile. Both contact mailboxes passed verification. Play
+Console received the state-issued certificate and showed **Submitted**
+for the organization. The authorized representative completes personal
+verification directly with Google. Confirm the final account status,
+contact verification and publishing access in the console before uploading.
+Keep all identity documents and verification links outside this repository.
 
 Google publishes an organization’s developer email and telephone number.
 Use the approved public contact line and verify it in Play Console.

@@ -19,12 +19,23 @@ The bill partner acknowledged an inquiry. No staffed service is active.
 Plaid remains the only automatic bank feed. [Coverage checks](INSTITUTION_COVERAGE.md)
 
 **When can I install it?** Apple is reviewing the organization. Google
-Play has verified the contact mailboxes and reached registration payment.
+Play verified the contact mailboxes and received the organization
+certificate. The representative’s identity check is a separate step.
 Both stores still need signed builds and approval. Preview and simulator
 checks are tracked separately in the [mobile plan](IOS_ANDROID_PLAN.md).
 
+**Where did a fully refunded purchase go?** Open **Overview → Top spending**.
+One category with a zero balance appears as **Offset by credits**.
+Open it to check the original purchases and refunds. Use **Reports** to
+see all categories. Refunds that exceed purchases show a net credit.
+
+**Can I continue after trying the demo?** On a narrow screen with sign-in
+enabled, **Create account** and **Sign in** appear before the sample tasks.
+Browser Back restores focus to the link you used. Your sample changes
+stay separate from a new account.
+
 **Before sending anyone a store link**, verify the signed-out website in
-a browser. On December 26 both production addresses opened the earlier
+a browser. On December 27 both production addresses still served the earlier
 home page at Help, Privacy, Delete account and the signed-in deletion
 review. The development site has separate public guides. A successful
 HTTP response alone can still open the wrong page.

@@ -77,8 +77,9 @@ return paths are ready.
 The Mintea Expo project exists. Its production environment now has the
 project ID used to check the build target. No store package was uploaded
 during setup. Apple is reviewing the organization enrollment. Google
-matched the organization record. The Play developer account still needs
-a verified public contact number. See [publisher setup](STORE_SUBMISSION.md#publisher-setup-and-remaining-gates).
+matched the organization record and received its state certificate.
+Confirm the representative's identity check, public phone and website
+verification in Play Console. See [publisher setup](STORE_SUBMISSION.md#publisher-setup-and-remaining-gates).
 
 The development candidate includes Apple Card and other CSV files, OFX,
 QFX, QBO and CAMT.053 statement pickers, private Credit center scores and review dates, and
