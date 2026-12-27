@@ -853,14 +853,10 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
                   </View>
                 ))}
                 <View className="flex-row flex-wrap gap-2">
-                  {firstLimitWithoutSpending ? (
-                    <>
-                      <Button ref={capTrigger} label="Set monthly cap" disabled={budgetBusy}
-                        onPress={() => { if (canOpenPlanWithoutSpending()) capAction(); }} />
-                      {eligibleIds.size > 0 ? <Button ref={categoryLimitTrigger} label="Add a category limit" variant="secondary" disabled={budgetBusy}
-                        onPress={() => { if (canOpenPlanWithoutSpending()) addLimit(); }} /> : null}
-                    </>
-                  ) : null}
+                  {monthCap.data === null ? <Button ref={capTrigger} label="Set monthly cap" disabled={budgetBusy}
+                    onPress={() => { if (canOpenPlanWithoutSpending()) capAction(); }} /> : null}
+                  {eligibleIds.size > savedLimits.length ? <Button ref={categoryLimitTrigger} label="Add a category limit" variant="secondary" disabled={budgetBusy}
+                    onPress={() => { if (canOpenPlanWithoutSpending()) addLimit(); }} /> : null}
                   <Button ref={retrySpendingTrigger} label="Retry spending" variant="ghost" disabled={budgetBusy}
                     onPress={() => { void retrySpending(); }} />
                 </View>

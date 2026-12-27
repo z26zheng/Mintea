@@ -4687,7 +4687,7 @@ test('retrying posted spending restores keyboard focus after failure and success
   assert.equal(view.document.activeElement, view.document.body);
 });
 
-test('saving the first cap keeps it editable while the spending read still fails', () => {
+test('saving the first cap keeps it editable and allows category limits while spending still fails', () => {
   const view = categoryPlanView({ compact: true });
   for (const query of Object.values(view.queries)) Object.assign(query, { dataUpdatedAt: 1, isFetchedAfterMount: true });
   let retries = 0;
@@ -4706,6 +4706,22 @@ test('saving the first cap keeps it editable while the spending read still fails
   assert.match(saved, /Overall cap saved\./);
   assert.match(saved, /Spending totals and remaining amounts are unavailable.*Monthly cap.*\$1,750\.00.*Edit monthly cap.*Retry spending/);
   assert.doesNotMatch(saved, /Start with one limit|TypeError|Failed to fetch|Net posted|\$32\.00|Posted activity is partial/);
+  assert.equal(view.buttons.has('Set monthly cap'), false);
+  assert.ok(view.buttons.has('Add a category limit'));
+  const addLimit = view.buttons.get('Add a category limit').onPress;
+  view.queries.plans.isFetching = true;
+  addLimit();
+  assert.doesNotMatch(view.render(), /Choose a category for your limit/);
+  view.queries.plans.isFetching = false;
+  view.render();
+  view.buttons.get('Add a category limit').onPress();
+  assert.match(view.render(), /Choose a category for your limit/);
+  const picker = view.categoryPicker();
+  picker.select(picker.groups[0].choices[0].category);
+  view.render();
+  assert.equal(view.getDialog().title, 'Groceries limit');
+  view.getDialog().close();
+  view.render();
   view.buttons.get('Retry spending').onPress();
   assert.equal(retries, 1);
   view.buttons.get('Edit monthly cap').onPress();
@@ -4735,6 +4751,13 @@ test('the spending-only recovery edits verified category limits without reopenin
   assert.equal(params.fromOverview, undefined);
   assert.match(recovery, /This month’s limits.*Groceries · \$75\.00.*Edit limit.*Retry spending/);
   assert.doesNotMatch(recovery, /Start with one limit|Monthly cap editor|Excluded|\$49\.00|\$62\.00|\$85\.00|\$99\.00|New target/);
+  assert.equal(view.buttons.has('Add a category limit'), false);
+  assert.ok(view.buttons.has('Set monthly cap'));
+  view.buttons.get('Set monthly cap').onPress();
+  assert.match(view.render(), /Monthly cap editor/);
+  assert.equal(view.capEditor().cap, null);
+  view.capEditor().close();
+  view.render();
   const edit = view.buttons.get('Edit Groceries limit').onPress;
   plans.isFetching = true;
   edit();
@@ -4766,7 +4789,7 @@ test('the spending-only recovery edits verified category limits without reopenin
   assert.doesNotMatch(view.render(), /Monthly limit \(USD\)|Edit limit/);
 });
 
-test('the spending-only Budget fallback requires a verified empty plan and a current calendar and reader', () => {
+test('the first-limit Budget fallback requires a verified empty plan and a current calendar and reader', () => {
   const view = categoryPlanView();
   for (const query of Object.values(view.queries)) Object.assign(query, { dataUpdatedAt: 1, isFetchedAfterMount: true });
   Object.assign(view.queries.spending, { isSuccess: false, isError: true, error: new Error('Activity failed') });
