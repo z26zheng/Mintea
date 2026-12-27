@@ -116,6 +116,36 @@ test('mixed cached-only refreshes keep setup, history, and actionable connection
   assert.equal(superseded.message, 'Some balances could not update. Try refreshing again later.');
 });
 
+test('paused bank updates stay visible without offering a retry, even after using cached balances', () => {
+  const paused = { connectionsAttempted: 1, pausedConnections: 1, transactionsFailed: 0,
+    errors: ['Refresh is paused for some bank connections.'] };
+  for (const result of [paused, { ...paused, transactionsSynced: 1, cachedBalanceFallback: true,
+    balanceObservations: [{ itemId: 'paused-bank', outcome: 'unchanged' }] }]) {
+    const notice = plaidAccountRefreshFeedback(result).notice;
+    assert.equal(notice.kind, 'paused');
+    assert.equal(notice.severity, 'warning');
+    assert.equal(notice.action, 'connections');
+    assert.match(notice.message, /Refresh is paused.*Check your bank for current (?:amounts|balances)/);
+    if (result.cachedBalanceFallback) assert.match(notice.message, /last available balances/);
+    assert.doesNotMatch(notice.message, /try again|refreshing again/i);
+  }
+
+  const repair = plaidConnectionRefreshFeedback({ ...paused, reconnectVerified: true }, { afterReconnect: true });
+  assert.equal(repair.afterReconnect, false);
+  assert.equal(repair.notice.kind, 'paused');
+  assert.equal(repair.notice.action, 'connections');
+});
+
+test('a paused bank warning keeps independent bank correction and refresh deferral information', () => {
+  const result = { connectionsAttempted: 2, pausedConnections: 1, activityReviewsRequired: 1, cachedBalanceFallback: true,
+    refreshDeferrals: [{ itemId: 'third-bank', reason: 'retry_later', retryAfterSeconds: 30 }] };
+  const { notice } = plaidAccountRefreshFeedback(result);
+  assert.equal(notice.kind, 'paused');
+  assert.equal(notice.action, 'connections');
+  assert.match(notice.message, /Refresh is paused.*bank correction needs review.*Other bank refreshes were deferred/);
+  assert.doesNotMatch(notice.message, /before refreshing again/i);
+});
+
 test('a pagination mutation restarts from the stored cursor and discards abandoned rows', async () => {
   const seen = [];
   const mutation = new Error('pagination changed');

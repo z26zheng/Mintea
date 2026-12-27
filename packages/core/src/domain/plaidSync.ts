@@ -11,6 +11,7 @@ export type PlaidSyncProgress = {
   refreshDeferrals?: { itemId: string; reason: 'in_progress' | 'recent' | 'retry_later'; retryAfterSeconds: number }[];
   pendingSetup?: number;
   pendingHistory?: number;
+  pausedConnections?: number;
   supersededSyncs?: number;
   reconnectRequired?: number;
   reconnectVerified?: boolean;
@@ -21,7 +22,7 @@ export type PlaidSyncProgress = {
 };
 
 export type PlaidSyncNotice = {
-  kind: 'connections' | 'transactions' | 'balances' | 'setup' | 'history' | 'superseded' | 'unsupported' | 'deferred';
+  kind: 'connections' | 'transactions' | 'balances' | 'setup' | 'history' | 'superseded' | 'unsupported' | 'deferred' | 'paused';
   severity: 'info' | 'warning';
   message: string;
   action: 'refresh' | 'connections' | null;
@@ -54,6 +55,19 @@ function hasUnsupportedBank(result: PlaidSyncProgress): boolean {
 
 /** Render public progress counts rather than provider or database diagnostics. */
 export function syncIssueNotice(result: PlaidSyncProgress): PlaidSyncNotice | null {
+  const notice = otherSyncIssueNotice(result);
+  if (!result.pausedConnections) return notice;
+
+  const pause = result.pausedConnections === 1
+    ? 'Refresh is paused for one bank connection.' : 'Refresh is paused for some bank connections.';
+  const details = notice?.action === 'connections' || (notice?.kind === 'balances' && notice.action === null)
+    ? notice.message
+    : result.transactionsFailed ? 'Some bank transactions could not update. Your saved activity is still available.'
+      : 'Your saved activity is still available. Check your bank for current balances.';
+  return { kind: 'paused', severity: 'warning', message: `${pause} ${details}`, action: 'connections' };
+}
+
+function otherSyncIssueNotice(result: PlaidSyncProgress): PlaidSyncNotice | null {
   if (result.activityReviewsRequired) {
     return {
       kind: 'transactions',
@@ -238,7 +252,9 @@ function refreshFeedback(
   } else if (!notice && reportSkipped && skipped) {
     notice = { kind: 'balances', severity: 'info', action: null, message: `Some balance requests were skipped. ${refreshLater}` };
   }
-  if (deferrals.length) {
+  if (deferrals.length && notice?.kind === 'paused') {
+    notice = { ...notice, message: `${notice.message} Other bank refreshes were deferred.` };
+  } else if (deferrals.length) {
     const summary = connectionsAttempted === 0 ? 'This request started no bank updates.'
       : deferrals.length === 1 ? 'One bank was skipped.' : `${deferrals.length} banks were skipped.`;
     const inProgress = deferrals.some(({ reason }) => reason === 'in_progress');
