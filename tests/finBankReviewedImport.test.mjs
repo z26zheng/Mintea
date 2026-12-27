@@ -23,18 +23,20 @@ const expected = [
     description: 'Fictional deposit', status: 'new' },
 ];
 
-function readOptions({ debit = -12.03, incomplete = false, onLastAccountRead } = {}) {
+function readOptions({ debit = -12.03, debitId = 201, debitPostedAt = dayEnd + 1200, repeatDebit = false,
+  incomplete = false, onLastAccountRead } = {}) {
   const testUsername = 'fictional-finbank-reader';
   let accountReads = 0;
   const transaction = { accountId: 103, customerId: 101, status: 'active', postedDate: dayEnd + 1200, transactionDate: dayEnd };
   const observed = [
-    { ...transaction, id: 201, amount: debit, description: 'Corner store 1234567890' },
+    { ...transaction, id: debitId, amount: debit, postedDate: debitPostedAt, description: 'Corner store 1234567890' },
     { ...transaction, id: 202, amount: -17.21, description: 'Fictional cafe' },
     { ...transaction, id: 203, status: 'shadow', amount: -77, description: 'Removed from source' },
     { ...transaction, id: 204, amount: 0, description: 'Zero value' },
     { ...transaction, id: 205, amount: 24.56, description: 'Fictional deposit', transactionDate: undefined, postedDate: dayEnd },
     { ...transaction, id: 206, amount: -1.44, description: 'Unselected purchase' },
   ];
+  if (repeatDebit) observed.splice(1, 0, { ...observed[0], id: 207 });
   return {
     customerId: '101', institutionLoginId: '102', accountId: '103', institutionId: '104', testUsername,
     firstDate, throughDate: firstDate, pageSize: 2,
@@ -59,8 +61,8 @@ function readOptions({ debit = -12.03, incomplete = false, onLastAccountRead } =
       const limit = Number(url.searchParams.get('limit'));
       const transactions = observed.slice(start, start + limit);
       return Response.json({ fromDate: String(dayStart), toDate: String(dayEnd), sort: 'desc',
-        found: incomplete && start > 0 ? 7 : 6, displaying: transactions.length,
-        moreAvailable: String(start + transactions.length < 6), transactions });
+        found: observed.length + (incomplete && start > 0 ? 1 : 0), displaying: transactions.length,
+        moreAvailable: String(start + transactions.length < observed.length), transactions });
     },
   };
 }
@@ -231,4 +233,22 @@ test('FinBank reviews expire and reject changed source, reader, destination or c
   assert.equal(await store.check(shared.reviewId), null);
   assert.deepEqual(await ledger(db), []);
   assert.deepEqual(await rows(db, 'select checkpoint from mintea_bank_pilot.connections'), [{ checkpoint: null }]);
+}));
+
+test('FinBank holds indistinguishable postings with different IDs for reconciliation', () => scenario(async db => {
+  const store = await install(db);
+  await assert.rejects(review(store, [1, 2], { repeatDebit: true }), /needs duplicate review/);
+  assert.deepEqual(await ledger(db), []);
+  const staged = await review(store, [1]);
+  assert.deepEqual(await store.confirm(staged.reviewId), { inserted: 1, replayed: false });
+  await assert.rejects(review(store, [1], { debitId: 207 }), /needs duplicate review/);
+  await assert.rejects(review(store, [1], { debitId: 207, debitPostedAt: dayEnd + 90_000 }), /may already be in the ledger/);
+
+  await db.query("update transactions set description = 'Reader edit', amount_cents = -1337 where account_id = $1", [destination]);
+  await assert.rejects(review(store, [1], { debitId: 207 }), /needs duplicate review/);
+  assert.equal((await ledger(db))[0].cents, -1337);
+  await db.query('delete from transactions where account_id = $1', [destination]);
+  await assert.rejects(review(store, [1], { debitId: 207 }), /needs duplicate review/);
+  assert.deepEqual(await ledger(db), []);
+  assert.deepEqual(await rows(db, 'select external_id from mintea_bank_pilot.postings'), [{ external_id: '201' }]);
 }));

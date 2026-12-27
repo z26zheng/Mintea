@@ -54,7 +54,7 @@ function read(responses, changes = {}) {
 test('FinBank binds one testing account, traverses one-based pages, and keeps cents and posted dates', async () => {
   const first = page([debit], { found: 2, moreAvailable: 'true' });
   const last = page([debit, credit], { found: 2 });
-  const { transport, calls } = scripted([customer, account, first, last, account]);
+  const { transport, calls } = scripted([customer, account, first, last, last, first, account]);
   const observed = await readFinicitySandboxTransactions({ ...options, pageSize: 1, transport });
   assert.deepEqual(observed, {
     coverage: 'observed', source: { provider: 'finicity', environment: 'sandbox', ownerId: '123', connectionId: '551',
@@ -67,11 +67,12 @@ test('FinBank binds one testing account, traverses one-based pages, and keeps ce
   assert.deepEqual(calls.map(call => call.url.pathname), [
     '/aggregation/v1/customers', '/aggregation/v2/customers/123/accounts/456',
     '/aggregation/v4/customers/123/accounts/456/transactions', '/aggregation/v4/customers/123/accounts/456/transactions',
+    '/aggregation/v4/customers/123/accounts/456/transactions', '/aggregation/v4/customers/123/accounts/456/transactions',
     '/aggregation/v2/customers/123/accounts/456',
   ]);
   assert.deepEqual(Object.fromEntries(calls[0].url.searchParams), { type: 'testing', username: customer.username, limit: '1' });
-  assert.deepEqual(calls.slice(2, 4).map(call => Object.fromEntries(call.url.searchParams)),
-    ['1', '2'].map(limit => ({ fromDate: String(start), toDate: String(end), start: '1', limit, sort: 'desc', includePending: 'false' })));
+  assert.deepEqual(calls.slice(2, -1).map(call => Object.fromEntries(call.url.searchParams)),
+    ['1', '2', '2', '1'].map(limit => ({ fromDate: String(start), toDate: String(end), start: '1', limit, sort: 'desc', includePending: 'false' })));
 });
 
 test('FinBank excludes shadow rows and keeps a late posting in its original transaction window', async () => {
@@ -91,12 +92,12 @@ test('FinBank counts zero amounts separately and includes them in pagination and
   const zero = { ...debit, amount: 0, postedDate: end + 1, description: undefined };
   const first = page([zero], { found: 2, moreAvailable: 'true' });
   const second = page([zero, credit], { found: 2 });
-  const { transport, calls } = scripted([customer, account, first, second, account]);
+  const { transport, calls } = scripted([customer, account, first, second, second, first, account]);
   const observed = await readFinicitySandboxTransactions({ ...options, transport, pageSize: 1 });
   assert.deepEqual(observed.postings.map(({ id }) => id), ['12']);
   assert.equal(observed.zeroAmounts, 1);
   assert.equal(observed.outsideWindow, 0);
-  assert.deepEqual(calls.slice(2, 4).map(({ url }) => url.searchParams.get('start')), ['1', '1']);
+  assert.deepEqual(calls.slice(2, -1).map(({ url }) => url.searchParams.get('start')), ['1', '1', '1', '1']);
   await assert.rejects(read([customer, account, first, page([zero, zero], { found: 2 })]), expect('invalid_response'));
   for (const status of ['active', 'shadow']) {
     const undated = { ...zero, status, postedDate: undefined, transactionDate: undefined };
@@ -134,6 +135,7 @@ test('FinBank requires unexpired and unchanged authorization before and after th
   }
   await assert.rejects(read([customer, current, page([debit]), { ...account, ...expired }]), expect('account_changed'));
   await assert.rejects(read([customer, current, page([debit]), account]), expect('account_changed'));
+  await assert.rejects(read([customer, current, page([debit]), { ...current, authorizationExpires: false }]), expect('account_changed'));
   assert.equal((await read([customer, current, page([debit]), current])).postings.length, 1);
 });
 
@@ -146,6 +148,13 @@ test('FinBank rejects invalid identifiers and unclosed or unbounded dates before
     await assert.rejects(readFinicitySandboxTransactions({ ...options, ...changes, transport }), expect('invalid_request'));
     assert.equal(calls.length, 0);
   }
+});
+
+test('FinBank considers a UTC transaction day open through its last millisecond', async t => {
+  t.mock.method(Date, 'now', () => end * 1000 + 999);
+  const { calls, transport } = scripted([]);
+  await assert.rejects(readFinicitySandboxTransactions({ ...options, transport }), expect('invalid_request'));
+  assert.equal(calls.length, 0);
 });
 
 test('FinBank rejects inconsistent pages, changing totals, repeated rows and out-of-order dates', async () => {
@@ -166,10 +175,10 @@ test('FinBank rejects moving or changed page boundaries even if provider counts 
   const second = page([debit, credit], { found: 3, moreAvailable: 'true' });
   const third = { ...credit, id: 13, description: 'Other refund' };
   const last = page([credit, third], { found: 3 });
-  const { transport, calls } = scripted([customer, account, first, second, last, account]);
+  const { transport, calls } = scripted([customer, account, first, second, last, last, second, first, account]);
   const result = await readFinicitySandboxTransactions({ ...options, pageSize: 1, transport });
   assert.deepEqual(result.postings.map(({ id }) => id), ['11', '12', '13']);
-  assert.deepEqual(calls.slice(2, 5).map(({ url }) => url.searchParams.get('start')), ['1', '1', '2']);
+  assert.deepEqual(calls.slice(2, -1).map(({ url }) => url.searchParams.get('start')), ['1', '1', '2', '2', '1', '1']);
   for (const boundary of [{ ...credit, id: 14 }, { ...credit, amount: 1.18 }, { ...credit, pending: true }]) {
     await assert.rejects(read([customer, account, first, second, page([boundary, third], { found: 3 })]),
       expect('incomplete'));
@@ -177,15 +186,44 @@ test('FinBank rejects moving or changed page boundaries even if provider counts 
   await assert.rejects(read([customer, account, first, page([debit], { found: 3, moreAvailable: 'true' })]), expect('incomplete'));
 });
 
+test('FinBank rejects an interior posting change when every page boundary and the account version agree', async () => {
+  const rows = Array.from({ length: 6 }, (_, index) => ({ ...debit, id: index + 1, transactionDate: end - index }));
+  for (const changes of [{ id: 100 }, { amount: 12.03 }, { accountId: 457 }, { pending: null }, { status: 'shadow' }]) {
+    let requestedPages = 0;
+    const transport = async url => {
+      if (url.pathname.endsWith('/customers')) return Response.json(lookup);
+      if (url.pathname.endsWith('/accounts/456')) return Response.json(account);
+      assert.equal(url.pathname, '/aggregation/v4/customers/123/accounts/456/transactions');
+      const offset = Number(url.searchParams.get('start')) - 1;
+      const limit = Number(url.searchParams.get('limit'));
+      const snapshot = ++requestedPages >= 3 ? rows.map((row, index) => index === 2 ? { ...row, ...changes } : row) : rows;
+      const transactions = snapshot.slice(offset, offset + limit);
+      return Response.json(page(transactions, { found: rows.length, moreAvailable: String(offset + limit < rows.length) }));
+    };
+    await assert.rejects(readFinicitySandboxTransactions({ ...options, pageSize: 2, transport }), expect('incomplete'));
+  }
+});
+
+test('FinBank returns no observation if the second pass is interrupted or exceeds the shared budget', async () => {
+  const padding = ' '.repeat(350_000);
+  const first = page([debit], { found: 2, moreAvailable: 'true', padding });
+  const last = page([debit, credit], { padding });
+  for (const [recheck, code] of [[() => new Response(null, { status: 503 }), 'unavailable'], [last, 'too_large']]) {
+    const { calls, transport } = scripted([customer, account, first, last, recheck]);
+    await assert.rejects(readFinicitySandboxTransactions({ ...options, pageSize: 1, transport }), expect(code));
+    assert.equal(calls.length, 5);
+  }
+});
+
 test('the default FinBank page size includes the overlap without exceeding the provider limit', async () => {
   const rows = Array.from({ length: 101 }, (_, index) => ({ ...debit, id: index + 1, transactionDate: end - index }));
-  const { transport, calls } = scripted([customer, account,
-    page(rows.slice(0, 100), { found: 101, moreAvailable: 'true' }),
-    page(rows.slice(99), { found: 101 }), account]);
+  const first = page(rows.slice(0, 100), { found: 101, moreAvailable: 'true' });
+  const last = page(rows.slice(99), { found: 101 });
+  const { transport, calls } = scripted([customer, account, first, last, last, first, account]);
   const result = await readFinicitySandboxTransactions({ ...options, transport });
   assert.deepEqual(result.postings.map(({ id }) => id), rows.map(({ id }) => String(id)));
-  assert.deepEqual(calls.slice(2, 4).map(({ url }) => [url.searchParams.get('start'), url.searchParams.get('limit')]), [
-    ['1', '100'], ['100', '100'],
+  assert.deepEqual(calls.slice(2, -1).map(({ url }) => [url.searchParams.get('start'), url.searchParams.get('limit')]), [
+    ['1', '100'], ['100', '100'], ['100', '100'], ['1', '100'],
   ]);
 });
 
