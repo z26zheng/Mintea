@@ -14,6 +14,8 @@ const offer = {
   monthly: { id: 'fixture-monthly', amountCents: 499, currency: 'USD' },
   annual: { id: 'fixture-annual', amountCents: 4999, currency: 'USD' },
 };
+const sourceFor = { web: 'stripe', ios: 'apple', android: 'google' };
+const providerName = { web: 'the Mintea billing portal', ios: 'the App Store', android: 'Google Play' };
 
 function fixture(platform) {
   let selected = 'monthly';
@@ -98,6 +100,7 @@ for (const platform of ['web', 'ios', 'android']) {
       feedback: { kind: 'error', message: 'A legacy worker did not recognize the status request.' },
     });
     assert.match(text, /Mintea Free \$0 per household/);
+    assert.match(text, /Current household plan/);
     assert.match(text, /import bank statements.*rules and split transactions.*household.*Export/i);
     assert.match(text, /Connect is not for sale/);
     assert.match(text, /SimpleFIN Bridge has its own subscription, billed separately by SimpleFIN/);
@@ -110,14 +113,15 @@ for (const platform of ['web', 'ios', 'android']) {
   test(`${platform}: choosing an annual term exposes the exact price and only checkout opens a purchase`, () => {
     const view = fixture(platform);
     const purchases = [];
-    const billing = { state: { kind: 'available', offer }, checkout: (sku) => purchases.push(sku) };
+    const billing = { state: { kind: 'available', offer }, source: sourceFor[platform], checkout: (sku) => purchases.push(sku) };
     const initial = view.plan(billing);
     assert.match(initial.text, /Two eligible U\.S\. bank logins per household, with multiple accounts per login/);
     assert.match(initial.text, /cached data from Plaid/);
     assert.match(initial.text, /Choose one bank for a current balance check per household each UTC month\. No overage fees/);
     assert.match(initial.text, /import statements for the rest/);
     assert.match(initial.text, /\$4\.99 \/ month.*\$49\.99 \/ year.*Save \$9\.89 a year/);
-    assert.match(initial.choice('Monthly').accessibilityLabel, /\$4\.99 per household per month/);
+    assert.match(initial.text, /\$4\.99 USD per household per month, plus applicable taxes\. Renews automatically until canceled/);
+    assert.match(initial.choice('Monthly').accessibilityLabel, /\$4\.99 USD per household per month/);
     assert.equal(initial.choice('Monthly').accessibilityState.selected, true);
     assert.equal(initial.choice('Annual')['aria-pressed'], false);
     initial.choice('Annual').onPress();
@@ -126,7 +130,12 @@ for (const platform of ['web', 'ios', 'android']) {
     assert.equal(annual.choice('Monthly')['aria-pressed'], false);
     assert.equal(annual.choice('Annual').accessibilityState.selected, true);
     assert.equal(annual.button('Continue to checkout').describedBy, 'plan-renewal');
-    assert.match(annual.text, /\$49\.99 per household per year\. Renews until canceled/);
+    assert.match(annual.text, /\$49\.99 USD per household per year, plus applicable taxes\. Renews automatically until canceled/);
+    assert.match(annual.text, /disconnected login still counts toward your billed bank seats until the provider resets them/);
+    assert.match(annual.text, /two attempts to deliver one current balance check.*both attempts fail.*unavailable until the next UTC month/i);
+    assert.match(annual.text, /paid access ends, Connect’s automatic bank updates stop.*saved history.*available on Free/i);
+    assert.deepEqual(annual.controls.filter(({ type }) => type === 'Link').map(({ props }) => props.href).slice(-3),
+      ['/privacy', '/terms', { pathname: '/help', params: { topic: 'pricing' } }]);
     annual.button('Continue to checkout').onPress();
     assert.deepEqual(purchases, ['fixture-annual']);
     const opening = view.plan({ ...billing, action: 'checkout' });
@@ -140,21 +149,25 @@ for (const platform of ['web', 'ios', 'android']) {
     const actions = [];
     const billing = {
       state: { kind: 'active', term: 'annual', periodEndsAt: '2027-01-04T00:00:00Z' },
-      source: 'apple', isBillingOwner: true, remainingBalanceChecks: 0, balanceResetAt: '2027-01-01T00:00:00Z',
+      source: sourceFor[platform], isBillingOwner: true, renewalAmountCents: 4999,
+      remainingBalanceChecks: 0, balanceResetAt: '2027-01-01T00:00:00Z',
       manage: () => actions.push('manage'), restore: () => actions.push('restore'),
     };
     const payer = view.plan(billing);
     assert.match(payer.text, /Active for your household.*Annual · Renews Jan 4, 2027/);
-    assert.match(payer.text, /Current balance check used.*Resets Jan 1, 2027 \(UTC\)/);
-    assert.match(payer.text, /through the App Store/);
+    assert.match(payer.text, /Next renewal is \$49\.99 USD/);
+    assert.match(payer.text, /No current balance checks available.*Resets Jan 1, 2027 \(UTC\)/);
+    assert.ok(payer.text.includes(`through ${providerName[platform]}`));
+    assert.doesNotMatch(payer.text, /Current household plan/);
     payer.button('Manage Connect').onPress();
     payer.button('Restore purchase').onPress();
     assert.deepEqual(actions, ['manage', 'restore']);
     const member = view.plan({ ...billing, isBillingOwner: false });
     assert.match(member.text, /Connect benefits are shared\. The person who purchased Connect manages payments and renewal/);
-    assert.doesNotMatch(member.text, /App Store|Annual|Renews Jan 4|Manage Connect|Restore purchase/);
+    assert.doesNotMatch(member.text, /billing portal|App Store|Google Play|Annual|Renews Jan 4|Next renewal|\$49\.99|Manage Connect|Restore purchase/);
     const canceled = view.plan({ ...billing, state: { ...billing.state, kind: 'cancelled' } });
     assert.match(canceled.text, /Renewal canceled.*Access ends Jan 4, 2027/);
+    assert.doesNotMatch(canceled.text, /Next renewal/);
     const grace = view.plan({ ...billing, isBillingOwner: false, remainingBalanceChecks: 1,
       state: { kind: 'grace', term: 'annual', accessEndsAt: '2027-01-05T00:00:00Z' } });
     assert.match(grace.text, /Grace period ends Jan 5, 2027/);
@@ -165,7 +178,7 @@ for (const platform of ['web', 'ios', 'android']) {
     const view = fixture(platform);
     const actions = [];
     const pending = view.plan({
-      state: { kind: 'pending' }, checkout: () => assert.fail('pending payment cannot start checkout'),
+      state: { kind: 'pending' }, source: sourceFor[platform], checkout: () => assert.fail('pending payment cannot start checkout'),
       refresh: () => actions.push('refresh'), restore: () => actions.push('restore'),
     });
     assert.match(pending.text, /awaiting purchase confirmation.*using Free/);
@@ -177,7 +190,60 @@ for (const platform of ['web', 'ios', 'android']) {
     assert.match(stale.text, /Refresh to confirm your current household plan/);
     assert.doesNotMatch(stale.text, /checkout|Restore purchase|\$49\.99/);
     const ended = view.plan({ state: { kind: 'ended', reason: 'refunded' } });
-    assert.match(ended.text, /Connect access ended.*keep using Free/);
+    assert.match(ended.text, /Banks linked through Connect stopped updating automatically\. Your saved history is still available on Free/);
     assert.doesNotMatch(ended.text, /refund/i);
+  });
+
+  test(`${platform}: only source-matched purchase and management capabilities become actions`, () => {
+    const view = fixture(platform);
+    const unexpected = () => assert.fail('an unverified source must not offer a payment action');
+    for (const source of [undefined, ...Object.values(sourceFor).filter((candidate) => candidate !== sourceFor[platform])]) {
+      const available = view.plan({ state: { kind: 'available', offer }, source, checkout: unexpected });
+      assert.equal(available.button('Continue to checkout'), undefined);
+      assert.doesNotMatch(available.text, /\$4\.99|\$49\.99/);
+      const active = view.plan({
+        state: { kind: 'active', term: 'monthly', periodEndsAt: '2027-01-04T00:00:00Z' },
+        source, isBillingOwner: true, manage: unexpected, restore: unexpected,
+      });
+      assert.match(active.text, /Active for your household/);
+      assert.equal(active.button('Manage Connect'), undefined);
+      assert.equal(active.button('Restore purchase'), undefined);
+      if (source) assert.match(active.text, /To manage payments, renewal and cancellation, open Mintea/);
+    }
+  });
+
+  test(`${platform}: pending checkout resumes only verified owner's Stripe checkout on web`, () => {
+    const view = fixture(platform);
+    const actions = [];
+    const billing = { state: { kind: 'pending' }, source: 'stripe', isBillingOwner: true,
+      resume: () => actions.push('resume'), refresh: () => actions.push('refresh') };
+    const pending = view.plan(billing);
+    if (platform === 'web') {
+      pending.button('Resume Stripe checkout').onPress();
+      assert.match(pending.text, /After you return, check plan status/);
+      assert.equal(view.plan({ ...billing, action: 'resume' }).button('Resume Stripe checkout').loading, true);
+    } else assert.equal(pending.button('Resume Stripe checkout'), undefined);
+    pending.button('Check plan status').onPress();
+    assert.deepEqual(actions, platform === 'web' ? ['resume', 'refresh'] : ['refresh']);
+    for (const data of [{ stale: true }, { isBillingOwner: false }, { resume: undefined }, { source: 'apple' }]) {
+      const blocked = view.plan({ ...billing, ...data });
+      assert.equal(blocked.button('Resume Stripe checkout'), undefined);
+      assert.ok(blocked.button('Check plan status'));
+    }
+  });
+
+  test(`${platform}: missing or temporarily unavailable balance allowance is not a delivered check`, () => {
+    const view = fixture(platform);
+    const billing = {
+      state: { kind: 'active', term: 'monthly', periodEndsAt: '2027-01-04T00:00:00Z' },
+      balanceResetAt: '2027-01-01T00:00:00Z',
+    };
+    assert.doesNotMatch(view.plan(billing).text, /Current balance check used/);
+    const unavailable = view.plan({ ...billing, remainingBalanceChecks: 0, balanceStatus: 'unavailable' });
+    assert.match(unavailable.text, /Current balance check temporarily unavailable.*Resets Jan 1, 2027 \(UTC\)/);
+    assert.doesNotMatch(unavailable.text, /Current balance check used/);
+    const inProgress = view.plan({ ...billing, balanceStatus: 'in_progress' });
+    assert.match(inProgress.text, /Current balance check in progress/);
+    assert.doesNotMatch(inProgress.text, /Current balance check used/);
   });
 }
