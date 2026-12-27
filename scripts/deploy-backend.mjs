@@ -10,6 +10,7 @@ import { pathToFileURL } from 'node:url';
 import project from './production-supabase.json' with { type: 'json' };
 import { balanceCoverageGuard, plaidBalanceCostGuard, propertyEstimateGuard, propertyEstimateRelease } from './release/balance-coverage.mjs';
 import { categorySuggestionGuard } from './release/category-suggestion.mjs';
+import { connectBillingGuard } from './release/connect-billing.mjs';
 import { manualCaptureSkipApplied, manualRuleGuard, manualRulesApplied, withManualRules } from './release/manual-account-rules.mjs';
 import { migrationDigest } from './release/migration-digest.mjs';
 import { checkMigrationHistory, pushMigrations } from './release/migration-history.mjs';
@@ -452,6 +453,7 @@ export const releasedSchemaSql = `
     to_regprocedure('public.mintea_hold_upgrade_writes()') is null as released,
     (${registrationBudgetGuard(migrationDigest)}) as registration_budget_guard,
     (${receiptBudgetGuard(migrationDigest)}) as receipt_budget_guard,
+    (${connectBillingGuard(migrationDigest)}) as connect_billing_guard,
     exists (
       select 1 from pg_catalog.pg_trigger
       where tgrelid = 'public.recurring_bill_plans'::regclass
@@ -2102,6 +2104,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].balance_coverage_guard !== true) {
     throw new DeploymentError('Could not verify the Plaid balance coverage migration and observation receipts. Keep the current workers in place.');
+  }
+  if (schema[0].connect_billing_guard !== true) {
+    throw new DeploymentError('The Connect billing contract is not installed or has changed.');
   }
   if (schema[0].plaid_balance_cost_guard !== true) {
     throw new DeploymentError('Could not verify the production Plaid balance limits and private usage records. Keep the current workers in place.');
