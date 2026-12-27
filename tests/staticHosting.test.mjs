@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import vercel from '../vercel.json' with { type: 'json' };
 import project from '../scripts/production-supabase.json' with { type: 'json' };
 import { packageCloudflarePages } from '../scripts/package-cloudflare-pages.mjs';
+import { packageNetlify } from '../scripts/package-netlify.mjs';
 import { writeIosAssociation } from '../scripts/plaid-ios-association.mjs';
 
 const site = 'https://mintea-ai.app';
@@ -17,6 +20,14 @@ const env = {
 };
 const entry = '/_expo/static/js/web/entry.js';
 const css = '/_expo/static/css/entry.css';
+const appRoutes = ['/accounts', '/security/delete-account', '/verify-mfa', '/sign-in', '/family/accept', '/link/ios',
+  '/link/oauth?oauth_state_id=fixture', '/auth/callback?flow=signup&code=fixture',
+  '/auth/email-change?code=fixture', '/reset-password?flow=recovery&code=fixture'];
+const assetPaths = [entry, css, '/_expo/static/js/web/%5Bid%5D-fixture.js', '/assets/__node_modules/@expo/image@2x.png',
+  '/static/pdfjs/6.5.438/wasm/LICENSE_OPENJPEG', '/.well-known/apple-app-site-association'];
+const associationPath = '/.well-known/apple-app-site-association';
+const headersWithAssociation = '/*\n  Cache-Control: no-store\n  Referrer-Policy: no-referrer\n' +
+  `  X-Content-Type-Options: nosniff\n${associationPath}\n  Content-Type: application/json\n`;
 const resourcePages = {
   '/': ['home', 'Mintea — Free budgeting and personal finance'],
   '/help': ['help', 'Help · Mintea'],
@@ -25,10 +36,10 @@ const resourcePages = {
 };
 
 function fixture(t, { entryPath = entry, deletionLink = true } = {}) {
-  const tmp = mkdtempSync(join(tmpdir(), 'mintea-pages-test-'));
+  const tmp = mkdtempSync(join(tmpdir(), 'mintea-static-hosting-test-'));
   t.after(() => rmSync(tmp, { recursive: true, force: true }));
   const source = join(tmp, 'production');
-  const output = join(tmp, 'pages');
+  const output = join(tmp, 'publish');
   function write(path, contents) {
     const file = join(source, path);
     mkdirSync(dirname(file), { recursive: true });
@@ -70,8 +81,7 @@ test('the Pages package preserves the public documents, Expo assets, and private
   const rewrites = readFileSync(join(output, '_redirects'), 'utf8').trim().split('\n').map((line) => line.split(' '));
   assert.deepEqual(rewrites.toSorted(), vercel.rewrites.slice(0, 4)
     .map(({ source, destination }) => [source, destination.slice(0, -5), '200']).toSorted());
-  assert.equal(readFileSync(join(output, '_headers'), 'utf8'), '/*\n  Cache-Control: no-store\n  Referrer-Policy: no-referrer\n' +
-    '  X-Content-Type-Options: nosniff\n/.well-known/apple-app-site-association\n  Content-Type: application/json\n');
+  assert.equal(readFileSync(join(output, '_headers'), 'utf8'), headersWithAssociation);
   assert.equal(existsSync(join(output, '404.html')), false);
   assert.equal(existsSync(join(output, 'metadata.json')), false);
   assert.equal(existsSync(join(source, '_redirects')), false);
@@ -95,19 +105,87 @@ test('the Pages package preserves the public documents, Expo assets, and private
   const legacy = serve('/?code=fixture&error=access_denied');
   assert.equal(legacy.file, '/static/resources/home.html');
   assert.equal(legacy.address.search, '?code=fixture&error=access_denied');
-  for (const path of ['/accounts', '/security/delete-account', '/verify-mfa', '/sign-in', '/family/accept', '/link/ios',
-    '/link/oauth?oauth_state_id=fixture', '/auth/callback?flow=signup&code=fixture',
-    '/auth/email-change?code=fixture', '/reset-password?flow=recovery&code=fixture']) {
+  for (const path of appRoutes) {
     const { file, body, address } = serve(path);
     assert.equal(file, '/index.html', path);
     assert.equal(address.pathname + address.search, path);
     assert.deepEqual(body, readFileSync(join(source, 'index.html')));
   }
-  for (const path of [entry, css, '/_expo/static/js/web/%5Bid%5D-fixture.js', '/assets/__node_modules/@expo/image@2x.png',
-    '/static/pdfjs/6.5.438/wasm/LICENSE_OPENJPEG', '/.well-known/apple-app-site-association']) {
+  for (const path of assetPaths) {
     const { file, body } = serve(path);
     assert.equal(file, decodeURIComponent(path));
     assert.deepEqual(body, readFileSync(join(source, file)));
+  }
+});
+
+test('the Netlify command produces internal rewrites, asset shadowing, and a private SPA fallback', async (t) => {
+  const { source, output } = fixture(t);
+  const appEnv = { ...env, MINTEA_PLAID_IOS_TEAM_ID: 'ABCDEFGHIJ' };
+  await writeIosAssociation(source, appEnv);
+  const script = fileURLToPath(new URL('../scripts/package-netlify.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [script, source, output], { env: appEnv, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, new RegExp(`Verified the offline Netlify package for revision ${env.GITHUB_SHA}`));
+  assert.equal(readFileSync(join(output, '_headers'), 'utf8'), headersWithAssociation);
+  assert.equal(existsSync(join(output, 'metadata.json')), false);
+  assert.equal(existsSync(join(source, '_redirects')), false);
+  assert.equal(existsSync(join(source, '404.html')), false);
+
+  const rewrites = readFileSync(join(output, '_redirects'), 'utf8').trim().split('\n').map((line) => line.split(' '));
+  assert.deepEqual(rewrites.slice(0, 4).toSorted(), vercel.rewrites.slice(0, 4)
+    .map(({ source, destination }) => [source, destination, '200!']).toSorted());
+  assert.deepEqual(rewrites.slice(4, 7), [
+    ['/security/delete-account', '/index.html', '200'], ['/auth/*', '/index.html', '200'], ['/link/*', '/index.html', '200'],
+  ]);
+  assert.deepEqual(rewrites.at(-1), ['/*', '/index.html', '200']);
+  for (const [, target, status] of rewrites) {
+    assert.match(target, /^\/(?:[^/:?*]+\/)*[^/:?*]+\.html$/);
+    assert.ok(statSync(join(output, target)).isFile());
+    assert.match(status, /^(200!?|404)$/);
+  }
+
+  // Model first-match rules and Netlify's non-forced file shadowing offline.
+  const serve = (path) => {
+    const address = new URL(path, site);
+    const asset = address.pathname === '/' ? '/index.html' : decodeURIComponent(address.pathname);
+    const existing = existsSync(join(output, asset)) && statSync(join(output, asset)).isFile();
+    const [, target, status] = rewrites.find(([route]) => route === address.pathname ||
+      (route.endsWith('/*') && address.pathname.startsWith(route.slice(0, -1))));
+    const shadowed = existing && !status.endsWith('!');
+    const file = shadowed ? asset : target;
+    return { file, address, status: shadowed ? 200 : parseInt(status, 10), body: readFileSync(join(output, file)) };
+  };
+  for (const [path, [name, title]] of Object.entries(resourcePages)) {
+    const { file, body, status } = serve(path);
+    assert.equal(status, 200);
+    assert.equal(file, `/static/resources/${name}.html`);
+    assert.ok(body.includes(`<title>${title}</title>`));
+    assert.ok(body.includes(`<link rel="canonical" href="${site + path}">`));
+    if (name === 'delete-account') assert.ok(body.includes('href="/security/delete-account"'));
+    assert.deepEqual(body, readFileSync(join(source, file)));
+  }
+  const legacy = serve('/?code=fixture&next=https://foreign.example/');
+  assert.equal(legacy.file, '/static/resources/home.html');
+  assert.equal(legacy.address.search, '?code=fixture&next=https://foreign.example/');
+  assert.equal(legacy.address.origin, site);
+  for (const path of appRoutes) {
+    const { file, body, address, status } = serve(path);
+    assert.equal(file, '/index.html', path);
+    assert.equal(status, 200, path);
+    assert.equal(address.pathname + address.search, path);
+    assert.deepEqual(body, readFileSync(join(source, 'index.html')));
+  }
+  for (const path of assetPaths) {
+    const { file, body, status } = serve(path);
+    assert.equal(file, decodeURIComponent(path));
+    assert.equal(status, 200);
+    assert.deepEqual(body, readFileSync(join(source, file)));
+  }
+  for (const path of ['/_expo/static/js/web/missing.js', '/static/pdfjs/missing.wasm', '/assets/missing.png',
+    '/.well-known/missing', '/favicon.ico', '/og.png']) {
+    const { file, status } = serve(path);
+    assert.equal(status, 404, path);
+    assert.equal(file, '/404.html', path);
   }
 });
 
@@ -118,6 +196,12 @@ test('rejects source maps, forbidden files, unauthorized bundle credentials and 
     ['/_expo/static/js/web/entry.js.map', '{}', /source maps/],
     ['/_expo/static/js/web/inline.js', '//# sourceMappingURL=data:application/json;base64,e30=', /source map/],
     ['/_worker.js', 'fixture', /unexpected file/],
+    ['/_redirects', '/* https://foreign.example/:splat 302', /unexpected file/],
+    ['/_headers', '/*\n  Referrer-Policy: unsafe-url', /unexpected file/],
+    ['/404.html', '<h1>Unexpected 404 page</h1>', /unexpected file/],
+    ['/netlify.toml', '[build]', /unexpected file/],
+    ['/netlify/functions/finance.mjs', 'export default () => null;', /unexpected file/],
+    ['/forms/card.html', '<form>Unapproved upload</form>', /unexpected file/],
     ['/.env', 'SECRET=fixture', /hidden or unexpected path/],
     ['/_expo/static/js/web/unsafe.js', '"sb_secret_fixture_secret"', /credential-shaped value/],
     ['/_expo/static/js/web/unsafe.js', '"sb_publishable_another_fixture_key"', /unexpected Supabase public key/],
@@ -126,33 +210,49 @@ test('rejects source maps, forbidden files, unauthorized bundle credentials and 
   ];
   for (const [file, contents, error] of bad) {
     write(file, contents);
-    assert.throws(() => packageCloudflarePages(source, output, env), error);
-    assert.equal(existsSync(output), false);
+    for (const packageExport of [packageCloudflarePages, packageNetlify]) {
+      assert.throws(() => packageExport(source, output, env), error);
+      assert.equal(existsSync(output), false);
+    }
     rmSync(join(source, file));
   }
   symlinkSync(join(source, 'index.html'), join(source, '_expo/static/js/web/linked.js'));
-  assert.throws(() => packageCloudflarePages(source, output, env), /without links/);
-  assert.equal(existsSync(output), false);
+  for (const packageExport of [packageCloudflarePages, packageNetlify]) {
+    assert.throws(() => packageExport(source, output, env), /without links/);
+    assert.equal(existsSync(output), false);
+  }
 });
 
 test('requires the pinned client and revision, preserves existing output, and refuses a nested output', (t) => {
   const { source, output } = fixture(t);
-  assert.throws(() => packageCloudflarePages(source, output, { ...env, EXPO_PUBLIC_MINTEA_SITE_URL: 'https://wrong.example.com' }), /canonical/);
-  assert.throws(() => packageCloudflarePages(source, output, { ...env, EXPO_PUBLIC_SUPABASE_URL: 'https://wrong.example.com' }), /production client URL/);
-  assert.throws(() => packageCloudflarePages(source, output, { ...env, GITHUB_SHA: 'b'.repeat(40) }), /approved revision/);
-  assert.equal(existsSync(output), false);
-  assert.throws(() => packageCloudflarePages(source, join(source, 'pages'), env), /outside the source/);
+  for (const packageExport of [packageCloudflarePages, packageNetlify]) {
+    assert.throws(() => packageExport(source, output, { ...env, EXPO_PUBLIC_MINTEA_SITE_URL: 'https://wrong.example.com' }), /canonical/);
+    assert.throws(() => packageExport(source, output, { ...env, EXPO_PUBLIC_SUPABASE_URL: 'https://wrong.example.com' }), /production client URL/);
+    assert.throws(() => packageExport(source, output, { ...env, GITHUB_SHA: 'b'.repeat(40) }), /approved revision/);
+    assert.equal(existsSync(output), false);
+    assert.throws(() => packageExport(source, join(source, 'publish'), env), /outside the source/);
+  }
   mkdirSync(output);
   writeFileSync(join(output, 'sentinel'), 'do not overwrite');
-  assert.throws(() => packageCloudflarePages(source, output, env), /Choose a new output/);
-  assert.equal(readFileSync(join(output, 'sentinel'), 'utf8'), 'do not overwrite');
+  for (const packageExport of [packageCloudflarePages, packageNetlify]) {
+    assert.throws(() => packageExport(source, output, env), /Choose a new output/);
+    assert.equal(readFileSync(join(output, 'sentinel'), 'utf8'), 'do not overwrite');
+  }
 });
 
-test('requires root-relative entries and an accessible entry into the deletion review', (t) => {
+test('requires root-relative entries, internal navigation, and a link into the deletion review', (t) => {
   const relative = fixture(t, { entryPath: entry.slice(1) });
-  assert.throws(() => packageCloudflarePages(relative.source, relative.output, env), /root-relative paths/);
-  assert.equal(existsSync(relative.output), false);
   const withoutReview = fixture(t, { deletionLink: false });
-  assert.throws(() => packageCloudflarePages(withoutReview.source, withoutReview.output, env), /signed-in review/);
-  assert.equal(existsSync(withoutReview.output), false);
+  const refresh = fixture(t);
+  const homePath = 'static/resources/home.html';
+  refresh.write(homePath, readFileSync(join(refresh.source, homePath), 'utf8')
+    .replace('<head>', '<head><meta http-equiv="refresh" content="0;url=https://foreign.example/">'));
+  for (const packageExport of [packageCloudflarePages, packageNetlify]) {
+    assert.throws(() => packageExport(relative.source, relative.output, env), /root-relative paths/);
+    assert.equal(existsSync(relative.output), false);
+    assert.throws(() => packageExport(withoutReview.source, withoutReview.output, env), /signed-in review/);
+    assert.equal(existsSync(withoutReview.output), false);
+    assert.throws(() => packageExport(refresh.source, refresh.output, env), /preserve the requested browser address/);
+    assert.equal(existsSync(refresh.output), false);
+  }
 });
