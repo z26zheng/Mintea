@@ -7,20 +7,18 @@ import {
 
 const minimumMarginPct = 20n;
 const maxCents = 1_000_000_000_000;
-// These codes identify fixed offers. Changes to the simulator's defaults
-// must not change the meaning of previously collected evidence.
-const monthlyPriceCents = 499n;
-const annualPriceCents = 4999n;
 const secondsPerDay = 86_400;
 const secondsPerHour = 3_600;
-const cadenceTerms = {
-  monthly: { priceCents: monthlyPriceCents, termMonths: 1 },
-  annual: { priceCents: annualPriceCents, termMonths: 12 },
-};
-const cadenceNames = Object.keys(cadenceTerms);
+const cadenceMonths = { monthly: 1, annual: 12 };
+const cadenceNames = Object.keys(cadenceMonths);
 const cadenceFields = ['households', 'grossCents', 'terms'];
 const termFields = ['termSeconds', 'serviceSeconds'];
+// Plan codes identify fixed terms. An analysis-only offer stays outside the
+// proposal and is ineligible for the combined rollout check.
 const plans = new Map(connectOffers.map(({ code, terms }) => [code, terms]));
+const comparisonPlan = 'connect-us-449-4999-2-logins-1-call-comparison-v1';
+const reviewedTwoLoginOffer = connectOffers.find(({ code }) => code === 'connect-us-499-4999-2-logins-1-call');
+plans.set(comparisonPlan, Object.freeze({ ...reviewedTwoLoginOffer.terms, monthlyUsd: 4.49, annualUsd: 49.99 }));
 const costs = [
   'storeFeesCents', 'lossesCents', 'providerCents', 'acquisitionCents', 'serviceCents', 'overheadCents',
 ];
@@ -37,6 +35,10 @@ const count = value => Number.isSafeInteger(value) && value >= 0;
 const positiveCount = value => count(value) && value > 0;
 const cents = value => count(value) && value <= maxCents;
 const validPlan = value => value === null || plans.has(value);
+
+function cadencePriceCents(offer, cadence) {
+  return BigInt(Math.round(offer[cadence + 'Usd'] * 100));
+}
 
 function utcMonth(now, prior) {
   const start = new Date(now);
@@ -216,13 +218,14 @@ function paidSeconds(month) {
     .reduce((sum, term) => sum + BigInt(term.serviceSeconds), total), 0n);
 }
 
-function checkRecognizedRevenue(month, prefix, blockers) {
+function checkRecognizedRevenue(month, offer, prefix, blockers) {
   const monthSeconds = secondsInMonth(month.period);
   const paying = BigInt(month.payingHouseholds);
   const cadences = cadenceNames.map(name => {
     const { households, terms, grossCents } = month.revenueByCadence[name];
     return {
-      ...cadenceTerms[name], terms, households: BigInt(households), grossCents: BigInt(grossCents),
+      termMonths: cadenceMonths[name], priceCents: offer && cadencePriceCents(offer, name),
+      terms, households: BigInt(households), grossCents: BigInt(grossCents),
       serviceSeconds: terms.reduce((sum, term) => sum + BigInt(term.serviceSeconds), 0n),
     };
   });
@@ -241,7 +244,7 @@ function checkRecognizedRevenue(month, prefix, blockers) {
     blockers.push(prefix + '_invalid_cadence_term');
     return;
   }
-  if (cadences.some(cadence => cadence.grossCents > grossCeiling(cadence, monthSeconds))) {
+  if (offer && cadences.some(cadence => cadence.grossCents > grossCeiling(cadence, monthSeconds))) {
     blockers.push(prefix + '_gross_above_plan_ceiling');
   }
 }
@@ -265,7 +268,7 @@ function summarizeMonth(month, position, rolloutPlan, today, blockers) {
   }
   if (month.payingHouseholds === 0) blockers.push(prefix + '_zero_paying_households');
   if (coreCosts.some(key => month[key] === 0)) blockers.push(prefix + '_missing_core_cost');
-  checkRecognizedRevenue(month, prefix, blockers);
+  checkRecognizedRevenue(month, plans.get(month.plan), prefix, blockers);
   const costBeforeCredits = costs.reduce((sum, key) => sum + BigInt(month[key]), 0n);
   const totalCosts = costBeforeCredits - BigInt(month.creditsCents ?? 0);
   const gross = BigInt(month.grossCents);
@@ -290,7 +293,7 @@ export function evaluatePricingActuals(input, now = new Date()) {
       !Array.isArray(input.months) || input.months.length > 2) {
     throw new Error('Use the example format with up to two months.');
   }
-  if (!validPlan(input.plan)) throw new Error('Use a supported US Connect plan code or null for the rollout.');
+  if (!validPlan(input.plan)) throw new Error('Use a supported US Connect plan code or null for the review.');
   const expectedPeriods = [utcMonth(now, 2), utcMonth(now, 1)];
   const today = now.toISOString().slice(0, 10);
   for (const month of input.months) checkMonthShape(month);
@@ -308,7 +311,7 @@ export function evaluatePricingActuals(input, now = new Date()) {
 
 // Apply each observed rate to the planned population. Limit projected new
 // sales, but never treat that cap as a release from existing obligations.
-function checkObservedDemand(scenario, month, precedingMonth) {
+function checkObservedDemand(scenario, month, precedingMonth, offer) {
   if (month.households > scenario.households || month.payingHouseholds > scenario.paying) {
     return ['capacity_exceeded'];
   }
@@ -334,8 +337,8 @@ function checkObservedDemand(scenario, month, precedingMonth) {
     factor: limited ? capacity : BigInt(scenario.households),
     divisor: limited ? subscribers : population,
     monthSeconds, monthlySeconds, annualSeconds, replacementStarts,
-    monthlyPrice: realizedPrice(month.revenueByCadence.monthly, monthlyPriceCents),
-    annualPrice: realizedPrice(month.revenueByCadence.annual, annualPriceCents),
+    monthlyPrice: realizedPrice(month.revenueByCadence.monthly, cadencePriceCents(offer, 'monthly')),
+    annualPrice: realizedPrice(month.revenueByCadence.annual, cadencePriceCents(offer, 'annual')),
     grossCents: BigInt(month.grossCents), storeFeesCents: BigInt(month.storeFeesCents),
     lossesCents: BigInt(month.lossesCents),
   });
@@ -369,9 +372,10 @@ export function checkPricingRollout(input, now = new Date()) {
   if (terms && !matchesOffer(scenario, terms)) {
     blockers.push('forecast_plan_mismatch');
   }
+  if (actuals.plan === comparisonPlan) blockers.push('comparison_offer_analysis_only');
   if (blockers.length === 0) {
     for (const [i, month] of actuals.months.entries()) {
-      blockers.push(...checkObservedDemand(scenario, month, actuals.months[i - 1])
+      blockers.push(...checkObservedDemand(scenario, month, actuals.months[i - 1], terms)
         .map(code => 'observed_month_' + (i + 1) + '_' + code));
     }
     blockers.push(...observedCashIssues(scenario, actuals.months));

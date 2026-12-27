@@ -10,6 +10,7 @@ const day = new Date('2027-01-07T01:00:00Z');
 const twoLoginPlan = 'connect-us-499-4999-2-logins-2-calls';
 const pilotPlan = 'connect-us-499-4999-2-logins-1-call';
 const plan = 'connect-us-499-4999-3-logins-2-calls';
+const comparisonPlan = 'connect-us-449-4999-2-logins-1-call-comparison-v1';
 const secondsPerDay = 86400;
 const noService = Object.freeze({ households: 0, grossCents: 0, terms: [] });
 
@@ -292,12 +293,12 @@ function forecast(changes = {}, now = day) {
 // Fully reconciled fictional pilot with an established paid cohort. Tests
 // that model enrollment supply the starts and costs for that period.
 function closedMonth({ period, reconciledOn }, { selected = pilotPlan, paying = 100, households = paying * 10,
-  annual = 0, fee = 24, losses = 3, loginCents = 40, missingSeconds = 0, fixedCents = 2000 } = {}) {
+  annual = 0, monthlyPriceCents = 499, fee = 24, losses = 3, loginCents = 40, missingSeconds = 0, fixedCents = 2000 } = {}) {
   const monthSeconds = daysInMonth(period) * secondsPerDay;
   const monthly = paying - annual;
   const monthlySeconds = monthly * monthSeconds - missingSeconds;
   const annualSeconds = annual * monthSeconds;
-  const monthlyGross = Math.round(499 * monthlySeconds / monthSeconds);
+  const monthlyGross = Math.round(monthlyPriceCents * monthlySeconds / monthSeconds);
   const annualGross = Math.floor(4999 * annualSeconds / (365 * secondsPerDay));
   const grossCents = monthlyGross + annualGross;
   const billedLogins = 2 * paying;
@@ -323,6 +324,71 @@ const pilotScenario = { includedItems: 2, monthlyBillableItemsCap: 2, paying: 10
   monthlyBillableCallsCap: 1, reserveBudgetUsd: 9970 };
 const actualPair = (one = {}, two = one) => ({ source: 'reconciled', plan: one.selected ?? pilotPlan,
   months: [closedMonth(november, one), closedMonth(december, two)] });
+
+test('the comparison offer uses its exact $4.49 monthly and $49.99 annual ceilings', () => {
+  const comparison = actualPair({ selected: comparisonPlan, monthlyPriceCents: 449 },
+    { selected: comparisonPlan, monthlyPriceCents: 449, annual: 100 });
+  const report = evaluatePricingActuals(comparison, day);
+  assert.equal(report.actualsPass, true);
+  assert.equal(report.months[0].grossCents, 44900);
+  assert.equal(report.months[1].grossCents, 42457);
+
+  const aboveMonthly = structuredClone(comparison);
+  aboveMonthly.months[0].grossCents = aboveMonthly.months[0].revenueByCadence.monthly.grossCents = 44901;
+  assert.deepEqual(evaluatePricingActuals(aboveMonthly, day).blockers, ['month_1_gross_above_plan_ceiling']);
+  // At $49.99 for 365 days, 31 days round up to $4.25 per household.
+  const annualCeiling = structuredClone(comparison);
+  annualCeiling.months[1].grossCents = annualCeiling.months[1].revenueByCadence.annual.grossCents = 42500;
+  assert.equal(evaluatePricingActuals(annualCeiling, day).actualsPass, true);
+  annualCeiling.months[1].grossCents = annualCeiling.months[1].revenueByCadence.annual.grossCents = 42501;
+  assert.deepEqual(evaluatePricingActuals(annualCeiling, day).blockers, ['month_2_gross_above_plan_ceiling']);
+  const standardMonthlyPrice = actualPair({ selected: comparisonPlan });
+  assert.deepEqual(evaluatePricingActuals(standardMonthlyPrice, day).blockers,
+    ['month_1_gross_above_plan_ceiling', 'month_2_gross_above_plan_ceiling']);
+});
+
+test('each closed month uses its own confirmed offer and missing or unknown terms hold', () => {
+  const mixed = actualPair({ selected: comparisonPlan, monthlyPriceCents: 449 }, { selected: pilotPlan });
+  assert.deepEqual(evaluatePricingActuals(mixed, day).blockers, ['month_2_plan_mismatch']);
+
+  const unconfirmed = actualPair({ selected: comparisonPlan, monthlyPriceCents: 449 }, { selected: pilotPlan });
+  unconfirmed.months[1].plan = null;
+  assert.deepEqual(evaluatePricingActuals(unconfirmed, day).blockers, ['month_2_plan_unconfirmed']);
+  assert.deepEqual(evaluatePricingActuals({ ...unconfirmed, plan: null }, day).blockers,
+    ['plan_unconfirmed', 'month_2_plan_unconfirmed']);
+  const unknownPlan = 'connect-us-449-4999-2-logins-1-call-comparison-v2';
+  assert.throws(() => evaluatePricingActuals({ ...mixed, plan: unknownPlan }, day), /supported US Connect plan/);
+  mixed.months[1].plan = unknownPlan;
+  assert.throws(() => evaluatePricingActuals(mixed, day), /supported US Connect plan/);
+  delete mixed.months[1].plan;
+  assert.throws(() => evaluatePricingActuals(mixed, day), /monthly fields/);
+});
+
+test('comparison terms can pass closed-month analysis but always hold expansion', () => {
+  const actuals = actualPair({ selected: comparisonPlan, monthlyPriceCents: 449 });
+  const matching = forecast({ ...pilotScenario, monthlyUsd: 4.49 });
+  assert.equal(evaluatePricingActuals(actuals, day).actualsPass, true);
+  assert.equal(checkEconomics(matching.scenario, matching.evidence, day).economicsPass, true);
+  assert.deepEqual(checkPricingRollout({ forecast: matching, actuals }, day), {
+    rolloutPass: false, blockers: ['comparison_offer_analysis_only'],
+  });
+  const illustration = { ...actuals, source: 'illustration' };
+  assert.deepEqual(evaluatePricingActuals(illustration, day).blockers, ['illustrative_data']);
+  assert.deepEqual(checkPricingRollout({ forecast: matching, actuals: illustration }, day).blockers,
+    ['actuals_illustrative_data', 'comparison_offer_analysis_only']);
+  for (const changedTerms of [
+    { monthlyUsd: 4.99 }, { annualUsd: 50 }, { includedItems: 1 }, { monthlyBillableItemsCap: 3 },
+    { includedCalls: 0 }, { monthlyBillableCallsCap: 2 },
+  ]) {
+    const mismatched = forecast({ ...pilotScenario, monthlyUsd: 4.49, ...changedTerms });
+    const result = checkPricingRollout({ forecast: mismatched, actuals }, day);
+    assert.equal(result.rolloutPass, false);
+    assert.ok(result.blockers.includes('forecast_plan_mismatch'));
+    assert.ok(result.blockers.includes('comparison_offer_analysis_only'));
+  }
+  const unconfirmed = { ...actuals, plan: null };
+  assert.ok(checkPricingRollout({ forecast: matching, actuals: unconfirmed }, day).blockers.includes('actuals_plan_unconfirmed'));
+});
 
 function annualPilotMonth(period, reconciledOn, payingHouseholds, grossCents = 10 * 4999) {
   return withCadence({
