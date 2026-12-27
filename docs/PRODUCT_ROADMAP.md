@@ -47,14 +47,21 @@ Check [which households switch to web](roadmap/P14-pricing.md#which-subscribers-
 At $100 in example monthly web costs, a 50% web share could gain $75.86
 or lose $56.53 per month depending on the store mix left behind. Measure
 refunds, acquisition costs and turnover separately before offering a discount.
+Fund the costlier whole-household split, and check that the reserve also
+covers a full cohort that stays in the stores.
 
 Before selling Connect, [fund uncertain bank charges](roadmap/P14-pricing.md#fund-new-bank-connections).
 Verify both logins can be completed and confirm the cost of starting and
 finishing a connection. At the example rates, 118 possible additional
 charges fit both margin targets. The 2,000 extra charges possible if
 everyone connects at once would produce a loss. Keep paid enrollment
-closed until the cost and the server limits are verified. The
-[private pilot guard](PLAID_PILOT_BUDGET.md#rehearse-the-private-connect-seat-guard)
+closed until the cost and the server limits are verified.
+Run the [opening cost check](roadmap/P14-pricing.md#check-the-first-provider-month)
+for a simultaneous start. With 10,000 households and the example costs,
+the two margin targets take 955 paying households in ordinary use and
+4,041 if every login starts together with a second possible charge.
+
+The [private pilot guard](PLAID_PILOT_BUDGET.md#rehearse-the-private-connect-seat-guard)
 reserves one of two slots per bank start and requires a signed match to
 complete it. It starts off. Verify Link event access, timely confirmation,
 invoice matching, purchase and renewal before offering the plan.
@@ -93,7 +100,7 @@ work without a bank login.
 | [Fund the free service](roadmap/P14-pricing.md#fund-the-free-launch) | Compare a private inventory snapshot with approved funding. Include Family exits, the [signup limit](BANK_COST_RECONCILIATION.md#activate-a-funded-pilot), [receipt uploads and downloads](BANK_COST_RECONCILIATION.md#budget-for-receipts), removed but billable connections, overlapping provider periods and early invoices. Verify three months of coverage at enforced limits. |
 | [Select a price and channel](roadmap/P14-pricing.md#compare-direct-web-pricing) | Compare fees at each billing period, test affordable price points with volunteers and verify cash at the actual volume. Prevent double subscriptions. |
 | [Model the paid pilot](roadmap/P14-pricing.md#release-criteria) | Require 20% operating margin at expected use and 5% with full bills, 28 days of earnings, higher fees and deductions, and at most 12 paid months. Cover the larger of zero-sales and full-use costs for at least three months and through the first payout. |
-| [Prove profitability](PRICING_ACTUALS.md) | Reconcile both latest closed UTC months at 20% or better before credits in each. Fund current obligations, match invoices to billed quantities and test both margins at observed adoption, paid seconds, cadence mix, commissions and losses for the exact offer. Verify renewal and retention when due. |
+| [Prove profitability](PRICING_ACTUALS.md) | Reconcile both latest closed UTC months at 20% or better before credits in each. Fund current obligations and the [largest cash draw between payouts](PRICING_ACTUALS.md#compare-reconciled-cash-draw). Reconcile separate free and paid service costs, match invoices to billed quantities and test both margins at each month's observed adoption, replacement starts, paid seconds, cadence mix, commissions and losses for the exact offer. Verify renewal and retention when due. |
 
 ## Release priority · Verify every production integration
 

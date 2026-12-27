@@ -279,31 +279,14 @@ function scenario(input, options) {
 // Apple or Play within the stores. Keep the full weight until display.
 const channelWeight = basis ** 3n;
 
-function mixedAcquisitionCash(paid, periods, webWeight, store, web, otherStarts) {
-  // The route split in an earnings forecast can be fractional. Keep exactly
-  // the initial cohort size and allow either adjacent whole-household split.
-  const at = webPayers => {
-    const storePayers = paid - webPayers;
-    const storeReplacements = ceil(storePayers * periods * store.replacementRate, basis);
-    const webReplacements = ceil(webPayers * periods * web.replacementRate, basis);
-    return {
-      fundedStarts: storeReplacements + webReplacements,
-      launchAcquisition: (storePayers + storeReplacements) * store.startCost +
-        (webPayers + webReplacements) * web.startCost,
-    };
-  };
-  const weighted = paid * webWeight;
-  const lower = at(weighted / channelWeight);
-  const upper = at(ceil(weighted, channelWeight));
-  const costliest = lower.launchAcquisition > upper.launchAcquisition ||
-    (lower.launchAcquisition === upper.launchAcquisition && lower.fundedStarts > upper.fundedStarts) ? lower : upper;
-  // Other starts do not have a route breakdown. Budget the higher active
-  // acquisition cost when both routes take a share of sales.
-  const otherCost = webWeight === 0n ? store.startCost :
-    webWeight === channelWeight ? web.startCost : max(store.startCost, web.startCost);
+function routeAcquisitionCash(paid, webPayers, periods, store, web) {
+  const storePayers = paid - webPayers;
+  const storeReplacements = ceil(storePayers * periods * store.replacementRate, basis);
+  const webReplacements = ceil(webPayers * periods * web.replacementRate, basis);
   return {
-    fundedStarts: costliest.fundedStarts + otherStarts,
-    launchAcquisition: costliest.launchAcquisition + otherStarts * otherCost,
+    replacementStarts: storeReplacements + webReplacements,
+    acquisitionCash: (storePayers + storeReplacements) * store.startCost +
+      (webPayers + webReplacements) * web.startCost,
   };
 }
 
@@ -401,9 +384,10 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
   const acquisition = profile ?
     (storeAcquisition * (channelWeight - webWeight) +
       max(webStartCost / webLife, webStartCost * webReplacementRate / basis) * webWeight) / channelWeight : storeAcquisition;
-  const servicePerPayer = dollars(input.paidServiceUsd) + dollars(web?.perPayerUsd ?? 0) * webWeight / channelWeight;
-  const heavyService = servicePerPayer + dollars(input.extraSupportUsd);
-  const paidService = fullUse ? heavyService : servicePerPayer;
+  const baseService = dollars(input.paidServiceUsd);
+  const webService = dollars(web?.perPayerUsd ?? 0);
+  const extraSupport = dollars(input.extraSupportUsd);
+  const paidService = baseService + webService * webWeight / channelWeight + (fullUse ? extraSupport : 0n);
   const freeService = dollars(input.freeServiceUsd);
   const floors = billing(input, dollars);
   const fixed = dollars(input.fixedUsd) + dollars(input.otherProviderUsd) + dollars(web?.monthlyOverheadUsd ?? 0);
@@ -438,18 +422,17 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
   const room = available - linked - max(floors.calls, refreshed);
   const atTarget = profit * basis >= revenue * target && revenue > 0n;
   const meetingCost = profit >= 0n;
-  // Cash can be tightest after sign-ups. Until a payout arrives, revenue
-  // cannot fund those banks or the households using them. At fixed capacity
-  // the monthly cash bill is convex in paying count (linear expenses plus
-  // the maximum of provider minimums and usage). Either endpoint is worst.
+  // Until a payout arrives, fund the higher monthly bill at zero sales or
+  // full use. Provider minimums and old connections can cost money at zero.
   const noSalesBank = floors.bill(subscriptions(0n), refreshes(0n));
   const noSalesCost = -afterOperations(0n) + noSalesBank;
   const fullUsageBank = floors.bill(
     itemRate * (paid * BigInt(input.monthlyBillableItemsCap) + outsideItems + (freeBank ? n - paid : 0n)),
     callRate * (paid * BigInt(input.monthlyBillableCallsCap) + BigInt(input.extraCalls)),
   );
-  const fullUsageCost = fixed + (n - paid) * freeService + paid * heavyService + fullUsageBank;
+  const sharedFullUsageCost = fixed + (n - paid) * freeService + paid * (baseService + extraSupport) + fullUsageBank;
   const reserveMonths = Math.max(3, input.payoutLagMonths);
+  const reservePeriods = BigInt(reserveMonths);
   // Cash timing is separate from monthly expense. A 30-day billing cycle
   // can collect four times in three calendar months. Cover the largest bank
   // invoice even if the highest total monthly spend occurs at zero sales.
@@ -457,19 +440,36 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
   // Acquisition is paid up front. Round each projected replacement count
   // up once across the reserve window. Fund the higher projection plus
   // all other starts beyond the initial paid cohort.
-  const replacementPeriods = BigInt(reserveMonths - 1);
+  const replacementPeriods = reservePeriods - 1n;
   const subsequentMonths = paid * replacementPeriods;
   const plannedReplacements = ceil(subsequentMonths * replacementRate, basis);
   const measuredReplacements = replacementStartRate ?
     ceil(subsequentMonths * replacementStartRate.numerator, replacementStartRate.denominator) : 0n;
   const otherStarts = BigInt(input.additionalPaidStarts);
-  const commonFundedStarts = max(plannedReplacements, measuredReplacements) + otherStarts;
-  const { fundedStarts, launchAcquisition } = profile && (webStartCost !== startCost || webReplacementRate !== replacementRate) ?
-    mixedAcquisitionCash(paid, replacementPeriods, webWeight, { startCost, replacementRate },
-      { startCost: webStartCost, replacementRate: webReplacementRate }, otherStarts) :
-    { fundedStarts: commonFundedStarts, launchAcquisition: (paid + commonFundedStarts) * startCost };
-  const launchReserve = BigInt(reserveMonths) * max(noSalesCost, fullUsageCost)
-    + launchAcquisition + dollars(input.pendingCostsUsd) + dollars(web?.setupUsd ?? 0) + advances;
+  const commonReplacements = max(plannedReplacements, measuredReplacements);
+  const separateAcquisition = webStartCost !== startCost || webReplacementRate !== replacementRate;
+  // Additional starts have no route breakdown. Fund the higher active cost.
+  const otherStartCost = webWeight === 0n ? startCost :
+    webWeight === channelWeight ? webStartCost : max(startCost, webStartCost);
+  const upfrontCash = dollars(input.pendingCostsUsd) + dollars(web?.setupUsd ?? 0) + advances;
+  const launchAt = webPayers => {
+    const { replacementStarts, acquisitionCash } = separateAcquisition ?
+      routeAcquisitionCash(paid, webPayers, replacementPeriods, { startCost, replacementRate },
+        { startCost: webStartCost, replacementRate: webReplacementRate }) :
+      { replacementStarts: commonReplacements, acquisitionCash: (paid + commonReplacements) * startCost };
+    const fullUsageCost = sharedFullUsageCost + webPayers * webService;
+    const fundedStarts = replacementStarts + otherStarts;
+    const launchAcquisition = acquisitionCash + otherStarts * otherStartCost;
+    const launchReserve = reservePeriods * max(noSalesCost, fullUsageCost) + launchAcquisition + upfrontCash;
+    return { fullUsageCost, fundedStarts, launchAcquisition, launchReserve };
+  };
+  // Cash must cover either adjacent whole-household allocation with its own
+  // service and acquisition costs. The forecast keeps fractional weighting.
+  const weightedWebPayers = paid * webWeight;
+  const lower = launchAt(weightedWebPayers / channelWeight);
+  const upper = weightedWebPayers % channelWeight === 0n ? lower : launchAt(ceil(weightedWebPayers, channelWeight));
+  const { fullUsageCost, fundedStarts, launchAcquisition, launchReserve } = lower.launchReserve > upper.launchReserve ||
+    (lower.launchReserve === upper.launchReserve && lower.fundedStarts > upper.fundedStarts) ? lower : upper;
   const funded = dollars(input.reserveBudgetUsd);
   const result = {
     grossUsd: display(revenue), storeUsd: display(stores * paid),
@@ -524,8 +524,7 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
     return projected * room * divisor >= comparedExpenses * basis * rateScale * period * priceScale;
   }
   return { result, profit, scale, display, thresholds, supportsPaidService, channels, webWeight,
-    // A fractional forecast mix can require sub-cent cash. Round the
-    // funding recommendation up to an amount that the operator can enter.
+    // Rates can require fractions of a cent. Keep the budget's precision.
     fundingUsd: Number(ceil(launchReserve, scale / basis)) / Number(basis),
     fundingGapUsd: Number(ceil(max(0n, launchReserve - funded), scale / basis)) / Number(basis),
   };
@@ -588,7 +587,7 @@ export function cohortSensitivity(input) {
 // more customers. A future discount is not evidence for the pilot price.
 // Allow a single final rounding up to cents, including for provider minimums.
 export function observedCostIssues(input, month) {
-  const { providerUsage: usage, payingHouseholds, households } = month;
+  const { providerUsage: usage, payingHouseholds, households, serviceByCohort: service } = month;
   if (!usage || Object.values(usage).includes(null)) return ['missing_provider_usage'];
   const issues = [];
   const paid = BigInt(payingHouseholds);
@@ -614,8 +613,21 @@ export function observedCostIssues(input, month) {
       (calls - BigInt(input.extraCalls)) * basis > paid * units(input.avgCalls)) {
     issues.push('provider_volume');
   }
-  if (BigInt(month.serviceCents) > cents(free * units(input.freeServiceUsd) + paid * units(input.paidServiceUsd)) ||
+  const freeService = free * units(input.freeServiceUsd);
+  const paidService = paid * units(input.paidServiceUsd);
+  if (BigInt(month.serviceCents) > cents(freeService + paidService) ||
       BigInt(month.overheadCents) > cents(units(input.fixedUsd))) issues.push('operating_cost');
+  // A matching total can hide an underestimated cohort rate. When a paid
+  // cap changes the mix, the pilot's offsetting savings may disappear.
+  // Compare each rate without rounding up a subtotal that will be scaled
+  // to a different household count.
+  if (service?.freeCents == null || service.paidCents == null) issues.push('missing_service_cohort_costs');
+  else if (service.freeCents + service.paidCents !== month.serviceCents) issues.push('unallocated_service_cost');
+  else {
+    if (BigInt(service.freeCents) * 100n > freeService) issues.push('free_service_cost');
+    if (BigInt(service.paidCents) * 100n > paidService) issues.push('paid_service_cost');
+    if (free === 0n && input.households > input.paying) issues.push('missing_free_service_cohort');
+  }
   return issues;
 }
 
@@ -733,12 +745,35 @@ export function connectionCapacity(input) {
   // Start with an empty contingency pool and one extra possible charge
   // per paid login. Keep a larger entered ceiling. Prior unsettled holds,
   // retries and abandoned flows can require a still larger ceiling.
-  const allNewCap = Math.max(input.unsettledItemCap, input.paying * input.monthlyBillableItemsCap);
-  const allNew = at(allNewCap);
+  const opening = paying => ({
+    ...plan, paying,
+    unsettledItemCap: Math.max(input.unsettledItemCap, paying * input.monthlyBillableItemsCap),
+  });
+  const allNew = opening(input.paying);
+  const allNewCap = allNew.unsettledItemCap;
   const stress = stressScenario(allNew);
+  // An ordinary threshold holds the number of unresolved charges fixed.
+  // An opening has one more possible charge for EACH new billed login.
+  // The provider floors and the entered cap are maxima of linear costs.
+  // Every margin constraint must pay for positive overhead at zero sales,
+  // so a feasible payer count remains feasible at all higher counts.
+  let minimum = null;
+  if (meets(opening(input.households), false)) {
+    let low = 1;
+    let high = input.households;
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2);
+      if (meets(opening(middle), false)) high = middle;
+      else low = middle + 1;
+    }
+    const planAtMinimum = opening(low);
+    const cost = scenario(planAtMinimum);
+    minimum = { paying: low, unsettledItemCap: planAtMinimum.unsettledItemCap,
+      launchReserveUsd: cost.launchReserveUsd, reserveCovered: cost.reserveCovered };
+  }
   return {
     unsettledItemCap: input.unsettledItemCap, marginLimit, fundedLimit, allNewCap,
-    allNewStressProfitUsd: stress.profitUsd, allNewStressMarginPct: stress.marginPct,
+    allNewMinimum: minimum, allNewStressProfitUsd: stress.profitUsd, allNewStressMarginPct: stress.marginPct,
     allNewReserveUsd: stress.launchReserveUsd, allNewMeetsMargins: meets(allNew, false),
     allNewStressMeetsTarget: stress.meetsTarget,
     allNewReserveCovered: stress.reserveCovered, allNewRateCeilingUsd: bankRateCeiling(allNew, 'itemUsd'),
@@ -766,6 +801,20 @@ export function affordableLoginLimit(input) {
   const stress = at(low);
   return { includedItems: low, monthlyBillableItemsCap: low + replacements,
     stressProfitUsd: stress.profitUsd, stressMarginPct: stress.marginPct, launchReserveUsd: stress.launchReserveUsd };
+}
+
+// Check the first provider month separately from ordinary operations.
+// This models one Link and one exchange per new login from an empty
+// opening pool. Earlier unresolved charges and extra attempts still need
+// an explicit allowance on top of that floor.
+export function openingCostIssues(input, capacity) {
+  if (capacity.reason) return [capacity.reason];
+  const issues = [];
+  if (!connectOffers.some(({ terms }) => matchesOffer(input, terms))) issues.push('unreviewed_offer');
+  if (input.unsettledItemCap < capacity.allNewCap) issues.push('opening_exceeds_reviewed_cap');
+  if (!capacity.allNewMeetsMargins) issues.push('opening_margin');
+  if (!capacity.allNewReserveCovered) issues.push('opening_reserve');
+  return issues;
 }
 
 // Test a smaller live-call allowance only for the reviewed US offers.
@@ -983,18 +1032,16 @@ function profitParityRange(zero, full) {
 }
 
 // Keep fixed commitments at the original size, including when nobody
-// chooses web. A lower adoption case describes earnings only. It cannot
-// replace the reserve for the full cohort the service promises to support.
-function mixedDemandCase(plan, web, paying) {
-  const smaller = { ...plan, paying };
-  const expected = scenario(smaller, { web });
-  const monthly = stressModel(smaller, web, 'monthly');
-  const annual = stressModel(smaller, web, 'annual');
+// chooses web. Lower subscriber counts help assess earnings.
+function mixedDemandCase(plan, web, base = scenarioModel(plan, { web })) {
+  const { paying } = plan;
+  const monthly = stressModel(plan, web, 'monthly');
+  const annual = stressModel(plan, web, 'annual');
   const worst = monthly.profit <= annual.profit ? monthly : annual;
   return {
-    paying, profitUsd: expected.profitUsd, stressProfitUsd: worst.result.profitUsd,
+    paying, profitUsd: base.result.profitUsd, stressProfitUsd: worst.result.profitUsd,
     stressCadence: paying ? (worst === monthly ? 'monthly' : 'annual') : null,
-    meetsMargins: expected.meetsTarget && monthly.result.meetsTarget && annual.result.meetsTarget,
+    meetsMargins: base.result.meetsTarget && monthly.result.meetsTarget && annual.result.meetsTarget,
   };
 }
 
@@ -1047,7 +1094,8 @@ function compareMixedPricing(input, options, overrides) {
   const monthly = stressModel(alternative, web, 'monthly');
   const annual = stressModel(alternative, web, 'annual');
   const worst = monthly.profit <= annual.profit ? monthly : annual;
-  const outcomes = [base.result, monthly.result, annual.result];
+  const mixedModels = [base, monthly, annual];
+  const outcomes = mixedModels.map(model => model.result);
   const thresholds = outcomes.map(result => result.targetPaying);
   const currentProfit = current.profit * (base.scale / current.scale);
   const change = base.profit - currentProfit;
@@ -1065,6 +1113,15 @@ function compareMixedPricing(input, options, overrides) {
   const paid = BigInt(input.paying);
   const half = Math.floor(plan.paying / 2);
   const withoutWebSales = { ...web, mix: { ...mix, monthlyWebPct: 0, annualWebPct: 0 } };
+  // At full capacity buyers can all choose stores while web bills stay due.
+  // Before payouts, store acquisition and service costs are cadence-independent.
+  const allStore = scenarioModel(plan, { web: withoutWebSales });
+  const allStoreFunding = {
+    requiredUsd: allStore.fundingUsd, shortfallUsd: allStore.fundingGapUsd, covered: allStore.result.reserveCovered,
+  };
+  const mixedFundingUsd = Math.max(...mixedModels.map(model => model.fundingUsd));
+  const mixedFundingGapUsd = Math.max(...mixedModels.map(model => model.fundingGapUsd));
+  const mixedReserveCovered = outcomes.every(result => result.reserveCovered);
   const channels = base.channels.map(({ channel, cadence, weight, gross, fees }) => ({
     channel, cadence, paying: base.display((base.scale / channelWeight) * weight * paid),
     grossUsd: base.display(gross * paid), feesUsd: base.display(fees * paid),
@@ -1092,18 +1149,23 @@ function compareMixedPricing(input, options, overrides) {
       stressCadence: worst === monthly ? 'monthly' : 'annual',
       stressLaunchReserveUsd: Math.max(...outcomes.map(result => result.launchReserveUsd)),
       stressShortfallUsd: Math.max(...outcomes.map(result => result.shortfallUsd)),
-      stressReserveCovered: outcomes.every(result => result.reserveCovered),
-      stressFundingUsd: Math.max(...[base, monthly, annual].map(model => model.fundingUsd)),
-      stressFundingGapUsd: Math.max(...[base, monthly, annual].map(model => model.fundingGapUsd)),
+      stressReserveCovered: mixedReserveCovered,
+      stressFundingUsd: mixedFundingUsd,
+      stressFundingGapUsd: mixedFundingGapUsd,
       marginPaying: thresholds.includes(null) ? null : Math.max(...thresholds),
       meetsMargins: outcomes.every(result => result.meetsTarget),
       meetsStressMargin: monthly.result.meetsTarget && annual.result.meetsTarget,
       profitChangeUsd: base.display(change), preservesStoreProfit: input.paying ? change >= 0n : null,
     },
+    funding: {
+      requiredUsd: Math.max(mixedFundingUsd, allStoreFunding.requiredUsd),
+      shortfallUsd: Math.max(mixedFundingGapUsd, allStoreFunding.shortfallUsd),
+      covered: mixedReserveCovered && allStoreFunding.covered,
+    },
     downside: {
-      halfAdoption: mixedDemandCase(alternative, web, half),
-      noWebSales: mixedDemandCase(plan, withoutWebSales, plan.paying),
-      halfAdoptionNoWebSales: mixedDemandCase(plan, withoutWebSales, half),
+      halfAdoption: mixedDemandCase({ ...alternative, paying: half }, web),
+      noWebSales: { ...mixedDemandCase(plan, withoutWebSales, allStore), funding: allStoreFunding },
+      halfAdoptionNoWebSales: mixedDemandCase({ ...plan, paying: half }, withoutWebSales),
     },
     firstWebFeesUsd: {
       expected: firstWebFees(base, web, paid),

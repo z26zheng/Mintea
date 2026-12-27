@@ -7,7 +7,7 @@ import {
 } from './pricing/households.mjs';
 import { checkEconomics, checkFreeLaunch, reviewExample, freeReviewExample, scenarioId, freeScenarioId } from './pricing/decision.mjs';
 
-const usage = 'Use --example, --example-free, --example-web or --html. For web pricing research, pipe the private web scenario to --report-web. To combine Apple, Play and web, use --example-mix and --report-mix. To test separate channel assumptions, use --example-channel-downside and --report-channel-downside. With a private scenario on standard input, use --check, --report, --id, --html-input, --check-free, --report-free, or --id-free. To size free bank linking, use --example-free-bank-capacity and --report-free-bank-capacity. For a deployed free rollout, use --example-provider-budget, --example-enrollment, --example-receipt-budget, --sql-free-rollout, --id-free-rollout, --check-free-rollout or --report-free-rollout.';
+const usage = 'Use --example, --example-free, --example-web or --html. For web pricing research, pipe the private web scenario to --report-web. To combine Apple, Play and web, use --example-mix and --report-mix. To test separate channel assumptions, use --example-channel-downside and --report-channel-downside. With a private scenario on standard input, use --check, --check-opening, --report, --id, --html-input, --check-free, --report-free, or --id-free. To size free bank linking, use --example-free-bank-capacity and --report-free-bank-capacity. For a deployed free rollout, use --example-provider-budget, --example-enrollment, --example-receipt-budget, --sql-free-rollout, --id-free-rollout, --check-free-rollout or --report-free-rollout.';
 const sample = { scenario: example, evidence: reviewExample };
 
 async function readPrivateJson() {
@@ -164,9 +164,16 @@ async function main() {
       console.log(scenarioId((await privateInput()).scenario));
       return;
     case '--report':
+    case '--check-opening':
     case '--check': {
       const { scenario, evidence } = await privateInput();
       const result = checkEconomics(scenario, evidence);
+      if (mode === '--check-opening') {
+        const { openingCostPass, openingBlockers } = result;
+        console.log(JSON.stringify({ openingCostPass, blockers: openingBlockers }, null, 2));
+        process.exitCode = openingCostPass ? 0 : 1;
+        return;
+      }
       const { economicsPass, blockers } = result;
       console.log(JSON.stringify(mode === '--check' ? { economicsPass, blockers } : result, null, 2));
       process.exitCode = result.economicsPass ? 0 : 1;
