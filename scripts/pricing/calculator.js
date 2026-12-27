@@ -4,6 +4,8 @@ const currency = Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD'
 const compact = Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 1 });
 const count = x => x === null ? 'Out of reach' : x.toLocaleString('en-US');
 const percent = x => x === null ? 'No sales' : x.toFixed(2) + '%';
+const quote = value => '$' + value.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+const possibleLogins = n => count(n) + (n === 1 ? ' extra possible billed login' : ' extra possible billed logins');
 function money(value) {
   if (value === 0) return currency.format(0);
   if (Math.abs(value) < 0.005) return (value < 0 ? '−' : '') + '<$0.01';
@@ -27,11 +29,12 @@ const groups = [
   ['Bank connections', [
     ['includedItems', 'Included simultaneous bank logins'],
     ['monthlyBillableItemsCap', 'Monthly billed login ceiling'], ['avgItems', 'Average monthly billed logins'],
-    ['itemUsd', 'Per login per month ($)'], ['legacyItems', 'Extra billable logins'],
+    ['itemUsd', 'Per login per month ($)'], ['legacyItems', 'Existing extra billed logins'],
+    ['unsettledItemCap', 'Extra possible billed logins'],
     ['includedCalls', 'Included live calls'], ['monthlyBillableCallsCap', 'Billed calls per provider month'],
     ['avgCalls', 'Average paid calls'],
     ['callUsd', 'Per live call ($)'], ['extraCalls', 'Extra live calls'],
-  ], 'Use the busiest provider month for the ceilings. Count both old and new logins when replacing one. Include calls from overlapping quota periods and retries. Extra counts cover usage outside the paid averages.'],
+  ], 'Use the busiest provider month for the ceilings. Count both old and new logins when replacing one. The extra possible billed logins limit is one total across all paying households for unresolved Links and carryovers above paid seats and existing extra billed logins. Include calls from overlapping quota periods and retries.'],
   ['Provider commitments', [
     ['minimumUsd', 'Shared minimum ($)'], ['itemMinimumUsd', 'Login minimum ($)'],
     ['callMinimumUsd', 'Live call minimum ($)'], ['otherProviderUsd', 'Additional monthly fees ($)'],
@@ -350,6 +353,47 @@ function compareOffers(input) {
   }
 }
 
+function compareConnections(input) {
+  const result = connectionCapacity(input);
+  const unavailable = get('connectionUnavailable');
+  const action = get('modelConnectionCap');
+  get('connectionResults').hidden = Boolean(result.reason);
+  unavailable.hidden = !result.reason;
+  action.hidden = true;
+  action.onclick = null;
+  if (result.reason) {
+    unavailable.textContent = result.reason === 'no_subscribers' ?
+      'Enter a paying household count to model everyone connecting at once.' :
+      'Enter the applicable bank rates, service costs and overhead to model connection costs.';
+    return;
+  }
+  unavailable.textContent = '';
+
+  const cohortCap = input.paying * input.monthlyBillableItemsCap;
+  get('connectionCurrent').textContent = 'The current forecast models ' + possibleLogins(result.unsettledItemCap) + ' across the paid cohort.';
+  get('connectionMarginLimit').textContent = result.marginLimit === null ? 'No fit, even at zero' : count(result.marginLimit);
+  get('connectionFundedLimit').textContent = result.fundedLimit === null ? 'No fit, even at zero' : count(result.fundedLimit);
+  get('connectionCohort').textContent = 'If all ' + count(input.paying) +
+    ' paying households use their full billing allowance at once, start with no unresolved Links or carryovers and allow one extra possible charge per new login. ' +
+    'This models ' + possibleLogins(result.allNewCap) +
+    (result.allNewCap > cohortCap ? ' to keep the larger cap already entered.' : '.') + ' Existing billed logins and other costs stay in the forecast.';
+  get('connectionStress').textContent = money(result.allNewStressProfitUsd) + ' · ' +
+    marginText({ marginPct: result.allNewStressMarginPct, meetsTarget: result.allNewStressMeetsTarget }, stressPolicy.marginPct);
+  get('connectionMargins').textContent = result.allNewMeetsMargins ? 'Both margins met.' : 'At least one margin falls short.';
+  get('connectionCash').textContent = money(result.allNewReserveUsd);
+  get('connectionCashStatus').textContent = result.allNewReserveCovered ? 'Covered by entered cash.' : 'More cash is needed.';
+  get('connectionRate').textContent = result.allNewRateCeilingUsd === null ? 'No rate fits' : quote(result.allNewRateCeilingUsd);
+
+  action.hidden = result.unsettledItemCap === result.allNewCap;
+  if (action.hidden) return;
+  action.textContent = 'Model ' + possibleLogins(result.allNewCap);
+  action.onclick = () => {
+    controls.get('unsettledItemCap').value = result.allNewCap;
+    render();
+    get('connectionCurrent').focus();
+  };
+}
+
 function compareCohorts(input) {
   const group = get('sizes');
   group.replaceChildren();
@@ -421,7 +465,6 @@ function ratesAndAlternatives(input, data) {
     };
   } else trial.onclick = null;
   const bounds = bankRateCeilings(input);
-  const quote = value => '$' + value.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
   for (const name of ['item', 'call']) {
     const key = name + 'Usd';
     const node = get(name + 'Ceiling');
@@ -473,7 +516,12 @@ function ratesAndAlternatives(input, data) {
 
 function showPaidResults(visible) {
   get('noResult').hidden = visible;
-  for (const id of ['results', 'offersLink', 'scaleLink', 'demandLink', 'ratesLink', 'costsLink']) get(id).hidden = !visible;
+  for (const id of ['results', 'offersLink', 'connectionLink', 'scaleLink', 'demandLink', 'ratesLink', 'costsLink']) get(id).hidden = !visible;
+  if (!visible) {
+    const action = get('modelConnectionCap');
+    action.hidden = true;
+    action.onclick = null;
+  }
 }
 
 function render() {
@@ -532,6 +580,7 @@ function render() {
     percent(range.minimumMarginPct) + ' expected and ' + percent(range.stressMarginPct) +
     ' heavy-use margin targets. Each price saves money over twelve monthly payments.';
   compareOffers(input);
+  compareConnections(input);
   compareCohorts(input);
   ratesAndAlternatives(input, data);
   compareDemand(input, data);
@@ -551,6 +600,7 @@ function render() {
   scenarios.replaceChildren();
   const fullUsage = count(input.monthlyBillableItemsCap) + ' billed bank ' +
     (input.monthlyBillableItemsCap === 1 ? 'login' : 'logins') + ' per paying household per month. ' +
+    (input.unsettledItemCap ? possibleLogins(input.unsettledItemCap) + ' across the paid cohort. ' : '') +
     count(input.monthlyBillableCallsCap) + (input.monthlyBillableCallsCap === 1 ? ' billed live call.' : ' billed live calls.');
   for (const [label, scenarioData, detail] of [
     ['Zero subscribers', data.noSales, 'Paid plan with no sales. Includes extra logins and calls. See Fund the free launch for the separate free service limits.'],

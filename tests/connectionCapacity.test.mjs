@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  connectionCapacity, evaluate, example, observedCostIssues,
+} from '../scripts/pricing/households.mjs';
+import { checkEconomics, reviewExample, scenarioId } from '../scripts/pricing/decision.mjs';
+
+const funded = { ...example, reserveBudgetUsd: 10111.60 };
+
+test('a profitable paid plan may be unable to afford all simultaneous bank connections', () => {
+  const cap = connectionCapacity(funded);
+  assert.equal(cap.unsettledItemCap, 0);
+  assert.equal(cap.marginLimit, 118);
+  assert.equal(cap.fundedLimit, 118);
+  assert.equal(cap.allNewCap, 2000);
+  assert.equal(cap.allNewStressProfitUsd.toFixed(2), '-561.30');
+  assert.equal(cap.allNewStressMarginPct.toFixed(2), '-14.68');
+  assert.equal(cap.allNewMeetsMargins, false);
+  assert.equal(cap.allNewStressMeetsTarget, false);
+  assert.equal(cap.allNewReserveCovered, false);
+  assert.equal(cap.allNewReserveUsd, 12370);
+  assert.equal(cap.allNewRateCeilingUsd, 0.2118);
+
+  const admitted = evaluate({ ...funded, unsettledItemCap: cap.marginLimit });
+  assert.equal(admitted.stress.meetsTarget, true);
+  assert.equal(admitted.stress.profitUsd.toFixed(2), '191.50');
+  assert.equal(admitted.base.launchReserveUsd, 10111.6);
+  assert.equal(admitted.base.reserveCovered, true);
+  const denied = evaluate({ ...funded, unsettledItemCap: cap.marginLimit + 1 });
+  assert.equal(denied.stress.marginPct.toFixed(2), '5.00');
+  assert.equal(denied.stress.meetsTarget, false);
+  assert.equal(denied.base.reserveCovered, false);
+  assert.equal(connectionCapacity({ ...funded, reserveBudgetUsd: 10111.5999 }).fundedLimit, 117);
+  assert.equal(connectionCapacity({ ...funded, reserveBudgetUsd: 9970 }).fundedLimit, 0);
+  assert.equal(connectionCapacity({ ...funded, reserveBudgetUsd: 9969.9999 }).fundedLimit, null);
+  assert.equal(connectionCapacity({ ...funded, reserveBudgetUsd: 12370 }).allNewReserveCovered, true);
+  assert.equal(connectionCapacity({ ...funded, itemUsd: 0.2118 }).allNewMeetsMargins, true);
+  assert.equal(connectionCapacity({ ...funded, itemUsd: 0.2119 }).allNewMeetsMargins, false);
+});
+
+test('price the total hold through zero sales, invoice minimums, cash advances and partial adoption', () => {
+  for (const patch of [
+    {}, { paying: 0 }, { paying: 25 }, { annualPct: 100, extraBankInvoices: 1 },
+    { minimumUsd: 870 }, { itemMinimumUsd: 790, callMinimumUsd: 100 },
+    { otherProviderAdvanceUsd: 1200, payoutLagMonths: 6 }, { monthlyBillableItemsCap: 4 },
+  ]) {
+    const input = { ...funded, legacyItems: 3, unsettledItemCap: 37, ...patch };
+    const equivalent = { ...input, legacyItems: 40, unsettledItemCap: 0 };
+    assert.deepEqual(evaluate(input), evaluate(equivalent));
+  }
+  const oversized = { ...funded, legacyItems: 15, unsettledItemCap: 2500, extraBankInvoices: 2 };
+  const reported = connectionCapacity(oversized);
+  assert.equal(reported.allNewCap, 2500);
+  assert.equal(reported.allNewReserveUsd, evaluate(oversized).base.launchReserveUsd);
+  assert.equal(reported.allNewStressProfitUsd, evaluate(oversized).stress.profitUsd);
+  assert.equal(reported.marginLimit, 103);
+});
+
+test('the highest affordable total respects both margins and all cash constraints', () => {
+  for (const patch of [
+    { minimumUsd: 899 }, { itemMinimumUsd: 801, callMinimumUsd: 70 },
+    { extraBankInvoices: 2, reserveBudgetUsd: 11907 }, { minimumMarginPct: 24 },
+    { legacyItems: 120 }, { minimumMarginPct: 1 }, { paying: 10000, reserveBudgetUsd: 160000 },
+    { fixedUsd: 1200 }, { extraSupportUsd: 0.25 }, { avgItems: 1.7, extraCalls: 14 },
+  ]) {
+    const scenario = { ...funded, ...patch };
+    const capacity = connectionCapacity(scenario);
+    for (const [bound, cash] of [[capacity.marginLimit, false], [capacity.fundedLimit, true]]) {
+      const fits = unsettledItemCap => {
+        const result = evaluate({ ...scenario, minimumMarginPct: Math.max(scenario.minimumMarginPct, 20), unsettledItemCap });
+        return result.base.meetsTarget && result.stress.meetsTarget && (!cash || result.base.reserveCovered);
+      };
+      if (bound !== null) assert.equal(fits(bound), true);
+      assert.equal(fits(bound === null ? 0 : bound + 1), false);
+    }
+  }
+});
+
+test('private review binds the cap to current evidence and never discounts a reconciled invoice', () => {
+  const now = new Date('2026-12-27T00:00:00Z');
+  const evidence = Object.fromEntries(Object.keys(reviewExample).map(key => [key, '2026-12-27']));
+  const plan = { ...funded, unsettledItemCap: 1 };
+  evidence.reviewedScenario = scenarioId(funded);
+  assert.deepEqual(checkEconomics(plan, evidence, now).blockers, ['reviewedScenario']);
+  evidence.reviewedScenario = scenarioId(plan);
+  const report = checkEconomics(plan, evidence, now);
+  assert.equal(report.economicsPass, true);
+  assert.deepEqual(report.connectionCapacity, connectionCapacity(plan));
+  delete evidence.connectionExposureReviewedOn;
+  assert.deepEqual(checkEconomics(plan, evidence, now).blockers, ['connectionExposureReviewedOn']);
+  const month = {
+    households: 10000, payingHouseholds: 1000, acquisitionCents: 0, paidStarts: 0, serviceCents: 1, overheadCents: 1,
+    providerCents: 80040, providerUsage: { billedLogins: 2001, billedCalls: 0, bankCents: 80040 },
+  };
+  assert.deepEqual(observedCostIssues(plan, month), ['provider_volume']);
+  assert.deepEqual(observedCostIssues({ ...plan, legacyItems: 1 }, month), []);
+});
+
+test('uncertain bank exposure needs a whole, explicitly reviewed service ceiling', () => {
+  const old = { ...funded };
+  delete old.unsettledItemCap;
+  assert.throws(() => connectionCapacity(old), /unsettledItemCap/);
+  for (const unsettledItemCap of [-1, 0.1, null, Infinity, '1', 100000000001]) {
+    assert.throws(() => connectionCapacity({ ...example, unsettledItemCap }), /unsettledItemCap/);
+  }
+  assert.deepEqual(connectionCapacity({ ...funded, paying: 0 }), { reason: 'no_subscribers' });
+  assert.deepEqual(connectionCapacity({ ...funded, itemUsd: 0 }), { reason: 'missing_costs' });
+});

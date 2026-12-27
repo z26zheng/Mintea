@@ -27,6 +27,17 @@ Local failures after reservation also spend the unit. The ledger keeps a
 receipt number, household ID, and action. It stores neither Plaid credentials
 nor bank, device, session, or Item identifiers.
 
+### Proposed paid allowance
+
+Keep this lifetime budget separate from the proposed household allowance.
+Even a successful Link and exchange can use both units and prevent a
+second login. The [Connect cost exercise](roadmap/P14-pricing.md#fund-new-bank-connections)
+tracks household slots and possible provider charges separately. It
+models competing attempts, exact retries, confirmed removals, unresolved
+responses, and verified pairing within an invoice window. The deployed
+pilot has no monthly paid entitlement or automatic settlement based on
+that exercise.
+
 ## Operate the pilot
 
 1. Keep the Edge enrollment setting `off` while deploying the budget migration,

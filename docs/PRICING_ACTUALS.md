@@ -90,6 +90,14 @@ as many households and subscribers as each closed pilot month. A cap on
 future sales cannot end existing paid terms. Reconcile current inventory,
 annual commitments and recent signups separately before each increase.
 
+Include [unsettled connection costs](roadmap/P14-pricing.md#fund-new-bank-connections)
+even if subscriber numbers fall. The extra capacity in `unsettledItemCap`
+is for possible charges. When an invoice confirms a billable login outside
+the paid average, count it in the reviewed inventory and rerun the model.
+The expansion check continues to compare billed quantities with the
+confirmed inventory and subscriber averages. A larger uncertainty
+allowance cannot conceal higher observed usage.
+
 Apply the observed paying share to all planned households, up to the funded
 number of subscribers. A household paying for a few days can still incur a
 full provider charge. Round households with costs up. Preserve the exact
