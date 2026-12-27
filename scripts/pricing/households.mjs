@@ -767,7 +767,7 @@ export function connectionCapacity(input, openingInputs) {
   const otherUnsettledItems = openingAssumptions.otherUnsettledItems ?? 0;
   const requiredOpeningCap = paying => otherUnsettledItems + paying * input.monthlyBillableItemsCap;
   const opening = paying => ({
-    ...plan, paying, avgItems: input.monthlyBillableItemsCap,
+    ...plan, paying, avgItems: input.monthlyBillableItemsCap, avgCalls: input.monthlyBillableCallsCap,
     unsettledItemCap: Math.max(input.unsettledItemCap, requiredOpeningCap(paying)),
   });
   const openingBase = current => scenario(current, { earnedDays });
@@ -862,10 +862,16 @@ export function pilotAllowance(input) {
   validateScenario(input);
   if (costIssues(input).length) return { reason: 'missing_costs' };
   if (!input.paying) return { reason: 'no_subscribers' };
-  if (!connectOffers.some(({ terms }) => matchesOffer(input, terms))) return { reason: 'unsupported_offer' };
+  const pilot = matchesConnectPilot(input);
+  if (!pilot && !connectOffers.some(({ terms }) => matchesOffer(input, terms))) return { reason: 'unsupported_offer' };
   const plan = withMarginFloor(input);
   if (!scenario(plan).meetsTarget) return { reason: 'base_margin' };
-  for (const { code, terms } of connectOffers) {
+  // A billed attempt can fail. A delivered check must never be repriced as
+  // a single attempt, including when the provider window spans two resets.
+  const options = pilot ? [{ code: connectPilotCode, terms: {
+    ...connectOffers.at(-1).terms, monthlyBillableCallsCap: input.monthlyBillableCallsCap,
+  } }] : connectOffers;
+  for (const { code, terms } of options) {
     if (terms.includedItems > plan.includedItems || terms.includedCalls > plan.includedCalls ||
         terms.monthlyBillableItemsCap < plan.avgItems || terms.monthlyBillableCallsCap < plan.avgCalls) continue;
     const stress = stressScenario({ ...plan, ...terms });

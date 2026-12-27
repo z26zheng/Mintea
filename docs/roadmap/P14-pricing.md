@@ -626,7 +626,8 @@ Use zero if any subscriber could start with less than a day of paid time.
 The expected result recognizes the minimum days divided by 28 of a normal
 month's earnings.
 The heavy-use result prorates the longest paid terms. Both charge the full
-opening provider bill.
+opening provider bill, including every funded live attempt even when prior
+average use was lower.
 
 Set `otherUnsettledItems` to possible charges from earlier holds, abandoned
 attempts and extra retries that can overlap with the new cohort. Exclude

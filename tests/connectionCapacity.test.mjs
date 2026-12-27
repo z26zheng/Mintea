@@ -174,7 +174,7 @@ test('a late annual opening earns less without losing any Item, call or cash obl
   assert.equal(full.allNewStressProfitUsd.toFixed(2), '238.70');
   assert.equal(late.allNewMeetsMargins, false);
   assert.equal(late.allNewStressProfitUsd.toFixed(2), '-1042.31');
-  assert.equal(late.allNewBaseProfitUsd.toFixed(2), '-629.47');
+  assert.equal(late.allNewBaseProfitUsd.toFixed(2), '-669.47');
   assert.equal(late.allNewReserveUsd, full.allNewReserveUsd);
   assert.equal(late.allNewRateCeilingUsd, null);
   assert.equal(at(0).allNewStressMarginPct, null);
