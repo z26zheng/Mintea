@@ -300,7 +300,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     '../../lib/useInlineFocus': { useInlineFocus: () => ({
       captureOrigin: () => opener,
       request: (key, origin) => { if (origin !== undefined) assert.equal(origin, opener); focus.push(key); },
-      target: (key, ref) => ref ? (node) => { ref.current = node; } : key, cancel() {},
+      target: (key, ref, kind) => ref ? Object.assign((node) => { ref.current = node; }, { key, kind }) : key, cancel() {},
     }) },
     '../../lib/useIosDismissalRecovery': { useIosDismissalRecovery: (attempt, recover) => {
       recoverSourcePicker = attempt === null ? null : () => recover(attempt);
@@ -4228,6 +4228,7 @@ test('a completed statement opens a separate balance review for the imported acc
     const opener = new view.FocusControl();
     const heading = new view.FocusControl();
     const receipt = view.show((button) => { button(label).ref.current = opener; });
+    assert.equal(receipt.section('Imported 2 transactions').headingRef.kind, 'heading');
     receipt.section('Imported 2 transactions').headingRef(heading);
     assert.match(receipt.text, /The import left your account balance unchanged.*Check the current amount/);
     assert.equal(receipt.button(label).accessibilityLabel, 'Update balance for Card');
@@ -4250,6 +4251,34 @@ test('a completed statement opens a separate balance review for the imported acc
     returning.button(label).onPress({ currentTarget: opener });
     assert.equal(view.modalOpeners.length, 2);
     assert.equal(view.requests.length, 2);
+  }
+});
+
+test('a completed statement can reopen balance review after a covered round trip without an unfocused render', async () => {
+  for (const os of ['web', 'ios', 'android']) {
+    for (const observed of ['event', 'cleanup']) {
+      const { view, plan } = await previewExitFile(os, (rows) => ({ toImport: rows }), balanceAccount);
+      view.show().button('Import 2 transactions').onPress();
+      await view.complete({ plan, imported: 2, changed: false });
+      const opener = new view.FocusControl();
+      const button = () => view.show((find) => { find('Update balance').ref.current = opener; }).button('Update balance');
+      button().onPress({ currentTarget: opener });
+      assert.equal(view.modalOpeners.length, 1);
+      view.setAccessStatus('checking');
+      if (observed === 'event') view.blurRoute();
+      else view.setFocused(false);
+      view.cover();
+      view.setFocused(true);
+      view.setAccessStatus('ready');
+      view.accountRead.isFetching = true;
+      assert.equal(button().disabled, true);
+      assert.deepEqual(view.restoredFocus, []);
+      view.accountRead.isFetching = false;
+      button().onPress({ currentTarget: opener });
+      assert.equal(view.modalOpeners.length, 2, os + ' ' + observed);
+      assert.equal(view.requests.length, 2);
+      if (os !== 'web') assert.deepEqual(view.restoredFocus, [{ target: opener, event: 'focus' }]);
+    }
   }
 });
 

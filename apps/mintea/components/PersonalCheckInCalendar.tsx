@@ -58,6 +58,9 @@ export function PersonalCheckInCalendar({ viewer, sessionScope, isCurrentSession
 
   useLayoutEffect(() => {
     mounted.current = true;
+    // A hidden account workspace disconnects layout effects but keeps
+    // state. The old operation no longer owns this review on return.
+    setSaveStage(null);
     return () => {
       mounted.current = false;
       retire();

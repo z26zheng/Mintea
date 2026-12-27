@@ -1685,6 +1685,19 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       opener, () => receiptHeading.current);
   }
 
+  useLayoutEffect(() => {
+    // Account verification can hide this route until after the user goes
+    // back, so we might never render with focused=false.
+    const markAway = () => {
+      if (balanceVisit.current) balanceVisit.current = 'away';
+    };
+    const stop = navigation.addListener('blur', markAway);
+    return () => {
+      stop();
+      if (!navigation.isFocused()) markAway();
+    };
+  }, [navigation]);
+
   useEffect(() => {
     if (!balanceVisit.current) return;
     if (!focused) {
@@ -1778,7 +1791,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
             <Card className={`gap-4 ${panelPadding}`}>
               <IconBadge name="checkmark-outline" size={42} />
               <View accessibilityLiveRegion="polite">
-                <SectionHeading headingRef={error ? receiptHeading : focus.target('response', receiptHeading)} title={`Imported ${done.count.toLocaleString()} ${done.count === 1 ? 'transaction' : 'transactions'}`}
+                <SectionHeading headingRef={error ? receiptHeading : focus.target('response', receiptHeading, 'heading')} title={`Imported ${done.count.toLocaleString()} ${done.count === 1 ? 'transaction' : 'transactions'}`}
                   detail={`${done.scope.sourceName ? `${done.scope.sourceName} imported into` : 'Imported into'} ${accountChoiceLabel(done.scope.destination, accountQualifiers)}. New transactions are marked for review.`} />
               </View>
               {done.totals ? <ImportTotals currency={done.currency} amounts={done.totals} /> :

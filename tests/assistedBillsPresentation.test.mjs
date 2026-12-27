@@ -285,6 +285,9 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     appState.currentState = state;
     device.appState = state;
     appChanges.forEach(listener => listener(state));
+  }, cover() {
+    [...effects, ...layouts].forEach(effect => effect.clean?.());
+    effects.length = layouts.length = 0;
   }, unmount() { [...effects, ...layouts].forEach(effect => effect.clean?.()); }, remount() {
     [...effects, ...layouts].forEach(effect => effect.clean?.());
     for (const slots of [state, refs, effects, layouts, callbacks]) slots.length = 0;
@@ -1247,6 +1250,42 @@ test('an import check-in retires an unfinished handoff when the receipt becomes 
     assert.equal(screen.button(screen.trigger).disabled, true);
     assert.equal(screen.button(screen.action), undefined);
     screen.unmount();
+  }
+});
+
+test('a covered native share returns to the same calendar review and ignores the earlier chooser', async () => {
+  for (const platform of ['ios', 'android']) {
+    for (const purpose of ['statement', 'bill']) {
+      const first = Promise.withResolvers();
+      const retry = Promise.withResolvers();
+      let shares = 0;
+      let issued = 0;
+      const screen = calendarView({ platform, purpose,
+        calendarUUID: () => `00000000-0000-4000-8000-${String(++issued).padStart(12, '0')}`,
+        openShare: () => (++shares === 1 ? first : retry).promise,
+      });
+      screen.review();
+      screen.save();
+      await flush();
+      assert.equal(screen.button(screen.cancel).disabled, true);
+      screen.cover();
+      assert.equal(screen.appChanges.size, 0);
+      assert.match(screen.render().text, /Review calendar event/);
+      assert.equal(screen.button(screen.cancel).disabled, false);
+      screen.save();
+      await flush();
+      assert.equal(issued, 1);
+      assert.equal(shares, 2);
+      assert.deepEqual(screen.calls.saves[1], screen.calls.saves[0]);
+      first.resolve();
+      await flush();
+      assert.equal(screen.button(screen.cancel).disabled, true);
+      assert.doesNotMatch(screen.render().text, /If you saved a copy/);
+      retry.resolve();
+      await flush();
+      screen.press('Done');
+      screen.unmount();
+    }
   }
 });
 
