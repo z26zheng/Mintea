@@ -6,6 +6,7 @@ type Source = NonNullable<ConnectBillingView['source']>;
 type Action = NonNullable<ConnectBillingView['action']>;
 type Data = Record<string, unknown>;
 type BrowserAction = 'checkout' | 'manage';
+type RefreshMode = 'passive' | 'explicit' | 'statusOnly';
 type BillingPlatform = {
   source: Source;
   configured: boolean;
@@ -68,6 +69,8 @@ export function connectBillingController(session: ConnectSession, platform: Bill
   let version = 0;
   let active = false;
   let running = false;
+  let refreshQueued = false;
+  let verifiedOfferSubject: string | undefined;
   let expiry: ReturnType<typeof setTimeout> | undefined;
   let view: ConnectBillingView = { state: { kind: 'loading' } };
 
@@ -88,6 +91,7 @@ export function connectBillingController(session: ConnectSession, platform: Bill
   }
 
   function showFailure(previous: ConnectBillingView, action: Action) {
+    verifiedOfferSubject = undefined;
     const waiting = action === 'checkout' || action === 'resume' || previous.state.kind === 'pending';
     const fallback: ConnectBillingView = {
       state: waiting ? { kind: 'pending' } : { kind: 'unavailable' },
@@ -99,11 +103,13 @@ export function connectBillingController(session: ConnectSession, platform: Bill
     publish(fallback);
   }
 
-  async function renderStatus(data: Data, live: () => boolean, feedback?: ConnectBillingView['feedback']) {
+  async function renderStatus(data: Data, live: () => boolean, feedback?: ConnectBillingView['feedback'],
+    statusOnly = false) {
     const owner = data.isBillingOwner === true;
     const origin = owner ? billingSource(data.source) : undefined;
     const term = data.term === 'annual' || data.term === 'monthly' ? data.term : undefined;
     let next: ConnectBillingView;
+    let nextOfferSubject: string | undefined;
     const act = (action: Action, cadence?: ConnectTerm, subject?: string) => {
       if (view === next && !running && session.visible()) void perform(action, cadence, subject);
     };
@@ -115,14 +121,24 @@ export function connectBillingController(session: ConnectSession, platform: Bill
       next = paidView(data, owner, owner ? term : undefined);
       if (origin === source && data.canManage === true) next.manage = () => act('manage');
     } else if (data.status === 'free' || data.status === 'lapsed' || data.status === 'refunded' || data.status === 'revoked') {
-      if (data.available === true) {
-        const price = object(data.prices);
-        if (price.currency !== 'USD' || price.monthly !== amounts.monthly || price.annual !== amounts.annual ||
-          !platform.configured) throw new Error('Check current store prices.');
-        const subject = id(data.subject) ? data.subject : undefined;
-        if (!web && (!subject || !await platform.verify(subject, () => live() && session.visible()))) {
-          throw new Error('Check current store prices.');
+      const available = data.available === true;
+      const subject = id(data.subject) ? data.subject : undefined;
+      let verified = false;
+      if (available && platform.configured) {
+        try {
+          const price = object(data.prices);
+          verified = price.currency === 'USD' && price.monthly === amounts.monthly && price.annual === amounts.annual &&
+            (web || (subject !== undefined && (statusOnly ? subject === verifiedOfferSubject
+              : await platform.verify(subject, () => live() && session.visible()))));
+        } catch {
+          // Catalog verification controls checkout. The server authorizes recovery separately.
         }
+      }
+      if (available && !verified) {
+        feedback ??= { kind: 'error', message: 'Couldn’t verify current Connect prices.' };
+      }
+      if (verified) {
+        nextOfferSubject = subject;
         next = { state: { kind: 'available', offer }, source,
           checkout: sku => {
             const term = sku === offer.monthly.id ? 'monthly' : sku === offer.annual.id ? 'annual' : undefined;
@@ -130,25 +146,28 @@ export function connectBillingController(session: ConnectSession, platform: Bill
           },
         };
       } else if (data.status === 'free') {
-        next = { state: { kind: !web && platform.configured && data.canRestore === true ? 'free' : 'off' }, source };
+        const canRestore = !web && platform.configured && data.canRestore === true;
+        next = { state: { kind: available ? 'unavailable' : canRestore ? 'free' : 'off' }, source };
       } else {
         next = { state: { kind: 'ended', reason: data.status }, isBillingOwner: owner, source: origin ?? source };
         if (origin === source && data.canManage === true) next.manage = () => act('manage');
       }
     } else throw new Error('Unknown plan.');
     if (!live()) return;
+    verifiedOfferSubject = nextOfferSubject;
     if (!web && data.canRestore === true && platform.configured && next.source === source &&
         (owner || data.status === 'free' || next.state.kind === 'available')) {
       next.restore = () => act('restore');
     }
     next.refresh = () => {
-      if (view === next && !running && session.visible()) void perform('refresh', undefined, undefined, true);
+      if (view === next && !running && session.visible()) void perform('refresh', undefined, undefined, 'explicit');
     };
-    if (feedback) next.feedback = feedback;
+    next.feedback = feedback ?? (statusOnly && next.state.kind === view.state.kind ? view.feedback : undefined);
     publish(next);
   }
 
-  async function perform(action: Action, term?: ConnectTerm, expectedSubject?: string, explicit = false) {
+  async function perform(action: Action, term?: ConnectTerm, expectedSubject?: string,
+    refreshMode: RefreshMode = 'passive') {
     if (running || !active || !session.current()) return;
     const operation = ++version;
     const live = () => active && operation === version && session.current();
@@ -157,7 +176,8 @@ export function connectBillingController(session: ConnectSession, platform: Bill
     const request = async (name: string, extra: Data = {}, guard?: () => boolean) =>
       object(await session.send('connect-billing', { action: name, source, ...extra }, guard));
     running = true;
-    if (previous.state.kind !== 'loading') publish({ ...previous, action, feedback: undefined });
+    const statusOnly = refreshMode === 'statusOnly';
+    if (previous.state.kind !== 'loading') publish({ ...previous, action, feedback: statusOnly ? previous.feedback : undefined });
     try {
       let data: Data;
       let note: ConnectBillingView['feedback'];
@@ -197,7 +217,8 @@ export function connectBillingController(session: ConnectSession, platform: Bill
       } else {
         data = await request('status');
         const pending = data.status === 'checkout_pending' || data.status === 'pending';
-        if ((pending || explicit) && data.isBillingOwner === true && data.source === source && live() && session.visible()) {
+        if ((refreshMode === 'explicit' || (refreshMode === 'passive' && pending)) &&
+          data.isBillingOwner === true && data.source === source && live() && session.visible()) {
           // A missing notification may leave a renewal or cancellation stale.
           // Passive refreshes of paid plans stay local to Mintea.
           try { data = await request('confirm', {}, consent); }
@@ -207,23 +228,44 @@ export function connectBillingController(session: ConnectSession, platform: Bill
           }
         }
       }
-      if (live()) await renderStatus(data, live, note);
+      if (live()) await renderStatus(data, live, note, statusOnly);
     } catch {
-      if (live()) showFailure(previous, action);
+      if (live()) {
+        if (statusOnly && previous.state.kind !== 'loading') publish(previous);
+        else showFailure(previous, action);
+      }
     } finally {
-      if (operation === version) running = false;
+      if (operation === version) {
+        running = false;
+        // A foreground event can race this result. Read the ledger again without repeating provider work.
+        if (refreshQueued) {
+          refreshQueued = false;
+          if (session.visible()) void perform('refresh', undefined, undefined, 'statusOnly');
+        }
+      }
     }
   }
 
   return {
     read: () => view,
-    refresh() { if (session.visible()) void perform('refresh'); },
+    refresh() {
+      if (!active || !session.visible()) return;
+      if (running) refreshQueued = true;
+      else void perform('refresh');
+    },
     subscribe(listener: () => void) {
       listeners.add(listener);
       if (!active) { active = true; void perform('refresh'); }
       return () => {
         listeners.delete(listener);
-        if (!listeners.size) { active = false; running = false; version++; clearTimeout(expiry); }
+        if (!listeners.size) {
+          active = false;
+          running = false;
+          refreshQueued = false;
+          verifiedOfferSubject = undefined;
+          version++;
+          clearTimeout(expiry);
+        }
       };
     },
   };

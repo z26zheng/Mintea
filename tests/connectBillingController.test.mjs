@@ -150,6 +150,53 @@ for (const source of ['apple', 'google']) {
     assert.equal(unconfigured.read().restore, undefined);
   });
 
+  test(source + ' restores only the scoped pending purchase and never opens another checkout', async t => {
+    const scoped = { ...pending(source), canRestore: true };
+    const grant = { subject, expiresAt: future, restoreId: other };
+    const f = await setup(t, source, [scoped, scoped, grant, paid(source)]);
+    assert.equal(f.read().checkout, undefined);
+    assert.equal(f.read().resume, undefined);
+    f.read().restore();
+    await tick();
+    assert.deepEqual(f.actions, [['restore', subject]]);
+    assert.deepEqual(f.requests.map(input => input.action), ['status', 'confirm', 'restore', 'confirm']);
+    assert.deepEqual(f.requests.at(-1), { source, action: 'confirm', restoreId: other });
+    assert.equal(f.read().state.kind, 'active');
+
+    const otherSource = source === 'apple' ? 'google' : 'apple';
+    for (const plan of [{ ...scoped, isBillingOwner: false }, { ...scoped, source: otherSource }]) {
+      const denied = await setup(t, source, [plan]);
+      assert.equal(denied.read().restore, undefined);
+      assert.equal(denied.read().checkout, undefined);
+    }
+    let reply;
+    const switched = await setup(t, source, [scoped, scoped, () => new Promise(resolve => { reply = resolve; })]);
+    switched.read().restore();
+    switched.retire();
+    reply(grant);
+    await tick();
+    assert.deepEqual(switched.actions, []);
+    assert.equal(switched.requests.at(-1).action, 'restore');
+  });
+
+  test(source + ' keeps Restore when native offer verification fails', async t => {
+    for (const verify of [async () => false, async () => { throw new Error('private provider data'); }]) {
+      const f = await setup(t, source, [offered, { subject, expiresAt: future, restoreId: other }, paid(source)], { verify });
+      assert.equal(f.read().state.kind, 'unavailable');
+      assert.equal(f.read().checkout, undefined);
+      assert.doesNotMatch(JSON.stringify(f.read()), /private provider data/);
+      f.read().restore();
+      await tick();
+      assert.deepEqual(f.actions, [['restore', subject]]);
+      assert.equal(f.read().state.kind, 'active');
+    }
+    const ended = { ...paid(source), ...offered, isBillingOwner: true, source, status: 'lapsed', endsAt: null };
+    const f = await setup(t, source, [ended], { verify: async () => false });
+    assert.equal(f.read().state.kind, 'ended');
+    assert.equal(f.read().checkout, undefined);
+    assert.equal(typeof f.read().restore, 'function');
+  });
+
   test(source + ' restore and management recheck identity, and the SDK alone cannot reinstate access', async t => {
     const f = await setup(t, source, [{ ...paid(source), status: 'lapsed', endsAt: null },
       { subject, expiresAt: future, restoreId: other }, { ...paid(source), status: 'cancelling' },
@@ -251,4 +298,52 @@ test('household members can see the plan without learning the purchase term', as
   assert.equal(f.read().source, undefined);
   assert.equal(f.read().manage, undefined);
   assert.deepEqual(f.requests.map(input => input.action), ['status', 'status']);
+});
+
+test('foreground refresh waits for the native purchase and coalesces into one status-only request', async t => {
+  let finishPurchase;
+  const f = await setup(t, 'apple', [offered, { subject, expiresAt: future }, pending('apple'), pending('apple')], {
+    buy: () => new Promise(resolve => { finishPurchase = resolve; }),
+  });
+  f.read().checkout('connect-monthly');
+  await tick();
+  f.refresh();
+  f.refresh();
+  assert.equal(f.read().action, 'checkout');
+  assert.deepEqual(f.requests.map(input => input.action), ['status', 'checkout']);
+  finishPurchase('cancelled');
+  await tick();
+  assert.deepEqual(f.requests.map(input => input.action), ['status', 'checkout', 'confirm', 'status']);
+  assert.equal(f.read().state.kind, 'pending');
+  assert.match(f.read().feedback.message, /store closed/);
+});
+
+test('queued foreground status picks up a newer plan only for the live scope', async t => {
+  const plan = paid('apple');
+  const ended = { ...plan, status: 'lapsed', endsAt: null };
+  for (const invalidate of [undefined, 'retire', 'stop']) {
+    let reply;
+    const f = await setup(t, 'apple', [() => new Promise(resolve => { reply = resolve; }), ended]);
+    f.refresh();
+    f.refresh();
+    if (invalidate) f[invalidate]();
+    reply(plan);
+    await tick();
+    assert.deepEqual(f.requests.map(input => input.action), invalidate ? ['status'] : ['status', 'status']);
+    if (!invalidate) assert.equal(f.read().state.kind, 'ended');
+  }
+});
+
+test('queued foreground status reuses catalog evidence only for the same subject and prices', async t => {
+  for (const updated of [offered, { ...offered, subject: other }, { ...offered, prices: { ...usd, annual: 5999 } }]) {
+    let reply;
+    const f = await setup(t, 'apple', [() => new Promise(resolve => { reply = resolve; }), updated]);
+    f.refresh();
+    reply(offered);
+    await tick();
+    assert.deepEqual(f.requests.map(input => input.action), ['status', 'status']);
+    assert.deepEqual(f.actions, [['verify', subject]]);
+    assert.equal(f.read().state.kind, updated === offered ? 'available' : 'unavailable');
+    assert.equal(typeof f.read().restore, 'function');
+  }
 });

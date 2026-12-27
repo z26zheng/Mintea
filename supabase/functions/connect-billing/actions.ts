@@ -86,9 +86,11 @@ export async function billingAction(req: Request, service: Service): Promise<Res
     const same = payer && source === origin;
     const eligible = !waiting && plan.checkout_available && await sales();
     const native = source !== 'stripe';
-    const account = providerReady && (eligible || (same && !open) ||
-      (native && !waiting && !plan.coverage_ends_at)) ? await owner() : null;
-    const canRestore = native && Boolean(account) && (!plan.coverage_ends_at || same);
+    const readAccount = waiting ? native && same : eligible || same || (native && !plan.coverage_ends_at);
+    const account = providerReady && readAccount ? await owner() : null;
+    const canRestore = native && account !== null && (waiting
+      ? open?.billing_subject === account.billing_subject
+      : !plan.coverage_ends_at || same);
     const canManage = Boolean(!waiting && plan.provider_open && same && (native || account?.source_reference));
     const available = Boolean(eligible && account && (native || (stripe && await verifiedDisplayPrice(stripe))));
     const quota = plan.coverage_ends_at ? await db.one<Quota>('read_connect_balance_quota', scope) : null;
@@ -119,6 +121,11 @@ export async function billingAction(req: Request, service: Service): Promise<Res
     return privateReply({ source });
   }
   if (!providerReady) throw conflict();
+  const waitingToRestore = action === 'restore' && pendingStatus(plan);
+  const restoreCheckout = waitingToRestore ? await pending() : null;
+  if (action === 'restore' && (source === 'stripe' || (waitingToRestore
+    ? restoreCheckout?.source !== source
+    : plan.coverage_ends_at && (!plan.is_billing_owner || plan.purchase_source !== source)))) throw conflict();
   if (!await db.check('reserve_connect_billing_request', { ...scope, p_action: action })) {
     throw new HttpError(429, 'Wait a moment, then check the plan status.');
   }
@@ -169,9 +176,7 @@ export async function billingAction(req: Request, service: Service): Promise<Res
     return privateReply({ url });
   }
   if (action === 'restore') {
-    if (source === 'stripe' || (plan.coverage_ends_at && (!plan.is_billing_owner || plan.purchase_source !== source))) {
-      throw conflict();
-    }
+    if (restoreCheckout && restoreCheckout.billing_subject !== subject) throw conflict();
     const restore = await db.one<Restore>('begin_connect_restore', ownerArgs);
     if (!restore || restore.billing_subject !== subject || !isUuid(restore.restore_id)) throw conflict();
     return privateReply({ subject, restoreId: restore.restore_id, expiresAt: canonicalTime(restore.expires_at) });
