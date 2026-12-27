@@ -21,20 +21,20 @@ export type Status = {
   phase: 'off' | 'busy' | 'verification' | 'verified' | 'requested' | 'available' | 'close';
   mode: Mode | null;
   id?: string;
-  bureau?: Bureau;
+  bureau?: Bureau | null;
   expiresAt?: string;
-  challengeUntil?: string;
+  challengeUntil?: string | null;
   nextPull?: string | null;
 };
 export type Access = {
   status: () => Promise<Status>;
   claim: (
-    mode: Mode,
+    mode: Mode | null,
     action: Operation,
     id: string | null,
     bureau: Bureau | null,
     disclosure: string | null,
-  ) => Promise<Claim | { waiting: true }>;
+  ) => Promise<Claim | { waiting: true } | { removed: true }>;
   finish: (claim: Claim, result: Result | null) => Promise<boolean>;
 };
 export function parseAction(body: unknown, owner: string): CreditAction {
@@ -80,37 +80,43 @@ export async function executeCreditRequest(
   if (action === 'connect' && (status.phase !== 'off' || status.id || status.mode !== request.reviewedMode)) {
     throw new HttpError(409, 'Test access changed. Review the current test before continuing.');
   }
-  const provider = status.mode ? load(status.mode, action) : null;
+  const provider = status.mode && action !== 'revoke' ? load(status.mode, action) : null;
   if (action === 'status') {
     if (!provider) return { status: status.id ? { ...status, phase: 'close' } : { phase: 'off', mode: null } };
     return { status };
   }
-  if (!status.mode || (!provider && action !== 'revoke') || (action !== 'connect' && status.id !== request.id)) {
+  if (action !== 'revoke' && (!provider ||
+      (action !== 'connect' && (status.phase === 'close' || status.id !== request.id)))) {
     throw new HttpError(409, 'This credit session is unavailable. Refresh Credit.');
   }
   if (action === 'pdf' && status.mode === 'simulator') {
     throw new HttpError(400, 'Downloads are unavailable in the local sample.');
   }
+  // A completed withdrawal can be retried after this status call observes
+  // an off phase or a different grant. Only the requested receipt may match.
+  const mode = action === 'revoke' && status.id !== request.id ? null : status.mode;
   const task = await access.claim(
-    status.mode,
+    mode,
     action,
     'id' in request ? request.id : null,
     'bureau' in request ? request.bureau : null,
     'disclosure' in request ? request.disclosure : null,
   );
+  if ('removed' in task) return { done: true };
   if ('waiting' in task) return { closing: true };
   let result: Result | null = null;
   try {
     if (
-      task.mode === status.mode && identifier(task.claim) &&
+      task.mode === mode && identifier(task.claim) &&
       (action === 'connect' || task.id === request.id) &&
       (!('bureau' in request) || task.bureau === request.bureau)
     ) {
       if (action === 'revoke' && task.remoteCreation === 'none') result = { cleanupOutcome: 'absent' };
-      else if (provider) {
+      else {
+        const claimedProvider = action === 'revoke' ? load(task.mode, action) : provider;
         const input = action === 'verify' ? { code: request.code }
           : action === 'pdf' ? { fileRevision: request.fileRevision } : undefined;
-        result = await provider(task, action, input);
+        if (claimedProvider) result = await claimedProvider(task, action, input);
       }
     }
   } catch {

@@ -649,6 +649,20 @@ test('a failed cleanup check keeps withdrawal available and a lost reply can sti
   ]);
 });
 
+test('retrying an old cleanup confirms only the removed connection when a new one exists', async () => {
+  const old = { phase: 'close', mode: 'spinwheel-sandbox', id: 'removed-test-session' };
+  const current = { phase: 'verified', mode: 'spinwheel-sandbox', id: 'different-test-session',
+    bureau: 'Equifax', expiresAt: '2099-01-01T00:15:00Z' };
+  const screen = await testReportWorkspace([reportStatus(old), { data: { done: true } }, reportStatus(current)]);
+  await screen.press('Button', 'Finish cleanup');
+  assert.ok(screen.query('Text', 'The previous test connection was removed.'));
+  assert.ok(screen.query('Button', 'Revoke and close test access'));
+  assert.ok(screen.query('Button', 'Request one Equifax test report'));
+  assert.deepEqual(screen.requests.map(({ action, id }) => [action, id ?? null]), [
+    ['status', null], ['revoke', old.id], ['status', null],
+  ]);
+});
+
 test('pending cleanup remains visible and blocks report actions until status confirms removal', async () => {
   const verified = { phase: 'verified', mode: 'simulator', id: 'fictional-session',
     bureau: 'Equifax', expiresAt: '2099-01-01T00:15:00Z' };
@@ -757,6 +771,19 @@ test('a provider outcome is withheld when its grant is replaced, changes bureau,
   }
 });
 
+test('a report reply arriving after the reader changes starts no follow-up status check', async () => {
+  const reply = Promise.withResolvers();
+  const ready = reportStatus(testPdfGrant);
+  const screen = await testReportWorkspace([ready, reply.promise, ready]);
+  await screen.press('Button', 'Read existing test report');
+  screen.reader.current = false;
+  reply.resolve({ data: { report: { bureau: 'Equifax', model: 'VANTAGE_SCORE_4_0',
+    reportedOn: '2026-12-24', factors: [] } } });
+  await new Promise(setImmediate);
+  assert.equal(screen.query('Text', 'Provider file timestamp 2026-12-24'), undefined);
+  assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read']);
+});
+
 test('a lost pull reply recovers the existing request without offering or issuing another pull', async () => {
   const verified = { ...testPdfGrant, phase: 'verified' };
   const requested = { ...testPdfGrant, phase: 'requested' };
@@ -805,7 +832,7 @@ test('a report from a worker without a supported revision remains readable with 
 
 test('manual refresh preserves the reviewed summary only for the same available grant', async () => {
   for (const change of [{}, { id: 'replacement' }, { bureau: 'TransUnion' },
-    { expiresAt: '2000-01-01T00:15:00Z' }, { phase: 'close' }]) {
+    { expiresAt: '2000-01-01T00:15:00Z' }, { phase: 'close' }, { phase: 'requested' }]) {
     const screen = await openTestPdf('ios', reportStatus({ ...testPdfGrant, ...change }));
     await screen.press('Button', 'Refresh session status');
     assert.equal(Boolean(screen.query('Button', 'Save available test PDF')), Object.keys(change).length === 0);

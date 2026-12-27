@@ -18,6 +18,7 @@ const task = {
   bureau: 'TransUnion',
   acceptedAt: new Date(time).toISOString(),
   expiresAt: new Date(time + 900000).toISOString(),
+  challengeUntil: new Date(time + 300000).toISOString(),
   leasedUntil: new Date(time + 45000).toISOString(),
 } satisfies Claim;
 const newTask = { ...task, providerUser: null, connectionId: null };
@@ -158,6 +159,7 @@ Deno.test('Wrong identity, ambiguous reports, expired access and malformed provi
     const patch of [
       { userId: owner },
       { extUserId: owner },
+      { connectionId: owner },
       { creditReports: [report, report] },
       ...[
         { updatedOn: time + 120000 },
@@ -224,7 +226,12 @@ Deno.test('A complete profile can omit the score, while unfinished provider data
   const otherModel = { ...detail, model: 'FICO_SCORE_8' };
   equal(summaryOf(await mock(reply({ ...profile, creditReports: [{ ...report, creditScoreDetails: [otherModel, detail] }] }))
     .send(task, 'read')), valid);
-  for (const incomplete of [otherModel, { ...detail, creditScore: undefined }, { ...detail, reportedDate: undefined }]) {
+  for (const incomplete of [
+    otherModel,
+    { ...detail, model: undefined },
+    { ...detail, creditScore: undefined },
+    { ...detail, reportedDate: undefined },
+  ]) {
     const missing = mock(reply({ ...profile, creditReports: [{ ...report, creditScoreDetails: [incomplete] }] }));
     equal(summaryOf(await missing.send(task, 'read')), { ...valid, score: null, asOf: null, factors: [] });
   }
@@ -608,4 +615,49 @@ Deno.test('Local-only illustration stays separate from partner responses and rej
   equal(await simulatedReport(sample, 'verify', { code: '000000' }), {});
   equal((await simulatedReport(sample, 'read')).report?.score, 738);
   await rejects(simulatedReport(sample, 'pdf'));
+});
+
+Deno.test('A verification claim with an elapsed or missing challenge makes no provider request', async () => {
+  for (const challengeUntil of [undefined, new Date(time).toISOString()]) {
+    const { send, calls } = mock();
+    await rejects(send({ ...task, challengeUntil }, 'verify', { code: '123456' }));
+    equal(calls, []);
+  }
+});
+
+Deno.test('A late but matched SMS reply retains the provider mapping for cleanup', async () => {
+  const { send } = mock(reply({ ...metadata, connectionStatus: 'IN_PROGRESS', sms: { codeExpiresAt: time } }, 201));
+  equal(await send(newTask, 'connect'), {
+    connection: { providerUser, connectionId, challengeUntil: new Date(time).toISOString() },
+  });
+});
+
+Deno.test('A cleanup receipt can confirm a lost reply without loading a provider or touching a new grant', async () => {
+  for (const status of [
+    { phase: 'off', mode: null },
+    { phase: 'available', id: owner, bureau: 'Equifax', mode: 'spinwheel-sandbox' },
+  ] as const) {
+    const access: Access = {
+      status: () => Promise.resolve(status),
+      claim: (mode, action, target) => {
+        equal([mode, action, target], [null, 'revoke', id]);
+        return Promise.resolve({ removed: true });
+      },
+      finish: () => Promise.reject(new Error('A receipt needs no claim release')),
+    };
+    equal(await executeCreditRequest(access, { action: 'revoke', id }, () => {
+      throw new Error('A receipt needs no provider');
+    }), { done: true });
+  }
+});
+
+Deno.test('A closed grant cannot claim a read or trigger the provider', async () => {
+  const access: Access = {
+    status: () => Promise.resolve({ phase: 'close', id, bureau: task.bureau, mode: task.mode }),
+    claim: () => Promise.reject(new Error('A closed grant needs no read claim')),
+    finish: () => Promise.reject(new Error('A closed grant needs no read release')),
+  };
+  await rejects(executeCreditRequest(access, { action: 'read', id }, () => () => {
+    throw new Error('A closed grant cannot contact the provider');
+  }), /unavailable/);
 });

@@ -140,8 +140,8 @@ An approved tester can open the fictional report flow from Credit center. It sta
 | Step | Expected behavior |
 | --- | --- |
 | Select and authorize | TransUnion or Equifax, VantageScore 4.0, one report and at most 15 minutes of access. A checkbox and a separate action are required. |
-| Consent | The Sandbox shows the provider’s standard authorization separately from the explanation of the fictional test. Consent applies to the reviewed test mode and bureau. Changing the bureau clears consent. If your test mode changes, review the new terms before continuing. The local simulation has no SMS action. |
-| Verify | A challenge lasts at most five minutes and allows up to five attempts. The local code is `000000`. Spinwheel sends a real text to the approved test number and presents its [End User Agreement](https://spinwheel.io/legal/end-user-agreement) before sending. |
+| Consent | The Sandbox shows the provider’s standard authorization separately from the explanation of the fictional test. Consent applies to the reviewed mode, bureau and current sign-in. Changing the bureau clears consent. A different sign-in can finish cleanup. Review a new authorization before starting another test. The local simulation has no SMS action. |
+| Verify | A challenge lasts at most five minutes and allows up to five attempts. Mintea checks the deadline when sending the code and before accepting the reply. The local code is `000000`. Spinwheel sends a real text to the approved test number and presents its [End User Agreement](https://spinwheel.io/legal/end-user-agreement) before sending. |
 | Request | The server reserves the pull before calling the provider. There is at most one request per 24 hours, including when the response is lost. Refresh reads the same request. It never initiates another pull. |
 | Review | A verified summary can include a score, the provider’s file timestamp, factors and aggregate counts. It stays separate from manually saved scores. **Save available test PDF** requests the latest PDF for the test user. Check its bureau and date before relying on the file. |
 | Exit | Leaving the screen clears the visible file and codes. **Revoke and close test access** withdraws access. Report actions remain unavailable while provider cleanup is pending. Choose **Refresh session status** to check or **Finish cleanup** to retry. Account deletion waits for cleanup. An exported copy survives withdrawal. |
@@ -150,8 +150,11 @@ If a test request loses its reply, choose **Refresh session status** and
 then **Read existing test report**. This checks the original request without
 starting a second pull. A [partial provider profile](https://docs.spinwheel.io/reference/get-user-profile)
 may contain an older score even when the file is frozen. Mintea withholds
-the score and PDF for a partial profile. A complete verified report can
-still show its summary if the score or its date is missing.
+the score and PDF for a partial profile. When a read confirms the file is
+pending, frozen or unavailable, the next access check hides a previously
+opened summary. A complete verified report can still show its summary when
+the provider omits the score, model or score date. Only a dated matching
+VantageScore 4.0 and its factors appear.
 
 Read and PDF operations use the existing request. The file’s created or
 updated date describes provider file activity. The separate **Score as of**
@@ -251,8 +254,9 @@ deno run --no-lock --node-modules-dir=none \
 - Append `--check` after `scripts/credit-cleanup.ts` to read aggregate cleanup counts with the same two credentials. The check uses GET, queries the existing database summary, and works without provider credentials. It leaves provider connections, retention and the queue untouched. An older worker rejects the check without running a pass.
 - `open` counts cases that already need cleanup. `retryScheduled` counts cases waiting for a future retry. `awaitingProviderEvidence` counts unresolved cases that need confirmation from the provider. The latter two counts can overlap. The check omits active sessions that do not yet need cleanup and cannot identify exactly which cases are overdue, ready to run or leased. Verify credentials, provider availability and cleanup cadence separately before enabling tests.
 - Exit 1 means the check or pass could not be verified. Exit 2 means a case needs provider evidence. For `--check`, exit 3 means the queue still has open cases and exit 0 means it has none. A mutating pass can exit 0 with work remaining. Use the returned counts to decide whether to follow up.
-- An authorized operator can inspect `credit_report_cleanup_review()` privately. A lost creation response or an isolated 404 cannot prove a connection never existed. Obtain affirmative provider evidence that creation cannot complete later before using `confirm_credit_report_provider_absence` with the matching owner, consent and unique evidence reference. Keep original evidence in an approved private system. Never manually clear a deletion hold.
-- Resolved consent metadata becomes eligible for deletion in a cleanup run once removal is more than 30 days old. Expired, unresolved records become eligible for minimization once the authorization is more than 30 days old. Cleanup retains the information needed to resolve outstanding work and processes up to 200 records of each type per pass. Manual scores and review dates follow the user's edits and account deletion. [Retention rules](../supabase/migrations/20261222120200_credit_report_recovery.sql)
+- An authorized operator can inspect `credit_report_cleanup_review()` privately. If Mintea recorded successful cleanup but the reply was lost, refreshing after the session closes or retrying cleanup for that same consent confirms removal. An exact retry uses the retained receipt without contacting Spinwheel or withdrawing any newer consent.
+- A lost provider creation or deletion reply can leave cleanup open. When the provider lookup and delete both return 404, verify the original Sandbox tenant and obtain provider evidence that the identity was removed or that creation will never complete. Record the matching owner, consent and unique evidence reference through `confirm_credit_report_provider_absence`. Keep the original evidence in an approved private system. A 404 alone leaves the deletion hold in place.
+- Resolved consent metadata and its cleanup receipt become eligible for deletion in a cleanup run once removal is more than 30 days old. Expired, unresolved records become eligible for minimization once the authorization is more than 30 days old. Cleanup retains the information needed to resolve outstanding work and processes up to 200 records of each type per pass. Manual scores and review dates follow the user's edits and account deletion. [Retention rules](../supabase/migrations/20261222120200_credit_report_recovery.sql)
 
 ## Verification and launch gates
 
@@ -268,4 +272,33 @@ screenshots for the listing use fictional entries. Verify the bureau, model
 and score date on each sample, and confirm a historical review date can be
 saved, edited and cleared. [Store submission](STORE_SUBMISSION.md)
 
-The isolated rehearsal exercised an incorrect code, one fictional pull, duplicate rejection, re-opening, revocation, account-deletion checks, cleanup and cross-tab withdrawal. It used no real SMS or consumer file. Before a real rollout, obtain the provider relationship and product approvals, confirm permissible purposes and consent wording, and verify audit, access, support, retention, recovery and deletion in the approved environment. A production integration needs separately reviewed code and operating procedures. Switching on a test flag cannot enable live pulls.
+The isolated rehearsal exercised an incorrect code, one fictional pull,
+duplicate rejection, re-opening, revocation, account-deletion checks,
+cleanup and cross-tab withdrawal. Local regression tests use synthetic
+login sessions and provider replies to check deadline expiry, consent
+binding, old receipt retries and active consent during an upgrade. Apply
+the [login binding migration](../supabase/migrations/20261228061000_bind_credit_consent_to_login.sql)
+after the existing migrations and before updating the credit worker.
+The migration closes older test grants because they have no recorded
+login association. Any pending remote cleanup and deletion hold remain
+in force.
+
+### Requirements for real bureau access
+
+Keep the official report links, review dates and private manual score
+journal available. Keep hosted report testing disabled until the operator
+verifies the approved fictional tester, cleanup schedule and escalation
+path. The local checks used fictional responses and database records.
+Spinwheel SMS, real identity verification, bureau retrieval and provider
+deletion evidence remain unverified in this rehearsal.
+
+| Requirement | Evidence for a live release |
+| --- | --- |
+| Bureau and vendor approval | Written Spinwheel approval and credentialing for each permitted bureau, report type, score model and display or export channel. Confirm the approved identity-verification method, inquiry classification, data-use limits, required audit fields and incident contacts. Obtain explicit approval for any PDF delivery, including evidence that the downloaded file belongs to the authorized consumer and reviewed bureau. |
+| Permissible purpose | Compliance approval of the applicable FCRA purpose for each request. If the product relies on the consumer’s written instructions, retain the exact approved authorization text/version, scope, timestamp and verified consumer binding for the contractually required period. Confirm limits on reuse, sharing and further pulls. [15 U.S.C. § 1681b](https://www.law.cornell.edu/uscode/text/15/1681b) |
+| Consumer disputes | Name the responsible parties for disputes about bureau information, information furnished to a bureau, and Mintea access or display errors. Give consumers bureau and furnisher contacts and a secure Mintea support escalation. Test forwarding, tracking and communication against the assigned obligations. A CRA generally has 30 days to reinvestigate under FCRA, with an extension of up to 15 days in specified circumstances. [15 U.S.C. § 1681i](https://www.law.cornell.edu/uscode/text/15/1681i) · [CFPB dispute steps](https://www.consumerfinance.gov/ask-cfpb/how-do-i-dispute-an-error-on-my-credit-report-en-314/) |
+| Retention and disposal | Approve a schedule for files, scores, verification artifacts, consent evidence, backups and unresolved deletion cases. Rehearse access revocation, provider and local deletion, escalation after a lost acknowledgement, and proof of disposal under applicable contract and legal requirements. The Sandbox’s 30-day cleanup retention is a local policy. [16 CFR § 682.3](https://www.law.cornell.edu/cfr/text/16/682.3) |
+
+Live access stays closed pending those approvals and a separately reviewed
+implementation with end-to-end verification in the provider-approved
+environment.
