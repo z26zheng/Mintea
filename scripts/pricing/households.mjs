@@ -16,7 +16,8 @@ export const example = Object.freeze({
   avgItems: 2, avgCalls: 0.5, itemUsd: 0.40, callUsd: 0.08,
   legacyItems: 0, extraCalls: 0, minimumUsd: 0, itemMinimumUsd: 0, callMinimumUsd: 0, otherProviderUsd: 0,
   freeServiceUsd: 0.04, paidServiceUsd: 0.15, acquisitionUsd: 4,
-  retainedMonths: 20, fixedUsd: 600, pendingCostsUsd: 0, reserveBudgetUsd: 0, payoutLagMonths: 2,
+  retainedMonths: 20, fixedUsd: 600, pendingCostsUsd: 0, extraBankInvoices: 0, otherProviderAdvanceUsd: 0,
+  reserveBudgetUsd: 0, payoutLagMonths: 2,
 });
 
 export const freeExample = Object.freeze({
@@ -24,13 +25,13 @@ export const freeExample = Object.freeze({
   legacyItems: 0, pendingItems: 0, newItemsCap: 0, monthlyCallCap: 0,
   itemUsd: example.itemUsd, callUsd: example.callUsd, minimumUsd: 0, itemMinimumUsd: 0, callMinimumUsd: 0, otherProviderUsd: 0,
   freeServiceUsd: example.freeServiceUsd, fixedUsd: example.fixedUsd,
-  pendingCostsUsd: 0, reserveBudgetUsd: 0,
+  pendingCostsUsd: 0, extraBankInvoices: 0, otherProviderAdvanceUsd: 0, reserveBudgetUsd: 0,
 });
 
 const integerRanges = {
   households: [1, 100000000], paying: [0, 100000000], legacyItems: [0, 1000000000], extraCalls: [0, 1000000000],
   includedItems: [1, 100], monthlyBillableItemsCap: [1, 1000], includedCalls: [0, 1000], retainedMonths: [1, 240],
-  monthlyBillableCallsCap: [0, 100000], payoutLagMonths: [0, 24],
+  monthlyBillableCallsCap: [0, 100000], payoutLagMonths: [0, 24], extraBankInvoices: [0, 1000],
   pendingItems: [0, 1000000000], newItemsCap: [0, 1000000000], monthlyCallCap: [0, 1000000000],
 };
 const percentFields = ['annualPct', 'iosMonthlyPct', 'iosAnnualPct', 'iosFeePct', 'androidFeePct', 'lossesPct', 'minimumMarginPct'];
@@ -134,8 +135,9 @@ export function evaluateFreeLaunch(input) {
   const fixed = units(input.fixedUsd) + units(input.otherProviderUsd);
   const monthly = bank + service + fixed;
   const pending = units(input.pendingCostsUsd);
+  const advances = bank * BigInt(input.extraBankInvoices) + units(input.otherProviderAdvanceUsd);
   const reserve = units(input.reserveBudgetUsd);
-  const required = 3n * monthly + pending;
+  const required = 3n * monthly + pending + advances;
   const display = amount => Number(amount) / Number(basis);
   const blockers = [];
   if (!input.freeServiceUsd || !input.fixedUsd) blockers.push('missing_operating_cost');
@@ -148,9 +150,9 @@ export function evaluateFreeLaunch(input) {
     billableItems, monthlyCallCap: input.monthlyCallCap,
     itemUsd: display(itemCost), callUsd: display(callCost), minimumTopUpUsd: display(bank - itemCost - callCost),
     bankUsd: display(bank), serviceUsd: display(service), fixedUsd: display(fixed), monthlyCostUsd: display(monthly),
-    pendingCostsUsd: display(pending), launchReserveUsd: display(required),
+    pendingCostsUsd: display(pending), providerAdvancesUsd: display(advances), launchReserveUsd: display(required),
     shortfallUsd: display(max(0n, required - reserve)), reserveCovered: costsKnown ? reserve >= required : null,
-    fundedMonths: costsKnown ? Number(max(0n, reserve - pending) / monthly) : null, blockers,
+    fundedMonths: costsKnown ? Number(max(0n, reserve - pending - advances) / monthly) : null, blockers,
   };
 }
 
@@ -231,14 +233,20 @@ function scenarioModel(input, { fullUse = false, freeBank = false } = {}) {
   // cannot fund those banks or the households using them. At fixed capacity
   // the monthly cash bill is convex in paying count (linear expenses plus
   // the maximum of provider minimums and usage). Either endpoint is worst.
-  const noSalesCost = -afterOperations(0n) + floors.bill(subscriptions(0n), refreshes(0n));
-  const fullUsageCost = fixed + (n - paid) * freeService + paid * paidService + floors.bill(
+  const noSalesBank = floors.bill(subscriptions(0n), refreshes(0n));
+  const noSalesCost = -afterOperations(0n) + noSalesBank;
+  const fullUsageBank = floors.bill(
     itemRate * (paid * BigInt(input.monthlyBillableItemsCap) + BigInt(input.legacyItems) + (freeBank ? n - paid : 0n)),
     callRate * (paid * BigInt(input.monthlyBillableCallsCap) + BigInt(input.extraCalls)),
   );
+  const fullUsageCost = fixed + (n - paid) * freeService + paid * paidService + fullUsageBank;
   const reserveMonths = Math.max(3, input.payoutLagMonths);
+  // Cash timing is separate from monthly expense. A 30-day billing cycle
+  // can collect four times in three calendar months. Cover the largest bank
+  // invoice even if the highest total monthly spend occurs at zero sales.
+  const advances = max(noSalesBank, fullUsageBank) * BigInt(input.extraBankInvoices) + dollars(input.otherProviderAdvanceUsd);
   const launchReserve = BigInt(reserveMonths) * max(noSalesCost, fullUsageCost)
-    + paid * dollars(input.acquisitionUsd) + dollars(input.pendingCostsUsd);
+    + paid * dollars(input.acquisitionUsd) + dollars(input.pendingCostsUsd) + advances;
   const funded = dollars(input.reserveBudgetUsd);
   const result = {
     grossUsd: display(revenue), storeUsd: display(stores * paid),
@@ -255,7 +263,7 @@ function scenarioModel(input, { fullUse = false, freeBank = false } = {}) {
     additionalItemsAtTarget: !atTarget || itemRate === 0n || freeBank ? null : Number(min(room / itemRate, n - paid)),
     breakEvenPaying: thresholds(0n, 0n), targetPaying: thresholds(target, 1n),
     reserveMonths, noSalesCostUsd: display(noSalesCost), fullUsageCostUsd: display(fullUsageCost),
-    launchReserveUsd: display(launchReserve), reserveCovered: funded >= launchReserve,
+    providerAdvancesUsd: display(advances), launchReserveUsd: display(launchReserve), reserveCovered: funded >= launchReserve,
     shortfallUsd: display(max(0n, launchReserve - funded)),
     meetsTarget: atTarget, coversCosts: meetingCost,
   };

@@ -7,6 +7,7 @@ export const providerBudgetExample = Object.freeze({
   balanceUtcMonths: null, additionalBalanceCalls: null,
   rentCastUtcMonths: null, rentCastMonthlyRequestCap: null, rentCastIncludedRequests: null,
   rentCastMonthlyFeeUsd: null, rentCastExtraRequestUsd: null,
+  extraBankInvoices: null, extraRentCastInvoices: null, otherAdvanceUsd: null,
   otherMonthlyCostUsd: null, outstandingCostsUsd: null,
 });
 
@@ -61,7 +62,11 @@ export function providerIssues(scenario, budget, now) {
   const extra = BigInt(Math.max(0, budget.rentCastMonthlyRequestCap - budget.rentCastIncludedRequests));
   const rate = units(budget.rentCastExtraRequestUsd);
   if (extra > 0n && rate === 0n) blockers.push('unpriced_rentcast_requests');
-  const commitments = units(budget.rentCastMonthlyFeeUsd) + extra * rate + units(budget.otherMonthlyCostUsd);
+  const property = units(budget.rentCastMonthlyFeeUsd) + extra * rate;
+  const commitments = property + units(budget.otherMonthlyCostUsd);
   if (commitments > units(scenario.otherProviderUsd)) blockers.push('other_provider_funding');
+  if (budget.extraBankInvoices > scenario.extraBankInvoices) blockers.push('bank_invoice_timing');
+  if (property * BigInt(budget.extraRentCastInvoices) + units(budget.otherAdvanceUsd) >
+      units(scenario.otherProviderAdvanceUsd)) blockers.push('other_provider_timing');
   return blockers;
 }

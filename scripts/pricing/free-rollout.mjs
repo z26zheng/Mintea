@@ -138,7 +138,7 @@ export function freeRolloutId(input) {
     throw new Error('Provide the private free rollout inputs.');
   }
   const { reviewedRollout, ...evidence } = input;
-  const ordered = JSON.stringify(['free-rollout-3', evidence], (_key, value) =>
+  const ordered = JSON.stringify(['free-rollout-4', evidence], (_key, value) =>
     record(value) ? Object.fromEntries(Object.keys(value).sort().map(k => [k, value[k]])) : value);
   return createHash('sha256').update(ordered).digest('hex');
 }

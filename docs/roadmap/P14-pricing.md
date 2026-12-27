@@ -163,9 +163,9 @@ distinguishes SimpleFIN Bridge's separate subscription.
 
 Use Node 22 from the repository root. The self-contained calculator works
 offline. Its built-in example is fictional, including **all provider rates**.
-Generate both templates again when updating an earlier review. They now
-separate provider minimums. Paid reviews also need both billing ceilings,
-one-time costs, payout delays and a funding date. Recalculate the review IDs
+Generate both templates again when updating an earlier review. Both now
+separate provider minimums and early payments. Paid reviews also need both
+billing ceilings, one-time costs, payout delays and a funding date. Recalculate the review IDs
 after checking the new inputs.
 
 ```sh
@@ -215,6 +215,7 @@ applicable bank rates, household service costs and overhead first.
 | `freeServiceUsd`, `paidServiceUsd`, `fixedUsd` | Monthly operating cost per household of each kind and fixed overhead for the entire business. Exclude amounts counted elsewhere. |
 | `acquisitionUsd`, `retainedMonths` | Cost to acquire one paying household and expected paid lifetime. Amortize for operating results. Recheck after churn changes. |
 | `payoutLagMonths` | Months from first sale to available store proceeds, rounded up. Use the slower store and include settlement delays and holds. |
+| `extraBankInvoices`, `otherProviderAdvanceUsd` | Extra full bank invoices and additional cash due to other providers above one month of expense per month of runway. See [invoice timing](#invoice-timing). |
 | `minimumMarginPct`, `reserveBudgetUsd` | Proposed minimum operating margin and separately committed cash reserve. A reserve is funding, never revenue. |
 
 ### What the numbers mean
@@ -305,6 +306,28 @@ from payouts, and further acquisition can pause. Include cash refunds,
 extra customer acquisition commitments and any separate debits due before
 settlement in outstanding costs. Never count unpaid store proceeds as cash.
 
+### Invoice timing
+
+List every payment due from launch through the last day of the reserve
+period. Use three months for free access and at least three for a paid
+cohort. Repeat after changing launch dates, renewal dates or payout delays.
+The model already funds one provider bill per calendar month. For the
+bank contract enter the number of **additional** invoices in
+`extraBankInvoices`. Each adds the largest modeled bank bill, including
+minimums, heavy usage, earlier connections and overlapping calls. For other
+providers enter the **additional dollars** in `otherProviderAdvanceUsd`.
+Keep past debts and one-time fees in `pendingCostsUsd` only. Never subtract
+early payments from expected monthly earnings a second time.
+
+For example, an upfront $20 property estimate fee every 30 days starting
+August 1 can be collected August 1, August 31, September 30 and October 30.
+Three monthly fees plus $1 in monthly service cost would suggest $63.
+The fourth bill increases the cash reserve to **$83**. For a recurring
+noncalendar agreement, also convert the annualized cost into a conservative
+monthly rate for the margin check. Reconcile increments above the costs
+already funded in that model. Do not rely on a monthly estimate if the
+payment calendar cannot be bounded.
+
 ## Fund the free launch
 
 Use the [recurring inventory](../BANK_COST_RECONCILIATION.md) alongside
@@ -353,10 +376,12 @@ release even if the reserve covers earlier calls.
 | `monthlyCallCap` | Maximum monthly billable calls across legacy activity, unresolved attempts, retry behavior and extra calls the launch enables. Count upstream attempts, including a lost response that may still be billed. |
 | `itemUsd`, `callUsd`, `minimumUsd`, `itemMinimumUsd`, `callMinimumUsd`, `otherProviderUsd` | Confirm rates for counted Items and calls. Choose shared or separate minimums as above. Include additional provider commitments. |
 | `pendingCostsUsd`, `reserveBudgetUsd` | Unpaid invoices, setup and other one-time cash expenses outside the monthly model, and cash committed for free launch. Count every liability once. |
+| `extraBankInvoices`, `otherProviderAdvanceUsd` | Count additional bank invoices and the dollar total of additional payments due to other providers in the three months. Check both against the dated provider budget. |
 
 Spend at the entered limits must fit within three months of funded service
-plus unpaid one-time expenses. Funded months deduct those unpaid expenses
-first and remain unknown while operating costs or applicable rates are missing.
+plus unpaid one-time expenses and additional provider payments. Funded months
+deduct both amounts first and remain unknown while operating costs or applicable
+rates are missing. Review the payment calendar again beyond month three.
 Include [future households](../BANK_COST_RECONCILIATION.md#budget-for-new-households)
 in that reserve. Each signup starts a household. Family members can move to
 individual households at any time. Account for outstanding commitments and

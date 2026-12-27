@@ -40,6 +40,7 @@ function inputFor(date = now, plan = scenario) {
       balanceUtcMonths: 1, additionalBalanceCalls: 1,
       rentCastUtcMonths: 1, rentCastMonthlyRequestCap: 56, rentCastIncludedRequests: 6,
       rentCastMonthlyFeeUsd: 20, rentCastExtraRequestUsd: 1,
+      extraBankInvoices: 0, extraRentCastInvoices: 0, otherAdvanceUsd: 0,
       otherMonthlyCostUsd: 8.9101, outstandingCostsUsd: 0,
     },
     snapshot: {
@@ -129,6 +130,34 @@ test('estimate fees cover all requests outside the confirmed quota, even when th
   gate.snapshot.monthly.rentcast = usage(0, 0);
   assert.deepEqual(score({ rentCastMonthlyRequestCap: 0 }), []);
   assert.deepEqual(score({ rentCastMonthlyRequestCap: 0, rentCastMonthlyFeeUsd: 70.0001 }), ['other_provider_funding']);
+});
+
+test('free launch covers four upfront invoices across three calendar months without inflating monthly expense', () => {
+  const date = new Date('2026-08-01T00:00:00Z');
+  const score = patch => {
+    const input = inputFor(date, { ...freeExample, households: 100, freeServiceUsd: 0.005, fixedUsd: 0.5,
+      otherProviderUsd: 20, reserveBudgetUsd: 63, ...patch });
+    Object.assign(input.snapshot, {
+      production_saved_items: 0, production_detached_items: 0, production_unidentified_exchanges: 0,
+      unattributed_removal_fences: 0, plaid_pilot: { spent: 0, receipt_count: 0, enabled_remaining: 0 },
+      monthly: { plaid_balance: usage(0, 0), rentcast: usage(0, 0) },
+    });
+    Object.assign(input.providerBudget, { plannedPilotUnits: 0, additionalBalanceCalls: 0, rentCastUtcMonths: 3,
+      rentCastMonthlyRequestCap: 0, otherMonthlyCostUsd: 0, extraRentCastInvoices: 1 });
+    return checked(input, date).blockers;
+  };
+  // The provider bills on Aug 1, Aug 31, Sep 30 and Oct 30.
+  assert.deepEqual(score({}), ['other_provider_timing']);
+  assert.deepEqual(score({ otherProviderAdvanceUsd: 19.9999, reserveBudgetUsd: 83 }), ['other_provider_timing']);
+  assert.deepEqual(score({ otherProviderAdvanceUsd: 20 }), ['free_launch_reserve']);
+  assert.deepEqual(score({ otherProviderAdvanceUsd: 20, reserveBudgetUsd: 83 }), []);
+  const input = inputFor();
+  const scoreWithTiming = patch => checked({ ...input, providerBudget: { ...input.providerBudget, ...patch } }).blockers;
+  assert.deepEqual(scoreWithTiming({ extraBankInvoices: 1 }), ['bank_invoice_timing']);
+  assert.deepEqual(scoreWithTiming({ otherAdvanceUsd: 0.0001 }), ['other_provider_timing']);
+  assert.deepEqual(scoreWithTiming({ extraBankInvoices: null }), ['missing_provider_budget']);
+  assert.deepEqual(scoreWithTiming({ extraRentCastInvoices: 0.1 }), ['missing_provider_budget']);
+  assert.deepEqual(scoreWithTiming({ otherAdvanceUsd: -1 }), ['missing_provider_budget']);
 });
 
 test('subtracts pilot units privately accounted for in this same snapshot', () => {

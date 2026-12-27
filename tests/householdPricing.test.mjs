@@ -560,6 +560,33 @@ test('free launch reserves fund legacy, pending, and maximum new provider usage 
   }
 });
 
+test('invoice timing funds the maximum bill without reducing earned profit twice', () => {
+  const free = { ...fundedFree, extraBankInvoices: 1, otherProviderAdvanceUsd: 20 };
+  const projected = evaluateFreeLaunch(free);
+  assert.equal(projected.providerAdvancesUsd, 24);
+  assert.equal(projected.monthlyCostUsd, 20);
+  assert.equal(projected.fundedMonths, 1);
+  assert.equal(projected.launchReserveUsd, 91.1234);
+  assert.equal(projected.shortfallUsd, 24);
+  assert.equal(evaluateFreeLaunch({ ...free, reserveBudgetUsd: 91.1234 }).fundedMonths, 3);
+  assert.notEqual(freeScenarioId(free), freeScenarioId(fundedFree));
+  const paid = { ...example, extraBankInvoices: 1, otherProviderAdvanceUsd: 20 };
+  const ordinary = evaluate(example).base;
+  const timed = evaluate(paid).base;
+  assert.equal(timed.profitUsd, ordinary.profitUsd);
+  assert.equal(timed.providerAdvancesUsd, 1380);
+  assert.equal(timed.launchReserveUsd, 12790);
+  assert.equal(compareSmallerPlan(paid, { includedItems: 2, paying: 1000, avgItems: 2 }).launchReserveUsd, 11190);
+  assert.equal(evaluate({ ...paid, minimumUsd: 1500, extraBankInvoices: 2 }).base.providerAdvancesUsd, 3020);
+  assert.equal(evaluate({ ...paid, freeServiceUsd: 3 }).base.providerAdvancesUsd, 1380);
+  assert.notEqual(scenarioId(paid), scenarioId(example));
+  for (const patch of [{ extraBankInvoices: 0.5 }, { extraBankInvoices: -1 }, { otherProviderAdvanceUsd: -0.1 },
+    { otherProviderAdvanceUsd: 0.00001 }, { extraBankInvoices: null }]) {
+    assert.throws(() => evaluate({ ...paid, ...patch }));
+    assert.throws(() => evaluateFreeLaunch({ ...free, ...patch }));
+  }
+});
+
 test('free launch uses its own fresh evidence and holds when the reviewed numbers change', () => {
   const evidence = freeEvidence(fundedFree, '2026-11-27');
   assert.equal(checkFreeLaunch(fundedFree, evidence, day).freeLaunchPass, true);
@@ -704,6 +731,12 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.match(get('allowance').textContent, /full login allowance meets both margins/);
   get('reset').handlers.get('click')();
   assert.match(get('reserve').textContent, /\$11,410.00.*3 months.*\$1,000.00.*\$2,470.00/);
+  set('extraBankInvoices', 1);
+  set('otherProviderAdvanceUsd', 20);
+  assert.match(get('reserve').textContent, /\$12,790.00.*\$1,380.00 in extra provider payments/);
+  assert.match(get('freeSpend').textContent, /\$3,020.00/);
+  assert.match(get('freeRunway').textContent, /\$20.00 in extra provider payments/);
+  get('reset').handlers.get('click')();
   set('payoutLagMonths', 4);
   assert.match(get('reserve').textContent, /\$13,880.00.*4 months/);
   get('reset').handlers.get('click')();

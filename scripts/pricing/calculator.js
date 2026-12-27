@@ -44,9 +44,13 @@ const groups = [
   ['Operating costs', [
     ['freeServiceUsd', 'Per free household ($)'], ['paidServiceUsd', 'Per paying household ($)'],
     ['acquisitionUsd', 'Acquire one payer ($)'], ['retainedMonths', 'Paid lifetime (months)'],
-    ['fixedUsd', 'Fixed monthly costs ($)'], ['pendingCostsUsd', 'Unpaid one-time costs ($)'],
-    ['payoutLagMonths', 'Months until payout'], ['reserveBudgetUsd', 'Funded launch reserve ($)'],
-  ], 'Count hosting, payroll, compliance, support and overhead once. Round payout delays up to whole months. Budget for at least three months of service and the cost of acquiring the initial subscribers.'],
+    ['fixedUsd', 'Fixed monthly costs ($)'],
+  ], 'Count hosting, payroll, compliance, support and overhead once.'],
+  ['Cash before payouts', [
+    ['payoutLagMonths', 'Months until payout'], ['pendingCostsUsd', 'Unpaid one-time costs ($)'],
+    ['extraBankInvoices', 'Extra bank invoices'], ['otherProviderAdvanceUsd', 'Other provider advances ($)'],
+    ['reserveBudgetUsd', 'Funded launch reserve ($)'],
+  ], 'Allow at least three months, rounding payout delays up. One bill per month is already funded. Enter additional full bank invoices and early payments to other providers above that amount. The free check shares these inputs for its first three months.'],
   ['Free launch costs and limits', [
     ['pendingItems', 'Pending bank logins'], ['newItemsCap', 'Most extra logins billed in a month'],
     ['monthlyCallCap', 'Total monthly billable calls'],
@@ -279,7 +283,8 @@ function renderFree(input) {
   get('freeMonthly').textContent = result.fundedMonths === null ? 'Monthly costs are incomplete' :
     money(result.monthlyCostUsd) + ' per month at the entered limits';
   get('freeRunway').textContent = result.fundedMonths === null ? '' :
-    count(result.fundedMonths) + ' whole months funded after unpaid one-time costs.';
+    count(result.fundedMonths) + ' whole months funded after unpaid costs and ' +
+      money(result.providerAdvancesUsd) + ' in extra provider payments. Recheck timing beyond month three.';
   const logins = result.billableItems === 1 ? 'billable bank login' : 'billable bank logins';
   const calls = result.monthlyCallCap === 1 ? 'billable call' : 'billable calls';
   get('freeSpend').textContent = count(result.billableItems) + ' ' + logins + ' and up to ' + count(result.monthlyCallCap) +
@@ -479,7 +484,8 @@ function render() {
   get('reserve').textContent = 'Reserve target of ' + money(main.launchReserveUsd) +
     ' covers ' + count(main.reserveMonths) + ' months before payouts, initial acquisition and unpaid costs. ' +
     'Budget for the higher monthly cost of zero sales (' + money(main.noSalesCostUsd) +
-    ') or full use (' + money(main.fullUsageCostUsd) + '). ' +
+    ') or full use (' + money(main.fullUsageCostUsd) + '). Includes ' + money(main.providerAdvancesUsd) +
+      ' in extra provider payments. ' +
     (main.reserveCovered ? 'Covered by the entered budget.' :
       money(main.shortfallUsd) + ' still to fund.');
 }

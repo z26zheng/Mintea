@@ -24,11 +24,11 @@ function idFor(input, model) {
 }
 
 export function scenarioId(input) {
-  return idFor(validateScenario(input), 'household-plan-4');
+  return idFor(validateScenario(input), 'household-plan-5');
 }
 
 export function freeScenarioId(input) {
-  return idFor(validateFreeScenario(input), 'free-household-launch-2');
+  return idFor(validateFreeScenario(input), 'free-household-launch-3');
 }
 
 function recent(value, today) {

@@ -84,7 +84,14 @@ node scripts/pricing.mjs --example-provider-budget > "$PROVIDER_BUDGET"
 | `rentCastMonthlyRequestCap` | Upper bound for Mintea estimate requests in any provider billing window. Include retained reservations, planned limits, retries and charges missing locally. |
 | `rentCastIncludedRequests`, `rentCastMonthlyFeeUsd`, `rentCastExtraRequestUsd` | Remaining included requests per provider month after other projects, base fee including any commitment, and cost per additional request. Round up for stepped pricing. If a price cannot be safely bounded, leave estimates off. |
 | `otherMonthlyCostUsd` | Other monthly commitments funded by the plan’s `otherProviderUsd`, excluding the charges above. |
+| `extraBankInvoices` | Additional bank bills due during the three-month launch reserve beyond the three already funded. Include even a partial extra invoice at the full maximum bill. |
+| `extraRentCastInvoices`, `otherAdvanceUsd` | Count additional estimate invoices beyond three and enter the total extra dollars due early to all remaining providers. Each extra estimate invoice includes the base fee and all maximum overages. Together these require at least that much in the plan’s `otherProviderAdvanceUsd`. |
 | `outstandingCostsUsd` | Setup costs, prior unpaid invoices and other cash liabilities outside the monthly amounts. Fund these once through `pendingCostsUsd`. |
+
+Check the [payment dates](roadmap/P14-pricing.md#invoice-timing) separately
+from the UTC usage windows. One bill can cover multiple UTC months. A short
+cycle can also collect four payments in three calendar months. Review both
+before entering zero extra bills.
 
 The estimate budget includes the monthly fee plus every request above
 the included quota at the extra request rate. For example, a $20 fee with
