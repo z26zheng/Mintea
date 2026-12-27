@@ -210,7 +210,7 @@ test('bank settings reads the saved environments in a separate viewer cache unde
 });
 
 test('only an owner with a verified list sees the saved Plaid source before disconnecting', (t) => {
-  for (const [environment, source] of [['sandbox', 'Plaid Sandbox'], ['production', 'Plaid live']]) {
+  for (const [environment, source] of [['sandbox', 'Plaid Sandbox'], ['production', 'Real bank via Plaid']]) {
     const bank = bankAction('BankSettings', 'Bank');
     t.after(() => bank.queryClient.clear());
     const props = { item: { ...item, plaid_environment: environment }, label: 'Bank connection 1',
@@ -220,19 +220,34 @@ test('only an owner with a verified list sees the saved Plaid source before disc
     for (const unverified of [{ ...props, showOwnerDetails: false },
       { ...props, item: { ...props.item, owner_user_id: 'someone else' } },
       { ...props, item }, { ...props, item: { ...item, plaid_environment: 'unknown' } }]) {
-      assert.doesNotMatch(detail(unverified), /Plaid live|Plaid Sandbox/);
+      assert.doesNotMatch(detail(unverified), /Real bank via Plaid|Plaid Sandbox/);
     }
     bank.find(props, 'Button', 'Disconnect').onPress();
     assert.equal(bank.find(props, 'DisconnectBank').connectionLabel, 'Bank connection 1 (' + source + ')');
   }
 });
 
-test('the connection timestamp describes at least one observed balance in the household time zone', () => {
+test('saved connection details distinguish balance sources and date historical real-time updates', (t) => {
   const bank = bankAction('BankSettings', 'Bank');
-  const props = { item: { ...item, last_balance_refreshed_at: '2026-12-25T01:00:00Z' }, timeZone: 'America/Los_Angeles' };
-  assert.ok(bank.find(props, 'Text', 'At least one balance updated in real time on 2026-12-24.'));
-  assert.ok(bank.find({ item }, 'Text', 'Balances may lag behind your bank. Check your bank for current amounts.'));
-  bank.queryClient.clear();
+  t.after(() => bank.queryClient.clear());
+  const props = { item: { ...item, last_balance_refreshed_at: '2026-12-25T01:00:00Z' }, timeZone: 'America/Los_Angeles',
+    showOwnerDetails: true, expanded: true };
+  const production = { ...props, item: { ...props.item, plaid_environment: 'production' } };
+  const sandbox = { ...props, item: { ...props.item, plaid_environment: 'sandbox' } };
+  const cached = 'Balances come from Plaid’s last available data. Check your bank for current amounts.';
+  const testData = 'Sandbox uses test transactions and balances.';
+  const unknown = 'Balances may lag behind your bank. Check your bank for current amounts.';
+  const recorded = 'Last recorded real-time update for at least one balance: 2026-12-24.';
+  assert.ok(bank.find(production, 'Text', cached));
+  assert.ok(bank.find(production, 'Text', recorded));
+  assert.ok(bank.find({ ...production, item: { ...production.item, last_balance_refreshed_at: null } }, 'Text', cached));
+  assert.equal(bank.find({ ...production, timeZone: undefined }, 'Text', recorded), undefined);
+  assert.ok(bank.find(sandbox, 'Text', testData));
+  assert.ok(bank.find(sandbox, 'Text', recorded));
+  assert.equal(bank.find(sandbox, 'Text', cached), undefined);
+  assert.ok(bank.find(props, 'Text', unknown));
+  assert.ok(bank.find({ ...production, showOwnerDetails: false }, 'Text', unknown));
+  assert.equal(bank.find({ ...production, showOwnerDetails: false }, 'Text', cached), undefined);
 });
 const review = { id: 'bank-review', state: 'pending', kind: 'transfer_removal' };
 const disconnected = { removed: true, mode: 'keep', accountsKept: 1, accountsRemoved: 0 };
@@ -281,6 +296,7 @@ test('a failed Plaid list leaves plain Import available without an outstanding e
   const refetch = (options) => refetches.push(options);
   bank.reads.set('profile', { isSuccess: true, data: { id: 'reader', household_id: 'household' } });
   bank.reads.set('plaid-items', { isSuccess: true, isFetching: true, isFetchedAfterMount: false, data: [], refetch });
+  assert.ok(bank.find(props, 'Text', 'Manual tracking and statement imports are free.'));
   assert.equal(bank.find(props, 'Button', 'Import statements').disabled, true);
   assert.deepEqual(refetches, [{ cancelRefetch: false }]);
 
@@ -288,6 +304,7 @@ test('a failed Plaid list leaves plain Import available without an outstanding e
     bank.reads.set('plaid-items', { ...failure, isFetchedAfterMount: true, refetch });
     const fallback = bank.find(props, 'Button', 'Import statements');
     assert.equal(fallback.disabled, false);
+    assert.ok(bank.find(props, 'Text', 'Manual tracking and statement imports are free.'));
     bank.setFocused(false);
     fallback.onPress();
     bank.setFocused(true);
@@ -476,6 +493,7 @@ test('Bank Settings keeps imports behind review when enrollment paused after Lin
   staleImport.onPress();
   assert.deepEqual(bank.routes, []);
   assert.equal(action('Import statements').disabled, true);
+  assert.ok(bank.find(props, 'Text', 'Manual tracking and statement imports are free.'));
   bank.setStatusReply(async () => 'pending');
   action('Check bank connections').onPress();
   await flush();
