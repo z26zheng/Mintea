@@ -1973,6 +1973,12 @@ service and the browser are both on loopback. Keep it out of releases.
 
 ## Delivery settings
 
+Follow the [customer email release plan](roadmap/P11-notifications.md#customer-email-release-plan).
+Verify [Auth and security messages](AUTH_EMAIL.md) before public signup.
+Keep alert scheduling and welcome delivery off until their separate
+checks pass. Confirm who sends each required payment or transfer notice
+before enabling the corresponding service.
+
 Keep notification email paused during the upgrade. After verifying the
 sending domain, feedback signature, suppression and test recipient, configure
 `RESEND_API_KEY` and `EMAIL_FROM` in the Edge environment. Dispatch requires

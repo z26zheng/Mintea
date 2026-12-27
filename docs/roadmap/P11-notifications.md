@@ -14,8 +14,89 @@ out of the delivery queue. An account security email follows the separate
 Supabase Auth configuration.
 
 Email checks use log-only delivery. Native push is implemented locally
-and disabled by default. Hosted scheduling, provider bounce and complaint
-handling, physical-device delivery and retention rules require separate work.
+and disabled by default. Signed bounce and complaint handling exists locally.
+Hosted scheduling, provider verification, physical-device delivery and
+retention rules require separate work.
+
+## Customer email release plan
+
+The December 27 audit found six Auth templates, one welcome message, one
+general alert and one weekly reminder. The previous dispatcher deduplicated
+each event but could process 25 different emails for one person in a batch.
+Custom Auth SMTP, product scheduling and delivery to real inboxes are
+unverified. The [release sequence](../PRODUCT_ROADMAP.md#before-release--customer-email)
+makes each channel prove its own readiness.
+
+### What reaches the inbox
+
+| Customer event | Sender and timing | Release work |
+|---|---|---|
+| Confirm signup, reset a password, accept an Auth invite or change a sign-in address | Supabase Auth sends the requested action promptly. Secure email changes need both confirmations. Respect request rate limits, expiry and intentional resends. | Six local templates include these four requests. Verify secure links and both confirmation orders on the approved site and signed apps. |
+| Password or email changed | Supabase Auth sends one security notice to each required address after a verified change. Keep recovery and support easy to find. | Verify both provider switches and previous-address delivery for email changes before Free. |
+| Family invitation, sensitive access change, account deletion requested or completed | Confirm the actual state to the affected person. A request and a completed deletion are distinct events. An optional Family activity reminder cannot substitute for a necessary access notice. | Before Free, map what is confirmed in app, what requires email and the approved recipient and retention period. Never retain a deleted profile just to send a follow-up. Check revoked and expired invitations. |
+| Purchase, renewal, payment failure, trial or price change if offered, cancellation, refund | Use the verified seller's receipt or notice from Stripe, Apple or Google. Add a Mintea notice only for a required event the seller does not cover. Send to the payer. | Before sales, verify delivery, amounts, tax, effective dates and remedy against each enabled provider. One failure notice per unresolved episode except required reminders. Test recovery, delayed approval, grace and charge reversals. |
+| Transfer consent, scheduled debit or change, completion, failure, cancellation or return | The designated provider or Mintea confirms each required state transition to the authorized person. A submitted transfer has not settled. | Before transfers, verify required lead times, reversals and delivery evidence with the provider. Include mandated disclosures. |
+| Credit consent, report readiness, assistance authorization and service outcome | Use provider-required notices and one private status change when action is needed. Open the signed-in record for reports, terms and supporting evidence. | Before each service, test refusal, withdrawal, revocation, disputes and support. No score or financial details in a preview. |
+| Optional alert or weekly review | Mintea sends only for explicitly selected topics and within the shared limits below. | Verify the dispatcher, preferences, unsubscribe and feedback before enabling scheduling. |
+| Welcome and everyday purchases | Show setup in the product. Imports, balance changes, ordinary purchases, bill reminders and amount thresholds stay in the app. | Keep [standalone welcome mail](../WELCOME_EMAIL.md) off for launch. No inactivity campaign, upsell, daily summary or onboarding series. |
+
+Requested actions, essential security notices and required financial
+communications are independent of optional preferences and volume limits.
+Use the authoritative event ID, state transition, intended recipient and
+sender to deduplicate retries. A provider webhook is evidence to reconcile,
+never a reason by itself to email the customer. A ledger entry imported
+from a bank is different from a transfer Mintea initiated.
+
+### Optional mail budget
+
+- Start with **zero** optional email. Offer connection health, budget,
+  Family activity and weekly review individually. Turning off all alert
+  emails keeps in-app choices, push permissions and account mail intact.
+- A weekly-only reader gets at most one review per household week,
+  eligible from Monday 9 a.m. household time. All four topics together
+  share **one email in any 24 hours and three in any 168 hours per
+  recipient**. These are ceilings. An empty queue sends nothing.
+- Recheck the latest consent, address, household, source version,
+  quiet hours, provider suppression and read, snooze or dismissal state
+  before handing off. A quiet period waits. Once a limit is reached,
+  keep further items in Alerts according to the reader's preferences.
+  Never build a queue of catch-up emails.
+- Count an uncertain handoff conservatively. A retry must use the same
+  delivery key inside the provider's safe window. A new problem,
+  renewed opt-in or change of household does not reset a personal limit.
+- Include a visible preferences link and a one-click unsubscribe for
+  optional mail. Verify that link scanners cannot change consent with
+  a GET. Never put unsubscribe controls on a password reset.
+
+### How to sign off
+
+1. **Current candidate.** Use one recognizable sender, a clear subject
+   and preview, one main action and a specific recovery or support path.
+   Test narrow and wide widths, large text, images off, accessible links
+   and contrast. Test the plain text alternative for product messages.
+   Keep action tokens out of previews and logs. Turn tracking off.
+2. **Before Free.** Follow [Auth verification](../AUTH_EMAIL.md) in
+   controlled external inboxes. Check SPF, DKIM and DMARC alignment,
+   support replies, expired and reused links and unexpected changes.
+   Compare Gmail, Apple Mail and Outlook on phone and desktop.
+   Pause signup if essential mail fails. Keep recovery available.
+3. **Before optional scheduling.** Rehearse a backlog of 25, concurrent
+   runs, an interrupted handoff, a cap boundary, daylight saving, a
+   topic change, an address change, a Family exit, a complaint and a
+   hard bounce. Check that a handled push or inbox item gets no reminder.
+   Verify the same choices on web, iOS and Android. Rehearse stopping the
+   scheduler without stopping Auth.
+4. **Before enabling each money service.** Record the event, required
+   timing, authoritative sender, deduplication key and support owner.
+   Use fictional receipts to check duplicate and late webhooks against
+   purchase history. Block the service on any missing mandatory notice.
+5. **First controlled cohort.** Review aggregate handoffs, delivery
+   failures, oldest unsent essential event, suppressions by reason,
+   opt-outs, complaints and duplicate reports daily for the first week,
+   then weekly. Compare cost with the [operating budget](../OPERATING_COSTS.md).
+   A wrong-recipient message, duplicate required receipt or cap breach
+   stops the affected channel for investigation. Never collect opens,
+   customer inbox contents or links to measure engagement.
 
 ### Follow a bill reminder
 
