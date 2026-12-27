@@ -108,7 +108,9 @@ test('the production deployment entry point prints only safe command and provide
         ], {
           cwd: new URL('../', import.meta.url), encoding: 'utf8', timeout: 10_000,
           env: {
-            PATH: directory, TMPDIR: directory, GITHUB_SHA: 'a'.repeat(40), MINTEA_RECOVERY_REVISION: 'a'.repeat(40),
+            PATH: directory + ':/usr/bin:/bin', TMPDIR: directory, GITHUB_SHA: 'a'.repeat(40),
+            MINTEA_RECOVERY_REVISION: 'a'.repeat(40),
+            GITHUB_EVENT_NAME: 'push', GITHUB_RUN_ATTEMPT: '1', GITHUB_REF: 'refs/heads/main',
             SUPABASE_ACCESS_TOKEN: 'PRIVATE_ACCESS_TOKEN', DEPLOY_OUTPUT_SCENARIO: scenario,
           },
         });
@@ -116,6 +118,91 @@ test('the production deployment entry point prints only safe command and provide
         assert.equal(result.status, 1);
         assert.doesNotMatch(result.stdout + result.stderr, /PRIVATE_/);
         assert.equal(result.stderr.split('\n')[0], expected);
+      });
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('the initial workflow step only skips a verified superseded main push', async (t) => {
+  const workflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const rollout = workflow.split('\n        id: rollout\n')[1];
+  const [, commands] = rollout.match(/^ {8}run: \|\n((?: {10}[^\n]*\n)+)/m);
+  const directory = mkdtempSync(join(tmpdir(), 'mintea-rollout-guard-'));
+  const output = join(directory, 'output');
+  const checkout = 'a'.repeat(40);
+  const remote = 'b'.repeat(40);
+  const mainRef = revision => revision + '\trefs/heads/main\n';
+
+  try {
+    writeFileSync(join(directory, 'git'), `#!/bin/sh
+case "$*" in
+  'ls-remote --exit-code origin refs/heads/main')
+    printf '%b' "$MOCK_REMOTE"
+    exit "$MOCK_REMOTE_EXIT"
+    ;;
+  'rev-parse HEAD')
+    printf '%b' "$MOCK_CHECKOUT"
+    exit "$MOCK_CHECKOUT_EXIT"
+    ;;
+  *) exit 99 ;;
+esac
+`, { mode: 0o700 });
+    writeFileSync(join(directory, 'node'), `#!/bin/sh
+[ "$*" = scripts/deploy-backend.mjs ] || exit 99
+printf '%s\\n' 'deployed=true' >> "$GITHUB_OUTPUT"
+`, { mode: 0o700 });
+
+    const run = overrides => {
+      writeFileSync(output, '');
+      const result = spawnSync('/bin/sh', ['-e', '-c', commands], {
+        cwd: new URL('../', import.meta.url), encoding: 'utf8', timeout: 5_000,
+        env: {
+          PATH: directory + ':/usr/bin:/bin', GITHUB_OUTPUT: output,
+          GITHUB_EVENT_NAME: 'push', GITHUB_RUN_ATTEMPT: '1', GITHUB_REF: 'refs/heads/main',
+          MOCK_REMOTE: mainRef(remote), MOCK_CHECKOUT: checkout + '\n',
+          MOCK_REMOTE_EXIT: '0', MOCK_CHECKOUT_EXIT: '0', ...overrides,
+        },
+      });
+      assert.ifError(result.error);
+      return { ...result, output: readFileSync(output, 'utf8') };
+    };
+
+    await t.test('current main invokes the deployer', () => {
+      const result = run({ MOCK_REMOTE: mainRef(checkout) });
+      assert.equal(result.status, 0);
+      assert.equal(result.output, 'deployed=true\n');
+    });
+
+    await t.test('superseded first-attempt push reports no backend publication', () => {
+      const result = run({});
+      assert.equal(result.status, 0);
+      assert.match(result.stdout, /::notice title=Backend deploy skipped::This push was superseded/);
+      assert.equal(result.output, 'deployed=false\n');
+    });
+
+    for (const [name, overrides, expected] of [
+      ['a manual dispatch', { GITHUB_EVENT_NAME: 'workflow_dispatch' }, /no longer the current main/],
+      ['a push rerun', { GITHUB_RUN_ATTEMPT: '2' }, /no longer the current main/],
+      ['a push to another ref', { GITHUB_REF: 'refs/heads/other' }, /no longer the current main/],
+      ['a failed ref lookup', { MOCK_REMOTE_EXIT: '3' }, /Could not verify/],
+      ['missing main', { MOCK_REMOTE: '', MOCK_REMOTE_EXIT: '2' }, /Could not verify/],
+      ['an invalid remote SHA', { MOCK_REMOTE: mainRef('x'.repeat(40)) }, /Could not verify/],
+      ['a NUL byte in the remote SHA', { MOCK_REMOTE: mainRef(remote + '\\000') }, /Could not verify/],
+      ['an unexpected remote ref', { MOCK_REMOTE: remote + '\trefs/heads/other\n' }, /Could not verify/],
+      ['multiple remote lines', { MOCK_REMOTE: mainRef(remote) + '\n' }, /Could not verify/],
+      ['an incomplete remote line', { MOCK_REMOTE: mainRef(remote).trimEnd() }, /Could not verify/],
+      ['a failed checkout lookup', { MOCK_CHECKOUT_EXIT: '3' }, /Could not read/],
+      ['an invalid checkout SHA', { MOCK_CHECKOUT: 'abcd\n' }, /Could not read/],
+      ['a NUL byte in the checkout SHA', { MOCK_CHECKOUT: checkout + '\\000\n' }, /Could not read/],
+    ]) {
+      await t.test(name + ' must fail before deployment', () => {
+        const result = run(overrides);
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, expected);
+        assert.equal(result.output, '');
+        assert.doesNotMatch(result.stdout, /::notice/);
       });
     }
   } finally {
