@@ -42,7 +42,9 @@ test('pricing searches open the free-use answer in Help on web and mobile', () =
     'How much is Mintea?', 'Is Mintea free or paid?', 'Does Mintea have a free plan?', 'Does Mintea charge?',
     'Do I need a credit card?', 'Can I sign up without a payment card?', 'Mintea subscription', 'Mintea Free',
     'What’s my Mintea plan?', 'Does Mintea renew automatically?', 'Am I paying for Mintea?',
-    'How do I cancel my Mintea subscription?', 'Mintea billing', 'How can I cancel my Mintea trial?']) {
+    'How do I cancel my Mintea subscription?', 'Mintea billing', 'How can I cancel my Mintea trial?',
+    'Billing', 'my billing details', 'billing settings', 'plan and billing', 'How do I manage billing?',
+    'Stop my Mintea subscription', 'End my Mintea subscription', 'cancel my Mintea membership']) {
     assert.equal(guideResults('help', query)[0], topic, query);
     assert.equal(guideResults('help', query, false)[0], topic, query);
     for (const native of [false, true]) {
@@ -152,7 +154,8 @@ test('bill and bank cost searches keep their existing results', () => {
     assert.equal(searchWorkspaceCommands('bank fee', native)[0]?.id, 'import');
     for (const query of ['tracked subscription prices', 'bank fees', 'Where can I get a free credit score without a credit card?',
       'Get a free credit report', 'Do I need a credit card for SimpleFIN?', 'Can I connect my bank without Plaid?',
-      'Manage bank connections', 'transaction rules']) {
+      'Manage bank connections', 'transaction rules', 'billing error', 'billing cycle', 'cancel my subscription',
+      'Cancel my internet subscription', 'phone bill', 'SimpleFIN billing']) {
       assert.ok(!guideResults('help', query).some(({ id }) => id === 'pricing'), query);
       assert.ok(!searchWorkspaceCommands(query, native).some(({ id }) => id === 'pricing-guide'), query);
       assert.ok(!searchSettings(query, native).some(({ id }) => id === 'mintea-free'), query);

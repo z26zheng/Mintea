@@ -5,6 +5,7 @@ import { setImmediate as flush } from 'node:timers/promises';
 import test from 'node:test';
 import ts from 'typescript';
 
+import { createAccountAccessMonitor } from '../apps/mintea/lib/accountAccess.ts';
 import { createWebPlaidLauncher, loadPlaidWeb } from '../apps/mintea/lib/webPlaidLink.ts';
 import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
 import siteUrl from '../apps/mintea/lib/siteUrl.js';
@@ -181,15 +182,22 @@ test('only resuming a bank return sends the full received URI to the SDK', async
 const connectSource = await readFile(new URL('../apps/mintea/lib/usePlaidConnect.ts', import.meta.url), 'utf8');
 const { outputText: connectCode } = ts.transpileModule(connectSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
 
-function connectFixture({ createLinkToken, platform = 'web', mfaStatus = 'ready', plaidIosLink }) {
+function connectFixture({ createLinkToken, exchangePublicToken, monitor, platform = 'web', mfaStatus = 'ready', plaidIosLink }) {
   const updates = [];
   const headers = [];
   let current = true;
   const sessionScope = {};
+  const authListeners = new Set();
   let session = { user: { id: 'reader' }, access_token: 'first-bearer', session_id: 'original-login' };
   let readHousehold = async () => ({ data: { household_id: 'household' }, error: null });
   const client = {
-    auth: { getSession: async () => ({ data: { session }, error: null }) },
+    auth: {
+      getSession: async () => ({ data: { session }, error: null }),
+      onAuthStateChange(listener) {
+        authListeners.add(listener);
+        return { data: { subscription: { unsubscribe: () => authListeners.delete(listener) } } };
+      },
+    },
     from: () => ({ select: () => ({ eq: () => ({
       setHeader: (...args) => {
         headers.push(args);
@@ -208,10 +216,11 @@ function connectFixture({ createLinkToken, platform = 'web', mfaStatus = 'ready'
     'react-native': { Platform: { OS: platform } },
     'expo-constants': { __esModule: true, default: { expoConfig: { extra: { plaidIosLink } } } },
     '@tanstack/react-query': {
-      useQueryClient: () => ({}),
+      useQueryClient: () => ({ invalidateQueries: async () => {} }),
       useQuery: () => ({ data: { id: 'reader', household_id: 'household' } }),
     },
-    '@mintea/core': { EdgeFunctionResponseError, EdgeFunctionTransportError, profileQuery: () => ({}), createLinkToken, fetchPlaidExchangeStatus: async () => 'none' },
+    '@mintea/core': { EdgeFunctionResponseError, EdgeFunctionTransportError, profileQuery: () => ({}),
+      createLinkToken, exchangePublicToken, fetchPlaidExchangeStatus: async () => 'none', queryKeys: { plaidItems: ['plaid-items'] } },
     './auth': { useAuth: () => ({ client, session, sessionScope, mfaStatus, isCurrentSession: () => current }) },
     './authSession': { localSessionId: (candidate) => candidate.session_id },
     './requestDeadline': deadlines,
@@ -219,13 +228,152 @@ function connectFixture({ createLinkToken, platform = 'web', mfaStatus = 'ready'
   };
   const exports = {};
   new Function('require', 'exports', connectCode)((id) => modules[id], exports);
+  const read = () => exports.usePlaidConnect(monitor && { monitor, ...monitor.getSnapshot() });
   return {
-    hook: exports.usePlaidConnect(), read: exports.usePlaidConnect, review: exports.usePlaidExchangeReview, updates, headers,
-    replaceSession(next) { session = next; },
+    hook: read(), read, review: exports.usePlaidExchangeReview, updates, headers, authListeners,
+    replaceSession(next) {
+      session = next;
+      for (const listener of authListeners) listener(next ? 'SIGNED_IN' : 'SIGNED_OUT', next);
+    },
     retire() { current = false; },
     holdHousehold(promise) { readHousehold = () => promise; },
   };
 }
+
+async function nativeOAuthFixture(platform, onExchange, linkLifetime = 300_000) {
+  const original = 'original-account-access';
+  let read = () => Promise.resolve(original);
+  const monitor = createAccountAccessMonitor({ initialCache: {}, read: () => read(), replaceCache: () => ({}) });
+  await monitor.activate();
+  const sends = [];
+  const view = connectFixture({
+    platform, monitor,
+    createLinkToken: async (_, options) => ({
+      linkToken: 'link-production-fixture',
+      expiration: new Date(Date.now() + linkLifetime).toISOString(),
+      ...(platform === 'ios' ? { iosRedirectUri: options.iosRedirectUri } : {}),
+    }),
+    exchangePublicToken: async (_, request) => {
+      sends.push(request);
+      return onExchange(sends.length);
+    },
+  });
+  assert.equal(await view.hook.begin(), 'link-production-fixture');
+  return {
+    ...view, monitor, sends,
+    foreground() {
+      monitor.pause();
+      const access = Promise.withResolvers();
+      read = () => access.promise;
+      const checked = monitor.activate();
+      return async (fingerprint = original) => {
+        access.resolve(fingerprint);
+        await checked;
+      };
+    },
+  };
+}
+
+const confirmationPending = () => new EdgeFunctionResponseError('private 409 response', 409, 'PLAID_LINK_CONFIRMATION_PENDING');
+
+test('native OAuth success keeps the exact retry when original access clears during or after authorization', async () => {
+  for (const platform of ['ios', 'android']) {
+    const view = await nativeOAuthFixture(platform, async count => {
+      if (count === 1) throw confirmationPending();
+      return { itemId: 'fixture-item' };
+    });
+    const ready = view.foreground();
+    const authorization = Promise.withResolvers();
+    const options = { phoneNumber: '+15555550123' };
+    const completed = view.hook.complete('fictional-native-public-token', options, () => authorization.promise);
+    if (platform === 'ios') await ready();
+    authorization.resolve('first-bearer');
+    await flush();
+    if (platform === 'android') {
+      assert.deepEqual(view.sends, []);
+      assert.equal(view.authListeners.size, 1);
+      await ready();
+    }
+    assert.equal(await completed, null);
+    const { review, store } = view.review();
+    assert.equal(review.phase, 'awaiting-confirmation');
+    assert.equal(view.authListeners.size, 0);
+    assert.equal((await view.read().retryConfirmation(review, () => true)).itemId, 'fixture-item');
+    const exact = { publicToken: 'fictional-native-public-token', ...options };
+    assert.deepEqual(view.sends, [exact, { action: 'continue-link', ...exact }]);
+    assert.equal(store.read(), null);
+    assert.doesNotMatch(JSON.stringify(view.updates), /fictional-native-public-token|private 409 response/);
+  }
+});
+
+test('native OAuth drops the original result if the foreground scope changes or the login is replaced', async () => {
+  for (const changed of ['revision', 'reader', 'same-reader login']) {
+    const view = await nativeOAuthFixture('ios', () => assert.fail('must not exchange a stale token'));
+    const ready = view.foreground();
+    const completed = view.hook.complete('retired-public-token', {}, () => view.hook.readActiveToken(true));
+    await flush();
+    assert.equal(view.authListeners.size, 1);
+    if (changed === 'revision') {
+      await ready('changed-account-access');
+    } else {
+      view.replaceSession({ user: { id: changed === 'reader' ? 'another-reader' : 'reader' },
+        access_token: 'replacement', session_id: 'replacement-login' });
+      assert.equal(await completed, null, 'auth changes retire the candidate while the monitor is still checking');
+      await ready();
+    }
+    assert.equal(await completed, null);
+    assert.deepEqual(view.sends, []);
+    assert.equal(view.authListeners.size, 0);
+    assert.equal(view.review().review, null);
+  }
+});
+
+test('a native confirmation reply waits for the original scope to clear a subsequent foreground check', async () => {
+  const response = Promise.withResolvers();
+  const view = await nativeOAuthFixture('ios', count => count === 1 ? response.promise : { itemId: 'fixture-item' });
+  const completed = view.hook.complete('retryable-native-token', {}, () => view.hook.readActiveToken(true));
+  await flush();
+  assert.deepEqual(view.sends, [{ publicToken: 'retryable-native-token' }]);
+  const ready = view.foreground();
+  response.reject(confirmationPending());
+  await flush();
+  assert.equal(view.review().review.phase, 'exchanging');
+  await ready();
+  assert.equal(await completed, null);
+  const { review } = view.review();
+  assert.equal(review.phase, 'awaiting-confirmation');
+  assert.equal((await view.read().retryConfirmation(review, () => true)).itemId, 'fixture-item');
+  assert.deepEqual(view.sends[1], { action: 'continue-link', publicToken: 'retryable-native-token' });
+});
+
+test('native OAuth access verification spends the original two-minute window', async (t) => {
+  const initial = Date.now();
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: initial });
+  const view = await nativeOAuthFixture('ios', async () => { throw confirmationPending(); }, 2_000);
+  view.monitor.pause();
+  const completed = view.hook.complete('expiring-public-token', {}, () => view.hook.readActiveToken(true));
+  await flush();
+  assert.deepEqual(view.sends, []);
+  t.mock.timers.tick(119_999);
+  await view.monitor.activate();
+  assert.equal(await completed, null);
+  const { review, store } = view.review();
+  assert.equal(review.phase, 'awaiting-confirmation');
+  t.mock.timers.tick(1);
+  assert.equal(await view.read().retryConfirmation(review, () => true), null);
+  assert.equal(store.read().phase, 'unconfirmed');
+  assert.equal(view.sends.length, 1);
+
+  const stalled = await nativeOAuthFixture('android', () => assert.fail('must not exchange an expired token'));
+  stalled.monitor.pause();
+  const expired = stalled.hook.complete('expired-without-access', {}, () => stalled.hook.readActiveToken(true));
+  await flush();
+  t.mock.timers.tick(120_000);
+  assert.equal(await expired, null);
+  await stalled.monitor.activate();
+  assert.deepEqual(stalled.sends, []);
+  assert.equal(stalled.authListeners.size, 0);
+});
 
 test('the enrollment pause blocks new Link tokens on web, iOS and Android while reconnect still works', async () => {
   for (const platform of ['web', 'ios', 'android']) {
