@@ -3,8 +3,8 @@ import { Platform, Pressable, Text, TextInput, View } from 'react-native';
 import * as Linking from 'expo-linking';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  createFamilyInvitation, fetchProfile, renameFamily, revokeFamilyInvitation, updateFamilyMemberRole,
-  type FamilyWorkspace,
+  createFamilyInvitation, fetchProfile, renameFamily, revokeFamilyInvitation, updateReviewedFamilyMemberRole,
+  type FamilyMemberRoleReview, type FamilyWorkspace,
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
@@ -19,7 +19,7 @@ type OwnerAction =
   | { kind: 'name'; name: string }
   | { kind: 'invite'; email: string }
   | { kind: 'revoke'; id: string; email: string }
-  | { kind: 'role'; userId: string; name: string; role: 'owner' | 'member' };
+  | ({ kind: 'role'; name: string } & FamilyMemberRoleReview);
 type Review = Exclude<OwnerAction, { kind: 'name' }>;
 type GeneratedInvite = { id: string; email: string; expiresAt: string; link: string; isCurrent: () => boolean };
 type OwnerRequest = { action: OwnerAction; isCurrent: () => boolean };
@@ -92,10 +92,12 @@ export function FamilyPeople({ workspace, readerId, checking, section, afterMemb
   const [invite, setInvite] = useState<GeneratedInvite | null>(null);
   const [showLink, setShowLink] = useState(false);
   const householdId = workspace.household.id;
-  const ownerScope = useMemo(() => ({}), [householdId, readerId, sessionScope]);
+  const owner = workspace.members.find((member) => member.user_id === readerId && member.role === 'owner');
+  const actorMembershipToken = owner?.membership_token;
+  const ownerScope = useMemo(() => ({}), [householdId, readerId, actorMembershipToken, sessionScope]);
   const ownerView = useRef(ownerScope);
   ownerView.current = ownerScope;
-  const isOwner = workspace.members.some((member) => member.user_id === readerId && member.role === 'owner');
+  const isOwner = Boolean(owner);
   const invites = isOwner ? workspace.invitations.filter((invitation) =>
     invitation.household_id === householdId && Date.parse(invitation.expires_at) > Date.now()) : [];
   const availableInvite = !checking && invite?.isCurrent() && invites.some(({ id }) => invite.id === id) ? invite : null;
@@ -118,7 +120,7 @@ export function FamilyPeople({ workspace, readerId, checking, section, afterMemb
         case 'revoke':
           return { notice: await revokeFamilyInvitation(client, action.id) ? 'Invitation revoked.' : 'Invitation no longer available.' };
         case 'role':
-          await updateFamilyMemberRole(client, { userId: action.userId, role: action.role });
+          await updateReviewedFamilyMemberRole(client, action);
           return { notice: 'Family role updated.' };
       }
     },
@@ -199,9 +201,12 @@ export function FamilyPeople({ workspace, readerId, checking, section, afterMemb
                     {member.display_name && member.display_name !== member.email ? <Text className={`${detail} web:[overflow-wrap:anywhere]`}>{member.email}</Text> : null}
                   </View>
                   <Badge label={member.role === 'owner' ? 'Owner' : 'Member'} tone={member.role === 'owner' ? 'accent' : 'neutral'} />
-                  {isOwner && !self ? (
+                  {actorMembershipToken && !self ? (
                     <Pressable accessibilityRole="button" accessibilityLabel={`Make ${name} ${next === 'owner' ? 'an owner' : 'a member'}`} disabled={busy}
-                      onPress={() => openReview({ kind: 'role', userId: member.user_id, name, role: next })} className={focus}>
+                      onPress={() => openReview({
+                        kind: 'role', name, householdId, actorMembershipToken, userId: member.user_id,
+                        targetMembershipToken: member.membership_token, expectedRole: member.role, role: next,
+                      })} className={focus}>
                       <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">Change role</Text>
                     </Pressable>
                   ) : null}

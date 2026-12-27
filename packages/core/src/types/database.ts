@@ -204,6 +204,8 @@ export type FamilyMemberRow = {
   joined_at: string;
 };
 
+export type ReviewableFamilyMemberRow = FamilyMemberRow & { membership_token: string };
+
 export type FamilyJoinBlocker =
   | 'financial_activity' | 'bank_connections' | 'transaction_settings' | 'budget_plans'
   | 'tag_plans' | 'orphan_tag_plans' | 'family_goals' | 'bill_plans' | 'retained_records'
@@ -2809,6 +2811,10 @@ export type Database = {
         Args: Record<string, never>;
         Returns: FamilyMemberRow[];
       };
+      get_reviewable_family_members: {
+        Args: { p_household_id: string };
+        Returns: ReviewableFamilyMemberRow[];
+      };
       create_family_invitation: {
         Args: { p_email: string; p_role?: 'member' };
         Returns: FamilyInvitationResult[];
@@ -2824,6 +2830,17 @@ export type Database = {
       update_family_member_role: {
         Args: { p_user_id: string; p_role: HouseholdRole };
         Returns: Array<{ user_id: string; role: HouseholdRole }>;
+      };
+      update_reviewed_family_member_role: {
+        Args: {
+          p_household_id: string;
+          p_actor_membership_token: string;
+          p_user_id: string;
+          p_target_membership_token: string;
+          p_expected_role: HouseholdRole;
+          p_role: 'owner' | 'member';
+        };
+        Returns: Array<{ user_id: string; role: 'owner' | 'member' }>;
       };
       accept_family_invitation: {
         Args: { p_token: string };

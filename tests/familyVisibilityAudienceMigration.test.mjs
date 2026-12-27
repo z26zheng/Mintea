@@ -83,9 +83,11 @@ test('the Family visibility release advances only its predecessor and rejects al
   await assert.rejects(db.exec(migrationSql), /previous Mintea backend contract/);
   assert.equal((await preview(db, owner, home, [cash]))[0].audience_key, member);
   await db.query('update mintea_deploy.backend set contract = $1, revision = $2 where singleton', ['20261228064000', 'a'.repeat(40)]);
-  await upgrade();
-  assert.deepEqual(await rows(db, 'select contract, revision from mintea_deploy.backend where singleton'),
-    [{ contract: familyVisibilityRelease, revision: null }]);
+  await upgrade(async (path) => {
+    if (!path.startsWith(familyVisibilityRelease)) return;
+    assert.deepEqual(await rows(db, 'select contract, revision from mintea_deploy.backend where singleton'),
+      [{ contract: familyVisibilityRelease, revision: null }]);
+  });
 
   await db.exec('create schema supabase_migrations; create table supabase_migrations.schema_migrations (version text primary key)');
   await db.query('insert into supabase_migrations.schema_migrations values ($1)', [familyVisibilityRelease]);

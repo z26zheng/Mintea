@@ -109,17 +109,22 @@ test('loopback browser invitations require isolated Auth or an exact preview set
   assert.equal(authFlow.readFamilyInvitationInput(link, { previewOrigin: localBrowser }), token);
 });
 
-function invitationEditor() {
+function familyOwnerEditor() {
   const exports = {};
   const nodes = (tree) => Array.isArray(tree) ? tree.flatMap(nodes) : tree?.props ? [tree, ...nodes(tree.props.children)] : [];
   const node = (type, props) => ({ type, props });
   const slots = [];
   const opened = [];
   const requests = [];
+  const roleChanges = [];
   const refreshes = [];
   let cursor = 0;
   let sessionScope = {};
-  const workspace = { household: { id: 'home' }, members: [{ user_id: 'owner', role: 'owner' }], invitations: [] };
+  const workspace = {
+    household: { id: 'home' },
+    members: [{ user_id: 'owner', role: 'owner', email: 'owner@example.test', membership_token: 'owner-token' }],
+    invitations: [],
+  };
   function useState(initial) {
     const index = cursor++;
     if (!(index in slots)) slots[index] = initial;
@@ -136,11 +141,15 @@ function invitationEditor() {
     'expo-linking': {
       createURL: () => 'mintea://family/accept?token=fixture', openURL: async (url) => { opened.push(url); },
     },
-    '@mintea/core': { fetchProfile: async () => ({ id: 'owner', household_id: 'home' }), createFamilyInvitation: (_client, email) => {
-      const reply = Promise.withResolvers();
-      requests.push({ ...reply, email });
-      return reply.promise;
-    } },
+    '@mintea/core': {
+      fetchProfile: async () => ({ id: 'owner', household_id: 'home' }),
+      createFamilyInvitation: (_client, email) => {
+        const reply = Promise.withResolvers();
+        requests.push({ ...reply, email });
+        return reply.promise;
+      },
+      updateReviewedFamilyMemberRole: async (_client, review) => { roleChanges.push(review); },
+    },
     '@tanstack/react-query': {
       useQueryClient: () => ({ invalidateQueries: async () => { refreshes.push('family'); } }),
       useMutation: ({ mutationFn, onSuccess, onError, onSettled }) => ({ mutate: (request) => {
@@ -157,13 +166,13 @@ function invitationEditor() {
   };
   new Function('require', 'exports', 'process', outputText)((id) => modules[id] ?? {}, exports, { env: {} });
   return {
-    opened, requests, refreshes, workspace,
+    opened, requests, roleChanges, refreshes, workspace,
     switchSession() { sessionScope = {}; },
-    render() {
+    render(section = 'invitations') {
       cursor = 0;
-      const tree = nodes(exports.FamilyPeople({ workspace, readerId: 'owner', checking: false, section: 'invitations' }));
+      const tree = nodes(exports.FamilyPeople({ workspace, readerId: 'owner', checking: false, section }));
       return {
-        control: (type, label) => tree.find((entry) => entry.type === type && entry.props.label === label)?.props,
+        control: (type, label) => tree.find((entry) => entry.type === type && (entry.props.label ?? entry.props.accessibilityLabel) === label)?.props,
         copy: tree.filter(({ type }) => type === 'Text').map(({ props }) => [props.children].flat().join('')).join(' '),
       };
     },
@@ -172,7 +181,7 @@ function invitationEditor() {
 
 test('owners send their own invitation draft and a previous login cannot reveal its private link', async () => {
   for (const switched of [false, true]) {
-    const editor = invitationEditor();
+    const editor = familyOwnerEditor();
     editor.render().control('Field', 'Email address').onChangeText('recipient@example.test');
     editor.render().control('Button', 'Create invitation').onPress();
     await settle();
@@ -202,4 +211,22 @@ test('owners send their own invitation draft and a previous login cannot reveal 
       assert.equal(editor.opened.length, 1);
     }
   }
+});
+
+test('Family People sends the membership and prior role shown when the confirmation opened', async () => {
+  const editor = familyOwnerEditor();
+  const target = { user_id: 'target', email: 'member@example.test', role: 'member', membership_token: 'target-token' };
+  editor.workspace.members.push(target);
+  editor.render('people').control('Pressable', 'Make member@example.test an owner').onPress();
+  editor.workspace.members[1] = { ...target, role: 'owner', membership_token: 'rejoined-token' };
+  editor.render('people').control('Button', 'Make owner').onPress();
+  await settle();
+
+  const [review] = editor.roleChanges;
+  assert.equal(review.householdId, 'home');
+  assert.equal(review.actorMembershipToken, 'owner-token');
+  assert.equal(review.userId, 'target');
+  assert.equal(review.targetMembershipToken, 'target-token');
+  assert.equal(review.expectedRole, 'member');
+  assert.equal(review.role, 'owner');
 });
