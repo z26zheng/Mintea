@@ -11,11 +11,13 @@ import {
 import {
   createLinkToken,
   EdgeFunctionResponseError,
+  EdgeFunctionTransportError,
   exchangePublicToken,
   fetchPlaidExchangeStatus,
   finishSavedPlaidAuthorization,
   plaidConnectionRefreshFeedback,
   profileQuery,
+  queryKeys,
   reviewSavedPlaidAuthorization,
   syncPlaidItem,
   type ExchangeResponse,
@@ -30,7 +32,7 @@ import {
 import type { useAccountAccess } from './accountAccessBoundary';
 import { useAuth } from './auth';
 import { localSessionId } from './authSession';
-import { withRequestDeadline } from './requestDeadline';
+import { RequestDeadlineError, withRequestDeadline } from './requestDeadline';
 import { httpsSiteOrigin, legacyMinteaOrigin } from './siteUrl.js';
 
 const LINK_PLATFORM: PlaidLinkPlatform =
@@ -49,9 +51,10 @@ function isEnrollmentPause(error: unknown) {
     error.code === 'PLAID_PRODUCTION_ENROLLMENT_PAUSED';
 }
 
-function isLinkConfirmationPending(error: unknown) {
-  return error instanceof EdgeFunctionResponseError && error.status === 409 &&
-    error.code === 'PLAID_LINK_CONFIRMATION_PENDING';
+function permitsExactLinkRetry(error: unknown) {
+  return error instanceof EdgeFunctionTransportError || error instanceof RequestDeadlineError || isEnrollmentPause(error) ||
+    (error instanceof EdgeFunctionResponseError && error.status === 409 &&
+      (error.code === 'PLAID_LINK_CONFIRMATION_PENDING' || error.code === 'PLAID_LINK_EXCHANGE_BUSY'));
 }
 
 function builtInIosRedirectUri(): string | null {
@@ -123,10 +126,11 @@ function createExchangeReview() {
   let current: PlaidExchangeReview | null = null;
   let prior: PlaidExchangeReview | null = null;
   let enrollmentPaused = false;
-  // The credential stays private to the in-memory store. A retry consumes
-  // it before authorization and may restore it only on another no-lease reply.
+  // The credential stays private to the in-memory store. No status read
+  // dispatches it. Each explicit retry must recheck the exact server receipt.
   let confirmation: PendingConfirmation | null = null;
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+  let unsubscribeAccess: (() => void) | undefined;
   let revision = 0;
   const listeners = new Set<() => void>();
   function publish(next: PlaidExchangeReview | null) {
@@ -138,6 +142,8 @@ function createExchangeReview() {
     confirmation = null;
     if (expiryTimer !== undefined) clearTimeout(expiryTimer);
     expiryTimer = undefined;
+    unsubscribeAccess?.();
+    unsubscribeAccess = undefined;
   }
   function expireConfirmation() {
     clearConfirmation();
@@ -147,9 +153,7 @@ function createExchangeReview() {
   function observe(expected: PlaidExchangeReview | null, outcome: PlaidExchangeStatus) {
     if (current !== expected || plaidExchangeReviewBusy(current)) return undefined;
     if (current?.phase === 'awaiting-confirmation') {
-      // A broad status read may see signed Link work without an exchange
-      // receipt. Only the explicit no-lease reply permits our exact retry.
-      if (outcome === 'uncertain') expireConfirmation();
+      // A household status cannot settle or authorize this exact attempt.
       return current;
     }
     const phase = outcome === 'pending' ? 'pending' : outcome === 'uncertain' || current?.phase === 'pending'
@@ -163,9 +167,8 @@ function createExchangeReview() {
     pauseEnrollment() {
       if (enrollmentPaused) return;
       enrollmentPaused = true;
-      // Retire prepared new Link attempts without changing the exchange review.
-      if (current?.phase === 'awaiting-confirmation') expireConfirmation();
-      else publish(current);
+      // Suppress new Links. The original token can still check its receipt.
+      publish(current);
     },
     getRevision: () => revision,
     subscribe(listener: () => void) {
@@ -195,9 +198,12 @@ function createExchangeReview() {
       publish(phase ? { phase } : previous);
     },
     defer(attempt: PlaidExchangeReview, pending: PendingConfirmation) {
-      if (current !== attempt || enrollmentPaused || pending.retries <= 0 || pending.expiresAt <= Date.now()) return false;
+      if (current !== attempt || pending.retries <= 0 || pending.expiresAt <= Date.now()) return false;
       clearConfirmation();
       confirmation = pending;
+      unsubscribeAccess = pending.monitor.subscribe(() => {
+        if (confirmation === pending && pending.monitor.getSnapshot().revision !== pending.revision) expireConfirmation();
+      });
       expiryTimer = setTimeout(() => {
         if (confirmation === pending) expireConfirmation();
       }, pending.expiresAt - Date.now());
@@ -205,7 +211,7 @@ function createExchangeReview() {
       return true;
     },
     retry(expected: PlaidExchangeReview) {
-      if (current !== expected || current.phase !== 'awaiting-confirmation' || !confirmation || enrollmentPaused) return null;
+      if (current !== expected || current.phase !== 'awaiting-confirmation' || !confirmation) return null;
       if (confirmation.expiresAt <= Date.now()) {
         expireConfirmation();
         return null;
@@ -610,7 +616,7 @@ export function usePlaidConnect(access?: AccountAccess | null) {
       // instead of a public token, and no second exchange is needed.
       result = { itemId: options.itemId, institutionName: null, accountsLinked: 0 };
     } else {
-      if (exchange?.isEnrollmentPaused()) {
+      if (!resumed && !prepared && exchange?.isEnrollmentPaused()) {
         if (attempt) exchange.settle(attempt, 'unconfirmed');
         setStatus('idle');
         return null;
@@ -626,29 +632,37 @@ export function usePlaidConnect(access?: AccountAccess | null) {
         setStatus('idle');
         return null;
       }
+      const token = publicToken;
+      const activeAttempt = attempt;
+      const deferRetry = () => {
+        if (!prepared || !confirmationIsCurrent(prepared) || !exchange?.defer(activeAttempt, {
+          ...prepared, publicToken: token, phoneNumber: options.phoneNumber,
+          retries: resumed?.pending.retries ?? confirmationRetryLimit,
+        })) return false;
+        setStatus('awaiting-confirmation');
+        return true;
+      };
+      if (!resumed && exchange?.isEnrollmentPaused()) {
+        if (!deferRetry()) exchange.settle(activeAttempt, 'unconfirmed');
+        return null;
+      }
       setStatus('exchanging');
       try {
-        const token = publicToken;
         result = await withRequestDeadline((signal) => {
           if (resumed && !retryReady()) throw new Error('This bank connection review ended. Check Bank connections.');
           return exchangePublicToken(client, {
+            ...(resumed ? { action: 'continue-link' } : {}),
             publicToken: token,
             ...(options.phoneNumber ? { phoneNumber: options.phoneNumber } : {}),
           }, accessToken, signal);
-        }, 'Could not confirm the Plaid exchange.', PLAID_COMPLETION_REQUEST_MS);
+        }, 'Could not confirm the Plaid exchange.', resumed
+          ? Math.min(PLAID_COMPLETION_REQUEST_MS, Math.max(0, resumed.pending.expiresAt - Date.now()))
+          : PLAID_COMPLETION_REQUEST_MS);
         if (typeof result?.itemId !== 'string' || !result.itemId) throw new Error('Plaid exchange returned no connection.');
       } catch (error) {
-        if (isLinkConfirmationPending(error) && prepared && confirmationIsCurrent(prepared)) {
-          try {
-            await withRequestDeadline((signal) => readActiveToken(true, prepared.login, signal), verifyConnectionCopy);
-            if (confirmationIsCurrent(prepared) && exchange?.defer(attempt, {
-              ...prepared, publicToken, phoneNumber: options.phoneNumber,
-              retries: resumed?.pending.retries ?? confirmationRetryLimit,
-            })) {
-              setStatus('awaiting-confirmation');
-              return null;
-            }
-          } catch { /* A changed or unverified login cannot recover this credential. */ }
+        if (permitsExactLinkRetry(error) && prepared && confirmationIsCurrent(prepared)) {
+          if (isEnrollmentPause(error) && exchange?.read() === attempt) exchange.pauseEnrollment();
+          if (deferRetry()) return null;
         }
         if (isEnrollmentPause(error) && isCurrentSession()) {
           try {
@@ -662,7 +676,7 @@ export function usePlaidConnect(access?: AccountAccess | null) {
       }
     }
 
-    setStatus('syncing');
+    if (!resumed) setStatus('syncing');
     if (authorize && !options.itemId) {
       try {
         accessToken = await withRequestDeadline(authorize, verifyConnectionCopy);
@@ -672,6 +686,20 @@ export function usePlaidConnect(access?: AccountAccess | null) {
         setStatus('error');
         return null;
       }
+    }
+    if (resumed) {
+      // Explicit recovery only finishes the local attachment. Loading bank
+      // data from Plaid remains a separate Refresh action in Connections.
+      await withRequestDeadline(() => queryClient.invalidateQueries({ queryKey: queryKeys.plaidItems }),
+        'Bank connections are still refreshing.').catch(() => {});
+      if (!retryReady()) {
+        if (attempt) exchange?.settle(attempt, 'saved');
+        setStatus('idle');
+        return null;
+      }
+      if (attempt) exchange?.settle(attempt);
+      setStatus('done');
+      return result;
     }
     // Link setup already obtained cached amounts. This sync finishes bringing
     // in transactions; reconnects also verify renewed consent.
@@ -710,7 +738,7 @@ export function usePlaidConnect(access?: AccountAccess | null) {
 
   const reviewConnections = Boolean(review && !plaidExchangeReviewBusy(review));
   const error = review?.phase === 'awaiting-confirmation'
-    ? 'Still waiting for Plaid to confirm this connection. You can retry the same connection from Bank connections.'
+    ? 'This bank connection is unconfirmed. You can retry the same connection from Bank connections.'
     : review?.phase === 'pending' ? 'A bank connection may still be finishing. Check Bank connections before trying again.'
     : review?.phase === 'saved' ? 'The bank connection was saved. Review Bank connections and retry sync there.'
       : enrollmentPaused ? enrollmentPausedCopy

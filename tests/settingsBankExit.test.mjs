@@ -515,7 +515,7 @@ test('Bank connections offers the exact pending confirmation and retires its act
     assert.equal(maySend(), false);
     return null;
   });
-  assert.ok(bank.find(props, 'Text', /retry here to finish the same setup/));
+  assert.ok(bank.find(props, 'Text', /retry here to check or finish the same setup/));
   assert.equal(action('Retry this bank connection').disabled, false);
   assert.equal(action('Continue to connect a different bank'), undefined);
   const press = action('Retry this bank connection').onPress;
@@ -527,6 +527,10 @@ test('Bank connections offers the exact pending confirmation and retires its act
   bank.setExchangeReview({ phase: 'pending' });
   assert.equal(action('Retry this bank connection'), undefined);
   assert.ok(bank.find(props, 'Text', /An unfinished setup may count toward a household connection limit/));
+  bank.setExchangeReview(review);
+  bank.pauseEnrollment();
+  assert.ok(bank.find(props, 'Text', /New live bank connections are paused.*retry this same connection/));
+  assert.equal(action('Retry this bank connection').disabled, false);
   bank.queryClient.clear();
 });
 

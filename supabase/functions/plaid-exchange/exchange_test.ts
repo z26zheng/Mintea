@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createClient } from 'npm:@supabase/supabase-js@2.120.1';
-import { beginOrResumeExchange, PlaidLinkConfirmationPending, type ExchangeScope } from './exchange.ts';
+import { beginOrResumeExchange, PlaidLinkConfirmationPending, PlaidLinkExchangeBusy, type ExchangeScope } from './exchange.ts';
 import { HttpError } from '../_shared/http.ts';
 import { PlaidApiError, PlaidDispatchWindowClosed, removePlaidAuthorization } from '../_shared/plaid.ts';
 import { PlaidEnrollmentPaused } from '../_shared/plaidEnrollment.ts';
@@ -14,9 +14,9 @@ const providerError = (status: number, code: string, requestId: string | undefin
   new PlaidApiError(status, { error_type: 'INVALID_INPUT', error_code: code, request_id: requestId });
 
 function fixture({ prepareError, dispatchError, cancelAfterClaim = false, cancelBeforeClaim = false, phase,
-  pendingReplies = 0, stageFailures = 0, exchangeScope = scope, permitsEnrollment, closeResult = true, pilotPhase = 'exchange', lostPilotClaim = false, pilotBudget = 60_000, claimDelay = 0 }: {
+  checkOnce = false, pendingReplies = 0, stageFailures = 0, exchangeScope = scope, permitsEnrollment, closeResult = true, pilotPhase = 'exchange', lostPilotClaim = false, pilotBudget = 60_000, claimDelay = 0 }: {
   prepareError?: Error; dispatchError?: Error; cancelAfterClaim?: boolean; cancelBeforeClaim?: boolean;
-  phase?: string; pendingReplies?: number; stageFailures?: number; exchangeScope?: ExchangeScope;
+  phase?: string; checkOnce?: boolean; pendingReplies?: number; stageFailures?: number; exchangeScope?: ExchangeScope;
   permitsEnrollment?: (environment: ExchangeScope['p_environment'], ownerId: string) => boolean;
   closeResult?: boolean; pilotPhase?: string; lostPilotClaim?: boolean; pilotBudget?: unknown; claimDelay?: number;
 } = {}) {
@@ -53,7 +53,7 @@ function fixture({ prepareError, dispatchError, cancelAfterClaim = false, cancel
     } },
   });
   return { calls, run: () => beginOrResumeExchange(admin, exchangeScope, 'synthetic-public-token', controller.signal,
-    (path, body, environment) => {
+    { checkOnce, permitsEnrollment, prepare(path, body, environment) {
       calls.push(['prepare', { path, body, environment }]);
       if (prepareError) throw prepareError;
       return (signal) => {
@@ -62,13 +62,34 @@ function fixture({ prepareError, dispatchError, cancelAfterClaim = false, cancel
         calls.push(['dispatch', path]);
         return dispatchError ? Promise.reject(dispatchError) : Promise.resolve(grant);
       };
-    }, permitsEnrollment, (ms) => {
+    }, waitForConfirmation(ms) {
       calls.push(['wait', ms]);
       return Promise.resolve();
-    }) };
+    } }) };
 }
 const names = (calls: Array<[string, unknown]>) => calls.map(([name]) => name);
 const isStatus = (status: number) => (error: unknown) => error instanceof HttpError && error.status === status;
+
+Deno.test('explicit live retry checks once, respects enrollment and leaves a busy receipt alone', async () => {
+  const live = { ...scope, p_environment: 'production' } as const;
+  const denied = fixture({ checkOnce: true, exchangeScope: live, permitsEnrollment: () => false });
+  await assert.rejects(denied.run(), PlaidEnrollmentPaused);
+  assert.deepEqual(names(denied.calls), ['begin_plaid_exchange']);
+
+  const pending = fixture({ checkOnce: true, exchangeScope: live, permitsEnrollment: () => true, pendingReplies: 1 });
+  await assert.rejects(pending.run(), PlaidLinkConfirmationPending);
+  assert.deepEqual(names(pending.calls), ['begin_plaid_exchange', 'claim_plaid_pilot_exchange_v2']);
+
+  const busy = fixture({ checkOnce: true, exchangeScope: live, phase: 'busy', permitsEnrollment: () => true });
+  await assert.rejects(busy.run(), PlaidLinkExchangeBusy);
+  assert.deepEqual(names(busy.calls), ['begin_plaid_exchange']);
+
+  const funded = fixture({ checkOnce: true, exchangeScope: live, permitsEnrollment: () => true });
+  await funded.run();
+  assert.deepEqual(names(funded.calls), [
+    'begin_plaid_exchange', 'claim_plaid_pilot_exchange_v2', 'prepare', 'dispatch', 'stage_plaid_exchange',
+  ]);
+});
 
 Deno.test('configuration and pre-claim cancellation failures create no receipt and dispatch nothing', async () => {
   const missing = fixture({ prepareError: new Error('test configuration missing') });

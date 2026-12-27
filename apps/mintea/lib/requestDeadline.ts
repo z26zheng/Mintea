@@ -1,3 +1,10 @@
+export class RequestDeadlineError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RequestDeadlineError';
+  }
+}
+
 /** Stop waiting even if a native transport ignores abort. A timed-out write
  * may have reached the server, so its caller must verify before retrying. */
 export async function withRequestDeadline<T>(
@@ -7,14 +14,14 @@ export async function withRequestDeadline<T>(
   controller = new AbortController(),
 ): Promise<T> {
   const { signal } = controller;
-  if (signal.aborted) throw new Error(message);
+  if (signal.aborted) throw new RequestDeadlineError(message);
   let stop: () => void;
-  const expired = new Promise<never>((_, reject) => { stop = () => reject(new Error(message)); });
+  const expired = new Promise<never>((_, reject) => { stop = () => reject(new RequestDeadlineError(message)); });
   signal.addEventListener('abort', stop!, { once: true });
   const timer = setTimeout(() => controller.abort(), milliseconds);
   try {
     const result = await Promise.race([expired, run(signal)]);
-    if (signal.aborted) throw new Error(message);
+    if (signal.aborted) throw new RequestDeadlineError(message);
     return result;
   } finally {
     clearTimeout(timer);

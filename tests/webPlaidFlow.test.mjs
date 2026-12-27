@@ -14,7 +14,7 @@ import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
 import { allowsSimplefinActivity } from '../apps/mintea/lib/simplefin.ts';
 import { createWebPlaidLauncher } from '../apps/mintea/lib/webPlaidLink.ts';
 import { plaidConnectionRefreshFeedback } from '../packages/core/src/domain/plaidSync.ts';
-import { EdgeFunctionResponseError } from '../packages/core/src/db/client.ts';
+import { EdgeFunctionResponseError, EdgeFunctionTransportError } from '../packages/core/src/db/client.ts';
 
 const require = createRequire(import.meta.url);
 const loading = registerHooks({
@@ -409,7 +409,18 @@ function page({
   let focused = true;
   let valid = true;
   let accessRevision = 7;
-  const accountMonitor = { getSnapshot: () => ({ revision: accessRevision, status: 'ready' }) };
+  const accessListeners = new Set();
+  const accountMonitor = {
+    getSnapshot: () => ({ revision: accessRevision, status: 'ready' }),
+    subscribe(listener) {
+      accessListeners.add(listener);
+      return () => accessListeners.delete(listener);
+    },
+  };
+  const reviseAccess = () => {
+    accessRevision++;
+    accessListeners.forEach(listener => listener());
+  };
   const auth = {
     onAuthStateChange: (fn) => {
       listener = fn;
@@ -474,8 +485,9 @@ function page({
       } }),
     },
     '@mintea/core': {
-      EdgeFunctionResponseError,
+      EdgeFunctionResponseError, EdgeFunctionTransportError,
       profileQuery: () => ({}),
+      queryKeys: { plaidItems: ['plaid-items'] },
       createLinkToken: async (_, options, _token, signal) => {
         calls.push(['create', options]);
         const reply = {
@@ -519,16 +531,20 @@ function page({
     refreshFeedback: () => modules['./usePlaidConnect'].usePlaidConnectionFeedback(),
     retryRequest: () => retryRequest,
     showHousehold: (next) => { profileHousehold = next; },
-    replaceReader: (next) => { current = next; sessionScope = {}; },
+    replaceReader: (next) => { current = next; sessionScope = {}; reviseAccess(); },
     phase: launcher.getSnapshot, cancel: hook.cancel, sdk: () => sdk,
     received: () => start({ receivedRedirectUri }),
     precise: (event) => calls.filter(([name]) => name === event),
     blur: () => { focused = false; },
     navigateAway: () => { focused = false; navigationEvents.get('blur')?.(); },
-    reviseAccess: () => { accessRevision++; },
-    revoke: () => { valid = false; },
-    move: (value) => { household = value; },
-    change: (next, event = 'SIGNED_IN') => { current = next; listener?.(event, next); },
+    reviseAccess,
+    revoke: () => { valid = false; reviseAccess(); },
+    move: (value) => { household = value; reviseAccess(); },
+    change: (next, event = 'SIGNED_IN') => {
+      if ((current && localSessionId(current)) !== (next && localSessionId(next))) reviseAccess();
+      current = next;
+      listener?.(event, next);
+    },
     disposed: () => !listener && !pageEvents.size && !navigationEvents.size,
   };
 }
@@ -837,6 +853,7 @@ test('explicit unleased confirmation permits a single exact retry after navigati
   view.navigateAway();
   assert.equal(store.observe(review, 'none'), review);
   assert.equal(store.observe(review, 'pending'), review);
+  assert.equal(store.observe(review, 'uncertain'), review);
   store.acknowledge(review, 'pending');
   assert.equal(store.read(), review);
   assert.deepEqual(view.precise('sync'), []);
@@ -848,15 +865,15 @@ test('explicit unleased confirmation permits a single exact retry after navigati
   assert.equal((await retry).itemId, 'sample-item');
   assert.equal(store.read(), null);
   assert.equal(view.precise('create').length, 1);
-  assert.deepEqual(view.precise('exchange'), Array(2).fill(['exchange', {
-    publicToken: 'fictional-public-token', phoneNumber: '+15555550123',
-  }]));
+  const exact = { publicToken: 'fictional-public-token', phoneNumber: '+15555550123' };
+  assert.deepEqual(view.precise('exchange'), [['exchange', exact], ['exchange', { action: 'continue-link', ...exact }]]);
+  assert.deepEqual(view.precise('sync'), [], 'attachment after explicit recovery leaves bank refresh manual');
   assert.equal(view.tab.entries.size + view.shared.entries.size, 0);
   assert.doesNotMatch(JSON.stringify(view.updates), /fictional-public-token|private fixture details/);
 });
 
-test('an uncertain or exhausted exchange never offers another confirmation retry', async () => {
-  for (const failure of [new Error('Network reply lost'), new EdgeFunctionResponseError('private fixture', 503, 'PLAID_LINK_CONFIRMATION_PENDING')]) {
+test('a terminal or exhausted exchange never offers another confirmation retry', async () => {
+  for (const failure of [new Error('Unclassified exchange failure'), new EdgeFunctionResponseError('private fixture', 503, 'PLAID_LINK_CONFIRMATION_PENDING')]) {
     let sent = 0;
     const view = await waitingForLiveConfirmation(async () => {
       if (++sent === 1) throw awaitingConfirmation();
@@ -880,6 +897,50 @@ test('an uncertain or exhausted exchange never offers another confirmation retry
   await view.connect().retryConfirmation(second, () => true);
   assert.equal(view.precise('exchange').length, 3);
   assert.equal(view.precise('create').length, 1);
+});
+
+test('ambiguous transport, response deadline, busy receipt and enrollment pause can recover only by explicit same-token retry', async () => {
+  for (const failure of [
+    new EdgeFunctionTransportError('private network detail'),
+    new deadlines.RequestDeadlineError('private deadline detail'),
+    new EdgeFunctionResponseError('private busy detail', 409, 'PLAID_LINK_EXCHANGE_BUSY'),
+    pausedEnrollment(),
+  ]) {
+    let sent = 0;
+    const view = await waitingForLiveConfirmation(async () => {
+      if (++sent === 1) throw failure;
+      return { itemId: 'sample-item' };
+    });
+    const { review } = view.exchangeReview();
+    assert.equal(review.phase, 'awaiting-confirmation');
+    assert.equal(view.connect().canLinkNewBank(), false);
+    assert.equal(sent, 1, 'uncertain reply never retries by itself');
+    assert.equal((await view.connect().retryConfirmation(review, () => true)).itemId, 'sample-item');
+    assert.deepEqual(view.precise('exchange').map(([, request]) => request), [
+      { publicToken: 'fictional-public-token', phoneNumber: '+15555550123' },
+      { action: 'continue-link', publicToken: 'fictional-public-token', phoneNumber: '+15555550123' },
+    ]);
+    assert.deepEqual(view.precise('sync'), []);
+    assert.doesNotMatch(JSON.stringify(view.updates), /fictional-public-token|private .* detail/);
+  }
+});
+
+test('a pause during explicit recovery suppresses new Linking and leaves one in-scope manual retry', async () => {
+  let sent = 0;
+  const view = await waitingForLiveConfirmation(async () => {
+    if (++sent === 1) throw awaitingConfirmation();
+    if (sent === 2) throw pausedEnrollment();
+    return { itemId: 'sample-item' };
+  });
+  const { review, store } = view.exchangeReview();
+  assert.equal(await view.connect().retryConfirmation(review, () => true), null);
+  assert.equal(store.isEnrollmentPaused(), true);
+  assert.equal(store.read().phase, 'awaiting-confirmation');
+  assert.equal(view.connect().canLinkNewBank(), false);
+  assert.equal(sent, 2);
+  assert.equal((await view.connect().retryConfirmation(store.read(), () => true)).itemId, 'sample-item');
+  assert.equal(sent, 3);
+  assert.deepEqual(view.precise('sync'), []);
 });
 
 test('leaving Bank connections during retry verification prevents sending the token', async () => {
@@ -950,7 +1011,6 @@ test('a different login, household, account access revision or expired retry can
     retire(view);
     assert.equal(await view.connect().retryConfirmation(review, () => true), null);
     assert.equal(view.precise('exchange').length, 1);
-    if (store.read() === review) store.observe(review, 'uncertain');
     assert.equal(store.read().phase, 'unconfirmed');
   }
 });
