@@ -78,10 +78,9 @@ The Mintea Expo project exists. Its production environment now has the
 project ID used to check the build target. No store package was uploaded
 during setup. Apple is reviewing the organization enrollment. Google
 received the organization certificate and saved the Trader declaration.
-The representative's identity is under review. Play Console still
-locked phone verification and app creation at the latest check.
-Track [website verification](STORE_SUBMISSION.md#verify-the-organization-website)
-separately from identity review and signed builds.
+Play Console confirmed [website ownership](STORE_SUBMISSION.md#verify-the-organization-website).
+Google is reviewing the representative's identity. Phone verification
+and app creation were still locked at the latest check.
 
 The development candidate includes Apple Card and other CSV files, OFX,
 QFX, QBO and CAMT.053 statement pickers, private Credit center scores and review dates, and
@@ -109,8 +108,14 @@ signature and permission checks. The emulator kept the first session
 after Back and Cancel, opened only the second household after switching
 and restarted signed out after logout. Both apps used fictional data.
 
-Store signing, enrollment,
-hosted release validation and hardware verification remain open.
+On December 27 the iPhone 17e simulator and Android API 36 emulator
+passed a [private plan and deletion test](PRODUCT_REVIEW.md#current-release-candidate).
+Both kept local saving paused after a lost deletion response, including
+after restarting. Only a confirmed recovery allowed saving again. Android
+used a test-only loopback exception for the fictional service.
+
+Store signing, enrollment, hosted release validation and hardware
+verification remain open.
 
 ### Daily tasks to verify on both platforms
 

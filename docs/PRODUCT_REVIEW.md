@@ -193,6 +193,13 @@ the credit entry available for date review.
 
 ### Current release candidate
 
+On December 27, Google Search Console confirmed ownership of the public
+domain. The linked Play account showed **Website verified** and **Trader**
+after reload. Google was still reviewing the uploaded documents. The
+account could not yet verify phone numbers or create an app. Domain
+ownership establishes who controls the site. The [public links](STORE_SUBMISSION.md#public-urls)
+and signed builds need separate checks before submission.
+
 On December 27, a local iPhone 17e simulator build at `2d326438` kept
 monthly adjustments across restart and cleared the deletion confirmation
 when the device-copy choice changed. After the single simulated deletion
@@ -201,6 +208,15 @@ a pending status, a malformed response and a failed check. The next valid
 status restored saving. A second fictional reader could not see the
 original plans. The test removed its local credentials and shut down the
 simulator.
+
+On Android API 36 at `e211f9bb`, an ARM64 test build used a local fixture
+with a test-only loopback exception. A saved goal and a monthly scenario
+survived a cold start and stayed private from a second reader. Changing
+the device-copy choice cleared the typed confirmation. After one simulated
+deletion lost its reply, the app kept saving paused across a restart and
+three inconclusive checks. The fourth check restored the option to save
+without restoring either removed item. No real account was deleted.
+The test removed its login and shut down the emulator.
 
 At `3715deb3`, an isolated PostgreSQL 17 and PostgREST installation
 applied 286 migrations and passed 40 ledger and seven deletion cases.

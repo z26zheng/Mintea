@@ -361,8 +361,10 @@ On December 27, Apple was still processing the organization application.
 Google Play matched the same entity and added a separate organization
 payments profile. Both contact mailboxes passed verification. Play
 Console showed **Submitted** for the organization certificate and
-**Trader** in account details. Google is reviewing the representative's
-identity. Phone verification and **Create app** were unavailable at this
+**Trader** in account details. Search Console verified the domain through
+DNS. Play then confirmed **Website verified** and kept that status on reload.
+Google is reviewing the representative's identity. Phone verification
+and **Create app** were unavailable at this
 check. Resume from the existing organization account, without repeating
 the application, declaration or payment.
 Keep all identity documents and verification links outside this repository.
