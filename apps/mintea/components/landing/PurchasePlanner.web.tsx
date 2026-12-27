@@ -34,6 +34,11 @@ function explain(plan: NonNullable<ReturnType<typeof reviewPurchasePlan>>, month
   return 'This is the least you’d have left in any month while saving for the purchase.';
 }
 
+// Keep cents with their dollars when enlarged text must wrap.
+function groupedAmount(value: string) {
+  return value.split(',').flatMap((group, index) => index ? [',', <wbr key={index} />, group] : [group]);
+}
+
 function PlanResult({ draft, months }: { draft: typeof blank; months: number }) {
   const incomeCents = amount(draft.income, 'income');
   const spendingCents = amount(draft.costs, 'costs');
@@ -41,12 +46,13 @@ function PlanResult({ draft, months }: { draft: typeof blank; months: number }) 
   const plan = incomeCents !== null && spendingCents !== null && price !== null
     ? reviewPurchasePlan({ incomeCents, spendingCents }, price, months) : null;
   const short = plan && plan.leftCents < 0;
+  const result = plan ? money(Math.abs(plan.leftCents)) : '—';
   const share = plan ? Math.min(1, plan.firstMonthCents / Math.max(1, plan.baselineCents)) : 0;
   return (
     <div className="mt-purchase-result" data-short={short || undefined}>
       <div role="status" aria-live="polite" aria-atomic="true">
         <span>{short ? 'First month shortfall' : 'Left in the first month'}</span>
-        <strong>{plan ? money(Math.abs(plan.leftCents)) : '—'}</strong>
+        <strong data-long={result.length > 10 || undefined}>{groupedAmount(result)}</strong>
         <p>{plan ? explain(plan, months) : 'Enter all three amounts to see what would be left after setting money aside.'}</p>
       </div>
       <div className="mt-purchase-meter" aria-hidden="true">
@@ -54,9 +60,9 @@ function PlanResult({ draft, months }: { draft: typeof blank; months: number }) 
       </div>
       <dl>
         <div><dt>{plan && plan.baselineCents < 0 ? 'Usual shortfall' : 'After usual costs'}</dt>
-          <dd>{plan ? money(Math.abs(plan.baselineCents)) : '—'}</dd></div>
+          <dd>{plan ? groupedAmount(money(Math.abs(plan.baselineCents))) : '—'}</dd></div>
         <div><dt>{plan?.lighterMonths ? 'First month’s deposit' : 'Set aside per month'}</dt>
-          <dd>{plan ? money(plan.firstMonthCents) : '—'}</dd></div>
+          <dd>{plan ? groupedAmount(money(plan.firstMonthCents)) : '—'}</dd></div>
       </dl>
       {plan && plan.lighterMonths > 0 ? (
         <small>{plan.lighterMonths === 1 ? 'Set aside one cent less in the last month.'
@@ -113,12 +119,13 @@ export function PurchasePlanner() {
           </div>
           {fields.map(({ key, label }) => {
             const error = amount(draft[key], key) === null && visited[key] === true;
-            const errorId = id + '-' + key;
+            const inputId = id + '-' + key;
+            const errorId = inputId + '-error';
             return (
               <div className="mt-purchase-entry" key={key}>
-                <label>
+                <label htmlFor={inputId}>
                   <span>{label}</span>
-                  <input type="text" inputMode="decimal" autoComplete="off"
+                  <input id={inputId} type="text" inputMode="decimal" autoComplete="off"
                     spellCheck={false} placeholder="0.00" value={draft[key]} aria-invalid={error}
                     aria-describedby={error ? errorId : undefined}
                     onFocus={() => setVisited((prior) => ({ ...prior, [key]: false }))}

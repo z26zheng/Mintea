@@ -2642,8 +2642,7 @@ test('the calculator compares whole-month choices, clears private inputs on navi
   } });
   const view = () => { index = 0; return PurchasePlanner(); };
   const html = () => renderToStaticMarkup(view());
-  const input = (key) => findElement(view(), 'input', (p) => p['aria-describedby'] === 'guest-' + key ||
-    p.type === 'text' && p.value === state[0][key]);
+  const input = (key) => findElement(view(), 'input', (p) => p.id === 'guest-' + key);
   const click = () => findElement(view(), 'button').props.onClick();
   const change = (key, value) => {
     const field = input(key);
@@ -2683,10 +2682,17 @@ test('the calculator compares whole-month choices, clears private inputs on navi
   change('price', '0');
   assert.match(html(), /aria-invalid="true".*?Enter .*?\$0.01/);
   change('price', '1.009');
+  assert.equal(input('income').props.value, '0');
+  assert.equal(input('price').props['aria-describedby'], 'guest-price-error');
   assert.match(html(), /Enter all three amounts/);
+  choose('3 months');
+  change('costs', '99999999.99');
+  change('price', '100000000');
+  assert.match(html(), /<strong data-long="true">\$133,<wbr\/>333,<wbr\/>333\.33<\/strong>/);
+  assert.match(html(), /<dd>\$99,<wbr\/>999,<wbr\/>999\.99<\/dd>/);
   cleanup();
   assert.equal(handlers.size, 0);
-  assert.doesNotMatch(html(), /3,650|1.009/);
+  assert.doesNotMatch(html(), /3,650|1.009|99999999|100000000/);
 });
 
 test('release previews show the entire welcome page without offering unavailable account actions', () => {

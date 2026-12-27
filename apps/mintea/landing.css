@@ -1206,6 +1206,8 @@
   margin: 10px 0 16px;
   text-wrap: balance;
 }
+/* Size long totals to the result column. Enlarged type can still break at thousands. */
+.mt-purchase-result strong[data-long] { font-size: clamp(1.125rem, 3.15cqw, 3.25rem); }
 .mt-purchase-result p { font-size: clamp(1rem, 1.28cqw, 1.25rem); }
 .mt-purchase-meter {
   overflow: hidden;
@@ -1235,6 +1237,7 @@
   .mt-purchase-heading, .mt-purchase-panel { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .mt-purchase fieldset > div { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .mt-purchase-result { border-radius: calc(var(--round) * .8); }
+  .mt-purchase-result strong[data-long] { font-size: clamp(1.125rem, 8cqw, 2.75rem); }
 }
 @container landing (max-width: 32rem) {
   .mt-purchase-heading h2 { font-size: clamp(2rem, 10cqw, 2.75rem); }
@@ -1245,7 +1248,7 @@
   .mt-purchase-result strong { font-size: clamp(1.75rem, 10cqw, 2.75rem); }
 }
 @container landing (max-width: 20rem) {
-  .mt-purchase fieldset > div { grid-template-columns: minmax(0, 1fr); }
+  .mt-purchase fieldset > div { grid-template-columns: repeat(auto-fit, minmax(min(100%, 6rem), 1fr)); }
   .mt-purchase-editor, .mt-purchase-result { padding: 16px; }
 }
 @media (forced-colors: active) {
