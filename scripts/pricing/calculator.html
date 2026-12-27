@@ -77,6 +77,7 @@ input[type=range] { padding:4px 0; accent-color:var(--green); cursor:pointer }
 #waterfall>div:last-child { border-bottom:0; font-weight:700 }
 #waterfall b { text-align:right; overflow-wrap:anywhere; max-width:56% }
 .note { background:#eaf5e6; padding:13px 15px; border-radius:14px; font-size:14px; color:#215440; margin-top:10px }
+.note.caution { color:#704010; background:#fff4e6 }
 .insight { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:14px 0 }
 .insight div { padding:14px; background:#f3f7f3; border-radius:14px; min-width:0 }
 .insight b { display:block; font-size:21px; letter-spacing:-.03em; line-height:1.25; overflow-wrap:anywhere; margin:4px 0 }
@@ -227,6 +228,7 @@ footer p+p { margin-top:9px }
 <a href="#inputs">Assumptions</a>
 <a href="#freeTitle">Free launch</a>
 <a href="#offersTitle" id="offersLink">Bank limits</a>
+<a href="#packTitle" id="packLink">Refresh packs</a>
 <a href="#connectionTitle" id="connectionLink">Simultaneous linking</a>
 <a href="#priceTitle" id="priceLink">Price test</a>
 <a href="#webChannelTitle" id="webChannelLink">Web pricing</a>
@@ -265,6 +267,26 @@ footer p+p { margin-top:9px }
 <button type="button" id="offer32"></button>
 </div>
 <p id="offerDetail" aria-live="polite" class="note"></p>
+</section>
+<section class="panel" aria-labelledby="packTitle">
+<div class="heading"><h2 id="packTitle" tabindex="-1">Would selling live balance checks work?</h2>
+<button type="button" id="resetPack" class="reset-link">Reset pack</button></div>
+<p class="muted">Research only. A check requests a balance from one selected bank login. Reloading Mintea, reading saved balances and syncing available transactions use no checks.</p>
+<div class="alternatives" id="packFields"></div>
+<p id="packError" role="alert"></p>
+<div id="packResults">
+<p class="note" id="packVerdict" aria-live="polite" aria-atomic="true"></p>
+<table class="compare-table" aria-label="Contribution after every check in a pack is used">
+<thead><tr><th scope="col">Per pack</th><th scope="col">One login per check</th><th id="packAll" scope="col">All logins per check</th></tr></thead>
+<tbody id="packRows"></tbody>
+</table>
+<p id="packFee" class="muted"></p>
+<p id="packFunding" class="muted" style="margin-top:8px"></p>
+</div>
+<details><summary>How does this affect the plan?</summary>
+<p style="margin-top:8px">The plan earns no pack revenue in the forecast. Everyone could decline. A connected login can still cost money every month. Charge only for a delivered result if this option ever opens. Fund failed requests separately and never add automatic overages.</p>
+<p class="muted" style="margin-top:8px">Each extra attempt means one more billed provider call per pack, regardless of the number of logins. Include all retries and uncertain outcomes. The calculation charges the unit rate for every attempt and assumes every outstanding pack can be fully used. Allow separately for unused provider minimums, credit refunds, platform rules, funding delays and costs of running the business.</p>
+</details>
 </section>
 <section class="panel" aria-labelledby="connectionTitle">
 <h2 id="connectionTitle" tabindex="-1">Can we fund everyone connecting at once?</h2>

@@ -3,11 +3,11 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import {
   blendedChannelExample, channelDownsideExample, compareBlendedChannels, compareChannelDownside, compareWebChannel, evaluateFreeBankCapacity,
-  example, freeBankLimitsExample, freeExample, validateScenario, validateFreeScenario, webCostExample, webRates,
+  compareRefreshPack, refreshPackExample, example, freeBankLimitsExample, freeExample, validateScenario, validateFreeScenario, webCostExample, webRates,
 } from './pricing/households.mjs';
 import { checkEconomics, checkFreeLaunch, reviewExample, freeReviewExample, scenarioId, freeScenarioId } from './pricing/decision.mjs';
 
-const usage = 'Use --example, --example-free, --example-web or --html. For web pricing research, pipe the private web scenario to --report-web. To combine Apple, Play and web, use --example-mix and --report-mix. To test separate channel assumptions, use --example-channel-downside and --report-channel-downside. With a private scenario on standard input, use --check, --check-opening, --report, --id, --html-input, --check-free, --report-free, or --id-free. To size free bank linking, use --example-free-bank-capacity and --report-free-bank-capacity. For a deployed free rollout, use --example-provider-budget, --example-enrollment, --example-receipt-budget, --sql-free-rollout, --id-free-rollout, --check-free-rollout or --report-free-rollout.';
+const usage = 'Use --example, --example-free, --example-web or --html. For optional live balance packs, use --example-refresh-pack and --report-refresh-pack. For web pricing research, pipe the private web scenario to --report-web. To combine Apple, Play and web, use --example-mix and --report-mix. To test separate channel assumptions, use --example-channel-downside and --report-channel-downside. With a private scenario on standard input, use --check, --check-opening, --report, --id, --html-input, --check-free, --report-free, or --id-free. To size free bank linking, use --example-free-bank-capacity and --report-free-bank-capacity. For a deployed free rollout, use --example-provider-budget, --example-enrollment, --example-receipt-budget, --sql-free-rollout, --id-free-rollout, --check-free-rollout or --report-free-rollout.';
 const sample = { scenario: example, evidence: reviewExample };
 
 async function readPrivateJson() {
@@ -59,6 +59,19 @@ async function main() {
     case '--example':
       console.log(JSON.stringify(sample, null, 2));
       return;
+    case '--example-refresh-pack':
+      console.log(JSON.stringify({ scenario: example, pack: refreshPackExample }, null, 2));
+      return;
+    case '--report-refresh-pack': {
+      const input = await readPrivateJson();
+      if (!input || Object.keys(input).sort().join(',') !== 'pack,scenario') {
+        throw new Error('Use the refresh pack example with just a paid scenario and a pack.');
+      }
+      const comparison = compareRefreshPack(input.scenario, input.pack);
+      console.log(JSON.stringify({ researchOnly: true, ...comparison }, null, 2));
+      if (comparison.reason) process.exitCode = 1;
+      return;
+    }
     case '--example-web':
       console.log(JSON.stringify({ scenario: example, webCosts: webCostExample }, null, 2));
       return;

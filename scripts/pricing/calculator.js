@@ -420,6 +420,95 @@ function compareOffers(input) {
   }
 }
 
+const packFields = new Map();
+const packLabels = new Map([
+  ['packUsd', 'Pack price ($)'], ['checksPerPack', 'Checks per pack'], ['extraAttemptsPerPack', 'Extra billed attempts per pack'],
+  ['supportPerPackUsd', 'Support per pack ($)'], ['packFeePct', 'Store fee for packs (%)'], ['outstandingPacks', 'Outstanding packs'],
+]);
+for (const [key, name] of packLabels) {
+  const label = element('label', name);
+  const field = element('input');
+  const { min, max, precision } = fieldSpec(key);
+  field.type = 'number';
+  field.id = key;
+  field.autocomplete = 'off';
+  field.min = String(min);
+  field.max = String(max);
+  field.step = String(10 ** -precision);
+  field.required = true;
+  field.addEventListener('input', render);
+  label.append(field);
+  get('packFields').append(label);
+  packFields.set(key, field);
+}
+function resetPack() {
+  for (const [key, field] of packFields) field.value = refreshPackExample[key];
+}
+resetPack();
+get('resetPack').addEventListener('click', () => { resetPack(); render(); });
+
+function renderRefreshPack(input) {
+  for (const field of packFields.values()) {
+    field.removeAttribute('aria-invalid');
+    field.removeAttribute('aria-describedby');
+  }
+  const pack = Object.fromEntries([...packFields].map(([key, field]) => [key, field.valueAsNumber]));
+  const section = get('packResults');
+  section.hidden = true;
+  const rows = get('packRows');
+  rows.replaceChildren();
+  let result;
+  try {
+    result = compareRefreshPack(input, pack);
+    if (result.reason) throw inputError('Enter a positive live call rate and store fee to compare packs.',
+      !pack.packFeePct ? ['packFeePct'] : []);
+  } catch (error) {
+    validationMessage('packError', error, packFields, packLabels);
+    return;
+  }
+  validationMessage('packError');
+  const { selected, all, targetPct } = result;
+  const amount = n => n === null ? 'Out of reach' : money(n);
+  const contribution = n => n < 0 ? '−' + quote(-n) : quote(n);
+  const change = selected.contributionUsd;
+  get('packVerdict').textContent = 'At ' + money(pack.packUsd) + ' for ' + count(pack.checksPerPack) +
+    (pack.checksPerPack === 1 ? ' check' : ' checks') + ', one selected bank per check ' +
+    (change < 0 ? 'loses ' + quote(-change) : change > 0 ? 'leaves ' + quote(change) : 'breaks even') +
+    ' per pack before shared costs. ' + (selected.meetsTarget ? 'Meets' : 'Misses') + ' the ' +
+    percent(targetPct) + ' contribution target.';
+  get('packVerdict').className = selected.meetsTarget ? 'note' : 'note caution';
+  get('packAll').textContent = count(all.banks) + (all.banks === 1 ? ' login' : ' logins') + ' per check';
+  for (const [label, format, style] of [
+    ['Billed attempts', row => count(row.billedAttempts)],
+    ['Provider cost', row => fundingAmount(row.bankUsd)],
+    ['Left before support and retries', row => contribution(row.beforeRetriesAndSupportUsd)],
+    ['Left after support and retries', row => contribution(row.contributionUsd), row => positive(row.contributionUsd)],
+    ['Break-even price', row => amount(row.breakEvenUsd)],
+    ['Price for ' + percent(targetPct) + ' contribution', row => amount(row.targetPriceUsd)],
+    ['Cost to honor outstanding packs', row => fundingAmount(row.redemptionCostUsd)],
+  ]) {
+    const tr = element('tr');
+    const heading = element('th', label);
+    heading.setAttribute('scope', 'row');
+    tr.append(heading);
+    for (const entry of [selected, all]) {
+      const cell = element('td', format(entry));
+      if (style) cell.className = style(entry);
+      tr.append(cell);
+    }
+    rows.append(tr);
+  }
+  get('packFee').textContent = 'Using the higher store fee of ' + percent(result.commissionPct) + ' and losses of ' +
+    percent(result.lossesPct) + ' leaves ' + quote(result.netUsd) + ' of each sale. Each billed attempt costs ' + quote(input.callUsd) + '.';
+  const needed = selected.packsToCoverLogins;
+  get('packFunding').textContent = 'At full use, keeping the included bank logins costs ' +
+    fundingAmount(result.loginsUsd) + ' per household each month before minimums. ' +
+    (needed === null ? 'These packs cannot cover that ongoing cost.' :
+      'It takes at least ' + count(needed) + (needed === 1 ? ' single-bank pack' : ' single-bank packs') +
+      ' sold each month just to cover those logins.');
+  section.hidden = false;
+}
+
 function comparePrices(input) {
   const monthly = monthlyPriceWindow(input);
   const annual = annualPriceWindow(input);
@@ -970,10 +1059,11 @@ function ratesAndAlternatives(input, data) {
 
 function showPaidResults(visible) {
   get('noResult').hidden = visible;
-  for (const id of ['results', 'offersLink', 'connectionLink', 'priceLink', 'webChannelLink', 'mixLink', 'scaleLink', 'demandLink', 'ratesLink', 'costsLink']) get(id).hidden = !visible;
+  for (const id of ['results', 'offersLink', 'packLink', 'connectionLink', 'priceLink', 'webChannelLink', 'mixLink', 'scaleLink', 'demandLink', 'ratesLink', 'costsLink']) get(id).hidden = !visible;
   if (!visible) {
     get('webComparisonResults').hidden = true;
     get('mixResults').hidden = true;
+    get('packResults').hidden = true;
     const action = get('modelConnectionCap');
     action.hidden = true;
     action.onclick = null;
@@ -1037,6 +1127,7 @@ function render() {
   comparePrices(input);
   compareWebPrices(input);
   compareOffers(input);
+  renderRefreshPack(input);
   compareConnections(input, opening);
   compareCohorts(input);
   ratesAndAlternatives(input, data);
@@ -1125,6 +1216,7 @@ if (isCustom) {
 }
 get('reset').addEventListener('click', () => {
   changedAlternative.clear();
+  resetPack();
   for (const field of freeBankLimitFields.values()) field.value = '';
   for (const [key, field] of controls) field.value = initial[key] ?? freeExample[key];
   for (const [, field] of webCostControls) field.value = '0';

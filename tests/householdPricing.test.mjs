@@ -1084,6 +1084,23 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.equal(get('offer32').getAttribute('aria-pressed'), 'true');
   get('offer21').onclick();
   assert.equal(get('offer21').getAttribute('aria-pressed'), 'true');
+  assert.equal(get('packLink').hidden, false);
+  assert.equal(get('packResults').hidden, false);
+  assert.match(get('packVerdict').textContent, /loses \$0.0667/);
+  assert.equal(get('packRows').children[3].children[2].textContent, '−$0.4667');
+  assert.equal(get('packRows').children[5].children[1].textContent, '$1.56');
+  const originalPackProfit = get('profit').textContent;
+  set('checksPerPack', 0);
+  assert.equal(get('packResults').hidden, true);
+  assert.equal(field('checksPerPack').getAttribute('aria-invalid'), 'true');
+  assert.match(get('packError').textContent, /Checks per pack/);
+  set('checksPerPack', 10);
+  set('packUsd', 1.99);
+  assert.match(get('packVerdict').textContent, /leaves \$0.2033/);
+  assert.equal(get('profit').textContent, originalPackProfit);
+  get('resetPack').handlers.get('click')();
+  assert.equal(get('packError').textContent, '');
+  assert.match(get('packVerdict').textContent, /loses \$0.0667/);
   const webMetric = (index, label) => get('webOffers').children
     .find(line => line.children[0].textContent === label).children[index + 1];
   const setWebCost = (id, value) => {

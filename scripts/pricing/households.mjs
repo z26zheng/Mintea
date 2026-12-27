@@ -55,12 +55,13 @@ const integerRanges = {
   includedItems: [1, 100], monthlyBillableItemsCap: [1, 1000], includedCalls: [0, 1000], retainedMonths: [1, 240],
   monthlyBillableCallsCap: [0, 100000], payoutLagMonths: [0, 24], extraBankInvoices: [0, 1000],
   additionalPaidStarts: [0, 1000000000],
+  checksPerPack: [1, 1000], extraAttemptsPerPack: [0, 100000], outstandingPacks: [0, 1000000000],
   unsettledItemCap: [0, 100000000000],
   pendingItems: [0, 1000000000], newItemsCap: [0, 1000000000], monthlyCallCap: [0, 1000000000],
 };
 const percentFields = ['annualPct', 'iosMonthlyPct', 'iosAnnualPct', 'iosFeePct', 'androidFeePct',
-  'lossesPct', 'worstLossesPct', 'minimumMarginPct', 'monthlyReplacementPct', 'monthlyWebPct', 'annualWebPct'];
-const ticketFields = ['monthlyUsd', 'annualUsd', 'webMonthlyUsd', 'webAnnualUsd'];
+  'lossesPct', 'worstLossesPct', 'minimumMarginPct', 'monthlyReplacementPct', 'monthlyWebPct', 'annualWebPct', 'packFeePct'];
+const ticketFields = ['monthlyUsd', 'annualUsd', 'webMonthlyUsd', 'webAnnualUsd', 'packUsd'];
 const inputError = (message, fields) => Object.assign(new Error(message), { fields });
 
 // Keep the controls and command-line validation on the same bounds.
@@ -897,6 +898,62 @@ export function compareMonthlyPrice(input, monthlyUsd = monthlyComparisonOffer.t
     ...comparison, monthlyUsd, annualUsd: input.annualUsd,
     parityReserveUsd: parity?.launchReserveUsd ?? null, parityReserveCovered: parity?.reserveCovered ?? null,
     parityShortfallUsd: parity?.shortfallUsd ?? null,
+  };
+}
+
+// A completed balance check and a billed provider attempt are different
+// units. Budget every promised check even when none have been redeemed yet.
+// This research never adds revenue to a subscription or grants a purchase.
+export const refreshPackExample = Object.freeze({
+  packUsd: 0.99, checksPerPack: 5, extraAttemptsPerPack: 1,
+  supportPerPackUsd: 0.25, packFeePct: 30, outstandingPacks: 100,
+});
+
+export function compareRefreshPack(input, pack = refreshPackExample) {
+  validateScenario(input);
+  validateFields(pack, refreshPackExample, 'refresh pack');
+  if (costIssues(input).length || !input.callUsd || !pack.packFeePct) return { reason: 'missing_costs' };
+  // Stores can price consumables differently from subscriptions. Never
+  // assume the most favorable channel, refunds, or unredeemed balances.
+  const commission = Math.max(input.iosFeePct, input.androidFeePct, pack.packFeePct);
+  const losses = Math.max(input.lossesPct, input.worstLossesPct);
+  const netRate = basis - pct(commission) - pct(losses);
+  if (netRate <= 0n) throw inputError('Keep store fees and losses below 100% in total.', ['packFeePct']);
+  const targetPct = Math.max(input.minimumMarginPct, proposal.minimumMarginPct);
+  const target = pct(targetPct);
+  const scale = basis * basis;
+  const dollars = amount => Number(amount) / Number(scale);
+  const gross = units(pack.packUsd) * basis;
+  const net = units(pack.packUsd) * netRate;
+  const support = units(pack.supportPerPackUsd) * basis;
+  const unit = units(input.callUsd) * basis;
+  const recurring = BigInt(input.includedItems) * units(input.itemUsd) * basis;
+  // The price has to clear the floor before display rounding. One cent
+  // is 100 units of the price input. A target above net proceeds cannot fit.
+  const floorUsd = (cost, rate) => {
+    if (rate <= 0n) return null;
+    const cents = ceil(cost, rate * 100n);
+    return cents <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(cents) / 100 : null;
+  };
+  function quoteFor(banks) {
+    const successful = BigInt(pack.checksPerPack * banks);
+    const billed = successful + BigInt(pack.extraAttemptsPerPack);
+    const costs = billed * unit + support;
+    const contribution = net - costs;
+    const packs = contribution > 0n ? ceil(recurring, contribution) : null;
+    return {
+      banks, billedAttempts: Number(billed), bankUsd: dollars(billed * unit),
+      beforeRetriesAndSupportUsd: dollars(net - successful * unit),
+      contributionUsd: dollars(contribution), marginPct: 100 * Number(contribution) / Number(gross),
+      meetsTarget: contribution * basis >= gross * target,
+      breakEvenUsd: floorUsd(costs, netRate), targetPriceUsd: floorUsd(costs, netRate - target),
+      packsToCoverLogins: packs !== null && packs <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(packs) : null,
+      redemptionCostUsd: dollars(costs * BigInt(pack.outstandingPacks)),
+    };
+  }
+  return {
+    commissionPct: commission, lossesPct: losses, targetPct, netUsd: dollars(net), loginsUsd: dollars(recurring),
+    selected: quoteFor(1), all: quoteFor(input.includedItems),
   };
 }
 
