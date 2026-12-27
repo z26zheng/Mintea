@@ -7,7 +7,7 @@ import { connectPilot, example } from '../scripts/pricing/households.mjs';
 import { home, owner, rows, scenario as withDatabase } from './support/household.mjs';
 
 const now = new Date('2026-12-27T18:00:00Z');
-const backendRelease = '20261228050000@' + 'b'.repeat(40);
+const backendRelease = '20261228060000@' + 'b'.repeat(40);
 const iso = date => date.toISOString().split('.')[0] + 'Z';
 const asDay = date => date.toISOString().slice(0, 10);
 const asOf = 60000;
@@ -75,6 +75,7 @@ test('fresh private inputs cannot bypass approved contract, usage and funding ev
     [input => { input.evidence.inventoryReconciledOn = '2026-12-28'; }, 'unapproved_launch_evidence'],
     [input => { input.snapshot.snapshotUtc = '2026-12-27T17:45:00Z'; }, 'stale_launch_snapshot'],
     [input => { input.snapshot.snapshotUtc = '2026-12-27T18:01:00Z'; }, 'stale_launch_snapshot'],
+    [input => { input.expectedRelease = input.snapshot.state.backendRelease = '20261228050000@' + 'b'.repeat(40); }, 'unverified_backend_release'],
     [input => { input.snapshot.state.backendRelease = '20261228033000@' + 'b'.repeat(40); }, 'unverified_backend_release'],
     [input => { input.plan.feesPct.stripeMonthly = 80; }, 'unfunded_monthly_cohort'],
     [input => { input.plan.feesPct.googleAnnual = 80; }, 'unfunded_annual_cohort'],

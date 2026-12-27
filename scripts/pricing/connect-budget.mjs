@@ -6,7 +6,7 @@ import { budgetIssues, connectPilotCode, connectionCapacity, evaluate, openingCo
 
 const maxSnapshotAge = 15 * 60 * 1000;
 const dayMs = 24 * 60 * 60 * 1000;
-const minimumRelease = '20261228033000';
+const minimumRelease = '20261228060000';
 const digestPattern = /^[a-f0-9]{64}$/;
 const releasePattern = /^([0-9]{14})@(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const sourcePattern = /^[A-Za-z][A-Za-z0-9_.-]{2,79}$/;

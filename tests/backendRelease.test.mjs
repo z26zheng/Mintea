@@ -213,6 +213,9 @@ const claimPaidBalanceRpc = 'public.claim_plaid_production_balance(uuid,uuid)';
 const balanceObservationRpc = 'public.apply_plaid_balance_observation(uuid,uuid,timestamptz,boolean,jsonb)';
 const realtimeBalanceObservationRpc = 'public.apply_plaid_realtime_balance_observation(uuid,uuid,timestamptz,jsonb)';
 const finishPlaidSetupRpc = 'public.finish_plaid_setup(uuid,uuid,uuid,jsonb,text,text,text,timestamptz)';
+// The final public writers verify paid automation around the original private implementations.
+const innerBalanceObservation = balanceObservationRpc.replace('public.', 'mintea_connect.');
+const innerPlaidSetup = finishPlaidSetupRpc.replace('public.', 'mintea_connect.');
 const visibleBankConnectionsRpc = 'public.get_visible_bank_connections()';
 const camtMigration = 'supabase/migrations/20261225080000_review_camt_bank_statement_imports.sql';
 const balanceHistoryExportMigration = 'supabase/migrations/20261225081500_verify_balance_history_export.sql';
@@ -3644,12 +3647,12 @@ $$;
           'return query select receipt.applied, receipt.accounts_updated, 0;');
       end; $drift$`,
       `do $drift$ begin
-        execute replace(pg_get_functiondef('${balanceObservationRpc}'::regprocedure),
+        execute replace(pg_get_functiondef('${innerBalanceObservation}'::regprocedure),
           'last_balance_observation_expected_count = expected,',
           'last_balance_observation_expected_count = null,');
       end; $drift$`,
       `do $drift$ begin
-        execute replace(pg_get_functiondef('${balanceObservationRpc}'::regprocedure),
+        execute replace(pg_get_functiondef('${innerBalanceObservation}'::regprocedure),
           'then null else target.cached_balance_error_code end', 'then null else null end');
       end; $drift$`,
       `create function public.finish_plaid_setup(uuid,uuid,uuid,jsonb,text,text,text)
@@ -3658,7 +3661,7 @@ $$;
       `revoke execute on function ${finishPlaidSetupRpc} from service_role`,
       `alter function ${finishPlaidSetupRpc} security invoker`,
       `do $drift$ begin
-        execute replace(pg_get_functiondef('${finishPlaidSetupRpc}'::regprocedure),
+        execute replace(pg_get_functiondef('${innerPlaidSetup}'::regprocedure),
           'error_message = case when setup_coverage_restored then null else i.error_message end',
           'error_message = null');
       end; $drift$`,
@@ -3677,7 +3680,7 @@ $$;
       'grant update (cached_balance_incomplete) on public.plaid_items to authenticated',
       `delete from supabase_migrations.schema_migrations where version = '${incompleteCoverageRelease}'`,
       `do $drift$ begin
-        execute replace(pg_get_functiondef('${balanceObservationRpc}'::regprocedure),
+        execute replace(pg_get_functiondef('${innerBalanceObservation}'::regprocedure),
           'then written < expected else target.cached_balance_incomplete end', 'then false else target.cached_balance_incomplete end');
       end; $drift$`,
       'alter table public.plaid_items alter column last_balance_observation_expected_count set default 0',

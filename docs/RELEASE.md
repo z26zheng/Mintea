@@ -15,9 +15,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261228020000` and the exact build
-revision on the schema and Edge Functions. A clean database has 305 migration
-records. A project with the [Family preview](#family-preview-history) has 308.
+The current candidate requires contract `20261228060000` and the exact build
+revision on the schema and Edge Functions. A clean database has 311 migration
+records. A project with the [Family preview](#family-preview-history) has 314.
 
 Track [each integration's production approval](PRODUCTION_INTEGRATIONS.md)
 separately from the release revision. A deployed worker can be disabled,
@@ -812,7 +812,20 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    to fund every enabled paid window. The provider window includes carried
    logins. Verify both Link and exchange recheck coverage, an expired plan pauses
    Refresh and automatic sync, and an exact saved authorization can still attach.
-   Require `20261228020000` and a cleared deployment revision before
+   Apply the [one-bank balance allowance](../supabase/migrations/20261228030000_connect_current_balance.sql)
+   and [first transaction history receipt](../supabase/migrations/20261228033000_record_plaid_initial_history.sql).
+   Verify a failed or incomplete read cannot count as a delivered balance.
+   Replaying an initial sync after an interrupted save must respect its cooldown.
+   Apply [billing departure recovery](../supabase/migrations/20261228040000_reconcile_connect_departures.sql)
+   and [paid Plaid retirement](../supabase/migrations/20261228050000_reconcile_lapsed_connect_plaid.sql).
+   Rehearse an interrupted closure, verified termination and safe reactivation.
+   Verify saved history survives and earlier bank connections stay untouched.
+   Apply [in-flight bank coverage checks](../supabase/migrations/20261228060000_fence_paid_plaid_automation.sql).
+   Revoke coverage during a sync. Verify no later page can be dispatched and
+   no staged bank update can commit. Follow the [billing runbook](CONNECT_BILLING.md)
+   for separate storefront, provider, cost and operations checks. All sales
+   stay disabled through deployment.
+   Require `20261228060000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -1024,10 +1037,10 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    delivery require separate checks. [Export verification](../scripts/check-client-export.mjs)
 
    The readiness probe checks the anonymous version RPC before and after
-   all 17 Edge preflights. The push scheduler and email feedback handler
+   all 20 Edge preflights. The push scheduler and email feedback handler
    return the release header on an empty response without reading credentials,
    processing an event or sending anything. Each result must equal
-   `20261228020000@<full commit SHA>` for the exact build.
+   `20261228060000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
