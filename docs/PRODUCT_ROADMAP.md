@@ -34,6 +34,12 @@ fees exceed the bank bill. The web offer earns $351.72 more per month at
 less. Verify fees, tax, refunds, support, conversion and payout timing before
 selecting the channel and price. Keep checkout disabled during research.
 
+[Model the actual Apple, Google Play and web mix](roadmap/P14-pricing.md#combine-web-and-store-subscriptions)
+before offering a discount. At a fictional $250 of extra monthly expense,
+a 50% web share earns $74.14 less than stores alone. Preserving profit
+requires at least 71.08% on web if both billing periods have the same
+share. Test zero web sales and no paid sales before committing that cost.
+
 Before selling Connect, [fund uncertain bank charges](roadmap/P14-pricing.md#fund-new-bank-connections).
 Verify both logins can be completed and confirm the cost of starting and
 finishing a connection. At the example rates, 118 possible additional

@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { compareWebChannel, example, freeExample, validateScenario, validateFreeScenario, webCostExample, webRates } from './pricing/households.mjs';
+import {
+  blendedChannelExample, compareBlendedChannels, compareWebChannel, example, freeExample, validateScenario,
+  validateFreeScenario, webCostExample, webRates,
+} from './pricing/households.mjs';
 import { checkEconomics, checkFreeLaunch, reviewExample, freeReviewExample, scenarioId, freeScenarioId } from './pricing/decision.mjs';
 
-const usage = 'Use --example, --example-free, --example-web or --html. For web pricing research, pipe the private web scenario to --report-web. With a private scenario on standard input, use --check, --report, --id, --html-input, --check-free, --report-free, or --id-free. For a deployed free rollout, use --example-provider-budget, --example-enrollment, --example-receipt-budget, --sql-free-rollout, --id-free-rollout, --check-free-rollout or --report-free-rollout.';
+const usage = 'Use --example, --example-free, --example-web or --html. For web pricing research, pipe the private web scenario to --report-web. To combine Apple, Play and web, use --example-mix and --report-mix. With a private scenario on standard input, use --check, --report, --id, --html-input, --check-free, --report-free, or --id-free. For a deployed free rollout, use --example-provider-budget, --example-enrollment, --example-receipt-budget, --sql-free-rollout, --id-free-rollout, --check-free-rollout or --report-free-rollout.';
 const sample = { scenario: example, evidence: reviewExample };
 
 async function readPrivateJson() {
@@ -65,6 +68,19 @@ async function main() {
         throw new Error('Use the web example with just a paid scenario and extra web costs.');
       }
       const comparison = compareWebChannel(input.scenario, input.webCosts);
+      console.log(JSON.stringify({ researchOnly: true, assumedRates: webRates, ...comparison }, null, 2));
+      if (comparison.reason) process.exitCode = 1;
+      return;
+    }
+    case '--example-mix':
+      console.log(JSON.stringify({ scenario: example, channels: blendedChannelExample }, null, 2));
+      return;
+    case '--report-mix': {
+      const input = await readPrivateJson();
+      if (!input || Object.keys(input).sort().join(',') !== 'channels,scenario') {
+        throw new Error('Use the mixed channel example with just a paid scenario and channel assumptions.');
+      }
+      const comparison = compareBlendedChannels(input.scenario, input.channels);
       console.log(JSON.stringify({ researchOnly: true, assumedRates: webRates, ...comparison }, null, 2));
       if (comparison.reason) process.exitCode = 1;
       return;

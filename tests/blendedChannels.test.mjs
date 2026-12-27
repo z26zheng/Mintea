@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
 import {
   blendedChannelExample, compareBlendedChannels, compareWebChannel, evaluate, example, webCostExample,
 } from '../scripts/pricing/households.mjs';
@@ -139,5 +140,53 @@ test('blended inputs require finite percentages, valid offers and known costs', 
   assert.deepEqual(compareBlendedChannels({ ...example, itemUsd: 0 }), { reason: 'missing_costs' });
   for (const invalid of [{ webMonthlyUsd: 0.49 }, { webAnnualUsd: 60 }, { webMonthlyUsd: 3.5 }]) {
     assert.deepEqual(compareBlendedChannels(example, { ...blendedChannelExample, ...invalid }), { reason: 'unsupported_price' });
+  }
+});
+
+test('the operator can enter the displayed funding requirement for a fractional mix', () => {
+  const options = { ...atShares(0.01, 0.01), webCosts: { ...webCostExample, perPayerUsd: 0.01 } };
+  const plan = { ...example, paying: 1 };
+  const { blended } = compareBlendedChannels(plan, options);
+  assert.equal(blended.stressLaunchReserveUsd.toFixed(6), '3006.970003');
+  assert.equal(blended.stressFundingUsd, 3006.9701);
+  const almost = compareBlendedChannels({ ...plan, reserveBudgetUsd: 3006.97 }, options).blended;
+  assert.equal(almost.stressFundingGapUsd, 0.0001);
+  assert.equal(almost.stressReserveCovered, false);
+  const covered = compareBlendedChannels({ ...plan, reserveBudgetUsd: blended.stressFundingUsd }, options).blended;
+  assert.equal(covered.stressFundingGapUsd, 0);
+  assert.equal(covered.stressReserveCovered, true);
+});
+
+test('the private research CLI handles no sales, holds incomplete costs and rejects unexpected fields without echo', () => {
+  const cli = (mode, input) => spawnSync(process.execPath, ['scripts/pricing.mjs', mode], {
+    input: JSON.stringify(input), encoding: 'utf8',
+  });
+  const template = JSON.parse(cli('--example-mix', {}).stdout);
+  assert.deepEqual(template, { scenario: example, channels: blendedChannelExample });
+  const zero = { ...template, scenario: { ...example, paying: 0 } };
+  const report = cli('--report-mix', zero);
+  assert.equal(report.status, 0);
+  const data = JSON.parse(report.stdout);
+  assert.equal(data.researchOnly, true);
+  assert.equal(data.assumedRates.cardPct, 2.9);
+  assert.equal(data.blended.profitUsd, -1000);
+  assert.equal(data.noSales.launchReserveUsd, 3000);
+  assert.equal(data.parity, null);
+  assert.ok(!Object.hasOwn(data, 'economicsPass'));
+  assert.equal(cli('--check', template).status, 2);
+  assert.equal(cli('--check-free', template).status, 2);
+  const incomplete = cli('--report-mix', { ...template, scenario: { ...example, fixedUsd: 0 } });
+  assert.equal(incomplete.status, 1);
+  assert.equal(JSON.parse(incomplete.stdout).reason, 'missing_costs');
+  for (const input of [
+    { ...template, private: 'PRIVATE' },
+    { ...template, channels: { ...blendedChannelExample, extra: 'PRIVATE' } },
+    { ...template, channels: { ...blendedChannelExample, webCosts: { ...webCostExample, value: 'PRIVATE' } } },
+    { ...template, channels: null },
+  ]) {
+    const response = cli('--report-mix', input);
+    assert.equal(response.status, 2);
+    assert.equal(response.stdout, '');
+    assert.doesNotMatch(response.stderr, /PRIVATE/);
   }
 });

@@ -179,7 +179,7 @@ after checking the new inputs.
 umask 077
 mkdir -p .artifacts
 node scripts/pricing.mjs --html > .artifacts/household-pricing.html
-node --test tests/householdPricing.test.mjs tests/webPricing.test.mjs
+node --test tests/householdPricing.test.mjs tests/webPricing.test.mjs tests/blendedChannels.test.mjs
 ```
 
 For real assumptions, set `PLAN` to a private file **outside** source
@@ -405,12 +405,12 @@ The reference is a comparison only. No integration or processor is selected.
   heavy-use margin. The calculator highlights the lowest tested pair that
   reduces both prices, keeps both margins and preserves expected profit at
   the entered volume. It checks the cash shortfall separately.
-- Model an independent US web cohort only. Reconcile actual discounts,
+- This comparison models a separate US web cohort. Reconcile actual discounts,
   payment failures, fraud, disputes, refunds, payment method and country
   mix, support, retention and acquisition. Include any fees debited before
   settlement and use the actual payout delay. Rerun when adoption or annual
-  billing share changes. Before combining stores and web, model their actual
-  shares, contract minimums and shared costs once across the entire service.
+  billing share changes. Use the [combined model](#combine-web-and-store-subscriptions)
+  when customers can also pay through the stores.
 
 Use the private directory from [Run the model privately](#run-the-model-privately).
 Generate a separate template and set `WEB_PLAN` to your reviewed copy. The
@@ -426,6 +426,61 @@ rules by region, purchase verification, cancellation, refund and shared
 entitlement behavior. Prevent duplicate subscriptions across platforms.
 Complete a separate reconciliation with actual web charges and payouts.
 Keep the free workflows available during every test.
+
+### Combine web and store subscriptions
+
+**Keep one price until the lower web price can cover its extra costs at
+a realistic sales mix.** In the calculator, open **Sales mix**. Adjust
+the share of monthly and annual subscribers who pay on the web and the
+two proposed web prices. The comparison above supplies the extra web
+costs and sales tax. The main result at the top still describes stores alone.
+
+In the fictional 1,000-payer case, 70% buy annual plans. At 50% web
+adoption within both groups, 150 monthly and 350 annual households pay
+directly. The remaining 500 split into 300 Apple and 200 Google Play
+subscriptions. The model applies the fee to each of the six groups.
+It bills bank minimums, hosting, free households and support once. Only
+web buyers incur extra per-subscriber web service costs. The entire
+web setup cost and fixed monthly expense apply even if nobody buys online.
+
+| Same households and bank use | Expected monthly profit | Full use in 28 days | Cash needed |
+|---|---:|---:|---:|
+| Stores alone | $1,071.55 | $238.70 | $9,970 |
+| Half on the web, no extra overhead | $1,247.41 | $544.18 | $9,970 |
+| Half on the web, $250 extra each month | $997.41 | $294.18 | $10,720 |
+| All in stores with web still costing $250 | $821.55 | −$11.30 | $10,720 |
+| No subscribers with web still costing $250 | −$1,250 | −$1,250 | $3,750 |
+
+For this $250 example, **71.08%** web share in both groups matches the
+expected profit from stores alone. At 71.07% it falls short. If only 50%
+of monthly buyers pay directly, at least 75.49% of annual buyers need to.
+If only 50% of annual buyers do, even moving all monthly buyers to web
+falls short. Test the separate shares. A lower store fee can reverse
+the benefit, in which case the calculator shows a maximum share.
+
+Check expected profit, both margins and cash separately. The full-use
+cases test all monthly or all annual at the corresponding entered web share
+and higher commission for remaining store sales. The lowest profit, lowest
+margin and highest cash requirement can occur in different cases. Use the
+largest reserve across those cases and the forecast. The funding display
+rounds up to the nearest $0.0001 the budget accepts. Also test **zero web
+adoption** at committed costs and **zero sales** to size the downside.
+Free rollout uses its [own caps and inventory](#fund-the-free-launch).
+
+Generate a private template and set `MIX_PLAN` to the completed file in
+the private directory from [Run the model privately](#run-the-model-privately).
+
+```sh
+node scripts/pricing.mjs --example-mix > "$REVIEW_DIR/mix-template.json"
+node scripts/pricing.mjs --report-mix < "$MIX_PLAN" > "$REVIEW_DIR/mix-report.json"
+```
+
+The report is research only. Use verified regional terms and a common
+household entitlement before offering payments across channels. Check
+sales by store and billing period, price differences, cost of acquisition,
+retention, refunds and payout dates against actual settlements. Keep an
+offer on hold if the forecast requires an unsupported channel shift, if
+two services bill one household or if any applicable release check fails.
 
 ### Fund new bank connections
 
@@ -746,7 +801,7 @@ the corresponding paid operations closed until reviewed.
 The free rollout uses the [funded free-launch check](#fund-the-free-launch).
 The following thresholds apply to introducing or expanding paid services.
 
-1. Confirm current contracts, cohorts, total costs, store mix, comparative
+1. Confirm current contracts, cohorts, total costs, [sales mix](#combine-web-and-store-subscriptions), comparative
    prices, support at full use, funding, [connection costs](#fund-new-bank-connections)
    and active limits. Keep the evidence private. Record the ten UTC
    review dates in `evidence` as `YYYY-MM-DD` and put the current `--id` value

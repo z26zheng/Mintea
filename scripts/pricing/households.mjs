@@ -420,7 +420,12 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
       max(forecastAcquisition * divisor, startCost * replacementStarts * factor);
     return projected * room * divisor >= comparedExpenses * basis * rateScale * period * priceScale;
   }
-  return { result, profit, scale, display, thresholds, supportsPaidService, channels, webWeight };
+  return { result, profit, scale, display, thresholds, supportsPaidService, channels, webWeight,
+    // A fractional forecast mix can require sub-cent cash. Round the
+    // funding recommendation up to an amount that the operator can enter.
+    fundingUsd: Number(ceil(launchReserve, scale / basis)) / Number(basis),
+    fundingGapUsd: Number(ceil(max(0n, launchReserve - funded), scale / basis)) / Number(basis),
+  };
 }
 
 const monthlyCeiling = 7;
@@ -896,8 +901,11 @@ export function compareBlendedChannels(input, options = blendedChannelExample) {
       stressLaunchReserveUsd: Math.max(...outcomes.map(result => result.launchReserveUsd)),
       stressShortfallUsd: Math.max(...outcomes.map(result => result.shortfallUsd)),
       stressReserveCovered: outcomes.every(result => result.reserveCovered),
+      stressFundingUsd: Math.max(...[base, monthly, annual].map(model => model.fundingUsd)),
+      stressFundingGapUsd: Math.max(...[base, monthly, annual].map(model => model.fundingGapUsd)),
       marginPaying: thresholds.includes(null) ? null : Math.max(...thresholds),
       meetsMargins: outcomes.every(result => result.meetsTarget),
+      meetsStressMargin: monthly.result.meetsTarget && annual.result.meetsTarget,
       profitChangeUsd: base.display(change), preservesStoreProfit: input.paying ? change >= 0n : null,
     },
     noSales: scenario({ ...plan, paying: 0 }, { web }),
