@@ -5,12 +5,27 @@ import { withFeedReader, type FeedTransport, type ReadJson } from './read.ts';
 
 const origin = 'https://api.finicity.com';
 const secondsPerDay = 86_400;
+const maxAccounts = 100;
 const maxRows = 500;
 const maxPages = 20;
+// Match the account types used by the offline institution comparison.
+const accountTypes = {
+  checking: 'checking', savings: 'savings', cd: 'other-depository', moneyMarket: 'other-depository',
+  creditCard: 'credit-card', lineOfCredit: 'line-of-credit',
+  loan: 'loan', mortgage: 'loan', studentLoan: 'loan', studentLoanAccount: 'loan', studentLoanGroup: 'loan',
+  investment: 'investment', investmentTaxDeferred: 'investment', brokerageAccount: 'investment',
+  employeeStockPurchasePlan: 'investment', ira: 'investment', roth: 'investment', rollover: 'investment',
+  '401a': 'investment', '401k': 'investment', '403b': 'investment', '457': 'investment', '457plan': 'investment',
+  '529': 'investment', '529plan': 'investment',
+  roth401k: 'investment', ugma: 'investment', utma: 'investment', keogh: 'investment', educationSavings: 'investment',
+  pension: 'investment', profitSharingPlan: 'investment', sepIRA: 'investment', simpleIRA: 'investment',
+  thriftSavingsPlan: 'investment', variableAnnuity: 'investment',
+} as const;
+type AccountType = typeof accountTypes[keyof typeof accountTypes];
 const messages = {
-  invalid_request: 'Check the testing customer, reviewed account and UTC dates.',
+  invalid_request: 'Check the testing customer and reviewed FinBank settings.',
   wrong_environment: 'Could not verify a Mastercard testing customer.',
-  account_changed: 'Could not verify the same refreshed FinBank checking account.',
+  account_changed: 'Could not verify the same refreshed FinBank account.',
   access_denied: 'The Open Finance project did not grant read access.',
   rate_limited: 'The Open Finance project asked to slow down.',
   unavailable: 'Could not finish the FinBank read.',
@@ -38,11 +53,12 @@ export function finicityReadErrorCode(error: unknown): ErrorCode {
 
 function fail(code: ErrorCode): never { throw new FinicityReadError(code); }
 
-type Review = {
-  customerId: string; testUsername: string; accountId: string; institutionId: string; institutionLoginId: string;
+type Login = { customerId: string; testUsername: string; institutionId: string; institutionLoginId: string };
+type Review = Login & {
+  accountId: string;
   firstDate: string; throughDate: string; pageSize?: number;
 };
-type Options = Review & { transport: FeedTransport; signal?: AbortSignal; timeoutMs?: number };
+type ReadOptions = { transport: FeedTransport; signal?: AbortSignal; timeoutMs?: number };
 
 function asRecord(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail('invalid_response');
@@ -55,6 +71,26 @@ function id(value: unknown): value is string {
 
 function integer(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+function verifyLoginSettings({ customerId, testUsername, institutionId, institutionLoginId }: Login) {
+  if (typeof testUsername !== 'string' || !/^[A-Za-z0-9_-]{6,255}$/.test(testUsername) ||
+      ![customerId, institutionId, institutionLoginId].every(id)) fail('invalid_request');
+}
+
+async function verifyTestingCustomer(read: ReadJson, { customerId, testUsername }: Login) {
+  const url = new URL('/aggregation/v1/customers', origin);
+  url.search = new URLSearchParams({ type: 'testing', username: testUsername, limit: '1' }).toString();
+  const result = asRecord(await read(url));
+  if (result.displaying !== 1 || result.moreAvailable !== false || (result.found !== undefined && result.found !== 1) ||
+      !Array.isArray(result.customers) || result.customers.length !== 1) fail('wrong_environment');
+  const customer = asRecord(result.customers[0]);
+  if (customer.id !== customerId || customer.username !== testUsername || customer.type !== 'testing') fail('wrong_environment');
+}
+
+function matchesLogin(account: Record<string, unknown>, { customerId, institutionId, institutionLoginId }: Login) {
+  return account.customerId === customerId && account.institutionId === institutionId &&
+    account.institutionLoginId === Number(institutionLoginId);
 }
 
 function dayStart(day: string) {
@@ -85,42 +121,87 @@ function authorizationTime(value: unknown): number {
   return ms;
 }
 
-async function accountVersion(read: ReadJson, reviewed: Review) {
-  const { customerId, accountId, institutionId, institutionLoginId } = reviewed;
-  const account = asRecord(await read(new URL(`/aggregation/v2/customers/${customerId}/accounts/${accountId}`, origin)));
-  if (account.id !== accountId || account.customerId !== customerId || account.institutionId !== institutionId ||
-      account.institutionLoginId !== Number(institutionLoginId) || account.type !== 'checking' || account.currency !== 'USD' ||
-      account.status !== 'active' || account.aggregationStatusCode !== 0 || !integer(account.aggregationSuccessDate) ||
-      account.aggregationSuccessDate > Date.now() / 1000) fail('account_changed');
+function accountReadiness(account: Record<string, unknown>, now: number) {
+  const { aggregationSuccessDate: refreshed } = account;
+  if (account.status !== 'active' || account.aggregationStatusCode !== 0 || !integer(refreshed) || refreshed > now / 1000) return null;
   const { authorizationStartDate, authorizationEndDate, authorizationExpires } = account;
   if (authorizationExpires !== undefined && typeof authorizationExpires !== 'boolean') fail('account_changed');
   const start = authorizationStartDate === undefined ? null : authorizationTime(authorizationStartDate);
   const end = authorizationExpires === false || (authorizationExpires === undefined && authorizationEndDate === undefined)
     ? null : authorizationTime(authorizationEndDate);
-  if ((start !== null && start > Date.now()) || (end !== null && end <= Date.now())) fail('account_changed');
-  return { refreshed: account.aggregationSuccessDate, start, end };
+  if ((start !== null && start > now) || (end !== null && end <= now)) return null;
+  return { refreshed, start, end };
+}
+
+async function accountVersion(read: ReadJson, reviewed: Review) {
+  const { customerId, accountId } = reviewed;
+  const account = asRecord(await read(new URL(`/aggregation/v2/customers/${customerId}/accounts/${accountId}`, origin)));
+  if (account.id !== accountId || !matchesLogin(account, reviewed) || account.type !== 'checking' || account.currency !== 'USD') {
+    fail('account_changed');
+  }
+  return accountReadiness(account, Date.now()) ?? fail('account_changed');
+}
+
+/** Observe account types once for a reviewed fictional institution login. */
+export async function readFinicitySandboxAccounts(options: Login & ReadOptions) {
+  const login = { ...options };
+  const { customerId, institutionLoginId, transport, signal, timeoutMs } = login;
+  verifyLoginSettings(login);
+
+  return withFeedReader({ transport, signal, timeoutMs, fail, knownError: error => error instanceof FinicityReadError }, async read => {
+    await verifyTestingCustomer(read, login);
+    const url = new URL(`/aggregation/v1/customers/${customerId}/institutionLogins/${institutionLoginId}/accounts`, origin);
+    const { accounts } = asRecord(await read(url));
+    if (!Array.isArray(accounts)) fail('invalid_response');
+    if (accounts.length > maxAccounts) fail('too_large');
+
+    const now = Date.now();
+    const seen = new Set<string>();
+    const types: Partial<Record<AccountType, number>> = {};
+    let unclassified = 0;
+    let nonUsd = 0;
+    let notReady = 0;
+    for (const value of accounts) {
+      const account = asRecord(value);
+      const { id: accountId, type, currency } = account;
+      if (!id(accountId) || !matchesLogin(account, login) || seen.has(accountId) ||
+          typeof type !== 'string' || !type.trim() || typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency)) {
+        fail('invalid_response');
+      }
+      seen.add(accountId);
+      if (currency !== 'USD') {
+        nonUsd++;
+        continue;
+      }
+      if (!accountReadiness(account, now)) {
+        notReady++;
+        continue;
+      }
+      if (Object.hasOwn(accountTypes, type)) {
+        const group = accountTypes[type as keyof typeof accountTypes];
+        types[group] = (types[group] ?? 0) + 1;
+      } else {
+        unclassified++;
+      }
+    }
+    return { observedAccounts: seen.size, accountTypes: types, unclassified, nonUsd, notReady };
+  });
 }
 
 /** Observe an explicit transaction-date window. Posted dates can differ.
  * Never infer deletions, complete coverage or a ledger cursor from offset paging. */
-export async function readFinicitySandboxTransactions(options: Options) {
+export async function readFinicitySandboxTransactions(options: Review & ReadOptions) {
   const request = { ...options };
-  const { customerId, testUsername, accountId, institutionId, institutionLoginId, firstDate, throughDate, pageSize = 100,
+  const { customerId, accountId, institutionId, institutionLoginId, firstDate, throughDate, pageSize = 100,
     transport, signal, timeoutMs } = request;
+  verifyLoginSettings(request);
   const from = dayStart(firstDate);
   const to = dayStart(throughDate) + secondsPerDay - 1;
-  if (typeof testUsername !== 'string' || !/^[A-Za-z0-9_-]{6,255}$/.test(testUsername) ||
-      ![customerId, accountId, institutionId, institutionLoginId].every(id) || to < from ||
+  if (!id(accountId) || to < from ||
       to >= Date.now() / 1000 || to - from >= 31 * secondsPerDay || !integer(pageSize) || pageSize > 100) fail('invalid_request');
 
   return withFeedReader({ transport, signal, timeoutMs, parse, fail, knownError: error => error instanceof FinicityReadError }, async read => {
-    const customersUrl = new URL('/aggregation/v1/customers', origin);
-    customersUrl.search = new URLSearchParams({ type: 'testing', username: testUsername, limit: '1' }).toString();
-    const result = asRecord(await read(customersUrl));
-    if (result.displaying !== 1 || result.moreAvailable !== false || (result.found !== undefined && result.found !== 1) ||
-        !Array.isArray(result.customers) || result.customers.length !== 1) fail('wrong_environment');
-    const customer = asRecord(result.customers[0]);
-    if (customer.id !== customerId || customer.username !== testUsername || customer.type !== 'testing') fail('wrong_environment');
+    await verifyTestingCustomer(read, request);
     const version = await accountVersion(read, request);
     if (version.refreshed < to) fail('account_changed');
     const postings: ObservedPosting[] = [];

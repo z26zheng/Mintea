@@ -57,6 +57,38 @@ observation leaves coverage unverified. `overlap` indicates verified automatic
 coverage on both routes. A `reviewed-import` row identifies a manual review option.
 The report includes permission scopes and evidence dates and omits private references.
 
+## Observe account types for a fictional FinBank login
+
+Use the [Mastercard Sandbox settings](roadmap/P8-connectivity.md#mastercard-open-finance-us)
+for an approved, already linked fictional FinBank customer. In the private operator
+environment, set the Sandbox opt-in, application key and short-lived token, exact
+testing username and customer ID, and the verified institution and institution login IDs.
+The account ID and date settings are only required for the transaction check.
+
+```sh
+node --experimental-strip-types scripts/check-finicity-sandbox.mjs --accounts
+```
+
+The command verifies the exact testing customer before listing accounts for that
+institution login. It verifies each returned account's customer, institution and
+login and rejects duplicate account IDs. It makes two bounded GET requests with
+a shared 15-second deadline and 1 MiB limit and reads at most 100 account records.
+The output contains counts only.
+[Mastercard Open Finance US API specification](https://github.com/Mastercard/open-banking-us-openapi/blob/d154f8fd597f80751badb1aaca716b0a9b4b7740/openbanking-us.yaml)
+
+`observedAccounts` counts all verified account records returned by that login.
+`accountTypes` counts recognized types, such as checking, savings and credit cards,
+for active USD accounts with a successful aggregation and no reported authorization
+date blocking access. `nonUsd` counts non-USD accounts. `notReady` counts the remaining
+USD accounts without verified active aggregation or with a future or expired
+authorization. `unclassified` counts otherwise eligible accounts without a recognized
+type. Missing types and empty results leave coverage unverified. Use the separate
+transaction check to observe activity on a reviewed checking account. Production
+coverage and permission to add a provider route require separate verification.
+
+Run the synthetic checks without credentials or networking with
+`node --experimental-strip-types --test tests/finicitySandbox.test.mjs`.
+
 ## Rehearse selection and reconnect
 
 The [catalog and routing functions](../packages/core/src/domain/institutionCoverage.ts)
