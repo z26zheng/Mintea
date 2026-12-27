@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { exportJWK, generateKeyPair, SignJWT } from 'npm:jose@5.10.0';
 import { handlePlaidLinkWebhook, type LinkWebhookFields } from './linkConfirmation.ts';
-import { createPlaidWebhookVerifier } from './verification.ts';
+import { createPlaidWebhookVerifier, type PlaidWebhookVerifier } from './verification.ts';
+import { createPlaidKeyLookup } from './verificationKeys.ts';
 
 const completion = {
   webhook_type: 'LINK',
@@ -26,7 +27,6 @@ const fingerprints = {
 
 Deno.test('only an exact signed production completion sends the two fingerprints', async () => {
   const { privateKey, publicKey } = await generateKeyPair('ES256');
-  const key = await exportJWK(publicKey);
   const jwt = await new SignJWT({
     request_body_sha256: createHash('sha256').update(new Uint8Array(rawBody)).digest('hex'),
   })
@@ -34,7 +34,7 @@ Deno.test('only an exact signed production completion sends the two fingerprints
   const keyLookups: unknown[][] = [];
   const verify = createPlaidWebhookVerifier((keyId, environment) => {
     keyLookups.push([keyId, environment]);
-    return Promise.resolve(key);
+    return Promise.resolve(publicKey);
   });
   const writes: unknown[] = [];
   const confirm = (args: unknown) => {
@@ -59,17 +59,16 @@ Deno.test('only an exact signed production completion sends the two fingerprints
 Deno.test('invalid signatures cannot confirm, and stale or malformed assertions never fetch a verification key', async () => {
   const { privateKey } = await generateKeyPair('ES256');
   const { publicKey: wrongPublicKey } = await generateKeyPair('ES256');
-  const wrongKey = await exportJWK(wrongPublicKey);
   const digest = createHash('sha256').update(new Uint8Array(rawBody)).digest('hex');
   const signed = (issuedAt: number) =>
     new SignJWT({ request_body_sha256: digest })
       .setProtectedHeader({ alg: 'ES256', kid: 'fixture-key' }).setIssuedAt(issuedAt).sign(privateKey);
   const now = Math.floor(Date.now() / 1000);
-  const verify = createPlaidWebhookVerifier(() => Promise.resolve(wrongKey));
+  const verify = createPlaidWebhookVerifier(() => Promise.resolve(wrongPublicKey));
   let lookups = 0;
   const rejectLookups = createPlaidWebhookVerifier(() => {
     lookups += 1;
-    return Promise.resolve(wrongKey);
+    return Promise.resolve(wrongPublicKey);
   });
   const confirm = () => assert.fail('invalid signatures must not confirm a Link');
 
@@ -120,9 +119,9 @@ Deno.test('unrecognized, Sandbox, failed and malformed Link events are ignored b
 
 Deno.test('verification precedes each confirmation, and a retry makes the same digests-only RPC', async () => {
   const calls: unknown[] = [];
-  const verify = () => {
+  const verify: PlaidWebhookVerifier = () => {
     calls.push('verify');
-    return Promise.resolve(true);
+    return Promise.resolve('verified');
   };
   let attempts = 0;
   const confirm = (args: unknown) => {
@@ -141,7 +140,7 @@ Deno.test('verification precedes each confirmation, and a retry makes the same d
 });
 
 Deno.test('unknown or conflicting confirmation is acknowledged and missing RPC results are retryable', async () => {
-  const verify = () => Promise.resolve(true);
+  const verify: PlaidWebhookVerifier = () => Promise.resolve('verified');
   const ignored = await handlePlaidLinkWebhook(
     completion,
     rawBody,
@@ -161,4 +160,49 @@ Deno.test('unknown or conflicting confirmation is acknowledged and missing RPC r
     assert.equal(unavailable.status, 503);
     assert.deepEqual(await unavailable.json(), { error: 'Link confirmation temporarily unavailable' });
   }
+});
+
+Deno.test('an overloaded verification lookup leaves a signed Link retryable without confirming it early', async () => {
+  const { privateKey, publicKey } = await generateKeyPair('ES256');
+  const jwk = await exportJWK(publicKey);
+  const payload = {
+    request_body_sha256: createHash('sha256').update(new Uint8Array(rawBody)).digest('hex'),
+  };
+  const header = { alg: 'ES256', kid: 'fixture-link-key' };
+  const jwt = await new SignJWT(payload).setProtectedHeader(header).setIssuedAt().sign(privateKey);
+  let now = 0;
+  const lookedUp: string[] = [];
+  const lookup = createPlaidKeyLookup((kid) => {
+    lookedUp.push(kid);
+    return Promise.resolve({ ...jwk, kid });
+  }, () => now);
+  for (const kid of ['first', 'second', 'third', 'fourth']) {
+    await lookup(kid, 'production');
+  }
+
+  const verify = createPlaidWebhookVerifier(lookup);
+  const writes: unknown[] = [];
+  const confirm = (args: unknown) => {
+    writes.push(args);
+    return Promise.resolve({ data: true, error: null });
+  };
+  const overloaded = await handlePlaidLinkWebhook(completion, rawBody, jwt, verify, confirm);
+  assert.equal(overloaded.status, 503);
+  assert.equal(overloaded.headers.get('Retry-After'), '5');
+  assert.deepEqual(await overloaded.json(), { error: 'Webhook verification temporarily unavailable' });
+  assert.equal(lookedUp.length, 4);
+  assert.deepEqual(writes, []);
+
+  now += 5000;
+  const retried = await handlePlaidLinkWebhook(completion, rawBody, jwt, verify, confirm);
+  assert.equal(retried.status, 200);
+  assert.equal(lookedUp.at(-1), 'fixture-link-key');
+  assert.deepEqual(writes, [fingerprints]);
+
+  const { privateKey: differentSigner } = await generateKeyPair('ES256');
+  const invalid = await new SignJWT(payload).setProtectedHeader(header).setIssuedAt().sign(differentSigner);
+  const cacheHit = await handlePlaidLinkWebhook(completion, rawBody, invalid, verify, confirm);
+  assert.equal(cacheHit.status, 401);
+  assert.equal(lookedUp.length, 5);
+  assert.deepEqual(writes, [fingerprints], 'a cache hit does not bypass signature verification');
 });
