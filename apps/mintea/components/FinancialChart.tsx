@@ -72,6 +72,7 @@ export function FinancialChart({
   forecast = false,
   height = 200,
   featured = false,
+  secondaryBalanceHeadline = false,
   webTextScale = 1,
   overviewPreview = false,
   overviewDisclosure,
@@ -94,6 +95,7 @@ export function FinancialChart({
   forecast?: boolean;
   height?: number;
   featured?: boolean;
+  secondaryBalanceHeadline?: boolean;
   webTextScale?: number;
   overviewPreview?: boolean;
   overviewDisclosure?: { id: string; view: string; trigger: ReactNode; ranges: ReactNode };
@@ -401,7 +403,7 @@ export function FinancialChart({
   const balanceEvidence = featured && !includeZero && Boolean(series[0]?.coverage);
   const compactEvidence = balanceEvidence && axisWidth < 400;
   const headlineTitle = featured
-    ? active ? pointDate(active) : includeZero ? 'Period total' : 'Closing balance'
+    ? active ? pointDate(active) : includeZero ? 'Period total' : secondaryBalanceHeadline ? 'Chart closing balance' : 'Closing balance'
     : active ? describePoint(active) : headlineLabel;
   const shortHeadlineTitle = compactEvidence && active?.coverage ? formatCompactDate(active.date) : headlineTitle;
   const headlineCoverage = featured && !includeZero ? (active ?? series.at(-1))?.coverage : undefined;
@@ -442,7 +444,8 @@ export function FinancialChart({
   // its measured character width again would halve it at 200% text zoom.
   const { size, wrap } = chartHeadlineSize(width, headlineCharacters, featured,
     featuredWeb ? 1 : fontScale, featuredWeb ? 32 * webTextScale + 4 : 36);
-  const headlineSize = featuredWeb ? Math.max(size, 16 * webTextScale) : size;
+  const fittedSize = featuredWeb ? Math.max(size, 16 * webTextScale) : size;
+  const headlineSize = secondaryBalanceHeadline ? Math.min(fittedSize, 20 * (featuredWeb ? webTextScale : 1)) : fittedSize;
   const amountClass = 'min-w-0 max-w-full font-semibold tabular-nums web:[overflow-wrap:anywhere]';
   const amountStyle = {
     color: displayedValue < 0 && !featured ? colors.negative : colors.text,

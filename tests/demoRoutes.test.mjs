@@ -2438,7 +2438,7 @@ test('narrow Welcome balances text scaling with reachable account and demo contr
   const landscape = css.split('@media (max-height: 498px) and (min-width: 620px)')[1];
   assert.match(landscape, /\.mt-hero \{[^}]*align-items: start;/);
   assert.match(css, /container: landing \/ inline-size;/);
-  assert.match(css, /@container landing \(max-width: 52\.5rem\) \{[\s\S]*?\.mt-topbar > nav \{ display: none; \}/);
+  assert.match(css, /@container landing \(max-width: 61rem\) \{[\s\S]*?\.mt-topbar > nav \{ display: none; \}/);
   assert.match(landscape, /@container landing \(max-width: 30rem\) \{\s*\.mt-hero \{ grid-template-columns: minmax\(0, 1fr\); \}/);
   assert.match(landscape, /\.mt-hero h1 \{ font-size: 1\.875rem; \}/);
   assert.match(css, /@container landing \(max-width: 27rem\) \{[^}]*\.mt-account \.mt-plain \+ \.mt-pill \{ display: none; \}/);
@@ -2495,16 +2495,41 @@ test('Welcome describes the demo separately from signup and uses the resolved th
   }
 });
 
+test('Pricing shows only the current free household plan and keeps account actions scoped to sign-in state', () => {
+  const Landing = loadLanding();
+  const page = (props) => renderToStaticMarkup(createElement(Landing, props));
+  for (const [props, action] of [[{}, /href="\/sign-in\?mode=sign-up"[^>]*>Create free account/],
+    [{ isAuthenticated: true }, /href="\/dashboard"[^>]*data-landing-account="open-app"[^>]*>Open app/],
+    [{ authPending: true }, null]]) {
+    const html = page(props);
+    assert.equal((html.match(/href="#pricing"/g) ?? []).length, 2, 'full and compact navigation');
+    const section = html.match(/<section [^>]*id="pricing"[^>]*>.*?<\/section>/)?.[0] ?? '';
+    assert.match(section, /tabindex="-1" aria-labelledby="pricing-title"/i);
+    assert.match(section, /Mintea Free.*\$0.*per household.*per month.*No trial or payment card/);
+    assert.match(section, /without a bank login.*Import statements.*Split transactions.*save rules for private manual accounts/);
+    assert.match(section, /Share a budget.*separate login.*private.*export.*CSV/);
+    assert.match(section, /optional.*SimpleFIN Bridge requires a separate paid subscription.*on the web before subscribing/);
+    assert.equal(section.includes('If signups are paused'), !props.isAuthenticated && !props.authPending);
+    assert.doesNotMatch(section, /checkout|4\.99|49\.99|forever|free trial|unlimited/i);
+    if (action) assert.match(section, action);
+    else assert.doesNotMatch(section, /<a /);
+  }
+  for (const props of [{ configured: false }, { isAuthenticated: true, interruptedSignOut: true }]) {
+    assert.doesNotMatch(page(props), /id="pricing"|href="#pricing"/);
+  }
+});
+
 test('the public FAQ answers what Mintea costs and how to get started', () => {
   const Landing = loadLanding();
   const page = renderToStaticMarkup(createElement(Landing));
   const faq = /<details><summary>How much does Mintea cost\?<span[^>]*><\/span><\/summary><p>([^<]+)<\/p><\/details>/.exec(page)?.[1];
-  assert.match(faq, /free to use today.*without a payment card/);
+  assert.match(faq, /free to use today.*When signups are open.*without a payment card/);
   assert.match(faq, /Start with a statement import or a manual account.*Rules can organize activity in private manual cash, bank or credit card accounts.*export your records/);
   assert.match(faq, /Bank connections are optional.*SimpleFIN Bridge is a separate paid service/);
   const bank = /<details><summary>Do I have to connect my bank\?<span[^>]*><\/span><\/summary><p>([^<]+)<\/p><\/details>/.exec(page)?.[1];
   assert.match(bank, /Add balances and transactions by hand or import a CSV, OFX, QFX, QBO or CAMT\.053 file/);
-  assert.match(bank, /If you choose to use Plaid, availability depends on your institution/);
+  assert.match(bank, /Plaid availability depends on your institution.*connections are open for your household/);
+  assert.match(page, /Accept the invitation before you set up accounts or import records.*when signups are open/);
 });
 
 test('compact Welcome navigation opens its section links and dismisses with focus in the right place', () => {
@@ -2530,9 +2555,9 @@ test('compact Welcome navigation opens its section links and dismisses with focu
   const navigation = Children.toArray(header.props.children).at(-1).type;
   effects.length = 0;
   let cleanup;
-  function render(showAbout = true) {
+  function render(showAbout = true, showPricing = true) {
     cleanup?.();
-    const menu = navigation({ showAbout });
+    const menu = navigation({ showAbout, showPricing });
     menu.props.ref.current = menuElement;
     const button = findElement(menu, 'button');
     const panel = findElement(menu, 'nav');
@@ -2553,12 +2578,13 @@ test('compact Welcome navigation opens its section links and dismisses with focu
     const { type, props } = panel.children;
     return Children.toArray(type(props).props.children);
   };
-  assert.deepEqual(links(view.panel).map(({ props }) => props.href), ['#features', '#how', '#questions', '#about']);
-  assert.deepEqual(links(render(false).panel).map(({ props }) => props.href), ['#features', '#how', '#questions']);
+  assert.deepEqual(links(view.panel).map(({ props }) => props.href), ['#features', '#how', '#pricing', '#questions', '#about']);
+  assert.deepEqual(links(render(false).panel).map(({ props }) => props.href), ['#features', '#how', '#pricing', '#questions']);
+  assert.deepEqual(links(render(false, false).panel).map(({ props }) => props.href), ['#features', '#how', '#questions']);
 
   view.menu.onBlur({ currentTarget: menuElement, relatedTarget: linkNode });
   assert.equal(open, true);
-  const faq = links(view.panel)[2];
+  const faq = links(view.panel).find(({ props }) => props.href === '#questions');
   faq.props.onClick({ metaKey: true });
   assert.deepEqual(focus, []);
   assert.equal(open, true);
@@ -2615,7 +2641,7 @@ test('the signed-out marketing page publishes About and its public routes only w
   }
 });
 
-test('a direct About fragment restores keyboard focus and scroll after the landing page mounts', () => {
+for (const section of ['about', 'pricing']) test('a direct ' + section + ' fragment restores keyboard focus and scroll after the landing page mounts', () => {
   const effects = [];
   const visits = [];
   const target = {
@@ -2628,8 +2654,8 @@ test('a direct About fragment restores keyboard focus and scroll after the landi
       publisherName: 'Fixture & Company LLC', email: 'help@example.test',
     }) },
   }, {
-    window: { location: { hash: '#about' } },
-    document: { getElementById: (id) => { assert.equal(id, 'about'); return target; } },
+    window: { location: { hash: '#' + section } },
+    document: { getElementById: (id) => { assert.equal(id, section); return target; } },
   });
   LandingPage({});
   for (const effect of effects) effect();
@@ -2813,7 +2839,8 @@ test('Welcome keeps public links stable and reserves inert account space for eit
   const closing = /<section class="landing-final-cta[\s\S]*?<\/section>/;
   const footer = /<footer[\s\S]*?<\/footer>/;
   const placeholders = (page) => Array.from(page.matchAll(/<span class="[^"]*mt-account-placeholder" aria-hidden="true">([^<]+)<\/span>/g), ([, label]) => label);
-  const reserved = ['Sign in', 'Profile', 'Create account', 'Open app', 'Create account', 'Open app', 'Sign in', 'Overview'];
+  const reserved = ['Sign in', 'Profile', 'Create account', 'Open app', 'Create free account', 'Open app',
+    'Create account', 'Open app', 'Sign in', 'Overview'];
   const reservedWithSignup = [...reserved.slice(0, 4), 'Create free account', ...reserved.slice(4)];
 
   assert.deepEqual(placeholders(pending), reservedWithSignup);

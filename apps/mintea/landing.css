@@ -688,6 +688,70 @@
   .mt-steps a:hover .mt-checked { transform: rotate(-2deg) translate(0, -12%); }
   .mt-steps a:hover .mt-flow-sheet { transform: rotate(-2deg) scale(1.04); }
 }
+.mt-pricing {
+  padding-bottom: var(--space);
+  scroll-margin-top: clamp(20px, 5vh, 60px);
+  overflow-wrap: anywhere;
+}
+.mt-plan {
+  display: grid;
+  grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr);
+  align-items: center;
+  gap: clamp(32px, 6vw, 94px);
+  padding: clamp(32px, 5.8vw, 90px);
+  border-radius: var(--round);
+  background-color: var(--tint);
+  background-image: linear-gradient(115deg, color-mix(in srgb, var(--spark-fill) 9%, var(--tint)), var(--tint) 65%);
+}
+.mt-plan-summary h2 { font-size: clamp(1.5rem, 2.3vw, 2.25rem); letter-spacing: -.035em; }
+.mt-plan-summary .mt-plan-rate {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px clamp(18px, 2vw, 32px);
+  margin-block: clamp(24px, 2vw, 34px);
+  line-height: 1.25;
+  font-size: clamp(1rem, 1.45vw, 1.375rem);
+  font-weight: 500;
+}
+.mt-plan-rate strong {
+  color: var(--green);
+  font-size: clamp(4.75rem, 8.5vw, 8.25rem);
+  font-weight: 590;
+  letter-spacing: -.075em;
+  line-height: .95;
+}
+.mt-plan-summary .mt-account-slot { margin-top: 24px; }
+.mt-plan-summary .mt-plan-availability { max-width: 34ch; margin-top: 10px; font-size: 1rem; }
+.mt-plan-details ul { padding: 0; margin: 0; list-style: none; }
+.mt-plan-details li {
+  padding: 18px 0 18px 1.85em;
+  position: relative;
+  border-bottom: 1px solid var(--rule);
+  font-size: clamp(1rem, 1.36vw, 1.3125rem);
+  line-height: 1.48;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+.mt-plan-details li:first-child { padding-top: 0; }
+.mt-plan-details li::before {
+  content: "";
+  position: absolute;
+  left: .18em;
+  margin-top: .29em;
+  width: .48em;
+  height: .8em;
+  border: solid var(--green);
+  border-width: 0 .11em .11em 0;
+  transform: rotate(45deg);
+}
+.mt-plan-details b { font-weight: 620; color: var(--ink); }
+.mt-plan-details p { margin-top: 20px; font-size: clamp(.9375rem, 1.15vw, 1.0625rem); }
+@container landing (max-width: 47rem) {
+  .mt-plan { grid-template-columns: minmax(0, 1fr); padding: clamp(20px, 5.6vw, 38px); }
+  .mt-plan-summary .mt-plan-rate { margin-block: 16px; }
+  .mt-plan-summary .mt-account-slot { margin-top: 20px; }
+}
 .mt-faq { display: grid; grid-template-columns: .78fr 1.22fr; gap: 50px; padding-block: 0 var(--space); }
 .mt-faq h2 { font-size: clamp(2.5rem, 4.4vw, 4.5rem); }
 .mt-faq details { border-bottom: 1px solid var(--rule); }
@@ -860,7 +924,7 @@
   .mt-example { border-radius: 22px; }
   .mt-steps .mt-story-link { font-size: .9375rem; }
 }
-@container landing (max-width: 52.5rem) {
+@container landing (max-width: 61rem) {
   .mt-topbar {
     position: relative;
     display: grid;

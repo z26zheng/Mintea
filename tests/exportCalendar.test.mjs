@@ -134,6 +134,7 @@ function exportScreen({ accounts = [], rows = [], verify = async () => {}, clien
       return true;
     } },
     '../../lib/useDismiss': { useDismiss: () => () => {} },
+    '../../lib/useInlineFocus': { useInlineFocus: () => ({ captureOrigin: () => null, request() {}, target() {}, cancel() {} }) },
     '../../lib/useReportingDate': { useReportingDate: (zone) => dates.toIsoDateInTimeZone(new Date(instant), zone) },
   };
   const exports = {};

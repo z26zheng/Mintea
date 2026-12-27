@@ -409,6 +409,15 @@ const overlapHideDigest = migrationDigest(overlapApiMigration, 'hide_reviewed_cs
 const csvDigest = migrationDigest('20261225080000_review_camt_bank_statement_imports.sql', 'import_reviewed_csv_transactions_v3');
 const ruleCsvDigest = migrationDigest('20261225080000_review_camt_bank_statement_imports.sql', 'import_reviewed_csv_transactions_v3',
   'public', withManualRules);
+const adjacentCsvRelease = '20261227160000';
+const adjacentCsvMigration = adjacentCsvRelease + '_review_adjacent_csv_postings.sql';
+const adjacentCsvApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${adjacentCsvRelease}')`;
+const adjacentCsvSource = readFileSync(new URL('../supabase/migrations/' + adjacentCsvMigration, import.meta.url), 'utf8');
+const adjacentCsvDigest = migrationDigest(adjacentCsvMigration, 'import_reviewed_csv_transactions_v3');
+const csvMatcherDigest = migrationDigest(adjacentCsvMigration, 'review_csv_rows', 'mintea_statement_import');
+const csvStatementDigest = migrationDigest(statementMigration, 'import_reviewed_bank_statement', 'public', (body) =>
+  withManualRules(withoutBridge(body)).replace(adjacentCsvSource.split('$previous$')[1], adjacentCsvSource.split('$statement$')[1]));
+
 const ruleCategoryDigest = migrationDigest('20261221051000_review_csv_import_categories.sql', 'import_reviewed_csv_transactions_v4',
   'public', withManualRules);
 const balanceHistoryExportDigest = migrationDigest('20261225081500_verify_balance_history_export.sql', 'verify_balance_history_export');
@@ -790,9 +799,11 @@ export const releasedSchemaSql = `
         or (rpc.proname = 'import_reviewed_csv_transactions_v3' and (
           rpc.proisstrict or ('search_path=""' = any(rpc.proconfig)) is distinct from true
           or rpc.provolatile <> 'v' or rpc.pronargdefaults <> 4 or not rpc.proretset
-          or rpc.prolang <> (select oid from pg_catalog.pg_language where lanname = 'plpgsql')
+          or rpc.prolang <> (select oid from pg_catalog.pg_language
+            where lanname = case when ${adjacentCsvApplied} then 'sql' else 'plpgsql' end)
           or encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') <>
-            case when ${manualRulesApplied} then '${ruleCsvDigest}' else '${csvDigest}' end))
+            case when ${adjacentCsvApplied} then '${adjacentCsvDigest}'
+              when ${manualRulesApplied} then '${ruleCsvDigest}' else '${csvDigest}' end))
         or (rpc.proname = 'import_reviewed_csv_transactions_v4' and ${manualRulesApplied} and (
           rpc.proisstrict or rpc.proconfig is distinct from array['search_path=""']
           or rpc.provolatile <> 'v' or rpc.pronargdefaults <> 0 or not rpc.proretset
@@ -807,7 +818,26 @@ export const releasedSchemaSql = `
           select 1 from pg_catalog.pg_proc other
           where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
         )
-    ) as csv_guard,
+    ) and (not ${adjacentCsvApplied} or exists (
+      select 1 from pg_catalog.pg_proc rpc
+      join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+      where rpc.oid = to_regprocedure('mintea_statement_import.review_csv_rows(uuid,text,jsonb,boolean,integer[],integer[],integer[],integer[])')
+        and rpc.prokind = 'f' and lang.lanname = 'plpgsql' and rpc.provolatile = 'v'
+        and not rpc.prosecdef and not rpc.proisstrict and rpc.proretset and rpc.prorettype = 'record'::regtype
+        and rpc.pronargdefaults = 4 and rpc.provariadic = 0
+        and rpc.proconfig = array['search_path=""']
+        and rpc.proargnames = array['p_account_id','p_currency','p_rows','p_match_nearby','p_approved_lines',
+          'p_reviewed_possible_lines','p_override_lines','p_reviewed_pending_lines','new_lines','exact_match_lines',
+          'possible_match_lines','pending_match_lines','pending_match_deadlines','inserted_count','preview_changed']
+        and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${csvMatcherDigest}'
+        and has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+        and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+        and not has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+        and not exists (
+          select 1 from pg_catalog.pg_proc other
+          where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
+        )
+    )) as csv_guard,
     (${manualRuleGuard(migrationDigest)}) as manual_account_rule_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261224050000'
@@ -1449,7 +1479,8 @@ export const releasedSchemaSql = `
     ) and (
       select count(*) = 2 from (values
         ('public.import_reviewed_bank_statement(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[],uuid)',
-          case when ${manualRulesApplied} then '${ruleStatementDigest}'
+          case when ${adjacentCsvApplied} then '${csvStatementDigest}'
+            when ${manualRulesApplied} then '${ruleStatementDigest}'
             when exists (select 1 from supabase_migrations.schema_migrations where version = '20261226113000')
             then '${guardedStatementDigest}' else '${statementDigest}' end),
         ('public.import_reviewed_apple_card(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[],uuid)',

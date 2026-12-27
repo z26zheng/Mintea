@@ -29,22 +29,23 @@ function Brand() {
 const landingSections = [
   { href: '#features', label: 'Features' },
   { href: '#how', label: 'How it works' },
+  { href: '#pricing', label: 'Pricing' },
   { href: '#questions', label: 'FAQ' },
 ] as const;
 
-function LandingSectionLinks({ showAbout, recovery = false, onChoose }: {
-  showAbout: boolean; recovery?: boolean; onChoose?: (event: MouseEvent<HTMLAnchorElement>) => void;
+function LandingSectionLinks({ showAbout, showPricing, recovery = false, onChoose }: {
+  showAbout: boolean; showPricing: boolean; recovery?: boolean; onChoose?: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
   return (
     <>
-      {landingSections.filter(({ href }) => !recovery || href === '#questions')
+      {landingSections.filter(({ href }) => recovery ? href === '#questions' : showPricing || href !== '#pricing')
         .map(({ href, label }) => <a key={href} href={href} onClick={onChoose}>{label}</a>)}
       {showAbout ? <a className="mt-about-link" href="#about" aria-label="About Mintea" onClick={onChoose}>About</a> : null}
     </>
   );
 }
 
-function CompactNavigation({ showAbout, recovery }: { showAbout: boolean; recovery: boolean }) {
+function CompactNavigation({ showAbout, showPricing, recovery }: { showAbout: boolean; showPricing: boolean; recovery: boolean }) {
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -80,7 +81,7 @@ function CompactNavigation({ showAbout, recovery }: { showAbout: boolean; recove
         <span aria-hidden="true" className="mt-nav-label">Menu</span>
       </button>
       <nav aria-label="Main navigation" className="mt-nav-panel" id={panelId} hidden={!open}>
-        <LandingSectionLinks showAbout={showAbout} recovery={recovery} onChoose={chooseSection} />
+        <LandingSectionLinks showAbout={showAbout} showPricing={showPricing} recovery={recovery} onChoose={chooseSection} />
       </nav>
     </div>
   );
@@ -264,8 +265,9 @@ function BalanceStory() {
 }
 
 const questions = [
-  ['How much does Mintea cost?', 'Mintea is free to use today. You can create an account without a payment card. Start with a statement import or a manual account. Rules can organize activity in private manual cash, bank or credit card accounts. You can budget, track bills and savings goals, and export your records. Bank connections are optional. Where available, SimpleFIN Bridge is a separate paid service.'],
-  ['Do I have to connect my bank?', 'No. Add balances and transactions by hand or import a CSV, OFX, QFX, QBO or CAMT.053 file. If you choose to use Plaid, availability depends on your institution.'],
+  ['How much does Mintea cost?', 'Mintea is free to use today. When signups are open, you can create an account without a payment card. Start with a statement import or a manual account. Rules can organize activity in private manual cash, bank or credit card accounts. You can budget, track bills and savings goals, and export your records. Bank connections are optional. SimpleFIN Bridge is a separate paid service. Check availability in Mintea on the web before subscribing.'],
+  ['Do I have to connect my bank?', 'No. Add balances and transactions by hand or import a CSV, OFX, QFX, QBO or CAMT.053 file. Plaid availability depends on your institution and whether connections are open for your household.'],
+  ['How do I join a Family?', 'Accept the invitation before you set up accounts or import records. Mintea can’t merge two households with financial records. New members who need an account can join when signups are open.'],
   ['What will my household see?', 'Family accounts are visible to household members. Private accounts and their activity are visible only to their owner in Mintea. Category limits are shared, so review amounts before saving them.'],
   ['Can Mintea pay or cancel a bill?', 'Mintea helps you spot upcoming charges and keep track of them. Marking a bill paid only updates your list. Pay or cancel directly with the provider.'],
   ['Can I take my data with me?', 'Yes. Export accounts and transactions as CSV files. The export includes the records you have access to, with a separate ledger amount to keep transaction splits from counting twice.'],
@@ -289,6 +291,36 @@ function AccountActionSlot({ labels, className, arrow = false, children }: {
       ))}
       {children}
     </span>
+  );
+}
+
+function FreePlan({ signedIn, pending }: { signedIn: boolean; pending: boolean }) {
+  return (
+    <section className="mt-shell mt-pricing" id="pricing" tabIndex={-1} aria-labelledby="pricing-title">
+      <div className="mt-plan">
+        <div className="mt-plan-summary">
+          <h2 id="pricing-title">Mintea Free</h2>
+          <p className="mt-plan-rate"><strong>$0</strong> <span>per household<br /> per month</span></p>
+          <p>Free today. No trial or payment card.</p>
+          {!signedIn && !pending ? <p className="mt-plan-availability">If signups are paused, you can still try the demo.</p> : null}
+          <AccountActionSlot labels={['Create free account', 'Open app']} className="mt-pill mt-green" arrow>
+            {pending ? null : signedIn ? (
+              <LandingLink key="open" href="/dashboard" data-landing-account="open-app" className="mt-pill mt-green">Open app<Arrow /></LandingLink>
+            ) : (
+              <LandingLink key="signup" href="/sign-in?mode=sign-up" className="mt-pill mt-green">Create free account<Arrow /></LandingLink>
+            )}
+          </AccountActionSlot>
+        </div>
+        <div className="mt-plan-details">
+          <ul>
+            <li><b>Track spending without a bank login.</b> Import statements or enter purchases by hand. Split transactions, add tags and save rules for private manual accounts.</li>
+            <li><b>Plan together.</b> Share a budget, track bills and set savings goals. Each person gets a separate login and can keep accounts private.</li>
+            <li><b>Take your records with you.</b> Review reports and export your accounts and transactions as CSV files.</li>
+          </ul>
+          <p>Bank connections are optional. SimpleFIN Bridge requires a separate paid subscription. Check availability in Mintea on the web before subscribing.</p>
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -332,7 +364,7 @@ function matchesReturnLink(node: HTMLAnchorElement | undefined, link: Omit<Retur
 
 function landingFragment() {
   const section = window.location.hash.slice(1);
-  return ['top', 'features', 'how', 'questions', 'main-content', 'about', 'purchase'].includes(section)
+  return ['top', 'features', 'how', 'pricing', 'questions', 'main-content', 'about', 'purchase'].includes(section)
     ? document.getElementById(section) : null;
 }
 
@@ -488,7 +520,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
       <header id="top" tabIndex={-1} className="mt-shell mt-topbar">
         <Brand />
         <nav aria-label="Main navigation">
-          <LandingSectionLinks showAbout={Boolean(publicContact)} recovery={resumeExit} />
+          <LandingSectionLinks showAbout={Boolean(publicContact)} showPricing={configured} recovery={resumeExit} />
         </nav>
         <div className="mt-account">
           {resumeExit ? (
@@ -513,7 +545,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
             </>
           )}
         </div>
-        <CompactNavigation showAbout={Boolean(publicContact)} recovery={resumeExit} />
+        <CompactNavigation showAbout={Boolean(publicContact)} showPricing={configured} recovery={resumeExit} />
       </header>
       <main id="main-content" tabIndex={-1}>
         {resumeExit ? (
@@ -566,6 +598,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
         </section>
         {!signedIn && !authPending && !failedHomeLink ? <PurchasePlanner /> : null}
         {resumeExit ? null : <><MoneyStories returnHref={initialReturn.current?.link.href} /><HowItWorks /></>}
+        {configured && !resumeExit ? <FreePlan signedIn={signedIn} pending={authPending} /> : null}
         <section className="mt-shell mt-faq" id="questions" tabIndex={-1} aria-labelledby="faq-title">
           <h2 id="faq-title">Common questions.</h2>
           <div>

@@ -570,6 +570,27 @@ test('transaction details offers rule setup only from an eligible saved private 
   assert.equal(family.render()('ManualAccountRuleAction'), undefined);
 });
 
+test('transaction details advises only for an unclassified, reportable source-marked transfer', () => {
+  const uncategorized = { id: 'uncategorized', name: 'Uncategorized', system_key: 'uncategorized' };
+  const transport = { id: 'transport', name: 'Transport', system_key: null };
+  const transfer = { id: 'transfer', name: 'Transfer', system_key: 'transfer' };
+  const categoryGroups = [{ type: 'expense', categories: [uncategorized, transport] }, { type: 'transfer', categories: [transfer] }];
+  for (const [record, show] of [
+    [{}, true], [{ category_id: 'uncategorized' }, true],
+    [{ source_transfer: false }, false], [{ category_id: 'transport' }, false], [{ category_id: 'transfer' }, false],
+    [{ is_hidden: true }, false], [{ is_pending: true }, false], [{ deleted_at: 'deleted' }, false],
+    [{ parent_id: 'parent' }, false], [{ has_splits: true }, false], [{ transfer_pair_id: 'pair' }, false],
+  ]) {
+    const screen = transactionScreen({ record: { source_transfer: true, ...record }, categoryGroups });
+    screen.render();
+    const guidance = screen.render()('Text', ({ children }) =>
+      typeof children === 'string' && children.includes('The import marked this entry as a transfer'));
+    assert.equal(!!guidance, show, JSON.stringify(record));
+    if (show) assert.match(guidance.children, /income or spending.*choose a transfer category.*Match transfer in Actions/);
+    assert.deepEqual(screen.saves, []);
+  }
+});
+
 test('enlarged editor text keeps both sections and date controls inside the form', () => {
   for (const platform of ['web', 'android']) {
     const screen = transactionScreen({ platform, width: 320, fontScale: platform === 'web' ? 1 : 2 });

@@ -3186,11 +3186,11 @@ test('early web Welcome requires a bare original root and readable empty sign-in
   }
   const local = [];
   const startup = start('/', local);
-  for (const section of ['#top', '#main-content', '#features', '#how', '#questions', '#about']) {
+  for (const section of ['#top', '#main-content', '#features', '#how', '#pricing', '#questions', '#about']) {
     startup.browser.location.hash = section;
     assert.equal(startup.canShowWelcomeWhileOpening(), true, section);
   }
-  for (const path of ['/#unknown', '/#access_token=fixture', '/?resume=family#questions', '/preview#questions']) {
+  for (const path of ['/#unknown', '/#access_token=fixture', '/#pricing&access_token=fixture', '/?resume=family#questions', '/preview#questions']) {
     startup.browser.location.href = origin + path;
     assert.equal(startup.canShowWelcomeWhileOpening(), false, path);
   }

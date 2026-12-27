@@ -728,10 +728,27 @@ Mintea skips explicitly pending, voided, and unfamiliar posting statuses.
 The importer recognizes Status, Transaction Status, Posting Status, Pending
 and Is Pending. Duplicate status or pending columns require review in the
 source file before importing.
-These rows stay out of date and decimal format detection. Transfer categories
-appear as review cues. Review and link transfer pairs in Activity after
-importing the relevant accounts. Notes, tags and report exclusions stay in
+These rows stay out of date and decimal format detection. Notes, tags and report exclusions stay in
 the source file. Importing a statement does not recalculate a manual balance.
+
+### Review transfer labels from a CSV
+
+A label such as **Credit Card Payment** in a regular CSV can describe a
+transfer or an expense. Check the warning in the preview and the receipt.
+Visible entries still count toward income or spending until classified.
+For example, a $100 payment imported on both sides can add $100 to both
+income and spending, even when the net total looks right.
+
+Choose **Review account in Activity** and open the entry. If only one side
+is available, check the statement and choose a category in a transfer group
+for a confirmed transfer. If both sides are present, verify the amount, dates
+and accounts before choosing **Match transfer** under **Actions**. If the
+label was wrong, categorize the purchase or income normally. No entry is
+hidden or paired from the CSV label alone.
+
+[Apple Card payments](#apple-card-monthly-csv) and
+[bank-marked transfers](#review-a-bank-statement) in structured files have
+their own checks.
 
 An amount header such as `Amount CAD`, `EUR Amount` or `Amount (€)` must
 agree with the destination, row currency and cell symbol. A dollar sign alone
@@ -797,6 +814,22 @@ The preview also flags a same-day, same-amount entry from a manual or
 statement source when the description differs. Include the CSV line only
 after checking that it is another purchase. Exact matches still count
 occurrences so a file can contain legitimate repeated purchases.
+
+For a CSV going into a manual account you own, Mintea also [checks the
+previous and next day](../../supabase/migrations/20261227160000_review_adjacent_csv_postings.sql).
+For example, if you entered a $24 purchase on Friday and the CSV shows
+the same payee and amount on Saturday, that line waits under **Possible
+matches**. The amount and direction must agree, along with the memo or
+payee. An existing posting can explain only one line. Same-day matches
+take priority. Linked accounts and structured bank statements keep
+their own checks.
+
+In a file preview, choose **Check account activity** under **Possible
+matches**. Compare dates, descriptions and amounts, then use **Back to
+import** to return to the file, mapping and row choices. Opening Activity
+does not import anything. Only include a second charge after confirming
+it is separate. Keep the app open because the file stays in memory.
+This shortcut is unavailable during a live SimpleFIN preview.
 
 With the [purchase date check](../../supabase/migrations/20261224040000_match_posted_csv_authorizations.sql),
 a posted bank charge can also appear in **Possible matches** when the

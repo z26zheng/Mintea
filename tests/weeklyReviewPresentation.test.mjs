@@ -127,44 +127,67 @@ function elements(node) {
   return node?.props ? [node, ...elements(node.props.children)] : [];
 }
 
-test('Weekly review keeps a quiet week compact and remembers the exact evidence control before opening it', () => {
+function reviewScreen(review, platform = 'web') {
   const node = (type, props) => ({ type, props });
   const routeActions = [];
   const remembered = [];
+  const window = new EventTarget();
   let findEvidence;
-  const current = { entries: [] };
-  const model = { kind: 'ready', current, duplicates: [], categories: [], compare: false };
-  const review = { currency: { chosen: 'USD', options: ['USD'] }, dates, accessReady: true, purchases: [],
-    activity: { model, comparison: 'ready' }, bills: { model: {} } };
+  let onFocus;
+  let cleanup;
+  let focused = false;
   const { default: Review } = load('../../app/review.tsx', {
     react: { useCallback: (value) => value, useRef: (current) => ({ current }), useState: (value) => [value] },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View' },
+    'react-native': { Platform: { OS: platform }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View' },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
-    'expo-router': { useLocalSearchParams: () => ({}), useRouter: () => ({
-      push: (route) => routeActions.push(route), navigate: (route) => routeActions.push(route),
-    }) },
+    'expo-router': {
+      useLocalSearchParams: () => ({}),
+      useFocusEffect: (effect) => { onFocus = effect; },
+      useNavigation: () => ({ isFocused: () => focused }),
+      useRouter: () => ({ push: (route) => routeActions.push(route), navigate: (route) => routeActions.push(route) }),
+    },
     '../components/RequireAuth': { RequireAuth: 'RequireAuth' },
     '../components/review/DuplicateCharges': { DuplicateCharges: 'DuplicateCharges' },
     '../components/review/PurchaseComparisons': { PurchaseComparisons: 'PurchaseComparisons' },
     '../components/review/WeeklyReviewCards': { CategoryChanges: 'CategoryChanges', MajorMovements: 'MajorMovements',
       UpcomingBills: 'UpcomingBills', WeeklyFlow: 'WeeklyFlow' },
     '../components/review/useWeeklyReview': { useWeeklyReview: () => review },
-    '../components/ui': { IconButton: 'IconButton' },
+    '../components/ui': { IconButton: 'IconButton', Skeleton: 'Skeleton' },
     '../lib/auth': { useAuth: () => ({ session: { user: { id: 'reader' } } }) },
-    '../lib/useDismiss': { useDismiss: () => () => {} },
+    '../lib/useDismiss': { useDismiss: () => () => routeActions.push('dismiss') },
     '../lib/useEvidenceFocus': { useEvidenceFocus: (_scope, _ready, _fallback, lookup) => {
       findEvidence = lookup;
       return { idFor: (key) => key, remember: (...args) => remembered.push(args) };
     } },
-  });
-  function render() {
-    const route = Review().props.children.type();
-    const nodes = elements(route.type(route.props));
-    assert.deepEqual(nodes.filter(({ props }) => props.accessibilityRole === 'header')
-      .map(({ props }) => [props['aria-level'], props.children]), [[1, 'Weekly review']]);
-    return (type) => nodes.find((item) => item.type === type)?.props;
-  }
+  }, { window });
+
+  return {
+    routeActions, remembered, findEvidence: (key) => findEvidence(key),
+    render() {
+      const route = Review().props.children.type();
+      const nodes = elements(route.type(route.props));
+      assert.deepEqual(nodes.filter(({ props }) => props.accessibilityRole === 'header')
+        .map(({ props }) => [props['aria-level'], props.children]), [[1, 'Weekly review']]);
+      return (type) => nodes.find((item) => item.type === type)?.props;
+    },
+    focus() { focused = true; cleanup = onFocus(); },
+    blur() { focused = false; cleanup?.(); },
+    key(type, { handled = false, ...props } = {}) {
+      const event = Object.assign(new Event(type, { cancelable: true }), { key: 'Escape', ...props });
+      if (handled) event.preventDefault();
+      window.dispatchEvent(event);
+      return event;
+    },
+  };
+}
+
+test('Weekly review keeps a quiet week compact and remembers the exact evidence control before opening it', () => {
+  const current = { entries: [] };
+  const model = { kind: 'ready', current, duplicates: [], categories: [], compare: false };
+  const review = { currency: { chosen: 'USD', options: ['USD'] }, dates, accessReady: true, purchases: [],
+    activity: { model, comparison: 'ready' }, bills: { model: {} } };
+  const { render, routeActions, remembered, findEvidence } = reviewScreen(review);
   let screen = render();
   assert.ok(screen('WeeklyFlow'));
   assert.ok(screen('UpcomingBills'));
@@ -191,6 +214,51 @@ test('Weekly review keeps a quiet week compact and remembers the exact evidence 
   assert.deepEqual(remembered, [['earlier-entry', 'duplicates']]);
   assert.deepEqual(routeActions, [{ pathname: '/transaction/[id]', params: { id: 'earlier-id' } }]);
   assert.equal(findEvidence('earlier-entry'), control);
+});
+
+test('Weekly review dismisses on an unhandled web Escape started in the active visit, even while reading', () => {
+  const review = { currency: { chosen: null, options: [] }, dates, accessReady: false, checking: true,
+    activity: { loading: true }, bills: { loading: true } };
+  const screen = reviewScreen(review);
+  assert.ok(screen.render()('Skeleton'));
+  screen.focus();
+
+  for (const [press, release] of [
+    [{ key: 'Enter' }, { key: 'Enter' }],
+    [{ handled: true }, {}],
+    [{}, { handled: true }],
+    [{ isComposing: true }, {}],
+    [{}, { isComposing: true }],
+    [{ keyCode: 229 }, {}],
+    [{}, { keyCode: 229 }],
+    [{ repeat: true }, {}],
+  ]) {
+    screen.key('keydown', press);
+    screen.key('keyup', release);
+    assert.deepEqual(screen.routeActions, []);
+  }
+
+  screen.key('keydown');
+  screen.blur();
+  assert.equal(screen.key('keyup').defaultPrevented, false);
+  screen.focus();
+  assert.equal(screen.key('keyup').defaultPrevented, false);
+  assert.deepEqual(screen.routeActions, []);
+
+  assert.equal(screen.key('keydown').defaultPrevented, false);
+  assert.equal(screen.key('keyup').defaultPrevented, true);
+  assert.equal(screen.key('keyup').defaultPrevented, false);
+  assert.deepEqual(screen.routeActions, ['dismiss']);
+  screen.blur();
+
+  for (const platform of ['ios', 'android']) {
+    const native = reviewScreen(review, platform);
+    native.render();
+    native.focus();
+    native.key('keydown');
+    assert.equal(native.key('keyup').defaultPrevented, false);
+    assert.deepEqual(native.routeActions, []);
+  }
 });
 
 test('Weekly review puts the Reports action beside the current dates and keeps prior retry separate', () => {

@@ -34,8 +34,9 @@ import { useEmailCooldown } from '../../components/auth/useEmailCooldown';
 import { Field, Loading } from '../../components/ui';
 
 type Action = 'password' | SocialProvider | 'resend';
-const unknownRegistration = { available: null as boolean | null, checking: false, rechecked: false };
+const unknownRegistration = { available: null as boolean | null, checking: false, recheck: null as 'paused' | 'unknown' | null };
 const stillPaused = 'New signups are still paused.';
+const signupUnverified = 'Couldn’t confirm that signup has reopened. Try again.';
 
 export default function SignIn() {
   const {
@@ -116,20 +117,22 @@ export default function SignIn() {
     cancelRegistrationCheck();
     const controller = new AbortController();
     registrationRequest.current = controller;
-    setRegistration((previous) => ({ ...previous, checking: true, rechecked: false }));
+    setRegistration((previous) => ({ ...previous, checking: true }));
     const available = await readRegistrationAvailability(controller);
     if (registrationRequest.current !== controller) return null;
     registrationRequest.current = null;
-    setRegistration({ available, checking: false, rechecked });
-    if (Platform.OS === 'ios' && rechecked && available === false) {
-      AccessibilityInfo.announceForAccessibilityWithOptions(stillPaused, { queue: true });
+    const recheck = !rechecked || available === true ? null : available === false ? 'paused' : 'unknown';
+    setRegistration({ available, checking: false, recheck });
+    if (Platform.OS === 'ios' && recheck) {
+      AccessibilityInfo.announceForAccessibilityWithOptions(recheck === 'paused' ? stillPaused : signupUnverified, { queue: true });
     }
     return available;
   }, [cancelRegistrationCheck]);
 
   const canCheckRegistration = focused && isSignUp && !signedIn && !isLoading && mfaStatus !== 'checking' &&
     !isRecoveringPassword && !confirmation && !requestingConfirmation;
-  const showPausedRegistration = canCheckRegistration && !busy && registration.available === false;
+  const showPausedRegistration = canCheckRegistration && !busy &&
+    (registration.available === false || registration.recheck === 'unknown');
   useEffect(() => {
     setRegistration(unknownRegistration);
     if (!canCheckRegistration) return;
@@ -547,9 +550,12 @@ export default function SignIn() {
 
   if (showPausedRegistration) {
     const narrow = Platform.OS === 'web' && width < 480;
-    const availabilityNote = registration.checking ? 'Checking signup availability…' : registration.rechecked ? stillPaused : '';
+    const unknownRecheck = registration.recheck === 'unknown';
+    const availabilityNote = registration.checking ? 'Checking signup availability…' :
+      unknownRecheck ? signupUnverified : registration.recheck === 'paused' ? stillPaused : '';
     return (
-      <AuthFrame title="New accounts are paused" compact narrowWebForm={narrow} layoutHeight={layoutHeight}
+      <AuthFrame title={unknownRecheck ? 'Check signup availability' : 'New accounts are paused'}
+        compact narrowWebForm={narrow} layoutHeight={layoutHeight}
         nativeHome={nativeHome} glyph={narrow ? undefined : 'people-outline'} announceDescription
         description={invite || reviewFamily
           ? 'Mintea is free. If you already have an account, sign in to continue with your family invitation.'

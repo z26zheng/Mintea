@@ -67,8 +67,13 @@ export function LandingPage({ configured = true }: {
           : 'This demo uses fictional data. Changes reset when you exit. Personal accounts are unavailable here.'}
       </Text>
       {configured ? (
-        <Button label="Create a free account" variant="secondary"
-          onPress={() => router.push({ pathname: '/(auth)/sign-in', params: { mode: 'sign-up' } })} />
+        <>
+          <Button label="Check signup availability" variant="secondary" accessibilityHint="Opens account setup"
+            onPress={() => router.push({ pathname: '/(auth)/sign-in', params: { mode: 'sign-up' } })} />
+          <Text className="text-center text-sm leading-5 text-ink-600 dark:text-ink-300">
+            Manual accounts, budgets and reports are free for your household. No payment card required. New accounts may be paused during the pilot.
+          </Text>
+        </>
       ) : null}
       <View className="flex-row flex-wrap justify-center gap-x-3">
         <AuthTextButton label="Help" onPress={() => router.push('/help')} />

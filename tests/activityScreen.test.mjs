@@ -2146,14 +2146,16 @@ test('an invalid Activity link cannot load a broader ledger until the reader cle
   assert.equal(core.readActivitySearchSettings({ ...saved, startDate: '0001-01-01' }).startDate, '0001-01-01');
 });
 
-test('the Weekly review link leaves the selected Activity account and review filter intact at either width', () => {
+test('the Weekly review button leaves the selected Activity account and review filter intact at either width', () => {
   for (const width of [344, 1200]) {
     const screen = activityScreen({ params: { accountId, review: '1' } });
     screen.render();
     screen.measure(width);
     screen.render();
     const sectionListKey = screen.list().key;
-    screen.find(({ props }) => props.accessibilityRole === 'link').props.onPress({ currentTarget: {} });
+    const { props } = screen.action('Open Weekly review');
+    assert.equal(props.accessibilityRole, 'button');
+    props.onPress({ currentTarget: {} });
     assert.deepEqual(screen.opened, ['/review']);
     screen.render();
     assert.equal(screen.list().key, sectionListKey);
@@ -2398,7 +2400,7 @@ test('account activity withholds names, results and filters until the current re
   assertWithheld();
 });
 
-test('account activity skips the unavailable account detail on close even when it is in history', () => {
+test('account activity returns to an open file review and skips an unavailable account detail', () => {
   const load = (file, modules) => {
     const read = readFileSync(new URL(`../apps/mintea/${file}`, import.meta.url), 'utf8');
     const { outputText } = ts.transpileModule(read, {
@@ -2410,6 +2412,7 @@ test('account activity skips the unavailable account detail on close even when i
   };
   const calls = [];
   let history = true;
+  let previous = 'account/[id]';
   const router = {
     canGoBack: () => history,
     back: () => calls.push(['back']),
@@ -2420,13 +2423,19 @@ test('account activity skips the unavailable account detail on close even when i
     react: { useCallback: (fn) => fn, useState: (initial) => [initial], useRef: current => ({ current }), useLayoutEffect() {} },
     './auth': { useOptionalAuth: () => null },
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
-    'expo-router': { useRouter: () => router, useLocalSearchParams: () => ({ id: accountId }), useNavigation: () => ({ isFocused: () => true }) },
+    'expo-router': { useRouter: () => router, useRoute: () => ({ key: 'ledger' }),
+      useLocalSearchParams: () => ({ id: accountId }), useNavigation: () => ({ isFocused: () => true }) },
+    'expo-router/react-navigation': { useNavigationState: (select) => select({ routes: [
+      { name: previous, key: 'parent' }, { name: 'account/activity/[id]', key: 'ledger' },
+    ] }) },
     '../../../components/RequireAuth': { RequireAuth: 'RequireAuth' },
-    '../../(tabs)/transactions': { __esModule: true, default: 'TransactionsRoute' },
+    '../../../components/AccountActivityContent': { __esModule: true, default: 'TransactionsRoute' },
   };
   modules['../../../lib/useDismiss'] = load('lib/useDismiss.ts', modules);
   const route = load('app/account/activity/[id].tsx', modules);
-  const { accountActivity } = route.default().props.children.props;
+  const guarded = route.default();
+  assert.equal(guarded.type, 'RequireAuth');
+  const { accountActivity } = guarded.props.children.props;
   const screen = activityScreen({ accountActivity, effects: true });
   screen.accountCatalog.isFetchedAfterMount = true;
   screen.profile.isFetchedAfterMount = true;
@@ -2446,6 +2455,24 @@ test('account activity skips the unavailable account detail on close even when i
   assert.equal(screen.find(({ type }) => type === 'ErrorNotice').props.message, 'This account is no longer available.');
   header().onClose();
   assert.deepEqual(calls, [['dismissTo', '/(tabs)/accounts']]);
+
+  previous = 'import/index';
+  const fromImport = route.default().props.children.props.accountActivity;
+  const review = activityScreen({ accountActivity: fromImport, effects: true });
+  const returnButton = () => review.find(({ type }) => type === 'ModalHeader').props;
+  for (const checked of [false, true]) {
+    review.accountCatalog.isFetchedAfterMount = checked;
+    review.profile.isFetchedAfterMount = checked;
+    review.render();
+    assert.equal(returnButton().backLabel, 'Back to import');
+    returnButton().onClose();
+    assert.deepEqual(calls.pop(), ['back']);
+  }
+  review.accountCatalog.data = [];
+  review.render();
+  assert.equal(returnButton().backLabel, 'Back to import');
+  returnButton().onClose();
+  assert.deepEqual(calls.pop(), ['back']);
 });
 
 test('a short empty ledger offers one visible filter reset when the toolbar is collapsed', () => {

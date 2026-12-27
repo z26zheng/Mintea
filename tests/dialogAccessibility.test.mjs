@@ -82,7 +82,7 @@ test('screen sections cannot silently become additional page titles on the web',
   assert.deepEqual(headingLevels('components/ui.tsx'), ['{1}', '{2}', '{headingLevel}']);
   assert.deepEqual(headingLevels('components/settings/SettingsLinks.tsx'), ['{3}']);
   assert.deepEqual(headingLevels('components/settings/PlaidActivityReviews.tsx'), ['{4}']);
-  assert.deepEqual(headingLevels('app/export/index.tsx'), ['{2}', '{2}', '{2}']);
+  assert.deepEqual(headingLevels('app/export/index.tsx'), ['{2}', '{2}', '{2}', '{3}']);
 });
 
 test('transaction forms keep Close, title and submit in order as browser and Android text enlarge', () => {

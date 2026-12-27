@@ -1062,6 +1062,7 @@ test('SimpleFIN checks only selected lines and asks again when the selection cha
 
   const checking = view.show();
   assert.match(checking.text, /Checking for matches in your other accounts/);
+  assert.equal(checking.preview?.activityAction ?? null, null, 'leaving a live SimpleFIN preview would clear it');
   assert.equal(checking.button('Import 1 transaction').disabled, true);
   await view.runSimplefinMatchCheck();
   const first = view.show();
@@ -3360,6 +3361,49 @@ test('category choices apply only to the reviewed rows and reveal what still sta
   assert.ok(view.show().button('Review account in Activity'));
 });
 
+test('CSV transfer guidance follows newly included visible rows through preview and a confirmed receipt', async () => {
+  for (const imported of [3, 2]) {
+    const view = workflow([account], [
+      'Date,Description,Category,Amount,Hidden',
+      '2026-12-11,Card payment,Credit Card Payment,-100,no',
+      '2026-12-12,Previously imported,Transfer,100,no',
+      '2026-12-13,Already excluded,Transfer,25,yes',
+      '2026-12-14,Market,Groceries,-40,no',
+    ].join('\n'));
+    await view.show().button('Choose statement file').onPress();
+    view.show().accountPicker.onSelect(account);
+    view.show().singleAccount.onPress();
+    view.show().control('positive-inflow').onChange('positive-inflow');
+    const preview = view.show().button('Preview import');
+    assert.equal(preview.disabled, false);
+    preview.onPress();
+    const { rows } = view.requests[0].input;
+    assert.deepEqual(rows.map(({ transferCandidate, hidden }) => [Boolean(transferCandidate), Boolean(hidden)]),
+      [[true, false], [true, false], [true, true], [false, false]]);
+    const plan = { rows, toImport: rows.slice(2), duplicates: [rows[1]], possibleMatches: [rows[0]], pendingMatches: [] };
+    await view.complete({ plan, changed: false, imported: 0 });
+    assert.doesNotMatch(view.show().previewText(), /Reports will treat them as income or spending/);
+
+    view.show().preview.onOverride(2);
+    const reviewed = view.show();
+    assert.match(reviewed.previewText(), /Reports will treat them as income or spending.*choose a transfer category.*Match transfer/);
+    reviewed.button('Import 3 transactions').onPress();
+    const { approval } = view.requests.at(-1);
+    assert.deepEqual(approval.approved, [2, 4, 5]);
+    assert.deepEqual(approval.overrides, [2]);
+    assert.equal(approval.categoryReview, undefined);
+
+    await view.complete({ plan, changed: false, imported });
+    const receipt = view.show();
+    if (imported === 3) {
+      assert.match(receipt.text, /marked 1 imported entry as a transfer.*income or spending.*choose a transfer category.*Match transfer/);
+      assert.ok(receipt.button('Review account in Activity'));
+    } else {
+      assert.doesNotMatch(receipt.text, /Your file marked/);
+    }
+  }
+});
+
 test('a category revision, failed refresh or changed ledger cannot replace a reviewed assignment', async () => {
   const { view, plan } = await previewCategoryFile();
   const { categories } = view.show();
@@ -4028,7 +4072,10 @@ test('a narrow Mint preview stacks signs and focuses review after the account ch
   const [preview] = view.requests;
   await view.complete({ plan: { toImport: preview.input.rows, duplicates: [], possibleMatches: [], pendingMatches: [] },
     imported: 0, changed: false });
-  assert.equal(view.show().section('Review the import').headingRef, 'response');
+  const target = view.show().section('Review the import').headingRef;
+  assert.equal(target.key, 'response');
+  assert.equal(target.kind, 'heading');
+  assert.equal(view.focus.at(-1), 'response');
   assert.equal(view.requests.length, 1);
 });
 
@@ -4347,6 +4394,127 @@ test('a captured receipt action cannot open balance review after the destination
   assert.equal(view.show().button('Update balance'), undefined);
 });
 
+test('check a possible match in the destination without discarding the file or submitting it', async () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const { view } = await previewExitFile(os, ([possible, exact]) => ({ possibleMatches: [possible], duplicates: [exact] }));
+    const opener = new view.FocusControl();
+    const heading = new view.FocusControl();
+    const first = view.show();
+    assert.match(first.previewText(), /one day earlier or later with a matching memo or payee/);
+    first.preview.onOverride(2);
+    const reviewing = view.show();
+    reviewing.section('Review the import').headingRef(heading);
+    const action = reviewing.preview.activityAction.props;
+    assert.equal(action.label, 'Check account activity');
+    assert.equal(action.accessibilityLabel, 'Check activity in Travel checking');
+    action.ref.current = opener;
+    action.onPress({ currentTarget: opener });
+    action.onPress({ currentTarget: opener });
+    assert.equal(view.modalOpeners.length, 1);
+    const [modal] = view.modalOpeners;
+    assert.deepEqual(modal.href, { pathname: '/account/activity/[id]', params: { id: account.id } });
+    assert.equal(modal.opener, opener);
+    assert.equal(modal.fallback(), heading);
+    assert.deepEqual(view.departures, []);
+    assert.equal(view.requests.length, 1);
+    view.setFocused(false);
+    view.show();
+    view.setFocused(true);
+    const returned = view.show();
+    assert.equal(returned.confirmation, undefined);
+    assert.deepEqual(returned.preview.overrides, [2]);
+    assert.equal(view.guarded, true);
+    if (os !== 'web') assert.deepEqual(view.restoredFocus, [{ target: opener, event: 'focus' }]);
+    returned.button('Import 1 transaction').onPress();
+    assert.equal(view.requests.length, 2);
+    assert.deepEqual(view.requests[1].approval,
+      { approved: [2], reviewedPossible: [2], reviewedPending: [], overrides: [2] });
+  }
+});
+
+test('file review can reopen Activity after Back during a covered account check', async () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const { view } = await previewExitFile(os, (rows) => ({ possibleMatches: rows }));
+    const opener = new view.FocusControl();
+    const first = view.show().preview.activityAction.props;
+    first.ref.current = opener;
+    first.onPress({ currentTarget: opener });
+    assert.equal(view.modalOpeners.length, 1);
+    view.setAccessStatus('checking');
+    view.setFocused(false);
+    view.cover();
+    view.setFocused(true);
+    view.setAccessStatus('ready');
+    const again = view.show().preview.activityAction.props;
+    again.onPress({ currentTarget: opener });
+    assert.equal(view.modalOpeners.length, 2);
+    assert.equal(view.requests.length, 1);
+    assert.deepEqual(view.departures, []);
+    if (os !== 'web') assert.deepEqual(view.restoredFocus, [{ target: opener, event: 'focus' }]);
+  }
+});
+
+test('a second check after the Activity return render keeps focus pending until access is restored', async () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const { view } = await previewExitFile(os, (rows) => ({ possibleMatches: rows }));
+    const opener = new view.FocusControl();
+    const action = view.show().preview.activityAction.props;
+    action.ref.current = opener;
+    action.onPress({ currentTarget: opener });
+    view.setFocused(false);
+    view.show();
+    view.setFocused(true);
+    view.show(() => view.setAccessStatus('checking'));
+    assert.equal(view.show().preview.activityAction.props.disabled, true);
+    assert.deepEqual(view.restoredFocus, []);
+    view.setAccessStatus('ready');
+    const enabled = view.show().preview.activityAction.props;
+    assert.equal(Boolean(enabled.disabled), false);
+    view.show();
+    assert.deepEqual(view.restoredFocus, os === 'web' ? [] : [{ target: opener, event: 'focus' }]);
+    enabled.onPress({ currentTarget: opener });
+    assert.equal(view.modalOpeners.length, 2);
+    assert.equal(view.requests.length, 1);
+  }
+});
+
+test('a captured Activity action rejects changed sessions, access, destinations, and outdated file reviews', async () => {
+  const { view } = await previewExitFile('web', (rows) => ({ possibleMatches: rows }));
+  const action = view.show().preview.activityAction.props;
+  const open = () => action.onPress({ currentTarget: {} });
+  view.setFocused(false);
+  open();
+  view.setFocused(true);
+  view.setAccessStatus('checking');
+  open();
+  view.setAccessStatus('ready');
+  view.accountRead.isFetching = true;
+  assert.equal(view.show().preview.activityAction.props.disabled, true);
+  open();
+  view.accountRead.isFetching = false;
+  for (const change of [{ is_hidden: true }, { is_manual: false }, { owner_user_id: 'other' }, { name: 'New' },
+    { visibility: 'family' }, { household_id: 'elsewhere' }, { currency: 'CAD' }, { plaid_item_id: 'other' }]) {
+    view.accountRead.data = [{ ...account, ...change }];
+    open();
+  }
+  view.accountRead.data = [account];
+  view.show().control('mdy').onChange('dmy');
+  view.show();
+  open();
+  view.replaceReader('other');
+  open();
+  assert.deepEqual(view.modalOpeners, []);
+  assert.equal(view.requests.length, 1);
+});
+
+test('a linked account offers checked Activity without promising adjacent manual matching', async () => {
+  const linked = { ...account, is_manual: false, plaid_item_id: 'bank', plaid_account_id: 'account' };
+  const { view } = await previewExitFile('web', (rows) => ({ possibleMatches: rows }), linked);
+  const screen = view.show();
+  assert.doesNotMatch(screen.previewText(), /one day earlier or later/);
+  assert.equal(screen.preview.activityAction.props.label, 'Check account activity');
+});
+
 test('web Escape and Back preserve a possible-match review until discard is confirmed', async () => {
   const { view } = await previewExitFile('web', ([possible, exact]) => ({ possibleMatches: [possible], duplicates: [exact] }));
   const reviewing = view.show();
@@ -4376,6 +4544,7 @@ test('exact and pending-only previews can close without a discard prompt', async
   ]) {
     const { view } = await previewExitFile('web', outcome);
     const reviewed = view.show();
+    assert.equal(reviewed.preview.activityAction, null);
     assert.equal(view.guarded, false);
     assert.equal(view.reload(), true);
     reviewed.close.onClose();

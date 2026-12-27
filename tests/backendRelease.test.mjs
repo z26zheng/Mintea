@@ -114,6 +114,9 @@ const registrationRelease = '20261227140000';
 const registrationMigration = 'supabase/migrations/20261227140000_limit_new_registrations.sql';
 const receiptBudgetRelease = '20261227150000';
 const receiptBudgetMigration = 'supabase/migrations/20261227150000_limit_receipt_storage.sql';
+const adjacentCsvRelease = '20261227160000';
+const adjacentCsvMigration = 'supabase/migrations/20261227160000_review_adjacent_csv_postings.sql';
+const csvMatcherRpc = 'mintea_statement_import.review_csv_rows(uuid,text,jsonb,boolean,integer[],integer[],integer[],integer[])';
 const cachedBalanceObservationRpc = 'public.apply_plaid_cached_balance_observation(uuid,uuid,timestamptz,jsonb)';
 const propertyEstimateRpc = 'public.claim_rentcast_estimate(uuid,uuid,uuid,text,text,uuid,timestamptz)';
 const manualRuleRpc = 'public.create_manual_account_rule(uuid,timestamptz,uuid,text,uuid,uuid,uuid,boolean)';
@@ -529,7 +532,11 @@ test('the release check verifies private rule scope, authoring, capture and all 
     for (const [drift, guard] of [
       ...changes.map((sql) => [sql, 'manual_account_rule_guard']),
       ...captureChanges.map((sql) => [sql, 'capture_guard']),
-      ...importRpcs.map((fn) => [projected(fn), 'csv_guard']),
+      ...[csvMatcherRpc, importRpcs[1]].map((fn) => [projected(fn), 'csv_guard']),
+      [change(importRpcs[0], 'p_rows, true', 'p_rows, false'), 'csv_guard'],
+      [change(csvMatcherRpc, "signal.label ~ ''[[:alpha:]]''", 'true'), 'csv_guard'],
+      [`grant execute on function ${csvMatcherRpc} to service_role`, 'csv_guard'],
+      [change(statementRpc, 'p_rows, false', 'p_rows, true'), 'statement_import_guard'],
       ...[statementRpc, walletRpc].map((fn) => [projected(fn), 'statement_import_guard']),
       [change(walletRpc, ' or r.card_payment is true', ''), 'statement_import_guard'],
     ]) {
@@ -682,7 +689,7 @@ test('each deployed Edge entry point has exactly one release probe', () => {
 });
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, receiptBudgetRelease);
+  assert.equal(release, adjacentCsvRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -909,11 +916,11 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         simplefinLedgerLockRelease, versionedUndoRelease, scheduleReviewRelease, plannedOutcomeRelease, rateRelease, suggestionRelease,
         suggestionLockRelease, simplefinOverlapRelease, finalReturnCheckRelease, pendingFactsRelease, legacySavingsReturnRelease,
         simplefinReviewBindingRelease, creditSandboxRelease, simplefinStopRelease, balanceCostRelease, plaidPilotRelease, manualRuleRelease,
-        propertyEstimateRelease, cachedCoverageRelease, pilotAdmissionRelease, skipCaptureRelease, registrationRelease, receiptBudgetRelease]) {
+        propertyEstimateRelease, cachedCoverageRelease, pilotAdmissionRelease, skipCaptureRelease, registrationRelease, receiptBudgetRelease, adjacentCsvRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
-      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? registrationRelease : release,
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? receiptBudgetRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         registration_budget_guard: fail === 'missing-registration-result' ? undefined : fail !== 'missing-registration-guard',
         receipt_budget_guard: fail === 'missing-receipt-budget-result' ? undefined : fail !== 'missing-receipt-budget-guard',
@@ -1496,7 +1503,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= registrationRelease ? registrationRelease
+        const expected = step >= receiptBudgetRelease ? receiptBudgetRelease
+          : step >= registrationRelease ? registrationRelease
           : step >= skipCaptureRelease ? skipCaptureRelease
           : step >= pilotAdmissionRelease ? pilotAdmissionRelease
           : step >= cachedCoverageRelease ? cachedCoverageRelease
@@ -1701,6 +1709,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [pilotAdmissionRelease, skipCaptureMigration, cachedCoverageRelease],
           [skipCaptureRelease, registrationMigration, pilotAdmissionRelease],
           [registrationRelease, receiptBudgetMigration, skipCaptureRelease],
+          [receiptBudgetRelease, adjacentCsvMigration, registrationRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -1710,7 +1719,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           const [previous] = await rows(db, releasedSchemaSql);
           assert.equal(previous.contract, step + '@' + revision);
           assert.equal(previous.registration_budget_guard, step >= registrationRelease);
-          assert.equal(previous.receipt_budget_guard, false);
+          assert.equal(previous.receipt_budget_guard, step >= receiptBudgetRelease);
           assert.equal(previous.balance_coverage_guard, true);
           assert.equal(previous.plaid_balance_cost_guard, step >= balanceCostRelease);
           assert.equal(previous.plaid_pilot_guard, step >= plaidPilotRelease);
