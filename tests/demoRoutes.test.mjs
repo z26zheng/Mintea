@@ -2507,12 +2507,14 @@ test('Pricing shows only the current free household plan and keeps account actio
     assert.match(section, /tabindex="-1" aria-labelledby="pricing-title"/i);
     assert.match(section, /Mintea Free.*\$0.*per household.*per month.*No trial or payment card/);
     assert.match(section, /without a bank login.*Import statements.*Split transactions.*save rules for private manual accounts/);
+    assert.match(section, /href="\/help\?topic=import"[^>]*data-landing-pricing=""[^>]*>Import a CSV from Monarch Money or Rocket Money/);
+    assert.equal(/href="\/preview"[^>]*data-landing-pricing=""[^>]*>try the demo/.test(section), !props.isAuthenticated && !props.authPending);
     assert.match(section, /Share a budget.*separate login.*private.*export.*CSV/);
     assert.match(section, /optional.*SimpleFIN Bridge requires a separate paid subscription.*on the web before subscribing/);
     assert.equal(section.includes('If signups are paused'), !props.isAuthenticated && !props.authPending);
     assert.doesNotMatch(section, /checkout|4\.99|49\.99|forever|free trial|unlimited/i);
     if (action) assert.match(section, action);
-    else assert.doesNotMatch(section, /<a /);
+    else assert.doesNotMatch(section, /href="\/(?:sign-in|dashboard)/);
   }
   for (const props of [{ configured: false }, { isAuthenticated: true, interruptedSignOut: true }]) {
     assert.doesNotMatch(page(props), /id="pricing"|href="#pricing"/);
@@ -2528,6 +2530,7 @@ test('the public FAQ answers what Mintea costs and how to get started', () => {
   assert.match(faq, /Bank connections are optional.*SimpleFIN Bridge is a separate paid service/);
   const bank = /<details><summary>Do I have to connect my bank\?<span[^>]*><\/span><\/summary><p>([^<]+)<\/p><\/details>/.exec(page)?.[1];
   assert.match(bank, /Add balances and transactions by hand or import a CSV, OFX, QFX, QBO or CAMT\.053 file/);
+  assert.match(bank, /transaction CSV from Monarch Money or Rocket Money/);
   assert.match(bank, /Plaid availability depends on your institution.*connections are open for your household/);
   assert.match(page, /Accept the invitation before you set up accounts or import records.*when signups are open/);
 });
@@ -3071,7 +3074,7 @@ test('a remounted welcome page only restores the initiating link on the same bro
   assert.equal(restored.length, 1);
 });
 
-test('Back to Welcome restores the story link over browser fragment focus, while respecting user focus and modals', () => {
+test('Back to Welcome restores story and pricing links over browser fragment focus while respecting user focus and modals', () => {
   const { MoneyStories } = loadRoute('components/landing/MoneyStories.web.tsx', {
     '../sample/LisbonSkyline.web': lisbonSkyline, './LandingLink.web': landingLink,
     '@mintea/core': { ...budget, ...money, ...planning, ...dates }, '../../lib/sample': sample,
@@ -3084,7 +3087,7 @@ test('Back to Welcome restores the story link over browser fragment focus, while
   let dialogOpen = false;
   const document = {
     body: {}, visibilityState: 'visible', querySelectorAll: () => dialogOpen ? [dialog] : [],
-    getElementById: (id) => id === 'features' ? fragment : null,
+    getElementById: (id) => id === 'features' || id === 'pricing' ? fragment : null,
     addEventListener: (name, listener) => listeners.set(name, listener),
     removeEventListener: (name) => listeners.delete(name),
   };
@@ -3098,6 +3101,7 @@ test('Back to Welcome restores the story link over browser fragment focus, while
     closest(selector) { return this.href && selector.includes('a[data-landing-preview]') ? this : null; }
     getAttribute(name) {
       if (name === 'href') return this.href;
+      if (name === 'data-landing-pricing' && this.pricingLink) return '';
       return name === 'data-landing-story' && this.storyLink ? '' : null;
     }
     getClientRects() { return [{}]; }
@@ -3129,14 +3133,15 @@ test('Back to Welcome restores the story link over browser fragment focus, while
   }
   function navigate({
     remount, entry = 'welcome', linkPresent = true, storyLink = true, originHash = '#features',
-    prefocused = fragment, modal = false,
+    prefocused = fragment, modal = false, pricingHref,
   }) {
     assert.equal(frames.size, 0);
     assert.equal(listeners.size, 0);
-    const original = new Control(launchHref, storyLink);
+    const original = new Control(pricingHref ?? launchHref, !pricingHref && storyLink);
+    original.pricingLink = Boolean(pricingHref);
     const home = {
       querySelectorAll: () => [original],
-      querySelector: (selector) => { assert.equal(selector, '#features'); return fragment; },
+      querySelector: (selector) => { assert.equal(selector, pricingHref ? '#pricing' : '#features'); return fragment; },
     };
     window.location.hash = originHash;
     window.history.state.id = 'welcome';
@@ -3149,14 +3154,17 @@ test('Back to Welcome restores the story link over browser fragment focus, while
     before.props.onClick({ defaultPrevented: true, target: original, currentTarget: home });
     original.isConnected = !remount && linkPresent;
 
-    window.location.hash = '#features';
+    window.location.hash = pricingHref ? '#pricing' : '#features';
     window.history.state.id = entry;
     document.activeElement = prefocused;
     fragment.scroll = undefined;
     dialogOpen = modal;
     const landing = remount ? LandingPage({}) : before;
     let restored = original;
-    if (remount) {
+    if (remount && pricingHref) {
+      restored = new Control(pricingHref);
+      restored.pricingLink = true;
+    } else if (remount) {
       const story = renderToStaticMarkup(findElement(landing, MoneyStories));
       const href = /<a href="([^"]+)" class="mt-story-link" data-landing-story=""/.exec(story)?.[1]?.replaceAll('&amp;', '&');
       if (entry === 'welcome') {
@@ -3175,6 +3183,21 @@ test('Back to Welcome restores the story link over browser fragment focus, while
   }
 
   for (const remount of [false, true]) {
+    for (const pricingHref of ['/help?topic=import', '/preview', '/sign-in?mode=sign-up', '/dashboard']) {
+      const pricing = { remount, pricingHref, originHash: '#pricing' };
+      const link = navigate(pricing);
+      assert.equal(document.activeElement, link.restored);
+      fragment.focus();
+      flushFrame();
+      assert.equal(document.activeElement, link.restored);
+      navigate({ ...pricing, prefocused: other });
+      assert.equal(document.activeElement, other);
+      navigate({ ...pricing, originHash: '#features' });
+      assert.equal(document.activeElement, fragment);
+      navigate({ ...pricing, linkPresent: false, prefocused: document.body });
+      assert.equal(document.activeElement, fragment);
+    }
+
     const early = navigate({ remount });
     assert.equal(document.activeElement, early.restored);
     assert.equal(early.restored.scroll?.behavior, 'instant');

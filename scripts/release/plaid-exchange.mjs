@@ -2,6 +2,7 @@
 // call an operator function or obtain a provider credential during a deploy.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { connectSeatsApplied, connectSeatsGuard, connectSeatsMigration, connectSeatsRelease, linkPreviewApplied, linkPreviewRelease } from './connect-seats.mjs';
 
 const migration = '20261225081000_fence_plaid_exchange_cleanup.sql';
 const pilotRelease = '20261227080000';
@@ -11,10 +12,12 @@ const pilotAdmissionRelease = '20261227120000';
 const pilotAdmissionMigration = `${pilotAdmissionRelease}_require_plaid_link_headroom.sql`;
 const pilotAdmissionApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${pilotAdmissionRelease}')`;
 const legacyBeginExchange = 'public.begin_plaid_exchange(uuid,uuid,text,text,uuid,text)';
+const readExchangeStatus = 'public.read_plaid_exchange_status(uuid,uuid,text,uuid,text)';
+const hasOpenExchange = 'mintea_plaid_escrow.has_open_exchange(uuid,uuid,boolean)';
 const sql = readFileSync(new URL('../../supabase/migrations/' + migration, import.meta.url), 'utf8')
   .replaceAll('\r\n', '\n');
 const service = [
-  'public.read_plaid_exchange_status(uuid,uuid,text,uuid,text)',
+  readExchangeStatus,
   'public.review_saved_plaid_exchange(uuid,uuid,text,uuid,text)',
   'public.finish_saved_plaid_exchange(uuid,uuid,text,uuid,text,text,text)',
   legacyBeginExchange,
@@ -34,7 +37,7 @@ const privateFunctions = [
   'mintea_plaid_escrow.item_requires_reconciliation(text)',
   'mintea_plaid_escrow.lock_saved_exchange_candidate(uuid,uuid,text,uuid)',
   'mintea_plaid_escrow.saved_exchange_selector(uuid,timestamptz)',
-  'mintea_plaid_escrow.has_open_exchange(uuid,uuid,boolean)',
+  hasOpenExchange,
   'mintea_plaid_escrow.bump_review_id()',
   'mintea_plaid_escrow.retire_item(text,boolean)',
   'mintea_plaid_escrow.retire_deleted_item()',
@@ -71,8 +74,14 @@ export const plaidExchangeGuard = (migrationDigest) => `
         and p.pronargdefaults = 0 and p.provariadic = 0 and p.proisstrict = expected.is_strict
         and p.proconfig = array['search_path=""']
         and encode(sha256(convert_to(replace(p.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') =
-          case when expected.signature = '${legacyBeginExchange}' and ${pilotApplied}
-            then '${migrationDigest(pilotMigration, 'begin_plaid_exchange')}' else expected.digest end
+          case
+            when expected.signature = '${legacyBeginExchange}' and ${pilotApplied}
+              then '${migrationDigest(pilotMigration, 'begin_plaid_exchange')}'
+            when expected.signature = '${readExchangeStatus}' and ${connectSeatsApplied}
+              then '${migrationDigest(connectSeatsMigration, 'read_plaid_exchange_status', 'public')}'
+            when expected.signature = '${hasOpenExchange}' and ${connectSeatsApplied}
+              then '${migrationDigest(connectSeatsMigration, 'has_open_exchange', 'mintea_plaid_escrow')}'
+            else expected.digest end
         and not has_function_privilege('anon', p.oid, 'EXECUTE')
         and has_function_privilege('authenticated', p.oid, 'EXECUTE') = expected.reader
         and has_function_privilege('service_role', p.oid, 'EXECUTE') = expected.worker
@@ -168,8 +177,11 @@ export function plaidPilotGuard(migrationDigest) {
     const modes = returnsTable ? `array_fill('i'::pg_catalog."char", array[${inputs.split(',').length}]) || array['t', 't']::pg_catalog."char"[]` : 'null::pg_catalog."char"[]';
     const originalDigest = `'${migrationDigest(pilotMigration, name, schema)}'`;
     const digest = name === 'reserve'
-      ? `case when ${pilotAdmissionApplied} then '${migrationDigest(pilotAdmissionMigration, name, schema)}' else ${originalDigest} end`
-      : originalDigest;
+      ? `case when ${connectSeatsApplied} then '${migrationDigest(connectSeatsMigration, name, schema)}'
+        when ${pilotAdmissionApplied} then '${migrationDigest(pilotAdmissionMigration, name, schema)}' else ${originalDigest} end`
+      : name === 'begin_exchange'
+        ? `case when ${connectSeatsApplied} then '${migrationDigest(connectSeatsMigration, name, schema)}' else ${originalDigest} end`
+        : originalDigest;
     return `('${schema}.${name}(${inputs})', array[${names}], ${types}, ${modes}, '${language}',
       '${returnsTable ? 'record' : 'boolean'}'::regtype, ${returnsTable}, ${schema === 'public'},
       ${digest})`;
@@ -179,6 +191,9 @@ export function plaidPilotGuard(migrationDigest) {
   ${pilotApplied}
   and split_part(public.mintea_release_version(), '@', 1) >= '${pilotRelease}'
   and (${pilotAdmissionApplied}) = (split_part(public.mintea_release_version(), '@', 1) >= '${pilotAdmissionRelease}')
+  and (${connectSeatsApplied}) = (split_part(public.mintea_release_version(), '@', 1) >= '${connectSeatsRelease}')
+  and (${linkPreviewApplied}) = (split_part(public.mintea_release_version(), '@', 1) >= '${linkPreviewRelease}')
+  and (not (${connectSeatsApplied}) or (${connectSeatsGuard(migrationDigest)}))
   and exists (
     select 1 from pg_catalog.pg_namespace n where n.nspname = '${pilotSchema}'
       and not exists (select 1 from ${pilotRoles} where has_schema_privilege(api.role, n.oid, 'USAGE, CREATE'))

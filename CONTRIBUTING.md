@@ -294,6 +294,13 @@ receipt before retrying. The same request must save only one purchase.
 Changing its format must fail. Verify that neither a Family member nor
 an unrelated account can read the private transaction.
 
+For plain and categorized CSV imports, move a matching posting to the other
+adjacent day while a separate save waits on the database lock. The row
+remains a possible match, but the old approval must add no transactions.
+After fresh review, discard the successful reply. A second client must find
+both imported rows through a read-only preview. Repeating the approval must
+leave the ledger unchanged.
+
 For a subscription cancellation, check the final charge before and after a
 save with a lost reply. A second attempt must find the exact one-time bill.
 Recheck after a duplicate, a changed cancellation, hiding each linked

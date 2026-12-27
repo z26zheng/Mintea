@@ -642,7 +642,9 @@ charge in a future year is skipped until you supply all four digits.
 Choose **Import statements** during first-account setup or **Import**
 in Activity. On a narrow phone, use **Import transactions** in an empty
 ledger or find it under **Actions** when you have transactions.
-Searching for Monarch Money, Rocket Money or Mint CSV also opens
+The public Free plan links to the import guide. File imports work without a
+bank connection, including transaction CSVs from Monarch Money and Rocket
+Money. Searching for Monarch Money, Rocket Money or Mint CSV also opens
 the importer. Once Activity verifies the account list, you can choose a
 file before adding an eligible ledger, including when the existing list
 contains only properties, hidden ledgers or unsupported currencies.
@@ -658,8 +660,10 @@ Import or switching readers clears the file.
 Inspect the detected source accounts one at a time. Map each to its destination. Confirm
 the delimiter, decimal convention, dates and debit or credit direction.
 Preview again for each source. The review leaves the other accounts out
-and flags currency mismatches. Repeat an import to check duplicate handling
-before accepting any additional entries.
+and flags currency mismatches. After a confirmed import, the receipt shows when other
+accounts in the file still need review and puts **Choose another account
+from this file** first. You can close the importer with **Done**. Repeat
+an import to check duplicate handling before accepting any additional entries.
 
 Account and card numbers are masked in the review. An account identifier
 or name takes priority over an optional card column. A row without a card
@@ -830,6 +834,11 @@ import** to return to the file, mapping and row choices. Opening Activity
 does not import anything. Only include a second charge after confirming
 it is separate. Keep the app open because the file stays in memory.
 This shortcut is unavailable during a live SimpleFIN preview.
+
+When you include a possible match in an ordinary CSV, Mintea rechecks the
+matching postings before saving. If the evidence changed, review the
+refreshed rows and choose which ones to include again. This also applies
+when keeping categories from the file.
 
 With the [purchase date check](../../supabase/migrations/20261224040000_match_posted_csv_authorizations.sql),
 a posted bank charge can also appear in **Possible matches** when the

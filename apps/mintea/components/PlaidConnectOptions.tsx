@@ -3,6 +3,7 @@ import { useNavigation, useRouter } from 'expo-router';
 import { Platform, Pressable, Text, View } from 'react-native';
 import { normalizePlaidPhoneNumber } from '@mintea/core';
 
+import { BankAvailability } from './BankAvailability';
 import { LinkAccountButton } from './PlaidLink';
 import type { BankLinkAlternatives } from './PlaidLinkFailure';
 import { Button, Field } from './ui';
@@ -13,6 +14,8 @@ const bankAlternatives: BankLinkAlternatives = { manualHref: '/account/new', imp
 const firstBankAlternatives: BankLinkAlternatives = {
   manualHref: { pathname: '/account/new', params: { recordActivity: '1' } }, importCsv: true, firstAccount: true,
 };
+const newConnectionLimit = 'Starting a new login may count toward a household connection limit, even if setup is interrupted.';
+const newConnectionDetails = `One bank login can cover several accounts. ${newConnectionLimit}`;
 
 /**
  * New Link sessions normally let Plaid reuse the returning-user profile it
@@ -36,7 +39,7 @@ export function PlaidConnectOptions({
   const alternatives = firstSetup ? firstBankAlternatives : hasManualActions ? undefined : bankAlternatives;
   const navigation = useNavigation();
   const [profileDraft, setProfileDraft] = useState<{ scope: object | undefined; phoneNumber: string } | null>(null);
-  const { review, enrollmentPaused } = usePlaidExchangeReview();
+  const { review, enrollmentPaused, checkAvailability, store: exchange } = usePlaidExchangeReview();
   const scope = firstSetup?.alternateProfileScope;
   const canKeepDraft = !enrollmentPaused && !review && (!firstSetup || scope !== undefined);
   const canChooseProfile = canKeepDraft && firstSetup?.bankStatus === undefined;
@@ -71,14 +74,21 @@ export function PlaidConnectOptions({
       : undefined;
 
   const closeDifferentAccount = () => setProfileDraft(null);
+  const connectionDescription = firstSetup
+    ? `Optional. Read-only sync of balances and transactions. ${newConnectionDetails}`
+    : newConnectionDetails;
 
   return (
     <View ref={profileArea} tabIndex={Platform.OS === 'web' ? -1 : undefined}
       className={firstSetup ? 'min-w-0 gap-1' : 'min-w-0 gap-3'}>
       <LinkAccountButton label={primaryLabel} variant={primaryVariant} alternatives={alternatives}
         beforeLink={firstSetup?.actions} bankStatus={firstSetup?.bankStatus} fitContent={firstSetup?.fitContent}
-        description={firstSetup ? 'Optional. Read-only sync of balances and transactions.' : undefined}
+        description={connectionDescription}
         statementHelp={statementHelp && !hasDraft} hasStatementImport={hasManualActions} />
+
+      {(!review || review.differentBank) && firstSetup?.bankStatus === undefined && checkAvailability ? (
+        <BankAvailability check={checkAvailability} scope={review ?? undefined} enrollment={exchange} />
+      ) : null}
 
       {draft ? (
         <View className="rounded-2xl border border-ink-200 dark:border-ink-800 bg-ink-50 dark:bg-ink-950 p-4 gap-3">
@@ -112,6 +122,7 @@ export function PlaidConnectOptions({
             disabled={!canChooseProfile || !normalizedPhoneNumber}
             onLinked={closeDifferentAccount}
             alternatives={alternatives}
+            description={newConnectionLimit}
             statementHelp={statementHelp} hasStatementImport={hasManualActions || Boolean(firstSetup?.actions)}
           />
 

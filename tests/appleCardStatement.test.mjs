@@ -139,7 +139,7 @@ test('Apple Card sends the original date as review evidence alongside the same c
     return { async single() {
       return { data: { new_lines: [2], exact_match_lines: [], possible_match_lines: [], pending_match_lines: [],
         pending_match_deadlines: {}, inserted_count: args.p_approved_lines ? 1 : 0, preview_changed: false,
-        statement_saved: !!args.p_approved_lines }, error: null };
+        ...(name.endsWith('_v5') ? { possible_match_evidence: {} } : { statement_saved: !!args.p_approved_lines }) }, error: null };
     } };
   } };
   const parsed = parseAppleCardStatement([header, purchase], 1);
@@ -175,7 +175,7 @@ test('Apple Card sends the original date as review evidence alongside the same c
     assert.equal('transaction_date' in calls.at(-1).args.p_rows[0], false);
   }
   await prepareCsvImport(client, { ...input, currency: 'CAD', bankStatement: undefined, rows: [paid] });
-  assert.equal(calls.at(-1).name, 'import_reviewed_csv_transactions_v3');
+  assert.equal(calls.at(-1).name, 'import_reviewed_csv_transactions_v5');
   assert.equal(calls.at(-1).args.p_currency, 'CAD');
   assert.equal('transaction_date' in calls.at(-1).args.p_rows[0], false);
   assert.equal('card_payment' in calls.at(-1).args.p_rows[0], false);

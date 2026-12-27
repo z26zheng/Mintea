@@ -266,7 +266,7 @@ function BalanceStory() {
 
 const questions = [
   ['How much does Mintea cost?', 'Mintea is free to use today. When signups are open, you can create an account without a payment card. Start with a statement import or a manual account. Rules can organize activity in private manual cash, bank or credit card accounts. You can budget, track bills and savings goals, and export your records. Bank connections are optional. SimpleFIN Bridge is a separate paid service. Check availability in Mintea on the web before subscribing.'],
-  ['Do I have to connect my bank?', 'No. Add balances and transactions by hand or import a CSV, OFX, QFX, QBO or CAMT.053 file. Plaid availability depends on your institution and whether connections are open for your household.'],
+  ['Do I have to connect my bank?', 'No. Add balances and transactions by hand or import a CSV, OFX, QFX, QBO or CAMT.053 file. You can bring a transaction CSV from Monarch Money or Rocket Money. Plaid availability depends on your institution and whether connections are open for your household.'],
   ['How do I join a Family?', 'Accept the invitation before you set up accounts or import records. Mintea can’t merge two households with financial records. New members who need an account can join when signups are open.'],
   ['What will my household see?', 'Family accounts are visible to household members. Private accounts and their activity are visible only to their owner in Mintea. Category limits are shared, so review amounts before saving them.'],
   ['Can Mintea pay or cancel a bill?', 'Mintea helps you spot upcoming charges and keep track of them. Marking a bill paid only updates your list. Pay or cancel directly with the provider.'],
@@ -302,18 +302,23 @@ function FreePlan({ signedIn, pending }: { signedIn: boolean; pending: boolean }
           <h2 id="pricing-title">Mintea Free</h2>
           <p className="mt-plan-rate"><strong>$0</strong> <span>per household<br /> per month</span></p>
           <p>Free today. No trial or payment card.</p>
-          {!signedIn && !pending ? <p className="mt-plan-availability">If signups are paused, you can still try the demo.</p> : null}
+          {!signedIn && !pending ? <p className="mt-plan-availability">If signups are paused, <LandingLink data-landing-pricing="" href="/preview">try the demo</LandingLink>.</p> : null}
           <AccountActionSlot labels={['Create free account', 'Open app']} className="mt-pill mt-green" arrow>
             {pending ? null : signedIn ? (
-              <LandingLink key="open" href="/dashboard" data-landing-account="open-app" className="mt-pill mt-green">Open app<Arrow /></LandingLink>
+              <LandingLink key="open" href="/dashboard" data-landing-pricing="" data-landing-account="open-app" className="mt-pill mt-green">Open app<Arrow /></LandingLink>
             ) : (
-              <LandingLink key="signup" href="/sign-in?mode=sign-up" className="mt-pill mt-green">Create free account<Arrow /></LandingLink>
+              <LandingLink key="signup" href="/sign-in?mode=sign-up" data-landing-pricing="" className="mt-pill mt-green">Create free account<Arrow /></LandingLink>
             )}
           </AccountActionSlot>
         </div>
         <div className="mt-plan-details">
           <ul>
-            <li><b>Track spending without a bank login.</b> Import statements or enter purchases by hand. Split transactions, add tags and save rules for private manual accounts.</li>
+            <li>
+              <b>Track spending without a bank login.</b> Import statements or enter purchases by hand. Split transactions, add tags and save rules for private manual accounts.
+              <LandingLink href="/help?topic=import" className="mt-story-link" data-landing-pricing="">
+                Import a CSV from Monarch Money or Rocket Money<Arrow />
+              </LandingLink>
+            </li>
             <li><b>Plan together.</b> Share a budget, track bills and set savings goals. Each person gets a separate login and can keep accounts private.</li>
             <li><b>Take your records with you.</b> Review reports and export your accounts and transactions as CSV files.</li>
           </ul>
@@ -352,14 +357,16 @@ function ClosingScene({ primary, label, accountAction, configured, authPending }
 }
 
 const returnLinks = 'a[data-landing-preview], a[data-landing-resource], a[data-landing-auth], a[data-landing-account]';
-type ReturnLink = { href: string; action: string | null; position: number; fromFeatures: boolean };
+const returnFragments = { '#features': 'data-landing-story', '#pricing': 'data-landing-pricing' } as const;
+type ReturnFragment = keyof typeof returnFragments;
+type ReturnLink = { href: string; action: string | null; position: number; fragment: ReturnFragment | null };
 // Browser Back can remount Welcome. Store the link details for that entry.
 let pendingReturn: { entry: string; link: ReturnLink } | undefined;
 
 function matchesReturnLink(node: HTMLAnchorElement | undefined, link: Omit<ReturnLink, 'position'>): node is HTMLAnchorElement {
   return node !== undefined && node.getAttribute('href') === link.href &&
     node.getAttribute('data-landing-account') === link.action &&
-    (!link.fromFeatures || node.getAttribute('data-landing-story') !== null);
+    (!link.fragment || node.getAttribute(returnFragments[link.fragment]) !== null);
 }
 
 function landingFragment() {
@@ -381,7 +388,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
   const page = useRef<HTMLDivElement>(null);
   const headline = useRef<HTMLHeadingElement>(null);
   const focusedRouteLink = useRef<HTMLAnchorElement | null>(null);
-  const clickOrigin = useRef<{ entry: string | null; atFeatures: boolean } | null>(null);
+  const clickOrigin = useRef<{ entry: string | null; hash: string } | null>(null);
   const routeOpener = useRef<{ node: HTMLAnchorElement; link: ReturnLink } | null>(null);
   const historyEntry = typeof window === 'undefined' ? undefined : window.history?.state?.id;
   const initialReturn = useRef(pendingReturn?.entry === historyEntry ? pendingReturn : undefined);
@@ -403,19 +410,19 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
       // The reset notice can clear after the reader opens password settings.
       const fallback = () => links.find((node) => node.getClientRects().length > 0) ??
         (link.href === '/reset-password' ? headline.current : null);
-      const features = link.fromFeatures && window.location.hash === '#features'
-        ? page.current?.querySelector<HTMLElement>('#features') : null;
-      const controls = { opener: matchesReturnLink(exact, link) ? exact : null, fallback, replaceFocus: features ?? null };
+      const fragment = link.fragment && window.location.hash === link.fragment
+        ? page.current?.querySelector<HTMLElement>(link.fragment) : null;
+      const controls = { opener: matchesReturnLink(exact, link) ? exact : null, fallback, replaceFocus: fragment ?? null };
       const restored = focusReturnedControl(controls, document);
-      if (restored === 'wait' && (features || initialReturn.current?.link === link)) {
-        focusReturnedControl({ ...controls, opener: null, fallback: () => features ?? landingFragment(), scrollBlock: 'start' }, document);
+      if (restored === 'wait' && (fragment || initialReturn.current?.link === link)) {
+        focusReturnedControl({ ...controls, opener: null, fallback: () => fragment ?? landingFragment(), scrollBlock: 'start' }, document);
       }
-      if (!features || restored !== 'focused') return;
+      if (!fragment || restored !== 'focused') return;
 
       // Browser Back can focus the saved fragment after we've focused the CTA.
       const retry = requestAnimationFrame(() => {
         stop();
-        if (window.location.hash === '#features' && document.activeElement === features) {
+        if (window.location.hash === link.fragment && document.activeElement === fragment) {
           focusReturnedControl(controls, document);
         }
       });
@@ -427,7 +434,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
         stopRetry = undefined;
       }
       function onFocus(event: FocusEvent) {
-        if (event.target !== features) stop();
+        if (event.target !== fragment) stop();
       }
       stopRetry = stop;
       document.addEventListener('focusin', onFocus, true);
@@ -490,7 +497,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
       const id: unknown = window.history.state?.id;
       clickOrigin.current = {
         entry: typeof id === 'string' && id ? id : null,
-        atFeatures: window.location.hash === '#features',
+        hash: window.location.hash,
       };
     }} onClick={(event) => {
       const origin = clickOrigin.current;
@@ -502,10 +509,10 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
         if (!node) return;
         const href = node.getAttribute('href');
         if (!href) return;
-        const destination = {
-          href, action: node.getAttribute('data-landing-account'),
-          fromFeatures: !!origin?.atFeatures && node.getAttribute('data-landing-story') !== null,
-        };
+        const hash = origin?.hash;
+        const fragment: ReturnFragment | null = (hash === '#features' || hash === '#pricing') &&
+          node.getAttribute(returnFragments[hash]) !== null ? hash : null;
+        const destination = { href, action: node.getAttribute('data-landing-account'), fragment };
         // The same resource can appear in About and the footer. Count only
         // matching links so sign-in controls appearing above them don't shift the opener.
         const position = Array.from(event.currentTarget.querySelectorAll<HTMLAnchorElement>(returnLinks))

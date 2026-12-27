@@ -340,10 +340,13 @@ test('sharing a manual account leaves both old and current rule editors private 
 test('CSV, reviewed bank files and Apple Card apply only to their newly inserted rows', () => withLedger(async (db) => {
   const cashRule = await createRule(db);
   await createRule(db, { tx: walletSource, account: card, raw: 'Wallet Store', merchant: null });
+  const csvWithEvidence = (data, approved = null, { possible = [], overrides = [], category = null, evidence = null } = {}) =>
+    one(db, 'select * from import_reviewed_csv_transactions_v5($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+      [cash, 'USD', JSON.stringify(data), approved, possible, overrides, [], category && JSON.stringify(category), evidence && JSON.stringify(evidence)]);
   const csvRows = [line(2, '2026-03-05'), line(3, '2026-03-06', 'Hidden', 'Cafe Example', { hidden: true }),
     line(4, '2026-03-08', 'Transfer', 'Cafe Example', { transfer_candidate: true })];
-  assert.equal((await csv(db, csvRows)).inserted_count, 0);
-  assert.equal((await csv(db, csvRows, [2, 3, 4])).inserted_count, 3);
+  assert.equal((await csvWithEvidence(csvRows)).inserted_count, 0);
+  assert.equal((await csvWithEvidence(csvRows, [2, 3, 4])).inserted_count, 3);
   assert.deepEqual(await getPosted(db, cash, '2026-03-05'), entry);
   assert.deepEqual(await getPosted(db, cash, '2026-03-06'), { ...unchanged, needs_review: true });
   assert.deepEqual(await getPosted(db, cash, '2026-03-08'), { ...unchanged, needs_review: true });
@@ -351,13 +354,13 @@ test('CSV, reviewed bank files and Apple Card apply only to their newly inserted
 
   const reviewed = await reviewedCsvCategory(db);
   const categorized = [line(2, '2026-03-07'), line(3, '2026-03-09', 'Transfer again', 'Cafe Example', { transfer_candidate: true })];
-  const preview = await csv(db, categorized);
+  const preview = await csvWithEvidence(categorized);
   assert.deepEqual(preview.possible_match_lines, [2, 3]);
-  const stale = await categorizedCsv(db, categorized, reviewed, [2, 3]);
+  const stale = await csvWithEvidence(categorized, [2, 3], { category: reviewed });
   assert.equal(stale.preview_changed, true);
   assert.equal(stale.inserted_count, 0);
-  const result = await categorizedCsv(db, categorized, reviewed, [2, 3], {
-    possible: preview.possible_match_lines, overrides: [2, 3],
+  const result = await csvWithEvidence(categorized, [2, 3], {
+    possible: preview.possible_match_lines, overrides: [2, 3], category: reviewed, evidence: preview.possible_match_evidence,
   });
   assert.equal(result.inserted_count, 2);
   assert.deepEqual(await getPosted(db, cash, '2026-03-07'), { ...entry, category_id: otherCategory, category_overridden: true });

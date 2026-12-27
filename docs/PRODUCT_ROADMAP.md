@@ -61,6 +61,11 @@ for a simultaneous start. With 10,000 households and the example costs,
 the two margin targets take 955 paying households in ordinary use and
 4,041 if every login starts together with a second possible charge.
 
+The [private pilot guard](PLAID_PILOT_BUDGET.md#rehearse-the-private-connect-seat-guard)
+reserves one of two slots per bank start and requires a signed match to
+complete it. It starts off. Verify Link event access, timely confirmation,
+invoice matching, purchase and renewal before offering the plan.
+
 Set the [free signup limit](roadmap/P14-pricing.md#how-many-free-households-can-we-support)
 from three months of cash before counting any subscription sales. At the
 example costs with no bank charges, $2,100 funds 2,500 free households.
@@ -139,7 +144,10 @@ diligence application shows **Pending Mastercard review**. Production
 product approval is a separate step. The [bank rollout](PRODUCTION_INTEGRATIONS.md#mastercard-and-other-bank-connections)
 covers verified coverage gaps, consent, data accuracy and revocation.
 
-**When can I install it?** Apple is reviewing the organization. Google
+**When can I install it?** Neither store has released Mintea. Apple first
+showed a processing notice. Its latest dashboard offers enrollment again,
+so [confirm the original application](STORE_SUBMISSION.md#verify-the-organization-record)
+before starting another one. Google
 Play verified the contact mailboxes and organization website, received
 the organization certificate and saved the Trader declaration. Google is reviewing the
 representative’s identity. Phone verification and app creation are locked.

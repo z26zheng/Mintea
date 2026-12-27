@@ -32,10 +32,13 @@ function bankAction(file, component, platform = 'web', support = {}) {
   let reply;
   let accountReply;
   let focused = true;
+  const navigation = { isFocused: () => focused, addListener: () => () => {} };
   let sessionScope = {};
   let exchangeReview = null;
   let enrollmentPaused = false;
   let statusReply = async () => 'none';
+  let retryConfirmation = async () => null;
+  let checkAvailability;
   const makeExchangeStore = () => ({
     read: () => exchangeReview,
     isEnrollmentPaused: () => enrollmentPaused,
@@ -72,7 +75,7 @@ function bankAction(file, component, platform = 'web', support = {}) {
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { Platform: { OS: platform }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
     'expo-constants': { default: {} },
-    'expo-router': { useIsFocused: () => focused, useNavigation: () => ({ isFocused: () => focused }),
+    'expo-router': { useIsFocused: () => focused, useNavigation: () => navigation,
       useRouter: () => ({ push: (href) => routes.push(href) }) },
     '@expo/vector-icons/Ionicons': {},
     '@tanstack/react-query': {
@@ -112,9 +115,12 @@ function bankAction(file, component, platform = 'web', support = {}) {
       return { client, sessionScope, session: { user: { id: 'reader' } }, isCurrentSession: () => scope === sessionScope };
     } },
     '../../lib/accountDisambiguation': { accountTypeLabels },
+    '../../lib/accountAccessBoundary': { useAccountAccess: () => null },
+    '../../lib/deviceLock': { useDeviceLock: () => null },
     '../../lib/requestDeadline': deadlines,
     '../../lib/usePlaidConnect': { plaidExchangeReviewBusy: (review) => review?.phase === 'exchanging' || review?.phase === 'recovering',
-      usePlaidExchangeReview: () => ({ review: exchangeReview, enrollmentPaused, checkStatus: statusReply, store: exchangeStore }) },
+      usePlaidConnect: () => ({ retryConfirmation }),
+      usePlaidExchangeReview: () => ({ review: exchangeReview, enrollmentPaused, checkStatus: statusReply, checkAvailability, store: exchangeStore }) },
     './SavedBankAuthorization': { SavedBankAuthorization: 'SavedBankAuthorization', bankConnectionSnapshot: JSON.stringify },
     '../../lib/routeModal': { useRouteModal: () => (...args) => routes.push(args) },
     '../../lib/choiceKeyboard': { moveInlineRadio },
@@ -123,6 +129,8 @@ function bankAction(file, component, platform = 'web', support = {}) {
     '../AccountRefresh': { useAccountRefresh: () => ({}), RefreshFeedback: 'RefreshFeedback' },
     '../PlaidConnectOptions': { PlaidConnectOptions: 'PlaidConnectOptions', PlaidConnectionFeedback: 'PlaidConnectionFeedback' },
     '../PlaidLink': { LinkAccountButton: 'LinkAccountButton' },
+    '../BankAvailability': { BankAvailability: 'BankAvailability' },
+    './BankAvailability': { BankAvailability: 'BankAvailability' },
     '../SimplefinConnection': { SimplefinConnection: 'SimplefinConnection' },
     '../ConnectionHealth': { ConnectionDetail: 'ConnectionDetail' },
     './PlaidActivityReviews': { PlaidActivityReviews: 'PlaidActivityReviews' },
@@ -146,6 +154,9 @@ function bankAction(file, component, platform = 'web', support = {}) {
     '../lib/simplefin': { allowsSimplefinActivity },
   })[name] ?? modules[name] ?? {});
   modules['../PlaidLinkFailure'] = failure;
+  modules['./PlaidLink'] = modules['../PlaidLink'];
+  modules['./ui'] = modules['../ui'];
+  modules['../lib/usePlaidConnect'] = modules['../../lib/usePlaidConnect'];
   const loaded = {};
   new Function('exports', 'require', outputText)(loaded, (name) => modules[name] ?? {});
   function find(tree, type, label) {
@@ -153,7 +164,7 @@ function bankAction(file, component, platform = 'web', support = {}) {
       return find(tree.type(tree.props), type, label);
     }
     if (tree?.type === type && (!label || tree.props.label === label || tree.props.accessibilityLabel === label ||
-      tree.props.children === label)) return tree.props;
+      tree.props.children === label || (label instanceof RegExp && label.test([tree.props.children].flat().join(''))))) return tree.props;
     for (const child of [tree?.props?.children ?? []].flat(Infinity)) {
       const found = find(child, type, label);
       if (found) return found;
@@ -165,6 +176,8 @@ function bankAction(file, component, platform = 'web', support = {}) {
     setExchangeReview(value) { exchangeReview = value; },
     pauseEnrollment() { enrollmentPaused = true; },
     setStatusReply(value) { statusReply = value; },
+    setCheckAvailability(value) { checkAvailability = value; },
+    setRetryConfirmation(value) { retryConfirmation = value; },
     setFocused(value) { focused = value; },
     changeSession() { sessionScope = {}; exchangeReview = null; enrollmentPaused = false; exchangeStore = makeExchangeStore(); },
     find: (props, ...args) => { cursor = 0; return find(loaded[component](props), ...args); } };
@@ -252,11 +265,35 @@ test('saved connection details distinguish balance sources and date historical r
 const review = { id: 'bank-review', state: 'pending', kind: 'transfer_removal' };
 const disconnected = { removed: true, mode: 'keep', accountsKept: 1, accountsRemoved: 0 };
 
+test('each new Link choice describes how one bank login can count toward a household connection limit', (t) => {
+  const setup = bankAction('../PlaidConnectOptions', 'PlaidConnectOptions');
+  t.after(() => setup.queryClient.clear());
+  const props = { primaryLabel: 'Connect a bank' };
+  const check = async () => ({ availability: 'available', periodEndsAt: null });
+  setup.setCheckAvailability(check);
+  const limit = /may count toward a household connection limit, even if setup is interrupted/;
+  const initial = setup.find(props, 'LinkAccountButton', props.primaryLabel).description;
+  assert.match(initial, /One bank login can cover several accounts/);
+  assert.match(initial, limit);
+  assert.equal(setup.find(props, 'BankAvailability').check, check);
+  assert.equal(setup.find(props, 'BankAvailability').automatic, undefined);
+  setup.find(props, 'Pressable').onPress();
+  assert.match(setup.find(props, 'LinkAccountButton', 'Continue with this number').description, limit);
+  assert.equal(setup.find(props, 'LinkAccountButton', props.primaryLabel).description, initial);
+});
+
 test('Keep accounts explains the balance editing limit before disconnection', (t) => {
   const review = bankAction('DisconnectBank', 'DisconnectBank');
   t.after(() => review.queryClient.clear());
   const choices = [];
   const props = { onConfirm: (mode) => choices.push(mode) };
+  const check = async () => ({ availability: 'unavailable', periodEndsAt: '2099-10-03T14:05:06.000Z' });
+  review.setCheckAvailability(check);
+  for (const lastAccount of [true, false]) {
+    assert.ok(review.find({ ...props, lastAccount }, 'Text', /This login may still count toward a household connection limit/));
+    assert.equal(review.find({ ...props, lastAccount }, 'BankAvailability').check, check);
+    assert.equal(review.find({ ...props, lastAccount }, 'BankAvailability').automatic, true);
+  }
   const keep = review.find(props, 'Pressable', 'Keep accounts');
   assert.match(keep.accessibilityHint, /Manual balance edits require a supported currency\. Other balances keep their last saved value\./);
   assert.equal(review.find(props, 'View', 'What to do with these accounts').onKeyDown, moveInlineRadio);
@@ -324,6 +361,23 @@ test('a failed Plaid list leaves plain Import available without an outstanding e
   importButton.onPress();
   assert.equal(bank.routes[0][0], '/import');
   bank.queryClient.clear();
+});
+
+test('the refresh action explains balance freshness when a bank can sync', (t) => {
+  const bank = bankAction('BankSettings', 'BankSettings');
+  t.after(() => bank.queryClient.clear());
+  const props = { topic: 'connections', phoneDrafts: {} };
+  const note = 'Balances may still show the last available amounts.';
+  const items = { isSuccess: true, isFetchedAfterMount: true, data: [item], refetch: async () => ({ isSuccess: true, data: [item] }) };
+  bank.reads.set('profile', { isSuccess: true, data: { id: 'reader', household_id: 'household' } });
+  bank.reads.set('plaid-disconnect-progress', { isSuccess: true, isFetchedAfterMount: true, data: [] });
+  bank.reads.set('plaid-items', items);
+  const noteId = bank.find(props, 'Text', note).nativeID;
+  assert.ok(noteId);
+  assert.equal(bank.find(props, 'Button', 'Refresh banks').describedBy, noteId);
+  bank.reads.set('plaid-items', { ...items, data: [] });
+  assert.equal(bank.find(props, 'Button', 'Refresh banks'), undefined);
+  assert.equal(bank.find(props, 'Text', note), undefined);
 });
 
 test('a saving exchange also blocks statement import from Settings and stale presses', () => {
@@ -456,6 +510,70 @@ test('an unconfirmed exchange needs a fresh in-scope read and explicit acknowled
   bank.queryClient.clear();
 });
 
+test('Bank connections offers the exact pending confirmation and retires its action when the reader leaves', async () => {
+  const bank = bankAction('BankSettings', 'BankSettings');
+  const props = { topic: 'connections', phoneDrafts: {} };
+  const action = label => bank.find(props, 'Button', label);
+  const review = { phase: 'awaiting-confirmation' };
+  bank.reads.set('profile', { isSuccess: true, data: { id: 'reader', household_id: 'household' } });
+  bank.reads.set('plaid-items', { isSuccess: true, isFetchedAfterMount: true, data: [], refetch: async () => ({ isSuccess: true, data: [] }) });
+  bank.setExchangeReview(review);
+  bank.setRetryConfirmation(async (current, maySend) => {
+    assert.equal(current, review);
+    assert.equal(maySend(), true);
+    bank.requests.push('retry pending confirmation');
+    bank.setFocused(false);
+    bank.find(props, 'Button', 'Retry this bank connection');
+    assert.equal(maySend(), false);
+    return null;
+  });
+  assert.ok(bank.find(props, 'Text', /retry here to check or finish the same setup/));
+  assert.equal(action('Retry this bank connection').disabled, false);
+  assert.equal(action('Continue to connect a different bank'), undefined);
+  const press = action('Retry this bank connection').onPress;
+  press();
+  await flush();
+  press();
+  await flush();
+  assert.deepEqual(bank.requests, ['retry pending confirmation']);
+  bank.setExchangeReview({ phase: 'pending' });
+  assert.equal(action('Retry this bank connection'), undefined);
+  assert.ok(bank.find(props, 'Text', /An unfinished setup may count toward a household connection limit/));
+  bank.setExchangeReview(review);
+  bank.pauseEnrollment();
+  assert.ok(bank.find(props, 'Text', /New live bank connections are paused.*retry this same connection/));
+  assert.equal(action('Retry this bank connection').disabled, false);
+  bank.queryClient.clear();
+});
+
+test('a lost Link issuance still needs explicit review when the authorization read finds none', async () => {
+  const bank = bankAction('BankSettings', 'BankSettings');
+  const props = { topic: 'connections', phoneDrafts: {} };
+  const action = (label) => bank.find(props, 'Button', label);
+  bank.reads.set('profile', { isSuccess: true, data: { id: 'reader', household_id: 'household' } });
+  bank.reads.set('plaid-items', { isSuccess: true, isFetchedAfterMount: true, data: [],
+    refetch: async () => ({ isSuccess: true, data: [] }) });
+  const review = { phase: 'link-issuance-review' };
+  bank.setExchangeReview(review);
+  const check = async () => ({ availability: 'available', periodEndsAt: null });
+  bank.setCheckAvailability(check);
+  const availability = bank.find(props, 'BankAvailability');
+  assert.equal(availability.check, check);
+  assert.equal(availability.scope, review);
+  assert.equal(availability.automatic, undefined);
+  assert.ok(bank.find(props, 'Text', /earlier Link attempt may have used a household connection slot/));
+  assert.equal(action('I’ve reviewed the connections'), undefined);
+  assert.equal(action('Retry this bank connection'), undefined);
+  action('Check bank connections').onPress();
+  await flush();
+  assert.equal(bank.exchangeReview(), review);
+  assert.ok(bank.find(props, 'Text', /no unfinished authorization.*earlier attempt may still count/));
+  action('I’ve reviewed the connections').onPress();
+  assert.equal(bank.exchangeReview(), null);
+  assert.equal(bank.find(props, 'BankAvailability'), undefined);
+  bank.queryClient.clear();
+});
+
 test('Bank Settings discovers pending evidence without a local operation and offers a reviewed different-bank launch', async () => {
   const bank = bankAction('BankSettings', 'BankSettings');
   const topics = [];
@@ -488,12 +606,19 @@ test('Bank Settings keeps imports behind review when enrollment paused after Lin
   bank.reads.set('plaid-items', { isSuccess: true, isFetchedAfterMount: true, data: [],
     refetch: async () => ({ isSuccess: true, data: [] }) });
   const staleImport = action('Import statements');
-  bank.setExchangeReview({ phase: 'unconfirmed' });
+  const review = { phase: 'unconfirmed' };
+  bank.setExchangeReview(review);
+  bank.setCheckAvailability(async () => ({ availability: 'available', periodEndsAt: null }));
   bank.pauseEnrollment();
   staleImport.onPress();
   assert.deepEqual(bank.routes, []);
   assert.equal(action('Import statements').disabled, true);
   assert.ok(bank.find(props, 'Text', 'Manual tracking and statement imports are free.'));
+  assert.ok(bank.find(props, 'Text', /New live bank connections are paused.*may still count toward a household connection limit/));
+  const availability = bank.find(props, 'BankAvailability');
+  assert.equal(availability.scope, review);
+  assert.equal(availability.reviewRequired, true);
+  assert.equal(availability.enrollment.isEnrollmentPaused(), true);
   bank.setStatusReply(async () => 'pending');
   action('Check bank connections').onPress();
   await flush();

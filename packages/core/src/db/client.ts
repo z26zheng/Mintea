@@ -1,4 +1,4 @@
-import { createClient, FunctionsHttpError, type SupabaseClient, type SupabaseClientOptions } from '@supabase/supabase-js';
+import { createClient, FunctionsFetchError, FunctionsHttpError, FunctionsRelayError, type SupabaseClient, type SupabaseClientOptions } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 
 export type MinteaClient = SupabaseClient<Database>;
@@ -69,6 +69,13 @@ export class EdgeFunctionResponseError extends Error {
   }
 }
 
+export class EdgeFunctionTransportError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'EdgeFunctionTransportError';
+  }
+}
+
 /**
  * Supabase returns `{ data, error }` everywhere. This collapses that into the
  * throw-based contract TanStack Query expects, so every hook doesn't repeat it.
@@ -94,6 +101,8 @@ export async function invokeFunction<T>(
   });
 
   if (error) {
+    const replyError = error instanceof FunctionsFetchError || error instanceof FunctionsRelayError
+      ? EdgeFunctionTransportError : Error;
     // Typed structurally rather than as `Response` so this package needs no
     // DOM lib — it also runs under Hermes.
     const context = (error as { context?: { json?: () => Promise<unknown>; status?: number } })
@@ -107,7 +116,7 @@ export async function invokeFunction<T>(
               typeof payload.error === 'string' && typeof payload.code === 'string') {
             throw new EdgeFunctionResponseError(payload.error, context.status, payload.code);
           }
-          throw new Error(payload.error);
+          throw new replyError(payload.error);
         }
       } catch (parsed) {
         // Re-throw the function's own message; only fall through when the body
@@ -116,7 +125,7 @@ export async function invokeFunction<T>(
       }
     }
 
-    throw new Error(error.message);
+    throw new replyError(error.message);
   }
 
   if (data === null) throw new Error(`${name} returned no data`);

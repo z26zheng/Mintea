@@ -15,9 +15,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261227160000` and the exact build
-revision on the schema and Edge Functions. A clean database has 297 migration
-records. A project with the [Family preview](#family-preview-history) has 300.
+The current candidate requires contract `20261227190000` and the exact build
+revision on the schema and Edge Functions. A clean database has 300 migration
+records. A project with the [Family preview](#family-preview-history) has 303.
 
 Track [each integration's production approval](PRODUCTION_INTEGRATIONS.md)
 separately from the release revision. A deployed worker can be disabled,
@@ -750,7 +750,33 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    Preview a CSV for your manual account with the same amount and memo one
    day apart. Verify that including the possible match adds one transaction
    and that retrying the same approval adds nothing.
-   Require `20261227160000` and a cleared deployment revision before
+   Apply the [private Connect seat guard](../supabase/migrations/20261227170000_guard_connect_pilot_seats.sql).
+   Keep Connect enrollment off. In a disposable fixture, verify that a
+   reviewed window with one carried login admits one Link reservation and
+   only its confirmed exchange. Verify an unmatched token cannot spend a
+   second unit and an exact retry cannot create another Item. Test late
+   claims against both deadlines, removals, mandatory rollover review
+   and disposal for a settled, deleted household. Deploy Link, exchange
+   and webhook together. Confirm provider enablement and delivery of the
+   [signed session result](PLAID_PILOT_BUDGET.md#complete-one-login)
+   on standard Link before any private opt-in. Exercise slow key lookups,
+   an expired key, a signature aging out during lookup and temporary service
+   overload. Verify the exact retry remains available for at most two minutes
+   from bank sign-in completion and never survives a login change.
+   [Resolve an interrupted Link](PLAID_PILOT_BUDGET.md#resolve-an-interrupted-link)
+   before closing its window. Verify only its owner sees the hold, that
+   deleting a household or leaving a Family cannot bypass it, and that an
+   exchange closed without a grant still requires independent Link evidence.
+   Apply the [CSV override evidence check](../supabase/migrations/20261227180000_bind_csv_override_evidence.sql).
+   Replace a possible match with a different posting that still matches the
+   same CSV row. Verify that both ordinary and category-reviewed saves return
+   a fresh review with no new transactions. Check exact retry after a successful save.
+   Apply the [read-only bank availability check](../supabase/migrations/20261227190000_preview_plaid_pilot_availability.sql).
+   Verify that checking [bank availability](PLAID_PILOT_BUDGET.md#check-availability-without-spending-a-slot)
+   before setup or disconnecting leaves the same remaining allowance, even
+   after repeated checks. Test the latest client against the earlier worker.
+   A rejected preview cannot create a bank login or block a disconnection.
+   Require `20261227190000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -965,7 +991,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    all 17 Edge preflights. The push scheduler and email feedback handler
    return the release header on an empty response without reading credentials,
    processing an event or sending anything. Each result must equal
-   `20261227160000@<full commit SHA>` for the exact build.
+   `20261227190000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
