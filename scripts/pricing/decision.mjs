@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { evaluate, evaluateFreeLaunch, budgetIssues, costIssues, annualPriceWindow, monthlyPriceWindow, compareMonthlyPrice,
   bankRateCeilings, affordableLoginLimit, pilotAllowance,
   cohortSensitivity, connectionCapacity, openingCostIssues, replacementCapacity,
-  validateOpening, validateScenario, validateFreeScenario } from './households.mjs';
+  matchesConnectPilot, validateOpening, validateScenario, validateFreeScenario } from './households.mjs';
 
 // Deliberately separate the economic decision from store or provider access.
 // Dates describe private evidence reviewed by an operator. No contract,
@@ -72,6 +72,15 @@ export function checkEconomics(input, evidence, now = new Date(), opening) {
     pilotAllowance: pilotAllowance(input), cohortSensitivity: cohortSensitivity(input), connectionCapacity: capacity,
     replacementCapacity: replacementCapacity(input),
     ...(costIssues(input).length ? {} : result) };
+}
+
+// A passing research scenario cannot be reused for the shipped bundle.
+// This financial screen never enables provider work or checkout.
+export function checkConnectPilot(input, evidence, now = new Date(), opening) {
+  const result = checkEconomics(input, evidence, now, opening);
+  const blockers = [...result.openingBlockers];
+  if (!matchesConnectPilot(input)) blockers.push('connect_offer_or_attempt_budget');
+  return { connectCostPass: blockers.length === 0, blockers };
 }
 
 export function checkFreeLaunch(input, evidence, now = new Date()) {

@@ -378,24 +378,26 @@ function applyOffer(terms) {
 }
 
 function compareOffers(input) {
-  const selected = connectOffers.find(({ terms }) => matchesOffer(input, terms));
+  const { minimumMarginPct: _, ...termsForPilot } = connectPilot;
+  const options = [{ code: connectPilotCode, terms: termsForPilot }, ...connectOffers];
+  const selected = options.find(({ terms }) => matchesOffer(input, terms));
   get('bundles').hidden = !selected;
   get('offerHint').textContent = selected ?
     'Compare monthly operating results at full use in a 28-day month. Choose a limit to update the entire forecast.' :
     'Custom forecast. Changing a reviewed offer can alter the cost of existing bank connections.';
   if (!selected) {
-    get('offerDetail').textContent = 'Keep these terms for your calculations. The three pilot options require matching prices and billing limits.';
+    get('offerDetail').textContent = 'Keep these terms for your calculations. The bundle options require matching prices and billing limits.';
     return;
   }
-  for (const { terms, code } of connectOffers) {
+  for (const { terms, code } of options) {
     const { includedItems: items, includedCalls: calls } = terms;
-    const button = get('offer' + items + calls);
+    const button = get(code === connectPilotCode ? 'offerCheck' : 'offer' + items + calls);
     const active = code === selected.code;
-    const label = items + ' logins · ' + calls + (calls === 1 ? ' request' : ' requests');
+    const label = code === connectPilotCode ? '2 logins · 1 check, up to 2 attempts' : items + ' logins · ' + calls + (calls === 1 ? ' request' : ' requests');
     button.replaceChildren();
     button.append(element('span', label));
     button.setAttribute('aria-pressed', String(active));
-    button.disabled = input.avgItems > items || input.avgCalls > calls;
+    button.disabled = input.avgItems > items || input.avgCalls > terms.monthlyBillableCallsCap;
     if (button.disabled) {
       button.append(element('small', 'Entered usage exceeds this allowance.'));
       button.onclick = null;
@@ -418,6 +420,97 @@ function compareOffers(input) {
         ' Cash required before payouts is ' + fundingAmount(base.launchReserveUsd) + '.';
     }
   }
+}
+
+const providerLabels = new Map([
+  ['secondItemUsd', 'Second provider per login ($)'], ['secondCallUsd', 'Per live call ($)'],
+  ['secondMinimumUsd', 'Shared minimum ($)'], ['secondItemPct', 'Share of logins (%)'],
+  ['secondCallPct', 'Share of live calls (%)'], ['additionalOtherProviderUsd', 'New nonbank fees per month ($)'],
+  ['secondItemMinimumUsd', 'Login minimum ($)'], ['secondCallMinimumUsd', 'Live call minimum ($)'],
+  ['parallelSecondItems', 'Duplicate bank logins'], ['secondLegacyItems', 'Legacy logins moved'],
+  ['secondUnsettledItems', 'Unresolved logins moved'], ['secondExtraCalls', 'Other calls moved'],
+]);
+const providerFields = new Map();
+for (const [key, labelText] of providerLabels) {
+  const label = element('label', labelText);
+  const field = element('input');
+  const percentage = key.endsWith('Pct');
+  field.id = key;
+  field.type = 'number';
+  field.autocomplete = 'off';
+  field.min = '0';
+  field.max = percentage ? '100' : key.endsWith('Items') ? '100000000000' : '1000000000';
+  field.step = percentage ? '0.01' : key.endsWith('Usd') ? '0.0001' : '1';
+  field.required = true;
+  field.addEventListener('input', render);
+  label.append(field);
+  get(providerFields.size < 6 ? 'providerFields' : 'providerAdvanced').append(label);
+  providerFields.set(key, field);
+}
+function resetProvider() {
+  for (const [key, field] of providerFields) {
+    const rate = key === 'secondItemUsd' || key === 'secondCallUsd';
+    field.value = isCustom ? (rate ? '' : 0) : providerComparisonExample[key];
+  }
+}
+resetProvider();
+get('resetProvider').addEventListener('click', () => { resetProvider(); render(); });
+
+function renderProviderCosts(input, data) {
+  get('providerContext').textContent = (isCustom ? 'Enter the second quote below. ' : 'Both rates are fictional. ') +
+    'The first provider costs ' + quote(input.itemUsd) + ' per login and ' + quote(input.callUsd) +
+    ' per live call. The main plan already counts ' + fundingAmount(input.otherProviderUsd) + ' in other monthly provider fees.';
+  for (const field of providerFields.values()) {
+    field.removeAttribute('aria-invalid');
+    field.removeAttribute('aria-describedby');
+  }
+  const options = Object.fromEntries([...providerFields].map(([key, field]) => [key, field.value === '' &&
+    (key === 'secondItemUsd' || key === 'secondCallUsd') ? null : field.valueAsNumber]));
+  const results = get('providerResults');
+  const rows = get('providerRows');
+  results.hidden = true;
+  rows.replaceChildren();
+  let report;
+  try {
+    report = compareProviderCosts(input, options);
+    if (report.reason) throw inputError('Enter the missing bank rates. Use zero only for a confirmed free unit.', report.missingFields);
+  } catch (error) {
+    validationMessage('providerError', error, providerFields, providerLabels);
+    const advanced = get('providerAdvanced');
+    if (error.fields?.some(key => [...providerFields.keys()].indexOf(key) >= 6) && advanced.parentElement) advanced.parentElement.open = true;
+    return;
+  }
+  validationMessage('providerError');
+  const { expected, stress } = report;
+  const delta = expected.split.operatingProfitDeltaUsd;
+  const downside = stress.worstRouting.operatingProfitDeltaUsd;
+  const change = amount => amount === 0 ? 'no change' : money(Math.abs(amount)) + (amount < 0 ? ' less' : ' more');
+  const combinedProfit = (base, row) => base.profitUsd + row.operatingProfitDeltaUsd;
+  get('providerResult').textContent = 'With two providers, expected operating profit is ' +
+    money(combinedProfit(data.base, expected.split)) + ' per month (' + change(delta) + '). ' +
+    'At full use with the most expensive routing, it is ' + money(data.stress.profitUsd + downside) + ' over 28 days.';
+  get('providerResult').className = delta < 0 || downside < 0 ? 'note caution' : 'note';
+  for (const [label, period, format] of [
+    ['First provider', expected, row => row.primary.totalUsd],
+    ['Second provider', expected, row => row.second?.totalUsd ?? 0],
+    ['Other provider fees', expected, row => row.nonbankUsd],
+    ['Total at expected use', expected, row => row.totalUsd],
+    ['Total at full use', stress, row => row.totalUsd],
+    ['28-day operating profit', stress, row => combinedProfit(data.stress, row)],
+  ]) {
+    const tr = element('tr');
+    const heading = element('th', label);
+    heading.setAttribute('scope', 'row');
+    tr.append(heading, element('td', money(format(period.primaryOnly))), element('td', money(format(period.split))));
+    rows.append(tr);
+  }
+  get('providerStress').textContent = 'If the mix changes, total provider fees at full use could reach ' +
+    money(stress.worstRouting.totalUsd) + '. This includes both contracts’ minimums and any duplicate logins.';
+  const noLogin = row => row.primary.callsWithoutItems || row.second?.callsWithoutItems;
+  get('providerWarning').textContent = noLogin(expected.split) || noLogin(stress.split) ?
+    'Check the split. It sends calls to a provider with no assigned logins. Keep calls with the authorized connection.' :
+    'The stress test allows the costliest split of calls and logins, even when that mix cannot occur. Confirm the provider that actually serves each bank.';
+  results.hidden = false;
 }
 
 const packFields = new Map();
@@ -1107,11 +1200,12 @@ function ratesAndAlternatives(input, data) {
 
 function showPaidResults(visible) {
   get('noResult').hidden = visible;
-  for (const id of ['results', 'offersLink', 'packLink', 'connectionLink', 'priceLink', 'webChannelLink', 'mixLink', 'scaleLink', 'demandLink', 'ratesLink', 'costsLink']) get(id).hidden = !visible;
+  for (const id of ['results', 'offersLink', 'providerLink', 'packLink', 'connectionLink', 'priceLink', 'webChannelLink', 'mixLink', 'scaleLink', 'demandLink', 'ratesLink', 'costsLink']) get(id).hidden = !visible;
   if (!visible) {
     get('webComparisonResults').hidden = true;
     get('mixResults').hidden = true;
     get('packResults').hidden = true;
+    get('providerResults').hidden = true;
     const action = get('modelConnectionCap');
     action.hidden = true;
     action.onclick = null;
@@ -1160,11 +1254,13 @@ function render() {
   get('result').className = issues.length ? 'warn' : '';
   get('result').textContent = issues.length ? explanations[issues[0]] : 'Monthly cost targets met · Review still required';
   get('review').textContent = (issues.length ? issues.map(code => explanations[code]).join('. ') + '. ' : '') +
-    'Review the plan separately. This calculator does not verify contracts, enrollment, evidence dates or customer demand.';
+    (matchesConnectPilot(input) ? 'Check the opening reserve and evidence for the Connect pilot. ' : 'Comparison only. The Connect pilot budgets two attempts for one delivered check. ') +
+    'This calculator does not verify contracts, enrollment, evidence dates or customer demand.';
   get('price').textContent = money(input.monthlyUsd) + ' monthly · ' + money(input.annualUsd) + ' yearly';
   comparePrices(input);
   compareWebPrices(input);
   compareOffers(input);
+  renderProviderCosts(input, data);
   renderRefreshPack(input);
   compareCohorts(input);
   ratesAndAlternatives(input, data);
@@ -1249,11 +1345,12 @@ function render() {
 if (isCustom) {
   get('intro').textContent = 'Private scenario. This file contains the initial rates and costs. Keep it private. Household counts and usage are assumptions until verified.';
 } else {
-  get('intro').textContent = 'Illustrative rates and household counts. Change the assumptions to test a plan. This calculator cannot enable billing.';
+  get('intro').textContent = 'The example uses fictional costs for one bank provider. It includes only the other fees you enter. Add a second provider below to compare. No billing is enabled.';
 }
 get('reset').addEventListener('click', () => {
   changedAlternative.clear();
   resetPack();
+  resetProvider();
   for (const field of freeBankLimitFields.values()) field.value = '';
   for (const [key, field] of controls) field.value = initial[key] ?? freeExample[key];
   for (const [key, field] of openingFields) field.value = initialOpening[key] ?? '';

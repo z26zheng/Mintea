@@ -11,11 +11,16 @@ arithmetic, even at the margin boundary.
 The US Connect offers eligible for rollout review cost $4.99 monthly or
 $49.99 annually. The login limit applies both concurrently and to billed
 logins per provider month.
-The live request limit applies to both the household's UTC calendar month
-and its billed requests per provider month.
+The [launch candidate](CONNECT_STRATEGY.md) delivers one completed check
+while budgeting two billable attempts per UTC month. Count failed and
+uncertain provider attempts in `billedCalls`. Increase the modeled cap for
+overlapping windows. Its combined rollout check also requires passing
+opening assumptions. Earlier comparison offers below budget one billed
+attempt per included request.
 
 | Plan code | Bank logins | Live requests |
 |---|---:|---:|
+| `connect-us-499-4999-2-logins-1-check-v1` | 2 | 1 completed, up to 2 attempts |
 | `connect-us-499-4999-2-logins-1-call` | 2 | 1 |
 | `connect-us-499-4999-2-logins-2-calls` | 2 | 2 |
 | `connect-us-499-4999-3-logins-2-calls` | 3 | 2 |

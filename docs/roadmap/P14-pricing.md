@@ -15,6 +15,16 @@ the free service](#fund-the-free-launch) and the [paid model](#what-the-numbers-
 separately. Review [two closed months of actual results](../PRICING_ACTUALS.md)
 before expanding paid access.
 
+## Launch bundle and comparison scenarios
+
+Use [the household strategy](../CONNECT_STRATEGY.md) and `--example-connect`
+for the candidate sold on web, iOS and Android. It budgets **two provider
+attempts for one delivered check**. `--check-connect` requires matching terms,
+verified opening cost inputs and cash. The earlier one-attempt scenarios below
+remain useful benchmarks. Their results alone cannot clear the release.
+Compare [additional providers](../CONNECT_STRATEGY.md#when-does-a-second-connector-help)
+and [refresh packs](../CONNECT_STRATEGY.md#why-skip-refresh-bundles) separately.
+
 ## What a household gets
 
 | | Free · $0 | Connect · proposed $4.99 monthly or $49.99 annually |
@@ -22,7 +32,7 @@ before expanding paid access.
 | Household | One shared plan with separate logins, private accounts and selective sharing | Same household, one subscription and no per-person fees |
 | Money management | Manual balances and activity, reviewed statement imports, categories and rules, splits, tags, custom budgets and rollover, reports, net worth, recurring bills, goals and payoff scenarios | All free tools |
 | Self-service | Credit score journal, report and dispute guidance, cancellation and bill negotiation guides, on-device receipt recognition where available | All free tools |
-| Automation | File updates and on-device insights. Preserve existing connections during the pilot. | Test **two bank logins**, automatic transaction updates, cached balances and **one on-demand balance request per household per UTC month** |
+| Automation | File updates and on-device insights. Preserve existing connections during the pilot. | Test **two bank logins**, automatic transaction updates, cached balances and **one completed current balance check per household per UTC month** |
 | Control | Export, correction, recovery, sign-out, revocation and deletion | Same controls, plus clear renewal, cancellation and restore options |
 
 One bank login can cover several checking, card and savings accounts. Count
@@ -30,7 +40,8 @@ provider connections across the household. Show the cost of a connection
 before starting a link. Let the user choose which bank gets a live request.
 Confirm the bank and available allowance first. Cache hits, ordinary
 transaction sync and reconnecting the same login do not buy another refresh.
-An uncertain paid request can consume an allowance. Show the date of the
+Only a complete saved result uses the household allowance. A failed or
+uncertain request can still use paid provider capacity. Show the date of the
 last balance and fall back to cached data when needed. No overage charges.
 
 **Two billable bank logins per household per provider month.** Count
@@ -48,10 +59,10 @@ can reserve two slots. Production purchase verification is still required.
 create additional charges. It also tests what happens if everyone starts
 linking banks in the same provider month.
 
-**One live balance request per household each month.** Keep automatic
+**One delivered check per household each UTC month.** Keep automatic
 transaction updates and cached balances available. Identify the selected
-bank and show the remaining count. Use cached data when the request has
-been spent. Verify how the provider month lines up with UTC.
+bank and show the remaining count. Use cached data when the check has
+been delivered or provider capacity is unavailable. Verify how the provider month lines up with UTC.
 If one invoice can include two resets, budget both allowances or align the
 limits before advertising this price.
 
@@ -999,6 +1010,9 @@ the corresponding paid operations closed until reviewed.
 
 The free rollout uses the [funded free-launch check](#fund-the-free-launch).
 The following thresholds apply to introducing or expanding paid services.
+Start with `node scripts/pricing.mjs --example-connect` for the two-attempt
+bundle and run `node scripts/pricing.mjs --check-connect < "$PLAN"` after
+private review. Require this in addition to release and deployment checks.
 
 1. Confirm current contracts, cohorts, total costs, [sales mix](#combine-web-and-store-subscriptions), comparative
    prices, support at full use, funding, [connection costs](#fund-new-bank-connections)

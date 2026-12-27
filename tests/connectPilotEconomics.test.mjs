@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import test from 'node:test';
+import { example, evaluate, connectionCapacity, bankRateCeilings, connectPilot } from '../scripts/pricing/households.mjs';
+import { checkConnectPilot, scenarioId, reviewExample } from '../scripts/pricing/decision.mjs';
+
+const plan = { ...example, ...connectPilot, lossesPct: 4, worstLossesPct: 4, extraSupportUsd: 0.25 };
+const days = { minimumPaidServiceDays: 28, otherUnsettledItems: 0 };
+const run = (flag, input) => spawnSync(process.execPath, ['scripts/pricing.mjs', flag],
+  { encoding: 'utf8', input: input === undefined ? '' : JSON.stringify(input) });
+
+test('Connect research funds two possible attempts for one success and reproduces downside sensitivities', () => {
+  const sample = JSON.parse(run('--example-connect').stdout);
+  assert.deepEqual(sample.scenario, plan);
+  assert.equal(plan.includedCalls, 1);
+  assert.equal(plan.monthlyBillableCallsCap, 2);
+  assert.equal(run('--check-connect', sample).status, 1);
+  for (const [changes, profit, downside, minimum, opening] of [
+    [{}, '1027.42', '-129.54', 1473, '-929.54'],
+    [{ iosFeePct: 15 }, '1424.60', '444.06', 799, '-355.94'],
+    [{ itemUsd: 0.30, callUsd: 0.10 }, '1217.42', '30.46', 1192, '-569.54'],
+    [{ itemUsd: 0.30, callUsd: 0.10, iosFeePct: 15 }, '1614.60', '604.06', 708, '4.06'],
+    [{ monthlyUsd: 5.99, annualUsd: 59.99 }, '1663.42', '375.33', 873, '-424.67'],
+  ]) {
+    const input = { ...plan, ...changes };
+    const { base, stress } = evaluate(input);
+    assert.equal(base.profitUsd.toFixed(2), profit);
+    assert.equal(stress.profitUsd.toFixed(2), downside);
+    assert.equal(Math.max(base.targetPaying, stress.targetPaying), minimum);
+    assert.equal(connectionCapacity(input, days).allNewStressProfitUsd.toFixed(2), opening);
+  }
+  assert.equal(bankRateCeilings(plan).itemUsd, 0.2396);
+  assert.equal(connectionCapacity(plan, days).allNewRateCeilingUsd, 0.1198);
+  assert.equal(evaluate(plan).base.launchReserveUsd, 10960);
+});
+
+test('a reviewed, funded scenario only passes the Connect check for the actual offer with sufficient attempts', () => {
+  const day = new Date().toISOString().slice(0, 10);
+  const input = { ...plan, itemUsd: 0.09, reserveBudgetUsd: 20000, unsettledItemCap: 2000 };
+  const evidence = scenario => ({ ...Object.fromEntries(Object.keys(reviewExample).map(key => [key, day])),
+    reviewedScenario: scenarioId(scenario, days) });
+  const result = run('--check-connect', { scenario: input, opening: days, evidence: evidence(input) });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), { connectCostPass: true, blockers: [] });
+  for (const change of [{ monthlyBillableCallsCap: 1 }, { includedCalls: 2 }, { annualUsd: 49.98 },
+    { includedItems: 1 }, { monthlyUsd: 5.99 }, { minimumMarginPct: 19 }]) {
+    const altered = { ...input, ...change };
+    const checked = checkConnectPilot(altered, evidence(altered), new Date(), days);
+    assert.equal(checked.connectCostPass, false);
+    assert.ok(checked.blockers.includes('connect_offer_or_attempt_budget'));
+  }
+  assert.ok(checkConnectPilot({ ...input, callUsd: 0.10 }, evidence(input), new Date(), days).blockers.includes('reviewedScenario'));
+  assert.ok(checkConnectPilot(input, evidence(input), new Date(), { ...days, minimumPaidServiceDays: 1 })
+    .blockers.includes('opening_margin'));
+});

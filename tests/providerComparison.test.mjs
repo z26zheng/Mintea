@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
 import { runInNewContext } from 'node:vm';
 import { evaluate, example, validateScenario } from '../scripts/pricing/households.mjs';
 import { compareProviderCosts, providerComparisonExample } from '../scripts/pricing/provider-comparison.mjs';
@@ -118,4 +119,28 @@ test('the comparison runs unchanged as a self-contained inline calculator module
   const sandbox = { plan: example };
   const report = runInNewContext(source.replace(/^export /gm, '') + '\nJSON.stringify(compareProviderCosts(plan));', sandbox);
   assert.deepEqual(JSON.parse(report), compareProviderCosts(example));
+});
+
+test('provider CLI models two commitments and never includes arbitrary input or authorizes rollout', () => {
+  const run = (flag, input) => spawnSync(process.execPath, ['scripts/pricing.mjs', flag],
+    { encoding: 'utf8', input: input === undefined ? '' : JSON.stringify(input) });
+  const sample = run('--example-providers');
+  assert.equal(sample.status, 0);
+  const input = JSON.parse(sample.stdout);
+  const report = run('--report-providers', input);
+  assert.equal(report.status, 0, report.stderr);
+  const output = JSON.parse(report.stdout);
+  assert.deepEqual(output, { researchOnly: true, ...compareProviderCosts(example) });
+  assert.equal(output.expected.primaryOnly.totalUsd, 840);
+  assert.equal(output.expected.split.totalUsd, 821);
+  assert.equal(output.stress.worstRouting.totalUsd, 1045);
+  const held = run('--report-providers', { ...input, providers: { ...input.providers, secondCallUsd: null } });
+  assert.equal(held.status, 1);
+  assert.equal(JSON.parse(held.stdout).reason, 'missing_rates');
+  for (const bad of [{ ...input, unrelated: 'private-value' },
+    { ...input, providers: { ...input.providers, credentials: 'private-value' } }]) {
+    const invalid = run('--report-providers', bad);
+    assert.equal(invalid.status, 2);
+    assert.doesNotMatch(invalid.stdout + invalid.stderr, /private-value/);
+  }
 });

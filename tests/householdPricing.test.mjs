@@ -802,7 +802,7 @@ test('a CRLF checkout generates the same executable offline calculator and inlin
   const root = mkdtempSync(join(tmpdir(), 'mintea-pricing-crlf-'));
   t.after(() => rmSync(root, { force: true, recursive: true }));
   mkdirSync(join(root, 'pricing'));
-  for (const file of ['pricing.mjs', 'pricing/decision.mjs', 'pricing/households.mjs', 'pricing/calculator.html', 'pricing/calculator.js']) {
+  for (const file of ['pricing.mjs', 'pricing/decision.mjs', 'pricing/households.mjs', 'pricing/provider-comparison.mjs', 'pricing/calculator.html', 'pricing/calculator.js']) {
     const source = readFileSync(new URL('../scripts/' + file, import.meta.url), 'utf8');
     writeFileSync(join(root, file), source.replace(/\r?\n/g, '\r\n'));
   }
@@ -1090,6 +1090,22 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.equal(get('packRows').children[3].children[2].textContent, '−$0.4667');
   assert.equal(get('packRows').children[5].children[1].textContent, '$1.56');
   const originalPackProfit = get('profit').textContent;
+  assert.equal(get('providerResults').hidden, true);
+  assert.match(get('providerError').textContent, /missing bank rates/);
+  set('secondItemUsd', 0.34);
+  set('secondCallUsd', 0.10);
+  set('secondItemPct', 40);
+  set('secondCallPct', 40);
+  set('secondMinimumUsd', 140);
+  set('additionalOtherProviderUsd', 25);
+  assert.equal(get('providerResults').hidden, false);
+  assert.equal(get('providerRows').children.length, 6);
+  assert.equal(get('profit').textContent, originalPackProfit);
+  set('secondItemMinimumUsd', 10);
+  assert.equal(get('providerResults').hidden, true);
+  assert.equal(field('secondItemMinimumUsd').getAttribute('aria-invalid'), 'true');
+  get('resetProvider').handlers.get('click')();
+  assert.equal(get('providerResults').hidden, true);
   set('checksPerPack', 0);
   assert.equal(get('packResults').hidden, true);
   assert.equal(field('checksPerPack').getAttribute('aria-invalid'), 'true');
@@ -1289,6 +1305,11 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.equal(webMetric(1, 'Cash at that payer count').textContent, '$8,959.35');
   assert.equal(get('offer21').children[1].textContent, '$238.70');
   assert.equal(get('offer22').children[1].textContent, '$158.70');
+  assert.equal(get('offerCheck').children[1].textContent, '$158.70');
+  get('offerCheck').onclick();
+  assert.equal(get('offerCheck').getAttribute('aria-pressed'), 'true');
+  assert.match(get('review').textContent, /Connect pilot/);
+  get('offer21').onclick();
   assert.equal(get('offer32').children[1].textContent, '-$241.30');
   assert.match(get('firstHundred').textContent, /10 paying.*\$6\.47.*\$480\.13/);
   assert.equal(get('sizes').children.length, 4);

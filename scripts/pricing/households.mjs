@@ -834,10 +834,20 @@ export function affordableLoginLimit(input) {
 // This models one Link and one exchange per new login from an empty
 // opening pool. Earlier unresolved charges and extra attempts still need
 // an explicit allowance on top of that floor.
+// The live offer funds up to two provider attempts for one delivered
+// check. The earlier one-call and two-check comparisons remain research.
+export const connectPilotCode = 'connect-us-499-4999-2-logins-1-check-v1';
+export const connectPilot = Object.freeze({ ...proposal, monthlyBillableCallsCap: 2 });
+export function matchesConnectPilot(input) {
+  const { minimumMarginPct, monthlyBillableCallsCap, ...terms } = connectPilot;
+  return matchesOffer(input, terms) && input.minimumMarginPct >= minimumMarginPct &&
+    input.monthlyBillableCallsCap >= monthlyBillableCallsCap;
+}
+
 export function openingCostIssues(input, capacity) {
   if (capacity.reason) return [capacity.reason];
   const issues = [];
-  if (!connectOffers.some(({ terms }) => matchesOffer(input, terms))) issues.push('unreviewed_offer');
+  if (!matchesConnectPilot(input) && !connectOffers.some(({ terms }) => matchesOffer(input, terms))) issues.push('unreviewed_offer');
   if (Object.values(capacity.openingAssumptions).includes(null)) issues.push('opening_assumptions_unverified');
   if (input.unsettledItemCap < capacity.openingRequiredItemCap) issues.push('opening_exceeds_reviewed_cap');
   if (!capacity.allNewMeetsMargins) issues.push('opening_margin');
