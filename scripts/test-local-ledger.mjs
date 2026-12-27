@@ -5,6 +5,7 @@ import { registerHooks } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { previewBankFeedFixture } from '../tests/fixtures/bank-feed/runner.ts';
 import { categorySuggestionFixtureSql, checkReviewedCategorySuggestions } from './local-ledger-category-suggestions.mjs';
+import { checkCsvOverrides, csvOverrideFixtureSql } from './local-ledger-csv-overrides.mjs';
 import { checkManualAccountRules } from './local-ledger-manual-rules.mjs';
 import { checkPlaidPilotBudget, plaidPilotFixtureSql } from './local-ledger-plaid-pilot.mjs';
 import { propertyBudgetFixtureSql, checkPropertyBudget } from './local-ledger-property-budget.mjs';
@@ -175,6 +176,7 @@ const fixtureSql = `
   ${assistedBillConfirmationFixtureSql()}
   ${savingsActivationFixtureSql()}
   ${categorySuggestionFixtureSql}
+  ${csvOverrideFixtureSql}
   ${plaidPilotFixtureSql}
   ${propertyBudgetFixtureSql}
   ${receiptBudgetFixtureSql}
@@ -2234,6 +2236,8 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   assert.equal(purchases[0].account_id, camtAccount.id);
   assert.equal(purchases[0].amount_cents, -1275);
   console.log('Passed private CAMT parsing, receipt recovery after a lost reply, replay and reader isolation.');
+  await checkCsvOverrides({ client, readers, service, householdId, account, category, group, prepareCsvImport, readEditor, saveEditor,
+    setGate: setVisibilityGate, waitForLock: waitForVisibilityLock, loseReply, signal });
   await checkManualAccountRules({ client, readers, householdId, account, expense, category, group, date, loseReply, signal });
 
   async function assertNoCapture(input, openingBalance) {
