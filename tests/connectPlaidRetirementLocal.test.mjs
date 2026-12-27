@@ -25,27 +25,31 @@ const fixtureSql = `
     end if;
     update mintea_plaid_pilot.policy set enabled = true, reader_id = p_owner_id, household_id = p_household_id,
       lifetime_limit = 40, household_lifetime_limit = 40 where singleton;
-    insert into mintea_billing.policy (household_id, funded_through)
-      values (p_household_id, clock_timestamp() + interval '2 years');
-    update mintea_billing.policy set checkout_enabled = true where household_id = p_household_id;
     insert into mintea_connect.policy (household_id) values (p_household_id);
     insert into mintea_connect.provider_windows (household_id, starts_at, ends_at, carried_slots)
       values (p_household_id, clock_timestamp() - interval '1 day', clock_timestamp() + interval '29 days',
         case when p_legacy then 1 else 0 end);
     update mintea_connect.policy set enabled = true where household_id = p_household_id;
+    -- An existing pilot bank needs a funded provider window before the
+    -- household enters billing. The first verified payment ends that bridge.
+    insert into mintea_billing.policy (household_id, funded_through, legacy_automation_through)
+      values (p_household_id, clock_timestamp() + interval '2 years',
+        case when p_legacy then clock_timestamp() + interval '1 day' end);
+    update mintea_billing.policy set checkout_enabled = true where household_id = p_household_id;
     ${reviewFixtureConnectOpening}
     insert into mintea_billing.subjects (payer_id, household_id)
       values (p_owner_id, p_household_id) returning id into subject;
     insert into mintea_billing.checkouts (household_id, subject_id, membership_token,
-      source, cadence, created_at, expires_at, resolved_at)
+      source, cadence, created_at, expires_at)
       select p_household_id, subject, m.membership_token,
-        'stripe', 'monthly', purchased, purchased + interval '60 minutes', purchased
+        'stripe', 'monthly', purchased, purchased + interval '60 minutes'
       from public.household_members m where m.user_id = p_owner_id and m.household_id = p_household_id
       returning id into checkout;
-    insert into mintea_billing.subscriptions (source, environment, lineage_digest, subject_id, checkout_id,
-      cadence, status, verified_at, paid_through)
-      values ('stripe', 'production', sha256(convert_to(lineage, 'UTF8')), subject, checkout,
-        'monthly', 'active', purchased, purchased + interval '30 days');
+    if public.apply_verified_connect_event('stripe', 'production', 'paid-' || p_household_id, lineage, subject,
+        checkout, null, 'monthly', 'active', purchased, purchased, purchased + interval '30 days', null, false)
+        is distinct from true then raise exception 'Fictional payment was not accepted'; end if;
+    if exists (select 1 from mintea_billing.legacy_automation_items where household_id = p_household_id)
+      then raise exception 'Fictional payment did not complete the bank transition'; end if;
     return jsonb_build_object('subject', subject, 'checkout', checkout, 'lineage', lineage, 'purchasedAt', purchased, 'legacy', legacy);
   end;
   $$;
