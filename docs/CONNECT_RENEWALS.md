@@ -31,7 +31,8 @@ subscriptions and pending approvals in the review.
 | --- | --- |
 | `reference`, `reviewedAt` | Opaque identifier for the signed-off private reconciliation of provider accounts, bank inventory, contracts and cash. Verify Stripe, App Store and Play at the storefront, including pending purchases, off-ledger discrepancies, refunds, delayed events and cancellations. Use a review less than 24 hours old. |
 | `operatorLeadDays` | Whole days needed to secure funding, roll a provider window, or carry out a storefront-specific wind-down. Include support and customer notice lead time. |
-| `providerCommittedThrough`, `providerItemsBudgeted` | Latest date through which provider contract and operational capacity have been secured, and the reconciled maximum existing billable Item exposure included in that budget. Count pending removals, unresolved exchanges, saved Items and external invoice evidence. Fund maximum new Items, repair/attempt costs, both balance attempts and overlapping provider billing windows for the covered cohort. |
+| `providerCommittedThrough`, `providerItemsBudgeted` | Latest date through which provider contract and operational capacity have been secured, and the reconciled maximum existing or held billable Item exposure included in that budget. Count saved Items, pending removals, unresolved exchanges, live Link holds and external invoice evidence. Fund maximum new Items and repair costs for the covered cohort. |
+| `balanceAttemptsBudgetedPerUtcMonth` | Number of billable Plaid balance attempts funded in each UTC quota month. Budget at least the enabled service cap and recorded reservations, including failed or still-in-flight attempts. Fund every UTC quota month that overlaps a provider invoice, with any outside-project requests documented in the cash forecast. |
 | `commitmentsBudgeted`, `cashBudgetThrough` | Number of commitments included in the signed-off cost forecast and the last date it funds. Cover the whole reported runway, including the projected next renewal term and lead time. Budget potential checkout capacity still open under reviewed policy. |
 | `ordinaryServiceCents`, `unpaidAndRetirementCents` | Cash required for the full service and provider forecast, plus distinct outstanding bills and retirement, refund or wind-down costs that are outside the forecast. Include any fixed overhead and cash timing through payout. Base the budget on committed cash and exclude prospective renewal proceeds. |
 | `lateNativePerCheckoutCents`, `lateNativeReservedCents` | Full separate cash provision per possibly late native checkout and the total amount set aside. Price a zero-earned provider opening window at full exposure. Use a conservative per-checkout share covering both storefronts and the most expensive allowed term. The provision is added to ordinary obligations before comparing against available cash. |
@@ -66,12 +67,30 @@ subscriptions and pending approvals in the review.
   contractual runway separately because an operational window is only recorded
   once the previous window reaches its verified cutoff. Review each rollover
   with the inventory and carried charges before recording the next window.
+- The current paid window must satisfy the same lifetime dispatch funding
+  check that admits a Plaid Link or exchange. Unresolved grandfathered
+  exchanges also need room in both their household's allowance and the
+  shared lifetime budget. Existing carried seats can stay funded after all
+  dispatch credits are used when no new dispatch or exchange is owed.
+  The balance ledger must reconcile and leave room for both funded attempts
+  for each paid household. Attempts already charged in the current UTC month
+  count once, including unsettled attempts and non-Connect usage.
 - `requiredRunwayThrough` is the conservative aggregate funding date.
   `nextCheckBy` is the earliest possible collection, paid/grace expiry or
   provider rollover less the operator lead time, clamped to the snapshot time
   if action is due.
   If there are provider liabilities after all subscriptions end, the review
   still budgets cleanup and disposal during the lead time.
+
+Use the same provider inventory, cost categories and assumptions as the
+[first-sale budget](CONNECT_STRATEGY.md#reproduce-and-release) and reconciled
+[closed-month actuals](PRICING_ACTUALS.md). Opening prices both a Link and
+exchange as possible charges until reconciliation. Carry the same exposure
+into renewal for late approvals, replacement logins and unresolved calls.
+Apply actual free and paid service costs to their own cohorts, and include
+the higher bound where current rates, invoice timing or live limits have
+changed. A closed-month cash draw describes past payouts and does not cover
+the coming obligations by itself.
 
 ## If coverage is short
 

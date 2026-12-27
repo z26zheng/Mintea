@@ -4,10 +4,12 @@ const dayMs = 86_400_000;
 const releasePattern = /^([0-9]{14})@(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const counts = ['commitments', 'openSubscriptions', 'stripeOpenSubscriptions', 'unresolvedCheckouts',
   'potentialNewCheckouts', 'lateNativeExposure', 'uncertainProviderCommitments', 'unreviewedDepartures',
-  'salesEnabledHouseholds', 'providerItemExposure', 'unreviewedRetirements', 'missingFunding', 'missingProviderWindow'];
+  'salesEnabledHouseholds', 'providerItemExposure', 'unreviewedRetirements', 'missingFunding', 'missingProviderWindow',
+  'providerLinkHolds', 'balanceAttemptsPerUtcMonth'];
+const flags = ['providerDispatchFunded', 'balanceFunded'];
 const dates = ['soldThrough', 'nextCoverageEnd', 'nextPossibleCharge', 'nextProviderWindowClose', 'serviceThrough'];
 const evidenceFields = ['reviewedAt', 'reference', 'operatorLeadDays', 'providerCommittedThrough',
-  'providerItemsBudgeted', 'commitmentsBudgeted', 'cashBudgetThrough', 'cashAvailableCents',
+  'providerItemsBudgeted', 'balanceAttemptsBudgetedPerUtcMonth', 'commitmentsBudgeted', 'cashBudgetThrough', 'cashAvailableCents',
   'ordinaryServiceCents', 'unpaidAndRetirementCents', 'lateNativePerCheckoutCents', 'lateNativeReservedCents'];
 
 export const connectRenewalExample = Object.freeze({
@@ -32,9 +34,10 @@ const count = value => Number.isSafeInteger(value) && value >= 0;
 const dateOrNull = value => value === null || Number.isFinite(utc(value));
 
 function validSnapshot(snapshot) {
-  return exact(snapshot, ['schema', 'backendRelease', 'snapshotUtc', 'fundingSlackSeconds', ...counts, ...dates]) &&
-    snapshot.schema === 2 && Number.isFinite(utc(snapshot.snapshotUtc)) &&
+  return exact(snapshot, ['schema', 'backendRelease', 'snapshotUtc', 'fundingSlackSeconds', ...counts, ...flags, ...dates]) &&
+    snapshot.schema === 3 && Number.isFinite(utc(snapshot.snapshotUtc)) &&
     counts.every(field => count(snapshot[field])) && dates.every(field => dateOrNull(snapshot[field])) &&
+    flags.every(field => typeof snapshot[field] === 'boolean') &&
     (snapshot.fundingSlackSeconds === null || Number.isSafeInteger(snapshot.fundingSlackSeconds)) &&
     snapshot.openSubscriptions + snapshot.unresolvedCheckouts + snapshot.potentialNewCheckouts <= snapshot.commitments &&
     snapshot.stripeOpenSubscriptions <= snapshot.openSubscriptions && snapshot.lateNativeExposure <= snapshot.commitments &&
@@ -47,7 +50,7 @@ function validEvidence(evidence) {
     typeof evidence.reference === 'string' && /^[A-Za-z][A-Za-z0-9_.-]{2,79}$/.test(evidence.reference) &&
     count(evidence.operatorLeadDays) && evidence.operatorLeadDays > 0 && evidence.operatorLeadDays <= 365 &&
     ['providerCommittedThrough', 'cashBudgetThrough'].every(field => dateOrNull(evidence[field])) &&
-    ['providerItemsBudgeted', 'commitmentsBudgeted', 'cashAvailableCents', 'ordinaryServiceCents',
+    ['providerItemsBudgeted', 'balanceAttemptsBudgetedPerUtcMonth', 'commitmentsBudgeted', 'cashAvailableCents', 'ordinaryServiceCents',
       'unpaidAndRetirementCents', 'lateNativePerCheckoutCents', 'lateNativeReservedCents'].every(field => count(evidence[field]));
 }
 
@@ -70,7 +73,8 @@ export function checkConnectRenewals(input, now = new Date()) {
 
   const leadMs = evidence.operatorLeadDays * dayMs;
   const hasExposure = snapshot.commitments > 0 || snapshot.providerItemExposure > 0 ||
-    snapshot.unreviewedDepartures > 0 || snapshot.unreviewedRetirements > 0;
+    snapshot.unreviewedDepartures > 0 || snapshot.unreviewedRetirements > 0 ||
+    snapshot.providerLinkHolds > 0 || snapshot.balanceAttemptsPerUtcMonth > 0;
   const serviceThrough = utc(snapshot.serviceThrough);
   const runwayThrough = Math.max(checkedAt, Number.isFinite(serviceThrough) ? serviceThrough : checkedAt) + leadMs;
   if (snapshot.commitments && (!(serviceThrough >= checkedAt) ||
@@ -82,12 +86,21 @@ export function checkConnectRenewals(input, now = new Date()) {
   if (snapshot.uncertainProviderCommitments || snapshot.unreviewedDepartures) blockers.push('unreconciled_provider_billing');
   if (snapshot.unreviewedRetirements) blockers.push('unreconciled_provider_retirements');
   if (snapshot.missingProviderWindow) blockers.push('missing_provider_window');
+  if ((snapshot.commitments || snapshot.providerLinkHolds) && !snapshot.providerDispatchFunded) {
+    blockers.push('unfunded_provider_dispatches');
+  }
+  if ((snapshot.commitments && !snapshot.balanceFunded) ||
+      evidence.balanceAttemptsBudgetedPerUtcMonth < snapshot.balanceAttemptsPerUtcMonth) {
+    blockers.push('unfunded_balance_attempts');
+  }
 
   const cutoff = utc(snapshot.nextProviderWindowClose);
   if (cutoff <= checkedAt + leadMs) blockers.push('provider_window_rollover_due');
 
   if (hasExposure && (!(utc(evidence.providerCommittedThrough) >= runwayThrough) ||
-      evidence.providerItemsBudgeted < snapshot.providerItemExposure)) blockers.push('unfunded_provider_runway');
+      evidence.providerItemsBudgeted < snapshot.providerItemExposure + snapshot.providerLinkHolds)) {
+    blockers.push('unfunded_provider_runway');
+  }
 
   const lateCash = BigInt(snapshot.lateNativeExposure) * BigInt(evidence.lateNativePerCheckoutCents);
   const allocatedLateCash = BigInt(evidence.lateNativeReservedCents);
@@ -108,6 +121,8 @@ export function checkConnectRenewals(input, now = new Date()) {
     pass: blockers.length === 0, blockers,
     salesPolicyEnabledHouseholds: snapshot.salesEnabledHouseholds,
     obligations: snapshot.commitments,
+    liveProviderLinkHolds: snapshot.providerLinkHolds,
+    balanceAttemptsPerUtcMonth: snapshot.balanceAttemptsPerUtcMonth,
     soldThrough: snapshot.soldThrough,
     nextCoverageEnd: snapshot.nextCoverageEnd,
     nextPossibleCharge: snapshot.nextPossibleCharge,

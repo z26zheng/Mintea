@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { checkConnectRenewals, connectRenewalExample, connectRenewalSnapshotSql } from '../scripts/pricing/connect-renewals.mjs';
@@ -14,17 +15,19 @@ function input(at = now) {
   return {
     expectedRelease: release,
     snapshot: {
-      schema: 2, backendRelease: release, snapshotUtc: when(0),
+      schema: 3, backendRelease: release, snapshotUtc: when(0),
       commitments: 1, openSubscriptions: 1, stripeOpenSubscriptions: 1, unresolvedCheckouts: 0,
       potentialNewCheckouts: 0, lateNativeExposure: 0, uncertainProviderCommitments: 0, unreviewedDepartures: 0,
       salesEnabledHouseholds: 0, providerItemExposure: 1, unreviewedRetirements: 0,
       missingFunding: 0, missingProviderWindow: 0, fundingSlackSeconds: 10 * day / 1000,
+      providerLinkHolds: 0, providerDispatchFunded: true, balanceFunded: true, balanceAttemptsPerUtcMonth: 2,
       soldThrough: when(7), nextCoverageEnd: when(7), nextPossibleCharge: when(7),
       nextProviderWindowClose: when(25), serviceThrough: when(40),
     },
     evidence: {
       reviewedAt: when(0), reference: 'fictional-approved-review', operatorLeadDays: 5, providerCommittedThrough: when(45),
       providerItemsBudgeted: 1, commitmentsBudgeted: 1, cashBudgetThrough: when(45), cashAvailableCents: 15000,
+      balanceAttemptsBudgetedPerUtcMonth: 2,
       ordinaryServiceCents: 12000, unpaidAndRetirementCents: 3000, lateNativePerCheckoutCents: 10000,
       lateNativeReservedCents: 0,
     },
@@ -46,6 +49,10 @@ test('a paused sales policy still needs runway for the entire possible renewal a
     [value => { value.evidence.cashBudgetThrough = value.snapshot.soldThrough; }, 'incomplete_cash_runway_review'],
     [value => { value.snapshot.nextProviderWindowClose = value.snapshot.snapshotUtc; }, 'provider_window_rollover_due'],
     [value => { value.snapshot.missingProviderWindow = 1; }, 'missing_provider_window'],
+    [value => { value.snapshot.providerDispatchFunded = false; }, 'unfunded_provider_dispatches'],
+    [value => { value.snapshot.providerLinkHolds = 1; }, 'unfunded_provider_runway'],
+    [value => { value.snapshot.balanceFunded = false; }, 'unfunded_balance_attempts'],
+    [value => { value.snapshot.balanceAttemptsPerUtcMonth = 3; }, 'unfunded_balance_attempts'],
     [value => { value.snapshot.unreviewedDepartures = 1; }, 'unreconciled_provider_billing'],
     [value => { value.snapshot.unreviewedRetirements = 1; }, 'unreconciled_provider_retirements'],
     [value => { value.snapshot.providerItemExposure += 1; }, 'unfunded_provider_runway'],
@@ -120,7 +127,7 @@ test('the private review CLI holds on incomplete and expired inputs', () => {
   assert.equal(run('--check-connect-renewals', connectRenewalExample).status, 1);
   assert.equal(run('--check-connect-renewals', input(new Date())).status, 0);
   const priorShape = input(new Date());
-  priorShape.snapshot.schema = 1;
+  priorShape.snapshot.schema = 2;
   assert.match(run('--check-connect-renewals', priorShape).stdout, /missing_or_invalid_renewal_inputs/);
   const stale = input(new Date(Date.now() - 15 * 60_000 - 1000));
   assert.match(run('--check-connect-renewals', stale).stdout, /stale_renewal_snapshot/);
@@ -244,5 +251,88 @@ test('the database snapshot keeps paused active terms, grace, and uncertain nati
     await db.exec('set role authenticated');
     await assert.rejects(db.exec(sql), /permission denied/);
     await db.exec('rollback; reset role');
+  });
+});
+
+test('renewal runway funds global Link holds and remaining balance attempts without excluding carried seats', async () => {
+  await scenario(async db => {
+    await db.exec("update public.households set plaid_environment = 'production'");
+    await db.query(`
+      insert into mintea_billing.policy (household_id, funded_through)
+        values ($1, statement_timestamp() + interval '2 years');
+    `, [home]);
+    await db.exec(`insert into mintea_connect.policy (household_id) select id from public.households;
+      insert into mintea_connect.provider_windows (household_id, starts_at, ends_at, carried_slots)
+        select id, statement_timestamp() - interval '1 day', statement_timestamp() + interval '29 days', 0
+        from public.households;
+      update mintea_connect.policy set enabled = true;
+      update mintea_plaid_balance.policy set enabled = true, household_monthly_limit = 2, service_monthly_limit = 2;`);
+    await db.query(`update mintea_plaid_pilot.policy set reader_id = $1, household_id = $2, enabled = true,
+      lifetime_limit = 1, household_lifetime_limit = 1, spent = 1`, [outsider, otherHome]);
+    await db.query("insert into mintea_plaid_pilot.receipts (household_id, action) values ($1, 'exchange')", [home]);
+    await db.query(`
+      with subject as (
+        insert into mintea_billing.subjects (payer_id, household_id) values ($1, $2) returning id
+      ), checkout as (
+        insert into mintea_billing.checkouts (subject_id, household_id, membership_token, source, cadence,
+          created_at, expires_at, resolved_at)
+        select subject.id, $2, m.membership_token, 'stripe', 'monthly',
+          statement_timestamp() - interval '1 day', statement_timestamp() - interval '23 hours',
+          statement_timestamp() - interval '1 day'
+        from subject join public.household_members m on m.user_id = $1
+        returning id, subject_id
+      )
+      insert into mintea_billing.subscriptions (source, environment, lineage_digest, subject_id, checkout_id,
+        cadence, status, verified_at, paid_through)
+      select 'stripe', 'production', sha256(convert_to('fixture-paid-renewal', 'UTF8')), subject_id, id,
+        'monthly', 'active', statement_timestamp(), statement_timestamp() + interval '29 days' from checkout
+    `, [owner, home]);
+
+    const snapshot = async () => (await db.exec(connectRenewalSnapshotSql())).flatMap(result => result.rows)[0].connect_renewal_snapshot;
+    const unfunded = await snapshot();
+    assert.equal(unfunded.missingProviderWindow, 0);
+    assert.equal(unfunded.providerDispatchFunded, false);
+    assert.equal(unfunded.balanceFunded, true);
+    await db.query("update mintea_connect.provider_windows set carried_slots = 2 where household_id = $1", [home]);
+    await db.query(`insert into public.plaid_items (household_id, owner_user_id, plaid_environment, plaid_item_id)
+      values ($1, $2, 'production', 'fixture-one'), ($1, $2, 'production', 'fixture-two')`, [home, owner]);
+    assert.equal((await snapshot()).providerDispatchFunded, true);
+
+    const legacySession = randomUUID();
+    await db.query("insert into auth.sessions (id, user_id, aal) values ($1, $2, 'aal1')", [legacySession, outsider]);
+    await db.exec('update mintea_plaid_pilot.policy set lifetime_limit = 3, household_lifetime_limit = 2');
+    const claim = await db.query("select admitted from public.claim_plaid_live_link_v3($1,$2,$3,'aal1',true)",
+      [outsider, otherHome, legacySession]);
+    assert.equal(claim.rows[0].admitted, true);
+    const withHold = await snapshot();
+    assert.equal(withHold.providerLinkHolds, 1);
+    assert.equal(withHold.providerDispatchFunded, true);
+    await db.exec('update mintea_plaid_pilot.policy set lifetime_limit = 2, household_lifetime_limit = 2');
+    assert.equal((await snapshot()).providerDispatchFunded, false);
+    await db.exec('update mintea_plaid_pilot.policy set lifetime_limit = 3, household_lifetime_limit = 1');
+    assert.equal((await snapshot()).providerDispatchFunded, false);
+
+    await db.exec(`insert into mintea_plaid_balance.service_usage values
+      (mintea_connect_balance.month_start(statement_timestamp()), 1);`);
+    await db.query(`insert into mintea_plaid_balance.household_usage values
+      (mintea_connect_balance.month_start(statement_timestamp()), $1, 1)`, [otherHome]);
+    assert.equal((await snapshot()).balanceFunded, false);
+    await db.exec('update mintea_plaid_balance.policy set service_monthly_limit = 3');
+    assert.equal((await snapshot()).balanceFunded, true);
+    await db.query(`insert into mintea_plaid_balance.household_usage values
+      (mintea_connect_balance.month_start(statement_timestamp()), $1, 1)`, [home]);
+    await db.exec('update mintea_plaid_balance.service_usage set requests = 2');
+    assert.equal((await snapshot()).balanceFunded, false);
+    await db.query(`insert into mintea_connect_balance.attempts
+      (household_id, request_id, user_id, membership_token, session_id, month_start, attempt_number, started_at, expires_at)
+      select $1, gen_random_uuid(), $2, m.membership_token, gen_random_uuid(),
+        mintea_connect_balance.month_start(statement_timestamp()), 1, statement_timestamp(),
+        statement_timestamp() + interval '60 seconds' from public.household_members m where m.user_id = $2
+    `, [home, owner]);
+    const used = await snapshot();
+    assert.equal(used.balanceFunded, true);
+    assert.equal(used.balanceAttemptsPerUtcMonth, 3);
+    await db.exec('update mintea_plaid_balance.service_usage set requests = 3');
+    assert.equal((await snapshot()).balanceFunded, false);
   });
 });
