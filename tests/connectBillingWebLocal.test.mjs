@@ -3,6 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import test from 'node:test';
 import { reviewFixtureConnectOpening } from '../scripts/local-ledger-connect-opening.mjs';
 import { withConnectStripeSnapshot, withConnectStripeWorker } from './support/connectStripeWorker.mjs';
+import { withConnectPlanClient } from './support/connectPlanClient.mjs';
 
 const fixtureSql = `
   -- A real empty-queue sweep and review are prerequisites to the offer.
@@ -216,8 +217,22 @@ test('Stripe checkout, recovery, coverage and management round-trip through the 
         // The refused checkout and the payer's successful portal request consumed
         // their respective five-second request windows.
         await sleep(5_050, undefined, { signal });
-        const next = success(await buy(readers.newcomer, secondHome));
-        const nextId = checkoutSession(next.url);
+        const destinations = [];
+        await withConnectPlanClient({
+          source: 'stripe',
+          send: async body => success(await action(readers.newcomer, { ...body, householdId: secondHome })),
+          open: url => destinations.push(url),
+        }, async ({ settle, purchase, calls }) => {
+          const waiting = await settle('pending', purchase);
+          assert.equal(waiting.checkout, undefined);
+          assert.equal(waiting.remainingBalanceChecks, undefined);
+          assert.equal(waiting.restore, undefined);
+          assert.equal(destinations.length, 1);
+          await settle('pending', view => view.resume());
+          assert.deepEqual(destinations, [destinations[0], destinations[0]]);
+          assert.deepEqual(calls, ['status', 'checkout', 'status', 'resume', 'status']);
+        });
+        const nextId = checkoutSession(destinations[0]);
         assert.equal((await status(readers.newcomer, secondHome)).canResume, true);
         assert.equal((await control({ kind: 'stats' })).checkoutAttempts.length, attemptsBeforeExpiry.length + 1);
         assert.equal((await tally()).issued, issuedBeforeExpiry.issued + 1);

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { withConnectPlanClient } from './support/connectPlanClient.mjs';
 import test from 'node:test';
 import { reviewFixtureConnectOpening } from '../scripts/local-ledger-connect-opening.mjs';
 import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
@@ -124,10 +126,17 @@ const stores = [
     storeProduct: 'mintea_connect:monthly' },
 ];
 
-for (const store of stores) test(`${store.label} Connect billing scopes and verifies a subscription through expiry`, {
-  skip: !process.env.MINTEA_LOCAL_LEDGER_PG_BIN || !process.env.MINTEA_LOCAL_LEDGER_POSTGREST ||
-    process.env.MINTEA_LOCAL_CONNECT_BILLING_WORKERS !== '1',
-}, async () => {
+const skip = !process.env.MINTEA_LOCAL_LEDGER_PG_BIN || !process.env.MINTEA_LOCAL_LEDGER_POSTGREST ||
+  process.env.MINTEA_LOCAL_CONNECT_BILLING_WORKERS !== '1';
+
+for (const store of stores) {
+  test(store.label + ' Connect billing scopes and verifies a subscription through expiry', { skip },
+    () => exerciseBilling(store, false));
+  test(store.label + ' client restores a late purchase through the billing worker and ledger', { skip },
+    () => exerciseBilling(store, true));
+}
+
+async function exerciseBilling(store, interactive) {
   const signal = AbortSignal.timeout(120_000);
   const { source } = store;
   const prefix = source.toUpperCase();
@@ -189,6 +198,70 @@ for (const store of stores) test(`${store.label} Connect billing scopes and veri
           };
           await exercise({ send, webhook, denyLogin });
         });
+    }
+
+    if (interactive) {
+      await rehearsal(configuration, async ({ send }) => {
+        const storeActions = [];
+        let customer;
+        await withConnectPlanClient({
+          source,
+          send: body => send(owner, body),
+          verify(subject, current) {
+            assert.ok(current());
+            customer = subject;
+            storeActions.push('verify');
+            return true;
+          },
+          buy(subject, term, current) {
+            assert.ok(current());
+            assert.equal(term, 'monthly');
+            assert.equal(subject, customer);
+            storeActions.push('buy');
+            // The SDK returns first. A sandbox record must leave checkout pending.
+            const purchasedAt = Date.now();
+            rc.set({ subject, environment: 'sandbox', purchasedAt, endsAt: purchasedAt + monthMs });
+            return 'submitted';
+          },
+          restore(subject, current) {
+            assert.ok(current());
+            assert.equal(subject, customer);
+            storeActions.push('restore');
+            const purchasedAt = Date.now();
+            rc.set({ subject, environment: 'production', purchasedAt, endsAt: purchasedAt + monthMs });
+          },
+          manage(current) {
+            assert.ok(current());
+            storeActions.push('manage');
+          },
+        }, async ({ settle, purchase, calls }) => {
+          const waiting = await settle('pending', purchase);
+          assert.equal(waiting.checkout, undefined);
+          assert.equal(waiting.resume, undefined);
+          assert.equal(waiting.remainingBalanceChecks, undefined);
+          assert.equal(await issued(), 1);
+          assert.equal((await send(member, { action: 'status' })).canRestore, false);
+          data(await service.rpc('qa_connect_store_delay', { p_household_id: householdId }));
+          // The real confirmation throttle remains active even after a restore.
+          await sleep(5_050, undefined, { signal });
+          const restored = await settle('active', view => view.restore());
+          assert.equal(restored.renewalAmountCents, 499);
+          assert.equal(restored.remainingBalanceChecks, 1);
+          assert.equal(restored.source, source);
+          assert.equal((await bank()).availability, 'available');
+          const shared = await send(member, { action: 'status' });
+          assert.equal(shared.status, 'active');
+          assert.equal(shared.canManage, false);
+          assert.equal(shared.source, null);
+          assert.equal(shared.renewalAmountCents, undefined);
+          await settle('active', view => view.manage());
+          assert.deepEqual(calls, ['status', 'checkout', 'confirm', 'restore', 'confirm', 'manage', 'status']);
+          assert.deepEqual(storeActions, ['verify', 'buy', 'restore', 'manage']);
+          assert.deepEqual(rc.calls, ['subscriptions', 'subscriptions', 'transactions']);
+          assert.equal(await issued(), 1);
+        });
+      });
+      return;
     }
 
     const checkout = { action: 'checkout', cadence: 'monthly', confirmed: true };
@@ -316,4 +389,4 @@ for (const store of stores) test(`${store.label} Connect billing scopes and veri
       assert.equal(await issued(), 1);
     });
   }, signal, { fixtureSql, serviceAccess: true, edgeAccess: true });
-});
+}

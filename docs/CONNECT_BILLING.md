@@ -263,7 +263,12 @@ previous release cannot safely read the ledger.
 
 Run the following with the [local ledger](../CONTRIBUTING.md) tools
 configured. The integration cases use disposable PostgreSQL and PostgREST,
-Deno workers and synthetic provider responses.
+Deno workers and synthetic provider responses. The client controller opens
+the same hosted checkout twice after double-tap protection and an explicit
+resume. The fixture checks that both destinations are identical. Apple and
+Play fixtures return a pending purchase, load the provider record through
+Restore and verify access for two household members. No live store UI,
+billing account, customer records or bank connection are involved.
 
 ```sh
 deno test --no-lock --node-modules-dir=none supabase/functions
