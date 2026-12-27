@@ -1,0 +1,549 @@
+import assert from 'node:assert/strict';
+import Stripe from 'npm:stripe@23.4.0';
+
+import { stripeAdapter, type StripeOutcome } from './stripe.ts';
+
+const subject = 'a1111111-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
+const checkoutId = 'b2222222-bbbb-4bbb-bbbb-bbbbbbbbbbbb';
+const otherSubject = 'c3333333-cccc-4ccc-cccc-cccccccccccc';
+const returnUrl = 'https://mintea-ai.app/settings';
+const signingSecret = 'whsec_offline_fixture';
+const sessionId = 'cs_live_fixture';
+const subscriptionId = 'sub_fixture';
+const customerId = 'cus_fixture';
+const itemId = 'si_fixture';
+const chargeId = 'ch_fixture';
+const paymentId = 'pi_fixture';
+const portalId = 'bpc_fixture';
+const invoiceId = 'in_fixture';
+const settings: Record<string, string> = {
+  MINTEA_STRIPE_SECRET_KEY: 'sk_live_offline_fixture',
+  MINTEA_STRIPE_WEBHOOK_SECRET: signingSecret,
+  MINTEA_STRIPE_MONTHLY_PRICE: 'price_monthly_fixture',
+  MINTEA_STRIPE_ANNUAL_PRICE: 'price_annual_fixture',
+  MINTEA_STRIPE_PORTAL_CONFIGURATION: portalId,
+};
+const second = (value: string) => Date.parse(value) / 1000;
+const day = 86_400_000;
+const start = second('2027-01-01T00:00:00Z');
+const now = second('2027-01-10T15:30:00Z');
+const expiration = '2027-01-10T16:30:00Z';
+const metadata = {
+  mintea_connect: 'us_499_4999',
+  mintea_subject: subject,
+  mintea_checkout: checkoutId,
+  mintea_cadence: 'monthly',
+};
+
+function fixture(cadence: 'monthly' | 'annual' = 'monthly') {
+  const priceId = cadence === 'monthly' ? settings.MINTEA_STRIPE_MONTHLY_PRICE : settings.MINTEA_STRIPE_ANNUAL_PRICE;
+  const paidThrough = cadence === 'monthly' ? '2027-02-01T00:00:00.000Z' : '2028-01-01T00:00:00.000Z';
+  const periodEnd = second(paidThrough);
+  const cents = cadence === 'monthly' ? 499 : 4999;
+  const price = (id: string, amount: number, interval: string) => ({
+    id,
+    type: 'recurring',
+    livemode: true,
+    active: true,
+    billing_scheme: 'per_unit',
+    currency: 'usd',
+    unit_amount: amount,
+    recurring: { interval, interval_count: 1, usage_type: 'licensed', trial_period_days: null as number | null },
+  });
+  const prices: Record<string, ReturnType<typeof price>> = {
+    price_monthly_fixture: price('price_monthly_fixture', 499, 'month'),
+    price_annual_fixture: price('price_annual_fixture', 4999, 'year'),
+  };
+  const portal = {
+    id: portalId,
+    livemode: true,
+    active: true,
+    login_page: { enabled: false },
+    features: {
+      subscription_update: { enabled: false },
+      subscription_cancel: { enabled: true, mode: 'at_period_end', proration_behavior: 'none' },
+    },
+  };
+  const checkout = {
+    id: sessionId,
+    livemode: true,
+    mode: 'subscription',
+    status: 'complete',
+    created: start - 100,
+    expires_at: start + 3_500,
+    client_reference_id: checkoutId,
+    subscription: subscriptionId as string | null,
+    customer: customerId,
+    recovered_from: null,
+    metadata: { ...metadata, mintea_cadence: cadence },
+    payment_status: 'paid',
+    currency: 'usd',
+    amount_subtotal: cents,
+    total_details: { amount_discount: 0 },
+    customer_details: { address: { country: 'US' } },
+    collected_information: { shipping_details: { address: { country: 'US' } } },
+    automatic_tax: { enabled: true, status: 'complete' },
+    url: `https://checkout.stripe.com/c/pay/${sessionId}#fixture`,
+  };
+  const subscription = {
+    id: subscriptionId,
+    livemode: true,
+    test_clock: null,
+    customer: customerId,
+    status: 'active',
+    start_date: start,
+    cancel_at_period_end: false,
+    cancel_at: null as number | null,
+    collection_method: 'charge_automatically',
+    automatic_tax: { enabled: true },
+    currency: 'usd',
+    trial_start: null,
+    discounts: [] as string[],
+    pause_collection: null,
+    schedule: null,
+    latest_invoice: invoiceId,
+    metadata: { ...checkout.metadata },
+    items: {
+      has_more: false,
+      data: [{
+        id: itemId,
+        quantity: 1,
+        price: prices[priceId],
+        discounts: [] as string[],
+        current_period_start: start,
+        current_period_end: periodEnd,
+      }],
+    },
+  };
+  const invoice = {
+    id: invoiceId,
+    livemode: true,
+    status: 'paid',
+    test_clock: null,
+    collection_method: 'charge_automatically',
+    billing_reason: 'subscription_create',
+    currency: 'usd',
+    automatic_tax: { enabled: true, status: 'complete' },
+    parent: { type: 'subscription_details', subscription_details: { subscription: subscriptionId } },
+    customer: customerId,
+    customer_address: { country: 'US' },
+    shipping_cost: null,
+    subtotal: cents,
+    total: cents,
+    amount_paid: cents,
+    amount_due: cents,
+    amount_remaining: 0,
+    discounts: [] as string[],
+    total_discount_amounts: [] as Array<{ amount: number }>,
+    lines: {
+      has_more: false,
+      data: [{
+        currency: 'usd',
+        quantity: 1,
+        pricing: { price_details: { price: priceId } },
+        parent: {
+          type: 'subscription_item_details',
+          subscription_item_details: { subscription: subscriptionId, subscription_item: itemId, proration: false },
+        },
+        period: { start, end: periodEnd },
+      }],
+    },
+  };
+  const payment = {
+    livemode: true,
+    invoice: invoiceId,
+    status: 'paid',
+    currency: 'usd',
+    amount_paid: cents,
+    payment: { type: 'payment_intent', payment_intent: paymentId },
+  };
+  const intent = {
+    id: paymentId,
+    livemode: true,
+    status: 'succeeded',
+    currency: 'usd',
+    amount_received: cents,
+    customer: customerId,
+    latest_charge: chargeId,
+  };
+  const charge = {
+    id: chargeId,
+    livemode: true,
+    status: 'succeeded',
+    currency: 'usd',
+    paid: true,
+    captured: true,
+    amount_captured: cents,
+    refunded: false,
+    amount_refunded: 0,
+    disputed: false,
+    payment_intent: paymentId,
+    customer: customerId,
+    payment_method_details: { type: 'card' },
+  };
+  const calls: Array<readonly unknown[]> = [];
+  let time = now * 1000;
+  let lastInvoice = invoice;
+  const client = {
+    webhooks: Stripe.webhooks,
+    prices: {
+      retrieve: (id: string) => {
+        calls.push(['price', id]);
+        return Promise.resolve(prices[id]);
+      },
+    },
+    billingPortal: {
+      configurations: {
+        retrieve: (id: string) => {
+          calls.push(['portal config', id]);
+          return Promise.resolve(portal);
+        },
+      },
+      sessions: {
+        create: (input: Stripe.BillingPortal.SessionCreateParams) => {
+          calls.push(['portal create', input]);
+          return Promise.resolve({
+            id: 'bps_fixture',
+            livemode: true,
+            customer: input.customer,
+            configuration: input.configuration,
+            return_url: input.return_url,
+            url: 'https://billing.stripe.com/p/session/live_fixture',
+          });
+        },
+      },
+    },
+    checkout: {
+      sessions: {
+        list: (input: Stripe.Checkout.SessionListParams) => {
+          calls.push(['checkout list', input]);
+          return Promise.resolve({ has_more: false, data: [checkout] });
+        },
+        retrieve: (id: string) => {
+          calls.push(['checkout read', id]);
+          return Promise.resolve(checkout);
+        },
+        create: (input: Stripe.Checkout.SessionCreateParams, options: Stripe.RequestOptions) => {
+          calls.push(['checkout create', input, options]);
+          return Promise.resolve({
+            ...checkout,
+            status: 'open',
+            client_reference_id: input.client_reference_id,
+            metadata: input.metadata,
+            expires_at: input.expires_at,
+          });
+        },
+      },
+    },
+    subscriptions: {
+      retrieve: (id: string) => {
+        calls.push(['subscription read', id]);
+        return Promise.resolve(subscription);
+      },
+    },
+    invoices: {
+      retrieve: (id: string) => {
+        calls.push(['invoice read', id]);
+        return Promise.resolve(id === invoiceId ? invoice : lastInvoice);
+      },
+      list: (input: Stripe.InvoiceListParams) => {
+        calls.push(['invoice list', input]);
+        return Promise.resolve({ data: [invoice] });
+      },
+    },
+    invoicePayments: {
+      list: (input: Stripe.InvoicePaymentListParams) => {
+        calls.push(['invoice payments', input]);
+        return Promise.resolve({ data: [payment], has_more: false });
+      },
+    },
+    paymentIntents: {
+      retrieve: (id: string) => {
+        calls.push(['intent read', id]);
+        return Promise.resolve(intent);
+      },
+    },
+    charges: {
+      retrieve: (id: string) => {
+        calls.push(['charge read', id]);
+        return Promise.resolve(charge);
+      },
+    },
+    refunds: { retrieve: (id: string) => Promise.resolve({ id, charge: chargeId }) },
+    disputes: { retrieve: (id: string) => Promise.resolve({ id, livemode: true, payment_intent: paymentId }) },
+  };
+  const adapter = stripeAdapter((key) => settings[key], {
+    client: client as unknown as Stripe,
+    now: () => new Date(time),
+  });
+  assert.ok(adapter);
+  return {
+    adapter,
+    prices,
+    portal,
+    checkout,
+    subscription,
+    invoice,
+    payment,
+    intent,
+    charge,
+    calls,
+    paidThrough,
+    time: (value: number) => {
+      time = value;
+    },
+    setLatest(invoice: typeof lastInvoice) {
+      lastInvoice = invoice;
+      subscription.latest_invoice = invoice.id;
+    },
+    inspect: () => adapter.inspect({ subject, checkoutId, sessionId }),
+    reconcile: () => adapter.reconcile({ subject, subscriptionId }),
+  };
+}
+
+function event(outcome: StripeOutcome) {
+  assert.equal(outcome.kind, 'event');
+  return outcome.event;
+}
+
+async function signed(type: string, object: object, live = true, timestamp = now, extra = {}) {
+  const raw = JSON.stringify(
+    { id: 'evt_fixture', object: 'event', livemode: live, data: { object }, type, ...extra },
+    null,
+    2,
+  );
+  const signature = await Stripe.webhooks.generateTestHeaderStringAsync({
+    payload: raw,
+    secret: signingSecret,
+    timestamp,
+    cryptoProvider: Stripe.createSubtleCryptoProvider(),
+  });
+  return { raw, signature };
+}
+
+Deno.test('incomplete or sandbox configuration fails closed before taking a Stripe client', () => {
+  for (
+    const override of [
+      { MINTEA_STRIPE_SECRET_KEY: 'sk_test_fixture' },
+      { MINTEA_STRIPE_WEBHOOK_SECRET: '' },
+      { MINTEA_STRIPE_ANNUAL_PRICE: settings.MINTEA_STRIPE_MONTHLY_PRICE },
+      { MINTEA_STRIPE_PORTAL_CONFIGURATION: '' },
+    ]
+  ) {
+    const values: Record<string, string | undefined> = { ...settings, ...override };
+    assert.equal(stripeAdapter((key) => values[key]), null);
+  }
+});
+
+Deno.test('Checkout verifies both live prices and sends one fixed USD term, without promotions or a trial', async () => {
+  const view = fixture();
+  const checkout = await view.adapter.checkout({ subject, checkoutId, expiresAt: expiration, cadence: 'annual' });
+  assert.equal(checkout.id, sessionId);
+  assert.equal(checkout.url, view.checkout.url);
+  const [, body, options] = view.calls.find(([name]) => name === 'checkout create')!;
+  const parameters = body as Stripe.Checkout.SessionCreateParams;
+  assert.deepEqual(parameters.line_items, [{
+    price: 'price_annual_fixture',
+    quantity: 1,
+    adjustable_quantity: { enabled: false },
+  }]);
+  assert.deepEqual(parameters.allowed_payment_method_types, ['card']);
+  assert.equal(parameters.success_url, returnUrl);
+  assert.equal(parameters.cancel_url, returnUrl);
+  assert.equal(parameters.allow_promotion_codes, false);
+  assert.deepEqual(parameters.adaptive_pricing, { enabled: false });
+  assert.deepEqual(parameters.automatic_tax, { enabled: true });
+  assert.equal(parameters.billing_address_collection, 'required');
+  assert.deepEqual(parameters.shipping_address_collection, { allowed_countries: ['US'] });
+  assert.deepEqual(parameters.subscription_data, { metadata: { ...metadata, mintea_cadence: 'annual' } });
+  assert.deepEqual(options, { idempotencyKey: `mintea-connect:${checkoutId}` });
+  assert.doesNotMatch(JSON.stringify(parameters), /trial|customer_email|phone_number|discounts/);
+});
+
+Deno.test('mismatched Stripe SKUs, unsafe portal settings, expiration, and URL origins block checkout', async () => {
+  for (
+    const mutate of [
+      (v: ReturnType<typeof fixture>) => {
+        v.prices.price_monthly_fixture.unit_amount = 500;
+      },
+      (v: ReturnType<typeof fixture>) => {
+        v.prices.price_annual_fixture.currency = 'cad';
+      },
+      (v: ReturnType<typeof fixture>) => {
+        v.prices.price_annual_fixture.recurring.trial_period_days = 7;
+      },
+      (v: ReturnType<typeof fixture>) => {
+        v.prices.price_annual_fixture.livemode = false;
+      },
+      (v: ReturnType<typeof fixture>) => {
+        v.portal.features.subscription_update.enabled = true;
+      },
+    ]
+  ) {
+    const view = fixture();
+    mutate(view);
+    await assert.rejects(
+      view.adapter.checkout({ subject, checkoutId, expiresAt: expiration, cadence: 'monthly' }),
+      /not available/,
+    );
+    assert.ok(!view.calls.some(([name]) => name === 'checkout create'));
+  }
+  const invalid = fixture();
+  await assert.rejects(
+    invalid.adapter.checkout({ subject, checkoutId, expiresAt: '2027-01-10T15:45:00Z', cadence: 'monthly' }),
+    /could not be verified/,
+  );
+  assert.deepEqual(invalid.calls, []);
+  invalid.checkout.url = `https://checkout.stripe.com.untrusted.test/c/pay/${sessionId}`;
+  await assert.rejects(
+    invalid.adapter.checkout({ subject, checkoutId, expiresAt: expiration, cadence: 'monthly' }),
+    /hosted billing URL/,
+  );
+});
+
+Deno.test('portal requires the bound customer and safe config and keeps archived subscriptions manageable', async () => {
+  const view = fixture();
+  view.prices.price_monthly_fixture.active = false;
+  assert.equal(await view.adapter.verifyPrices(), false);
+  assert.equal(
+    await view.adapter.manage({ subject, subscriptionId }),
+    'https://billing.stripe.com/p/session/live_fixture',
+  );
+  assert.deepEqual(view.calls.find(([name]) => name === 'portal create'), ['portal create', {
+    customer: customerId,
+    configuration: portalId,
+    return_url: returnUrl,
+  }]);
+  await assert.rejects(view.adapter.manage({ subject: otherSubject, subscriptionId }), /could not be verified/);
+  view.portal.features.subscription_cancel.mode = 'immediately';
+  await assert.rejects(view.adapter.manage({ subject, subscriptionId }), /management is unavailable/);
+  assert.equal(view.calls.filter(([name]) => name === 'portal create').length, 1);
+});
+
+Deno.test('paid coverage requires one matching captured card charge and uses the actual paid term', async () => {
+  for (const cadence of ['monthly', 'annual'] as const) {
+    const view = fixture(cadence);
+    const verified = event(await view.inspect());
+    assert.equal(verified.source, 'stripe');
+    assert.equal(verified.subject, subject);
+    assert.equal(verified.checkoutId, checkoutId);
+    assert.equal(verified.lineage, subscriptionId);
+    assert.equal(verified.cadence, cadence);
+    assert.equal(verified.status, 'active');
+    assert.equal(verified.purchasedAt, '2027-01-01T00:00:00.000Z');
+    assert.equal(verified.paidThrough, view.paidThrough);
+    assert.deepEqual(event(await view.reconcile()), verified);
+    view.subscription.cancel_at_period_end = true;
+    const cancellation = event(await view.reconcile());
+    assert.equal(cancellation.status, 'cancelling');
+    assert.equal(cancellation.paidThrough, view.paidThrough);
+    assert.notEqual(cancellation.eventId, verified.eventId);
+    assert.match(cancellation.eventId, /^stripe:v1:[0-9a-f]{64}$/);
+  }
+});
+
+Deno.test('wrong subjects, paid outside the US, and fake or unpaid periods never grant paid access', async () => {
+  const view = fixture();
+  assert.equal((await view.adapter.inspect({ subject: otherSubject, checkoutId, sessionId })).kind, 'ignored');
+  assert.equal((await view.adapter.reconcile({ subject: otherSubject, subscriptionId })).kind, 'ignored');
+  for (
+    const mutate of [
+      (v: ReturnType<typeof fixture>) => {
+        v.checkout.livemode = false;
+      },
+      (v: ReturnType<typeof fixture>) => {
+        v.checkout.customer_details.address.country = 'CA';
+      },
+      (v: ReturnType<typeof fixture>) => {
+        v.checkout.collected_information.shipping_details.address.country = 'CA';
+      },
+      (v: ReturnType<typeof fixture>) => {
+        v.checkout.payment_status = 'unpaid';
+      },
+      (v: ReturnType<typeof fixture>) => {
+        v.subscription.items.data[0].quantity = 2;
+      },
+      (v: ReturnType<typeof fixture>) => {
+        v.invoice.lines.data[0].parent.subscription_item_details.proration = true;
+      },
+      (v: ReturnType<typeof fixture>) => {
+        v.invoice.discounts.push('coupon_fixture');
+      },
+      (v: ReturnType<typeof fixture>) => {
+        v.payment.payment.type = 'payment_record';
+      },
+      (v: ReturnType<typeof fixture>) => {
+        v.intent.amount_received = 0;
+      },
+      (v: ReturnType<typeof fixture>) => {
+        v.charge.captured = false;
+      },
+      (v: ReturnType<typeof fixture>) => {
+        v.charge.livemode = false;
+      },
+    ]
+  ) {
+    const ineligible = fixture();
+    mutate(ineligible);
+    const result = await ineligible.inspect();
+    if (result.kind === 'event') {
+      assert.equal(result.event.paidThrough, null);
+      assert.equal(result.event.graceThrough, null);
+    } else assert.equal(result.kind, 'ignored');
+  }
+});
+
+Deno.test('past-due coverage never exceeds the preceding proven payment and expires at the verified boundary', async () => {
+  const view = fixture();
+  view.subscription.status = 'past_due';
+  view.subscription.items.data[0].current_period_start = second('2027-02-01T00:00:00Z');
+  view.subscription.items.data[0].current_period_end = second('2027-03-01T00:00:00Z');
+  view.setLatest({ ...view.invoice, id: 'in_renewal_fixture', status: 'open', amount_paid: 0 });
+  const renewal = event(await view.reconcile());
+  assert.equal(renewal.status, 'past_due');
+  assert.equal(renewal.paidThrough, view.paidThrough);
+  assert.equal(renewal.graceThrough, view.paidThrough);
+  view.time(Date.parse(view.paidThrough) + day);
+  const ended = event(await view.reconcile());
+  assert.equal(ended.status, 'lapsed');
+  assert.equal(ended.paidThrough, null);
+});
+
+Deno.test('the provider must confirm checkout expiration without an attached subscription', async () => {
+  const view = fixture();
+  view.checkout.status = 'expired';
+  assert.equal((await view.inspect()).kind, 'ignored');
+  view.checkout.subscription = null;
+  assert.deepEqual(await view.inspect(), { kind: 'expired', subject, checkoutId, sessionId });
+  assert.equal((await view.adapter.inspect({ subject: otherSubject, checkoutId, sessionId })).kind, 'ignored');
+});
+
+Deno.test('SDK raw-body signature validation rejects tampering, stale timestamps, and sandbox scopes before reads', async () => {
+  const view = fixture();
+  const input = await signed('checkout.session.completed', { id: sessionId });
+  await assert.rejects(view.adapter.webhook(input.raw + ' ', input.signature), /signature is invalid/);
+  for (const offset of [-301, 301]) {
+    const old = await signed('checkout.session.completed', { id: sessionId }, true, now + offset);
+    await assert.rejects(view.adapter.webhook(old.raw, old.signature), /signature is invalid/);
+  }
+  const sandbox = await signed('checkout.session.completed', { id: sessionId }, false);
+  const connected = await signed('checkout.session.completed', { id: sessionId }, true, now, { account: 'acct_other' });
+  assert.equal((await view.adapter.webhook(sandbox.raw, sandbox.signature)).kind, 'ignored');
+  assert.equal((await view.adapter.webhook(connected.raw, connected.signature)).kind, 'ignored');
+  assert.deepEqual(view.calls, []);
+  assert.equal(event(await view.adapter.webhook(input.raw, input.signature)).status, 'active');
+});
+
+Deno.test('an older signed paid event verifies current refund or dispute facts without granting stale access', async () => {
+  for (const [kind, expected] of [['refund.updated', 'refunded'], ['charge.dispute.created', 'revoked']]) {
+    const view = fixture();
+    const earlier = await signed('invoice.paid', { id: invoiceId }, true, now, { created: start });
+    if (expected === 'refunded') view.charge.amount_refunded = 100;
+    else view.charge.disputed = true;
+    const later = await signed(kind, { id: expected === 'refunded' ? 're_fixture' : 'dp_fixture' });
+    const current = event(await view.adapter.webhook(later.raw, later.signature));
+    assert.equal(current.status, expected);
+    assert.equal(current.paidThrough, null);
+    assert.deepEqual(event(await view.adapter.webhook(earlier.raw, earlier.signature)), current);
+  }
+});
