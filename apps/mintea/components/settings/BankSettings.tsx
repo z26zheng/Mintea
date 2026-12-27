@@ -22,6 +22,7 @@ import { useRouteModal } from '../../lib/routeModal';
 import { withQueryDeadline, withRequestDeadline } from '../../lib/requestDeadline';
 import { plaidExchangeReviewBusy, usePlaidConnect, usePlaidExchangeReview, type PlaidExchangeReview } from '../../lib/usePlaidConnect';
 import { Button, Card, Divider, ErrorNotice, Field, Skeleton } from '../ui';
+import { BankAvailability } from '../BankAvailability';
 import { PlaidConnectOptions, PlaidConnectionFeedback } from '../PlaidConnectOptions';
 import { LinkAccountButton } from '../PlaidLink';
 import { BankCoverageRequest, SimplefinBankOption, statementAccountGuidance } from '../PlaidLinkFailure';
@@ -360,7 +361,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
   const { client, session, isCurrentSession } = useAuth();
   const focused = useIsFocused();
   const navigation = useNavigation();
-  const { review: exchangeReview, enrollmentPaused, store: exchange, checkStatus: checkExchangeStatus } = usePlaidExchangeReview();
+  const { review: exchangeReview, enrollmentPaused, store: exchange, checkStatus: checkExchangeStatus, checkAvailability } = usePlaidExchangeReview();
   const access = useAccountAccess();
   const device = useDeviceLock();
   const { retryConfirmation } = usePlaidConnect(access);
@@ -627,6 +628,8 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
             disabled={busy || !settled || checkingExchange === exchange} onPress={() => void retryBankConfirmation()} /> : null}
           {!exchangeBusy ? <Button label="Check bank connections" variant="secondary"
             disabled={busy || items.isFetching || !householdId} loading={!!exchange && checkingExchange === exchange} onPress={() => void checkExchange()} /> : null}
+          {reviewingIssuance && checkAvailability ? <BankAvailability check={checkAvailability}
+            scope={exchangeReview} disabled={busy || !householdId} /> : null}
           <SavedBankAuthorization check={checked?.saved ?? null}
             snapshot={!unavailable && items.isSuccess && !items.isPlaceholderData && visibleItems ? bankConnectionSnapshot(visibleItems) : undefined}
             ready={focused && topic === 'connections' && !busy && checkingExchange !== exchange && !!householdId}

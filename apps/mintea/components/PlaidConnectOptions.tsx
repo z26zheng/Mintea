@@ -3,6 +3,7 @@ import { useNavigation, useRouter } from 'expo-router';
 import { Platform, Pressable, Text, View } from 'react-native';
 import { normalizePlaidPhoneNumber } from '@mintea/core';
 
+import { BankAvailability } from './BankAvailability';
 import { LinkAccountButton } from './PlaidLink';
 import type { BankLinkAlternatives } from './PlaidLinkFailure';
 import { Button, Field } from './ui';
@@ -38,7 +39,7 @@ export function PlaidConnectOptions({
   const alternatives = firstSetup ? firstBankAlternatives : hasManualActions ? undefined : bankAlternatives;
   const navigation = useNavigation();
   const [profileDraft, setProfileDraft] = useState<{ scope: object | undefined; phoneNumber: string } | null>(null);
-  const { review, enrollmentPaused } = usePlaidExchangeReview();
+  const { review, enrollmentPaused, checkAvailability } = usePlaidExchangeReview();
   const scope = firstSetup?.alternateProfileScope;
   const canKeepDraft = !enrollmentPaused && !review && (!firstSetup || scope !== undefined);
   const canChooseProfile = canKeepDraft && firstSetup?.bankStatus === undefined;
@@ -84,6 +85,10 @@ export function PlaidConnectOptions({
         beforeLink={firstSetup?.actions} bankStatus={firstSetup?.bankStatus} fitContent={firstSetup?.fitContent}
         description={connectionDescription}
         statementHelp={statementHelp && !hasDraft} hasStatementImport={hasManualActions} />
+
+      {(!review || review.differentBank) && firstSetup?.bankStatus === undefined && checkAvailability ? (
+        <BankAvailability check={checkAvailability} scope={review ?? undefined} />
+      ) : null}
 
       {draft ? (
         <View className="rounded-2xl border border-ink-200 dark:border-ink-800 bg-ink-50 dark:bg-ink-950 p-4 gap-3">
