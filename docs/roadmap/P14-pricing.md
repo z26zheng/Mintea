@@ -752,6 +752,38 @@ missing, the calculator and `--report-free` withhold the cost and funding
 estimates, and the launch check holds. Review the payment calendar again
 beyond month three.
 
+### How many extra bank logins can a fixed free cohort fund?
+
+Expand the bank login estimate in **Fund the free launch**, or use the private
+report with the same household count, Item inventory, call limit and costs.
+
+```sh
+node scripts/pricing.mjs --example-free-bank-capacity > "$FREE_DIR/bank-capacity-template.json"
+node scripts/pricing.mjs --report-free-bank-capacity < "$FREE_BANK_PLAN" > "$FREE_DIR/bank-capacity-report.json"
+```
+
+Copy the scenario from the free plan into the private `FREE_BANK_PLAN` file.
+The report replaces the entered `newItemsCap` in its estimates. `financial`
+is the largest additional billable Item count that fits the three-month
+reserve, including existing and pending Items, bank minimums, advances and
+unpaid bills. It shows the recurring monthly cost separately. A zero count
+means the baseline fits without room for another Item. A missing estimate
+means the baseline is unfunded or inputs are incomplete.
+
+In the fictional example, 1,000 households, 10 legacy Items, 5 pending
+Items and one extra bank invoice require $2,024 for 50 new Items. Recurring
+costs are $666 per month at that cap. A 51st Item raises the cash need to
+$2,025.60. This uses the template rates and no unpaid bills or monthly calls.
+
+Enter `remainingItemCapacity` from the provider budget and `dispatchUnitsCap`
+as the higher of the planned and enabled remaining lifetime dispatch units.
+`withinEnteredLimits` takes the lower of the financial estimate and those
+two limits. `dispatchUnitsAboveCap` shows how many entered dispatch units
+exceed that bound. Leave unverified values as `null`. Each dispatch can
+create billable exposure, and all enabled units must fit the reviewed budget.
+Use the [deployed exposure check](../BANK_COST_RECONCILIATION.md#compare-the-deployed-limits)
+to verify actual limits before enabling links. Keep live Balance off.
+
 ### How many free households can we support?
 
 Use the [private signup capacity report](../BANK_COST_RECONCILIATION.md#size-signup-from-available-cash)

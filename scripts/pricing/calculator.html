@@ -452,6 +452,20 @@ footer p+p { margin-top:9px }
 <div id="freeResults">
 <div class="note" aria-live="polite"><strong id="freeMonthly"></strong><p id="freeRunway"></p><p id="freeCapacity"></p><p id="freeFunding"></p></div>
 <p id="freeSpend" class="muted" style="margin-top:10px"></p>
+<details>
+<summary>How many extra bank logins can this cohort fund?</summary>
+<p class="muted" style="margin-top:8px">Holds the household count and call limit fixed. Costs include legacy and pending logins. Enter limits for future Items and dispatches to compare against the cash budget.</p>
+<label for="freeRemainingItemCapacity">Remaining provider Item capacity
+<input id="freeRemainingItemCapacity" type="number" min="0" max="1000000000" step="1" autocomplete="off"></label>
+<label for="freeDispatchUnitsCap">Remaining lifetime dispatch allowance
+<input id="freeDispatchUnitsCap" type="number" min="0" max="1000000000" step="1" autocomplete="off"></label>
+<p id="freeBankCapacityError" role="alert"></p>
+<div id="freeBankCapacityResults" class="note" aria-live="polite">
+<p><strong id="freeBankFinancial"></strong></p>
+<p id="freeBankWithinLimits"></p>
+</div>
+<p class="muted" style="margin-top:10px">Use the larger of the planned and enabled remaining dispatch allowances. Verify both limits against the reviewed provider inventory and deployed policy before enabling links. Keep live Balance off for the free launch.</p>
+</details>
 </div>
 <p class="muted" style="margin-top:10px">Uses shared service costs, bank rates and funded reserve with the free launch limits. Enforce every paid provider limit separately.</p>
 </section>

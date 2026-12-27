@@ -9,7 +9,8 @@ import { runInNewContext } from 'node:vm';
 import { checkEconomics, checkFreeLaunch, freeReviewExample, freeScenarioId, reviewExample, scenarioId } from '../scripts/pricing/decision.mjs';
 import { affordableLoginLimit, annualPriceWindow, monthlyPriceWindow, compareMonthlyPrice, monthlyComparisonOffer,
   bankRateCeilings, compareSmallerPlan, evaluate, pilotAllowance,
-  cohortSensitivity, replacementCapacity, connectOffers, evaluateFreeLaunch, example as pilotExample, freeExample,
+  cohortSensitivity, replacementCapacity, connectOffers, evaluateFreeBankCapacity, evaluateFreeLaunch,
+  example as pilotExample, freeBankLimitsExample, freeExample,
   proposal, stressPolicy } from '../scripts/pricing/households.mjs';
 
 // Exercise the higher-risk, three-login offer throughout the original
@@ -910,6 +911,79 @@ test('free launch capacity rounds down at the modeled precision and distinguishe
   assert.deepEqual(unknown.blockers, ['missing_operating_cost']);
 });
 
+test('free bank capacity funds the fixed cohort at an exact cash boundary', () => {
+  const plan = {
+    ...fundedFree, newItemsCap: 99, extraBankInvoices: 1, otherProviderAdvanceUsd: 20, reserveBudgetUsd: 92.7234,
+  };
+  const limits = { remainingItemCapacity: 4, dispatchUnitsCap: 5 };
+  const result = evaluateFreeBankCapacity(plan, limits);
+  assert.equal(result.households, 100);
+  assert.equal(result.enteredNewItemsCap, 99);
+  assert.equal(result.baseline.launchReserveUsd, 91.1234);
+  assert.deepEqual(result.financial, { newItemsCap: 6, monthlyCostUsd: 20.4, launchReserveUsd: 92.7234 });
+  assert.deepEqual(result.withinEnteredLimits,
+    { newItemsCap: 4, monthlyCostUsd: 20, launchReserveUsd: 91.1234, dispatchUnitsAboveCap: 1 });
+  assert.equal(evaluateFreeLaunch(plan).reserveCovered, false);
+  assert.equal(evaluateFreeLaunch({ ...plan, newItemsCap: 7 }).reserveCovered, false);
+  assert.equal(evaluateFreeBankCapacity({ ...plan, reserveBudgetUsd: 92.7233 }).financial.newItemsCap, 5);
+  assert.equal(evaluateFreeBankCapacity(plan, { ...limits, dispatchUnitsCap: 0 }).withinEnteredLimits.newItemsCap, 0);
+  assert.equal(evaluateFreeBankCapacity(plan, { ...limits, remainingItemCapacity: 0 }).withinEnteredLimits.newItemsCap, 0);
+  assert.equal(evaluateFreeBankCapacity(plan, { ...limits, dispatchUnitsCap: 2 }).withinEnteredLimits.newItemsCap, 2);
+  assert.equal(evaluateFreeBankCapacity(plan, { remainingItemCapacity: 9, dispatchUnitsCap: 8 }).withinEnteredLimits.newItemsCap, 6);
+  assert.equal(evaluateFreeBankCapacity(plan, { ...limits, dispatchUnitsCap: null }).withinEnteredLimits, null);
+
+  const separateMinimums = {
+    ...plan, minimumUsd: 0, itemMinimumUsd: 5, callMinimumUsd: 2, reserveBudgetUsd: 103.1234,
+  };
+  assert.deepEqual(evaluateFreeBankCapacity(separateMinimums).financial,
+    { newItemsCap: 9, monthlyCostUsd: 23, launchReserveUsd: 103.1234 });
+  assert.equal(evaluateFreeLaunch({ ...separateMinimums, newItemsCap: 10 }).shortfallUsd, 0.8);
+});
+
+test('free bank capacity distinguishes zero additional Items, a short baseline and missing prices', () => {
+  const plan = { ...freeExample, households: 1, fixedUsd: 0.0001, freeServiceUsd: 0.0001, itemUsd: 0.0001,
+    reserveBudgetUsd: 0.0006 };
+  assert.deepEqual(evaluateFreeBankCapacity(plan).financial,
+    { newItemsCap: 0, monthlyCostUsd: 0.0002, launchReserveUsd: 0.0006 });
+  assert.equal(evaluateFreeBankCapacity({ ...plan, reserveBudgetUsd: 1e9 }).financial.newItemsCap, 1e9);
+  const short = evaluateFreeBankCapacity({ ...plan, reserveBudgetUsd: 0.0005 });
+  assert.equal(short.financial, null);
+  assert.equal(short.baseline.shortfallUsd, 0.0001);
+  assert.deepEqual(short.blockers, ['free_launch_reserve']);
+  const unpriced = evaluateFreeBankCapacity({ ...plan, itemUsd: 0 });
+  assert.equal(unpriced.financial, null);
+  assert.equal(unpriced.baseline.reserveCovered, true);
+  assert.deepEqual(unpriced.blockers, ['missing_item_rate']);
+  for (const patch of [{ pendingItems: 1, itemUsd: 0 }, { monthlyCallCap: 1, callUsd: 0 }]) {
+    const missing = evaluateFreeBankCapacity({ ...plan, ...patch });
+    assert.equal(missing.financial, null);
+    assert.equal(missing.baseline.reserveCovered, null);
+    assert.deepEqual(missing.blockers, ['missing_unit_cost']);
+  }
+  assert.deepEqual(evaluateFreeBankCapacity({ ...plan, freeServiceUsd: 0 }).blockers, ['missing_operating_cost']);
+  for (const value of [-1, 0.5, '0', 1e9 + 1]) {
+    assert.throws(() => evaluateFreeBankCapacity(plan, { ...freeBankLimitsExample, dispatchUnitsCap: value }),
+      /whole number/);
+  }
+});
+
+test('free bank capacity has a private report and no rollout pass field', () => {
+  const sample = JSON.parse(cli('--example-free-bank-capacity').stdout);
+  assert.deepEqual(sample, { scenario: freeExample, limits: freeBankLimitsExample });
+  const short = cli('--report-free-bank-capacity', sample);
+  assert.equal(short.status, 1);
+  assert.equal(JSON.parse(short.stdout).financial, null);
+  const funded = cli('--report-free-bank-capacity', { ...sample, scenario: fundedFree });
+  assert.equal(funded.status, 0);
+  const report = JSON.parse(funded.stdout);
+  assert.equal(report.researchOnly, true);
+  assert.equal(report.financial.newItemsCap, 5);
+  assert.equal(report.withinEnteredLimits, null);
+  assert.equal(Object.hasOwn(report, 'freeLaunchPass'), false);
+  assert.equal(Object.hasOwn(report, 'freeRolloutPass'), false);
+  assert.equal(cli('--report-free-bank-capacity', { ...sample, limits: { ...sample.limits, extra: 5 } }).status, 2);
+});
+
 test('free launch uses its own fresh evidence and holds when the reviewed numbers change', () => {
   const evidence = freeEvidence(fundedFree, '2026-11-27');
   assert.equal(checkFreeLaunch(fundedFree, evidence, day).freeLaunchPass, true);
@@ -1168,8 +1242,29 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   get('reset').handlers.get('click')();
   assert.match(get('freeFunding').textContent, /\$3,000.00 still to fund/);
   assert.match(get('freeCapacity').textContent, /even before serving households/);
+  assert.match(get('freeBankFinancial').textContent, /\$3,000.00 still to fund with zero new logins/);
   set('reserveBudgetUsd', 3000);
   assert.match(get('freeCapacity').textContent, /up to 10,000 households in total for three months/);
+  assert.match(get('freeBankFinancial').textContent, /0 extra possible billed logins for 10,000 households/);
+  set('reserveBudgetUsd', 3060);
+  assert.match(get('freeBankFinancial').textContent, /50 extra possible billed logins.*\$1,020.00 per month.*\$3,060.00/);
+  assert.match(get('freeBankWithinLimits').textContent, /Enter both/);
+  setWebCost('freeRemainingItemCapacity', 20);
+  setWebCost('freeDispatchUnitsCap', 25);
+  assert.match(get('freeBankWithinLimits').textContent, /20 extra possible billed logins.*\$1,008.00 per month.*\$3,024.00/);
+  assert.match(get('freeBankWithinLimits').textContent, /dispatch allowance exceeds that cap by 5/);
+  setWebCost('freeDispatchUnitsCap', 0);
+  assert.match(get('freeBankWithinLimits').textContent, /0 extra possible billed logins/);
+  setWebCost('freeDispatchUnitsCap', -1);
+  assert.equal(get('freeBankCapacityResults').hidden, true);
+  assert.equal(get('freeDispatchUnitsCap').getAttribute('aria-invalid'), 'true');
+  assert.match(get('freeBankCapacityError').textContent, /remaining lifetime dispatch allowance/);
+  assert.equal(get('freeResults').hidden, false);
+  get('reset').handlers.get('click')();
+  assert.equal(get('freeDispatchUnitsCap').value, '');
+  assert.equal(get('freeRemainingItemCapacity').value, '');
+  assert.equal(get('freeBankCapacityResults').hidden, false);
+  set('reserveBudgetUsd', 3000);
   set('freeServiceUsd', 0);
   assert.equal(get('freeMonthly').textContent, 'Monthly costs are incomplete');
   assert.equal(get('freeRunway').textContent, '');
