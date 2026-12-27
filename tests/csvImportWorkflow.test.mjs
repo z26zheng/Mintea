@@ -275,6 +275,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     '../../components/SimplefinConnection': { SimplefinConnection: 'Bridge', SimplefinStatementActions: 'BridgeActions', simplefinAccountLabel },
     '../../components/CsvSourceAccountPicker': { CsvSourceAccountPicker: 'CsvSourceAccountPicker' },
     '../../components/RequireAuth': { RequireAuth: 'RequireAuth' },
+    '../../components/family/FamilyInvitationFirst': { FamilyInvitationFirst: 'FamilyInvitationFirst' },
     '../../components/WalletActivityReview': { WalletActivityReview: 'WalletActivityReview' },
     '../../components/useDraftExit': draftExit,
     '../../components/ui': Object.fromEntries(['Button', 'Card', 'ErrorNotice', 'IconBadge', 'ModalHeader', 'Screen', 'SegmentedControl']
@@ -475,6 +476,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         inlineAccount: nodes.find(({ type }) => type === 'ManualAccountForm')?.props.simplefin,
         bridgeActions: nodes.find(({ type }) => type === 'BridgeActions')?.props,
         checkIn: nodes.find(({ type }) => type === 'PersonalCheckInCalendar')?.props,
+        familyInvitation: nodes.find(({ type }) => type === 'FamilyInvitationFirst')?.props,
         sourcePicker: nodes.find(({ type }) => type === 'CsvSourceAccountPicker')?.props,
         columnMapping: nodes.find(({ type }) => type === 'CsvColumnMapping')?.props,
         sameDestination: sameDestination?.props,
@@ -2819,6 +2821,32 @@ test('statement import explains where to get a transaction export and what to do
     await before.button('Choose statement file').onPress();
     assert.doesNotMatch(view.show().text, /only offers PDFs/);
     assert.deepEqual(view.requests, []);
+  }
+});
+
+test('direct statement import offers the invitation route before creating the first account', async () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const view = workflow([], statement, undefined, os);
+    const initial = view.show();
+    assert.equal(initial.familyInvitation.householdId, 'home');
+    assert.equal(initial.familyInvitation.canOpen(), true);
+    assert.ok(initial.button('Add manual account'));
+
+    await initial.button('Choose statement file').onPress();
+    const selected = view.show();
+    assert.ok(selected.familyInvitation);
+    assert.equal(selected.section('Statement file').detail, 'travel.csv');
+    const captured = selected.familyInvitation.canOpen;
+    view.setFocused(false);
+    view.cover();
+    assert.equal(captured(), false);
+    view.setFocused(true);
+    const returned = view.show();
+    assert.equal(returned.familyInvitation.canOpen(), true);
+    assert.equal(returned.section('Statement file').detail, 'travel.csv');
+    assert.ok(returned.button('Add manual account'));
+    assert.deepEqual(view.requests, []);
+    assert.equal(workflow([account], statement, undefined, os).show().familyInvitation, undefined);
   }
 });
 

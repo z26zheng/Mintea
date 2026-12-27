@@ -17,6 +17,7 @@ import {
 
 import { AccountPicker } from '../../components/AccountPicker';
 import { ManualAccountForm } from '../../components/accounts/ManualAccountForm';
+import { FamilyInvitationFirst } from '../../components/family/FamilyInvitationFirst';
 import { CsvColumnMapping } from '../../components/CsvColumnMapping';
 import { CsvImportCategories } from '../../components/CsvImportCategories';
 import { CsvImportChecklist } from '../../components/CsvImportChecklist';
@@ -1968,6 +1969,11 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   ) : destinationSetupHelp ? (
                     <>
                       <Text className={detailText}>{destinationSetupHelp}</Text>
+                      {destinations.setup === 'empty' && !bridge ? (
+                        <FamilyInvitationFirst householdId={householdId} disabled={accountEditorBlocked}
+                          fallback={() => manualAccountTrigger.current ?? filePicker.current}
+                          canOpen={() => !activeRequest.current && currentReview.current === reviewAttempt} />
+                      ) : null}
                       <Button ref={manualAccountTrigger} label="Add manual account" variant="secondary"
                         onPress={() => addManualAccount()} disabled={accountEditorBlocked} />
                     </>
