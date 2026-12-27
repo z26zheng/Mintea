@@ -21,6 +21,11 @@ earlier hosted installation did not report the candidate revision. Hosted
 Auth reported email confirmation and Google sign-in enabled. Delivery to
 external inboxes and signed native sign-in remain separate tests.
 
+At `a600d760`, the web build, iOS and Android exports and both native
+client configuration checks passed. The run covered 5,210 Node tests,
+149 Edge Function tests, 77 Python tests and all 21 Expo Doctor checks.
+Signed builds and store review remain separate steps.
+
 The development candidate at `a1c1c68e` passed 41 ledger checks and seven
 account deletion checks on isolated PostgreSQL 17 and PostgREST. A populated
 Family fixture upgraded from 22 to 290 migration records. During a SimpleFIN

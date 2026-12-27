@@ -33,8 +33,9 @@ Plaid remains the only automatic bank feed. [Coverage checks](INSTITUTION_COVERA
 
 **Can Mintea connect a real bank through Mastercard?** No. On December 27,
 the Open Finance project showed **Sandbox ready** and **Production not
-requested**. Mastercard accepted the company details. Due diligence and
-product approval are still outstanding. The [bank rollout](PRODUCTION_INTEGRATIONS.md#mastercard-and-other-bank-connections)
+requested**. Mastercard accepted the company details. The submitted due
+diligence application shows **Pending Mastercard review**. Production
+product approval is a separate step. The [bank rollout](PRODUCTION_INTEGRATIONS.md#mastercard-and-other-bank-connections)
 covers verified coverage gaps, consent, data accuracy and revocation.
 
 **When can I install it?** Apple is reviewing the organization. Google
