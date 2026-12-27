@@ -401,7 +401,7 @@ export function BillSavingsDialog({
     onTrackRate();
   }} /> : null;
   return (
-    <BudgetDialog visible={visible} title={title} subtitle={reviewing ? bill?.plan.name : undefined} close={onClose}
+    <BudgetDialog visible={visible} title={title} subtitle={reviewing ? bill?.plan.name : undefined} close={onClose} avoidAndroidKeyboard
       focusTarget={available && (step === 'guide' || reviewing) ? focusHeading : undefined}
       focusTargetId={available && (step === 'guide' || reviewing) ? focusId : undefined} focusKey={available ? step : issue}>
       {!available || !form ? (

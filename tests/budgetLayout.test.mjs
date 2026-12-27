@@ -3321,12 +3321,14 @@ test('the first paid date sets the estimate and renewal review is opt-in on new 
   const saves = [];
   const toggle = 'Flag upcoming renewals in Bills';
   let compact = false;
+  let modal;
   let view;
   view = budgetView('BillEditor', {
     '@mintea/core': { isCalendarBillCadence, isValidIsoDate, parseMoney, previewBillSchedule,
       SUBSCRIPTION_REVIEW_DAYS, formatMoney, formatCompactDate, formatFullDate, formatMonthLabel },
     '../lib/formKeyboard': frenchKeyboard,
-    './AccountPicker': { AccountPicker: empty }, './budget/BudgetDialog': { BudgetDialog: pass },
+    './AccountPicker': { AccountPicker: empty },
+    './budget/BudgetDialog': { BudgetDialog: (props) => { modal = props; return props.children; } },
     './BillDateInput': { BillDateInput: (props) => { view.fields.set(props.label, props); return null; } },
     './RecurringBills': { useCompactBillRows: () => compact, BILL_CADENCE_LABELS: { monthly: 'Monthly', weekly: 'Weekly', once: 'One time' } },
     './ui': { Button: ({ label, onPress, disabled }) => { view.buttons.set(label, { onPress, disabled }); return label; },
@@ -3336,6 +3338,7 @@ test('the first paid date sets the estimate and renewal review is opt-in on new 
     cadence: 'weekly', anchor_date: '2027-01-01', account_id: null, source_payment_id: null, evidence_ids: [], state: 'tracked' };
   const props = { initial, creating: true, accounts: [], today: '2026-12-21', visible: true, onSave: (draft) => saves.push(draft) };
   assert.match(view.render(props), /free trial.*12 months from the first scheduled charge.*\$529\.47.*53 scheduled charges.*January 1, 2027 – December 31, 2027/);
+  assert.equal(modal.avoidAndroidKeyboard, true);
   assert.match(view.render(props), /Bills flags your next unpaid charge for review when it’s due within 14 days/);
   assert.equal(view.fields.get('Subscription name').placeholder, 'Music or streaming');
   compact = true;
