@@ -137,6 +137,8 @@ const paidConnectRelease = '20261228020000';
 const paidConnectMigration = 'supabase/migrations/20261228020000_guard_paid_plaid_connect.sql';
 const connectBalanceRelease = '20261228030000';
 const connectBalanceMigration = 'supabase/migrations/20261228030000_connect_current_balance.sql';
+const automationRelease = '20261228060000';
+const automationMigration = 'supabase/migrations/20261228060000_fence_paid_plaid_automation.sql';
 const retirementRelease = '20261228050000';
 const retirementMigration = 'supabase/migrations/20261228050000_reconcile_lapsed_connect_plaid.sql';
 const closureRelease = '20261228040000';
@@ -1246,7 +1248,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         propertyEstimateRelease, cachedCoverageRelease, pilotAdmissionRelease, skipCaptureRelease, registrationRelease,
         receiptBudgetRelease, adjacentCsvRelease, connectSeatsRelease, csvOverrideRelease, linkPreviewRelease, incompleteCoverageRelease,
         csvPostingLockRelease, privatePlaidItemsRelease, manualRefreshRelease, connectBillingRelease, connectBalanceRelease,
-        initialHistoryRelease, closureRelease, retirementRelease]) {
+        initialHistoryRelease, closureRelease, retirementRelease, automationRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1846,7 +1848,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= retirementRelease ? retirementRelease
+        const expected = step >= automationRelease ? automationRelease
+          : step >= retirementRelease ? retirementRelease
           : step >= closureRelease ? closureRelease
           : step >= initialHistoryRelease ? initialHistoryRelease
           : step >= connectBalanceRelease ? connectBalanceRelease
@@ -2080,6 +2083,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [connectBalanceRelease, initialHistoryMigration, paidConnectRelease],
           [initialHistoryRelease, closureMigration, connectBalanceRelease],
           [closureRelease, retirementMigration, initialHistoryRelease],
+          [retirementRelease, automationMigration, closureRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -2403,6 +2407,20 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       try {
         await db.exec(drift);
         assert.equal((await rows(db, releasedSchemaSql))[0].connect_balance_guard, false, drift);
+        assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '${automationRelease}'`,
+      'alter table mintea_billing.policy disable trigger connect_automation_lock_billing_opt_in',
+      'grant execute on function mintea_connect.apply_plaid_balance_observation(uuid,uuid,timestamptz,boolean,jsonb) to authenticated',
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.equal((await rows(db, releasedSchemaSql))[0].balance_coverage_guard, false, drift);
         assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
       } finally {
         await db.exec('rollback');
