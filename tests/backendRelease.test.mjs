@@ -875,6 +875,28 @@ test('failures and unclear remote state stop before the next deployment step', a
   }
 });
 
+test('the release verifies the legacy Dwolla recheck migration and the goal removal guard', () =>
+  scenario(async (db) => {
+    await db.exec('create schema supabase_migrations; create table supabase_migrations.schema_migrations (version text primary key)');
+    await db.query('insert into supabase_migrations.schema_migrations select unnest($1::text[])', [canonicalVersions]);
+    const readGuard = async () => (await rows(db, `select savings_return_check_guard from (${releasedSchemaSql}) release`))[0]
+      .savings_return_check_guard;
+    assert.equal(await readGuard(), true);
+    for (const drift of [
+      "delete from supabase_migrations.schema_migrations where version = '20261227020000'",
+      'alter function public.delete_savings_goal(uuid,integer) reset search_path',
+      'grant execute on function public.delete_savings_goal(uuid,integer) to anon',
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.equal(await readGuard(), false, drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+  }));
+
 test('a populated upgrade pauses direct, service and security-definer writes until the last migration', () =>
   scenario(async (db, applyRemaining) => {
     const hold = readFileSync('scripts/release/hold-writes.sql', 'utf8');
