@@ -105,6 +105,14 @@ test('requests to import a file or edit a saved rule lead to the action and its 
   }
 });
 
+test('the public import guide explains what a migration CSV brings over', () => {
+  const topic = guideTopic('help', 'import');
+  const answer = topic.paragraphs.join(' ');
+  assert.match(answer, /File imports are free and work without bank linking.*transaction CSV from your bank, Monarch Money or Rocket Money/);
+  assert.match(answer, /review one account at a time.*keep matching categories after preview.*Notes and tags stay in your file.*Enter balances separately/);
+  assert.equal(workspaceCommands.find(({ id }) => id === topic.command)?.href, '/import');
+});
+
 test('bill and bank cost searches keep their existing results', () => {
   assert.equal(guideResults('help', 'subscription price')[0]?.id, 'subscriptions');
   assert.equal(guideResults('help', 'compare prices')[0]?.id, 'negotiate-bills');

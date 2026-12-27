@@ -2507,12 +2507,13 @@ test('Pricing shows only the current free household plan and keeps account actio
     assert.match(section, /tabindex="-1" aria-labelledby="pricing-title"/i);
     assert.match(section, /Mintea Free.*\$0.*per household.*per month.*No trial or payment card/);
     assert.match(section, /without a bank login.*Import statements.*Split transactions.*save rules for private manual accounts/);
+    assert.match(section, /href="\/help\?topic=import"[^>]*>See how to import a CSV from Monarch Money or Rocket Money/);
     assert.match(section, /Share a budget.*separate login.*private.*export.*CSV/);
     assert.match(section, /optional.*SimpleFIN Bridge requires a separate paid subscription.*on the web before subscribing/);
     assert.equal(section.includes('If signups are paused'), !props.isAuthenticated && !props.authPending);
     assert.doesNotMatch(section, /checkout|4\.99|49\.99|forever|free trial|unlimited/i);
     if (action) assert.match(section, action);
-    else assert.doesNotMatch(section, /<a /);
+    else assert.doesNotMatch(section, /href="\/(?:sign-in|dashboard)/);
   }
   for (const props of [{ configured: false }, { isAuthenticated: true, interruptedSignOut: true }]) {
     assert.doesNotMatch(page(props), /id="pricing"|href="#pricing"/);
@@ -2528,6 +2529,7 @@ test('the public FAQ answers what Mintea costs and how to get started', () => {
   assert.match(faq, /Bank connections are optional.*SimpleFIN Bridge is a separate paid service/);
   const bank = /<details><summary>Do I have to connect my bank\?<span[^>]*><\/span><\/summary><p>([^<]+)<\/p><\/details>/.exec(page)?.[1];
   assert.match(bank, /Add balances and transactions by hand or import a CSV, OFX, QFX, QBO or CAMT\.053 file/);
+  assert.match(bank, /transaction CSV from Monarch Money or Rocket Money/);
   assert.match(bank, /Plaid availability depends on your institution.*connections are open for your household/);
   assert.match(page, /Accept the invitation before you set up accounts or import records.*when signups are open/);
 });
