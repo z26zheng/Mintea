@@ -149,6 +149,28 @@ grant execute on function public.get_reviewable_family_members(uuid),
   public.update_reviewed_family_member_role(uuid, uuid, uuid, uuid, text, text),
   public.update_family_member_role(uuid, text) to authenticated;
 
+-- A role edit now owns both membership rows and the household before its
+-- UPDATE. A rate write must not wait on that household before discovering the
+-- contested membership. Check the caller's own locks first, then repeat the
+-- normal Bills authorization under the household and exit locks.
+create or replace function public.lock_subscription_rate_member(p_household_id uuid)
+returns table (user_id uuid, membership_token uuid, timezone text)
+language plpgsql set search_path = '' as $$
+begin
+  perform 1 from public.profiles profile
+  join public.household_members member on member.household_id = profile.household_id and member.user_id = profile.id
+  where profile.id = (select auth.uid()) and profile.household_id = p_household_id
+    and (select public.financial_mfa_authorized())
+  for share of profile, member nowait;
+  if not found then raise exception 'Verify your current Bills workspace.' using errcode = '42501'; end if;
+
+  perform public.lock_family_bill_member(p_household_id);
+  return query select viewer.user_id, viewer.membership_token, viewer.timezone
+    from public.family_bill_member(p_household_id) viewer;
+  if not found then raise exception 'Verify your current Bills workspace.' using errcode = '42501'; end if;
+end;
+$$;
+
 do $release$
 begin
   update mintea_deploy.backend set contract = '20261228066000', revision = null

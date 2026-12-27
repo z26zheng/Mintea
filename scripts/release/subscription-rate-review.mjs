@@ -1,5 +1,7 @@
 // Inspect the catalog only. Release checks must never record a price or select
 // a reader's private payment on their behalf.
+import { familyRoleRelease } from './family-role.mjs';
+
 const migration = '20261226182000_review_self_service_subscription_rate.sql';
 const evidenceMigration = '20261226233000_exclude_transfers_from_subscription_evidence.sql';
 const functions = [
@@ -61,8 +63,13 @@ export function subscriptionRateReviewGuard(migrationDigest) {
       ? `array[${columns.map(([, type]) => `'${type}'::regtype`).join(',')}]::oid[]`
       : 'null::oid[]';
     const source = name === 'subscription_rate_payment_is_eligible' ? evidenceMigration : migration;
+    const digest = name === 'lock_subscription_rate_member'
+      ? `case when exists (select 1 from supabase_migrations.schema_migrations where version = '${familyRoleRelease}')
+          then '${migrationDigest(familyRoleRelease + '_review_family_member_role_changes.sql', name)}'
+          else '${migrationDigest(source, name)}' end`
+      : `'${migrationDigest(source, name)}'`;
     return `('public.${name}(${signature})', '${names}', ${callable}, ${callable || kind === 'trigger'}, '${sql ? 'sql' : 'plpgsql'}',
-        '${sql ? 's' : 'v'}', '${result}'::regtype, ${table}, ${modes}, ${types}, '${migrationDigest(source, name)}')`;
+        '${sql ? 's' : 'v'}', '${result}'::regtype, ${table}, ${modes}, ${types}, ${digest})`;
   }).join(',\n      ');
   const triggersSql = triggers.map(([table, name, columns, fn = name, kind = 17]) => {
     const condition = columns.map(column => `old.${column}ISDISTINCTFROMnew.${column}`).join('OR');

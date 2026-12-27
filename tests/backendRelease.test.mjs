@@ -2814,6 +2814,10 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       'alter table public.transactions disable trigger invalidate_updated_subscription_rate_debit',
       'drop trigger invalidate_deleted_subscription_rate_debit on public.transactions',
       'grant execute on function public.lock_subscription_rate_member(uuid) to authenticated',
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('public.lock_subscription_rate_member(uuid)'::regprocedure),
+          'for share of profile, member nowait', 'for share of profile, member');
+      end; $drift$`,
       `create or replace trigger invalidate_subscription_rate_payment after update on public.accounts for each row
         when (old.visibility is distinct from new.visibility) execute function public.invalidate_subscription_rate_payment()`,
       'grant execute on function public.subscription_rate_plan_is_private(public.recurring_bill_plans,public.accounts) to service_role',

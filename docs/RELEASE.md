@@ -853,6 +853,9 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    Apply [reviewed Family roles](../supabase/migrations/20261228066000_review_family_member_role_changes.sql).
    Verify both the current and earlier callers lose permission after demotion.
    The reviewed path must also reject a changed target and keep a last owner.
+   Hold a role edit open and try to record a private subscription price for
+   each participant. Both writes must report contention without waiting for
+   the household. Confirm neither price was saved and a fresh review works.
    Apply [Family access notices](../supabase/migrations/20261228067000_confirm_family_access_changes.sql).
    Verify one private notice for a changed role or newly exposed account owner.
    Confirm a bulk sharing change creates only one in-app event per peer. Check
