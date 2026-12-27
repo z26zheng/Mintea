@@ -38,14 +38,20 @@ function cumulativeCents(cents, service, duration) {
   return (2n * cents * service + duration) / (2n * duration);
 }
 
+// A paid window ending at midnight covers the instant before midnight.
+const coversBefore = ({ start, end }, boundary) => start < boundary && end >= boundary;
+
 export function reconcilePaidTerms(evidence, period, prices) {
-  if (!shape(evidence, ['version', 'groups']) || evidence.version !== 1 || !Array.isArray(evidence.groups)) throw invalid();
-  const first = new Date(period + '-01T00:00:00Z');
-  const next = new Date(first);
-  next.setUTCMonth(next.getUTCMonth() + 1);
+  if (!shape(evidence, ['version', 'groups']) || ![1, 2].includes(evidence.version) ||
+      !Array.isArray(evidence.groups)) throw invalid();
+  const withCoverage = evidence.version === 2;
+  const nextMonth = new Date(period + '-01T00:00:00Z');
+  const first = nextMonth.getTime();
+  const next = nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
   const cadences = Object.fromEntries(Object.keys(boundaries).map(cadence => [cadence, {
     households: 0n, grossCents: 0n, terms: new Map(),
   }]));
+  const coverage = { openingHouseholds: 0n, closingHouseholds: 0n, starts: 0n };
   let paying = 0n;
   for (const group of evidence.groups) {
     if (!shape(group, ['households', 'terms']) || !Number.isSafeInteger(group.households) || group.households <= 0 ||
@@ -69,18 +75,23 @@ export function reconcilePaidTerms(evidence, period, prices) {
       let previousEnd = nominal.start;
       let prior = 0n;
       let earned = 0n;
+      let coversOpening = false;
       for (const window of windows) {
         if (!shape(window, ['startsAt', 'endsAt'])) throw invalid();
         const { start, end } = interval(window);
         if (start < previousEnd || end > nominal.end) throw invalid();
         previousEnd = end;
         intervals.push({ start, end });
-        prior += BigInt(Math.max(0, Math.min(first.getTime(), end) - start));
-        const left = Math.max(first.getTime(), start);
-        const right = Math.min(next.getTime(), end);
+        coversOpening ||= coversBefore({ start, end }, first);
+        prior += BigInt(Math.max(0, Math.min(first, end) - start));
+        const left = Math.max(first, start);
+        const right = Math.min(next, end);
         if (right > left) earned += BigInt(right - left);
       }
-      if (!earned) throw invalid();
+      if (!earned) {
+        if (withCoverage && coversOpening) continue;
+        throw invalid();
+      }
       const duration = BigInt(durationMs);
       const price = prices[term.cadence];
       const cadence = cadences[term.cadence];
@@ -91,11 +102,19 @@ export function reconcilePaidTerms(evidence, period, prices) {
     intervals.sort((a, b) => a.start - b.start);
     if (intervals.some((window, index) => index > 0 && window.start < intervals[index - 1].end)) throw invalid();
     for (const cadence of usedCadences) cadences[cadence].households += count;
-    paying += count;
+    if (usedCadences.size) paying += count;
+    if (withCoverage) {
+      if (intervals.some(window => coversBefore(window, first))) coverage.openingHouseholds += count;
+      if (intervals.some(window => coversBefore(window, next))) coverage.closingHouseholds += count;
+      // Adjacent paid windows continue service, even across providers or cadences.
+      if (intervals.some(({ start }, index) => start >= first && start < next &&
+        start !== intervals[index - 1]?.end)) coverage.starts += count;
+    }
   }
-  if (paying > BigInt(Number.MAX_SAFE_INTEGER)) throw invalid();
+  if ([paying, ...Object.values(coverage)].some(count => count > BigInt(Number.MAX_SAFE_INTEGER))) throw invalid();
   return {
     payingHouseholds: Number(paying),
+    ...(withCoverage && { paidCoverage: Object.fromEntries(Object.entries(coverage).map(([key, count]) => [key, Number(count)])) }),
     cadences: Object.fromEntries(Object.entries(cadences).map(([name, cadence]) => {
       if (cadence.grossCents > BigInt(Number.MAX_SAFE_INTEGER)) throw invalid();
       return [name, {

@@ -328,8 +328,12 @@ function applyTermEvidence(month, termEvidence, prefix, blockers) {
   if (month.grossCents !== proof.cadences.monthly.grossCents + proof.cadences.annual.grossCents || !matches) {
     blockers.push(prefix + '_term_evidence_mismatch');
   }
+  if (proof.paidCoverage && month.paidStarts != null && month.paidStarts !== proof.paidCoverage.starts) {
+    blockers.push(prefix + '_paid_starts_mismatch');
+  }
   // Only the reconciled aggregates are part of the report.
-  return { ...month, revenueByCadence: proof.cadences };
+  return { ...month, revenueByCadence: proof.cadences,
+    ...(proof.paidCoverage && { paidCoverage: proof.paidCoverage }) };
 }
 
 function summarizeMonth({ termEvidence, ...month }, position, rolloutPlan, today, blockers) {
@@ -373,13 +377,17 @@ function summarizeMonth({ termEvidence, ...month }, position, rolloutPlan, today
 }
 
 export function evaluatePricingActuals(input, now = new Date()) {
-  if (!hasFields(input, ['source', 'plan', 'months'], ['priorPayingHouseholds']) || !['illustration', 'reconciled'].includes(input.source) ||
+  if (!hasFields(input, ['source', 'plan', 'months'], ['priorPayingHouseholds', 'priorClosingPayingHouseholds']) ||
+      !['illustration', 'reconciled'].includes(input.source) ||
       !Array.isArray(input.months) || input.months.length > 2) {
     throw new Error('Use the example format with up to two months.');
   }
   if (!validPlan(input.plan)) throw new Error('Use a supported US Connect plan code or null for the review.');
   if (input.priorPayingHouseholds != null && !count(input.priorPayingHouseholds)) {
     throw new Error('Use a nonnegative whole previous paid household count or null while preparing.');
+  }
+  if (input.priorClosingPayingHouseholds != null && !count(input.priorClosingPayingHouseholds)) {
+    throw new Error('Use a nonnegative whole prior month closing paid household count or null while preparing.');
   }
   const expectedPeriods = [utcMonth(now, 2), utcMonth(now, 1)];
   const today = now.toISOString().slice(0, 10);
@@ -400,7 +408,7 @@ export function evaluatePricingActuals(input, now = new Date()) {
 
 // Apply each observed rate to the planned population. Limit projected new
 // sales, but never treat that cap as a release from existing obligations.
-function checkObservedDemand(scenario, month, priorPaying, offer) {
+function checkObservedDemand(scenario, month, priorPaying, closingPaying, offer) {
   if (month.households > scenario.households || month.payingHouseholds > scenario.paying) {
     return ['capacity_exceeded'];
   }
@@ -420,7 +428,7 @@ function checkObservedDemand(scenario, month, priorPaying, offer) {
   const costs = observedCostIssues(scenario, month);
   // The first closed month can already be replacing an established cohort.
   // Give credit for growth only against a reconciled preceding headcount.
-  const growth = priorPaying == null ? 0 : Math.max(0, month.payingHouseholds - priorPaying);
+  const growth = priorPaying == null ? 0 : Math.max(0, closingPaying - priorPaying);
   if (month.paidStarts > 0 && priorPaying == null) costs.push('missing_prior_paying');
   if (month.paidStarts != null && month.paidStarts < growth) costs.push('starts_below_growth');
   const replacementStarts = priorPaying != null && month.paidStarts != null ?
@@ -476,14 +484,24 @@ export function checkPricingRollout(input, now = new Date()) {
   const actuals = evaluatePricingActuals(input.actuals, now);
   const blockers = [...forecast.blockers.map(code => 'forecast_' + code), ...actuals.blockers.map(code => 'actuals_' + code)];
   const terms = plans.get(actuals.plan);
-  if (actuals.plan === connectPilotCode) {
+  const exactCoverage = actuals.plan === connectPilotCode;
+  const { priorClosingPayingHouseholds } = input.actuals;
+  if (exactCoverage) {
     for (const code of forecast.openingBlockers) {
       if (!forecast.blockers.includes(code)) blockers.push('forecast_' + code);
     }
     if (!matchesConnectPilot(scenario)) blockers.push('forecast_plan_mismatch');
     const months = [...input.actuals.months].sort((a, b) => a.period.localeCompare(b.period));
     for (const [index, month] of months.entries()) {
-      if (month.termEvidence == null) blockers.push('actuals_month_' + (index + 1) + '_term_evidence_required');
+      const prefix = 'actuals_month_' + (index + 1);
+      if (month.termEvidence == null) blockers.push(prefix + '_term_evidence_required');
+      else if (!actuals.months[index].paidCoverage) blockers.push(prefix + '_paid_coverage_required');
+    }
+    const [older, newer] = actuals.months.map(month => month.paidCoverage);
+    if (older && newer) {
+      if (priorClosingPayingHouseholds == null) blockers.push('actuals_prior_closing_paying_required');
+      else if (older.openingHouseholds !== priorClosingPayingHouseholds) blockers.push('actuals_month_1_opening_paying_mismatch');
+      if (newer.openingHouseholds !== older.closingHouseholds) blockers.push('actuals_month_2_opening_paying_mismatch');
     }
   } else if (terms && !matchesOffer(scenario, terms)) {
     blockers.push('forecast_plan_mismatch');
@@ -491,8 +509,11 @@ export function checkPricingRollout(input, now = new Date()) {
   if (actuals.plan === comparisonPlan) blockers.push('comparison_offer_analysis_only');
   if (blockers.length === 0) {
     for (const [i, month] of actuals.months.entries()) {
-      const priorPaying = i === 0 ? input.actuals.priorPayingHouseholds : actuals.months[i - 1].payingHouseholds;
-      blockers.push(...checkObservedDemand(scenario, month, priorPaying, terms)
+      const previous = actuals.months[i - 1];
+      const priorPaying = exactCoverage ? previous?.paidCoverage.closingHouseholds ?? priorClosingPayingHouseholds :
+        previous?.payingHouseholds ?? input.actuals.priorPayingHouseholds;
+      const closingPaying = exactCoverage ? month.paidCoverage.closingHouseholds : month.payingHouseholds;
+      blockers.push(...checkObservedDemand(scenario, month, priorPaying, closingPaying, terms)
         .map(code => 'observed_month_' + (i + 1) + '_' + code));
     }
     blockers.push(...observedCashIssues(scenario, actuals));
@@ -505,6 +526,7 @@ function example(now = new Date()) {
     source: 'illustration',
     plan: null,
     priorPayingHouseholds: null,
+    priorClosingPayingHouseholds: null,
     months: [2, 1].map(prior => ({
       period: utcMonth(now, prior), plan: null, reconciledOn: null, paidStarts: null,
       termEvidence: null,
