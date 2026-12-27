@@ -289,7 +289,7 @@ function renderFree(input) {
   const calls = result.monthlyCallCap === 1 ? 'billable call' : 'billable calls';
   get('freeSpend').textContent = count(result.billableItems) + ' ' + logins + ' and up to ' + count(result.monthlyCallCap) +
     ' ' + calls + ' per month.' + (result.fundedMonths === null ? '' :
-      ' Three months plus unpaid costs require ' + money(result.launchReserveUsd) + '.');
+      ' Three months including unpaid costs and early payments require ' + money(result.launchReserveUsd) + '.');
   const explanations = {
     missing_operating_cost: 'Enter fixed overhead and the cost of serving a free household.',
     missing_unit_cost: 'Enter rates for every billable login and call.',
@@ -372,6 +372,11 @@ function ratesAndAlternatives(input, data) {
   }
 }
 
+function showPaidResults(visible) {
+  get('noResult').hidden = visible;
+  for (const id of ['results', 'demandLink', 'ratesLink', 'costsLink']) get(id).hidden = !visible;
+}
+
 function render() {
   for (const field of controls.values()) {
     field.removeAttribute('aria-invalid');
@@ -391,13 +396,11 @@ function render() {
     }
   } catch (error) {
     validationMessage('error', error);
-    get('noResult').hidden = false;
-    get('results').hidden = true;
+    showPaidResults(false);
     return;
   }
   validationMessage('error');
-  get('results').hidden = false;
-  get('noResult').hidden = true;
+  showPaidResults(true);
   const main = data.base;
   get('profit').textContent = money(main.profitUsd);
   get('margin').textContent = marginText(main, input.minimumMarginPct);

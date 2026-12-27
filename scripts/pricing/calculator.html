@@ -20,9 +20,15 @@ h1 { font-size:clamp(2rem,4vw,3.3rem); letter-spacing:-.055em; line-height:1.08;
 h2 { font-size:20px; letter-spacing:-.035em }
 small,.muted,footer { color:var(--quiet); font-size:13px }
 .lead { color:var(--quiet); max-width:78ch; font-size:16px }
+nav { display:flex; flex-wrap:wrap; gap:4px 20px; margin:12px 0 -10px }
+nav a { color:var(--green); font-size:14px; font-weight:600; text-underline-offset:4px; padding:6px 0 }
+[id] { scroll-margin-top:16px }
 .layout { display:grid; grid-template-columns:minmax(300px, .95fr) minmax(0,2fr); gap:22px; margin:26px 0 18px; align-items:start }
 .panel { background:white; border:1px solid var(--line); border-radius:22px; padding:23px; min-width:0 }
 .controls { padding:20px }
+@media(min-width:831px) and (min-height:560px) {
+  .controls { position:sticky; top:16px; max-height:calc(100vh - 32px); overflow:auto; scrollbar-gutter:stable }
+}
 button,input { color:var(--ink); font:inherit; font-variant-numeric:inherit }
 button { padding:9px 14px; border:0; color:white; background:var(--green); font-weight:600; border-radius:99px; cursor:pointer }
 button:hover { background:#004f39 }
@@ -123,6 +129,13 @@ footer p+p { margin-top:9px }
 </header>
 <h1>Can free stay free?</h1>
 <p class="lead" id="intro">Test one paid plan against the cost of serving every household. No purchases or bank connections happen here.</p>
+<nav aria-label="Model sections">
+<a href="#inputs">Assumptions</a>
+<a href="#freeTitle">Free launch</a>
+<a href="#demandTitle" id="demandLink">Compare plans</a>
+<a href="#ratesTitle" id="ratesLink">Provider rates</a>
+<a href="#costsTitle" id="costsLink">Monthly costs</a>
+</nav>
 <div class="layout">
 <section class="panel controls" aria-labelledby="inputs">
 <div class="heading"><h2 id="inputs">Assumptions</h2><button type="button" id="reset">Reset</button></div>
@@ -151,7 +164,7 @@ footer p+p { margin-top:9px }
 <p id="requiredPaying" class="muted" style="margin-top:10px"></p>
 </div>
 <div class="panel">
-<h2>How much can we pay the bank provider?</h2>
+<h2 id="ratesTitle">How much can we pay the bank provider?</h2>
 <p class="muted" style="margin-top:5px">Each limit holds the other rate fixed. Recalculate after changing either one.</p>
 <div class="insight">
 <div><small>Per billed login each month</small><b id="itemCeiling"></b><small id="itemRate"></small></div>
@@ -196,7 +209,7 @@ footer p+p { margin-top:9px }
 <div class="panel"><h2>What changes the result?</h2><div id="scenarios"></div>
 <p class="muted">Full paid usage uses the lower monthly yield, the higher store fee and both billing ceilings. A separate test limits the paid lifetime to 12 months.</p>
 </div>
-<div class="panel"><h2>Where each month’s money goes</h2><div id="waterfall"></div>
+<div class="panel"><h2 id="costsTitle">Where each month’s money goes</h2><div id="waterfall"></div>
 <p id="budget" class="note"></p></div>
 <div class="panel"><h2>Before a paid launch</h2><p id="reserve" class="note"></p><p id="review" class="muted" style="margin-top:14px"></p></div>
 </section>

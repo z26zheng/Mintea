@@ -750,11 +750,15 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.equal(get('comparisons').children.length, 4);
   set('iosFeePct', 0);
   assert.equal(get('results').hidden, true);
+  assert.equal(get('demandLink').hidden, true);
+  assert.equal(get('ratesLink').hidden, true);
+  assert.equal(get('costsLink').hidden, true);
   assert.equal(get('freeResults').hidden, false);
   assert.match(get('error').textContent, /positive costs for iOS fee/);
   assert.equal(field('iosFeePct').getAttribute('aria-invalid'), 'true');
   set('iosFeePct', 15);
   assert.equal(get('results').hidden, false);
+  assert.equal(get('demandLink').hidden, false);
   assert.equal(get('callCeiling').textContent, '$0.2821');
   assert.match(get('sponsorship').textContent, /1,010 extra bank logins/);
   assert.equal(get('comparisons').children.length, 3);
