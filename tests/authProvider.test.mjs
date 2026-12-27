@@ -4990,6 +4990,52 @@ test('a cold native reset can exchange before the initial session notification a
   assert.equal(view.items.has(`${view.key}-code-verifier`), false);
 });
 
+test('a live native settings reset can follow only its verified saved login during startup', async () => {
+  for (const configuration of [ios, android]) {
+    for (const change of ['restore', 'refresh', 'switch']) {
+      const reader = knownSession('first');
+      const recovered = knownSession('first', 1, 'recovery-session');
+      const startupRead = Promise.withResolvers();
+      const startupReady = Promise.withResolvers();
+      const returnRead = Promise.withResolvers();
+      const returnReady = Promise.withResolvers();
+      let reads = 0;
+      const view = authProvider('/', reader, recovered, {
+        ...configuration,
+        afterSessionRead() {
+          if (++reads === 1) { startupRead.resolve(); return startupReady.promise; }
+          if (reads === 2) { returnRead.resolve(); return returnReady.promise; }
+        },
+      });
+      const attempt = `${flow.SIGNED_IN_RESET_PREFIX}fixture`;
+      view.items.set('mintea.auth-signed-in-reset', JSON.stringify({ attempt, sessionId: 'first-session', expiresAt: Date.now() + 60_000 }));
+      const verifierKey = `${view.key}-code-verifier`;
+      view.items.set(verifierKey, 'fixture-verifier/recovery');
+      view.render();
+      await startupRead.promise;
+      view.link(`mintea://reset-password?flow=recovery&attempt=${attempt}&code=fixture-code`);
+      await returnRead.promise;
+
+      startupReady.resolve();
+      await tick();
+      assert.equal(view.render().session?.access_token, reader.access_token);
+      const replacement = change === 'switch' ? knownSession('other') : null;
+      if (replacement) view.receive('SIGNED_IN', replacement);
+      else if (change === 'refresh') view.receive('TOKEN_REFRESHED', knownSession('first', 2));
+
+      returnReady.resolve();
+      await tick();
+      const auth = view.render();
+      assert.equal(auth.isRecoveringPassword, !replacement, `${configuration.platform} ${change}`);
+      assert.equal(auth.session.access_token, (replacement ?? recovered).access_token);
+      assert.deepEqual(view.storedCodeExchanges, replacement ? [] : [['fixture-code', 'fixture-verifier/recovery']]);
+      assert.equal(auth.authReturn?.flow ?? null, replacement ? null : 'recovery');
+      assert.equal(auth.linkError, null);
+      assert.equal(view.items.has(verifierKey), Boolean(replacement));
+    }
+  }
+});
+
 test('a native recovery return accepts a refreshed reader and rejects a different returned user', async () => {
   const attempt = `${flow.SIGNED_IN_RESET_PREFIX}fixture`;
   const reader = knownSession('first');

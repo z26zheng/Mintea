@@ -20,6 +20,10 @@ test used a local mail capture and finished before changing a password.
 Verify hosted email and the exact store-signed builds separately.
 [Return rules](RELEASE.md#auth-return-allowlist)
 
+Component tests for both platforms open a reset link while Mintea restores
+a saved sign-in. The reset can finish for that same login, including after
+a credential refresh. Switching accounts retires the earlier return.
+
 The optional [Wallet selection review](roadmap/P8-connectivity.md#review-a-wallet-selection-on-iphone)
 is limited to eligible iPhones running iOS 18 or later. The picker is
 off by default. Signed device validation remains open. The simulator,

@@ -1007,13 +1007,14 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
 
     const info = readAuthReturn(url);
     if (info.flow === 'oauth') return;
+    const signedInReset = info.flow === 'recovery' && Boolean(info.attempt?.startsWith(SIGNED_IN_RESET_PREFIX));
     const linkSession = nativeLinkSession.current;
-    const { scope } = boundary.snapshot();
+    const start = boundary.snapshot();
     // Only a code bound to a verifier on this device may start a new session.
     // Accepting tokens supplied by another app could switch the active reader.
     return nativeReturns.run(null, (signal) => {
       const active = () => !signal.aborted && expectedCallback === callbackEpoch.current;
-      const queued = () => active() && linkSession === nativeLinkSession.current && scope === boundary.snapshot().scope;
+      const queued = () => active() && linkSession === nativeLinkSession.current;
       return queueLink(
         () => Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, link.kind === 'code' ? link.code : url),
         async () => {
@@ -1021,16 +1022,25 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           const taskEpoch = authTask.getEpoch();
           const expected = link.kind === 'code' && !info.hasError && !info.hasTokens
             ? await sessionForReturn(client, info).catch<false>(() => false) : false;
-          if (!queued()) return false;
+          const isCurrent = () => {
+            if (!queued()) return false;
+            const current = boundary.snapshot();
+            // Startup can publish the saved credential while a live return
+            // reads it. Keep the return only for that same verified login.
+            return current.scope === start.scope || (signedInReset && !start.session && expected !== false &&
+              !!expected.session && !!current.session && !current.recovering &&
+              matchesStoredSession(JSON.stringify(current.session), expected.session));
+          };
+          if (!isCurrent()) return false;
           if (link.kind !== 'code' || expected === false) {
             await finishLink(info, null, taskEpoch, expectedCallback);
             return false;
           }
-          const result = await exchangeStoredCode(link.code, expected.session, queued,
+          const result = await exchangeStoredCode(link.code, expected.session, isCurrent,
             { requireRecovery: info.flow === 'recovery', emailRecord: expected.emailRecord, signal }).catch(() => null);
           const linked = result?.data.session ?? null;
           const current = boundary.snapshot();
-          if (!active() || (linked ? current.session?.access_token !== linked.access_token : !queued())) return false;
+          if (!active() || (linked ? current.session?.access_token !== linked.access_token : !isCurrent())) return false;
           const recovering = current.recovering && current.session?.access_token === linked?.access_token;
           const flow = recovering ? 'recovery' : info.flow;
           const next = flow === 'recovery' && !recovering ? null : linked;
