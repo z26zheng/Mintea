@@ -278,6 +278,63 @@ function compareDemand(input, data) {
       'The smaller plan meets both margins, but earns less than the current plan.';
 }
 
+const freeBankLimitFields = new Map([
+  ['remainingItemCapacity', get('freeRemainingItemCapacity')],
+  ['dispatchUnitsCap', get('freeDispatchUnitsCap')],
+]);
+const freeBankLimitLabels = new Map([
+  ['remainingItemCapacity', 'remaining provider Item capacity'],
+  ['dispatchUnitsCap', 'remaining lifetime dispatch allowance'],
+]);
+for (const field of freeBankLimitFields.values()) {
+  field.value = '';
+  field.addEventListener('input', render);
+}
+
+function renderFreeBankCapacity(input) {
+  const limits = {};
+  for (const [key, field] of freeBankLimitFields) {
+    field.removeAttribute('aria-invalid');
+    field.removeAttribute('aria-describedby');
+    limits[key] = field.value === '' && !field.validity?.badInput ? null : field.valueAsNumber;
+  }
+  let result;
+  try {
+    result = evaluateFreeBankCapacity(input, limits);
+  } catch (error) {
+    validationMessage('freeBankCapacityError', error, freeBankLimitFields, freeBankLimitLabels);
+    get('freeBankCapacityResults').hidden = true;
+    return;
+  }
+  validationMessage('freeBankCapacityError');
+  get('freeBankCapacityResults').hidden = false;
+  const cash = get('freeBankFinancial');
+  const constrained = get('freeBankWithinLimits');
+  const { financial, withinEnteredLimits, baseline } = result;
+  if (!financial) {
+    cash.textContent = baseline.reserveCovered === false ?
+      fundingAmount(baseline.shortfallUsd) + ' still to fund with zero new logins.' :
+      result.blockers.includes('missing_item_rate') ? 'Enter a confirmed per-login rate to size new connections.' :
+        'Complete the free operating costs and applicable bank rates to size new connections.';
+    constrained.textContent = '';
+    return;
+  }
+  const costText = estimate => fundingAmount(estimate.monthlyCostUsd) + ' per month and ' +
+    fundingAmount(estimate.launchReserveUsd) + ' for three months including early and unpaid bills.';
+  cash.textContent = 'Cash covers ' + possibleLogins(financial.newItemsCap) +
+    ' for ' + count(input.households) + ' households at ' + costText(financial);
+  if (!withinEnteredLimits) {
+    constrained.textContent = 'Enter both provider and dispatch limits to apply them to this estimate.';
+    return;
+  }
+  const cap = withinEnteredLimits.newItemsCap;
+  constrained.textContent = 'All three limits allow ' + possibleLogins(cap) +
+    (cap === financial.newItemsCap ? '.' : ' at ' + costText(withinEnteredLimits));
+  if (withinEnteredLimits.dispatchUnitsAboveCap > 0) {
+    constrained.textContent += ' The entered dispatch allowance exceeds that cap by ' + count(withinEnteredLimits.dispatchUnitsAboveCap) + '.';
+  }
+}
+
 function renderFree(input) {
   let result;
   try {
@@ -310,6 +367,7 @@ function renderFree(input) {
   if (result.reserveCovered === false) explanations.free_launch_reserve = fundingAmount(result.shortfallUsd) + ' still to fund.';
   get('freeFunding').textContent = result.blockers.length ? result.blockers.map(key => explanations[key]).join(' ') :
     'Modeled funding requirement met. Review evidence and verify the spending limits separately.';
+  renderFreeBankCapacity(input);
 }
 
 function applyOffer(terms) {
@@ -987,6 +1045,7 @@ if (isCustom) {
 }
 get('reset').addEventListener('click', () => {
   changedAlternative.clear();
+  for (const field of freeBankLimitFields.values()) field.value = '';
   for (const [key, field] of controls) field.value = initial[key] ?? freeExample[key];
   for (const [, field] of webCostControls) field.value = '0';
   resetMix();

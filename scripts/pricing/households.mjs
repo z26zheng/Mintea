@@ -48,6 +48,8 @@ export const freeExample = Object.freeze({
   pendingCostsUsd: 0, extraBankInvoices: 0, otherProviderAdvanceUsd: 0, reserveBudgetUsd: 0,
 });
 
+export const freeBankLimitsExample = Object.freeze({ remainingItemCapacity: null, dispatchUnitsCap: null });
+
 const integerRanges = {
   households: [1, 100000000], paying: [0, 100000000], legacyItems: [0, 1000000000], extraCalls: [0, 1000000000],
   includedItems: [1, 100], monthlyBillableItemsCap: [1, 1000], includedCalls: [0, 1000], retainedMonths: [1, 240],
@@ -194,6 +196,59 @@ export function evaluateFreeLaunch(input) {
     maxFundedHouseholds: Number(max(0n, availableForHouseholds) / (3n * householdCost)),
     reserveCoversFixedObligations: availableForHouseholds >= 0n, blockers,
   };
+}
+
+export function evaluateFreeBankCapacity(input, limits = freeBankLimitsExample) {
+  validateFreeScenario(input);
+  const limitFields = Object.keys(freeBankLimitsExample);
+  if (!limits || Object.keys(limits).length !== limitFields.length ||
+      !limitFields.every(key => Object.hasOwn(limits, key))) {
+    throw new Error('Use exactly the fields in the free bank limits example.');
+  }
+  const capLimit = fieldSpec('newItemsCap').max;
+  for (const key of limitFields) {
+    const value = limits[key];
+    if (value !== null && (!Number.isInteger(value) || value < 0 || value > capLimit)) {
+      throw inputError(`Check ${key}. Use a whole number from 0 to ${capLimit}, or leave it unspecified.`, [key]);
+    }
+  }
+  const at = newItemsCap => evaluateFreeLaunch({ ...input, newItemsCap });
+  const noNewItems = at(0);
+  const result = {
+    households: input.households, reserveBudgetUsd: input.reserveBudgetUsd,
+    enteredNewItemsCap: input.newItemsCap, limits,
+    baseline: {
+      reserveCovered: noNewItems.reserveCovered, monthlyCostUsd: noNewItems.monthlyCostUsd ?? null,
+      launchReserveUsd: noNewItems.launchReserveUsd ?? null, shortfallUsd: noNewItems.shortfallUsd ?? null,
+    },
+    financial: null, withinEnteredLimits: null, blockers: [...noNewItems.blockers],
+  };
+  if (!noNewItems.reserveCovered) return result;
+  // Zero is valid for a plan with no Items, but does not price any expansion.
+  if (!input.itemUsd) {
+    result.blockers.push('missing_item_rate');
+    return result;
+  }
+  // Bank billing is nondecreasing across Item counts, including when usage
+  // starts below a minimum. Compare using the launch model's exact cash test.
+  let funded = 0;
+  let upper = capLimit;
+  while (funded < upper) {
+    const candidate = Math.ceil((funded + upper) / 2);
+    if (at(candidate).reserveCovered) funded = candidate;
+    else upper = candidate - 1;
+  }
+  const estimate = newItemsCap => {
+    const { monthlyCostUsd, launchReserveUsd } = at(newItemsCap);
+    return { newItemsCap, monthlyCostUsd, launchReserveUsd };
+  };
+  result.financial = estimate(funded);
+  const { remainingItemCapacity, dispatchUnitsCap } = limits;
+  if (remainingItemCapacity !== null && dispatchUnitsCap !== null) {
+    const cap = Math.min(funded, remainingItemCapacity, dispatchUnitsCap);
+    result.withinEnteredLimits = { ...estimate(cap), dispatchUnitsAboveCap: dispatchUnitsCap - cap };
+  }
+  return result;
 }
 
 // Revenue must cover every applicable linear combination of fees and
