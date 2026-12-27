@@ -2,8 +2,8 @@ import { HttpError } from './http.ts';
 import type { PlaidEnvironment } from './plaidEnvironment.ts';
 import type { SupabaseClient } from './supabase.ts';
 
-/** A null signal pauses provider work. Preserve the supplied deadline for
- * Sandbox or grandfathered Items, and clip it to current paid coverage. */
+/** A null signal pauses provider work. Keep the supplied deadline for Sandbox
+ * and unmanaged Items. Clip managed work to its current authorized period. */
 export async function plaidAutomationSignal(
   admin: SupabaseClient,
   householdId: string,

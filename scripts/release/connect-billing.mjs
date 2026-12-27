@@ -31,6 +31,7 @@ const functions = [
   ['resolve_reviewed_store_transition', [['p_checkout', 'uuid'], ['p_cadence', 'text'],
     ['p_boundary', 'timestamptz'], ['p_review_digest', 'text']], 'boolean', 'mintea_billing'],
   ['coverage_ends_at', [['p_household_id', 'uuid']], 'timestamptz', 'mintea_billing'],
+  ['bank_automation_ends_at', [['p_household_id', 'uuid'], ['p_item_id', 'uuid']], 'timestamptz', 'mintea_billing'],
   ['is_managed', [['p_household_id', 'uuid']], 'boolean', 'mintea_billing', 's'],
   ['checkout_available', [['p_household_id', 'uuid']], 'boolean', 'mintea_billing'],
   ['opening_is_funded', [['p_household_id', 'uuid']], 'boolean', 'mintea_billing'],
@@ -40,6 +41,7 @@ const functions = [
     'timestamptz', 'mintea_billing', 'i'],
   ['keep_subject', [], 'trigger', 'mintea_billing'],
   ['keep_policy', [], 'trigger', 'mintea_billing'],
+  ['capture_legacy_automation_items', [], 'trigger', 'mintea_billing'],
   ['keep_budget', [], 'trigger', 'mintea_billing'],
 ];
 const closures = [
@@ -77,7 +79,7 @@ export function connectBillingGuard(migrationDigest) {
         select 1 from pg_catalog.pg_namespace n where n.nspname = 'mintea_billing'
           and not exists (select 1 from (values ('anon'), ('authenticated'), ('service_role')) client(role)
             where has_schema_privilege(client.role, n.oid, 'USAGE,CREATE'))
-          and not exists (select 1 from (values ('policy'), ('budget'), ('opening_windows'), ('pacing'), ('subjects'), ('checkouts'),
+          and not exists (select 1 from (values ('policy'), ('legacy_automation_items'), ('budget'), ('opening_windows'), ('pacing'), ('subjects'), ('checkouts'),
             ('restores'), ('subscriptions'), ('retired_store_lineages'), ('events'), ('departures'), ('monitor')) expected(name)
               where (expected.name not in ('departures','monitor') or ${closureApplied}) and not exists (
               select 1 from pg_catalog.pg_class r where r.relnamespace = n.oid and r.relname = expected.name
@@ -87,6 +89,9 @@ export function connectBillingGuard(migrationDigest) {
                   where has_table_privilege(client.role, r.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
                     or has_any_column_privilege(client.role, r.oid, 'SELECT,INSERT,UPDATE,REFERENCES'))))
       )
+      and exists (select 1 from pg_catalog.pg_attribute field
+        where field.attrelid = to_regclass('mintea_billing.policy') and field.attname = 'legacy_automation_through'
+          and field.atttypid = 'timestamptz'::regtype and field.attnum > 0 and not field.attisdropped)
       and exists (select 1 from pg_catalog.pg_attribute field
         where field.attrelid = to_regclass('mintea_billing.subscriptions') and field.attname = 'stripe_payment_term'
           and field.atttypid = 'jsonb'::regtype and field.attnum > 0 and not field.attisdropped)
@@ -122,6 +127,7 @@ export function connectBillingGuard(migrationDigest) {
           ('mintea_billing.subjects', 'connect_keep_billing_subject', 'mintea_billing.keep_subject()', 19),
           ('mintea_billing.policy', 'connect_keep_billing_policy', 'mintea_billing.keep_policy()', 31),
           ('mintea_billing.policy', 'connect_keep_billing_policy_on_truncate', 'mintea_billing.keep_policy()', 34),
+          ('mintea_billing.policy', 'connect_capture_legacy_automation', 'mintea_billing.capture_legacy_automation_items()', 5),
           ('mintea_billing.budget', 'connect_keep_billing_budget', 'mintea_billing.keep_budget()', 27),
           ('mintea_billing.budget', 'connect_keep_billing_budget_on_truncate', 'mintea_billing.keep_budget()', 34)
         ) expected(relation, name, handler, trigger_type)
@@ -129,6 +135,7 @@ export function connectBillingGuard(migrationDigest) {
           select 1 from pg_catalog.pg_trigger t where t.tgrelid = to_regclass(expected.relation)
             and t.tgname = expected.name and t.tgfoid = to_regprocedure(expected.handler)
             and t.tgtype = expected.trigger_type and t.tgenabled in ('O','A')
+            and not t.tgisinternal and t.tgqual is null and t.tgnargs = 0
       ))
     ))
   `;

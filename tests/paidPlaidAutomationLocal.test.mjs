@@ -84,6 +84,61 @@ const fixtureSql = `
   grant execute on function public.qa_plaid_automation_item(uuid,boolean,boolean),
     public.qa_plaid_automation_subscribe(uuid,text), public.qa_plaid_automation_set_end(uuid,boolean),
     public.qa_plaid_automation_set_consent(uuid,integer), public.qa_plaid_automation_writer_calls() to service_role;
+
+  create function public.qa_legacy_plaid_link(p_item_id uuid)
+  returns void language sql security definer set search_path = '' as $$
+    insert into public.plaid_item_secrets (item_id, access_token) values (p_item_id, 'fixture-bank-access');
+    insert into public.accounts (household_id, owner_user_id, plaid_item_id, plaid_account_id, name)
+      select i.household_id, i.owner_user_id, i.id, 'fixture-bank-account', 'Fixture checking'
+      from public.plaid_items i where i.id = p_item_id;
+  $$;
+  create function public.qa_legacy_plaid_fund(p_household_id uuid, p_carried integer)
+  returns void language plpgsql security definer set search_path = '' as $$
+  begin
+    insert into mintea_connect.policy (household_id) values (p_household_id) on conflict do nothing;
+    update mintea_connect.provider_windows set carried_slots = p_carried where household_id = p_household_id;
+    if not found then
+      insert into mintea_connect.provider_windows (household_id, starts_at, ends_at, carried_slots)
+        values (p_household_id, current_date - interval '1 day', current_date + interval '29 days', p_carried);
+    end if;
+    update mintea_connect.policy set enabled = true where household_id = p_household_id;
+  end;
+  $$;
+  create function public.qa_legacy_plaid_enroll(p_household_id uuid, p_days integer)
+  returns void language sql security definer set search_path = '' as $$
+    insert into mintea_billing.policy (household_id, funded_through, legacy_automation_through)
+    values (p_household_id, clock_timestamp() + interval '2 years', clock_timestamp() + p_days * interval '1 day');
+  $$;
+  create function public.qa_legacy_plaid_replace_membership(p_user_id uuid)
+  returns void language sql security definer set search_path = '' as $$
+    update public.household_members set membership_token = gen_random_uuid() where user_id = p_user_id;
+  $$;
+  create function public.qa_legacy_plaid_set_cutoff(p_household_id uuid, p_seconds integer)
+  returns void language sql security definer set search_path = '' as $$
+    update mintea_billing.policy set legacy_automation_through = clock_timestamp() + p_seconds * interval '1 second'
+      where household_id = p_household_id;
+  $$;
+  create function public.qa_legacy_plaid_checkout(p_owner_id uuid, p_household_id uuid)
+  returns jsonb language plpgsql security definer set search_path = '' as $$
+  declare
+    subject uuid;
+    checkout uuid;
+  begin
+    insert into mintea_billing.subjects (payer_id, household_id) values (p_owner_id, p_household_id) returning id into subject;
+    insert into mintea_billing.checkouts (subject_id, household_id, membership_token, source, cadence, created_at, expires_at)
+      select subject, p_household_id, m.membership_token, 'stripe', 'monthly',
+        clock_timestamp() - interval '10 minutes', clock_timestamp() + interval '50 minutes'
+      from public.household_members m where m.household_id = p_household_id and m.user_id = p_owner_id returning id into checkout;
+    return jsonb_build_object('p_billing_subject', subject, 'p_checkout_id', checkout);
+  end;
+  $$;
+  revoke all on function public.qa_legacy_plaid_link(uuid), public.qa_legacy_plaid_fund(uuid,integer),
+    public.qa_legacy_plaid_enroll(uuid,integer), public.qa_legacy_plaid_replace_membership(uuid),
+    public.qa_legacy_plaid_set_cutoff(uuid,integer), public.qa_legacy_plaid_checkout(uuid,uuid)
+    from public, anon, authenticated, service_role;
+  grant execute on function public.qa_legacy_plaid_link(uuid), public.qa_legacy_plaid_fund(uuid,integer),
+    public.qa_legacy_plaid_enroll(uuid,integer), public.qa_legacy_plaid_replace_membership(uuid),
+    public.qa_legacy_plaid_set_cutoff(uuid,integer), public.qa_legacy_plaid_checkout(uuid,uuid) to service_role;
 `;
 
 const data = result => {
@@ -169,5 +224,89 @@ test('paid Plaid automation commits stop on consent expiry, paid expiry, and ver
       assert.equal(data(await sync(item, null, 'available')).applied, true);
       assert.equal((await current(item)).initial_history_complete, true);
     }
+  }, signal, { fixtureSql, serviceAccess: true });
+});
+
+test('commissioning preserves audited existing banks until first paid coverage and never restores those grants', {
+  skip: !process.env.MINTEA_LOCAL_LEDGER_PG_BIN || !process.env.MINTEA_LOCAL_LEDGER_POSTGREST,
+}, async () => {
+  const signal = AbortSignal.timeout(120_000);
+  await withLedgerFixture(async ({ client, readers: { owner, member, outsider }, service }) => {
+    const rpc = (name, args) => service.rpc(name, args).abortSignal(signal);
+    const household = async reader => ({ p_household_id: data(await client(reader).from('profiles').select('household_id')
+      .eq('id', reader.id).single()).household_id });
+    const home = await household(owner);
+    const createLink = async (reader, scope = home) => {
+      const p_item_id = data(await rpc('qa_plaid_automation_item', { p_owner_id: reader.id, p_sandbox: false, p_setup: false }));
+      data(await rpc('qa_legacy_plaid_link', { p_item_id }));
+      return { ...scope, p_item_id };
+    };
+    const budget = item => rpc('read_plaid_automation_budget_v1', item).then(data);
+    const sync = (item, start, next) => rpc('apply_reviewed_plaid_transaction_sync_with_history', {
+      ...item, p_start_cursor: start, p_next_cursor: next, p_started_at: new Date().toISOString(),
+      p_accounts: [], p_changes: [], p_removed: [], p_initial_history_complete: true,
+    }).single();
+    const enroll = days => rpc('qa_legacy_plaid_enroll', { ...home, p_days: days });
+    const fund = slots => rpc('qa_legacy_plaid_fund', { ...home, p_carried: slots }).then(data);
+    await fund(1);
+    const [legacy, memberBank] = await Promise.all([createLink(owner), createLink(member)]);
+    assert.equal(await budget(legacy), null);
+    assert.equal((await enroll(null)).error?.code, '23514');
+    assert.equal(await budget(legacy), null);
+    assert.equal((await enroll(7)).error?.code, '23514');
+    await fund(2);
+    assert.equal((await enroll(35)).error?.code, '23514');
+    data(await enroll(7));
+
+    const newBank = await createLink(owner);
+    assert.equal(await budget(newBank), 0);
+    paused(await sync(newBank, null, 'not-authorized'));
+    assert.ok(await budget(legacy) > 0);
+    assert.ok(await budget(memberBank) > 0);
+    assert.equal(data(await sync(legacy, null, 'legacy')).applied, true);
+    const startedAt = data(await rpc('begin_plaid_balance_observation', { ...legacy, p_realtime: false }));
+    const observed = data(await rpc('apply_plaid_cached_balance_observation', {
+      ...legacy, p_started_at: startedAt,
+      p_accounts: [{ plaid_account_id: 'fixture-bank-account', currency: 'USD', current_cents: 1234 }],
+    }).single());
+    assert.equal(observed.applied, true);
+    assert.equal(observed.accounts_updated, 1);
+    const bankScope = { ...home, p_owner_id: owner.id, p_session_id: owner.session, p_aal: 'aal1' };
+    assert.equal(data(await rpc('claim_plaid_live_link_v3', { ...bankScope, p_allow_pilot: true }).single()).admitted, false);
+    data(await rpc('qa_legacy_plaid_replace_membership', { p_user_id: member.id }));
+    assert.equal(await budget(memberBank), 0);
+    paused(await sync(memberBank, null, 'stale-membership'));
+
+    const checkout = data(await rpc('qa_legacy_plaid_checkout', { ...home, p_owner_id: owner.id }));
+    const now = Date.now();
+    const event = {
+      ...checkout, p_source: 'stripe', p_environment: 'production', p_lineage: randomUUID(),
+      p_restore_id: null, p_cadence: 'monthly', p_purchased_at: new Date(now - 5000).toISOString(), p_grace_through: null,
+    };
+    const settle = (status, offset, end, closed = false) => rpc('apply_verified_connect_event', {
+      ...event, p_event_id: randomUUID(), p_status: status, p_verified_at: new Date(now + offset).toISOString(),
+      p_paid_through: end, p_provider_closed: closed,
+    }).then(data);
+    assert.equal(await settle('pending', 0, null), true);
+    assert.ok(await budget(legacy) > 0);
+    assert.equal(await settle('active', 1000, new Date(now + 86_400_000).toISOString()), true);
+    assert.equal(data(await sync(legacy, 'legacy', 'paid')).applied, true);
+    assert.equal(await settle('refunded', 2000, null, true), true);
+    assert.equal(await budget(legacy), 0);
+    paused(await sync(legacy, 'paid', 'cannot-fall-back'));
+
+    const cutoverHome = await household(outsider);
+    const nearingCutoff = await createLink(outsider, cutoverHome);
+    data(await rpc('qa_legacy_plaid_fund', { ...cutoverHome, p_carried: 1 }));
+    data(await rpc('qa_legacy_plaid_enroll', { ...cutoverHome, p_days: 7 }));
+    assert.ok(await budget(nearingCutoff) > 0);
+    assert.equal((await rpc('qa_legacy_plaid_set_cutoff', { ...cutoverHome, p_seconds: 8 * 86400 })).error?.code, '23514');
+    const entered = data(await rpc('qa_plaid_automation_writer_calls'));
+    data(await rpc('qa_legacy_plaid_set_cutoff', { ...cutoverHome, p_seconds: 1 }));
+    paused(await sync(nearingCutoff, null, 'expires-in-writer'));
+    assert.equal(data(await rpc('qa_plaid_automation_writer_calls')), entered + 1);
+    assert.equal(await budget(nearingCutoff), 0);
+    assert.equal(data(await service.from('plaid_items').select('transactions_cursor')
+      .eq('id', nearingCutoff.p_item_id).single()).transactions_cursor, null);
   }, signal, { fixtureSql, serviceAccess: true });
 });

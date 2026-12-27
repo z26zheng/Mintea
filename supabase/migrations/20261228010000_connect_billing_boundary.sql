@@ -6,7 +6,8 @@ revoke all on schema mintea_billing from public, anon, authenticated, service_ro
 create table mintea_billing.policy (
   household_id uuid primary key references public.households(id) on delete cascade,
   checkout_enabled boolean not null default false,
-  funded_through timestamptz check (isfinite(funded_through))
+  funded_through timestamptz check (isfinite(funded_through)),
+  legacy_automation_through timestamptz check (isfinite(legacy_automation_through))
 );
 
 create function mintea_billing.keep_policy()
@@ -29,6 +30,10 @@ begin
   if new.household_id is distinct from old.household_id then
     raise exception 'The Connect billing policy cannot change households' using errcode = '23514';
   end if;
+  if new.legacy_automation_through is not null and (old.legacy_automation_through is null
+      or new.legacy_automation_through > old.legacy_automation_through) then
+    raise exception 'The existing bank transition cannot be extended' using errcode = '23514';
+  end if;
   return new;
 end;
 $$;
@@ -36,6 +41,54 @@ create trigger connect_keep_billing_policy before insert or update or delete on 
   for each row execute function mintea_billing.keep_policy();
 create trigger connect_keep_billing_policy_on_truncate before truncate on mintea_billing.policy
   for each statement execute function mintea_billing.keep_policy();
+
+-- Carry only the existing bank authorizations that the operator funded for
+-- the transition. A new Item or a new household membership cannot use them.
+create table mintea_billing.legacy_automation_items (
+  item_id uuid primary key references public.plaid_items(id) on delete cascade,
+  household_id uuid not null references mintea_billing.policy(household_id) on delete cascade,
+  owner_id uuid not null references auth.users(id) on delete cascade,
+  membership_token uuid not null
+);
+create index connect_legacy_automation_household on mintea_billing.legacy_automation_items(household_id);
+alter table mintea_billing.legacy_automation_items enable row level security;
+
+create function mintea_billing.capture_legacy_automation_items()
+returns trigger language plpgsql set search_path = '' as $$
+declare
+  item_count integer;
+  checked_at timestamptz;
+begin
+  insert into mintea_billing.legacy_automation_items (item_id, household_id, owner_id, membership_token)
+    select i.id, i.household_id, i.owner_user_id, member.membership_token from public.plaid_items i
+    join public.households h on h.id = i.household_id and h.plaid_environment = 'production'
+    join public.profiles profile on profile.id = i.owner_user_id and profile.household_id = i.household_id
+    join public.household_members member on member.user_id = i.owner_user_id and member.household_id = i.household_id
+      and member.role in ('owner','member')
+    join public.plaid_item_secrets secret on secret.item_id = i.id and nullif(secret.access_token, '') is not null
+    where i.household_id = new.household_id and i.plaid_environment = 'production'
+      and i.disconnect_requested_at is null and i.status <> 'revoked'
+      and not exists (select 1 from public.account_deletion_requests deletion where deletion.user_id = i.owner_user_id);
+  get diagnostics item_count = row_count;
+  if item_count = 0 and new.legacy_automation_through is null then return new; end if;
+
+  perform 1 from mintea_connect.policy p where p.household_id = new.household_id and p.enabled for share;
+  if found then
+    checked_at := clock_timestamp();
+    perform 1 from mintea_connect.provider_windows w
+      where w.household_id = new.household_id and w.starts_at <= checked_at and w.ends_at > checked_at
+        and item_count between 1 and w.carried_slots and new.legacy_automation_through > checked_at
+        and new.legacy_automation_through <= w.ends_at and new.legacy_automation_through <= new.funded_through
+        and mintea_connect.window_evidence_is_consistent(w)
+      for share;
+    if found then return new; end if;
+  end if;
+  raise exception 'Fund the existing bank transition before Connect opt-in' using errcode = '23514';
+end;
+$$;
+
+create trigger connect_capture_legacy_automation after insert on mintea_billing.policy
+  for each row execute function mintea_billing.capture_legacy_automation_items();
 
 create table mintea_billing.budget (
   singleton boolean primary key default true check (singleton),
@@ -217,6 +270,23 @@ returns timestamptz language sql volatile set search_path = '' as $$
     and mintea_billing.is_managed(h.id)
     and not exists (select 1 from public.account_deletion_requests d where d.user_id = p.id
       or (d.household_id = h.id and d.outcome = 'household-deleted' and d.database_completed_at is null));
+$$;
+
+create function mintea_billing.bank_automation_ends_at(p_household_id uuid, p_item_id uuid)
+returns timestamptz language sql volatile set search_path = '' as $$
+  select coalesce(mintea_billing.coverage_ends_at(p_household_id), (
+    select least(p.legacy_automation_through, p.funded_through) from mintea_billing.legacy_automation_items grant_item
+    join mintea_billing.policy p on p.household_id = grant_item.household_id
+    join public.plaid_items i on i.id = grant_item.item_id and i.household_id = grant_item.household_id
+      and i.owner_user_id = grant_item.owner_id
+    join public.profiles profile on profile.id = i.owner_user_id and profile.household_id = i.household_id
+    join public.household_members member on member.user_id = i.owner_user_id and member.household_id = i.household_id
+      and member.membership_token = grant_item.membership_token and member.role in ('owner','member')
+    where grant_item.household_id = p_household_id and grant_item.item_id = p_item_id
+      and p.legacy_automation_through > clock_timestamp() and p.funded_through > clock_timestamp()
+      and not exists (select 1 from public.account_deletion_requests d where d.user_id = i.owner_user_id
+        or (d.household_id = p_household_id and d.outcome = 'household-deleted' and d.database_completed_at is null))
+  ));
 $$;
 
 create function mintea_billing.current_membership(
@@ -808,6 +878,9 @@ begin
     if existing_end is not null and (not existing or
         mintea_billing.subscription_end(subscription.status, subscription.paid_through, subscription.grace_through)
           is distinct from existing_end) then return false; end if;
+    -- The household has entered paid service. A lapse or payer departure can
+    -- never reopen the earlier authorization, even before its old deadline.
+    delete from mintea_billing.legacy_automation_items grant_item where grant_item.household_id = subject.household_id;
   end if;
 
   insert into mintea_billing.events values (event_key, snapshot);

@@ -155,12 +155,24 @@ release, reviewers, gates, evidence references and the decision.
    opening month. The fictional example intentionally fails.
 2. With all sales off, identify only consenting production pilot households.
    Review each [bank window and pilot limit](PLAID_PILOT_BUDGET.md).
-   In the private owner schema, opt in under `mintea_billing.policy` with
-   `checkout_enabled=false` and a verified `funded_through` date. A policy
-   places that household under paid automation controls until deletion.
-   Preserve and reconcile existing bank service before changing its scope.
-   Fund both Link and exchange for every possible slot, legacy work, the
-   household and service balance limits and all overlapping UTC months.
+   Fund both Link and exchange for every possible slot, ongoing bank service,
+   the household and service balance limits and all overlapping UTC months.
+   Before opting in a household with an existing connection, reconcile its
+   current Production Items and outstanding Link or exchange work. Enable its
+   bank policy and record the active provider window with the verified carried
+   slots. Include the entire pre-payment transition in the funded legacy work.
+   In the private owner schema, insert `mintea_billing.policy` with
+   `checkout_enabled=false` and the verified `funded_through` date. For a
+   household with existing active Items, include `legacy_automation_through`
+   at opt-in. Choose an approved cutoff within the funded provider window
+   that covers the expected first settlement. Leave it unset for households
+   without existing connections. Confirm the captured Items match the reviewed
+   inventory. The opt-in requires funded carried capacity for existing Items.
+   Through that cutoff, existing Items on their original memberships can keep
+   syncing transactions and cached balances. New Links and current-balance
+   checks require paid access. The first verified paid coverage permanently
+   ends the temporary authorization. Check unresolved payments before the
+   cutoff and contact affected households if their bank sync will pause.
 3. Generate `node scripts/pricing.mjs --sql-connect-snapshot`. Run it
    read-only on the intended deployment. Save `connect_budget_snapshot` in
    the shape from `node scripts/pricing.mjs --example-connect-budget`.

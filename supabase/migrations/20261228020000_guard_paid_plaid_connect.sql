@@ -561,7 +561,7 @@ begin
   if not exists (select 1 from mintea_connect.policy p where p.household_id = p_household_id and p.enabled) then
     return 0;
   end if;
-  coverage_end := mintea_billing.coverage_ends_at(p_household_id);
+  coverage_end := mintea_billing.bank_automation_ends_at(p_household_id, p_item_id);
   if coverage_end is null then return 0; end if;
   -- Plaid does not always supply a consent deadline. Honor known dates
   -- without changing explicit repair or grandfathered and Sandbox work.

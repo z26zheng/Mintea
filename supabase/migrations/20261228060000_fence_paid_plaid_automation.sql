@@ -16,7 +16,7 @@ create function mintea_connect.assert_plaid_automation_coverage(p_household_id u
 returns void language plpgsql set search_path = '' as $$
 begin
   if not exists (select 1 from mintea_connect.policy p where p.household_id = p_household_id and p.enabled)
-    or mintea_billing.coverage_ends_at(p_household_id) is null
+    or coalesce(mintea_billing.bank_automation_ends_at(p_household_id, p_item_id) <= clock_timestamp(), true)
     or exists (select 1 from public.plaid_items i where i.id = p_item_id and i.household_id = p_household_id
       and i.consent_expires_at <= clock_timestamp()) then
     raise exception 'Bank refresh is paused' using errcode = 'MPC01';
@@ -47,6 +47,13 @@ begin
     where subject.household_id = p_household_id
     order by subject.id for share of subject, profile, member nowait;
 
+  perform 1 from mintea_billing.legacy_automation_items grant_item
+    join public.profiles profile on profile.id = grant_item.owner_id and profile.household_id = grant_item.household_id
+    join public.household_members member on member.user_id = profile.id and member.household_id = grant_item.household_id
+      and member.membership_token = grant_item.membership_token
+    where grant_item.household_id = p_household_id and grant_item.item_id = p_item_id
+    for share of profile, member nowait;
+
   perform 1 from public.plaid_items i where i.id = p_item_id and i.household_id = p_household_id
     and i.disconnect_requested_at is null and i.status <> 'revoked' for update;
   if not found then return false; end if;
@@ -69,12 +76,12 @@ create function public.apply_reviewed_plaid_transaction_sync(
 returns table (applied boolean, added integer, modified integer, removed integer, accounts_imported integer, review_required boolean)
 language plpgsql security definer set search_path = '' as $$
 declare
-  paid boolean := mintea_connect.lock_plaid_automation_commit(p_item_id, p_household_id);
+  managed boolean := mintea_connect.lock_plaid_automation_commit(p_item_id, p_household_id);
   result record;
 begin
   select * into strict result from mintea_connect.apply_reviewed_plaid_transaction_sync(
     p_item_id, p_household_id, p_start_cursor, p_next_cursor, p_started_at, p_accounts, p_changes, p_removed);
-  if paid then perform mintea_connect.assert_plaid_automation_coverage(p_household_id, p_item_id); end if;
+  if managed then perform mintea_connect.assert_plaid_automation_coverage(p_household_id, p_item_id); end if;
   return query select result.applied, result.added, result.modified, result.removed, result.accounts_imported, result.review_required;
 end;
 $$;
@@ -107,17 +114,17 @@ create function public.apply_plaid_balance_observation(
 returns table (applied boolean, accounts_updated integer)
 language plpgsql security definer set search_path = '' as $$
 declare
-  paid boolean := false;
+  managed boolean := false;
   result record;
 begin
   -- The explicitly claimed current-balance action owns its lease, coverage
   -- and final receipt in finish_connect_balance.
   if p_realtime is false then
-    paid := mintea_connect.lock_plaid_automation_commit(p_item_id, p_household_id);
+    managed := mintea_connect.lock_plaid_automation_commit(p_item_id, p_household_id);
   end if;
   select * into strict result from mintea_connect.apply_plaid_balance_observation(
     p_item_id, p_household_id, p_started_at, p_realtime, p_accounts);
-  if paid then perform mintea_connect.assert_plaid_automation_coverage(p_household_id, p_item_id); end if;
+  if managed then perform mintea_connect.assert_plaid_automation_coverage(p_household_id, p_item_id); end if;
   return query select result.applied, result.accounts_updated;
 end;
 $$;
@@ -130,12 +137,12 @@ create function public.finish_plaid_setup(
 returns table (accounts_linked integer, accounts_imported integer, setup_pending boolean, institution_name text)
 language plpgsql security definer set search_path = '' as $$
 declare
-  paid boolean := mintea_connect.lock_plaid_automation_commit(p_item_id, p_household_id);
+  managed boolean := mintea_connect.lock_plaid_automation_commit(p_item_id, p_household_id);
   result record;
 begin
   select * into strict result from mintea_connect.finish_plaid_setup(p_item_id, p_household_id, p_owner_id, p_accounts,
     p_institution_id, p_institution_name, p_institution_logo, p_expected_updated_at);
-  if paid then perform mintea_connect.assert_plaid_automation_coverage(p_household_id, p_item_id); end if;
+  if managed then perform mintea_connect.assert_plaid_automation_coverage(p_household_id, p_item_id); end if;
   return query select result.accounts_linked, result.accounts_imported, result.setup_pending, result.institution_name;
 end;
 $$;
