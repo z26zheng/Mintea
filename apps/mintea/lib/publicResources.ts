@@ -29,7 +29,7 @@ export type PublicResourceKind = keyof typeof publicResources;
 export const publicContactCopy = {
   help: { heading: 'Account support', description: 'Email for help with sign-in or other account questions.' },
   privacy: { heading: 'Privacy contact', description: 'Email about Mintea’s privacy practices or your personal data. Mintea uses your address and message to respond.' },
-  'delete-account': { heading: 'Help with account deletion', description: 'Email for private help with your deletion request if you can’t sign in or finish.' },
+  'delete-account': { heading: 'Request account deletion by email', description: 'If you can’t sign in or finish the review, email this address to request deletion of your Mintea account.' },
 } satisfies Record<PublicResourceKind, { heading: string; description: string }>;
 
 export const publicContactSafety = 'Keep passwords, verification codes and financial details out of email.';

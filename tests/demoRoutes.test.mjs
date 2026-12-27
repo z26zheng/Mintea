@@ -1089,7 +1089,7 @@ test('the signed-out public guides show the configured contact on web and native
     for (const [screen, heading, privacyPolicy] of [
       [createElement(Guide, { kind: 'help' }), 'Account support'],
       [createElement(Guide, { kind: 'privacy' }), 'Privacy contact', true],
-      [createElement(DeleteAccount), 'Help with account deletion'],
+      [createElement(DeleteAccount), 'Request account deletion by email'],
     ]) {
       const html = renderToStaticMarkup(screen);
       if (privacyPolicy) assert.match(html, /<h1>Privacy <p>policy<\/p><\/h1>/);
@@ -1100,6 +1100,7 @@ test('the signed-out public guides show the configured contact on web and native
       assert.ok(html.includes(`<h2>${heading}</h2>`));
       assert.match(html, /Published by Fixture &amp; Company/);
       assert.match(html, /help\+mintea@example\.test/);
+      if (heading === 'Request account deletion by email') assert.match(html, /email this address to request deletion of your Mintea account/);
       if (platform === 'web') assert.match(html, /href="mailto:help%2Bmintea@example\.test"/);
       else assert.match(html, /Open email app/);
     }

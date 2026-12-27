@@ -455,6 +455,7 @@ const privacy: readonly GuideTopic[] = [
     aliases: 'ask mintea ai local private search scenarios plan savings goals',
     paragraphs: [
       'Ask Mintea works with the activity the app loads for you. Its supported questions are answered on this device. Help searches also run here.',
+      'When you search Activity or Account activity while signed in, Mintea sends your search text to Supabase to find matching transactions. Saving an Activity search stores its filters and search text in your account.',
       'Appearance and Overview preferences stay on this device. Device-only planning uses a temporary workspace, with an option to remember it in secure storage in the mobile apps. Synced goals are stored online. A goal is visible to Family only if you share it.',
     ], command: 'reports',
   },
@@ -523,7 +524,7 @@ const privacy: readonly GuideTopic[] = [
       'In a solo household, deletion removes your sign-in and household records. If others remain, the Family keeps its shared history and other members’ data. Mintea removes your own private records, including private credit history, bill requests and uploaded receipts, and disconnects your bank connections.',
       'If others remain in the household, the review may ask you to resolve shared accounts or make another member an owner first. It also shows any provider cleanup that must finish before deletion can continue.',
       'To proceed, type DELETE and choose Delete permanently. This cannot be undone. If interrupted, sign back in with the same account and use Check account deletion status when shown.',
-      'You can start from the public Delete account page in a browser, even if you removed the app. If you still can’t sign in or finish, use the private support contact on that page when shown. Deleting the app alone leaves your account in place.',
+      'You can start from the public Delete account page in a browser, even if you removed the app. If you can’t sign in or finish the review, you can request account deletion by email using the address on that page when shown. Deleting the app alone leaves your account in place.',
     ], command: 'access-settings',
   },
 ];

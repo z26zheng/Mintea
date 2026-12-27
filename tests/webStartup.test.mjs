@@ -227,7 +227,7 @@ test('static public pages use escaped build-time publisher details and a blank s
     EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'help+mintea@publisher.example.test',
   };
   const pages = [
-    ['help', 'Account support'], ['privacy', 'Privacy contact'], ['delete-account', 'Help with account deletion'],
+    ['help', 'Account support'], ['privacy', 'Privacy contact'], ['delete-account', 'Request account deletion by email'],
   ];
   const decorate = (env) => execFileSync(process.execPath, ['--experimental-strip-types', metadataInjector], { cwd, env });
   const resource = (slug) => readFileSync(join(cwd, 'dist', 'static', 'resources', `${slug}.html`), 'utf8');
@@ -269,6 +269,8 @@ test('static public pages use escaped build-time publisher details and a blank s
     assert.doesNotMatch(html, /[?&](?:subject|body|bcc)=/i);
     assert.doesNotMatch(html, /id="about"/);
   }
+  assert.match(resource('delete-account'), /email this address to request deletion of your Mintea account/);
+  assert.match(resource('privacy'), /search Activity or Account activity while signed in.*sends your search text to Supabase/);
 
   for (const overrides of [
     { EXPO_NO_CLIENT_ENV_VARS: '1' },
