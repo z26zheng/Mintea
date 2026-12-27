@@ -360,11 +360,28 @@ legal organization and developer display name in their respective fields.
 On December 27, Apple was still processing the organization application.
 Google Play matched the same entity and added a separate organization
 payments profile. Both contact mailboxes passed verification. Play
-Console received the state-issued certificate and showed **Submitted**
-for the organization. The authorized representative completes personal
-verification directly with Google. Confirm the final account status,
-contact verification and publishing access in the console before uploading.
+Console showed **Submitted** for the organization certificate and
+**Trader** in account details. Google is reviewing the representative's
+identity. Phone verification and **Create app** were unavailable at this
+check. Resume from the existing organization account, without repeating
+the application, declaration or payment.
 Keep all identity documents and verification links outside this repository.
+
+#### Verify the organization website
+
+1. In **Developer account → Account details**, check that the organization
+   and website match the approved publisher and public web origin.
+2. Use the intended owner's [Search Console](https://search.google.com/search-console)
+   account. Check for an existing property before adding the domain.
+   For a new domain proof, add Google's TXT value as a separate root
+   record. Preserve existing verification and email records. Leave the
+   proof in DNS to retain ownership.
+3. Confirm ownership in Search Console. Return to Play Console and check
+   whether the website is already verified. If needed, send one verification
+   request and have the verified owner approve the matching association.
+4. Check the website status again in Play Console. A saved URL, DNS record
+   or pending association alone does not establish Play verification.
+   Independently [check the public pages](#public-urls) before submitting.
 
 Google publishes an organization’s developer email and telephone number.
 Use the approved public contact line and verify it in Play Console.
@@ -413,6 +430,6 @@ reached both named aliases. Outbound replies from the support address
 still need verification.
 
 - **Apple organization.** Confirm the eligible entity and authorized Account Holder, D-U-N-S record (with Apple's government exception), two-factor Apple Account, domain email, functional public website and authority to sign the agreement. Apple uses the verified legal entity name as the seller name. Its current standard membership is USD 99 per year or the regional equivalent. Review guidelines 5.1.1(ix) and 3.2.1(viii) on financial services and money-management submissions. Confirm any licensing or publisher obligations for Mintea's actual services with the publisher before claiming an exemption or submitting. [Apple organization enrollment](https://developer.apple.com/programs/enroll/) · [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/)
-- **Google organization.** Use an Organization account for the proposed financial app. Verify the linked organization payments profile against the same legal entity and business address in the D&B record. Use **Mintea** for the app name and the verified organization name for the public developer display name. Check which organization details Play will display publicly. The 12 continuously opted-in testers for 14 days requirement is for new personal developer accounts covered by Google's testing rule. Complete the applicable verification and production-access requirements for the account actually used. [Account types](https://support.google.com/googleplay/android-developer/answer/13634885?hl=en) · [Console requirements](https://support.google.com/googleplay/android-developer/answer/10788890?hl=en) · [Personal account testing](https://support.google.com/googleplay/android-developer/answer/14151465?hl=en)
+- **Google organization.** Use the existing Organization account. Verify the linked organization payments profile against the same legal entity and business address in the D&B record. Keep **Mintea** as the app name and the accepted developer display name on the account. Check which organization details Play will display publicly. The 12 continuously opted-in testers for 14 days requirement is for new personal developer accounts covered by Google's testing rule. Complete the applicable verification and production-access requirements for the account actually used. [Account types](https://support.google.com/googleplay/android-developer/answer/13634885?hl=en) · [Console requirements](https://support.google.com/googleplay/android-developer/answer/10788890?hl=en) · [Personal account testing](https://support.google.com/googleplay/android-developer/answer/14151465?hl=en)
 - **Signed artifacts.** Verify the exact App Store-signed device build and Play-signed release configuration, including package IDs, SDK targets, version/build numbers, production backend binding and required widget signing. At this check Apple requires Xcode 26 and the iOS 26 SDK or later. Play requires Android 16/API 36 for new standard Android submissions, which the source config targets. Confirm requirements and dates again when submitting. Complete exact-build internal review and the deferred physical-device checks before public submission. [Apple submission requirements](https://developer.apple.com/news/upcoming-requirements/) · [Play target API requirements](https://support.google.com/googleplay/android-developer/answer/11926878?hl=en) · [Store build procedure](STORE_BUILDS.md)
 - **Listing and declarations.** Publish and test the URL destinations. Preview the display name, publisher, copyright and public contacts. Supply accurate phone and iPad screenshots for Apple and the required screenshots and feature graphic for Play. Complete age rating, target audience, encryption/export compliance, and the data and financial declarations. Set distribution to Free and confirm the console has no purchase products attached to this release. A broader territory or enabled financial feature requires another review of the applicable platform and legal obligations. [Apple version fields](https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information/) · [Play App content](https://support.google.com/googleplay/android-developer/answer/9859455?hl=en)

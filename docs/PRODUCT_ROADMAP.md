@@ -19,8 +19,9 @@ The bill partner acknowledged an inquiry. No staffed service is active.
 Plaid remains the only automatic bank feed. [Coverage checks](INSTITUTION_COVERAGE.md)
 
 **When can I install it?** Apple is reviewing the organization. Google
-Play verified the contact mailboxes and received the organization
-certificate. The representative’s identity check is a separate step.
+Play verified the contact mailboxes, received the organization
+certificate and saved the Trader declaration. Google is reviewing the
+representative’s identity. Phone verification and app creation are locked.
 Both stores still need signed builds and approval. Preview and simulator
 checks are tracked separately in the [mobile plan](IOS_ANDROID_PLAN.md).
 
