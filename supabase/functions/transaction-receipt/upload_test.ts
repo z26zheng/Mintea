@@ -3,12 +3,13 @@ import { handler } from '../_shared/http.ts';
 import type { Caller } from '../_shared/supabase.ts';
 import { uploadReceipt } from './upload.ts';
 
-function fixture({ initialError, recoveryError, phase = 'uploading', mark = true, removalError }: {
+function fixture({ initialError, recoveryError, phase = 'uploading', mark = true, removalError, legacy = false }: {
   initialError?: string;
   recoveryError?: string;
   phase?: 'uploading' | 'available';
   mark?: boolean;
   removalError?: 'storage' | 'database';
+  legacy?: boolean;
 } = {}) {
   const receiptId = 'synthetic-receipt';
   const events: string[] = [];
@@ -23,6 +24,9 @@ function fixture({ initialError, recoveryError, phase = 'uploading', mark = true
           data: { receipt_id: receiptId, phase: initial ? 'reserved' : phase }, error: null,
         } };
       }
+      if (name === 'reserve_transaction_receipt') {
+        return { data: initialError ? null : receiptId, error: initialError ? { code: initialError } : null };
+      }
       if (name === 'mark_transaction_receipt_for_removal') return { data: mark, error: null };
       assert.equal(name, 'finish_transaction_receipt_removal');
       return { error: removalError === 'database' ? new Error('Private fixture information') : null };
@@ -36,7 +40,7 @@ function fixture({ initialError, recoveryError, phase = 'uploading', mark = true
     }) },
   } as unknown as Caller['admin'];
   const caller = { userId: 'synthetic-user', householdId: 'synthetic-household', admin };
-  const run = () => handler((req) => uploadReceipt(req, caller, 'synthetic-transaction', 'synthetic-request'))(
+  const run = () => handler((req) => uploadReceipt(req, caller, 'synthetic-transaction', legacy ? null : 'synthetic-request'))(
     new Request('https://receipt.example.test', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' },
       body: Uint8Array.of(0xff, 0xd8, 0xff, 0) }),
   );
@@ -75,6 +79,27 @@ Deno.test('gallery upload recovery recognizes a request retired by completed rem
   const response = await run();
   assert.equal(response.status, 409);
   assert.deepEqual(await response.json(), retired);
+  assert.deepEqual(events, ['reserve_transaction_receipt_upload_v2', 'upload', 'reserve_transaction_receipt_upload_v2']);
+});
+
+Deno.test('a capacity rejection pauses a new gallery or legacy upload before touching Storage', async () => {
+  for (const legacy of [false, true]) {
+    const { events, run } = fixture({ initialError: 'MTR02', legacy });
+    const response = await run();
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), {
+      code: 'receipt_upload_paused',
+      error: 'Adding new receipt attachments is paused. You can still open existing receipts.',
+    });
+    assert.deepEqual(events, [legacy ? 'reserve_transaction_receipt' : 'reserve_transaction_receipt_upload_v2']);
+  }
+});
+
+Deno.test('a capacity response during recovery keeps an earlier upload unconfirmed', async () => {
+  const { events, run } = fixture({ recoveryError: 'MTR02' });
+  const response = await run();
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: 'Receipt status could not be confirmed. Refresh before trying again.' });
   assert.deepEqual(events, ['reserve_transaction_receipt_upload_v2', 'upload', 'reserve_transaction_receipt_upload_v2']);
 });
 

@@ -7,6 +7,11 @@ const retiredUpload = () => json({
   error: 'The upload was cleared. Choose Save receipt to start a new upload.',
 }, 409);
 
+const pausedUpload = () => json({
+  code: 'receipt_upload_paused',
+  error: 'Adding new receipt attachments is paused. You can still open existing receipts.',
+}, 503);
+
 type Reservation = { receipt_id: string; phase: 'available' | 'uploading' | 'deleting' | 'reserved' };
 
 export async function uploadReceipt(
@@ -30,6 +35,7 @@ export async function uploadReceipt(
     const { data, error } = await reserveGallery(galleryRequest);
     if (error?.code === 'P0002') throw new HttpError(404, 'Transaction not found.');
     if (error?.code === 'MTR01') return retiredUpload();
+    if (error?.code === 'MTR02') return pausedUpload();
     if (error?.code === '40001') throw new HttpError(409, 'Choose the receipt again before uploading.');
     if (error || !data) throw new HttpError(503, 'Could not start the receipt upload. Try again.');
     if (data.phase === 'available') return json({ receiptId: data.receipt_id });
@@ -42,6 +48,7 @@ export async function uploadReceipt(
     const { data, error } = await admin.rpc('reserve_transaction_receipt', scope);
     if (error?.code === '23505') throw new HttpError(409, 'Remove the existing receipt before adding another.');
     if (error?.code === 'P0002') throw new HttpError(404, 'Transaction not found.');
+    if (error?.code === 'MTR02') return pausedUpload();
     if (error || typeof data !== 'string') throw new HttpError(503, 'Could not start the receipt upload. Try again.');
     receiptId = data;
   }

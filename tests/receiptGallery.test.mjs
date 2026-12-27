@@ -55,7 +55,7 @@ function entryControl(elements) {
 }
 
 function gallery({ initiallyAdding = false, read, chooseFile, prepare = async () => ({}), download, remove, list, document,
-  ownsReceipt = true, platform = 'ios', items = [], openSettings = async () => {}, protection, uploadFile } = {}) {
+  ownsReceipt = true, platform = 'ios', items = [], openSettings = async () => {}, protection, uploadFile, canEnterReceiptItems } = {}) {
   const state = [];
   const frames = new Map();
   let frameId = 0;
@@ -264,7 +264,8 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
       index = 0;
       effects = [];
       mutations.length = 0;
-      const scene = TransactionReceipt({ initiallyAdding, transactionId: 'fixture', scanTarget, scanCategoryStatus, onClose: () => { closed++; } });
+      const scene = TransactionReceipt({ initiallyAdding, transactionId: 'fixture', scanTarget, scanCategoryStatus, canEnterReceiptItems,
+        onClose: () => { closed++; } });
       const dialog = !protection || protection.ready ? scene.props.children : scene.props.fallback(protection.retry);
       const elements = renderedElements(dialog);
       const preview = elements.find(({ type }) => type.name === 'Preview');
@@ -1389,6 +1390,66 @@ const retiredUploadResponse = () => Response.json({
   error: 'The upload was cleared. Choose Save receipt to start a new upload.',
 }, { status: 409 });
 
+const pausedUploadResponse = () => Response.json({
+  code: 'receipt_upload_paused',
+  error: 'Private fixture detail',
+}, { status: 503 });
+
+test('paused uploads keep the file and manual price entry available, and the reader can open existing receipts', async () => {
+  const view = gallery({ platform: 'web', initiallyAdding: true, items: [savedReceipt], canEnterReceiptItems: true,
+    uploadFile: () => failedReceiptUpload(new FunctionsHttpError(pausedUploadResponse())) });
+  view.connect();
+  await view.render()('Button', 'Choose a file').onPress();
+  const firstSave = view.render()('Button', 'Save receipt');
+  firstSave.onPress();
+  await flush();
+
+  const paused = view.render();
+  assert.equal(paused('ErrorNotice').message,
+    'Adding new receipt attachments is paused. You can still open existing receipts. Your selected file is still here.');
+  assert.match(paused.textContent(), /fixture.jpg/);
+  assert.match(paused.textContent(), /Calculate from receipt under Actions to enter prices by hand/);
+  assert.equal(paused('Button', 'Save receipt'), undefined);
+  assert.equal(paused('Button', 'Try saving again').disabled, false);
+  assert.equal(view.uploadRequests.length, 1);
+
+  paused('Button', 'Back to receipts').onPress();
+  view.render()('Button', 'Discard selection').onPress();
+  view.render()('Button', 'Open').onPress();
+  await flush();
+  firstSave.onPress();
+  assert.equal(view.uploadRequests.length, 1);
+  assert.deepEqual(view.calls.at(-1), ['download', savedReceipt.id]);
+});
+
+test('a paused file can be scanned and explicitly retried with the same request or used without attachment', async () => {
+  const applied = [];
+  const target = { ...purchase, onApply: (items) => applied.push(items) };
+  const view = gallery({ platform: 'android', initiallyAdding: true, read: async () => teaScan,
+    uploadFile: () => failedReceiptUpload(new FunctionsHttpError(pausedUploadResponse())) });
+  view.connect();
+  await view.render(target)('Button', 'Choose a photo').onPress();
+  view.render(target)('Button', 'Save receipt').onPress();
+  await flush();
+  const paused = view.render(target);
+  assert.match(paused.textContent(), /read item prices on this device and review them without attaching the file/);
+  paused('Button', 'Read item prices on this device').onPress();
+  await flush();
+
+  const reviewing = view.render(target);
+  assert.equal(reviewing('ReceiptPasteReview').sourcePicture, sourcePicture);
+  assert.match(reviewing('ErrorNotice').message, /paused.*Your selected file and item edits are still here/);
+  assert.equal(view.uploadRequests.length, 1, 'reading and reviewing a file stays local');
+  reviewing('Button', 'Try saving again').onPress();
+  await flush();
+  assert.equal(view.uploadRequests.length, 2);
+  assert.deepEqual(view.calls[3], view.calls[1], 'a pause does not retire the upload request');
+  const edited = [{ name: 'Iced tea', price: '7.25' }];
+  view.render(target)('ReceiptPasteReview').onApply(edited);
+  assert.deepEqual(applied, [edited]);
+  assert.equal(view.uploadRequests.length, 2, 'applying item prices does not upload an attachment');
+});
+
 test('a confirmed retired request starts a fresh upload only on Save and keeps the price review', async () => {
   const applied = [];
   const target = { ...purchase, onApply: (items) => applied.push(items) };
@@ -1485,6 +1546,7 @@ test('receipt review shows known recovery instructions and replaces private or u
       'Choose the receipt again before uploading.'],
 
     [Response.json({ code: 'receipt_upload_retired', error: 'Private fixture detail' }, { status: 403 }), fallback],
+    [Response.json({ code: 'receipt_upload_paused', error: 'Private fixture detail' }, { status: 409 }), fallback],
     [Response.json({ error: 'Receipt files can be up to 5 MB.' }, { status: 413 }), 'Receipt files can be up to 5 MB.'],
   ];
   for (const [response, message] of responses) {
