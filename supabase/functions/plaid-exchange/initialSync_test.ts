@@ -41,7 +41,7 @@ async function fixture(run: (worker: ReturnType<typeof workerFixture>) => Promis
 
 function workerFixture({
   waitUntil = 'available', slowAccounts = false, historyPending = false, resuming = false,
-  attachAvailable = true, claimAvailable = true, itemAvailable = true, sessionAllowed = true,
+  attachAvailable = true, claimAvailable = true, itemAvailable = true, sessionAllowed = true, secretRows,
 }: {
   waitUntil?: 'available' | 'absent' | 'throws';
   slowAccounts?: boolean;
@@ -50,6 +50,7 @@ function workerFixture({
   attachAvailable?: boolean;
   claimAvailable?: boolean;
   itemAvailable?: boolean;
+  secretRows?: number;
   sessionAllowed?: boolean;
 } = {}) {
   assert.ok(exchange && refresh);
@@ -125,7 +126,8 @@ function workerFixture({
         assert.equal(query.get('status'), 'neq.revoked');
         assert.equal(query.get('disconnect_requested_at'), 'is.null');
         assert.equal(query.get('transactions_cursor'), 'is.null');
-        return Response.json(itemAvailable ? [item] : []);
+        return Response.json(itemAvailable ? [secretRows === undefined ? item :
+          { ...item, plaid_item_secrets: Array(secretRows).fill(item.plaid_item_secrets) }] : []);
       }
       const headers = new Headers(init?.headers);
       return Response.json(headers.get('accept') === 'application/vnd.pgrst.object+json' ? item : [item]);
@@ -275,4 +277,17 @@ Deno.test('pending initial history releases the lease and stays recoverable thro
     assert.notEqual(worker.claims[0].p_lease_id, worker.claims[1].p_lease_id);
     assert.equal(worker.finishes[1].p_succeeded, true);
   }, { historyPending: true });
+});
+
+Deno.test('the first import accepts a single related row and rejects missing or ambiguous credentials', async () => {
+  for (const secretRows of [0, 1, 2]) {
+    await fixture(async (worker) => {
+      assert.equal((await worker.exchange(optIn)).status, 200);
+      await Promise.all(worker.jobs);
+      assert.equal(worker.finishes[0].p_succeeded, secretRows === 1);
+      assert.deepEqual(worker.providerPaths, secretRows === 1
+        ? ['/item/public_token/exchange', '/accounts/get', '/transactions/sync']
+        : ['/item/public_token/exchange']);
+    }, { secretRows });
+  }
 });

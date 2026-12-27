@@ -15,6 +15,24 @@ statement-wide currency notice needs a corrected export before review.
 A purchase with a memo such as “Pending” still goes through normal row
 review. [Review a bank statement](#review-a-bank-statement)
 
+## Start without a bank
+
+Creating a Mintea household does not create a Plaid developer account.
+Start with a file, a manual account or a budget. On first setup the
+client checks saved bank connections when the user opens bank options.
+Only the separate **Connect a bank with Plaid** action starts Link.
+One approved Mintea integration serves people identified by their
+individual Mintea IDs. Each person authorizes their own connection.
+
+After a successful exchange, the new client can leave the first import
+running on the server. The app confirms the saved connection separately
+from accounts and transactions. It rechecks saved rows for up to one
+minute and offers **Retry sync** if setup remains incomplete. Switching
+sessions stops the observation. A late retry of the same exchange does
+not launch another provider job. An older worker can still finish in
+the foreground. If a worker stops, use [refresh recovery](../PLAID_BALANCE_COSTS.md#separate-reading-data-from-contacting-a-bank)
+on the existing connection.
+
 ## Choose a Plaid profile
 
 After switching Mintea accounts on a shared device, Plaid may remember

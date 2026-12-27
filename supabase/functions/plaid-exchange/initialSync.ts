@@ -6,7 +6,7 @@ import { syncTransactions } from '../_shared/sync.ts';
 
 type InitialItem = {
   setup_pending: boolean;
-  plaid_item_secrets: { access_token: string } | null;
+  plaid_item_secrets: { access_token: string } | { access_token: string }[] | null;
 };
 
 async function completeInitialSync(caller: Caller, itemId: string, environment: PlaidEnvironment) {
@@ -26,7 +26,9 @@ async function completeInitialSync(caller: Caller, itemId: string, environment: 
       .eq('plaid_environment', environment).neq('status', 'revoked').is('disconnect_requested_at', null)
       .is('transactions_cursor', null).abortSignal(signal).maybeSingle<InitialItem>();
     if (error) throw error;
-    const accessToken = item?.plaid_item_secrets?.access_token;
+    const secrets = item?.plaid_item_secrets;
+    const secret = Array.isArray(secrets) ? (secrets.length === 1 ? secrets[0] : null) : secrets;
+    const accessToken = secret?.access_token;
     if (!item || !accessToken || signal.aborted) return;
 
     const context = { id: itemId, householdId, accessToken, plaidEnvironment: environment, cursor: null };
