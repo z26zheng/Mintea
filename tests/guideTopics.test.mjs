@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { guideResults, guides, guideTopic } from '../apps/mintea/lib/guideTopics.ts';
 import { deletionSections, getPublicSupportContact, publicContactCopy } from '../apps/mintea/lib/publicResources.ts';
-import { searchSettings } from '../apps/mintea/components/settings/settingsCatalog.ts';
+import { resolveSettingsTask, searchSettings } from '../apps/mintea/components/settings/settingsCatalog.ts';
 import { searchWorkspaceCommands, submittedSearchResult, workspaceCommands } from '../apps/mintea/lib/workspaceCommands.ts';
 
 test('help finds common tasks, including privacy questions, using only published text', () => {
@@ -32,9 +32,9 @@ test('help finds common tasks, including privacy questions, using only published
   assert.equal(guideResults('privacy', '  '), guides.privacy);
 });
 
-test('pricing searches open the free-use answer in Help on web and mobile', () => {
-  const href = { pathname: '/help', params: { topic: 'pricing' } };
-  const topic = guideTopic('help', href.params.topic);
+test('pricing searches open Household plan in Settings and retain a free-use answer in Help', () => {
+  const href = { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'household-plan' } };
+  const topic = guideTopic('help', 'pricing');
   assert.equal(topic.title, 'How much does Mintea cost?');
   for (const query of ['pricing', 'Mintea pricing', 'what is free', 'What’s free in Mintea?',
     'Is Mintea free to use?', topic.title, 'do I need to pay to use Mintea', 'Can I use Mintea without paying?',
@@ -44,7 +44,8 @@ test('pricing searches open the free-use answer in Help on web and mobile', () =
     'What’s my Mintea plan?', 'Does Mintea renew automatically?', 'Am I paying for Mintea?',
     'How do I cancel my Mintea subscription?', 'Mintea billing', 'How can I cancel my Mintea trial?',
     'Billing', 'my billing details', 'billing settings', 'plan and billing', 'How do I manage billing?',
-    'Stop my Mintea subscription', 'End my Mintea subscription', 'cancel my Mintea membership']) {
+    'Stop my Mintea subscription', 'End my Mintea subscription', 'cancel my Mintea membership',
+    'Household plan', 'Mintea Connect', 'Restore purchase']) {
     assert.equal(guideResults('help', query)[0], topic, query);
     assert.equal(guideResults('help', query, false)[0], topic, query);
     for (const native of [false, true]) {
@@ -52,16 +53,17 @@ test('pricing searches open the free-use answer in Help on web and mobile', () =
       assert.deepEqual(search(query)[0]?.href, href, query);
       assert.deepEqual(submittedSearchResult(query, '', 0, [], search)?.href, href, query);
       const result = searchSettings(query, native)[0];
-      assert.equal(result?.label, 'Mintea Free', query);
+      assert.equal(result?.label, 'Household plan', query);
       assert.equal(result?.section, 'profile', query);
-      assert.deepEqual(result?.path, href, query);
+      assert.equal(result?.topic, href.params.task, query);
+      assert.equal(resolveSettingsTask(result.section, result.topic, native), 'household-plan');
     }
   }
   const answer = topic.paragraphs.join(' ');
-  assert.match(answer, /no Mintea trial, recurring charge or subscription to cancel/);
+  assert.match(answer, /Mintea Free without a trial or recurring charge/);
   assert.match(answer, /Family members can sign in separately and choose which accounts to share/);
   assert.match(answer, /Manage that subscription directly with SimpleFIN/);
-  assert.match(answer, /free to use today.*When signups are open.*without a payment card/);
+  assert.match(answer, /When signups are open.*without a payment card/);
   assert.match(answer, /Manual accounts, statement imports, budgets, bills, savings goals, reports and data exports are included/);
   assert.match(answer, /record transactions, add memos and tags, create categories, split purchases and track net worth for free/);
   assert.match(answer, /In Overview, choose Import statements or Add manual account.*Download or Export transactions.*CSV, OFX, QFX, QBO or CAMT\.053.*review the entries before saving/);
@@ -164,8 +166,8 @@ test('bill and bank cost searches keep their existing results', () => {
       'Manage bank connections', 'transaction rules', 'billing error', 'billing cycle', 'cancel my subscription',
       'Cancel my internet subscription', 'phone bill', 'SimpleFIN billing']) {
       assert.ok(!guideResults('help', query).some(({ id }) => id === 'pricing'), query);
-      assert.ok(!searchWorkspaceCommands(query, native).some(({ id }) => id === 'pricing-guide'), query);
-      assert.ok(!searchSettings(query, native).some(({ id }) => id === 'mintea-free'), query);
+      assert.ok(!searchWorkspaceCommands(query, native).some(({ id }) => id === 'household-plan'), query);
+      assert.ok(!searchSettings(query, native).some(({ id }) => id === 'household-plan'), query);
     }
   }
 });
