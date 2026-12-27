@@ -187,6 +187,38 @@ Cleaning delivery evidence leaves in-app history intact.
    stops the affected channel for investigation. Never collect opens,
    customer inbox contents or links to measure engagement.
 
+### Check mail volume
+
+Run [the mail health report](../../scripts/notification-email-health.sql)
+in a fresh private operator connection after the Family email upgrade.
+It opens a read-only transaction and returns a single row of counts and
+queue age. It must fail for app roles. Keep results in a private operational
+review. The report requires no customer address, message, link or account ID
+in the output.
+
+- **Frequency.** Both violation counts should be zero. Each new optional
+  message in the last 168 hours is checked against that person's previous
+  reservations, including the prior week. Two attempts with the same
+  provider key count as one message. A retry moves the earlier message’s
+  cutoff. Imported reservations count toward the limit but are excluded
+  from new sends. Pause optional email on a violation.
+- **Access and recovery.** Check open jobs, oldest age, held jobs and
+  provider replies still unconfirmed after 15 minutes. Investigate an
+  overdue security event with support. Check the original provider
+  request before retrying. A hold can reflect suppression or a changed
+  membership. It never authorizes a different address or a second key.
+- **Feedback.** Hard bounces and complaints count when recorded, even for
+  earlier messages. Link use counts consumed one-click links from recent
+  handoffs. It cannot measure all preference changes. Failed and suppressed
+  rows reflect the most recent state of each retained delivery. Account
+  deletion and cleanup can remove evidence.
+- **Capacity.** Compare the provider’s actual daily and monthly usage with
+  the remaining quota before enabling optional mail. Reserve room for signup,
+  recovery, resends, account changes and Family access first. If the reserve
+  is uncertain, leave optional delivery paused. This report covers Mintea’s
+  optional and Family queues only. Provider handoffs do not prove delivery
+  or include Auth, financial providers or support mail.
+
 ### Follow a bill reminder
 
 After marking an alert read, open its destination while the inbox refreshes.

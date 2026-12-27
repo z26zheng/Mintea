@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { asUser, home, member, owner, rows, scenario } from './support/household.mjs';
 
@@ -35,6 +36,74 @@ const reserve = async (db, id, token, user = owner, attempt = 1, email = address
 const unsubscribe = async (db, token) =>
   (await rows(db, 'select public.unsubscribe_notification_email($1) as ok', [token]))[0].ok;
 const stop = (db, token) => asWorker(db, () => unsubscribe(db, token));
+
+test('the mail health report detects rolling breaches without exporting readers, links or errors', () =>
+  scenario(async db => {
+    const sql = readFileSync(new URL('../scripts/notification-email-health.sql', import.meta.url), 'utf8');
+    const report = async () => {
+      const output = (await db.exec(sql)).flatMap(result => result.rows);
+      assert.equal(output.length, 1);
+      assert.deepEqual(Object.keys(output[0]), ['notification_email_health']);
+      const totals = output[0].notification_email_health;
+      assert.ok(Object.values(totals).every(value => value === null || Number.isSafeInteger(value)));
+      return totals;
+    };
+    assert.match(sql, /begin read only;/);
+    assert.match(sql, /set local row_security = off;/);
+    for (const role of ['authenticated', 'anon', 'service_role']) {
+      await db.exec('set role ' + role);
+      try { await assert.rejects(report(), { code: '42501' }); }
+      finally { await db.exec('rollback; reset role'); }
+    }
+    await optIn(db);
+    const empty = await report();
+    assert.equal(empty.oldest_open_access_minutes, null);
+    assert.ok(Object.values(empty).every(value => value === null || value === 0));
+    const first = await prepare(db);
+    assert.equal(await reserve(db, first, digest(1)), 'ready');
+    await db.query("update public.notification_deliveries set attempts = 2 where id = $1", [first]);
+    assert.equal(await reserve(db, first, digest(1), owner, 2), 'ready');
+    const shift = async hours => db.query(`update mintea_mail.handoffs set
+      first_at = first_at - $1 * interval '1 hour', last_at = last_at - $1 * interval '1 hour'
+      where recipient_id = $2`, [hours, owner]);
+    for (const [hours, number] of [[24, 2], [24, 3], [120, 4]]) {
+      await shift(hours);
+      assert.equal(await reserve(db, await prepare(db), digest(number)), 'ready');
+    }
+    const other = await prepare(db, member);
+    assert.equal(await reserve(db, other, digest(5), member), 'ready');
+    assert.equal(await stop(db, digest(5)), true);
+    assert.deepEqual(await rows(db, 'select status from public.notification_deliveries where id = $1', [other]),
+      [{ status: 'suppressed' }]);
+    await db.query(`update mintea_mail.handoffs set bounced_at = now(), complained_at = now()
+      where delivery_id = $1`, [first]);
+    for (const reason of ['Shared alert email limit reached', 'Sensitive free text']) {
+      const suppressed = await prepare(db);
+      await db.query("update public.notification_deliveries set status = 'suppressed', last_error = $2 where id = $1",
+        [suppressed, reason]);
+    }
+    await db.query(`select mintea_mail.queue_access($1,$2,membership_token,'role','Private event')
+      from public.household_members where user_id = $2`, [home, member]);
+    const [job] = await rows(db, 'select id from mintea_mail.access_outbox');
+    await db.query("select public.begin_access_notice_handoff($1,$2,$3,'role',1,$4,$5)",
+      [job.id, member, home, addresses[member], digest(20)]);
+    const before = await report();
+    assert.deepEqual(before, {
+      optional_first_handoffs_24h: 2, optional_first_handoffs_168h: 4, access_first_handoffs_168h: 1,
+      optional_24h_violations_in_168h: 0, optional_168h_violations_in_168h: 0,
+      optional_links_used_from_168h: 1, unconfirmed_over_15m_in_168h: 2,
+      hard_bounces_168h: 1, complaints_168h: 1, access_held: 0, access_open: 1,
+      oldest_open_access_minutes: 0, optional_failed_rows_168h: 0, optional_limited_rows_168h: 1,
+      optional_other_suppressed_rows_168h: 2,
+    });
+    // Move one retry inside both boundaries without changing the first attempt.
+    // Its message is still counted once, even if its outbox row has disappeared.
+    await db.query("update mintea_mail.handoffs set last_at = last_at + interval '1 hour' where delivery_id = $1", [first]);
+    await db.query('delete from public.notification_deliveries where id = $1', [first]);
+    const after = await report();
+    assert.deepEqual(after, { ...before, optional_24h_violations_in_168h: 1,
+      optional_168h_violations_in_168h: 1, unconfirmed_over_15m_in_168h: 3 });
+  }));
 
 test('all alert topics share rolling ceilings per person, never per household or replaceable outbox row', () =>
   scenario(async db => {
