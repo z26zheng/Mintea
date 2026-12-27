@@ -57,7 +57,7 @@ export async function renderEmailGallery() {
   }));
   messages.push(
     { label: 'Welcome', ...welcomeEmail(fixtureOrigin) },
-    { label: 'Connection alert', ...notificationEmail(fixtureOrigin, '/settings') },
+    { label: 'Connection alert', ...notificationEmail(fixtureOrigin, '/settings?section=banks&task=connections') },
     { label: 'Budget update', ...notificationEmail(fixtureOrigin, '/budget') },
     { label: 'Family change', ...notificationEmail(fixtureOrigin, '/family') },
     { label: 'General alert', ...notificationEmail(fixtureOrigin) },

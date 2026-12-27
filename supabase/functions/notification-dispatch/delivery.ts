@@ -26,7 +26,7 @@ type NotificationRow = {
 };
 const MAX_ATTEMPTS = 5;
 const EMAIL_DESTINATIONS: Record<string, string> = {
-  'connection-health': '/settings',
+  'connection-health': '/settings?section=banks&task=connections',
   budget: '/budget',
   'family-membership': '/family',
 };

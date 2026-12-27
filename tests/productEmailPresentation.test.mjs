@@ -8,12 +8,12 @@ const site = 'https://accounts.example.com';
 const messages = [
   { email: welcomeEmail(site), title: 'Welcome to Mintea', preview: 'A simple way to get started.', action: 'Open Mintea', path: '/' },
   ...[
-    ['/budget', 'Review this month’s budget', 'Open budget'],
-    ['/family', 'Review Family access', 'Review Family'],
-    ['/settings', 'Check your connections', 'Review connections'],
-    ['/notifications', 'Review your latest alert', 'Open Alerts'],
-  ].map(([path, title, action]) => ({ email: notificationEmail(site, path), subject: 'You have a Mintea alert',
-    title, preview: 'Sign in to Mintea to see the details.', action, path })),
+    ['/budget', 'Open budget'],
+    ['/family', 'Review Family'],
+    ['/settings?section=banks&task=connections', 'Review connections'],
+    ['/notifications', 'Open Alerts'],
+  ].map(([path, action]) => ({ email: notificationEmail(site, path), title: 'You have a Mintea alert',
+    preview: 'Sign in to Mintea to review the details and decide what to do next. For your privacy, names, balances and transactions stay in the app.', action, path })),
   { email: weeklyReviewEmail(site), title: 'Your Mintea weekly review is ready', preview: 'Open Mintea to see your latest review.',
     action: 'Open weekly review', path: '/review' },
 ];
@@ -45,6 +45,12 @@ test('product mail has fixed notification previews and equivalent actions and co
     const nodes = [...elements(parse(email.html))];
     const find = tag => nodes.filter(node => node.tagName === tag);
     assert.equal(email.subject, subject);
+    if (title === 'You have a Mintea alert') {
+      assert.doesNotMatch(email.text.slice(0, 160), /family|budget|connection/i);
+      assert.doesNotMatch(email.html.slice(0, email.html.indexOf('</h1>')), /family changed|budget|connections/i);
+    }
+    if (path !== '/') assert.match(email.text, /Unsubscribe option stops all alert emails enabled/);
+    if (path === '/family') assert.match(email.text, /Membership in your Family changed/);
     assert.deepEqual(find('title').map(text), [title]);
     assert.deepEqual(find('h1').map(text), [title]);
     const [preheader] = nodes.filter(node => attr(node, 'aria-hidden') === 'true');

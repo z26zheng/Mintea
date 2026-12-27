@@ -290,13 +290,14 @@ test('notification email uses fixed copy and only known authenticated destinatio
   const site = 'https://mintea.example.com';
   const fallback = notificationEmail(site);
   for (const [destination, label] of [['/budget','Open budget'], ['/family','Review Family'],
-    ['/settings','Review connections'], ['/notifications','Open Alerts']]) {
+    ['/settings?section=banks&task=connections','Review connections'], ['/notifications','Open Alerts']]) {
     const email = notificationEmail(site, destination);
     assert.equal(email.subject, 'You have a Mintea alert');
-    assert.ok(email.html.includes(`href="${site}${destination}"`));
+    assert.ok(email.html.includes(`href="${site}${destination.replaceAll('&', '&amp;')}"`));
     assert.ok(email.text.includes(`${label}: ${site}${destination}`));
   }
-  for (const destination of ['/budget?account=private', '/family#private', '//elsewhere.example.com/notifications',
+  for (const destination of ['/settings', '/settings?section=banks&task=connections&redirect=/private',
+    '/budget?account=private', '/family#private', '//elsewhere.example.com/notifications',
     'https://elsewhere.example.com/notifications', 'javascript:alert(1)', '/private/$87.50']) {
     assert.deepEqual(notificationEmail(site, destination), fallback);
   }
