@@ -303,7 +303,10 @@ function NewTransaction() {
   const transferSource = ownedManual.find((account) =>
     account.id === transferAccountId && (!expectedTransferCurrency || account.currency === expectedTransferCurrency));
   const source = isTransfer ? transferSource : eligible.find((account) => account.id === transactionAccountId);
-  const skipRulesAccountId = !isTransfer && eligibleManualRuleAccount(source, ownerId) ? source.id : null;
+  // A single-sided entry can also carry a transfer category. The server
+  // already excludes that category from rules and rejects a skip flag.
+  const skipRulesAccountId = !isTransfer && categoryGroup?.type !== 'transfer' &&
+    eligibleManualRuleAccount(source, ownerId) ? source.id : null;
   const skipSavedRules = skipRulesAccountId !== null && skipRulesAccountId === skipRulesAccount;
   const transferDestinations = source ? ownedManual.filter((account) =>
     account.id !== source.id && account.currency === source.currency,

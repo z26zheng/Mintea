@@ -1894,6 +1894,31 @@ test('the rule exception is scoped to the selected eligible manual account and e
   }
 });
 
+test('choosing a transfer category on a purchase or deposit omits even a previously checked rule exception', () => {
+  const transfer = { id: 'payment', name: 'Card payment', system_key: null };
+  const label = 'Skip saved rules for this entry';
+  for (const os of ['web', 'ios', 'android']) {
+    for (const entryKind of ['expense', 'income']) {
+      const screen = draftScreen(os, { link: 'checking', entryKind,
+        categoryGroups: [{ type: 'transfer', categories: [transfer] }] });
+      fillRecording(screen)('Pressable', label).onPress();
+      assert.equal(screen.render()('Pressable', label).accessibilityState.checked, true);
+      screen.render()('PickerField', 'Category (optional)').onPress();
+      const picker = screen.render()('CategoryPicker');
+      picker.onSelect(transfer);
+      picker.onClose();
+      const form = screen.render();
+      assert.equal(form('Pressable', label), undefined);
+      form('Header').onSave();
+      assert.equal(screen.requests.length, 1);
+      const { input } = screen.requests[0];
+      assert.equal(input.kind, entryKind);
+      assert.equal(input.categoryId, transfer.id);
+      assert.equal(Object.hasOwn(input, 'skipSavedRules'), false);
+    }
+  }
+});
+
 test('an older server rejects the exception without discarding the draft or silently applying rules', () => {
   const screen = draftScreen('web', { link: 'checking' });
   const label = 'Skip saved rules for this entry';

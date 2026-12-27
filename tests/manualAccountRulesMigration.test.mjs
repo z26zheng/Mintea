@@ -291,6 +291,11 @@ test('a capture exception keeps the receipt choice, leaves the rule active and a
     assert.equal(saved.needs_review, false);
     assert.deepEqual(saved.tags, [explicitTag]);
     assert.deepEqual(await getEntry(db, (await capture(db, 'after-skip')).transaction_id), entry);
+    for (const kind of ['income', 'expense']) {
+      const payment = await capture(db, 'transfer-category-' + kind, { kind, category: transferCategory });
+      assert.equal(payment.counterpart_id, null);
+      assert.deepEqual(await getEntry(db, payment.transaction_id), { ...unchanged, category_id: transferCategory });
+    }
 
     for (const ineligible of [
       { account: shared, visibility: 'family' }, { account: linked }, { kind: 'transfer', counterpart: card },
