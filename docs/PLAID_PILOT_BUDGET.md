@@ -68,3 +68,41 @@ Use provider evidence for provider-side quota, already-issued tokens, recurring
 subscriptions, repair charges, and activity from another project or credential
 holder. The local [recurring exposure snapshot](BANK_COST_RECONCILIATION.md) can
 help reconcile those counts with the provider.
+
+## Rehearse the private Connect seat guard
+
+The [seat migration](../supabase/migrations/20261227170000_guard_connect_pilot_seats.sql)
+adds an optional second cap to the existing pilot. It creates no participating
+households and grants no entitlement. Keep enrollment off pending approval of
+provider terms, verified store coverage and funding for Items beyond the two
+included logins. Continue to budget the outbound Link and exchange units above.
+
+For a disposable rehearsal, use an owner session to add a paused policy row
+for the fictional household. Record a verified provider window with exact
+start and end timestamps and the carried login count. Include active or
+unsettled Items, provider-only exposure, and all carry-in charges for that
+window, including any removed before the snapshot. Review each successor
+after its preceding cutoff, using that exact cutoff as its start. There is
+no automatic rollover. A record
+may increase its carried count, and cannot reduce charges or change its dates.
+
+Link checks that a seat is available without claiming the next exchange's
+seat. Each fresh exchange charges one of the two seats in the same transaction
+as its funded provider unit and lease. Even a canceled or failed fresh exchange
+keeps its charge through that window. Deploy both deadline-aware Edge workers
+before opting in and let any earlier enrollment requests finish while enrollment
+is off. The workers count claim transit and processing against the
+dispatch allowance and stop before the cutoff, with time reserved for the
+provider timeout. If a fresh exchange reaches this limit before dispatch, its
+lease closes without refunding the provider unit or seat. Exact retries,
+saved recovery and disconnect use the existing paths.
+
+Compare the reviewed carry with
+`mintea_connect.inventory_slots(household_id, starts_at)` in the owner session.
+This is a read-only lower bound that includes unresolved exchange receipts and
+durable scoped removal evidence. A confirmed removal remains charged in its
+window even after local deletion. It can release carry in a later window while
+local disconnect finalization is still pending. Reconcile provider-only exposure
+and older removals without scoped timestamps against provider records. Admission
+stops if the policy is paused, the window is unavailable, or local exposure
+exceeds reviewed carry plus charged exchanges.

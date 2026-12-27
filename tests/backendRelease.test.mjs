@@ -116,6 +116,8 @@ const receiptBudgetRelease = '20261227150000';
 const receiptBudgetMigration = 'supabase/migrations/20261227150000_limit_receipt_storage.sql';
 const adjacentCsvRelease = '20261227160000';
 const adjacentCsvMigration = 'supabase/migrations/20261227160000_review_adjacent_csv_postings.sql';
+const connectSeatsRelease = '20261227170000';
+const connectSeatsMigration = 'supabase/migrations/20261227170000_guard_connect_pilot_seats.sql';
 const csvMatcherRpc = 'mintea_statement_import.review_csv_rows(uuid,text,jsonb,boolean,integer[],integer[],integer[],integer[])';
 const cachedBalanceObservationRpc = 'public.apply_plaid_cached_balance_observation(uuid,uuid,timestamptz,jsonb)';
 const propertyEstimateRpc = 'public.claim_rentcast_estimate(uuid,uuid,uuid,text,text,uuid,timestamptz)';
@@ -401,9 +403,24 @@ test('the release check verifies the production Plaid connection pilot without r
     const oldReserve = readFileSync(plaidPilotMigration, 'utf8')
       .match(/create function mintea_plaid_pilot\.reserve\([\s\S]*?\$\$;/)[0]
       .replace('create function', 'create or replace function');
+    const oldBegin = readFileSync(plaidPilotMigration, 'utf8')
+      .match(/create function mintea_plaid_pilot\.begin_exchange\([\s\S]*?\$\$;/)[0]
+      .replace('create function', 'create or replace function');
+    await db.exec('begin');
+    try {
+      await db.exec(readFileSync(pilotAdmissionMigration, 'utf8').split('do $release$')[0]);
+      await db.exec(oldBegin);
+      await db.query('delete from supabase_migrations.schema_migrations where version = $1', [connectSeatsRelease]);
+      await db.query('update mintea_deploy.backend set contract = $1', [adjacentCsvRelease]);
+      assert.equal((await read()).plaid_pilot_guard, true);
+    } finally {
+      await db.exec('rollback');
+    }
     await db.exec('begin');
     try {
       await db.exec(oldReserve);
+      await db.exec(oldBegin);
+      await db.query('delete from supabase_migrations.schema_migrations where version = $1', [connectSeatsRelease]);
       await db.query('delete from supabase_migrations.schema_migrations where version = $1', [pilotAdmissionRelease]);
       await db.query('update mintea_deploy.backend set contract = $1', [cachedCoverageRelease]);
       const previous = await read();
@@ -417,6 +434,8 @@ test('the release check verifies the production Plaid connection pilot without r
     for (const [drift, exchangeChanged = false] of [
       [`delete from supabase_migrations.schema_migrations where version = '${plaidPilotRelease}'`, true],
       [`delete from supabase_migrations.schema_migrations where version = '${pilotAdmissionRelease}'`],
+      [`delete from supabase_migrations.schema_migrations where version = '${connectSeatsRelease}'`],
+      [`update mintea_deploy.backend set contract = '${adjacentCsvRelease}'`],
       [`update mintea_deploy.backend set contract = '${cachedCoverageRelease}'`],
       [`update mintea_deploy.backend set contract = '${balanceCostRelease}'`],
       [`do $drift$ begin
@@ -424,7 +443,8 @@ test('the release check verifies the production Plaid connection pilot without r
       end; $drift$`, true],
       [oldReserve],
       [`do $drift$ begin
-        execute replace(pg_get_functiondef('${reservePlaidPilot}'::regprocedure), 'then 2 else 1', 'then 1 else 1');
+        execute replace(pg_get_functiondef('mintea_plaid_pilot.reserve_with_deadline(uuid,uuid,text,boolean)'::regprocedure),
+          'then 2 else 1', 'then 1 else 1');
       end; $drift$`],
       [`alter function ${beginPlaidPilotExchange} security definer`],
       [`alter function ${claimPlaidPilotLinkRpc} reset search_path`],
@@ -445,6 +465,23 @@ test('the release check verifies the production Plaid connection pilot without r
       ['alter table mintea_plaid_pilot.receipts disable row level security'],
       ['create policy extra on mintea_plaid_pilot.receipts for select using (true)'],
       ['drop index mintea_plaid_pilot.plaid_pilot_receipts_household'],
+      ['grant usage on schema mintea_connect to service_role'],
+      ['grant execute on function mintea_connect.allow_reservation(uuid,text,boolean) to service_role'],
+      ['alter table mintea_connect.provider_windows disable trigger connect_keep_provider_window'],
+      ['alter table mintea_connect.policy disable row level security'],
+      ['alter table mintea_connect.policy alter column enabled set default true'],
+      ['alter table mintea_connect.provider_windows alter column exchanges drop default'],
+      ['alter table mintea_connect.provider_windows alter column exchanges drop not null'],
+      ['alter table mintea_connect.provider_windows alter column carried_slots type bigint'],
+      ['alter table mintea_connect.provider_windows drop constraint provider_windows_exchanges_check'],
+      [`alter table mintea_connect.provider_windows drop constraint provider_windows_exchanges_check,
+        add constraint provider_windows_exchanges_check check (exchanges between 0 and 2) not valid`],
+      ['alter table mintea_connect.provider_windows drop constraint provider_windows_household_id_fkey'],
+      [`alter table mintea_connect.provider_windows drop constraint provider_windows_household_id_fkey,
+        add foreign key (household_id) references mintea_connect.policy(household_id) not valid`],
+      ['alter table mintea_plaid_escrow.removed_items disable trigger connect_record_retired_item'],
+      ['alter table public.plaid_exchange_requests disable trigger connect_record_retired_exchange'],
+      ['grant execute on function public.claim_plaid_pilot_link_v2(uuid,uuid,uuid,text) to anon'],
     ]) {
       await db.exec('begin');
       try {
@@ -689,7 +726,7 @@ test('each deployed Edge entry point has exactly one release probe', () => {
 });
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, adjacentCsvRelease);
+  assert.equal(release, connectSeatsRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -742,7 +779,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
     simplefinRecheckRelease + '@' + revision, simplefinOverlapRelease + '@' + revision, simplefinStopRelease + '@' + revision,
     balanceCostRelease + '@' + revision, plaidPilotRelease + '@' + revision, manualRuleRelease + '@' + revision,
     propertyEstimateRelease + '@' + revision, cachedCoverageRelease + '@' + revision, pilotAdmissionRelease + '@' + revision,
-    skipCaptureRelease + '@' + revision, release, release + '@' + 'a'.repeat(40)]) {
+    skipCaptureRelease + '@' + revision, adjacentCsvRelease + '@' + revision, release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
   }
@@ -916,11 +953,12 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         simplefinLedgerLockRelease, versionedUndoRelease, scheduleReviewRelease, plannedOutcomeRelease, rateRelease, suggestionRelease,
         suggestionLockRelease, simplefinOverlapRelease, finalReturnCheckRelease, pendingFactsRelease, legacySavingsReturnRelease,
         simplefinReviewBindingRelease, creditSandboxRelease, simplefinStopRelease, balanceCostRelease, plaidPilotRelease, manualRuleRelease,
-        propertyEstimateRelease, cachedCoverageRelease, pilotAdmissionRelease, skipCaptureRelease, registrationRelease, receiptBudgetRelease, adjacentCsvRelease]) {
+        propertyEstimateRelease, cachedCoverageRelease, pilotAdmissionRelease, skipCaptureRelease, registrationRelease,
+        receiptBudgetRelease, adjacentCsvRelease, connectSeatsRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
-      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? receiptBudgetRelease : release,
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? adjacentCsvRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         registration_budget_guard: fail === 'missing-registration-result' ? undefined : fail !== 'missing-registration-guard',
         receipt_budget_guard: fail === 'missing-receipt-budget-result' ? undefined : fail !== 'missing-receipt-budget-guard',
@@ -1503,7 +1541,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= receiptBudgetRelease ? receiptBudgetRelease
+        const expected = step >= adjacentCsvRelease ? adjacentCsvRelease
+          : step >= receiptBudgetRelease ? receiptBudgetRelease
           : step >= registrationRelease ? registrationRelease
           : step >= skipCaptureRelease ? skipCaptureRelease
           : step >= pilotAdmissionRelease ? pilotAdmissionRelease
@@ -1710,6 +1749,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [skipCaptureRelease, registrationMigration, pilotAdmissionRelease],
           [registrationRelease, receiptBudgetMigration, skipCaptureRelease],
           [receiptBudgetRelease, adjacentCsvMigration, registrationRelease],
+          [adjacentCsvRelease, connectSeatsMigration, receiptBudgetRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {

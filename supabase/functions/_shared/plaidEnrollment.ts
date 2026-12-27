@@ -27,3 +27,11 @@ export function plaidEnrollmentPausedResponse(): Response {
   response.headers.set('Cache-Control', 'private, no-store');
   return response;
 }
+
+// Anchor the database's allowance to the instant before the claim request.
+// Time spent waiting for its reply counts against the dispatch window.
+export function plaidDispatchBefore(budgetMs: unknown, claimStartedAt: number): number | undefined {
+  if (budgetMs === null) return undefined;
+  if (typeof budgetMs !== 'number' || !Number.isSafeInteger(budgetMs) || budgetMs <= 0) return claimStartedAt;
+  return claimStartedAt + budgetMs;
+}

@@ -27,7 +27,7 @@ const recovery = load('plaid-exchange/recovery.ts', { '../_shared/http.ts': http
 const persist = load('plaid-exchange/persist.ts');
 
 function fixture(endpoint, { environment = 'production', readerId = owner, settings = {}, phase = 'fresh',
-  linkClaim = { data: true }, exchangeClaim = { data: { phase: 'paused', claim_id: null } }, linkFailure } = {}) {
+  linkClaim = { data: { admitted: true, dispatch_budget_ms: null } }, claimDelay = 0, exchangeClaim = { data: { phase: 'paused', claim_id: null } }, linkFailure } = {}) {
   let route;
   const calls = [];
   const settingsRead = [];
@@ -37,6 +37,7 @@ function fixture(endpoint, { environment = 'production', readerId = owner, setti
   };
   const admission = load('_shared/plaidEnrollment.ts', { './http.ts': http }, deno);
   const plaid = {
+    PlaidDispatchWindowClosed: class extends Error {},
     requireEnv(name) {
       assert.equal(name, 'SUPABASE_URL');
       return 'https://fixture.example.test';
@@ -59,10 +60,13 @@ function fixture(endpoint, { environment = 'production', readerId = owner, setti
         attach_plaid_exchange: { phase: 'saved', saved_item_id: itemId },
         finish_saved_plaid_exchange: [{ phase: 'saved', saved_item_id: itemId }],
       };
-      assert.ok(Object.hasOwn(outcomes, name) || name === 'claim_plaid_pilot_link' || name === 'claim_plaid_pilot_exchange');
-      const reply = name === 'claim_plaid_pilot_link' ? linkClaim :
-        name === 'claim_plaid_pilot_exchange' ? exchangeClaim : { data: outcomes[name] };
-      return Object.assign(Promise.resolve(reply), { single: async () => reply, abortSignal: async () => reply });
+      assert.ok(Object.hasOwn(outcomes, name) || name === 'claim_plaid_pilot_link_v2' || name === 'claim_plaid_pilot_exchange_v2');
+      const reply = name === 'claim_plaid_pilot_link_v2' ? linkClaim :
+        name === 'claim_plaid_pilot_exchange_v2' ? exchangeClaim : { data: outcomes[name] };
+      return Object.assign(Promise.resolve(reply), { single: async () => {
+        if (claimDelay && name === 'claim_plaid_pilot_link_v2') await new Promise(resolve => setTimeout(resolve, claimDelay));
+        return reply;
+      }, abortSignal: async () => reply });
     },
   };
   const modules = {
@@ -109,7 +113,7 @@ test('new production Link stays paused unless the verified caller matches the co
   const allowed = fixture('link-token', { settings: pilot });
   assert.equal((await allowed.send({})).status, 200);
   const [claim, dispatch] = allowed.calls;
-  assert.deepEqual(claim, { name: 'claim_plaid_pilot_link', args: {
+  assert.deepEqual(claim, { name: 'claim_plaid_pilot_link_v2', args: {
     p_owner_id: owner, p_household_id: 'current-household', p_session_id: 'current-session', p_aal: 'aal1',
   } });
   assert.equal(dispatch.path, '/link/token/create');
@@ -124,12 +128,24 @@ test('Production Link waits for a positive budget claim and does not retry a los
     const reply = await denied.send({});
     assert.equal(reply.status, 503);
     assert.deepEqual(await reply.json(), pause);
-    assert.deepEqual(denied.calls.map(({ name }) => name), ['claim_plaid_pilot_link']);
+    assert.deepEqual(denied.calls.map(({ name }) => name), ['claim_plaid_pilot_link_v2']);
   }
   t.mock.method(console, 'error', () => {});
   const lost = fixture('link-token', { settings: pilot, linkFailure: new Error('Synthetic reply lost') });
   assert.equal((await lost.send({})).status, 500);
-  assert.deepEqual(lost.calls.map(({ name, path }) => name ?? path), ['claim_plaid_pilot_link', '/link/token/create']);
+  assert.deepEqual(lost.calls.map(({ name, path }) => name ?? path), ['claim_plaid_pilot_link_v2', '/link/token/create']);
+});
+
+test('Production Link never dispatches with an expired or malformed budget', async () => {
+  for (const [budget, claimDelay] of [[0, 0], ['1000', 0], [undefined, 0], [1, 20]]) {
+    const worker = fixture('link-token', {
+      settings: pilot, linkClaim: { data: { admitted: true, dispatch_budget_ms: budget } }, claimDelay,
+    });
+    const response = await worker.send({});
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), pause);
+    assert.deepEqual(worker.calls.map(({ name }) => name), ['claim_plaid_pilot_link_v2']);
+  }
 });
 
 test('Sandbox Link and owner-verified production repair do not consult the enrollment setting', async () => {
@@ -163,7 +179,7 @@ test('production exchange exposes the same pause and preserves status and saved 
     const reply = await exhausted.send({ publicToken: 'synthetic-outstanding-public-token' });
     assert.equal(reply.status, 503);
     assert.deepEqual(await reply.json(), pause);
-    assert.deepEqual(exhausted.calls.map(({ name }) => name), ['begin_plaid_exchange', 'claim_plaid_pilot_exchange']);
+    assert.deepEqual(exhausted.calls.map(({ name }) => name), ['begin_plaid_exchange', 'claim_plaid_pilot_exchange_v2']);
     assert.deepEqual(exhausted.calls[0].args, exhausted.calls[1].args);
   }
 

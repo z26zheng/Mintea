@@ -2,6 +2,7 @@
 // call an operator function or obtain a provider credential during a deploy.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { connectSeatsApplied, connectSeatsGuard, connectSeatsMigration, connectSeatsRelease } from './connect-seats.mjs';
 
 const migration = '20261225081000_fence_plaid_exchange_cleanup.sql';
 const pilotRelease = '20261227080000';
@@ -168,8 +169,11 @@ export function plaidPilotGuard(migrationDigest) {
     const modes = returnsTable ? `array_fill('i'::pg_catalog."char", array[${inputs.split(',').length}]) || array['t', 't']::pg_catalog."char"[]` : 'null::pg_catalog."char"[]';
     const originalDigest = `'${migrationDigest(pilotMigration, name, schema)}'`;
     const digest = name === 'reserve'
-      ? `case when ${pilotAdmissionApplied} then '${migrationDigest(pilotAdmissionMigration, name, schema)}' else ${originalDigest} end`
-      : originalDigest;
+      ? `case when ${connectSeatsApplied} then '${migrationDigest(connectSeatsMigration, name, schema)}'
+        when ${pilotAdmissionApplied} then '${migrationDigest(pilotAdmissionMigration, name, schema)}' else ${originalDigest} end`
+      : name === 'begin_exchange'
+        ? `case when ${connectSeatsApplied} then '${migrationDigest(connectSeatsMigration, name, schema)}' else ${originalDigest} end`
+        : originalDigest;
     return `('${schema}.${name}(${inputs})', array[${names}], ${types}, ${modes}, '${language}',
       '${returnsTable ? 'record' : 'boolean'}'::regtype, ${returnsTable}, ${schema === 'public'},
       ${digest})`;
@@ -179,6 +183,8 @@ export function plaidPilotGuard(migrationDigest) {
   ${pilotApplied}
   and split_part(public.mintea_release_version(), '@', 1) >= '${pilotRelease}'
   and (${pilotAdmissionApplied}) = (split_part(public.mintea_release_version(), '@', 1) >= '${pilotAdmissionRelease}')
+  and (${connectSeatsApplied}) = (split_part(public.mintea_release_version(), '@', 1) >= '${connectSeatsRelease}')
+  and (not (${connectSeatsApplied}) or (${connectSeatsGuard(migrationDigest)}))
   and exists (
     select 1 from pg_catalog.pg_namespace n where n.nspname = '${pilotSchema}'
       and not exists (select 1 from ${pilotRoles} where has_schema_privilege(api.role, n.oid, 'USAGE, CREATE'))

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { runAccountDeletion } from './accountDeletion.ts';
-import { PlaidApiError, preparePlaidRequest, removePlaidAuthorization } from './plaid.ts';
+import { PlaidApiError, PlaidDispatchWindowClosed, preparePlaidRequest, removePlaidAuthorization } from './plaid.ts';
 import type { PlaidEnvironment } from './plaidEnvironment.ts';
 
 const fakeEnv: Record<string, string> = { PLAID_CLIENT_ID: 'fixture-client',
@@ -103,6 +103,13 @@ Deno.test('Plaid cancels before dispatch and applies the deadline to both header
     if (cancelFromCaller) queueMicrotask(() => controller.abort());
     await assert.rejects(pending, { name: 'PlaidTransportError', code: cancelFromCaller ? 'cancelled' : 'timeout' });
     assert.equal(bodyCancelled, true);
+  }
+});
+
+Deno.test('Plaid checks the live dispatch window immediately before fetch', async () => {
+  for (const path of ['/link/token/create', '/item/public_token/exchange']) {
+    const dispatch = prepare(path, {}, 'production', () => assert.fail('Expired admission reached the transport'));
+    await assert.rejects(dispatch(undefined, performance.now() - 1), PlaidDispatchWindowClosed);
   }
 });
 

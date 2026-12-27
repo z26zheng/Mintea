@@ -9,8 +9,8 @@
  *    re-authenticates the existing connection instead of creating a duplicate.
  */
 import { handler, HttpError, json, readJson } from '../_shared/http.ts';
-import { plaid, requireEnv } from '../_shared/plaid.ts';
-import { permitsNewPlaidEnrollment, plaidEnrollmentPausedResponse } from '../_shared/plaidEnrollment.ts';
+import { plaid, PlaidDispatchWindowClosed, requireEnv } from '../_shared/plaid.ts';
+import { permitsNewPlaidEnrollment, plaidDispatchBefore, plaidEnrollmentPausedResponse } from '../_shared/plaidEnrollment.ts';
 import {
   minteaAndroidPackageName,
   plaidCallbackReleaseHeaders,
@@ -144,21 +144,32 @@ Deno.serve(
     }
 
     const newLiveLink = !body.itemId && linkEnvironment === 'production';
+    let dispatchBefore: number | undefined;
     if (newLiveLink) {
       const session = await requireCallerSession(req, caller);
       req.signal.throwIfAborted();
-      const { data: reserved, error } = await caller.admin.rpc('claim_plaid_pilot_link', {
+      const claimStartedAt = performance.now();
+      const { data: claim, error } = await caller.admin.rpc('claim_plaid_pilot_link_v2', {
         p_owner_id: caller.userId, p_household_id: caller.householdId, ...session,
-      });
-      if (error || reserved !== true) return plaidEnrollmentPausedResponse();
+      }).single<{ admitted: boolean; dispatch_budget_ms: number | null }>();
+      if (error || claim?.admitted !== true) return plaidEnrollmentPausedResponse();
+      dispatchBefore = plaidDispatchBefore(claim.dispatch_budget_ms, claimStartedAt);
+      if (dispatchBefore !== undefined && performance.now() >= dispatchBefore) return plaidEnrollmentPausedResponse();
     }
 
-    const response = await plaid<LinkTokenCreateResponse>(
-      '/link/token/create',
-      { ...request, ...callback.plaid },
-      linkEnvironment,
-      newLiveLink ? req.signal : undefined,
-    );
+    let response: LinkTokenCreateResponse;
+    try {
+      response = await plaid<LinkTokenCreateResponse>(
+        '/link/token/create',
+        { ...request, ...callback.plaid },
+        linkEnvironment,
+        newLiveLink ? req.signal : undefined,
+        dispatchBefore,
+      );
+    } catch (error) {
+      if (dispatchBefore !== undefined && error instanceof PlaidDispatchWindowClosed) return plaidEnrollmentPausedResponse();
+      throw error;
+    }
 
     if (!response.link_token) {
       throw new HttpError(502, 'Plaid did not return a link token');
