@@ -20,6 +20,7 @@ import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
 import { formatExactMoney, formatMoney } from '../packages/core/src/domain/money.ts';
 import { normalizePlaidPhoneNumber } from '../packages/core/src/domain/phone.ts';
 import * as reports from '../packages/core/src/domain/reports.ts';
+import { EdgeFunctionResponseError } from '../packages/core/src/db/client.ts';
 import * as overview from '../apps/mintea/lib/overview.ts';
 import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
@@ -1236,7 +1237,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
         useNavigation: empty,
       },
       '@tanstack/react-query': { useQueryClient: empty, useQuery: () => ({ data: { id: 'reader', household_id: 'home' } }) },
-      '@mintea/core': { profileQuery: empty, exchangePublicToken: async () => {
+      '@mintea/core': { EdgeFunctionResponseError, profileQuery: empty, exchangePublicToken: async () => {
         if (waitingExchange) return waitingExchange.promise;
         if (!persisted) throw new Error('Exchange response lost');
         return { itemId: 'existing-bank' };
@@ -1469,6 +1470,27 @@ test('Plaid offers a free statement route and gates setup while an exchange save
       assert.match(render({ beforeLink }), /Add manual account.*Import statements.*Connect an account.*Restart Mintea to connect a bank/);
       assert.equal(actions.get('Connect an account').disabled, true);
     }
+
+    phase = 'idle';
+    hook.reset();
+    const known = connect.usePlaidExchangeReview();
+    if (known.review) known.store.acknowledge(known.review, 'none');
+    known.store.pauseEnrollment();
+    const paused = render({ beforeLink, statementHelp: true });
+    assert.match(paused, /New live bank connections are paused.*File imports are free.*Import statements.*Add manual account/);
+    assert.equal(actions.get('Import statements').variant, 'primary');
+    assert.doesNotMatch(paused, /Connect an account|Record activity|Other ways to add activity|Prepare bank coverage email|SimpleFIN/);
+    actions.get('Import statements').onPress({ currentTarget: importOpener });
+    assert.deepEqual(modals.pop().slice(0, 2), ['/import', importOpener]);
+    assert.equal(actions.has('Add manual account'), true);
+    assert.match(render(reconnect), /Reconnect/);
+    assert.doesNotMatch(render(reconnect), /New live bank connections are paused/);
+
+    const finishing = known.store.begin(null);
+    known.store.settle(finishing, 'unconfirmed');
+    const reviewPause = render({ beforeLink, statementHelp: true });
+    assert.match(reviewPause, /New live bank connections are paused.*Review bank connections.*Check for a saved connection/);
+    assert.doesNotMatch(reviewPause, /Connect an account|Import statements|Add manual account|SimpleFIN/);
   }
 });
 

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { EdgeFunctionResponseError } from '../packages/core/src/db/client.ts';
 import { setImmediate as flush } from 'node:timers/promises';
 import test from 'node:test';
 import ts from 'typescript';
@@ -210,7 +211,7 @@ function connectFixture({ createLinkToken, platform = 'web', mfaStatus = 'ready'
       useQueryClient: () => ({}),
       useQuery: () => ({ data: { id: 'reader', household_id: 'household' } }),
     },
-    '@mintea/core': { profileQuery: () => ({}), createLinkToken, fetchPlaidExchangeStatus: async () => 'none' },
+    '@mintea/core': { EdgeFunctionResponseError, profileQuery: () => ({}), createLinkToken, fetchPlaidExchangeStatus: async () => 'none' },
     './auth': { useAuth: () => ({ client, session, sessionScope, mfaStatus, isCurrentSession: () => current }) },
     './authSession': { localSessionId: (candidate) => candidate.session_id },
     './requestDeadline': deadlines,
@@ -219,12 +220,33 @@ function connectFixture({ createLinkToken, platform = 'web', mfaStatus = 'ready'
   const exports = {};
   new Function('require', 'exports', connectCode)((id) => modules[id], exports);
   return {
-    hook: exports.usePlaidConnect(), updates, headers,
+    hook: exports.usePlaidConnect(), read: exports.usePlaidConnect, review: exports.usePlaidExchangeReview, updates, headers,
     replaceSession(next) { session = next; },
     retire() { current = false; },
     holdHousehold(promise) { readHousehold = () => promise; },
   };
 }
+
+test('the enrollment pause blocks new Link tokens on web, iOS and Android while reconnect still works', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const requests = [];
+    const view = connectFixture({ platform, createLinkToken: async (_, options) => {
+      requests.push(options);
+      if (!options.itemId) throw new EdgeFunctionResponseError('provider details', 503, 'PLAID_PRODUCTION_ENROLLMENT_PAUSED');
+      return { linkToken: 'fixture-reconnect',
+        ...(Object.hasOwn(options, 'iosRedirectUri') ? { iosRedirectUri: options.iosRedirectUri } : {}) };
+    } });
+    assert.equal(await view.hook.begin(), null);
+    assert.equal(view.read().error, 'New live bank connections are paused.');
+    assert.equal(view.review().review, null);
+    assert.equal(view.review().enrollmentPaused, true);
+    assert.equal(view.read().canLinkNewBank(), false);
+    assert.equal(await view.hook.begin({ phoneNumber: '+15550100001' }), null);
+    assert.equal(await view.hook.begin({ itemId: 'saved-bank' }), 'fixture-reconnect');
+    assert.deepEqual(requests.map(({ itemId }) => itemId), [undefined, 'saved-bank']);
+    assert.doesNotMatch(JSON.stringify(view.updates), /provider details/);
+  }
+});
 
 test('a late link token cannot restore canceled setup or replace the new request', async () => {
   const pending = [Promise.withResolvers(), Promise.withResolvers()];

@@ -14,6 +14,7 @@ import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
 import { allowsSimplefinActivity } from '../apps/mintea/lib/simplefin.ts';
 import { createWebPlaidLauncher } from '../apps/mintea/lib/webPlaidLink.ts';
 import { plaidConnectionRefreshFeedback } from '../packages/core/src/domain/plaidSync.ts';
+import { EdgeFunctionResponseError } from '../packages/core/src/db/client.ts';
 
 const require = createRequire(import.meta.url);
 const loading = registerHooks({
@@ -334,6 +335,19 @@ test('a fresh expired return requires review for scoped pending, uncertain, lega
   }
 });
 
+test('the bank return offers review alone when enrollment paused after Link', async () => {
+  const view = returnFixture();
+  view.expire();
+  view.checks[0].resolve('uncertain');
+  await flush();
+  view.flow.error = 'New live bank connections are paused.';
+  const { actions, copy } = view.render();
+  assert.match(copy, /New live bank connections are paused.*Check for a saved connection before adding or importing the same account/);
+  assert.deepEqual([...actions.keys()], [reviewLabel]);
+  actions.get(reviewLabel).onPress();
+  assert.deepEqual(view.routes, [bankConnectionsHref]);
+});
+
 test('a clear result from an older login, household, or Link attempt cannot unlock return import', async () => {
   for (const change of ['login', 'household', 'attempt']) {
     const view = returnFixture();
@@ -459,6 +473,7 @@ function page({
       } }),
     },
     '@mintea/core': {
+      EdgeFunctionResponseError,
       profileQuery: () => ({}),
       createLinkToken: async (_, options, _token, signal) => {
         calls.push(['create', options]);
@@ -789,6 +804,73 @@ test('an unconfirmed exchange offers saved connections without reopening the ban
   assert.deepEqual(retriedCallback.calls, []);
   before.cancel();
   await flush();
+});
+
+const pausedEnrollment = () => new EdgeFunctionResponseError('private provider details', 503, 'PLAID_PRODUCTION_ENROLLMENT_PAUSED');
+
+test('a paused exchange after browser Link still requires review and never repeats the exchange', async () => {
+  const before = await redirect();
+  const returned = reload(before, { exchangeError: pausedEnrollment() });
+  assert.equal(returned.received(), true);
+  await flush();
+  returned.sdk().onLoad();
+  await flush();
+  returned.sdk().onSuccess('first-public-token');
+  returned.sdk().onSuccess('unwanted-public-token');
+  await flush();
+  const { review, store, enrollmentPaused } = returned.exchangeReview();
+  assert.equal(enrollmentPaused, true);
+  assert.equal(review.phase, 'unconfirmed');
+  assert.equal(returned.connect().error, 'New live bank connections are paused.');
+  assert.equal(returned.connect().reviewConnections, true);
+  assert.deepEqual(returned.precise('exchange'), [['exchange', { publicToken: 'first-public-token' }]]);
+  assert.deepEqual(returned.precise('sync'), []);
+  assert.deepEqual(returned.precise('linked'), []);
+  store.acknowledge(review, 'none');
+  assert.equal(returned.connect().canLinkNewBank(), false);
+  assert.equal(await returned.connect().complete('first-public-token'), null);
+  assert.equal(returned.precise('exchange').length, 1);
+  assert.doesNotMatch(JSON.stringify(returned.updates), /private provider details/);
+  before.cancel();
+  await flush();
+});
+
+test('a token-level pause never clears an existing exchange review', async () => {
+  const view = page({ enabled: false, statusReply: () => 'pending', linkReply: () => { throw pausedEnrollment(); } });
+  assert.equal(view.start(), true);
+  await flush();
+  const { review, store } = view.exchangeReview();
+  assert.equal(review.phase, 'pending');
+  store.acknowledge(review, 'pending');
+  assert.equal(view.start(), true);
+  await flush();
+  assert.equal(view.exchangeReview().enrollmentPaused, true);
+  assert.equal(view.exchangeReview().review.phase, 'pending');
+  assert.equal(view.connect().reviewConnections, true);
+  assert.equal(view.connect().differentBank, false);
+  assert.equal(view.sdk(), undefined);
+  assert.equal(view.start(), false);
+  assert.deepEqual(view.precise('exchange'), []);
+});
+
+test('an enrollment pause cannot reach a different login or a household that changed during the request', async () => {
+  for (const retire of [
+    (view) => view.replaceReader(session('replacement', 'reader')),
+    (view) => view.move('another-family'),
+  ]) {
+    const reply = Promise.withResolvers();
+    const view = page({ enabled: false, linkReply: () => reply.promise });
+    view.start();
+    await flush();
+    const original = view.exchangeReview();
+    assert.equal(view.precise('create').length, 1);
+    retire(view);
+    reply.reject(pausedEnrollment());
+    await flush();
+    assert.equal(view.exchangeReview().enrollmentPaused, false);
+    assert.equal(original.store.isEnrollmentPaused(), false);
+    assert.equal(view.sdk(), undefined);
+  }
 });
 
 test('an exchange survives a same-login remount, and its late reply stays with the original reader', async () => {

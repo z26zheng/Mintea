@@ -32,6 +32,8 @@ function accountsPage(rows, width = 390, fontScale = 1) {
   const refetches = [];
   const reads = {};
   let receipt = { outcome: null, revision: 0 };
+  let enrollmentPaused = false;
+  let exchangeReview = null;
   let online = true;
   let slot = 0;
   let focused = true;
@@ -81,6 +83,8 @@ function accountsPage(rows, width = 390, fontScale = 1) {
     '../../lib/bankConnectionLabels': { bankConnectionLabels: () => new Map() },
     '../../lib/bankConnectionNavigation': {},
     '../../lib/useEvidenceFocus': { useEvidenceFocus: () => ({}) },
+    '../../lib/usePlaidConnect': { usePlaidExchangeReview: () => ({ enrollmentPaused, review: exchangeReview,
+      store: { isEnrollmentPaused: () => enrollmentPaused, read: () => exchangeReview } }) },
     '../../lib/useAccountDisambiguation': { useAccountDisambiguation: () => new Map() },
     '../../lib/accountAccess': { verifiedOutcomeAccount },
     '../../lib/accountAccessBoundary': { useAccountOutcome: () => receipt },
@@ -112,9 +116,9 @@ function accountsPage(rows, width = 390, fontScale = 1) {
       tree,
       profile: tree.find(({ type }) => type === 'PageHeader')?.props.action,
       rows: tree.filter(({ props }) => props.account && props.label).map(({ props }) => props),
-      addManual: () => {
+      addAction: (label) => {
         const add = tree.find(({ type }) => type?.name === 'AddAccounts');
-        return add && nodes(add.type(add.props)).find(({ props }) => props.label === 'Add manual account')?.props;
+        return add && nodes(add.type(add.props)).find(({ props }) => props.label === label)?.props;
       },
       input: tree.find(({ type }) => type === 'TextInput')?.props,
       summary: tree.find(({ type }) => type?.name === 'AccountsSummary')?.props,
@@ -134,6 +138,7 @@ function accountsPage(rows, width = 390, fontScale = 1) {
   }
   return {
     data, render, visits, scrolls, reads, refetches,
+    setEnrollmentPause(review) { enrollmentPaused = true; exchangeReview = review; },
     confirm(outcome, revision) { receipt = { outcome, revision }; },
     setOnline(value) { online = value; },
     setFocused(value) { focused = value; },
@@ -509,8 +514,28 @@ test('the hidden-account shortcut reveals verified accounts across currencies an
   assert.deepEqual(shown.rows.map(({ account }) => account.id).sort(), [usd.id, cad.id].sort());
   assert.deepEqual(page.visits, [{ fromOverview: undefined, reviewHidden: undefined }]);
   shown.tree.find(({ props }) => props.label === 'Add account').props.onPress();
-  page.render().addManual().onPress();
+  page.render().addAction('Add manual account').onPress();
   assert.equal(page.visits.at(-1), '/account/new');
+});
+
+test('Accounts keeps manual entry and imports available for a pause before Link, but blocks them during post-Link review', () => {
+  const page = accountsPage([account('Cash')]);
+  page.render().tree.find(({ props }) => props.label === 'Add account').props.onPress();
+  const labels = ['Add manual account', 'Import statements'];
+  page.setEnrollmentPause(null);
+  const actions = labels.map(label => page.render().addAction(label));
+  assert.deepEqual(actions.map(action => action.disabled), [false, false]);
+  page.setEnrollmentPause({ phase: 'unconfirmed' });
+  for (const old of actions) old.onPress();
+  for (const label of labels) {
+    const action = page.render().addAction(label);
+    assert.equal(action.disabled, true);
+    action.onPress();
+  }
+  assert.deepEqual(page.visits, []);
+  page.setEnrollmentPause(null);
+  page.render().addAction('Import statements').onPress();
+  assert.deepEqual(page.visits, ['/import']);
 });
 
 test('a single account has the same search and clear path', () => {

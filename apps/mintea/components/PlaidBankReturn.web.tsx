@@ -22,7 +22,7 @@ type ReturnCheck = {
 export function PlaidBankReturn() {
   const router = useRouter();
   const focused = useIsFocused();
-  const { start, phase, error, reviewConnections, exchangePending, connectionSaved, recommendStatementImport, cancel, activeHere,
+  const { start, phase, error, localError, reviewConnections, exchangePending, connectionSaved, recommendStatementImport, cancel, activeHere,
     loadingHousehold, householdId, attemptRevision, getStartRevision } = useWebPlaidFlow();
   const { store, checkStatus, isCurrentSession } = usePlaidExchangeReview();
   const reviewRevision = useSyncExternalStore(store?.subscribe ?? noSubscription, store?.getRevision ?? noRevision, noRevision);
@@ -84,7 +84,7 @@ export function PlaidBankReturn() {
     : resuming ? 'Continue in Plaid to finish connecting your bank.'
     : checkingReturn ? 'Checking your bank connection…'
     : connectionSaved ? 'Bank connection saved. Review its accounts and sync status.'
-    : error ?? (requiresReview ? 'Could not confirm whether this bank connection was saved.'
+    : (reviewConnections ? null : localError) ?? error ?? (requiresReview ? 'Could not confirm whether this bank connection was saved.'
       : 'This bank connection link is no longer active.');
   return (
     <Screen scroll>

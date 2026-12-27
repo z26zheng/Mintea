@@ -33,6 +33,7 @@ import { FittedAccountBalance } from '../../components/accounts/FittedAccountBal
 import { PendingMergeDisconnects } from '../../components/PendingMergeDisconnects';
 import { RecentManualAccountRecovery } from '../../components/RecentManualAccountRecovery';
 import { PlaidConnectionFeedback, PlaidConnectOptions } from '../../components/PlaidConnectOptions';
+import { usePlaidExchangeReview } from '../../lib/usePlaidConnect';
 import { RefreshFeedback, useAccountRefresh } from '../../components/AccountRefresh';
 import { Welcome } from '../../components/overview/Welcome';
 
@@ -126,6 +127,9 @@ function CreditCenterLink({ link, onPress }: { link: RefObject<View | null>; onP
 
 function AddAccounts() {
   const openModal = useRouteModal();
+  const { enrollmentPaused, review, store } = usePlaidExchangeReview();
+  const pausedReview = enrollmentPaused && !!review;
+  const canAdd = () => !(store?.isEnrollmentPaused() && store.read());
   const manual = useRef<View>(null);
   const property = useRef<View>(null);
   const csv = useRef<View>(null);
@@ -134,8 +138,10 @@ function AddAccounts() {
     <Card className="gap-4 p-5">
       <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={2} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">Add an account</Text>
       <View className="gap-2">
-        <Button ref={manual} label="Add manual account" onPress={() => openModal('/account/new', manual.current, () => heading.current)} />
-        <Button ref={csv} variant="secondary" label="Import statements" onPress={() => openModal('/import', csv.current, () => heading.current)} />
+        <Button ref={manual} label="Add manual account" disabled={pausedReview}
+          onPress={() => { if (canAdd()) openModal('/account/new', manual.current, () => heading.current); }} />
+        <Button ref={csv} variant="secondary" label="Import statements" disabled={pausedReview}
+          onPress={() => { if (canAdd()) openModal('/import', csv.current, () => heading.current); }} />
       </View>
       <View className="gap-2 border-t border-ink-100 pt-3 dark:border-ink-800">
         <PlaidConnectOptions primaryLabel="Connect a bank" primaryVariant="secondary" hasManualActions />

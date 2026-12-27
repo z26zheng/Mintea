@@ -36,9 +36,9 @@ export function PlaidConnectOptions({
   const alternatives = firstSetup ? firstBankAlternatives : hasManualActions ? undefined : bankAlternatives;
   const navigation = useNavigation();
   const [profileDraft, setProfileDraft] = useState<{ scope: object | undefined; phoneNumber: string } | null>(null);
-  const { review } = usePlaidExchangeReview();
+  const { review, enrollmentPaused } = usePlaidExchangeReview();
   const scope = firstSetup?.alternateProfileScope;
-  const canKeepDraft = !review && (!firstSetup || scope !== undefined);
+  const canKeepDraft = !enrollmentPaused && !review && (!firstSetup || scope !== undefined);
   const canChooseProfile = canKeepDraft && firstSetup?.bankStatus === undefined;
   const draft = canKeepDraft && profileDraft?.scope === scope ? profileDraft : null;
   const hasDraft = draft !== null;
