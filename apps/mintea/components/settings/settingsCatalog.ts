@@ -1,6 +1,7 @@
 import type { ComponentProps } from 'react';
 import type Ionicons from '@expo/vector-icons/Ionicons';
 import type { Href } from 'expo-router';
+import { sessionSearch } from '../../lib/sessionSearch.js';
 import type { SettingsDrafts } from './settingsDrafts';
 
 export const settingsSections = [
@@ -19,32 +20,9 @@ export const settingsTopics = {
   appearance: { label: 'Appearance', detail: 'Choose a theme for this device.', section: 'profile', icon: 'contrast-outline', keywords: 'theme dark light mode system display' },
   session: { label: 'Sign out or switch account', detail: 'Manage your session on this device.', section: 'access', icon: 'log-out-outline',
     keywords: 'logout log off signout logoff change accounts user users another different profile session end sign in mintea shared computer browser phone this device here on',
-    exactAliases: ['sign out here', 'log out here', 'sign out on this device', 'log out on this device',
-      'sign out of this device', 'log out of this device', 'sign out of this browser', 'log out of this browser',
-      'sign out of mintea', 'switch to another account', 'sign out on this computer', 'sign out of this computer',
-      'sign out on this phone', 'log out on this phone', 'sign out on this browser', 'log out on this browser',
-      'sign out all tabs', 'log out all tabs', 'logout all tabs', 'log off all tabs',
-      'sign out all browser tabs', 'log out all browser tabs', 'logout all browser tabs',
-      'sign out all tabs in this browser', 'log out all tabs in this browser', 'logout all tabs in this browser',
-      'sign out every tab', 'log out every tab', 'logout every tab',
-      'sign out only this browser', 'log out only this browser',
-      'sign out here too', 'log out here too', 'switch user without signing out'] },
+    exactAliases: ['switch to another account', 'switch user without signing out'] },
   'other-sessions': { label: 'Sign out other devices', detail: 'Keep this sign-in and end your other Mintea sessions.', section: 'access', icon: 'shield-checkmark-outline',
-    keywords: 'logout logoff sessions revoke lost stolen phone shared computer everywhere remote forgot left',
-    exactAliases: ['sign out on another device', 'log out on another device', 'logout on another device',
-      'sign out another device', 'log out another device', 'logout another device',
-      'sign out from another device', 'log out from another device',
-      'sign out on another phone', 'log out on another phone', 'logout on another phone',
-      'sign out on another computer', 'log out on another computer', 'logout on another computer',
-      'sign out all devices', 'log out all devices', 'logout all devices',
-      'sign out on all devices', 'log out on all devices', 'logout on all devices',
-      'sign out on other devices', 'log out on other devices', 'logout on other devices',
-      'sign out every device', 'log out every device', 'logout every device',
-      'sign out all sessions', 'log out all sessions', 'logout all sessions',
-      'sign out everywhere', 'log out everywhere', 'logout everywhere', 'log off everywhere',
-      'sign out everywhere except here', 'log out everywhere except here', 'logout everywhere except here',
-      'sign out everywhere except this device', 'log out everywhere except this device', 'logout everywhere except this device',
-      'sign out all tabs on another device', 'log out all tabs on another device', 'logout all tabs on another device'] },
+    keywords: 'logout logoff sessions revoke lost stolen phone shared computer everywhere remote forgot left' },
   connect: { label: 'Connect a bank', detail: 'Link through Plaid.', section: 'banks', icon: 'add-circle-outline', keywords: 'add link plaid institution account different phone' },
   connections: { label: 'Bank connections', detail: 'See connection status or update a connection.', section: 'banks', icon: 'business-outline', keywords: 'plaid sync refresh balances balance disconnect remove reconnect edit change phone number' },
   email: { label: 'Sign-in email', detail: 'Review the email you use for Mintea.', section: 'access', icon: 'mail-outline', keywords: 'email address change update new login mail confirmation verify' },
@@ -168,8 +146,12 @@ export function searchSettings(query: string, native: boolean, drafts?: Settings
   const words = text.split(' ');
   const taskWords = words.length > 1 ? words.filter((word) => !conversationalWords.has(word)) : words;
   const task = taskWords.join(' ');
+  const signOut = sessionSearch(task);
   return searchIndex.flatMap((entry) => {
     if ((entry.nativeOnly && !native) || (entry.webOnly && native)) return [];
+    if (signOut && (entry.id === 'session' || entry.id === 'other-sessions')) {
+      return entry.id === signOut ? [{ entry, rank: -1 }] : [];
+    }
     if (entry.exactAliases?.includes(text) || entry.exactAliases?.includes(task)) return [{ entry, rank: 1 }];
     const title = normalize(entry.label);
     const titleWords = title.split(' ');

@@ -1606,8 +1606,11 @@ test('workspace sign-out phrases open the correct Access review instead of searc
     for (const [text, task, label] of [
       ['sign out all tabs', 'session', 'Sign out or switch account'],
       ['log out of all tabs', 'session', 'Sign out or switch account'],
+      ['log out just this phone', 'session', 'Sign out or switch account'],
       ['sign out on another device', 'other-sessions', 'Sign out other devices'],
+      ['sign out of another browser', 'other-sessions', 'Sign out other devices'],
       ['logout all devices', 'other-sessions', 'Sign out other devices'],
+      ['sign out everywhere except here', 'other-sessions', 'Sign out other devices'],
     ]) {
       const panel = searchPanel(platform);
       panel.render().input.onChangeText(text);
