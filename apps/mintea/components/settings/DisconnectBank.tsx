@@ -6,6 +6,8 @@ import type { PlaidDisconnectMode } from '@mintea/core';
 
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useTheme } from '../../lib/theme';
+import { usePlaidExchangeReview } from '../../lib/usePlaidConnect';
+import { BankAvailability } from '../BankAvailability';
 import { Button } from '../ui';
 
 const options = [
@@ -38,6 +40,7 @@ export function DisconnectBank({
   const [mode, setMode] = useState<PlaidDisconnectMode>('keep');
   const router = useRouter();
   const { colors } = useTheme();
+  const { checkAvailability } = usePlaidExchangeReview();
   return (
     <View className="gap-3">
       <View className="gap-1">
@@ -50,6 +53,7 @@ export function DisconnectBank({
             : 'All accounts on this connection will stop syncing, including any hidden accounts.'}
           {' '}Your accounts at the bank stay open. This login may still count toward a household connection limit.
         </Text>
+        {checkAvailability ? <BankAvailability check={checkAvailability} automatic disabled={submitting} /> : null}
       </View>
       <View accessibilityRole="radiogroup" accessibilityLabel="What to do with these accounts" className="gap-2"
         {...(web ? { onKeyDown: moveInlineRadio } : {})}>

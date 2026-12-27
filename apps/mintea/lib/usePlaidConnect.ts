@@ -14,6 +14,7 @@ import {
   EdgeFunctionTransportError,
   exchangePublicToken,
   fetchPlaidExchangeStatus,
+  fetchPlaidLinkAvailability,
   finishSavedPlaidAuthorization,
   plaidConnectionRefreshFeedback,
   profileQuery,
@@ -109,6 +110,45 @@ type BeginOptions = Omit<LinkTokenOptions, 'iosRedirectUri' | 'webRedirectMode'>
   ) => Promise<void>;
 };
 
+async function waitForConfirmationAccess(
+  context: ConfirmationScope,
+  matches: () => boolean,
+  client: ReturnType<typeof useAuth>['client'],
+) {
+  const { monitor, login, expiresAt } = context;
+  const status = monitor.getSnapshot().status;
+  if (!matches() || status === 'unavailable') return false;
+  if (status === 'ready') return true;
+
+  const controller = new AbortController();
+  const { data: { subscription } } = client.auth.onAuthStateChange((event, session) => {
+    if (event === 'SIGNED_OUT' || !matches() || session?.user.id !== login.userId ||
+        localSessionId(session) !== login.sessionId) controller.abort();
+  });
+  try {
+    return await withRequestDeadline((signal) => new Promise<boolean>((resolve) => {
+      function finish(ready: boolean) {
+        unsubscribe();
+        signal.removeEventListener('abort', cancel);
+        resolve(ready);
+      }
+      const cancel = () => finish(false);
+      const check = () => {
+        const latest = monitor.getSnapshot();
+        if (signal.aborted || !matches() || latest.status === 'unavailable') finish(false);
+        else if (latest.status === 'ready') finish(true);
+      };
+      const unsubscribe = monitor.subscribe(check);
+      signal.addEventListener('abort', cancel, { once: true });
+      check();
+    }), verifyConnectionCopy, Math.max(0, expiresAt - Date.now()), controller);
+  } catch {
+    return false;
+  } finally {
+    subscription.unsubscribe();
+  }
+}
+
 function usePlaidScope() {
   const { client, session, sessionScope, isCurrentSession, mfaStatus } = useAuth();
   const profile = useQuery({ ...profileQuery(client), enabled: Boolean(session) });
@@ -131,6 +171,7 @@ function createExchangeReview() {
   let current: PlaidExchangeReview | null = null;
   let prior: PlaidExchangeReview | null = null;
   let enrollmentPaused = false;
+  let enrollmentPauseRevision = 0;
   // The credential stays private to the in-memory store. No status read
   // dispatches it. Each explicit retry must recheck the exact server receipt.
   let confirmation: PendingConfirmation | null = null;
@@ -138,10 +179,11 @@ function createExchangeReview() {
   let unsubscribeAccess: (() => void) | undefined;
   let revision = 0;
   const listeners = new Set<() => void>();
+  const notify = () => listeners.forEach((listener) => listener());
   function publish(next: PlaidExchangeReview | null) {
     current = next;
     revision++;
-    listeners.forEach((listener) => listener());
+    notify();
   }
   function clearConfirmation() {
     confirmation = null;
@@ -169,11 +211,22 @@ function createExchangeReview() {
   return {
     read: () => current,
     isEnrollmentPaused: () => enrollmentPaused,
+    getEnrollmentPauseRevision: () => enrollmentPauseRevision,
     pauseEnrollment() {
-      if (enrollmentPaused) return;
+      // A later denial retires earlier checks even if setup was already paused.
+      enrollmentPauseRevision++;
+      if (enrollmentPaused) {
+        notify();
+        return;
+      }
       enrollmentPaused = true;
       // Suppress new Links. The original token can still check its receipt.
       publish(current);
+    },
+    clearEnrollmentPause(checkedRevision: number) {
+      if (!enrollmentPaused || checkedRevision !== enrollmentPauseRevision) return;
+      enrollmentPaused = false;
+      notify();
     },
     getRevision: () => revision,
     requireIssuanceReview(expectedRevision: number | undefined) {
@@ -276,7 +329,16 @@ export function usePlaidExchangeReview() {
     await readActiveToken(true, undefined, signal);
     return outcome;
   }, checkConnectionCopy), [client, readActiveToken]);
-  return { ...useExchangeReview(sessionScope, userId, householdId), checkStatus, isCurrentSession: scope.isCurrentSession };
+  const checkAvailability = useCallback(() => withRequestDeadline(async (signal) => {
+    const sessionId = scope.loginId;
+    if (!sessionId || !userId || !householdId) throw new Error('Could not verify this bank login.');
+    const login = { userId, householdId, sessionId };
+    const token = await readActiveToken(true, login, signal);
+    const availability = await fetchPlaidLinkAvailability(client, token, signal);
+    await readActiveToken(true, login, signal);
+    return availability;
+  }, 'Could not check bank availability.'), [client, householdId, readActiveToken, scope.loginId, userId]);
+  return { ...useExchangeReview(sessionScope, userId, householdId), checkStatus, checkAvailability, isCurrentSession: scope.isCurrentSession };
 }
 
 /** Recovery requires the same verified login. The selector stays in the review UI. */
@@ -435,13 +497,13 @@ export function usePlaidConnect(access?: AccountAccess | null) {
   const readActiveToken = useActivePlaidToken(scope);
   const monitor = access?.monitor;
   const accessRevision = access?.revision;
-  const confirmationIsCurrent = useCallback((context: ConfirmationScope) => {
-    const latest = monitor?.getSnapshot();
-    return isCurrentSession() && mfaStatus === 'ready' && context.login.userId === userId &&
+  const confirmationMatches = useCallback((context: ConfirmationScope) =>
+    isCurrentSession() && mfaStatus === 'ready' && context.login.userId === userId &&
       context.login.householdId === householdId && context.login.sessionId === loginId &&
-      context.monitor === monitor && latest?.status === 'ready' && latest.revision === context.revision &&
-      context.expiresAt > Date.now();
-  }, [householdId, isCurrentSession, loginId, mfaStatus, monitor, userId]);
+      context.monitor === monitor && monitor.getSnapshot().revision === context.revision &&
+      context.expiresAt > Date.now(), [householdId, isCurrentSession, loginId, mfaStatus, monitor, userId]);
+  const confirmationIsCurrent = useCallback((context: ConfirmationScope) =>
+    confirmationMatches(context) && context.monitor.getSnapshot().status === 'ready', [confirmationMatches]);
 
   const reset = useCallback(() => {
     setupRevision.current++;
@@ -590,7 +652,9 @@ export function usePlaidConnect(access?: AccountAccess | null) {
           typeof link.expiration === 'string') {
         const context = { login: { userId, householdId, sessionId: loginId }, monitor, revision: accessRevision,
           expiresAt: Date.parse(link.expiration) };
-        if (confirmationIsCurrent(context)) setupConfirmation.current = context;
+        if (LINK_PLATFORM === 'web' ? confirmationIsCurrent(context) : confirmationMatches(context)) {
+          setupConfirmation.current = context;
+        }
       }
       setStatus('awaiting-user');
       return link.linkToken;
@@ -610,7 +674,7 @@ export function usePlaidConnect(access?: AccountAccess | null) {
       } else if (revision === setupRevision.current) failToOpen();
       return null;
     }
-  }, [accessRevision, client, confirmationIsCurrent, exchange, failToOpen, householdId, isCurrentSession, loginId,
+  }, [accessRevision, client, confirmationIsCurrent, confirmationMatches, exchange, failToOpen, householdId, isCurrentSession, loginId,
     mfaStatus, monitor, readActiveToken, reset, scopeReady, userId]);
 
   const complete = useCallback(async (
@@ -621,14 +685,18 @@ export function usePlaidConnect(access?: AccountAccess | null) {
   ) => {
     const resumed = retry?.maySend() ? exchange?.retry(retry.expected) : null;
     if (retry && !resumed) return null;
-    // Link must still be current at SDK success. The returned public token
-    // then has its own lifetime. Start the shorter in-memory retry deadline
-    // now, so time spent awaiting the worker counts and retries cannot extend it.
+    // Native OAuth can return while the original access scope is still
+    // checking. Keep the candidate in memory while it is verified. Its
+    // deadline starts at SDK success and includes verification and exchange.
     const started = setupConfirmation.current;
-    const prepared = resumed?.pending ?? (started && confirmationIsCurrent(started)
+    const verifyNativeAccess = !resumed && LINK_PLATFORM !== 'web' && started !== null;
+    const prepared = resumed?.pending ?? (started && (verifyNativeAccess ? confirmationMatches(started) : confirmationIsCurrent(started))
       ? { ...started, expiresAt: Date.now() + confirmationRetryWindowMs }
       : null);
     setupConfirmation.current = null;
+    const revision = setupRevision.current;
+    const nativeScopeMatches = () => Boolean(prepared && setupRevision.current === revision && confirmationMatches(prepared));
+    const nativeScopeReady = () => nativeScopeMatches() && prepared?.monitor.getSnapshot().status === 'ready';
     const retryReady = () => Boolean(resumed && retry?.maySend() && confirmationIsCurrent(resumed.pending));
     let attempt: PlaidExchangeReview | null = resumed?.attempt ?? null;
     if (resumed) {
@@ -646,6 +714,9 @@ export function usePlaidConnect(access?: AccountAccess | null) {
       if (!isCurrentSession()) throw new Error('Your sign-in changed. Start a new bank connection.');
       accessToken = authorize ? await withRequestDeadline(authorize, verifyConnectionCopy) : undefined;
       if (!isCurrentSession()) throw new Error('Your sign-in changed. Start a new bank connection.');
+      if (verifyNativeAccess && (!prepared || !await waitForConfirmationAccess(prepared, nativeScopeMatches, client))) {
+        throw new Error(verifyConnectionCopy);
+      }
     } catch (caught) {
       if (attempt) exchange?.settle(attempt, 'unconfirmed');
       setStatus('error');
@@ -692,17 +763,20 @@ export function usePlaidConnect(access?: AccountAccess | null) {
       try {
         result = await withRequestDeadline((signal) => {
           if (resumed && !retryReady()) throw new Error('This bank connection review ended. Check Bank connections.');
+          if (verifyNativeAccess && !nativeScopeReady()) throw new Error(verifyConnectionCopy);
           return exchangePublicToken(client, {
             ...(resumed ? { action: 'continue-link' } : {}),
             publicToken: token,
             ...(options.phoneNumber ? { phoneNumber: options.phoneNumber } : {}),
           }, accessToken, signal);
-        }, 'Could not confirm the Plaid exchange.', resumed
-          ? Math.min(PLAID_COMPLETION_REQUEST_MS, Math.max(0, resumed.pending.expiresAt - Date.now()))
+        }, 'Could not confirm the Plaid exchange.', prepared && (resumed || verifyNativeAccess)
+          ? Math.min(PLAID_COMPLETION_REQUEST_MS, Math.max(0, prepared.expiresAt - Date.now()))
           : PLAID_COMPLETION_REQUEST_MS);
         if (typeof result?.itemId !== 'string' || !result.itemId) throw new Error('Plaid exchange returned no connection.');
       } catch (error) {
-        if (permitsExactLinkRetry(error) && prepared && confirmationIsCurrent(prepared)) {
+        if (permitsExactLinkRetry(error) && prepared && (verifyNativeAccess
+          ? await waitForConfirmationAccess(prepared, nativeScopeMatches, client) && nativeScopeReady()
+          : confirmationIsCurrent(prepared))) {
           if (isEnrollmentPause(error) && exchange?.read() === attempt) exchange.pauseEnrollment();
           if (deferRetry()) return null;
         }
@@ -773,7 +847,7 @@ export function usePlaidConnect(access?: AccountAccess | null) {
     if (attempt) exchange?.settle(attempt);
     setStatus('done');
     return result;
-  }, [client, confirmationIsCurrent, exchange, householdId, isCurrentSession, queryClient, readActiveToken, sessionScope, userId]);
+  }, [client, confirmationIsCurrent, confirmationMatches, exchange, householdId, isCurrentSession, queryClient, readActiveToken, sessionScope, userId]);
 
   const isBusy = status === 'creating-token' || status === 'awaiting-user' ||
     status === 'exchanging' || status === 'syncing';

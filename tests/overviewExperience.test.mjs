@@ -61,6 +61,9 @@ function loadOverview(file, modules, globals = {}) {
     modules['../family/FamilyInvitationFirst'] ??= { FamilyInvitationFirst: empty };
     modules['../../lib/theme'] ??= { useTheme: () => ({ colors: {} }) };
   }
+  if (file === '../PlaidConnectOptions.tsx') {
+    modules['./BankAvailability'] ??= { BankAvailability: empty };
+  }
   if (file === 'Activity.tsx') {
     modules['../ActivityGlyph'] ??= { OverviewActivityGlyph: empty };
   }

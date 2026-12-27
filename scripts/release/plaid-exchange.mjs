@@ -2,7 +2,7 @@
 // call an operator function or obtain a provider credential during a deploy.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { connectSeatsApplied, connectSeatsGuard, connectSeatsMigration, connectSeatsRelease } from './connect-seats.mjs';
+import { connectSeatsApplied, connectSeatsGuard, connectSeatsMigration, connectSeatsRelease, linkPreviewApplied, linkPreviewRelease } from './connect-seats.mjs';
 
 const migration = '20261225081000_fence_plaid_exchange_cleanup.sql';
 const pilotRelease = '20261227080000';
@@ -192,6 +192,7 @@ export function plaidPilotGuard(migrationDigest) {
   and split_part(public.mintea_release_version(), '@', 1) >= '${pilotRelease}'
   and (${pilotAdmissionApplied}) = (split_part(public.mintea_release_version(), '@', 1) >= '${pilotAdmissionRelease}')
   and (${connectSeatsApplied}) = (split_part(public.mintea_release_version(), '@', 1) >= '${connectSeatsRelease}')
+  and (${linkPreviewApplied}) = (split_part(public.mintea_release_version(), '@', 1) >= '${linkPreviewRelease}')
   and (not (${connectSeatsApplied}) or (${connectSeatsGuard(migrationDigest)}))
   and exists (
     select 1 from pg_catalog.pg_namespace n where n.nspname = '${pilotSchema}'

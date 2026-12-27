@@ -121,6 +121,8 @@ const connectSeatsRelease = '20261227170000';
 const connectSeatsMigration = 'supabase/migrations/20261227170000_guard_connect_pilot_seats.sql';
 const csvOverrideRelease = '20261227180000';
 const csvOverrideMigration = 'supabase/migrations/20261227180000_bind_csv_override_evidence.sql';
+const linkPreviewRelease = '20261227190000';
+const linkPreviewMigration = 'supabase/migrations/20261227190000_preview_plaid_pilot_availability.sql';
 const csvMatcherRpc = 'mintea_statement_import.review_csv_rows(uuid,text,jsonb,boolean,integer[],integer[],integer[],integer[])';
 const csvOverrideEvidenceRpc = 'mintea_statement_import.csv_override_evidence(uuid,text,jsonb,integer[])';
 const csvOverrideImportRpc = 'public.import_reviewed_csv_transactions_v5(uuid,text,jsonb,integer[],integer[],integer[],integer[],jsonb,jsonb)';
@@ -429,14 +431,23 @@ test('the release check verifies the production Plaid connection pilot without r
       .replace('create function', 'create or replace function');
     const oldOpenExchange = escrow.match(/create function mintea_plaid_escrow\.has_open_exchange\([\s\S]*?\$\$;/)[0]
       .replace('create function', 'create or replace function');
-    const wrongRegisterArguments = readFileSync(connectSeatsMigration, 'utf8')
-      .match(/create function public\.register_plaid_pilot_link\([\s\S]*?\$\$;/)[0]
-      .replace('p_reservation_id uuid', 'p_registration_id uuid');
+    // Change the RPC header only. Preserve the body, input types and privileges
+    // so a body or grant check alone cannot reject the invalid response shape.
+    function changeRpcHeader(signature, before, after, migration = connectSeatsMigration) {
+      const name = signature.split('(')[0];
+      const sql = readFileSync(migration, 'utf8').split('create function ' + name + '(')[1].split('$$;')[0];
+      const header = sql.slice(0, sql.indexOf('$$'));
+      assert.ok(header.includes(before), name);
+      return `drop function ${signature};
+        create function ${name}(${header.replace(before, after)}${sql.slice(header.length)}$$;
+        revoke all on function ${signature} from public, anon, authenticated, service_role;
+        grant execute on function ${signature} to service_role;`;
+    }
     await db.exec('begin');
     try {
       await db.exec(readFileSync(pilotAdmissionMigration, 'utf8').split('do $release$')[0]);
       await db.exec(oldBegin);
-      await db.query('delete from supabase_migrations.schema_migrations where version = $1', [connectSeatsRelease]);
+      await db.query('delete from supabase_migrations.schema_migrations where version = any($1)', [[connectSeatsRelease, linkPreviewRelease]]);
       await db.query('update mintea_deploy.backend set contract = $1', [adjacentCsvRelease]);
       assert.equal((await read()).plaid_exchange_guard, false, 'the earlier release cannot have the Connect lifecycle routines');
       await db.exec(oldStatus);
@@ -453,7 +464,7 @@ test('the release check verifies the production Plaid connection pilot without r
       await db.exec(oldBegin);
       await db.exec(oldStatus);
       await db.exec(oldOpenExchange);
-      await db.query('delete from supabase_migrations.schema_migrations where version = $1', [connectSeatsRelease]);
+      await db.query('delete from supabase_migrations.schema_migrations where version = any($1)', [[connectSeatsRelease, linkPreviewRelease]]);
       await db.query('delete from supabase_migrations.schema_migrations where version = $1', [pilotAdmissionRelease]);
       await db.query('update mintea_deploy.backend set contract = $1', [cachedCoverageRelease]);
       const previous = await read();
@@ -468,6 +479,13 @@ test('the release check verifies the production Plaid connection pilot without r
       [`delete from supabase_migrations.schema_migrations where version = '${plaidPilotRelease}'`, true],
       [`delete from supabase_migrations.schema_migrations where version = '${pilotAdmissionRelease}'`],
       [`delete from supabase_migrations.schema_migrations where version = '${connectSeatsRelease}'`, true],
+      [`delete from supabase_migrations.schema_migrations where version = '${linkPreviewRelease}'`],
+      ['grant execute on function public.read_plaid_pilot_availability_v1(uuid,uuid,uuid,text) to authenticated'],
+      ['alter function public.read_plaid_pilot_availability_v1(uuid,uuid,uuid,text) volatile'],
+      [`do $drift$ begin
+        execute replace(pg_get_functiondef('mintea_connect.link_dispatch_budget_ms(mintea_connect.provider_windows,bigint,timestamptz)'::regprocedure),
+          '4 hours 31 minutes', '4 hours');
+      end; $drift$`],
       [`update mintea_deploy.backend set contract = '${adjacentCsvRelease}'`],
       [`update mintea_deploy.backend set contract = '${cachedCoverageRelease}'`],
       [`update mintea_deploy.backend set contract = '${balanceCostRelease}'`],
@@ -509,9 +527,13 @@ test('the release check verifies the production Plaid connection pilot without r
       [`grant execute on function ${registerPlaidPilotLinkRpc} to anon`],
       [`create function public.register_plaid_pilot_link(uuid,text,timestamptz) returns boolean
         language sql as $$ select true $$`],
-      [`drop function ${registerPlaidPilotLinkRpc}; ${wrongRegisterArguments}
-        revoke all on function ${registerPlaidPilotLinkRpc} from public, anon, authenticated, service_role;
-        grant execute on function ${registerPlaidPilotLinkRpc} to service_role;`],
+      [changeRpcHeader(registerPlaidPilotLinkRpc, 'p_reservation_id uuid', 'p_registration_id uuid')],
+      [changeRpcHeader('public.confirm_plaid_pilot_link(text,text)', 'p_public_fingerprint text', 'p_token_fingerprint text')],
+      [changeRpcHeader('public.claim_plaid_pilot_link_v2(uuid,uuid,uuid,text)', 'dispatch_budget_ms bigint', 'budget_ms bigint')],
+      [changeRpcHeader('public.claim_plaid_pilot_exchange_v2(uuid,uuid,text,text,uuid,text)', 'claim_id uuid', 'claim_id text')],
+      [changeRpcHeader('public.read_plaid_pilot_availability_v1(uuid,uuid,uuid,text)', 'period_ends_at timestamptz',
+        'period_ends_at timestamp', linkPreviewMigration)],
+      ['alter function public.claim_plaid_pilot_link_v2(uuid,uuid,uuid,text) strict'],
       ['grant execute on function mintea_connect.open_link_status(uuid,uuid,boolean,timestamptz) to service_role'],
       ['grant execute on function mintea_connect.settle_incomplete_link(uuid,text,text) to authenticated'],
       ['alter function mintea_connect.open_link_status(uuid,uuid,boolean,timestamptz) volatile'],
@@ -806,7 +828,7 @@ test('each deployed Edge entry point has exactly one release probe', () => {
 });
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, csvOverrideRelease);
+  assert.equal(release, linkPreviewRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -1035,7 +1057,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         suggestionLockRelease, simplefinOverlapRelease, finalReturnCheckRelease, pendingFactsRelease, legacySavingsReturnRelease,
         simplefinReviewBindingRelease, creditSandboxRelease, simplefinStopRelease, balanceCostRelease, plaidPilotRelease, manualRuleRelease,
         propertyEstimateRelease, cachedCoverageRelease, pilotAdmissionRelease, skipCaptureRelease, registrationRelease,
-        receiptBudgetRelease, adjacentCsvRelease, connectSeatsRelease, csvOverrideRelease]) {
+        receiptBudgetRelease, adjacentCsvRelease, connectSeatsRelease, csvOverrideRelease, linkPreviewRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1622,7 +1644,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= connectSeatsRelease ? connectSeatsRelease
+        const expected = step >= csvOverrideRelease ? csvOverrideRelease
+          : step >= connectSeatsRelease ? connectSeatsRelease
           : step >= adjacentCsvRelease ? adjacentCsvRelease
           : step >= receiptBudgetRelease ? receiptBudgetRelease
           : step >= registrationRelease ? registrationRelease
@@ -1833,6 +1856,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [receiptBudgetRelease, adjacentCsvMigration, registrationRelease],
           [adjacentCsvRelease, connectSeatsMigration, receiptBudgetRelease],
           [connectSeatsRelease, csvOverrideMigration, adjacentCsvRelease],
+          [csvOverrideRelease, linkPreviewMigration, connectSeatsRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {

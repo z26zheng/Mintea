@@ -15,7 +15,7 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
     context,
   );
 } });
-const { createLinkToken, exchangePublicToken, fetchPlaidExchangeStatus, syncPlaidItem } = await import('../packages/core/src/plaid/index.ts');
+const { createLinkToken, exchangePublicToken, fetchPlaidExchangeStatus, fetchPlaidLinkAvailability, syncPlaidItem } = await import('../packages/core/src/plaid/index.ts');
 hooks.deregister();
 
 const fakeTransaction = (transaction_id, amount = 1) => ({ transaction_id, amount });
@@ -466,4 +466,36 @@ test('reconnect uses permanent error codes only from the expected Item', () => {
     assert.equal(isPermanentPlaidCoverageError(error_code), false);
   }
   assert.equal(readPlaidItemErrorCode({ item_id: 'bank', error: 'ITEM_NOT_SUPPORTED' }, 'bank'), null);
+});
+
+test('availability is an isolated no-token action on the read-capable worker and rejects legacy or malformed replies', async () => {
+  const requests = [];
+  let reply;
+  const client = createClient('https://local.example.test', 'synthetic-key', {
+    accessToken: async () => 'replacement-reader',
+    global: { fetch: async (url, init) => {
+      requests.push([new URL(url).pathname, new Headers(init.headers).get('Authorization'), JSON.parse(init.body), init.signal]);
+      return reply;
+    } },
+  });
+  const { signal } = new AbortController();
+  const check = () => fetchPlaidLinkAvailability(client, 'original-reader', signal);
+  const periodEndsAt = new Date(Date.now() + 86400000).toISOString();
+  for (const row of [{ availability: 'available', periodEndsAt }, { availability: 'unavailable', periodEndsAt: null },
+    { availability: 'unknown', periodEndsAt: null }]) {
+    reply = Response.json(row);
+    assert.deepEqual(await check(), row);
+  }
+  for (const row of [{ availability: 'available', periodEndsAt: '2027-02-30T00:00:00.000Z' },
+    { availability: 'available', periodEndsAt: '2020-02-15T00:00:00.000Z' },
+    { availability: 'unknown', periodEndsAt }, { availability: 'available', periodEndsAt, extra: 'secret' },
+    { availability: 'available' }, { status: 'none' }, null]) {
+    reply = Response.json(row);
+    await assert.rejects(check(), /Could not check bank availability/);
+  }
+  reply = Response.json({ error: 'Invalid bank connection status request.' }, { status: 400 });
+  await assert.rejects(check(), /Could not check bank availability/);
+  assert.ok(requests.every(([path, bearer, body, requestSignal]) => path === '/functions/v1/plaid-exchange' &&
+    bearer === 'Bearer original-reader' && Object.keys(body).length === 1 &&
+    body.action === 'availability-v1' && requestSignal === signal));
 });

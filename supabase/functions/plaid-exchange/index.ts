@@ -1,11 +1,11 @@
 /** Exchange a single-use Plaid token and keep partial account setup recoverable. */
 import { handler, json, readJson, HttpError } from '../_shared/http.ts';
-import { PlaidEnrollmentPaused, plaidEnrollmentPausedResponse } from '../_shared/plaidEnrollment.ts';
+import { permitsNewPlaidEnrollment, PlaidEnrollmentPaused, plaidEnrollmentPausedResponse } from '../_shared/plaidEnrollment.ts';
 import { householdPlaidEnvironment, loadItemForCaller, requireCaller, requireCallerSession } from '../_shared/supabase.ts';
 import { finishPlaidSetup } from '../_shared/plaidSetup.ts';
 import { beginOrResumeExchange, PlaidLinkConfirmationPending, PlaidLinkExchangeBusy } from './exchange.ts';
 import { recoverSavedAuthorization, recoveryAction } from './recovery.ts';
-import { isExchangeStatusRequest, readExchangeStatus } from './status.ts';
+import { isExchangeStatusRequest, isLinkAvailabilityRequest, readExchangeStatus, readLinkAvailability } from './status.ts';
 
 type Body = { action?: unknown; publicToken?: unknown; phoneNumber?: unknown };
 type Attached = { phase: string; saved_item_id: string | null };
@@ -15,7 +15,8 @@ Deno.serve(handler(async (req) => {
   const body = await readJson<Body | null>(req);
   const recovery = recoveryAction(body);
   const continuing = body?.action === 'continue-link';
-  const statusRequest = !recovery && !continuing && isExchangeStatusRequest(body);
+  const availabilityRequest = isLinkAvailabilityRequest(body);
+  const statusRequest = !recovery && !continuing && !availabilityRequest && isExchangeStatusRequest(body);
   if (req.method !== 'POST') throw new HttpError(405, 'Use POST.');
 
   const session = await requireCallerSession(req, caller);
@@ -24,6 +25,17 @@ Deno.serve(handler(async (req) => {
       p_owner_id: caller.userId, p_household_id: caller.householdId, p_environment: await householdPlaidEnvironment(caller),
       ...session,
     }, recovery, req.signal);
+  }
+  if (availabilityRequest) {
+    const environment = await householdPlaidEnvironment(caller);
+    const result = environment === 'sandbox'
+      ? { availability: 'available', periodEndsAt: null }
+      : permitsNewPlaidEnrollment(environment, caller.userId)
+        ? await readLinkAvailability(caller, session)
+        : { availability: 'unavailable', periodEndsAt: null };
+    const response = json(result);
+    response.headers.set('Cache-Control', 'private, no-store');
+    return response;
   }
   if (statusRequest) {
     const environment = await householdPlaidEnvironment(caller);

@@ -615,6 +615,9 @@ registers a one-way token reference and waits for a signed Plaid
 confirmation of the exact public token before exchange. Unmatched
 sessions cannot spend another login’s reservation. Each fresh exchange
 and its lease commit together. Missing confirmation keeps the slot held.
+A [read-only check](../PLAID_PILOT_BUDGET.md#check-availability-without-spending-a-slot)
+shows whether another login could start. The disconnection review can
+show the verified period end. Neither guarantees a new slot.
 The next window requires a review of every earlier start. Even a valid
 match needs invoice evidence before treating two requests as one charge.
 

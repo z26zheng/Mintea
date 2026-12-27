@@ -137,7 +137,10 @@ diligence application shows **Pending Mastercard review**. Production
 product approval is a separate step. The [bank rollout](PRODUCTION_INTEGRATIONS.md#mastercard-and-other-bank-connections)
 covers verified coverage gaps, consent, data accuracy and revocation.
 
-**When can I install it?** Apple is reviewing the organization. Google
+**When can I install it?** Neither store has released Mintea. Apple first
+showed a processing notice. Its latest dashboard offers enrollment again,
+so [confirm the original application](STORE_SUBMISSION.md#verify-the-organization-record)
+before starting another one. Google
 Play verified the contact mailboxes and organization website, received
 the organization certificate and saved the Trader declaration. Google is reviewing the
 representative’s identity. Phone verification and app creation are locked.

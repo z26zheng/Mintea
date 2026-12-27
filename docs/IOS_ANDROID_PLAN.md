@@ -97,7 +97,9 @@ On December 27, Expo Production had six verified project settings.
 The project ID, publisher, support address, site origin, Supabase URL and
 public client key each appeared once after reloading. The public values
 passed the local target checks. Signing and distribution remain separate.
-No store package was uploaded during setup. Apple is reviewing the organization enrollment. Google
+No store package was uploaded during setup. Apple showed a processing
+notice after submission. Its dashboard later offered enrollment again.
+Verify the original application before resubmitting. Google
 received the organization certificate and saved the Trader declaration.
 Play Console confirmed [website ownership](STORE_SUBMISSION.md#verify-the-organization-website).
 Google is reviewing the representative's identity. Phone verification

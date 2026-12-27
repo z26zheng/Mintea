@@ -21,7 +21,7 @@ export function recoveryAction(input: unknown): RecoveryAction | null {
   throw new HttpError(400, 'Invalid saved bank authorization request.');
 }
 
-function instant(value: unknown): string {
+export function bankReviewInstant(value: unknown): string {
   // PostgREST renders timestamptz in the database session's time zone.
   // Validate the calendar fields before applying that offset. Date.parse
   // alone normalizes impossible days and 24:00 into the following day.
@@ -53,8 +53,8 @@ export async function recoverSavedAuthorization(
     if (data.length === 0) return privateResult({ review: null });
     const row = data[0];
     if (!row || typeof row.selector !== 'string' || !selectorPattern.test(row.selector)) throw unavailable();
-    const stagedAt = instant(row.staged_at);
-    const expiresAt = instant(row.expires_at);
+    const stagedAt = bankReviewInstant(row.staged_at);
+    const expiresAt = bankReviewInstant(row.expires_at);
     const now = Date.now();
     if (Date.parse(stagedAt) > now + 30_000 || Date.parse(expiresAt) > now + 630_000 ||
         Date.parse(expiresAt) <= Date.parse(stagedAt) || Date.parse(expiresAt) - Date.parse(stagedAt) > 86_400_000) {
