@@ -154,10 +154,9 @@ Use the highest of this expense, [planned replacement costs](roadmap/P14-pricing
 and acquisition spread over the paid lifetime. Count the expense once.
 The launch reserve already funds an initial start for each paid household.
 For the rest of the runway, apply the observed replacement pace to the full
-funded paid capacity and round the cumulative start count up once. Fund
-the largest of this count, planned replacements and the worksheet's total
-additional paid starts. The total should include any additional reactivations
-or starts beyond the expected replacements.
+funded paid capacity and round the cumulative start count up once. Fund the
+higher of planned and observed replacement starts. Add the worksheet's
+`additionalPaidStarts` for commitments outside the replacement forecast.
 
 For example, 200 billed logins at $0.40 and 50 live requests at $0.08 cost
 $84 without minimums. A reconciled $124 invoice at those quantities requires a

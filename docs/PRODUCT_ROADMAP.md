@@ -38,7 +38,13 @@ reserves one of two slots per bank start and requires a signed match to
 complete it. It starts off. Verify Link event access, timely confirmation,
 invoice matching, purchase and renewal before offering the plan.
 
-Size the first group from [available funding](roadmap/P14-pricing.md#start-with-a-funded-group).
+Set the [free signup limit](roadmap/P14-pricing.md#how-many-free-households-can-we-support)
+from three months of cash before counting any subscription sales. At the
+example costs with no bank charges, $2,100 funds 2,500 free households.
+Count existing households, possible Family separations and outstanding
+commitments before opening new places. Recheck support, storage and hosting.
+
+Size the first paid group from [available funding](roadmap/P14-pricing.md#start-with-a-funded-group).
 With the illustrative $600 monthly overhead, the 100-household case loses
 money even with everyone paying. At 10% adoption the 5,000-household case
 earns money in an average month and loses money in the short month.

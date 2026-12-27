@@ -395,7 +395,7 @@ test('additional heavy-use support reduces stress profit and increases cash need
   assert.throws(() => evaluate({ ...ordinary, extraSupportUsd: -1 }), /extraSupportUsd/);
 });
 
-test('replacement starts need cash before the first payout even at constant paid capacity', () => {
+test('one-time paid starts need cash before the first payout even at constant paid capacity', () => {
   const pilot = { ...example, includedItems: 2, monthlyBillableItemsCap: 2, includedCalls: 1,
     monthlyBillableCallsCap: 1, reserveBudgetUsd: 9970, additionalPaidStarts: 160 };
   const { base, stress } = evaluate(pilot);
@@ -413,7 +413,7 @@ test('replacement starts need cash before the first payout even at constant paid
 });
 
 test('paying to replace a constant subscriber base can turn profit into a loss', () => {
-  const plan = { ...pilotExample, additionalPaidStarts: 800, monthlyReplacementPct: 40, reserveBudgetUsd: 15000 };
+  const plan = { ...pilotExample, monthlyReplacementPct: 40, reserveBudgetUsd: 15000 };
   const report = checkEconomics(plan, { ...reviews, reviewedScenario: scenarioId(plan) }, day);
   assert.equal(report.economicsPass, false);
   assert.deepEqual(report.blockers, ['base_margin', 'full_allowance_loss']);
@@ -444,8 +444,6 @@ test('acquisition uses the larger monthly cost and budgets whole starts over the
   assert.equal(base.launchReserveUsd, 10610);
   assert.equal(base.launchAcquisitionUsd, 4640);
   assert.equal(stress.launchReserveUsd, base.launchReserveUsd);
-  assert.equal(evaluate({ ...pilot, additionalPaidStarts: 160 }).base.launchReserveUsd, 10610);
-  assert.equal(evaluate({ ...pilot, additionalPaidStarts: 161 }).base.launchReserveUsd, 10614);
   assert.equal(evaluate({ ...pilot, paying: 101, payoutLagMonths: 5 }).base.fundedAdditionalStarts, 33);
   assert.equal(evaluate({ ...pilot, paying: 0 }).base.fundedAdditionalStarts, 0);
   assert.equal(evaluate({ ...pilot, retainedMonths: 5 }).base.acquisitionUsd, 800);
@@ -453,6 +451,25 @@ test('acquisition uses the larger monthly cost and budgets whole starts over the
   assert.equal(checkEconomics(pilot, { ...reviews, reviewedScenario: scenarioId(pilot) }, day).economicsPass, true);
   assert.deepEqual(checkEconomics(pilot, { ...reviews, reviewedScenario: scenarioId({ ...pilot, monthlyReplacementPct: 0 }) },
     day).blockers, ['reviewedScenario']);
+});
+
+test('cash forecasts preserve independent starts when the replacement rate or paid count rises', () => {
+  const pilot = { ...pilotExample, monthlyReplacementPct: 8, reserveBudgetUsd: 10734 };
+  const withOtherStarts = { ...pilot, additionalPaidStarts: 20 };
+  const { base, stress } = evaluate(withOtherStarts);
+  assert.equal(base.fundedAdditionalStarts, 180);
+  assert.equal(base.launchReserveUsd, 10690);
+  assert.equal(stress.launchReserveUsd, base.launchReserveUsd);
+  assert.equal(base.profitUsd, evaluate(pilot).base.profitUsd);
+  assert.deepEqual(replacementCapacity(withOtherStarts), { marginLimitPct: 9.52, fundedLimitPct: 8.55 });
+  assert.equal(evaluate({ ...withOtherStarts, monthlyReplacementPct: 8.55 }).base.launchReserveUsd, 10734);
+  assert.equal(evaluate({ ...withOtherStarts, monthlyReplacementPct: 8.56 }).base.reserveCovered, false);
+  assert.equal(evaluate({ ...withOtherStarts, monthlyReplacementPct: 9.52 }).base.launchReserveUsd, 10814);
+
+  const comparison = compareMonthlyPrice(pilot);
+  const comparisonWithOtherStarts = compareMonthlyPrice(withOtherStarts);
+  assert.equal(comparisonWithOtherStarts.parityPaying, comparison.parityPaying);
+  assert.equal(comparisonWithOtherStarts.parityReserveUsd, comparison.parityReserveUsd + 80);
 });
 
 test('replacement limits use exact cost and funding thresholds before rounding', () => {
@@ -817,10 +834,12 @@ test('free launch reserves fund legacy, pending, and maximum new provider usage 
   assert.equal(exact.monthlyCostUsd, 20);
   assert.equal(exact.launchReserveUsd, 67.1234);
   assert.equal(exact.fundedMonths, 3);
+  assert.equal(exact.maxFundedHouseholds, 100);
   assert.equal(exact.freeLaunchPass, true);
   const short = score({ ...fundedFree, reserveBudgetUsd: 67.1233 });
   assert.equal(short.fundedMonths, 2);
   assert.equal(short.shortfallUsd, 0.0001);
+  assert.equal(short.maxFundedHouseholds, 99);
   assert.deepEqual(short.blockers, ['free_launch_reserve']);
   assert.equal(score({ ...fundedFree, pendingCostsUsd: 70 }).fundedMonths, 0);
 
@@ -834,6 +853,7 @@ test('free launch reserves fund legacy, pending, and maximum new provider usage 
   assert.deepEqual(unknownPendingRate.blockers, ['missing_unit_cost']);
   assert.equal(unknownPendingRate.fundedMonths, null);
   assert.equal(unknownPendingRate.reserveCovered, null);
+  assert.equal(unknownPendingRate.maxFundedHouseholds, null);
   assert.deepEqual(score({ ...manualOnly, monthlyCallCap: 1 }).blockers, ['missing_unit_cost']);
   assert.ok(score({ ...fundedFree, fixedUsd: 0 }).blockers.includes('missing_operating_cost'));
   assert.ok(score({ ...fundedFree, freeServiceUsd: 0 }).blockers.includes('missing_operating_cost'));
@@ -851,7 +871,11 @@ test('invoice timing funds the maximum bill without reducing earned profit twice
   assert.equal(projected.fundedMonths, 1);
   assert.equal(projected.launchReserveUsd, 91.1234);
   assert.equal(projected.shortfallUsd, 24);
-  assert.equal(evaluateFreeLaunch({ ...free, reserveBudgetUsd: 91.1234 }).fundedMonths, 3);
+  assert.equal(projected.maxFundedHouseholds, 0);
+  assert.equal(projected.reserveCoversFixedObligations, false);
+  const exact = evaluateFreeLaunch({ ...free, reserveBudgetUsd: 91.1234 });
+  assert.equal(exact.fundedMonths, 3);
+  assert.equal(exact.maxFundedHouseholds, 100);
   assert.notEqual(freeScenarioId(free), freeScenarioId(fundedFree));
   const paid = { ...example, extraBankInvoices: 1, otherProviderAdvanceUsd: 20 };
   const ordinary = evaluate(example).base;
@@ -868,6 +892,22 @@ test('invoice timing funds the maximum bill without reducing earned profit twice
     assert.throws(() => evaluate({ ...paid, ...patch }));
     assert.throws(() => evaluateFreeLaunch({ ...free, ...patch }));
   }
+});
+
+test('free launch capacity rounds down at the modeled precision and distinguishes missing costs from a short reserve', () => {
+  const plan = { ...freeExample, households: 2, fixedUsd: 0.0001, freeServiceUsd: 0.0001, pendingCostsUsd: 0.0002 };
+  for (const [reserveBudgetUsd, householdCount, coversFixed] of [
+    [0.0004, 0, false], [0.0005, 0, true], [0.0007, 0, true], [0.0008, 1, true], [0.001, 1, true],
+    [0.0011, 2, true], [1_000_000_000, 3_333_333_333_331, true],
+  ]) {
+    const result = evaluateFreeLaunch({ ...plan, reserveBudgetUsd });
+    assert.equal(result.maxFundedHouseholds, householdCount);
+    assert.equal(result.reserveCoversFixedObligations, coversFixed);
+  }
+  const unknown = evaluateFreeLaunch({ ...plan, reserveBudgetUsd: 100, freeServiceUsd: 0 });
+  assert.equal(unknown.maxFundedHouseholds, null);
+  assert.equal(unknown.reserveCoversFixedObligations, null);
+  assert.deepEqual(unknown.blockers, ['missing_operating_cost']);
 });
 
 test('free launch uses its own fresh evidence and holds when the reviewed numbers change', () => {
@@ -893,7 +933,9 @@ test('free launch CLI needs no prices, shows the reserve privately, and rejects 
   const green = cli('--check-free', input);
   assert.equal(green.status, 0);
   assert.deepEqual(JSON.parse(green.stdout), { freeLaunchPass: true, blockers: [] });
-  assert.equal(JSON.parse(cli('--report-free', input).stdout).launchReserveUsd, 67.1234);
+  const report = JSON.parse(cli('--report-free', input).stdout);
+  assert.equal(report.launchReserveUsd, 67.1234);
+  assert.equal(report.maxFundedHouseholds, 100);
   const underfunded = { ...fundedFree, reserveBudgetUsd: 67.1233 };
   assert.equal(cli('--check-free', { scenario: underfunded, evidence: freeEvidence(underfunded, today) }).status, 1);
   const incompleteScenario = { ...fundedFree, freeServiceUsd: 0, itemUsd: 0, reserveBudgetUsd: 0 };
@@ -906,6 +948,7 @@ test('free launch CLI needs no prices, shows the reserve privately, and rejects 
   assert.equal(incompleteReport.status, 1);
   assert.deepEqual(JSON.parse(incompleteReport.stdout), {
     ...expectedHold, billableItems: 6, monthlyCallCap: 10, reserveCovered: null, fundedMonths: null,
+    maxFundedHouseholds: null, reserveCoversFixedObligations: null,
   });
   assert.equal(cli('--check-free', { scenario: example, evidence: reviews }).status, 2);
   assert.equal(cli('--check-free', { ...input, evidence: { label: 'PRIVATE' } }).status, 2);
@@ -969,7 +1012,12 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   set('monthlyReplacementPct', 8);
   assert.equal(get('profit').textContent, '$951.55');
   assert.equal(get('replacementCash').textContent, '8.00%');
-  assert.match(get('replacementSummary').textContent, /8.00%.*\$320.00.*\$333.33.*160 extra starts/);
+  assert.match(get('replacementSummary').textContent, /8.00%.*\$320.00.*\$333.33.*160 replacement starts and 0 other starts/);
+  set('reserveBudgetUsd', 10734);
+  set('additionalPaidStarts', 20);
+  assert.equal(get('replacementCash').textContent, '8.55%');
+  assert.match(get('replacementSummary').textContent, /160 replacement starts and 20 other starts/);
+  assert.match(get('reserve').textContent, /\$10,690\.00/);
   set('monthlyReplacementPct', 40);
   assert.equal(get('profit').textContent, '-$328.45');
   assert.equal(get('replacementMargin').className, 'down');
@@ -977,6 +1025,7 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.match(get('error').textContent, /Payers replaced/);
   assert.equal(get('freeResults').hidden, false);
   set('monthlyReplacementPct', 0);
+  set('additionalPaidStarts', 0);
   set('reserveBudgetUsd', 0);
   set('extraSupportUsd', 0.25);
   assert.equal(get('offer21').children[1].textContent, '-$11.30');
@@ -992,10 +1041,14 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.equal(get('bundles').hidden, true);
   get('reset').handlers.get('click')();
   assert.match(get('freeFunding').textContent, /\$3,000.00 still to fund/);
+  assert.match(get('freeCapacity').textContent, /even before serving households/);
+  set('reserveBudgetUsd', 3000);
+  assert.match(get('freeCapacity').textContent, /up to 10,000 households in total for three months/);
   set('freeServiceUsd', 0);
   assert.equal(get('freeMonthly').textContent, 'Monthly costs are incomplete');
   assert.equal(get('freeRunway').textContent, '');
   assert.equal(get('freeFunding').textContent, 'Enter fixed overhead and the cost of serving a free household.');
+  assert.equal(get('freeCapacity').textContent, '');
   assert.doesNotMatch(get('freeSpend').textContent, /\$/);
   set('freeServiceUsd', freeExample.freeServiceUsd);
   set('newItemsCap', 1);

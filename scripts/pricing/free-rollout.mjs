@@ -14,6 +14,7 @@ const snapshotCounts = [
   'production_saved_items', 'production_detached_items', 'production_unidentified_exchanges',
   'unattributed_removal_fences', 'households', 'family_separation_slots',
 ];
+const capacityBlockers = new Set(['free_launch_reserve', 'household_exposure', 'unfunded_enrollment', 'unreviewed_registrations']);
 
 // The inventory reads the live database allowance. Keep planned increases
 // and commitments outside that allowance in the separate operator review.
@@ -50,6 +51,7 @@ const hasFields = (value, fields) => record(value) &&
   Object.keys(value).length === fields.length && fields.every(key => Object.hasOwn(value, key));
 const count = value => Number.isSafeInteger(value) && value >= 0;
 const total = (...counts) => counts.reduce((sum, value) => sum + BigInt(value), 0n);
+const liveRegistrationSlots = policy => Math.max(0, policy.lifetime_limit - policy.used);
 
 function utcStamp(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value)) return NaN;
@@ -75,7 +77,7 @@ function householdIssues(limit, snapshot, enrollment) {
   } else {
     // An operator may budget for a planned increase while the database
     // stays paused. A worksheet must never understate actual headroom.
-    const remaining = verified ? Math.max(0, policy.lifetime_limit - policy.used) : 0;
+    const remaining = verified ? liveRegistrationSlots(policy) : 0;
     if (remaining > enrollment.remainingRegistrations) blockers.push('unreviewed_registrations');
     const exposure = Math.max(remaining, enrollment.remainingRegistrations);
     if (existing <= funded && existing + total(enrollment.pendingHouseholds, exposure) > funded) {
@@ -83,6 +85,28 @@ function householdIssues(limit, snapshot, enrollment) {
     }
   }
   return blockers;
+}
+
+function rolloutCapacity(scenario, model, snapshot, enrollment) {
+  const { maxFundedHouseholds, reserveCoversFixedObligations } = model;
+  const { households: existingHouseholds, family_separation_slots: familySeparationSlots } = snapshot;
+  const { pendingHouseholds, remainingRegistrations: plannedRemainingRegistrations } = enrollment;
+  const liveRemainingRegistrations = liveRegistrationSlots(snapshot.registration);
+  const obligations = total(existingHouseholds, familySeparationSlots, pendingHouseholds);
+  const remainingAt = ceiling => BigInt(ceiling) > obligations ? Number(BigInt(ceiling) - obligations) : 0;
+  const cashFundedRemainingRegistrations = remainingAt(maxFundedHouseholds);
+  const remainingRegistrationsWithinPlan = remainingAt(Math.min(maxFundedHouseholds, scenario.households));
+  return {
+    maxFundedHouseholds, reviewedHouseholdLimit: scenario.households,
+    existingHouseholds, familySeparationSlots, pendingHouseholds, reserveCoversFixedObligations,
+    existingObligationsCovered: reserveCoversFixedObligations && obligations <= BigInt(maxFundedHouseholds),
+    liveRemainingRegistrations, plannedRemainingRegistrations,
+    cashFundedRemainingRegistrations, remainingRegistrationsWithinPlan,
+    additionalRegistrationSlots: Math.max(0, remainingRegistrationsWithinPlan -
+      Math.max(liveRemainingRegistrations, plannedRemainingRegistrations)),
+    liveSlotsToCut: Math.max(0, liveRemainingRegistrations - remainingRegistrationsWithinPlan),
+    plannedSlotsToCut: Math.max(0, plannedRemainingRegistrations - remainingRegistrationsWithinPlan),
+  };
 }
 
 function receiptIssues(snapshot, budget) {
@@ -208,11 +232,17 @@ export function freeRolloutId(input) {
   return createHash('sha256').update(ordered).digest('hex');
 }
 
-export function checkFreeRollout(input, now = new Date()) {
+export function checkFreeRollout(input, now = new Date(), { includeCapacity = false } = {}) {
   const reviewed = freeRolloutId(input) === input.reviewedRollout;
   const { scenario, evidence } = input.plan;
   const model = checkFreeLaunch(scenario, evidence, now);
   const blockers = [...model.blockers, ...exposureIssues(scenario, input, now)];
   if (!reviewed) blockers.push('reviewedRollout');
-  return { freeRolloutPass: blockers.length === 0, blockers };
+  const result = { freeRolloutPass: blockers.length === 0, blockers };
+  if (!includeCapacity) return result;
+  // Sizing diagnostics help correct funding and enrollment holds. Withhold
+  // them when any evidence or other spending limit has not been verified.
+  const capacity = blockers.every(blocker => capacityBlockers.has(blocker))
+    ? rolloutCapacity(scenario, model, input.snapshot, input.enrollment) : null;
+  return { ...result, capacity };
 }

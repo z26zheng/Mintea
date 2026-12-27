@@ -303,3 +303,32 @@ settings and authorizes no purchase. Recheck with fresh evidence after a
 deployment, policy change or invoice adjustment. If the database pilot
 was disabled at preflight, verify the actual enabled cap while Edge
 enrollment is still off. Preserve repair, removal and cleanup throughout.
+
+### Size signup from available cash
+
+With a fixed reserve, use `--report-free` or the calculator’s **Fund the free
+launch** panel to find the total households that cash can fund for three
+months. The model first sets aside overhead, provider costs, unpaid bills and
+early payments, then rounds down to whole households. Enter the full cost of
+serving each household. A zero per-household cost leaves capacity unknown.
+
+For the reviewed rollout, write the optional report to the private directory.
+
+```sh
+node scripts/pricing.mjs --report-free-rollout < "$FREE_DIR/rollout-input.json" > "$FREE_DIR/capacity.json"
+```
+
+`cashFundedRemainingRegistrations` subtracts existing households, possible
+Family separations and commitments outside the signup limit.
+`remainingRegistrationsWithinPlan` also respects the reviewed household
+count. `additionalRegistrationSlots` shows the room beyond the larger of
+the live and planned allowances. Check `liveSlotsToCut` and
+`plannedSlotsToCut` if either allowance exceeds the funded plan. If
+`existingObligationsCovered` is false, fund current obligations before
+opening new slots. The report uses the same exit codes as the check and
+withholds capacity when required evidence or provider limits cannot be verified.
+
+Choose a total remaining allowance within the reviewed plan, enter it in the
+enrollment worksheet, and repeat the review before updating the policy.
+Use that total for `approved_remaining`. Record the next funding review before
+the three-month window ends. Pause new registrations if funding has expired.
