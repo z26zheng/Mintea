@@ -1,0 +1,328 @@
+import { deepStrictEqual as equal, ok, rejects, throws } from 'node:assert/strict';
+import { type Claim, type Provider, spinwheelSandbox, summarizeReport } from './spinwheel.ts';
+import { type Access, executeCreditRequest, parseAction, simulatedReport } from './run.ts';
+
+const id = 'c1000000-0000-4000-9000-000000000001';
+const providerUser = 'c1000000-0000-4000-9000-000000000002';
+const connectionId = 'c1000000-0000-4000-9000-000000000003';
+const owner = 'c1000000-0000-4000-9000-000000000004';
+const time = Date.parse('2026-12-22T12:00:00Z');
+const task = {
+  id,
+  providerUser,
+  connectionId,
+  mode: 'spinwheel-sandbox',
+  claim: crypto.randomUUID(),
+  bureau: 'TransUnion',
+  acceptedAt: new Date(time).toISOString(),
+  expiresAt: new Date(time + 900000).toISOString(),
+  leasedUntil: new Date(time + 45000).toISOString(),
+} satisfies Claim;
+const newTask = { ...task, providerUser: null, connectionId: null };
+const base = 'https://sandbox-api.spinwheel.io/v1/users';
+const user = base + '/' + providerUser;
+const cache = base + '?extUserId=' + id;
+const metadata = { userId: providerUser, extUserId: id, connectionId };
+const detail = {
+  sourceBureau: 'TransUnion',
+  model: 'VANTAGE_SCORE_4_0',
+  creditScore: 712,
+  reportedDate: '2026-12-21',
+  factors: [{ code: 'ABC', description: 'explain: Extra. factor: Age of accounts. cando: Extra.' }, {
+    description: 'account 99999999',
+  }],
+};
+const report = {
+  type: '1_BUREAU.FULL',
+  sourceBureau: 'TransUnion',
+  reportStatus: { status: 'SUCCESS' },
+  updatedOn: time,
+  creditScoreDetails: [detail],
+  profile: { firstName: 'private' },
+  summary: { securedDebtLiabilitiesCount: 2, unsecuredDebtLiabilitiesCount: 1 },
+  inquiries: [{ name: 'secret' }],
+  bankruptcies: [],
+};
+const profile = { ...metadata, creditReports: [report], networkToken: 'private' };
+const reply = (data: unknown, status = 200) =>
+  Response.json({ status: { code: status, desc: 'success' }, data }, { status });
+const valid = {
+  bureau: 'TransUnion',
+  model: 'VANTAGE_SCORE_4_0',
+  score: 712,
+  asOf: '2026-12-21',
+  reportedOn: '2026-12-22',
+  inquiries: 1,
+  bankruptcies: 0,
+  secured: 2,
+  unsecured: 1,
+  factors: ['Age of accounts.'],
+};
+function mock(...responses: Response[]) {
+  const calls: { url: string; method: string; body: unknown }[] = [];
+  const request: typeof fetch = (input, init) => {
+    equal(new Headers(init?.headers).get('Authorization'), 'Bearer fixture');
+    equal(init?.redirect, 'error');
+    equal(init?.cache, 'no-store');
+    ok(init?.signal);
+    calls.push({
+      url: String(input),
+      method: init?.method ?? 'GET',
+      body: init?.body ? JSON.parse(String(init.body)) : null,
+    });
+    const response = responses.shift();
+    return response ? Promise.resolve(response) : Promise.reject(new Error('No response'));
+  };
+  const send = spinwheelSandbox({ request, apiKey: 'fixture', phone: '+12025550123', now: () => time });
+  return { calls, send };
+}
+Deno.test('Sandbox SMS uses a server-selected test profile, recorded written consent and ephemeral verification code', async () => {
+  const sms = { codeExpiresAt: time + 300000 };
+  const { calls, send } = mock(
+    reply({ ...metadata, connectionStatus: 'IN_PROGRESS', sms }, 201),
+    reply({ ...metadata, connectionStatus: 'SUCCESS', networkToken: 'private' }),
+  );
+  equal(await send(newTask, 'connect'), {
+    connection: { providerUser, connectionId, challengeUntil: new Date(sms.codeExpiresAt).toISOString() },
+  });
+  equal(await send(task, 'verify', '123456'), {});
+  equal(calls, [{
+    url: base + '/connect/sms',
+    method: 'POST',
+    body: {
+      extUserId: id,
+      phoneNumber: '+12025550123',
+      dateOfBirth: '1967-06-08',
+      audit: { consentTimestamp: task.acceptedAt, tosLanguage: 'en', tosVersion: 'v1.1', consentType: 'WRITTEN' },
+    },
+  }, { url: user + '/connect/sms/verify', method: 'POST', body: { code: '123456' } }]);
+});
+Deno.test('A single explicit request pins bureau and model, cached reads never order a second pull', async () => {
+  const { send, calls } = mock(reply(profile), reply(profile));
+  equal(await send(task, 'pull'), { report: valid });
+  equal(await send(task, 'read'), { report: valid });
+  equal(calls, [{
+    url: user + '/debtProfile',
+    method: 'POST',
+    body: {
+      creditReport: { sourceBureau: task.bureau, type: report.type },
+      creditScore: { sourceBureau: task.bureau, model: detail.model },
+    },
+  }, { url: cache, method: 'GET', body: null }]);
+  const cannotScore = summarizeReport(
+    { ...profile, creditReports: [{ ...report, creditScoreDetails: [] }] },
+    task,
+    time,
+  );
+  equal(cannotScore.score, null);
+  equal(cannotScore.asOf, null);
+});
+Deno.test('Wrong identity, ambiguous reports, expired access and malformed provider responses fail closed', async () => {
+  for (
+    const patch of [
+      { userId: owner },
+      { extUserId: owner },
+      { creditReports: [report, report] },
+      ...[
+        { updatedOn: time + 120000 },
+        ...[{ creditScore: 880 }, {
+          reportedDate: '2026-02-30',
+        }, { reportedDate: '2027-12-21' }].map((fields) => ({ creditScoreDetails: [{ ...detail, ...fields }] })),
+      ].map((fields) => ({ creditReports: [{ ...report, ...fields }] })),
+    ]
+  ) {
+    await rejects(mock(reply({ ...profile, ...patch })).send(task, 'pull'));
+  }
+  for (const code of [400, 401, 403, 429, 500]) await rejects(mock(reply(profile, code)).send(task, 'read'));
+  for (
+    const patch of [{ providerUser: '../../other' }, { leasedUntil: task.acceptedAt }, {
+      expiresAt: task.acceptedAt,
+    }]
+  ) {
+    const { send, calls } = mock();
+    await rejects(send({ ...task, ...patch }, 'pull'));
+    equal(calls, []);
+  }
+  for (
+    const patch of [{ userId: owner }, { connectionId: owner }, { extUserId: owner }, {
+      connectionStatus: 'FAILED',
+    }]
+  ) {
+    await rejects(
+      mock(reply({ ...metadata, connectionStatus: 'SUCCESS', ...patch })).send(task, 'verify', '123456'),
+    );
+  }
+});
+Deno.test('Documented partial profiles retain identity and expose only matching verified report data', async () => {
+  const partial = (data: unknown) => Response.json({ status: { code: 200, desc: 'success' }, data }, { status: 206 });
+  const frozen = { ...report, reportStatus: { status: 'FROZEN_REPORT' } };
+  equal(await mock(partial({ ...profile, creditReports: [frozen] })).send(task, 'read'), { reportState: 'frozen' });
+  equal(await mock(reply({ ...metadata })).send(task, 'pull'), { reportState: 'pending' });
+  equal(await mock(reply({ ...profile, creditReports: [{ ...report, sourceBureau: 'Equifax' }] })).send(task, 'pull'),
+    { reportState: 'unavailable' });
+  const otherModel = { ...detail, model: 'FICO_SCORE_8' };
+  equal(await mock(partial({ ...profile, creditReports: [{ ...report, creditScoreDetails: [otherModel, detail] }] }))
+    .send(task, 'read'), { report: valid });
+  const missing = mock(reply({ ...profile, creditReports: [{ ...report, creditScoreDetails: [otherModel] }] }));
+  equal((await missing.send(task, 'read')).report?.score, null);
+  await rejects(mock(partial({ ...metadata, userId: owner })).send(task, 'read'));
+});
+Deno.test('PDF is gated on rechecking the matching profile, MIME, size and file boundaries', async () => {
+  const bytes = new TextEncoder().encode('%PDF-1.7\nfixture\n%%EOF\n');
+  const file = (body: Uint8Array | string, type = 'application/pdf', size = bytes.length) =>
+    new Response(body as BodyInit, { headers: { 'content-type': type, 'content-length': String(size) } });
+  const { send, calls } = mock(reply(profile), file(bytes));
+  equal(await send(task, 'pdf'), { pdf: bytes });
+  equal(calls.map((c) => c.url), [cache, user + '/creditReport']);
+  for (
+    const invalid of [
+      file('fake'),
+      file('%PDF-1.7'),
+      file(bytes, 'text/html'),
+      file(bytes, 'application/pdf', 6000000),
+    ]
+  ) {
+    await rejects(mock(reply(profile), invalid).send(task, 'pdf'));
+  }
+  const mismatch = mock(reply({ ...profile, userId: owner }));
+  await rejects(mismatch.send(task, 'pdf'));
+  equal(mismatch.calls.length, 1);
+});
+Deno.test('An unscoped PDF request requires one full report from the selected bureau', async () => {
+  const equifax = { ...report, sourceBureau: 'Equifax' };
+  const mixed = { ...profile, creditReports: [report, equifax] };
+  for (
+    const evidence of [
+      metadata,
+      { ...profile, creditReports: [] },
+      { ...profile, creditReports: [equifax] },
+      mixed,
+      { ...profile, creditReports: [report, report] },
+      { ...profile, creditReports: [report, { ...report, type: '1_BUREAU.SUMMARY' }] },
+    ]
+  ) {
+    const { send, calls } = mock(reply(evidence), new Response('%PDF-1.7\nfixture\n%%EOF\n', {
+      headers: { 'content-type': 'application/pdf' },
+    }));
+    await rejects(send(task, 'pdf'));
+    equal(calls.map((call) => call.url), [cache]);
+  }
+  equal(await mock(reply(mixed)).send(task, 'read'), { report: valid });
+});
+Deno.test('Revocation resolves the exact enrollment and never deletes another provider user', async () => {
+  const partial = () => Response.json({ status: { code: 200 }, data: metadata }, { status: 206 });
+  const good = mock(partial(), reply(null));
+  equal(await good.send(newTask, 'revoke'), { cleanupOutcome: 'deleted' });
+  equal(good.calls.map((c) => [c.method, c.url]), [['GET', cache], ['DELETE', user]]);
+  for (const fields of [{ extUserId: owner }, { userId: owner }]) {
+    const wrong = mock(reply({ ...profile, ...fields }));
+    await rejects(wrong.send(task, 'revoke'));
+    equal(wrong.calls.length, 1);
+  }
+  await rejects(mock(new Response('Missing', { status: 404 })).send(task, 'revoke'));
+  const gone = () => Response.json({ status: { code: 404, desc: 'User not found' } }, { status: 404 });
+  equal(await mock(gone()).send(newTask, 'revoke'), { cleanupOutcome: 'absent' });
+  const stable = mock(gone(), gone());
+  equal(await stable.send(task, 'revoke'), { cleanupOutcome: 'absent' });
+  equal(stable.calls.map((c) => [c.method, c.url]), [['GET', cache], ['DELETE', user]]);
+  equal(await mock(reply(profile), gone()).send(task, 'revoke'), { cleanupOutcome: 'confirmed-absent' });
+});
+Deno.test('Only failures before the connect request was sent are definitive', async () => {
+  const expired = mock();
+  equal(await expired.send({ ...newTask, leasedUntil: task.acceptedAt }, 'connect'), { connectOutcome: 'not-started' });
+  equal(expired.calls, []);
+  const lost = mock();
+  await rejects(lost.send(newTask, 'connect'));
+  equal(lost.calls.length, 1);
+});
+Deno.test('Browser cannot specify credentials, owner, issuer endpoint, private identity fields or a different model', () => {
+  const validRequest = {
+    action: 'connect', viewer: owner, bureau: 'TransUnion', disclosure: '2026-12-22', reviewedMode: 'spinwheel-sandbox',
+  };
+  equal(parseAction(validRequest, owner), {
+    action: 'connect', bureau: 'TransUnion', disclosure: '2026-12-22', reviewedMode: 'spinwheel-sandbox',
+  });
+  for (
+    const fields of [
+      { viewer: id },
+      { action: 'end' },
+      { bureau: 'Experian' },
+      { disclosure: 'old' },
+      { id },
+      { providerUser },
+      { phoneNumber: '123' },
+      { model: 'FICO' },
+      { key: 'fixture' },
+      { mode: 'production' },
+      { reviewedMode: 'production' },
+      { dateOfBirth: '1990-01-01' },
+    ]
+  ) {
+    throws(() => parseAction({ ...validRequest, ...fields }, owner));
+  }
+  throws(() => parseAction({ action: 'connect', viewer: owner, bureau: 'TransUnion', disclosure: '2026-12-22' }, owner));
+  throws(() => parseAction({ viewer: owner, action: 'verify', id, code: '12345' }, owner));
+});
+Deno.test('A change in test mode rejects the reviewed consent before claiming or loading a provider', async () => {
+  for (const mode of ['spinwheel-sandbox', 'simulator'] as const) {
+    const reviewedMode = mode === 'simulator' ? 'spinwheel-sandbox' : 'simulator';
+    const calls: string[] = [];
+    const access: Access = {
+      status: () => Promise.resolve({ phase: 'off', mode }),
+      claim: (claimedMode) => {
+        calls.push(`claim ${claimedMode}`);
+        return Promise.resolve({ ...newTask, mode });
+      },
+      finish: () => Promise.resolve(true),
+    };
+    const load = () => {
+      calls.push('load');
+      return () => { calls.push('connect'); return Promise.resolve({}); };
+    };
+    const request = { action: 'connect', bureau: task.bureau, disclosure: '2026-12-22', reviewedMode } as const;
+    await rejects(executeCreditRequest(access, request, load), /test access changed/i);
+    equal(calls, []);
+    equal(await executeCreditRequest(access, { ...request, reviewedMode: mode }, load), { done: true });
+    equal(calls, ['load', `claim ${mode}`, 'connect']);
+  }
+});
+Deno.test('Storage commit is required and a stale claim cannot return data, IDs, provider errors or PDFs', async () => {
+  const access: Access = {
+    status: () => Promise.resolve({ phase: 'verified', id, bureau: task.bureau, mode: task.mode }),
+    claim: () => Promise.resolve(task),
+    finish: () => Promise.resolve(false),
+  };
+  const request = { action: 'pull', id, bureau: task.bureau, disclosure: '2026-12-22' } as const;
+  const provider: Provider = () => Promise.resolve({ report: summarizeReport(profile, task, time) });
+  await rejects(executeCreditRequest(access, request, () => provider), /could not be verified/);
+  await rejects(
+    executeCreditRequest(access, request, () => () => Promise.reject(new Error('private'))),
+    /could not be verified/,
+  );
+  equal(await executeCreditRequest({ ...access, finish: () => Promise.resolve(true) }, request, () => provider), {
+    report: valid,
+  });
+  const waitingReport: Provider = () => Promise.resolve({ reportState: 'pending' });
+  await rejects(executeCreditRequest(access, request, () => waitingReport), /could not be verified/);
+  equal(await executeCreditRequest({ ...access, finish: () => Promise.resolve(true) }, request, () => waitingReport), {
+    reportState: 'pending',
+  });
+  equal(
+    await executeCreditRequest({ ...access, claim: () => Promise.resolve({ waiting: true }) }, {
+      id,
+      action: 'revoke',
+    }, () => null),
+    { closing: true },
+  );
+  equal(await executeCreditRequest(access, { action: 'status' }, () => null), {
+    status: { phase: 'close', id, bureau: task.bureau, mode: task.mode },
+  });
+});
+Deno.test('Local-only illustration stays separate from partner responses and rejects any other verifier', async () => {
+  const sample = { ...task, mode: 'simulator' } as const;
+  await rejects(simulatedReport(task, 'connect'));
+  await rejects(simulatedReport(sample, 'verify', '123456'));
+  equal(await simulatedReport(sample, 'verify', '000000'), {});
+  equal((await simulatedReport(sample, 'read')).report?.score, 738);
+  await rejects(simulatedReport(sample, 'pdf'));
+});

@@ -8,9 +8,8 @@
 // feature that is being removed needs a *new* forward migration, not the
 // deletion of the one that created it.
 //
-// This checks the working tree against a base ref (origin/main in CI) and
-// fails on any migration that disappeared or changed. New files are fine —
-// that is the whole point.
+// This checks HEAD against a base ref (origin/main in CI), preserving existing
+// migrations and requiring new versions to sort after them.
 //
 //   node scripts/check-migrations.mjs [baseRef]
 
@@ -37,6 +36,10 @@ function blobAt(ref, path) {
   return git(['show', `${ref}:${path}`]);
 }
 
+function migrationVersion(path) {
+  return path.split('/').pop().split('_')[0];
+}
+
 let base;
 try {
   base = git(['rev-parse', '--verify', `${BASE}^{commit}`]).trim();
@@ -46,8 +49,10 @@ try {
 }
 
 const problems = [];
+const basePaths = new Set(filesAt(base));
+const lastBaseVersion = [...basePaths].map(migrationVersion).filter((version) => /^\d{14}$/.test(version)).sort().at(-1) ?? '';
 
-for (const path of filesAt(base)) {
+for (const path of basePaths) {
   let current;
   try {
     current = blobAt('HEAD', path);
@@ -73,7 +78,7 @@ for (const path of filesAt(base)) {
 // schema — depend on the filesystem rather than on the timestamp.
 const versions = new Map();
 for (const path of filesAt('HEAD')) {
-  const version = path.split('/').pop().split('_')[0];
+  const version = migrationVersion(path);
   if (!/^\d{14}$/.test(version)) {
     problems.push(`bad name: ${path}\n    Expected a 14-digit version prefix.`);
     continue;
@@ -84,6 +89,9 @@ for (const path of filesAt('HEAD')) {
     );
   }
   versions.set(version, path);
+  if (!basePaths.has(path) && version < lastBaseVersion) {
+    problems.push(`out of order: ${path}\n    Use a version later than ${lastBaseVersion}, the last migration in ${BASE}.`);
+  }
 }
 
 if (problems.length > 0) {

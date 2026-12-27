@@ -1,9 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
-  Modal,
-  Platform,
   Pressable,
-  ScrollView,
   SectionList,
   StyleSheet,
   Text,
@@ -11,10 +8,12 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 
+import { SceneModal } from './SceneModal';
 import { useTheme } from '../lib/theme';
-import type { SelectOption } from './FilterSheet';
+import { FilterChoiceList, useFilterInitialFocus, type FilterChoiceOption, type SelectOption } from './FilterSheet';
+import { PickerBackdrop } from './PickerModal';
+import { DecorativeIcon } from './ui';
 
 export type FilterAnchor = {
   x: number;
@@ -31,6 +30,8 @@ function DropdownShell({
   height,
   onClose,
   onReset,
+  initialFocus,
+  compact = false,
   children,
 }: {
   visible: boolean;
@@ -40,25 +41,16 @@ function DropdownShell({
   height: number;
   onClose: () => void;
   onReset?: () => void;
+  initialFocus: RefObject<{ focus: () => void } | null>;
+  compact?: boolean;
   children: ReactNode;
 }) {
   const viewport = useWindowDimensions();
 
-  // React Native's Modal only wires `onRequestClose` to the Android back button,
-  // so on desktop web an open menu would otherwise ignore Escape.
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-
-  useEffect(() => {
-    if (Platform.OS !== 'web' || !visible) return;
-
-    const onKeyDown = (event: { key: string }) => {
-      if (event.key === 'Escape') closeRef.current();
-    };
-
-    globalThis.addEventListener('keydown', onKeyDown as never);
-    return () => globalThis.removeEventListener('keydown', onKeyDown as never);
-  }, [visible]);
+  const { colors } = useTheme();
+  const closeButton = useRef<View>(null);
+  const open = visible && anchor !== null;
+  const focus = useFilterInitialFocus(open, initialFocus, closeButton);
 
   if (!visible || !anchor) return null;
 
@@ -67,62 +59,72 @@ function DropdownShell({
     Math.max(16, anchor.x),
     viewport.width - panelWidth - 16,
   );
-  const top = anchor.y + anchor.height + 8;
-  const panelHeight = Math.min(height, Math.max(180, viewport.height - top - 16));
+  const below = anchor.y + anchor.height + 8;
+  const belowSpace = viewport.height - below - 16;
+  const aboveSpace = anchor.y - 24;
+  const openAbove = belowSpace < Math.min(220, height) && aboveSpace > belowSpace;
+  const panelHeight = Math.min(height, Math.max(120, openAbove ? aboveSpace : belowSpace));
+  const vertical = openAbove ? { bottom: viewport.height - anchor.y + 8 } : { top: below };
 
   return (
-    <Modal
+    <SceneModal
       visible
       transparent
       animationType="fade"
+      accessibilityLabel={`${title} filter`}
       onRequestClose={onClose}
+      onShow={focus}
     >
       <View
         style={[StyleSheet.absoluteFill, { pointerEvents: 'box-none' }]}
       >
-        <Pressable
-          style={StyleSheet.absoluteFill}
-          onPress={onClose}
-          accessibilityRole="button"
-          accessibilityLabel={`Close ${title} filter`}
-        />
+        <PickerBackdrop onPress={onClose} />
 
         <View
           testID={`desktop-filter-dropdown-${title.toLowerCase().replaceAll(' ', '-')}`}
-          accessibilityRole="menu"
-          accessibilityLabel={`${title} filter`}
+          accessibilityViewIsModal
           className="absolute overflow-hidden rounded-2xl border border-ink-200 bg-white shadow-xl dark:border-ink-700 dark:bg-ink-900"
           style={{
             left,
-            top,
+            ...vertical,
             width: panelWidth,
-            height: panelHeight,
+            ...(compact ? { maxHeight: panelHeight } : { height: panelHeight }),
             elevation: 16,
           }}
         >
-          <View className="h-12 shrink-0 flex-row items-center justify-between border-b border-ink-200 px-4 dark:border-ink-700">
-            <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
+          <View className="min-h-12 shrink-0 flex-row items-center gap-2 border-b border-ink-200 pl-4 pr-1 dark:border-ink-700">
+            <Text accessibilityRole="header" aria-level={2} className="min-w-0 flex-1 text-sm font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
               {title}
             </Text>
 
             {onReset ? (
               <Pressable
                 onPress={onReset}
-                hitSlop={8}
                 accessibilityRole="button"
                 accessibilityLabel={`Clear ${title} filter`}
+                className="min-h-11 min-w-11 max-w-[35%] justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-700 dark:focus-visible:ring-mint-300"
               >
                 <Text className="text-sm font-semibold text-mint-600 dark:text-mint-400">
                   Clear
                 </Text>
               </Pressable>
             ) : null}
+
+            <Pressable
+              ref={closeButton}
+              onPress={onClose}
+              accessibilityRole="button"
+              accessibilityLabel={`Close ${title} filter`}
+              className="min-h-11 min-w-11 items-center justify-center rounded-lg hover:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-700 dark:hover:bg-ink-800 dark:focus-visible:ring-mint-300"
+            >
+              <DecorativeIcon name="close" size={18} color={colors.textMuted} />
+            </Pressable>
           </View>
 
-          <View className="min-h-0 flex-1">{children}</View>
+          <View className={`min-h-0 ${compact ? 'shrink' : 'flex-1'}`}>{children}</View>
         </View>
       </View>
-    </Modal>
+    </SceneModal>
   );
 }
 
@@ -132,6 +134,7 @@ function MultiSelectOptions({
   onChange,
   searchPlaceholder,
   emptyLabel,
+  searchInput,
 }: {
   options: SelectOption[];
   selected: string[];
@@ -139,6 +142,7 @@ function MultiSelectOptions({
   searchPlaceholder: string;
   /** Shown when there is nothing to filter by at all. */
   emptyLabel: string;
+  searchInput: RefObject<TextInput | null>;
 }) {
   const { colors } = useTheme();
   const [search, setSearch] = useState('');
@@ -179,15 +183,17 @@ function MultiSelectOptions({
   return (
     <View className="min-h-0 flex-1">
       <View className="shrink-0 px-3 py-3">
-        <View className="h-10 flex-row items-center gap-2 rounded-xl border border-ink-300 bg-ink-50 px-3 dark:border-ink-700 dark:bg-ink-950">
-          <Ionicons name="search" size={17} color={colors.textMuted} />
+        <View className="min-h-11 flex-row items-center gap-2 rounded-xl border border-ink-300 bg-ink-50 px-3 focus-within:border-mint-600 focus-within:ring-2 focus-within:ring-mint-600/30 dark:border-ink-700 dark:bg-ink-950">
+          <DecorativeIcon name="search" size={17} color={colors.textMuted} />
           <TextInput
+            ref={searchInput}
+            accessibilityLabel={searchPlaceholder}
             value={search}
             onChangeText={setSearch}
             placeholder={searchPlaceholder}
             placeholderTextColor={colors.textMuted}
             autoCapitalize="none"
-            className="flex-1 text-sm text-ink-900 dark:text-ink-50"
+            className="min-h-11 min-w-0 flex-1 text-sm text-ink-900 dark:text-ink-50"
           />
         </View>
       </View>
@@ -222,40 +228,39 @@ function MultiSelectOptions({
             <Pressable
               onPress={() => toggle(item.id)}
               accessibilityRole="checkbox"
+              accessibilityLabel={item.sublabel ? `${item.label}, ${item.sublabel}` : item.label}
               accessibilityState={{ checked }}
               aria-checked={checked}
-              className="flex-row items-center gap-3 px-4 py-2.5 hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-800"
+              className="min-h-11 flex-row items-center gap-3 px-4 py-2.5 hover:bg-ink-50 active:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-700 dark:hover:bg-ink-800 dark:active:bg-ink-800 dark:focus-visible:ring-mint-300"
             >
               <View
-                className={`h-5 w-5 items-center justify-center rounded-md border-2 ${
+                className={`h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
                   checked
                     ? 'border-mint-600 bg-mint-600'
                     : 'border-ink-300 dark:border-ink-600'
                 }`}
               >
                 {checked ? (
-                  <Ionicons name="checkmark" size={13} color="#FFFFFF" />
+                  <DecorativeIcon name="checkmark" size={13} color="#FFFFFF" />
                 ) : null}
               </View>
 
               {item.swatch ? (
                 <View
                   style={{ backgroundColor: item.swatch }}
-                  className="h-2.5 w-2.5 rounded-full"
+                  className="h-2.5 w-2.5 shrink-0 rounded-full" aria-hidden
                 />
               ) : null}
 
               <View className="min-w-0 flex-1">
                 <Text
-                  numberOfLines={1}
-                  className="text-sm text-ink-900 dark:text-ink-50"
+                  className="text-sm text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]"
                 >
                   {item.label}
                 </Text>
                 {item.sublabel ? (
                   <Text
-                    numberOfLines={1}
-                    className="text-xs text-ink-500 dark:text-ink-400"
+                    className="text-xs text-ink-600 dark:text-ink-400 web:[overflow-wrap:anywhere]"
                   >
                     {item.sublabel}
                   </Text>
@@ -288,6 +293,7 @@ export function DesktopMultiSelectDropdown({
   onClose: () => void;
   searchPlaceholder?: string;
 }) {
+  const searchInput = useRef<TextInput>(null);
   // Size to the content so a four-tag list isn't a mostly empty 480px panel,
   // but measure the *unfiltered* options so the panel doesn't resize under the
   // cursor while the user types in the search box.
@@ -320,6 +326,7 @@ export function DesktopMultiSelectDropdown({
       anchor={anchor}
       width={380}
       height={height}
+      initialFocus={searchInput}
       onClose={onClose}
       onReset={selected.length > 0 ? () => onChange([]) : undefined}
     >
@@ -328,6 +335,7 @@ export function DesktopMultiSelectDropdown({
         selected={selected}
         onChange={onChange}
         searchPlaceholder={searchPlaceholder}
+        searchInput={searchInput}
         emptyLabel={`No ${title.toLowerCase()} yet.`}
       />
     </DropdownShell>
@@ -346,60 +354,25 @@ export function DesktopChoiceDropdown<T extends string>({
   visible: boolean;
   title: string;
   anchor: FilterAnchor | null;
-  options: Array<{ value: T; label: string; description?: string }>;
+  options: FilterChoiceOption<T>[];
   value: T;
   onChange: (next: T) => void;
   onClose: () => void;
 }) {
+  const initialFocus = useRef<View>(null);
   return (
     <DropdownShell
       visible={visible}
       title={title}
       anchor={anchor}
       width={300}
-      height={Math.min(420, 48 + options.length * 58)}
+      height={420}
+      compact
+      initialFocus={initialFocus}
       onClose={onClose}
     >
-      <ScrollView keyboardShouldPersistTaps="handled">
-        {options.map((option) => {
-          const active = option.value === value;
-
-          return (
-            <Pressable
-              key={option.value}
-              onPress={() => {
-                onChange(option.value);
-                onClose();
-              }}
-              accessibilityRole="radio"
-              accessibilityState={{ checked: active }}
-              aria-checked={active}
-              className="flex-row items-center gap-3 px-4 py-3 hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-800"
-            >
-              <View className="min-w-0 flex-1">
-                <Text
-                  className={`text-sm ${
-                    active
-                      ? 'font-semibold text-mint-600 dark:text-mint-400'
-                      : 'text-ink-900 dark:text-ink-50'
-                  }`}
-                >
-                  {option.label}
-                </Text>
-                {option.description ? (
-                  <Text className="mt-0.5 text-xs text-ink-500 dark:text-ink-400">
-                    {option.description}
-                  </Text>
-                ) : null}
-              </View>
-
-              {active ? (
-                <Ionicons name="checkmark" size={18} color="#1FA678" />
-              ) : null}
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+      <FilterChoiceList title={title} options={options} value={value} initialFocus={initialFocus} compact desktop
+        onSelect={(next) => { onChange(next); onClose(); }} />
     </DropdownShell>
   );
 }
@@ -420,6 +393,7 @@ export function DesktopAmountDropdown({
   onClose: () => void;
 }) {
   const { colors } = useTheme();
+  const firstInput = useRef<TextInput>(null);
 
   return (
     <DropdownShell
@@ -428,6 +402,7 @@ export function DesktopAmountDropdown({
       anchor={anchor}
       width={360}
       height={196}
+      initialFocus={firstInput}
       onClose={onClose}
       onReset={min || max ? () => onChange({ min: '', max: '' }) : undefined}
     >
@@ -438,6 +413,8 @@ export function DesktopAmountDropdown({
               At least
             </Text>
             <TextInput
+              ref={firstInput}
+              accessibilityLabel="At least"
               value={min}
               onChangeText={(nextMin) => onChange({ min: nextMin, max })}
               placeholder="0.00"
@@ -455,6 +432,7 @@ export function DesktopAmountDropdown({
               At most
             </Text>
             <TextInput
+              accessibilityLabel="At most"
               value={max}
               onChangeText={(nextMax) => onChange({ min, max: nextMax })}
               placeholder="Any"

@@ -2,25 +2,160 @@
 
 # P6 — Family accounts and household collaboration
 
-Status: P6.1 shipped. P6.2 is the blocker — a household with existing data is
-still refused with *"Use the family migration flow instead"*, so only new
-signups can join a family. P6.3 and P6.4 have not been started.
+**Shared money** opens the current Family balances and the posted activity
+behind them. Choose **Account sharing** to control visibility, **People** to
+check membership or **Invitations** to manage outstanding links. Members can
+see each other’s sign-in email, role and any display name.
+
+**Join a family** lets someone review a received invitation. New web links
+use a URL fragment so the invitation token stays out of HTTP requests to the
+website. Older links still open. If the email shown is wrong, use **Switch
+account** and confirm. A pasted invitation stays in memory through password
+sign-in and two-factor verification. On the web, Google or an email link may
+require pasting it again. **Check invitation** previews a change. Joining
+requires a separate confirmation.
+
+If you open an invitation while an account switch is interrupted, choose
+**Retry account switch** on that screen. Mintea keeps the invitation in
+memory through the switch and opens a blank form. Sign in with the invited
+email to review the invitation. If you leave that screen or reload the
+form, reopen the original invitation if needed.
+
+If the connection fails before joining, reconnect and check the invitation
+again. If the reply is lost after confirmation, choose **Check join
+status**. This reads the invitation without sending another join request.
+A completed join shows the family name. A late reply can refresh membership
+for the original login but cannot move a different reader to the dashboard.
+
+Verified non-owners can leave when they have no dependent records. Moving
+financial history between households remains planned.
+
+The development branch rechecks eligibility on acceptance. A populated source
+household stays intact when a join is blocked. Eligible users carry personal
+synced goals and saved reports across an invitation. Review account visibility
+after joining. The bank connection owner's phone remains private even when
+another member can see the account.
+
+### Access after removal
+
+The [live account policy](../../supabase/migrations/20261221050000_hide_removed_account_records.sql)
+excludes removed accounts and merged source rows. Their former Family
+readers lose access to the balance, limit and any history left on those
+rows. The connection name cannot remain visible solely because of that
+former sharing. History moved to a surviving account follows that account’s
+visibility. Hiding an active account from lists keeps its existing access.
+
+An owner can still review an eligible removal or merge through the private
+history tools. Recovery restores a manual account as private. To share it
+again, review the current readers. Existing exported copies cannot be
+withdrawn by changing visibility.
 
 "Family" is the customer-facing name for the existing `household` data boundary.
 A solo user already has a family of one. Enabling Family Sharing adds members to
 that household, while each bank or manual account keeps an individual owner and
 one of two visibility settings:
 
-- **Family** — every active family member may see the account and its dependent
-  balances, transactions, properties, reports, budgets, and totals
+- **Family** — every active member may see the account, its balances and its
+  past and future transactions. People who join later gain the same access.
 - **Private** — only the account owner may see it; it is excluded from every
   family-facing list, total, report, export, search result, notification, rule
   preview, and duplicate detail
 
-The product therefore has two explicit financial views. **Family view** includes
-only Family-visible accounts. **My view** includes Family-visible accounts plus
-the signed-in person's Private accounts. Members can have different My-view
-totals without the product implying that one of them is the family total.
+Publishing a Family goal, report or bill schedule uses a separate recipient
+selection. Receipt files, recorded sales and open purchase lots stay with
+their owner.
+
+### New accounts and properties
+
+Manual accounts start at **Only me** and properties start at **Private**.
+Choosing Family visibility identifies current members and lists the kinds of
+records they can see. For a manual account, that includes the account and its
+transactions. For a property, it includes the address, value and history.
+Check **Share with current and future members** before saving. A solo reader
+can share after reviewing what a future member would see.
+
+Returning to private clears the confirmation. A membership change requires a
+fresh review. The creation RPC checks the reviewed membership at the write.
+Apply `20261221046400` before enabling the updated shared-creation flow.
+Browser verification covered the manual account’s private
+default, named audience and clearing the review on switching back.
+
+### Family goals
+
+Plan → Savings keeps private goals separate from **New Family goal**.
+The creator chooses specific current members. Invitees see the name,
+USD target, participant list and recorded contributions. They do not gain
+access to anyone’s accounts, transaction history or private plans.
+A contribution records an amount only. No money moves.
+
+A participant can leave and remove their additions from the shared total.
+Leaving the household also cuts off access. Rejoining does not reinstate
+the previous invitation. The creator can stop sharing for everyone.
+The archive rechecks access and progress, marks the reader’s contributions
+and omits participant names. Apply `20261221011600` and `20261221041000`
+before updating clients. A repeated contribution request that was already
+recorded returns the existing receipt. If the contribution was subsequently
+removed, the repeat reports removal and leaves the shared total unchanged.
+Verify a concurrent contribution, a withdrawal and a departure during
+export with two readers on staging.
+
+### Family reports
+
+From Reports, open Saved reports and choose Family. Review a name,
+dates, currency, grouping, shared accounts and named recipients. Publishing
+creates settings for a live view. It leaves personal saved reports and
+the account archive private. No transaction rows are copied or sent.
+
+Accounts and recipients start unchecked. A saved account filter narrows
+the choices. Publication fails if any selected recipient’s membership has
+changed. Install `20261221010800` before enabling publication. Older
+clients cannot publish to an implicit audience.
+
+Access depends on current membership and the continued availability of
+all selected accounts and filters. New members receive no past reports.
+Leaving and rejoining does not restore access to old publications.
+The publisher can withdraw a view, including one with unavailable filters.
+Rehearse withdrawal with a second client open and verify renewal, lost
+membership and reauthentication.
+
+### Family bill schedules
+
+Bills stay private until their owner chooses an eligible manual schedule
+in **Family bills**, reviews the due date and names the current recipients.
+The read-only view contains the bill name, amount, currency, frequency and
+next scheduled due date. Recipient access is separate from account and
+transaction access and does not affect private exports, forecasts or alerts.
+
+The server rechecks the schedule and named audience before publication.
+Editing a schedule or its date marks invalidates the existing share, even
+if the values later revert. Newly joined and returning members receive no
+earlier schedules. Owners can stop sharing, and each reader can dismiss
+their own access. Applying migration `20261221032000` leaves all existing
+schedules private.
+
+### Joining with retained plans
+
+The recipient checks the invitation before accepting. The review shows
+the destination, role, counts of personal goals and reports, and any
+blockers in the signup household. If eligibility changes, review the
+invitation again. Migration `20261221014600` verifies the reviewed state
+during acceptance. A review alone leaves both households unchanged.
+
+An otherwise empty household may still hold private caps whose tags were
+deleted or an open Family goal whose last participant has left. Accepting
+an invitation in this state would delete those records. Migration
+`20261221013420` blocks the join. Staying in the current household keeps
+the plans. To proceed, a cap owner can choose the correct month in
+**Budget → Tag plans** and confirm **Remove plan** on the unavailable tag.
+A goal creator can use **Plan → Savings → Family goals → Stop sharing**.
+Reopen the invitation to retry. Other existing-data checks still apply.
+
+### Account views
+
+**Shared money** includes Family-visible accounts only. In personal ledger
+views, members see those shared accounts plus their own Private accounts.
+Reports offers its own scope controls. A common Family/My switch across
+all financial surfaces remains planned.
 
 The initial product promise is: **share the accounts you choose, keep the rest
 private, and count each known real account once.** Privacy is enforced by the
@@ -29,11 +164,11 @@ database and inherited from the account; it is not a client-side filter.
 | Situation | Family-account behavior |
 |---|---|
 | A current solo user | Their existing household is their family of one. |
-| A user enables Family Sharing | Onboarding offers **Share all current accounts** or **Choose one by one**. Nothing becomes visible to another person until the user confirms. |
-| An invited new or empty user | They join the target family, make the same account-visibility choice, and their automatically created empty household is removed so it cannot become an orphan. |
-| An invited user with financial data | They preview the migration, choose each account's visibility, and explicitly move their solo household into the target family. |
-| The same real account exists twice | Mintea proactively runs P0 duplicate detection during joining and requires every high-confidence candidate to be resolved before onboarding finishes. |
-| A member quits | Mintea creates a new family of one, moves the accounts and history they take with them, and immediately removes their access to the former family. |
+| A user sets up Family Sharing | **Account sharing** offers a review for all Private accounts or individually selected changes. The existing account settings keep their current visibility until the user confirms. |
+| An invited new or empty user | They join the target family and can review each account's visibility after adding it. Their automatically created empty household is removed. |
+| An invited user with existing accounts or bank connections | The join is blocked and the original household stays intact. Reviewed migration with per-account visibility is planned. |
+| The same real account exists twice | Use the existing duplicate review for eligible accounts. Detecting and resolving duplicates during a populated-household join is planned. |
+| A member wants to separate | **People → Separation review** explains which records need attention and offers eligible verified non-owners a two-step exit that keeps their Mintea sign-in. |
 
 ## P6.1 — Family sharing and account privacy
 
@@ -47,37 +182,74 @@ database and inherited from the account; it is not a client-side filter.
 - **Shipped** — an account owner and `family` or `private` visibility setting on
   every linked, manual, property and debt account, enforced by
   `current_visible_account_ids()`
-- **Shipped** — a visibility choice whenever an account is created, defaulting to
-  Private so nothing is published by accident
-- **Shipped** — owner-controlled visibility changes later from account settings
+- **Implemented** — a private default for new manual accounts and properties,
+  with [explicit Family consent](#new-accounts-and-properties) when sharing
+- **Implemented** — an owner can review an individual visibility change from
+  Account details, using the same impact and confirmation flow as Family
 - **Shipped** — an empty-household join that atomically moves the recipient's
   membership and profile to the target family and disposes of the bootstrap
   household created at sign-up
-- **Shipped** — a Family settings screen showing members, pending invitations and
-  roles
+- **Implemented** — Family opens to **Shared money**, with current signed balances,
+  posted money in and out, and exact transaction drilldowns from Family-visible
+  accounts in the current household. Choose this month or last month in the
+  household’s reporting time zone. Each currency is shown separately.
+- **Implemented** — **People** identifies the signed-in member and their role.
+  Active invitations have their own section. Account owners can select one
+  or several accounts for a confirmed visibility change under **Account sharing**.
+- **Implemented** — first-time Family setup explains account access before inviting
+  someone. Owners can review every Private account at once or choose individual
+  changes. The preview shows the institution when available, account type, last
+  four digits, current balance, and how many other members are affected.
 - **Shipped** — member attribution for Plaid connections and manual accounts;
   only the connection owner can reconnect, disconnect, or change the visibility
   of accounts from their bank authorization
-- **Planned** — an enablement flow offering **Share all current accounts** or
-  **Choose one by one**, with account name, institution, type, last four digits,
-  and balance shown before confirmation
-- **Planned** — the same visibility step for a joining member; accounts not
-  selected for sharing remain Private inside the joined family
-- **Planned** — an impact preview before a Family account becomes Private
-- **Planned** — distinct Family and My views across dashboard, accounts,
-  transactions, reports, budgets, net worth, search, export, and notifications
+- **Implemented** — impact previews count posted, pending, hidden and split
+  activity, balance snapshots, account rules, manual positions, and property
+  details on the reader's own selected accounts. They explain future access and
+  how Shared money and other members' reports may change.
+- **Implemented** — confirmation updates the selected accounts together only
+  if their versions, current visibility and family audience match the review.
+  Changed accounts or membership require a fresh review.
+- **Planned** — choose visibility while moving existing accounts from a populated
+  household during invitation acceptance
+- **Planned** — extend the explicit Family and My views across dashboard,
+  accounts, transactions, reports, budgets, net worth, search, export, and notifications
 
-P6.1 is a family-invite beta for new or empty members. It is not yet a public
-claim that two established Mintea users can combine their financial histories.
+Shared balances show current account values, with debts reducing the net balance.
+**Gross money in**, **Gross money out** and **Net flow** cover the selected
+dates and currency. Open a total to see the transactions behind it. Gross money
+in includes spending credits and gross money out includes income reversals.
+Reports deducts each adjustment from the corresponding spending or income figure.
+Pending or hidden transactions, transfers and covered split parents stay out of
+the shared totals. Eligible split children appear in the drilldown.
+Family checks current membership and account visibility on opening or
+returning to the screen, periodically while open, and again after loading
+period activity. Making an account Private removes its balances and history
+from Shared money. The owner keeps access in their personal views.
 
-**Join UX decision** — an empty-household join is one explicit consent action:
-**Leave current family and join [Family]**. The user does not perform a
-separate removal step and is never intentionally left without a family. The
-server-side operation removes the old membership before adding the new one,
-updates the profile, asserts that exactly one active membership remains, and
-rolls back the whole move if any step fails. A populated household uses the
-P6.2 migration preview instead, and leaving a multi-member family uses P6.3's
-separation flow.
+P6.1 invitation acceptance covers eligible households without an existing
+ledger to move. Full financial-history migration belongs to P6.2.
+
+An empty-household join uses the **Join family** confirmation. The server locks
+the household and checks for saved resources and changes to the signup category
+tree before moving the membership and profile. A household with accounts
+(including removed accounts), Plaid connections, rules, tags, budgets, or bills
+stays in place. Private savings goals, recurring contribution plans, saved
+reports and saved Activity searches move with their owner. The review counts
+searches whose filters may need updating after the move. A search change
+requires a new review. Personal plans on the joining device stay with the signed-in user.
+Native device plans written by an older app are carried forward when opened
+from their original household or when joining from that device.
+
+Account deletion has a separate confirmation. A sole member can delete their
+account and household. In a shared household, a member can delete their Mintea
+identity and their own private records while other members keep the household
+and its shared history. The last owner must appoint another owner first. If the
+departing member owns shared accounts or history, they must resolve that
+ownership before confirming deletion. A preflight gives the user the current
+outcome. After confirmation the server records each Plaid disconnection,
+rechecks household scope, commits the database cleanup together, and removes
+the sign-in identity. A retry can resume at the unfinished step.
 
 ## P6.2 — Join and proactively deduplicate
 
@@ -129,11 +301,10 @@ separation flow.
   only to a person who can see both sides, so a pair spanning a Private and a
   Family account is never surfaced to anyone but the private account's owner
 
-Deduplication is proactive, but destructive merging is not blind. Mintea starts
-the scan automatically, recommends the surviving connection, and requires an
-explicit distinct-or-merge decision for every high-confidence candidate. P0
-then preserves unique history and archives only confirmed overlap. The family
-dashboard does not open with a known duplicate silently inflating its totals.
+During the planned join, the scan should recommend a surviving connection and
+require an explicit distinct-or-merge decision for every high-confidence
+candidate. The merge keeps unique history and archives confirmed overlap before
+the combined Family view becomes available.
 
 Transfer pairing is the quieter half of the same reconciliation. Candidates are
 scoped to one household today, so a transfer from one partner's checking to the
@@ -151,8 +322,56 @@ the join is the only safe answer; there is no partial migration worth offering.
 
 ## P6.3 — Quit a family safely
 
-- **Planned** — a **Leave family** action independent of signing out or deleting
-  the Mintea account
+**Separation review** is under **People**, with a shortcut in **Account sharing**.
+It lists the current reader’s records and Family dependencies and links to
+the relevant controls. It returns no account names, balances, other readers’
+private records, or provider details. Opening it makes no changes.
+
+### Self-service eligibility
+
+A verified non-owner can leave when another owner remains and the member
+has no accounts, including hidden, removed and merged accounts, bank Items
+or unfinished bank work. Private server records, account-specific alerts,
+receipts, history and review dependencies, Family reports or goals tied
+to the member, and in-flight notification delivery also block departure.
+The review explains the affected area and links to it where available.
+Request help when records need a supported move. Members with dependent records keep their current membership and history. Other members’ owned accounts and
+the existing Family ledger remain in that Family.
+
+**Review leaving Family** shows the side effects. **Confirm leaving Family**
+rechecks the membership, Family settings, delivery state and eligibility
+inside the write. Mintea creates a personal workspace with default
+categories and preserves the reporting currency, time zone and bank
+environment. It keeps the member’s sign-in and plans saved on that device.
+The departing member loses Family access, pending Family alerts for them
+are suppressed, and their old device registrations are revoked. Remaining
+members receive a generic member-left notice. Earlier deliveries and
+saved exports stay with their recipients.
+
+The write is atomic. A transaction-scoped lock coordinates writes in
+the Family being reviewed. A concurrent write prompts a retry. A completed
+request can return its original personal workspace without creating
+another one. The original sign-in must verify membership again. An
+active client cancels any older access check and blocks the former
+Family view while checking. A background or renewing client waits for
+normal activation. When membership changes, the new cache keeps the
+person’s latest device plans. Only the uninterrupted separation review
+opens Overview. A late reply cannot move someone else away from their page.
+
+Leaving also closes the departing member’s old inbox items. A snooze or
+read marker from the old Family cannot mute a new alert in the personal
+workspace. Delivery history stays with the original notice. Other members’
+inboxes and the departing member’s channel preferences are unchanged.
+
+Apply migrations `20261221015300`, `20261221020200`, `20261221025000`,
+`20261221026100` and `20261221033000` before deploying the client. The last
+two protect departure receipts and retire earlier alerts for members who
+are still absent. Verify a revoked view, interrupted confirmation,
+previously enrolled device and subsequent identity deletion on staging.
+Repeat with someone who has already rejoined the same Family.
+
+### Later departure work
+
 - **Planned** — refusal to let the **billing owner** leave until the subscription
   is transferred to a remaining member or cancelled. Otherwise the payer walks
   out and the whole family silently drops to free, including members who
@@ -181,22 +400,44 @@ the join is the only safe answer; there is no partial migration worth offering.
   the removed member's owned accounts move to their new family of one by default,
   and the family administrator never receives access to their Private details
 
-Leaving moves data; it does not duplicate it. Accounts that move disappear from
+For a future departure that supports moving accounts, moved accounts disappear from
 the former family's current and historical views. An account transferred to a
 remaining member stays in the family and does not appear in the departing
 member's new household.
 
 ## P6.4 — Coordinate across shared accounts
 
-- **Planned** — account and transaction attribution plus owner filters within
-  Family-visible data; filters change the view, not authorization
-- **Planned** — review assignment so one member can take responsibility for a
-  shared transaction without hiding it from the other members
-- **Planned** — an activity log for membership, budget-plan, and high-impact
-  shared-account changes, with actor and time and no Private-account leakage
-- **Planned** — shared budget and goal collaboration, including transparent
-  contribution history from Family-visible accounts, after the underlying P3
-  and P5 capabilities exist
+- **Implemented** — record who spent or received money on a Family-visible
+  entry. Account ownership stays separate. The whole entry has one attribution,
+  which its split allocations inherit. In Shared money, open **My attributed
+  activity** to filter in the database before paging. Hidden entries,
+  transfers and Private accounts have no attribution in this view.
+- **Implemented** — changes require a current transaction, account, membership
+  and attribution revision. Making an account Private clears its assignments.
+  Sharing it again starts unassigned. A member leaving also clears their
+  assignments. Posting against the original transaction keeps its attribution.
+- **Planned** — owner filters across all Family-visible data
+- **Implemented locally** — open a shared transaction that needs review
+  and choose **Assign reviewer**. Current owners and members can select
+  one reviewer, change that choice or clear it. **Assigned to me** filters
+  the database before pagination. Choosing a reviewer leaves spending
+  attribution, ownership and everyone else's access unchanged.
+  Reviewing the original transaction, hiding it, moving it to a transfer
+  or ending Family visibility clears the assignment. Sharing again starts
+  unassigned. The editor checks the current roster, transaction, account
+  and assignment before saving. Deploy `20261221011000` before the client.
+- **Implemented locally** — **Account sharing → Sharing history** shows owners
+  when they changed visibility for an account they still own in their current
+  household. Each entry shows the eligible audience at the time and current
+  visibility. Recording starts with migration `20261221014100`. The history
+  retains the visibility change, time, and audience count. Account names come
+  from the current account, and deletion, merging, or a change of owner or household
+  removes its entries.
+- **Planned** — broader activity history for membership, budget plans, and
+  other high-impact shared-account changes
+- **Implemented locally** — [shared goal journals](#family-goals) for selected members.
+- **Planned** — shared budget assignments and explicit links from Family-visible
+  transfers to savings contributions.
 
 ## Authorization, data, and exit rules
 
@@ -267,30 +508,28 @@ member's new household.
 
 ## Success measures and release gate
 
-- Both the creator and joining member can choose **Share all** or account by
-  account, and the resulting Family view matches that selection exactly.
+- An account owner can review all their Private accounts or select individual
+  accounts. Shared money matches the confirmed selection. A new member only
+  gains access to accounts whose owners set them to Family.
+- Verify manual account and property creation with two members and an unrelated
+  reader. Exercise a changed roster, a switch back to private and a retry after
+  an interrupted response. Check that private records stay outside other
+  members' lists, totals and archives.
 - Direct queries, aggregates, reports, exports, search, and notifications expose
   zero metadata from another member's Private account.
-- An established member can see exactly what will move before confirming, and a
-  failed or repeated attempt cannot produce duplicate membership or history.
-- Duplicate detection starts automatically during joining, and onboarding cannot
-  complete while a known high-confidence candidate is unresolved.
-- A member can leave without deleting their Mintea identity, arrives in a new
-  family of one with all selected owned data intact, and immediately loses access
-  to accounts left behind.
+- For a future populated-household join, show what will move before
+  confirming. A failed or repeated attempt must preserve single membership
+  and one copy of each record.
+- In that future join, start duplicate detection automatically and require a
+  decision on each high-confidence candidate before onboarding completes.
+- An eligible member can leave, keep their Mintea identity and immediately
+  lose access to accounts left behind. Future departure with owned accounts
+  must also preserve the selected data.
 - Measure invitation acceptance, Share-all versus selective-sharing choice,
   private-to-Family visibility changes, duplicate candidates and decisions,
   time to first shared dashboard, successful departures, two-member day-30
   retention, and authorization failures.
 
-The `households` and `household_members` tables and the household-scoped RLS
-policies every feature already runs through are **Shipped**; none of the
-family-account experiences above is reachable by a user yet.
-
-This package said "move earlier if couples become Mintea's primary customer."
-That decision is made: it moves ahead of P4 and P5. The schema already carries
-`household_id` on every table and every RLS policy already gates on membership,
-so the remaining work is account-level authorization, onboarding, safe family
-migration and deduplication, and an exit flow that can separate owned data without
-copying it — still far less foundational work than starting collaboration from a
-user-only schema.
+Invitation and visibility controls use the existing household and member tables.
+Populated-household migration, duplicate review during joining and departure
+with owned records remain gates for the full Family experience.

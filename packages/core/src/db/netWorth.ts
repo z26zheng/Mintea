@@ -1,24 +1,24 @@
+import { firstBalanceDate } from './firstBalanceDate';
 import type { MinteaClient } from './client';
 import { unwrap } from './client';
-import type { NetWorthPointRow } from '../types/database';
 import type { DateRange, IsoDate } from '../domain/dates';
+import { normalizeHistoryCurrency, readFinancialHistory } from '../domain/financialCharts';
 import type { NetWorthPoint } from '../domain/netWorth';
 
-/**
- * Daily assets/liabilities/net across the range. The heavy lifting — carrying
- * each account's last known balance forward across days it wasn't observed —
- * happens in the `net_worth_series` SQL function.
- */
+/** Daily signed balance totals in one currency, starting at the first snapshot. */
 export async function fetchNetWorthSeries(
   client: MinteaClient,
   range: DateRange,
+  currency = 'USD',
 ): Promise<NetWorthPoint[]> {
-  const rows: NetWorthPointRow[] = unwrap(
+  const selectedCurrency = normalizeHistoryCurrency(currency);
+  const rows = await readFinancialHistory(range, async ({ start, end }) => unwrap(
     await client.rpc('net_worth_series', {
-      p_start: range.start,
-      p_end: range.end,
+      p_start: start,
+      p_end: end,
+      ...(selectedCurrency === 'USD' ? {} : { p_currency: selectedCurrency }),
     }),
-  );
+  ), true);
 
   return rows.map((row) => ({
     date: row.day,
@@ -28,21 +28,11 @@ export async function fetchNetWorthSeries(
   }));
 }
 
-/**
- * Oldest balance snapshot on record, used to floor the "All" range so the
- * series doesn't generate empty rows back to the default five-year limit.
- */
+/** Oldest snapshot for a visible, net-worth-eligible account in this currency. */
 export async function fetchEarliestBalanceDate(
   client: MinteaClient,
+  currency = 'USD',
 ): Promise<IsoDate | null> {
-  const { data, error } = await client
-    .from('account_balances')
-    .select('date')
-    .order('date', { ascending: true })
-    .limit(1)
-    .maybeSingle();
-
-  if (error) throw new Error(error.message);
-
-  return data?.date ?? null;
+  const selectedCurrency = normalizeHistoryCurrency(currency);
+  return firstBalanceDate(client, selectedCurrency);
 }

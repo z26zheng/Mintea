@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>app.mintea.thirdparty</groupId>
+  <artifactId>tesseract4android</artifactId>
+  <version>4.9.0-mintea.1</version>
+  <packaging>aar</packaging>
+  <name>Tesseract4Android with Mintea's PNG-disabled build patch</name>
+  <url>https://github.com/adaptech-cz/Tesseract4Android/tree/15c534717b1cb58261b58d4e4c1200c7f81f668c</url>
+</project>

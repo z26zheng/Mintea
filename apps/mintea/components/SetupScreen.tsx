@@ -1,95 +1,110 @@
-import { Text, View } from 'react-native';
+import { useState, type ReactNode } from 'react';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { Link } from 'expo-router';
+import { Image, Pressable, ScrollView, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { Card, Screen, Title } from './ui';
+import { useTheme } from '../lib/theme';
+import { MinteaLockup } from './BrandMark';
 
-function Step({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
+const mintArtwork = require('../assets/welcome-mint.jpg');
+const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 focus-visible:ring-offset-2 dark:focus-visible:ring-mint-300 dark:focus-visible:ring-offset-ink-950';
+
+function SetupStep({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <View className="flex-row gap-3 mb-5">
-      <View className="w-7 h-7 rounded-full bg-mint-600 items-center justify-center mt-0.5">
-        <Text className="text-white text-sm font-bold">{n}</Text>
-      </View>
-      <View className="flex-1">
-        <Text className="text-base font-semibold text-ink-900 dark:text-ink-50 mb-1">
-          {title}
-        </Text>
-        {children}
-      </View>
+    <View className="gap-1">
+      <Text className="text-sm font-semibold text-ink-900 dark:text-ink-100">{title}</Text>
+      <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{children}</Text>
     </View>
   );
 }
 
-function Code({ children }: { children: React.ReactNode }) {
+function DeveloperSetup() {
+  const [expanded, setExpanded] = useState(false);
+  const { colors } = useTheme();
+
   return (
-    <Text className="font-mono text-xs text-ink-700 dark:text-ink-200 bg-ink-100 dark:bg-ink-800 px-2 py-1.5 rounded-lg mt-1">
-      {children}
-    </Text>
+    <View className="gap-2">
+      <Pressable
+        accessibilityRole="button"
+        aria-expanded={expanded}
+        accessibilityState={{ expanded }}
+        onPress={() => setExpanded((previous) => !previous)}
+        className={`min-h-11 flex-row items-center gap-2 self-start rounded-lg px-2 ${focus}`}
+      >
+        <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">Developer setup</Text>
+        <Ionicons aria-hidden name={expanded ? 'chevron-up' : 'chevron-down'} color={colors.accent} size={16} accessible={false} />
+      </Pressable>
+      {expanded ? (
+        <View className="gap-4 rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-800 dark:bg-ink-900">
+          <SetupStep title="1. Configure the client">
+            Copy apps/mintea/.env.example to apps/mintea/.env.local. Set EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY
+            using the project URL and public anon key. For the shared dev project, follow the onboarding in CONTRIBUTING.md.
+          </SetupStep>
+          <SetupStep title="2. Prepare your own Supabase project">
+            If you created a project, link it with supabase link and apply the schema with supabase db push.
+            CONTRIBUTING.md covers optional bank-linking setup.
+          </SetupStep>
+          <SetupStep title="3. Restart the bundler">
+            Restart Expo to load the client settings.
+          </SetupStep>
+        </View>
+      ) : null}
+    </View>
   );
 }
 
-/**
- * Shown when EXPO_PUBLIC_SUPABASE_URL / _ANON_KEY are missing. A first run
- * without configuration is expected, so it gets a real screen rather than a
- * thrown error.
- */
+/** Offer a local sample household when the build has no Supabase client. */
 export function SetupScreen() {
+  const { colors, isDark } = useTheme();
+
   return (
-    <Screen scroll>
-      <View className="p-6">
-        <Text className="text-4xl mb-3">🍵</Text>
-        <Title>Finish setting up Mintea</Title>
-        <Text className="text-base text-ink-500 dark:text-ink-400 mt-2 mb-6">
-          The app needs a Supabase project before it can sign anyone in.
-        </Text>
-
-        <Card className="p-5">
-          <Step n={1} title="Create a Supabase project">
-            <Text className="text-sm text-ink-500 dark:text-ink-400">
-              Any free-tier project works. Copy the Project URL and the anon
-              (public) key from Project Settings → API.
-            </Text>
-          </Step>
-
-          <Step n={2} title="Add them to the app">
-            <Text className="text-sm text-ink-500 dark:text-ink-400">
-              Copy the example env file and fill in both values:
-            </Text>
-            <Code>cp apps/mintea/.env.example apps/mintea/.env.local</Code>
-          </Step>
-
-          <Step n={3} title="Apply the database schema">
-            <Text className="text-sm text-ink-500 dark:text-ink-400">
-              Links the project and pushes the migrations in supabase/migrations:
-            </Text>
-            <Code>supabase link --project-ref YOUR_REF{'\n'}supabase db push</Code>
-          </Step>
-
-          <Step n={4} title="Deploy the Plaid functions">
-            <Text className="text-sm text-ink-500 dark:text-ink-400">
-              Needed to link real accounts. You can skip this and add manual
-              accounts first.
-            </Text>
-            <Code>
-              supabase secrets set --env-file supabase/.env.local{'\n'}
-              supabase functions deploy
-            </Code>
-          </Step>
-
-          <Step n={5} title="Restart the dev server">
-            <Text className="text-sm text-ink-500 dark:text-ink-400">
-              Environment variables are read at build time, so the bundler needs
-              a restart to pick them up.
-            </Text>
-            <Code>npm run web</Code>
-          </Step>
-        </Card>
-
-        <Text className="text-xs text-ink-400 dark:text-ink-500 mt-6 leading-5">
-          The anon key is meant to be public — it grants nothing without a
-          signed-in session, because every table is protected by row level
-          security. The Plaid secret and the service-role key stay in Edge
-          Function secrets and never reach this bundle.
-        </Text>
-      </View>
-    </Screen>
+    <SafeAreaView className="flex-1 bg-ink-50 dark:bg-ink-950">
+      <ScrollView contentContainerClassName="grow">
+        <View className="w-full max-w-[1144px] grow justify-center gap-6 self-center px-5 py-6 sm:gap-8 sm:px-8 md:px-12">
+          <MinteaLockup compact />
+          <View className="gap-7 md:flex-row md:gap-10 lg:gap-16">
+            <View className="justify-center gap-5 md:min-w-0 md:flex-1">
+              <Text
+                accessibilityRole="header" aria-level={1}
+                className="text-[44px] font-semibold leading-[47px] tracking-[-1.8px] text-ink-950 dark:text-ink-50 lg:text-[64px] lg:leading-[67px] lg:tracking-[-2.7px]"
+              >
+                Explore a sample <Text className="text-mint-800 dark:text-mint-300">household.</Text>
+              </Text>
+              <Text className="max-w-sm text-base leading-6 text-ink-600 dark:text-ink-300 sm:text-lg sm:leading-7">
+                Categorize a purchase, adjust a budget, or see how a monthly contribution changes a savings goal.
+              </Text>
+              <Link href="/preview" push asChild>
+                <Pressable
+                  accessibilityRole="link"
+                  className={`min-h-[54px] flex-row items-center justify-center gap-3 rounded-2xl bg-mint-700 px-5 py-3 hover:bg-mint-800 active:bg-mint-900 dark:bg-mint-300 dark:hover:bg-mint-200 sm:self-start ${focus}`}
+                >
+                  <Text className="text-center text-base font-semibold text-white dark:text-mint-950">Open interactive demo</Text>
+                  <Ionicons aria-hidden name="arrow-forward" size={18} color={isDark ? colors.background : colors.surface} accessible={false} />
+                </Pressable>
+              </Link>
+              <View className="max-w-sm flex-row items-start gap-2">
+                <Ionicons aria-hidden name="lock-closed-outline" size={16} color={colors.textMuted} accessible={false} />
+                <Text className="min-w-0 flex-1 text-sm leading-5 text-ink-600 dark:text-ink-300">
+                  Fictional data. No sign-in or bank connection. Demo changes are discarded on exit.
+                </Text>
+              </View>
+            </View>
+            <View className="min-h-[212px] overflow-hidden rounded-[28px] bg-mint-200 sm:min-h-[280px] md:min-h-[356px] md:flex-1 lg:min-h-[448px]">
+              <Image source={mintArtwork} resizeMode="cover" accessible={false} importantForAccessibility="no"
+                accessibilityIgnoresInvertColors className="absolute inset-0 h-full w-full" />
+            </View>
+          </View>
+          <View className="gap-2 border-t border-ink-200 pt-4 dark:border-ink-800 sm:pt-5">
+            <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Personal accounts are unavailable in this build.</Text>
+            <View className="flex-row flex-wrap gap-x-5">
+              <Link href="/help" className={`py-3 text-sm font-semibold text-mint-800 dark:text-mint-300 ${focus}`}>Help</Link>
+              <Link href="/privacy" className={`py-3 text-sm font-semibold text-mint-800 dark:text-mint-300 ${focus}`}>Privacy policy</Link>
+            </View>
+            {__DEV__ ? <DeveloperSetup /> : null}
+          </View>
+        </View>
+      </ScrollView>
+    </SafeAreaView>
   );
 }

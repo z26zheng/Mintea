@@ -69,6 +69,7 @@ export type PlaidErrorBody = {
   error_code?: string;
   error_message?: string;
   display_message?: string | null;
+  request_id?: string;
 };
 
 export class PlaidApiError extends Error {
@@ -94,27 +95,47 @@ export async function plaid<T>(
   path: string,
   body: Record<string, unknown>,
   environment: PlaidEnvironment,
+  signal?: AbortSignal,
 ): Promise<T> {
+  return preparePlaidRequest<T>(path, body, environment)(signal);
+}
+
+/** Prepare credentials, destination, and request body before claiming work. */
+export function preparePlaidRequest<T>(
+  path: string,
+  body: Record<string, unknown>,
+  environment: PlaidEnvironment,
+): (signal?: AbortSignal) => Promise<T> {
   const env = parsePlaidEnvironment(environment);
-
-  const response = await fetch(`${plaidHost(env)}${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      // Shared across environments; only the secret differs.
-      client_id: requireEnv('PLAID_CLIENT_ID'),
-      secret: plaidSecret(env),
-      ...body,
-    }),
+  const url = `${plaidHost(env)}${path}`;
+  const payload = JSON.stringify({
+    ...body,
+    // Shared across environments; only the secret differs.
+    client_id: requireEnv('PLAID_CLIENT_ID'),
+    secret: plaidSecret(env),
   });
+  return async (signal) => {
+    const response = await fetch(url, {
+      method: 'POST', signal,
+      headers: { 'Content-Type': 'application/json' }, body: payload,
+    });
+    const result = await response.json();
+    if (!response.ok) throw new PlaidApiError(response.status, result as PlaidErrorBody);
+    return result as T;
+  };
+}
 
-  const payload = await response.json();
-
-  if (!response.ok) {
-    throw new PlaidApiError(response.status, payload as PlaidErrorBody);
-  }
-
-  return payload as T;
+export async function removePlaidAuthorization(
+  accessToken: string, environment: PlaidEnvironment, signal?: AbortSignal,
+  request = plaid<{ removed?: boolean; request_id?: string; error_code?: string; error_type?: string }>,
+): Promise<void> {
+  const outcome = await request('/item/remove', { access_token: accessToken }, environment, signal);
+  // Plaid API 2020-09-14 removed the boolean on successful responses.
+  // The transport throws on non-2xx. Require the current receipt or an
+  // affirmative legacy response, and reject contradictory payloads.
+  const confirmed = outcome?.removed === true ||
+    (outcome?.removed === undefined && typeof outcome?.request_id === 'string' && outcome.request_id.trim() !== '');
+  if (!confirmed || outcome.error_code || outcome.error_type) throw new Error('Plaid did not confirm item removal.');
 }
 
 // ------------------------------------------------------------ response types
@@ -161,6 +182,11 @@ export type TransactionsSyncResponse = {
   removed: Array<{ transaction_id: string }>;
   next_cursor: string;
   has_more: boolean;
+  transactions_update_status?:
+    | 'NOT_READY'
+    | 'INITIAL_UPDATE_COMPLETE'
+    | 'HISTORICAL_UPDATE_COMPLETE'
+    | 'TRANSACTIONS_UPDATE_STATUS_UNKNOWN';
 };
 
 export type InstitutionResponse = {

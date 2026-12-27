@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "provider": "fixture-baseline",
+  "environment": "sandbox",
+  "delivery": "automatic",
+  "authorization": { "reference": "example-approved-baseline", "checkedOn": "2026-12-01", "expiresOn": "2027-02-01" },
+  "institutions": [
+    {
+      "institutionId": "harbor-lantern",
+      "name": "Harbor Lantern Bank",
+      "market": "US",
+      "providerInstitutionId": "fixture-ins-100",
+      "mapping": { "reference": "example-baseline-harbor", "checkedOn": "2026-12-03", "expiresOn": "2027-02-01" },
+      "accounts": [
+        {
+          "type": "checking",
+          "supported": true,
+          "coverage": { "reference": "example-baseline-checking", "checkedOn": "2026-12-08", "expiresOn": "2027-01-08" },
+          "consent": { "reference": "example-baseline-disclosure", "revision": "first", "scopes": ["accounts", "transactions"], "checkedOn": "2026-12-08", "expiresOn": "2027-01-01" }
+        },
+        {
+          "type": "savings",
+          "supported": false,
+          "coverage": { "reference": "example-baseline-savings", "checkedOn": "2026-12-08", "expiresOn": "2027-01-08" },
+          "consent": null
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,83 @@
+# Offline institution coverage comparison
+
+Compare two locally saved, approved catalog samples to find institutions and account
+types worth testing with another provider. Use the [Plaid reliability snapshot](INSTITUTION_RELIABILITY.md)
+or consented feedback to choose the shortlist. If an institution has a public Plaid
+ID in the snapshot, look it up in the matching market and environment in the baseline
+list. Verify the mapping before using it to compare coverage. The tool reads two
+local JSON files and prints a report to standard output. It uses no account data,
+credentials or provider access.
+
+```sh
+node --experimental-strip-types scripts/compare-institution-coverage.mjs \
+  --market US --environment sandbox --as-of 2026-12-26 \
+  tests/fixtures/institution-coverage/baseline.json \
+  tests/fixtures/institution-coverage/candidate.json
+```
+
+The fictional example reports that both providers reach Harbor Lantern checking,
+the candidate reaches Harbor Lantern savings where the baseline explicitly lacks
+support, and only the candidate has verified evidence for Harbor Lantern credit
+cards. The separate Canadian fixture falls outside this report. `--as-of` defaults
+to today in UTC. An empty report means the lists supplied no comparable account
+entries for that market.
+
+## Prepare the lists
+
+Keep the source lists and verification records in the approved operator workspace.
+Record the authorization to use each list for comparison, the provider IDs and
+account types you verified, the market and environment you tested, and the provider's
+actual consent terms for the tested access. Evidence references are opaque IDs
+pointing to those records. The CLI checks the format and dates supplied in a list.
+The operator confirms that each reference resolves to evidence and that the provider
+permits this use. Keep customer identifiers, account numbers, responses, tokens,
+private URLs and free-text notes out of these files. Commit fictional examples only.
+
+| Field | What to record |
+| --- | --- |
+| `version`, `provider`, `environment`, `delivery` | Schema `1`, a lowercase provider slug, `sandbox` or `production`, and `automatic` or `reviewed-import`. |
+| `authorization` | Reference and verification window for approved use of the provider's list. Both lists must be authorized on the comparison day. |
+| `institutions[]` | Canonical `institutionId`, canonical display `name`, two-letter uppercase country `market`, the provider's exact `providerInstitutionId`, and independent `mapping` evidence. Assign the same canonical ID to two routes only after verifying that they reach the same institution in that market and environment. |
+| `accounts[]` | One entry per verified account type. Record `type`, observed `supported`, and `coverage` evidence. Omit an untested type. Use `supported: false` only for verified unavailability. |
+| `consent` | Disclosure `revision`, required `scopes` and their verification window. Use `null` when unsupported or when consent terms haven't been verified. Available scopes are `accounts`, `balances`, `transactions`, `investments`, `liabilities` and `identity`. A verified activity route needs transaction permission. |
+
+Every evidence window has `reference`, `checkedOn` and `expiresOn`. Dates use UTC
+`YYYY-MM-DD`, with an inclusive check day and exclusive expiry day. Use the provider's
+verified account type rather than deriving it from a display name. Types are
+`checking`, `savings`, `other-depository`, `credit-card`, `line-of-credit`, `loan`,
+`investment` and `other`. The catalog rejects duplicate or conflicting provider mappings.
+Inputs are limited to 2 MiB and 5,000 institutions per list, enough for a shortlist
+without importing a provider's full catalog.
+
+Use `candidate-covers-verified-gap` for a fresh, consent-verified automatic candidate
+where current baseline evidence explicitly says the account type is unsupported.
+`candidate-only-verified` means the candidate is verified and the baseline lacks a
+current automatic route in the supplied evidence. A missing, expired or future-dated
+observation leaves coverage unverified. `overlap` indicates verified automatic
+coverage on both routes. A `reviewed-import` row identifies a manual review option.
+The report includes permission scopes and evidence dates and omits private references.
+
+## Rehearse selection and reconnect
+
+The [catalog and routing functions](../packages/core/src/domain/institutionCoverage.ts)
+offer only current automatic routes in the requested market, environment and account
+type. A preference selects the recommendation among eligible providers. The reader
+must confirm the chosen provider and displayed consent terms. The confirmation is
+scoped to that reader and the current review. Recheck it if the terms, coverage or
+existing connections change. The provider still handles the actual consent step.
+
+Treat another owned connection to that institution as possible overlap. A provider
+can expose several account types during authorization. Treat a potentially
+overlapping connection with unknown or stale identity as unverified. Either case
+requires the reader to review the choice before adding a connection. Use verified
+institution IDs in the same environment and review saved account and posting
+evidence before making any changes to duplicates. A reconnect uses the saved connection's
+original provider and environment even if the recommendation for a new link changed
+or the original consent expired. Record consent expiry as a UTC timestamp ending
+in `Z`. Missing, invalid or ambiguous values leave the consent status unverified.
+
+The CLI and fixtures exercise the offline foundation. The app still uses Plaid
+for automatic connectivity and SimpleFIN for reviewed imports. A live second feed
+needs approved provider access, coverage and consent checks on the approved tenant,
+and the storage and reviewed duplicate handling described in the
+[connectivity roadmap](roadmap/P8-connectivity.md#p81--a-second-aggregation-provider-mx).

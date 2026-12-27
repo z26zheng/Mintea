@@ -2,32 +2,39 @@ import type { MinteaClient } from './client';
 import { unwrap } from './client';
 import type { TagRow } from '../types/database';
 import { attachTagUsage, sortTagsForDisplay, type TagWithUsage } from '../domain/tags';
+import { EXPORT_PAGE_SIZE, ensurePageReadActive, readExportPages } from '../domain/exportPages';
+
+type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
 
 export async function fetchTags(client: MinteaClient): Promise<TagRow[]> {
-  return unwrap(
-    await client.from('tags').select('*').order('name', { ascending: true }),
-  );
+  const rows = await readExportPages(async (cursor, size) => {
+    let query = client.from('tags').select('*').order('id').limit(size);
+    if (cursor) query = query.gt('id', cursor);
+    return unwrap(await query);
+  });
+  return rows.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
 /**
  * Tags plus how many live transactions carry each one.
  *
- * Two requests rather than an embedded count: the counts come from a SQL
- * function that already excludes removed rows and split children, so the
- * number shown in a delete confirmation matches what the transaction list
- * would actually show.
+ * Counts cover readable, live transactions and exclude split children.
  */
 export async function fetchTagsWithUsage(
   client: MinteaClient,
 ): Promise<TagWithUsage[]> {
   const [tags, counts] = await Promise.all([
     fetchTags(client),
-    client.rpc('tag_usage_counts'),
+    readExportPages(async (cursor, size) => {
+      let query = client.rpc('tag_usage_counts').order('tag_id').limit(size);
+      if (cursor) query = query.gt('tag_id', cursor);
+      return unwrap(await query).map((row) => ({ ...row, id: row.tag_id }));
+    }),
   ]);
 
-  if (counts.error) throw new Error(counts.error.message);
-
-  return sortTagsForDisplay(attachTagUsage(tags, counts.data ?? []));
+  const counted = new Set(counts.map(({ tag_id }) => tag_id));
+  if (tags.some(({ id }) => !counted.has(id))) throw new Error('Tags changed while loading. Refresh and try again.');
+  return sortTagsForDisplay(attachTagUsage(tags, counts));
 }
 
 export async function createTag(
@@ -49,12 +56,14 @@ export async function createTag(
 
 export async function updateTag(
   client: MinteaClient,
-  id: string,
+  tag: Pick<TagRow, 'id' | 'name' | 'color'>,
   patch: Partial<Pick<TagRow, 'name' | 'color'>>,
 ): Promise<TagRow> {
-  return unwrap(
-    await client.from('tags').update(patch).eq('id', id).select().single(),
-  );
+  const { data, error } = await client.from('tags').update(patch)
+    .eq('id', tag.id).eq('name', tag.name).eq('color', tag.color).select().maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) throw new Error('This tag changed. Refresh and reopen it before saving.');
+  return data;
 }
 
 /**
@@ -63,24 +72,19 @@ export async function updateTag(
  */
 export async function deleteTag(
   client: MinteaClient,
-  id: string,
+  tag: Pick<TagRow, 'id' | 'name' | 'color'>,
 ): Promise<void> {
-  const { error } = await client.from('tags').delete().eq('id', id);
+  const { data, error } = await client.from('tags').delete()
+    .eq('id', tag.id).eq('name', tag.name).eq('color', tag.color).select('id').maybeSingle();
   if (error) throw new Error(error.message);
+  if (!data) throw new Error('This tag changed. Refresh before deleting it.');
 }
 
 export async function fetchTransactionTagIds(
   client: MinteaClient,
   transactionId: string,
 ): Promise<string[]> {
-  const rows = unwrap(
-    await client
-      .from('transaction_tags')
-      .select('tag_id')
-      .eq('transaction_id', transactionId),
-  );
-
-  return rows.map((row) => row.tag_id);
+  return (await fetchTagsForTransactions(client, [transactionId])).get(transactionId) ?? [];
 }
 
 /**
@@ -131,23 +135,47 @@ export async function bulkTagTransactions(
 export async function fetchTagsForTransactions(
   client: MinteaClient,
   transactionIds: string[],
+  signal?: RequestSignal,
 ): Promise<Map<string, string[]>> {
-  if (transactionIds.length === 0) return new Map();
-
-  const rows = unwrap(
-    await client
-      .from('transaction_tags')
-      .select('transaction_id, tag_id')
-      .in('transaction_id', transactionIds),
-  );
-
+  ensurePageReadActive(signal);
+  const uniqueIds = [...new Set(transactionIds)];
   const byTransaction = new Map<string, string[]>();
-
-  for (const row of rows) {
-    const bucket = byTransaction.get(row.transaction_id);
-    if (bucket) bucket.push(row.tag_id);
-    else byTransaction.set(row.transaction_id, [row.tag_id]);
+  // Keep the request URL bounded even when the caller supplies several pages.
+  const batchSize = 50;
+  for (let index = 0; index < uniqueIds.length; index += batchSize) {
+    const ids = uniqueIds.slice(index, index + batchSize);
+    const rows = await readExportPages(async (cursor, size) => {
+      let query = client.from('transaction_tags').select('transaction_id,tag_id').in('transaction_id', ids)
+        .order('transaction_id').order('tag_id').limit(size);
+      if (cursor) {
+        const [lastTransaction, lastTag] = cursor.split('/');
+        query = query.or(`transaction_id.gt.${lastTransaction},and(transaction_id.eq.${lastTransaction},tag_id.gt.${lastTag})`);
+      }
+      if (signal) query = query.abortSignal(signal);
+      return unwrap(await query).map((row) => ({ ...row, id: `${row.transaction_id}/${row.tag_id}` }));
+    }, undefined, { signal });
+    for (const row of rows) {
+      const bucket = byTransaction.get(row.transaction_id);
+      if (bucket) bucket.push(row.tag_id);
+      else byTransaction.set(row.transaction_id, [row.tag_id]);
+    }
   }
-
   return byTransaction;
+}
+
+/** PostgREST also caps each embedded tag array. Fetch only saturated entries. */
+export async function completeEmbeddedTransactionTags(
+  client: MinteaClient,
+  embedded: Map<string, string[]>,
+  signal?: RequestSignal,
+): Promise<Map<string, string[]>> {
+  const saturated = [...embedded].filter(([, tags]) => tags.length >= EXPORT_PAGE_SIZE);
+  const complete = await fetchTagsForTransactions(client, saturated.map(([id]) => id), signal);
+  for (const [id, known] of saturated) {
+    const reread = complete.get(id) ?? [];
+    const verified = new Set(reread);
+    if (known.some((tagId) => !verified.has(tagId))) throw new Error('Transaction tags changed while loading. Refresh and try again.');
+    embedded.set(id, reread);
+  }
+  return embedded;
 }

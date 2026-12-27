@@ -1,0 +1,217 @@
+export type PlaidSyncProgress = {
+  accountsImported?: number;
+  connectionsAttempted?: number;
+  transactionsSynced?: number;
+  transactionsFailed?: number;
+  balanceRefreshesFailed?: number;
+  balanceRefreshesWithoutData?: number;
+  balanceRefreshesPartial?: number;
+  pendingSetup?: number;
+  pendingHistory?: number;
+  supersededSyncs?: number;
+  reconnectRequired?: number;
+  reconnectVerified?: boolean;
+  unsupportedConnections?: number;
+  unsupportedBalanceConnections?: number;
+  activityReviewsRequired?: number;
+  errors?: string[];
+};
+
+export type PlaidSyncNotice = {
+  kind: 'connections' | 'transactions' | 'balances' | 'setup' | 'history' | 'superseded' | 'unsupported';
+  severity: 'info' | 'warning';
+  message: string;
+  action: 'refresh' | 'connections' | null;
+};
+
+type BalanceRefreshProgress = PlaidSyncProgress & {
+  balanceRefreshes?: number;
+  balanceRefreshesSkipped?: number;
+  balanceRefreshCooldownSeconds?: number;
+};
+
+export type PlaidBalanceRefreshState = {
+  balancesUnresolved: boolean;
+  unsupportedBalancesUnresolved?: boolean;
+  connectionsAttempted?: number;
+};
+
+function incompleteBalances(result: PlaidSyncProgress): boolean {
+  return Boolean(result.unsupportedBalanceConnections || result.balanceRefreshesFailed ||
+    result.balanceRefreshesPartial || result.balanceRefreshesWithoutData);
+}
+
+function hasUnsupportedBank(result: PlaidSyncProgress): boolean {
+  return (result.unsupportedConnections ?? 0) > (result.unsupportedBalanceConnections ?? 0);
+}
+
+/** Render public progress counts rather than provider or database diagnostics. */
+export function syncIssueNotice(result: PlaidSyncProgress): PlaidSyncNotice | null {
+  if (result.activityReviewsRequired) {
+    return {
+      kind: 'transactions',
+      severity: 'warning',
+      message: 'A bank correction needs review before activity can update. Open Settings to review the saved and bank amounts.',
+      action: 'connections',
+    };
+  }
+
+  if (hasUnsupportedBank(result)) {
+    return {
+      kind: 'unsupported',
+      severity: 'warning',
+      message: result.unsupportedBalanceConnections
+        ? 'Some banks stopped syncing and others couldn’t refresh balances. Review Bank connections and check your bank for current balances.'
+        : 'Plaid can’t sync one or more banks. Open Bank connections for statement import options.',
+      action: 'connections',
+    };
+  }
+
+  if (result.reconnectRequired) {
+    return {
+      kind: 'connections',
+      severity: 'warning',
+      message: result.unsupportedBalanceConnections
+        ? 'Some balances couldn’t refresh through Plaid. Check your bank for current balances and review sign-in issues in Bank connections.'
+        : 'A bank connection needs attention. Open Settings and reconnect the affected bank, then refresh again.',
+      action: 'connections',
+    };
+  }
+
+  if (result.unsupportedBalanceConnections) {
+    return {
+      kind: 'balances',
+      severity: 'warning',
+      message: result.transactionsFailed
+        ? 'Some transactions couldn’t update, and Plaid can’t refresh some balances. Your saved activity is unchanged for those connections. Check your bank for current balances.'
+        : 'Plaid can’t refresh some balances. Transactions may still update. Check your bank for current balances.',
+      action: null,
+    };
+  }
+
+  if (result.transactionsFailed) {
+    const transactionMessage = result.transactionsSynced || result.supersededSyncs
+      ? 'Some bank transactions refreshed. Try again for the connections that could not finish.'
+      : 'Bank transactions could not refresh. Your existing activity is saved. Try again from Accounts.';
+    return {
+      kind: 'transactions',
+      severity: 'warning',
+      message: incompleteBalances(result)
+        ? `${transactionMessage} Some balances also could not update.`
+        : transactionMessage,
+      action: 'refresh',
+    };
+  }
+
+  if (result.balanceRefreshesFailed) {
+    return {
+      kind: 'balances',
+      severity: 'warning',
+      message: 'Transactions refreshed, but some balances could not update. Try refreshing again later.',
+      action: 'refresh',
+    };
+  }
+
+  if (result.balanceRefreshesPartial) {
+    return {
+      kind: 'balances',
+      severity: 'warning',
+      message: 'Some bank balances refreshed. The last recorded balances were kept for the others.',
+      action: 'refresh',
+    };
+  }
+
+  if (result.balanceRefreshesWithoutData) {
+    return {
+      kind: 'balances',
+      severity: 'warning',
+      message: 'Some banks returned no usable balance. The last recorded balances were kept.',
+      action: 'refresh',
+    };
+  }
+
+  if (result.errors?.length) {
+    return {
+      kind: 'transactions',
+      severity: 'warning',
+      message: 'Some bank connections could not finish refreshing. Try again from Accounts.',
+      action: 'refresh',
+    };
+  }
+
+  if (result.pendingSetup) {
+    return {
+      kind: 'setup',
+      severity: 'info',
+      message: 'Some accounts are still being prepared. In Settings, open Banks and choose Refresh banks to finish importing accounts.',
+      action: 'refresh',
+    };
+  }
+
+  if (result.pendingHistory) {
+    return {
+      kind: 'history',
+      severity: 'info',
+      message: 'Your bank is still preparing some transaction history. Check Accounts again shortly.',
+      action: 'refresh',
+    };
+  }
+
+  if (result.supersededSyncs && !result.transactionsSynced) {
+    return {
+      kind: 'superseded',
+      severity: 'info',
+      message: 'Another refresh saved newer transaction activity.',
+      action: null,
+    };
+  }
+
+  return null;
+}
+
+function refreshFeedback(
+  result: BalanceRefreshProgress, previous: PlaidBalanceRefreshState | undefined, reportSkipped: boolean,
+): PlaidBalanceRefreshState & { notice: PlaidSyncNotice | null } {
+  const { connectionsAttempted } = result;
+  const refreshed = result.balanceRefreshes ?? 0;
+  const skipped = Boolean(result.balanceRefreshesSkipped);
+  const refreshedAll = refreshed > 0 && !skipped && !result.transactionsFailed &&
+    (connectionsAttempted === undefined || refreshed === connectionsAttempted);
+  const incomplete = incompleteBalances(result);
+  const sameScope = previous?.connectionsAttempted === connectionsAttempted;
+  const unsupportedBalancesUnresolved = Boolean(result.unsupportedBalanceConnections ||
+    (previous?.unsupportedBalancesUnresolved && sameScope && (!refreshedAll || incomplete)));
+  // A notice about transactions or connection health can temporarily take
+  // priority. An incomplete balance result still belongs to the same retry.
+  const balancesUnresolved = incomplete || Boolean(previous?.balancesUnresolved && sameScope && !refreshedAll);
+
+  let notice = syncIssueNotice(result);
+  const refreshLater = skipped && result.balanceRefreshCooldownSeconds === 3600
+    ? 'Mintea can refresh each bank’s balances once per hour.' : 'Try refreshing later.';
+  if (unsupportedBalancesUnresolved && !result.unsupportedBalanceConnections &&
+      (!notice || notice.kind === 'balances' || notice.kind === 'superseded')) {
+    notice = { kind: 'balances', severity: 'warning', action: null,
+      message: 'Some balances may still show their last recorded amounts. Check your bank for current balances.' };
+  } else if (balancesUnresolved && (!notice || notice.kind === 'superseded')) {
+    notice = { kind: 'balances', severity: 'warning', action: skipped ? null : 'refresh',
+      message: `Some balances may still show their last recorded amounts. ${refreshLater}` };
+  } else if (!notice && reportSkipped && skipped) {
+    notice = { kind: 'balances', severity: 'info', action: null, message: `Some balance requests were skipped. ${refreshLater}` };
+  }
+  return { notice, balancesUnresolved, connectionsAttempted,
+    ...(unsupportedBalancesUnresolved ? { unsupportedBalancesUnresolved } : {}) };
+}
+
+export function plaidAccountRefreshFeedback(result: BalanceRefreshProgress, previous?: PlaidBalanceRefreshState) {
+  return refreshFeedback(result, previous, true);
+}
+
+/** Retry consent verification until Plaid verifies access or confirms lost coverage. */
+export function plaidConnectionRefreshFeedback(
+  result: BalanceRefreshProgress,
+  options: { afterReconnect: boolean; previous?: PlaidBalanceRefreshState },
+) {
+  const { notice, ...balanceState } = refreshFeedback(result, options.previous, false);
+  const afterReconnect = options.afterReconnect && result.reconnectVerified !== true && !hasUnsupportedBank(result);
+  return { ...balanceState, afterReconnect, notice: notice?.kind === 'superseded' ? null : notice };
+}

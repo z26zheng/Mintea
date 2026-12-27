@@ -11,10 +11,11 @@ export const BREAKPOINTS = {
 } as const;
 
 export function useBreakpoint() {
-  const { width } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
 
   return {
     width,
+    fontScale,
     /** Phone-sized. Bottom tab bar, single column, full-bleed cards. */
     isCompact: width < BREAKPOINTS.md,
     /** Tablet and up. Side navigation, centred content column. */

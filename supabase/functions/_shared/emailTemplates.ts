@@ -1,3 +1,5 @@
+import { emailOrigin } from './emailOrigin.ts';
+
 const escapeHtml = (value: string): string =>
   value.replace(
     /[&<>'"]/g,
@@ -70,7 +72,7 @@ ${action}
   return { html, text };
 }
 
-export function welcomeEmail(): { html: string; text: string } {
+export function welcomeEmail(appUrl?: string): { html: string; text: string } {
   return brandedEmail({
     preheader: 'Your calmer view of money starts here.',
     eyebrow: 'Welcome to Mintea',
@@ -79,7 +81,7 @@ export function welcomeEmail(): { html: string; text: string } {
       'Mintea brings your accounts, spending, cash flow, and net worth into one clear view. Connect an account when you’re ready to begin.',
     action: {
       label: 'Open Mintea',
-      url: 'https://mintea-seven.vercel.app/',
+      url: emailOrigin(appUrl) + '/',
     },
   });
 }

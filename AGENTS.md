@@ -46,13 +46,14 @@ flow. Remove the worktree after the branch is no longer needed.
 
 ## Onboarding
 
-1. **Prerequisites:** Node ≥ 20, npm, and the
+1. **Prerequisites** include a current Node 22 release (22.15 or later), npm, and the
    [Supabase CLI](https://supabase.com/docs/guides/cli). Python 3 as well if you'll
    run the E2E fixture scripts in `scripts/` — macOS and most Linux distributions
-   ship it. For iOS builds you also need Xcode 26+ (see the README's toolchain note);
-   Docker only if you want a fully local database via `supabase start`. You need your
-   own free [Supabase](https://supabase.com) account only if you're taking the
-   self-serve path in step 2.
+   ship it. For iOS builds you also need
+   Xcode 26+ (see the README's toolchain note); Docker only if you want a fully local
+   database via `supabase start`. You need your own free
+   [Supabase](https://supabase.com) account only if you're taking the self-serve path
+   in step 2.
 2. **Get credentials.** Shared development credentials live in a private, invite-only
    vault repository. Ask Ziyou (@z26zheng) for access with your GitHub username, then
    clone the vault **beside your Mintea checkout, not inside it**, and run its
@@ -89,8 +90,15 @@ flow. Remove the worktree after the branch is no longer needed.
    npm run typecheck && npm test && npm run web
    ```
 
-   All three should pass on a clean checkout. If `npm run web` boots to the setup
-   screen instead of the sign-in screen, `apps/mintea/.env.local` is missing or empty.
+   The welcome screen and demo work without a backend. For local signup,
+   password recovery or Google sign-in against hosted Supabase, follow the
+   [local web setup](README.md#4-point-the-app-at-it). Verify both public
+   Supabase values, the exact loopback `EXPO_PUBLIC_MINTEA_WEB_ORIGIN`, and
+   the matching callback and recovery rules on the hosted project. On an
+   additional origin, the rule must match the submitted query as well as
+   the path. Use the literal `\?` and the `flow` and `attempt` patterns in the
+   [Auth return allowlist](docs/RELEASE.md#auth-return-allowlist). Restart Expo
+   after changing `apps/mintea/.env.local`.
 
 ## Test accounts
 
@@ -155,7 +163,10 @@ The free tier needs no card — see the README's *Real estate* section.
 npm test
 ```
 
-Tests run with `node --experimental-strip-types --test tests/*.test.mjs`, importing
+The full suite runs two files at a time because many tests start an isolated
+PostgreSQL database in memory. To run a single file, use
+`node --experimental-strip-types --test tests/overviewLayout.test.mjs`.
+The tests import
 TypeScript source directly. That imposes one non-obvious constraint: **a module
 imported by a test may not have relative *runtime* imports** — Node's ESM resolver
 wants file extensions the type-stripper doesn't add, so they fail with
@@ -163,6 +174,168 @@ wants file extensions the type-stripper doesn't add, so they fail with
 entirely), and package imports (`date-fns`, …) are fine. In practice: keep pure,
 testable logic in `packages/core/src/domain/*` free of relative runtime imports, and
 re-export it from wrapper modules that need runtime wiring.
+
+### Optional local authentication integration check
+
+Use a disposable GoTrue database and loopback SMTP capture for this check.
+Configure GoTrue with email autoconfirm, a fresh signing key, and the loopback
+origin as its site URL. If the fixture uses a separate return origin, allow its
+exact password recovery rules from the [Auth return allowlist](docs/RELEASE.md#auth-return-allowlist).
+Expose the GoTrue API under `/auth/v1`. The mail capture fixture must return
+`{"link":"<local verification URL>"}` from its operator-selected HTTP endpoint
+when a message is available, or HTTP 404 while it waits. The fixture keeps all
+mail local. Use a freshly generated anon key for this instance, stored in a
+private local file.
+
+```sh
+MINTEA_LOCAL_AUTH_QA=1 \
+  MINTEA_LOCAL_AUTH_URL="$LOCAL_AUTH_ORIGIN" \
+  MINTEA_LOCAL_AUTH_MAIL_URL="$LOCAL_MAIL_CAPTURE_ENDPOINT" \
+  MINTEA_LOCAL_AUTH_ANON_KEY_FILE="$LOCAL_ANON_KEY_FILE" \
+  node --experimental-strip-types scripts/test-local-auth.mjs
+```
+
+The script uses the real Supabase SDK and Mintea auth provider with an in-process
+browser harness. It checks password sign-in, rejects a stale reader after an
+account switch, completes a signed-in PKCE password reset through the captured
+email, and changes the signed-in reader during a second password update. It
+checks that signing out other devices revokes a second login for the same
+account while retaining the requesting browser, its shared tab and an
+unrelated account. It verifies that only the initiating account’s password
+changed, that online sign-out invalidates the original refresh token and
+that offline sign-out clears the device. It creates fictional accounts in the
+disposable database and prints status messages. Credential files and captured
+messages belong outside version control.
+
+For a separate authenticator run, start with an empty local mail queue.
+Require email confirmation, turn off email autoconfirm and enable TOTP
+enrollment and verification on the disposable GoTrue instance. This fixture
+can submit a bare loopback `/auth/callback` in addition to Mintea's
+query-bearing signup return. Run the same command with
+`MINTEA_LOCAL_AUTH_MFA=1`. This checks enrollment, sign-in, renewal and
+sign-out during a delayed challenge. Keep the authenticator seed, codes
+and all links inside the fixture. Stop and remove the fixture after each
+mode, including its database and temporary credentials.
+
+For an email address change, use a disposable local instance with signup
+confirmation enabled, email autoconfirm off, Secure Email Change on and
+an empty SMTP capture queue. Allow the return path `/auth/email-change`.
+The fixture must return both `link` and `to` for each captured message.
+Add `MINTEA_LOCAL_AUTH_EMAIL_CHANGE=1` to the command above. The test
+checks both link orders, continued access after a refresh and the original
+account ID. Never print captured links or use a hosted mail service.
+
+To verify a signup confirmation from a different device, switch off email
+autoconfirm **only in the disposable fixture**. Use the loopback signup and
+confirmation resend return rule, empty the local mail queue and set the
+fixture’s SMTP minimum interval to one second or less. Run the same command with
+`MINTEA_LOCAL_AUTH_CONFIRM_RESEND=1`. The check requests a replacement
+email, redeems the fresh link from separate client storage and verifies
+that the family invitation survives. Never print the verification links.
+Stop the fixture and remove its database and credentials after the checks.
+
+### Optional local account deletion check
+
+On macOS or Linux, install the workspace dependencies and make PostgreSQL 17
+(`initdb`, `postgres`, and `psql`, with `pgcrypto` and `pg_trgm`) and PostgREST 16
+available on `PATH`. Run as a regular user from the repository root.
+
+```sh
+MINTEA_LOCAL_DELETION_QA=1 node --experimental-strip-types scripts/test-local-account-deletion.mjs
+```
+
+If the binaries are elsewhere, set `MINTEA_LOCAL_LEDGER_PG_BIN` to the
+directory containing the PostgreSQL binaries and `MINTEA_LOCAL_LEDGER_POSTGREST`
+to the PostgREST executable. Set `MINTEA_LOCAL_LEDGER_PSQL` to the `psql` executable
+if it is installed separately. The script starts a disposable database on
+private Unix sockets, applies migrations and creates fictional household
+members. It removes its temporary files on completion, SIGINT or SIGTERM.
+
+Separate sessions hold records during review and final cleanup. The check
+also races a Family role change against deletion, repeats a partially
+completed cleanup and verifies the remaining member’s ledger and subscriptions.
+It simulates connection acknowledgements and authentication. It never
+contacts a hosted account, a bank or an identity provider.
+
+### Optional local ledger integration check
+
+Use the same local database binaries for the ledger check.
+
+```sh
+MINTEA_LOCAL_LEDGER_QA=1 node --experimental-strip-types scripts/test-local-ledger.mjs
+```
+
+The check uses Mintea's ledger queries through the real Supabase SDK and
+PostgREST. It discards successful HTTP replies to verify that a category
+update can be checked and undone from a second session for the same editor.
+It also checks household and account visibility through direct REST reads,
+stale Family reviews, exact description replacement retries, invalidation of
+an earlier category Undo and paired transfer descriptions with unchanged
+balances. Change the account from Private to Family and back in separate
+cases. The original owner still has access, but neither Check nor Undo
+may accept an old receipt while the audience differs. The fixture supplies
+synthetic session claims and exercises the database and client queries.
+
+For private purchase moves, the fixture holds a write open, starts a
+second client's outcome check, and drops the original reply. The check
+must find one committed move. A review that expires while waiting for
+a database lock must fail. Changing the destination to Family during
+a move must leave the purchase in its private account.
+
+For CAMT.053, the fixture parses one fictional XML statement locally. It
+previews the private purchase, drops a successful reply and checks the
+receipt before retrying. The same request must save only one purchase.
+Changing its format must fail. Verify that neither a Family member nor
+an unrelated account can read the private transaction.
+
+The same run drops replies after recording and acknowledging private savings
+contributions. It reopens the receipt with another client for the owner, checks
+that a Family member cannot see or acknowledge it, and races two equal
+amounts from the same goal revision. Only one request should change the
+balance. Only its request and amount should match the receipt. A delayed
+acknowledgement for the first receipt must leave the next one unread.
+
+The correction scenario races two owner sessions against the same private
+contribution and discards a successful Undo reply. Check the retained entry,
+the reduced balance and the single revision change. Replaying the original
+addition or looking it up must return `MT410`. A new deposit of the same
+amount gets its own receipt. No bank transfer occurs.
+
+For a private plan, record two equal weekly contributions. Drop the second
+reply and replay it. Race that replay with two Undo calls and drop one
+successful Undo reply. The original decision stays in the journal. The
+plan has one active deposit and its next due date stays unchanged.
+A later replay of the second Record returns `MT410`. Check that the
+recent deposit lookup returns the first entry and another household
+member cannot read the plan decisions.
+
+For [private payment matches](docs/roadmap/P4-recurring-bills.md#confirm-a-posted-payment),
+race two choices for the same bill and day. Check the winning match from
+a second owner session and discard a successful reply. Confirm that reading
+the result sends no new write. Remove the match and verify the ignored
+debit, reopened date, unchanged ledger and unchanged balance. Share the
+account and verify a stale private review cannot be applied.
+
+For a detected subscription, post a second exact debit after preview and
+verify both stale and refreshed confirmations fail while both debits qualify.
+Hide the competing debit, then confirm and replay the remaining match. The
+receipt stays private and confirmation leaves the ledger and balance unchanged.
+
+For SimpleFIN Bridge, compare selected rows with repeated purchases in the
+reader’s other bank and credit card accounts. The local ledger suite checks
+per-account counts, posted rows, and reader and household boundaries through
+PostgREST. It uses fictional ledger entries and never connects to a bank.
+
+The disposable ledger must pass the same schema checks as the deployment
+before any test data is loaded. In the backend release tests, change the
+desk action default or replace the savings verification function and confirm
+both the release check and local startup reject the change.
+
+For [test savings schedules](docs/AUTOMATED_SAVINGS.md), hold an activation
+on the preview row until either the review or source account verification
+expires. Confirm both attempts leave the rule and event tables unchanged.
+Renew verification, issue a fresh review and check exact replay. The local
+ledger case observes PostgreSQL lock waits and uses synthetic accounts.
 
 ### E2E testing
 
@@ -206,10 +379,53 @@ Choose the identity that matches the test:
 In both cases, `user_good` / `pass_good` belong inside Plaid Link. They are not
 Mintea sign-in credentials.
 
-### Fresh disposable Sandbox users
+### E2E fixture lifecycle (maintainers)
 
-Use the general fixture when E2E needs fresh auth identities or a real Plaid
-Sandbox link rather than the copied shared fixture:
+Browser testing needs to create, edit and delete records, which is not something to do
+against the real household. A hand-built fixture household is the usual answer, but it
+never resembles production closely enough to catch the bugs that matter — an empty
+filter menu, a query that only breaks past a few hundred rows, a split whose parent
+sits on another page.
+
+Instead, copy the real household into a throwaway user, test against the copy, and
+delete it afterwards:
+
+```bash
+python3 scripts/e2e_household.py clone      # create the test user and copy into it
+python3 scripts/e2e_household.py login      # print a one-time sign-in link
+python3 scripts/e2e_household.py status     # what exists right now
+python3 scripts/e2e_household.py teardown   # remove the user and its household
+```
+
+Authentication comes from the Supabase CLI (`supabase login`) — the same credential CI
+uses. Nothing is written to disk, and the test user never gets a password: sign-in is a
+one-time admin link. The link itself is a short-lived authentication credential, so
+capture and deliver it securely rather than pasting it into chat or logs.
+
+`plaid_item_secrets` is deliberately not copied. It holds Plaid access tokens under RLS
+with no policies, so copying it would let the test household drive real syncs against
+live Items. The copied `plaid_items` therefore carry no secret and any sync fails
+cleanly. Two columns are prefixed rather than copied — `plaid_items.plaid_item_id` and
+`transactions.plaid_transaction_id` are unique across the whole table rather than per
+household, so a verbatim copy collides.
+
+Linking a new institution with Plaid's sandbox credentials later creates a new
+sandbox Item and access token normally; the no-token rule applies only to Items copied
+from the source fixture.
+
+Run `teardown` when you are done. `clone` refuses to run while a test user already
+exists, and `teardown` refuses to touch a household shared with another user.
+
+### Fresh disposable Sandbox users (maintainers)
+
+Use a fresh Sandbox user when the test needs to exercise authentication, RLS,
+Plaid Link, account exchange, sync, or any flow that creates data. The clone
+fixture above contains realistic copied rows but deliberately has no Plaid access
+tokens, so it cannot test a new Plaid connection.
+
+The general fixture script creates one or more confirmed Mintea users with empty
+households, marks every household as `sandbox`, and prints the emails and
+household IDs without printing the password:
 
 ```bash
 export E2E_SANDBOX_PASSWORD="$(openssl rand -base64 24)"
@@ -217,37 +433,33 @@ python3 scripts/e2e_sandbox.py create --run-id smoke-20260809 --count 2
 python3 scripts/e2e_sandbox.py status --run-id smoke-20260809 --count 2
 ```
 
-This creates confirmed Mintea users with empty households and sets each household
-to `plaid_environment = 'sandbox'`. The password is read from the local shell,
-never printed or stored by the script, and must not be committed or pasted into
-chat or logs. Use the printed emails to sign in at the app, then link a direct
-Plaid Sandbox institution such as First Platypus Bank with `user_good` /
-`pass_good` (MFA `1234` if asked). Plaid generates the fake accounts and
-transactions; these are bank fixtures, not Mintea login credentials.
+Keep `E2E_SANDBOX_PASSWORD` in the local shell only. Never commit it, put it in
+the vault, or paste it into chat or logs. The script uses the Supabase CLI's
+service-role access internally and never prints that key. Run it only against a
+disposable development project.
 
-After the browser flow, disconnect every Plaid institution in the app and run:
+Start the app with `npm run web`, sign in to one of the printed users with the
+local password, and open Plaid Link. In Plaid Sandbox, `user_good` / `pass_good`
+(and MFA `1234` if requested) belong inside Link, not in the Mintea sign-in form.
+A direct Sandbox institution such as **First Platypus Bank** is easiest for
+browser testing; OAuth institutions may open a separate provider handoff. Plaid
+then creates fake checking, savings, credit, investment, loan, and transaction
+data for that household. Sign in to additional users when the scenario needs
+multiple isolated identities; all users created by one run use the local
+`E2E_SANDBOX_PASSWORD`.
+
+Before cleanup, disconnect every Plaid institution from the app so Plaid Items
+are revoked externally. Then remove the disposable records:
 
 ```bash
 python3 scripts/e2e_sandbox.py teardown --run-id smoke-20260809 --count 2
 ```
 
-Teardown refuses to remove households that still have Plaid Items or unrelated
-members. It removes household data before auth users because account ownership
-is protected by a foreign key. If a run is interrupted, inspect it with `status`
-before reusing its run ID.
-
-1. **Start the stack:** `npm run web`. For Edge Function work, run them locally with
-   `npm run fn:serve` (needs Docker, plus `supabase/.env.local` with Plaid sandbox
-   keys — ask if you don't have them). For everything else the functions already
-   deployed on that project are fine, and most work never touches them.
-2. **Auth:** sign up, sign out, sign back in, reset password.
-3. **Plaid flow:** link a sandbox institution with `user_good`/`pass_good`, confirm
-   accounts import, run a sync, and check transactions appear with correct signs
-   (negative = money left the account).
-4. **Core flows:** categorize a transaction, add a manual account and transaction,
-   add a property, and confirm the dashboard's net worth and trends update.
-5. **Both layouts:** the web app is responsive — check phone width (bottom tabs) and
-   ≥768px (side nav), and ideally both themes.
+Teardown refuses to remove a household that still has Plaid Items or members
+outside the requested run. It deletes households before auth users because
+account ownership is intentionally protected by a foreign key. If a test is
+interrupted, use `status` first and do not reuse the run ID until teardown has
+reported zero remaining users.
 
 ### Native E2E: Android emulator and iOS simulator
 
@@ -289,6 +501,14 @@ npm run typecheck
 npm test
 npm run build:web --workspace=@mintea/app
 ```
+
+For a configured export, verify the bundled public client settings before
+installing or sharing it. From the root, run
+`node --env-file=apps/mintea/.env.local scripts/check-client-export.mjs web apps/mintea/dist`.
+Use the same environment as the export. Omit `--env-file` if the shell already
+supplies both values. The checker reads the entry files referenced by the
+export and never prints either value. Demo-only builds omit both settings.
+Restart a running development server after changing project or push settings.
 
 If you touched anything the mobile targets compile — components, styles, or
 `global.css` — also run the native exports, from `apps/mintea` (they fail from the
@@ -336,10 +556,14 @@ with green CI. Force-pushes and deletion of `main` are blocked too.
 5. Open the PR with a description of *why*, not just *what*. All CI checks must pass
    before merging.
 
-**Merging to `main` deploys.** It applies your migrations to the hosted Supabase
-project, deploys the Edge Functions, and promotes the web app to Vercel production —
-in that order, because the frontend calls RPCs the migrations add. Review PRs with
-that in mind; a PR is the last point at which a schema change is cheap to reconsider.
+**Merging to `main` starts release checks.** Follow the [release procedure](docs/RELEASE.md).
+For a populated database, merges deploy automatically only while a backend
+revision is recorded. The first upgrade and any retry that starts without
+a published revision need a separate owner run on the current revision after
+verifying recovery. The initial upgrade pauses legacy workers, protects old
+writes and applies the ordered migrations. The web production build checks the compiled client,
+schema and Edge endpoints before promotion. Use the deployment workflow for
+the shared installation. A standalone database push would skip the drain.
 
 ## Credentials and secrets
 

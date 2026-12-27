@@ -2,31 +2,67 @@
 
 # P11 — Notifications
 
-Status: **Partial** — the in-app foundation and first server-owned alert pipeline
-are implemented. The migration/integration suite and local mock browser E2E are
-verified; hosted deployment and scheduling remain. **Build first** remains
-correct for the work that depends on this substrate.
+Status: **Partial** — Alerts includes a private inbox, per-user delivery
+preferences, bill due reminders, and free account thresholds. Hosted evaluator and
+dispatcher scheduling remain pending.
 
-> **P11 checkpoint — what remains:** the current slice covers the in-app centre,
-> durable recipient-scoped notification records, a database email outbox,
-> connection-health and budget evaluators, automatic resolution for those
-> condition families, family join/leave events, read-state suppression,
-> database/provider deduplication, and log-only browser E2E for all three
-> requested email paths. Remaining work is deployment and scheduling of the
-> evaluators/dispatcher, a preferences UI, event retention, provider bounce and
-> complaint webhooks, per-recipient currency rendering, and push. Real-time
-> transport is still intentionally out of scope.
+Product email is opt-in. Eligibility, account visibility and the recipient's
+delivery preferences are checked before sending. An unread condition can go
+away when a member loses access. Use two members with different account
+visibility to verify budget totals and confirm read and resolved alerts stay
+out of the delivery queue. An account security email follows the separate
+Supabase Auth configuration.
 
-Mintea already works out several things worth telling someone and has nowhere to
-say them. Connection health computes plain-language Plaid errors, a fourteen-day
-consent-expiry warning and five-day staleness detection. Duplicate detection
-finds accounts counted twice. Budgets know a category is over. None of it
-reaches a person who is not already looking at the right screen.
+Email checks use log-only delivery. Native push is implemented locally
+and disabled by default. Hosted scheduling, provider bounce and complaint
+handling, physical-device delivery and retention rules require separate work.
 
-It has also grown three competing surfaces that each say *something needs your
-attention*: `ConnectionsBanner` and `DuplicateAccountsBanner`, both on Accounts,
-and the over-budget bar on Budget. A fourth would be worse than a first. P11
-replaces them with one place.
+### Follow a bill reminder
+
+After marking an alert read, open its destination while the inbox refreshes.
+Only the selected card waits for the write. Recheck the signed-in reader,
+household and destination before navigating. Leaving Alerts, replacing the
+session or changing the intended target cancels late navigation.
+
+Opening a due reminder takes the reader to the verified occurrence in
+Bills. Check the original schedule and the effective date if the charge
+moved. Show the amount for that occurrence even if the next charge has a
+different price. With two bills on the same day, only the matching row
+gets focus. Scrolling or choosing another action cancels automatic focus.
+A reminder for an already settled charge cannot offer to pay it again.
+
+A [confirmed payment](P4-recurring-bills.md#confirm-a-posted-payment)
+suppresses that occurrence’s reminder. Check the association again just
+before delivery. If the payment changes or the owner removes the match,
+reconsider the reminder using current eligibility and delivery preferences.
+A moved renewal must have both its original date and its new date before
+the cancellation cutoff. Test two dates on one weekly plan so confirming
+one charge cannot silently settle the next.
+
+### Budget corrections
+
+The [budget evaluator](../../supabase/migrations/20261221056000_reconcile_budget_split_adjustments.sql)
+uses posted USD activity visible to the recipient. When the bank lowers a
+split purchase from $10 to $9, the $1 correction reduces spending. It cannot
+trigger an unallocated income alert. A downward correction to a deposit
+reduces income. The original split allocations stay available for review.
+Apply this migration before the [transfer review update](../../supabase/migrations/20261221057000_review_removed_bank_transfers.sql)
+at `20261221057000`. After approving removal of one side of a transfer,
+recheck the remaining entry for each recipient. An eligible exact repost
+restores the match. Verify that the two linked entries no longer count
+toward income or spending before enabling delivery.
+
+### Weekly review reminders
+
+After `20261221012100`, a member can opt into a weekly alert and email.
+The local week begins Monday. Reminders become eligible at 9 a.m. Monday
+in the household time zone. Read, dismissed or snoozed reminders suppress
+a pending redundant email. The message contains a generic invitation to
+open **Weekly review**. Sign-in and the current household’s access checks
+precede the financial details. In the review, closing a supporting
+transaction returns focus to that evidence after access is verified.
+Check quiet hours, an address change and opt-out while a delivery is
+queued. Hosted scheduling and delivery still need verification.
 
 ## Model
 
@@ -53,28 +89,70 @@ are recorded as history.
 ## P11.1 — The notification centre
 
 - **Shipped** — a per-recipient notification surface with an unread count,
-  reachable from its own tab rather than a banner that only speaks on one screen
+  reachable from More or Settings
 - **Shipped** — severity that distinguishes *your data is wrong* from *something
   finished*, and orders accordingly
 - **Shipped** — a deep link from every notification to the thing it is about
-- **Shipped** — read and unread state per recipient, and dismissal
+- **Shipped** — unread and read sections, permanent dismissal of events, and
+  a 24-hour reminder for current conditions
 - **Shipped** — retirement of the Accounts and Budget banners into this surface;
   `ConnectionsBanner` and `DuplicateAccountsBanner` now survive only in the dev
   preview route
 - **Shipped** — an empty state that affirms health rather than showing nothing;
   for a product whose claim is that its numbers are right, *everything is
   current* is information
-- **Planned** — grouping, so five stale accounts are one row rather than five
+- **Implemented locally** — critical alerts stay individually visible above the
+  Unread and Read sections, even after they are read. Low balances, large
+  transactions, bill reminders, savings deadlines, and irregular expenses can
+  group by kind, severity, and read status. A group shows the number of notices
+  and a date or date range when available. Upcoming deadlines appear in due
+  date order within their priority. Each alert keeps its own amounts, link,
+  read status, and snooze or dismiss action. Bill reminders open the relevant
+  day in the Bills calendar.
 
 ## P11.2 — Derived conditions, connection health first
 
 - **Shipped** — connection health as the first source: reauthentication
   required, consent expiring within fourteen days, and a connection reporting
   success but producing nothing for five days
+- **Implemented locally** — migration `20261221013800` applies the same
+  owner, membership and connection checks to the inbox, email and push.
+  It checks every eligible bank connection, including those beyond a page
+  of results. Consent within 336 hours requires attention. A healthy
+  connection with no new sync for 120 hours can trigger a stale warning.
+  Push also requires the corresponding in-app topic to be enabled.
 - **Shipped** — over-budget and unallocated-income conditions with stable
-  month and category keys
+  month and category keys. Evaluation runs for the signed-in recipient and follows
+  their visible, posted USD budget activity, including refunds and eligible split
+  children. The household’s reporting calendar sets the current month.
 - **Shipped** — automatic resolution: a condition that no longer holds is marked
-  resolved and its pending email suppressed
+  resolved and its pending email suppressed. Budget alerts stop appearing when
+  a contributing account is no longer visible or the reporting month turns over.
+- **Shipped** — opt-in in-app bill reminders for expected occurrences on tracked
+  schedules, from three days before the effective due date through the due date.
+  Moved dates and paid, posted, skipped, cancelled, or hidden bills follow the
+  current schedule. A final check confirms the same schedule and occurrence
+  revisions and current account access after checking for posted payments.
+  If payment history reached its limit, linked reminders wait for a complete check.
+- **Implemented locally** — **Savings deadlines** and **Upcoming irregular
+  expenses** are separate, off-by-default in-app preferences. Started Budget
+  targets use their exact due day or month end in the household reporting
+  time zone. A funding review can appear from seven days before the deadline
+  through the deadline. A private balance check from today for the current
+  target revision suppresses that review if it covers the target. An expense
+  reminder shows the schedule from three days before the deadline through the
+  deadline. The schedule does not establish payment status. A funding review
+  takes priority when both apply. Each stored repeat cycle has one key for
+  read and snooze state, even when the reminder changes type. Install
+  migration `20261221028000` before rollout.
+- **Shipped** — personal account thresholds in each account's currency. Owners
+  can set a low balance for assets and a large debit threshold. Large debit alerts
+  show up to 50 posted matches across the last seven household calendar days.
+  Transfers, pending entries, and hidden activity are excluded. Low-balance
+  alerts use the last recorded balance and require a matching observation from
+  the last five household calendar days for linked accounts. The inbox shows
+  the original currency and links to the relevant account or transaction.
+  Thresholds and bill reminders never create email delivery entries.
 - **Partial** — duplicate accounts awaiting review; surfaced in the centre, but
   without a durable evaluator behind it
 - **Planned** — billing conditions from [P12](P12-subscriptions.md): payment
@@ -114,34 +192,128 @@ needs somewhere to appear.
   verification, so testing never sends real mail; note the disposable fixture
   identity is `mintea-e2e@example.com`, undeliverable by design and therefore a
   guaranteed hard bounce against the suppression list below
-- **Partial** — per-user, per-category email preferences and quiet hours;
-  `notification_preferences` stores both, including `quiet_hours_start` and
-  `quiet_hours_end`, and no preferences UI exists yet
-- **Partial** — bounce and complaint handling. The
-  `notification_email_suppressions` table exists and `notification-dispatch`
-  checks it before sending, but nothing writes to it: there is no provider
-  webhook, so a real bounce never reaches the list. Auth mail and product mail
-  share one sending domain, so this is what eventually degrades password reset
+- **Shipped** — personal in-app controls for connection health, budget, family,
+  possible duplicates, and bill reminders. Email for future connection, budget,
+  and family alerts requires explicit opt-in. Existing preferences inherited
+  the old email default, so launch requires a fresh opt-in. The dispatcher
+  respects stored quiet hours and rechecks opt-in, read state, and live scope
+  before handoff. A resolved connection condition that returns gets one new
+  delivery version. Email content is generic and links to the authenticated
+  app.
+- **Implemented locally** — Resend feedback can suppress future product
+  notification email for a permanent bounce or complaint. The signed event
+  must match a sent notification and its recipient's current email. Temporary
+  bounces and unrecognized messages are ignored. Supabase Auth email and
+  welcome mail use their existing sending paths.
 - **Planned** — a separation between messages a user may switch off and messages
   they may not. Security, authentication and account-lifecycle mail always
   sends; alerts and digests are optional and carry `List-Unsubscribe`
-- **Planned** — a scheduler, which still does not exist in any form: no
-  `pg_cron`, no workflow cron. `notification-evaluate` and
-  `notification-dispatch` exist but nothing invokes them on a schedule, so
-  conditions are only evaluated when something calls them. It must run on the
-  household's reporting time zone rather than UTC, and observe the quiet hours
-  already stored
-- **Planned** — push as the last channel, not the first: `expo-notifications`
-  needs device-token storage and invalidation, APNs and FCM credentials through
-  EAS, a permission prompt iOS grants one attempt at, and a real device build.
-  It is blocked on the store submission in *Parity finishers*, so email and
-  in-app must both ship without it
+- **Implemented locally** — a protected scheduler entry point on
+  `notification-dispatch`. An authenticated app request evaluates only
+  the caller. The server path reads up to five opted-in members per page
+  from current profiles and membership. Use `nextCursor` as `afterUserId`
+  until it returns null. Track failures separately and retry with the same
+  delivery identifiers. Keep server credentials out of every client.
+  Recheck the recipient's address, current alert, notification preferences,
+  suppression list and quiet hours immediately before delivery.
+- **Pending** — install `20261221011500` before the updated client and
+  dispatch function. Verify that a staging schedule in log-only mode gets
+  a retryable pause and keeps its queued rows. Enable
+  `MINTEA_NOTIFICATION_EMAIL_ENABLED=true` and `EMAIL_DELIVERY_MODE=send`
+  only for controlled delivery. Verify delayed sends, interruptions and
+  opted-out members before considering live delivery. No scheduled job is
+  active in this branch.
+- **Implemented locally** — phone notifications for connection health, budget,
+  family membership, and the weekly review reminder. The Access settings add
+  per-device consent in configured native builds. The Alerts preferences still
+  control which categories are eligible. Push starts with alerts that occur
+  after enrollment. The device registration expires after 14 days without a
+  verified foreground renewal.
+  Returning from system settings checks the device permission again. The
+  status updates even when cleanup of an earlier enrollment is pending.
+
+## Resend feedback setup
+
+1. Apply migration `20261221013700` and deploy `notification-email-feedback`
+   in the same Supabase project as the product email dispatcher.
+2. Add a staging Resend webhook for `email.bounced` and `email.complained`
+   at `/functions/v1/notification-email-feedback`. Set its endpoint signing
+   secret as the Edge-only `RESEND_NOTIFICATION_WEBHOOK_SECRET`. The route
+   verifies the original body and signed timestamp. It needs no Resend API key.
+3. Verify signed staging feedback against a known notification delivery. Check
+   permanent bounce and complaint suppression, a temporary bounce, a duplicate,
+   and an unrelated message. Keep the endpoint separate from auth email
+   handling. Confirm the dispatcher skips the suppressed address without
+   changing that user's preferences.
+4. Configure production separately after staging passes. A signed event for an
+   unknown provider ID receives a retry response only while a recent send for
+   that address is in flight. Events without a matching stored product delivery
+   do not create a suppression. Removing the Edge signing secret disables intake.
+
+[Resend webhook verification](https://resend.com/docs/webhooks/verify-webhooks-requests).
+
+## Native push release checks
+
+A confirmed local sign-out or account switch asks iOS or Android to
+dismiss previously delivered Mintea alerts and clear the last tapped
+notification. Remote revocation proceeds independently. Test the local
+cleanup with the network unavailable and verify that a late revocation
+does not clear the next account’s alerts. A notification already in transit
+can still arrive. Opening it must recheck the signed-in recipient.
+
+The isolated provider test used 14 synthetic identities and 11 eligible
+devices across three pages. It checked permission changes, quiet hours,
+previously handled notices, expired access, authenticator requirements,
+rate limits, ambiguous handoffs and concurrent retries. It also checked
+receipt processing, notification destinations and revocation. A simulated
+ticket or receipt cannot confirm delivery to a physical device. The local
+permission checks cover blocked or failed permission reads, retry and a
+return from system settings during cleanup. Verify opt-in, delivery and
+revocation separately on the configured release build.
+
+1. Apply migration `20261221013300` and deploy `native-push-dispatch` to staging.
+   The migration starts with an empty project allowlist. Keep
+   `MINTEA_NATIVE_PUSH_ENABLED` disabled while checking the build and scheduler.
+2. Use the staging EAS project with APNs and FCM v1 credentials. Set
+   `EXPO_PUBLIC_MINTEA_NATIVE_PUSH=true` and
+   `EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID` to that project's ID at build time.
+   Supply `MINTEA_PUSH_GOOGLE_SERVICES_FILE` as the Android build file and
+   set `MINTEA_PUSH_APNS_ENV=production` for a distribution build. Verify the
+   generated app has the expected APNs entitlement and FCM configuration.
+   Check each signed build against the same EAS project and the Android
+   bundle against the approved Firebase file. [Package checks](../STORE_BUILDS.md)
+3. Allowlist the staging EAS project ID in `native_push_projects` with
+   `enabled=true`. Set the Edge-only `MINTEA_PUSH_SCHEDULER_SECRET`. Have the
+   scheduler authenticate with the Supabase service-role bearer and
+   `x-mintea-push-scheduler` header. Check the `dry-run` mode, following
+   `nextCursor` as `afterUserId` until null. Dry runs read eligible recipients
+   and report counts.
+4. For approved staging device tests, configure the Edge-only
+   `MINTEA_EXPO_PUSH_ACCESS_TOKEN` with Expo push security enabled. Enable
+   `MINTEA_NATIVE_PUSH_ENABLED` and schedule `send` in bounded pages and
+   `receipts` on a separate cadence. Observe aggregate ticket and receipt
+   results. Expo tickets indicate acceptance, and device checks confirm whether
+   the OS displayed a notification.
+5. On physical iOS and Android devices, verify no prompt on first launch,
+   consent and OS denial, turning off the Android channel, a generic
+   lock-screen notification, and a single delivery through concurrent scheduler
+   runs. Check quiet hours across midnight, handled and resolved alerts, a
+   recurring alert's new version, and the current Monday 9 a.m. weekly window.
+   Tap with the app foregrounded, backgrounded, and cold, including while
+   device-locked, MFA-blocked, signed out, and switched to another user.
+   Verify the two destinations and that reinstallation, token rejection,
+   sign-out, removing consent, and losing household access stop delivery.
+6. Enable production with its own credentials and allowlisted EAS project only
+   after staging passes. Disable the Edge send switch and the allowlist row to
+   stop new handoffs. A notification already accepted by Expo can still appear
+   until its five-minute provider TTL expires.
 
 ## Family, privacy, and rendering rules
 
 - A notification has one recipient. Generation is household-aware, delivery is
   personal: a connection problem reaches the connection's owner, a shared
-  over-budget category reaches every member who can see it.
+  over-budget category is evaluated independently using each recipient’s visible
+  accounts. An evaluation request refreshes the caller’s own conditions.
 - A notification may never reveal an account the recipient cannot see. P6 states
   this for private accounts; P11 ships first, so the constraint is written here
   and not inherited later. Titles, counts, grouping and empty states are all
@@ -154,8 +326,8 @@ needs somewhere to appear.
 
 ## Non-goals
 
-- A real-time transport. Refreshing when the app regains focus is sufficient;
-  websockets are not a first release.
+- Real-time transport. Alerts refresh on focus and periodically while the
+  app is open. Schedule and preference changes refresh the inbox immediately.
 - Marketing, onboarding drips, or product announcements. P11 carries statements
   about a household's own money.
 - Per-notification snooze durations chosen by the user, beyond a single sensible

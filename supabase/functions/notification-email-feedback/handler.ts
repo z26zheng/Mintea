@@ -1,0 +1,145 @@
+import { Webhook } from 'npm:standardwebhooks@1.1.1';
+
+const MAX_BODY_BYTES = 64 * 1024;
+const PROVIDER_EMAIL_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const MESSAGE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const LOCAL_PART = /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/i;
+const DOMAIN_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+
+type Feedback = {
+  providerId: string;
+  email: string;
+  reason: 'hard-bounce' | 'complaint';
+};
+
+function response(status: number, headers: Record<string, string> = {}) {
+  return new Response(null, { status, headers: { 'Cache-Control': 'no-store', ...headers } });
+}
+
+function object(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+function normalizeRecipient(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > 254) return null;
+  const [mailbox, domain, other] = value.split('@');
+  if (other !== undefined || !mailbox || mailbox.length > 64 || !LOCAL_PART.test(mailbox) || !domain) return null;
+  const labels = domain.split('.');
+  if (labels.length < 2 || labels.some((label) => !DOMAIN_LABEL.test(label))) return null;
+  return value.toLowerCase();
+}
+
+function pickFeedback(value: unknown): Feedback | 'invalid' | null {
+  const event = object(value);
+  if (typeof event?.type !== 'string' || !event.type) return 'invalid';
+  if (event.type !== 'email.bounced' && event.type !== 'email.complained') return null;
+
+  const data = object(event.data);
+  if (!data) return 'invalid';
+  if (event.type === 'email.bounced') {
+    const bounce = object(data.bounce);
+    if (typeof bounce?.type !== 'string' || !bounce.type) return 'invalid';
+    if (bounce.type !== 'Permanent') return null;
+  }
+
+  if (!Array.isArray(data.to) || data.to.length === 0) return 'invalid';
+  // Mintea sends each notification to its one recipient.
+  if (data.to.length !== 1) return null;
+  const email = normalizeRecipient(data.to[0]);
+  if (!email || typeof data.email_id !== 'string' || !PROVIDER_EMAIL_ID.test(data.email_id)) return 'invalid';
+  return {
+    providerId: data.email_id.toLowerCase(),
+    email,
+    reason: event.type === 'email.bounced' ? 'hard-bounce' : 'complaint',
+  };
+}
+
+async function readOriginalPayload(request: Request): Promise<string | null> {
+  const reader = request.body?.getReader();
+  if (!reader) return '';
+  const body = new Uint8Array(MAX_BODY_BYTES);
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (size + value.length > MAX_BODY_BYTES) {
+        // Cancellation can wait on the HTTP producer. Reject promptly.
+        void reader.cancel().catch(() => {});
+        return null;
+      }
+      body.set(value, size);
+      size += value.length;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  // Decode valid UTF-8 without dropping a BOM or substituting bytes.
+  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(body.subarray(0, size));
+}
+
+export function createEmailFeedbackHandler({
+  getSigningSecret, record,
+}: {
+  getSigningSecret: () => string | undefined;
+  record: (feedback: Feedback) => Promise<'acknowledged' | 'retry'>;
+}) {
+  return async (request: Request): Promise<Response> => {
+    if (request.method !== 'POST') return response(405, { Allow: 'POST' });
+    const secret = getSigningSecret()?.trim();
+    if (!secret || secret.length > 512 || !/^whsec_[A-Za-z0-9+/]+={0,2}$/.test(secret)) return response(503);
+
+    const contentType = request.headers.get('content-type');
+    if (!contentType || contentType.includes(',') ||
+        contentType.split(';')[0].trim().toLowerCase() !== 'application/json') return response(415);
+    const contentLength = request.headers.get('content-length');
+    if (contentLength && (!/^\d+$/.test(contentLength) || Number(contentLength) > MAX_BODY_BYTES)) return response(413);
+
+    const id = request.headers.get('svix-id') ?? '';
+    const timestamp = request.headers.get('svix-timestamp') ?? '';
+    const signature = request.headers.get('svix-signature') ?? '';
+    if (!MESSAGE_ID.test(id) || !/^[1-9]\d{0,12}$/.test(timestamp) || !signature || signature.length > 4096) {
+      return response(401);
+    }
+
+    let webhook: Webhook;
+    try {
+      webhook = new Webhook(secret);
+    } catch {
+      return response(503);
+    }
+    let payload: string | null;
+    try {
+      payload = await readOriginalPayload(request);
+    } catch {
+      return response(400);
+    }
+    if (payload === null) return response(413);
+
+    let event: unknown;
+    try {
+      // Match the official Resend SDK's mapping to Standard Webhooks. The SDK
+      // verifies the signature and delivery timestamp before parsing the JSON.
+      event = webhook.verify(payload, {
+        'webhook-id': id,
+        'webhook-timestamp': timestamp,
+        'webhook-signature': signature,
+      });
+    } catch {
+      return response(401);
+    }
+
+    const feedback = pickFeedback(event);
+    if (feedback === 'invalid') return response(400);
+    if (!feedback) return response(200);
+
+    try {
+      const result = await record(feedback);
+      return response(result === 'retry' ? 503 : 200);
+    } catch {
+      // Never expose or log an SDK error, raw request or database response.
+      return response(503);
+    }
+  };
+}

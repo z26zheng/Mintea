@@ -45,8 +45,7 @@ export async function fetchValueEstimate(
   if (!apiKey) {
     throw new HttpError(
       501,
-      'Automatic valuations are not configured. Set RENTCAST_API_KEY with: ' +
-        'supabase secrets set RENTCAST_API_KEY=…',
+      'RentCast estimates are unavailable. Enter the property value manually.',
     );
   }
 
@@ -65,6 +64,9 @@ export async function fetchValueEstimate(
 
   const response = await fetch(`${BASE_URL}/avm/value?${params}`, {
     headers: { 'X-Api-Key': apiKey, Accept: 'application/json' },
+    signal: AbortSignal.timeout(12000),
+  }).catch(() => {
+    throw new HttpError(502, 'RentCast could not return a valuation. Enter the property value manually or try again later.');
   });
 
   if (!response.ok) {
@@ -76,11 +78,11 @@ export async function fetchValueEstimate(
           : response.status === 429
             ? 429
             : 502,
-      await describeFailure(response),
+      describeFailure(response),
     );
   }
 
-  const body = (await response.json()) as {
+  const body = (await response.json().catch(() => ({}))) as {
     price?: number;
     priceRangeLow?: number;
     priceRangeHigh?: number;
@@ -89,21 +91,20 @@ export async function fetchValueEstimate(
     formattedAddress?: string;
   };
 
-  if (typeof body.price !== 'number' || !Number.isFinite(body.price)) {
+  const priceCents = typeof body.price === 'number' ? toCents(body.price) : 0;
+  if (!Number.isSafeInteger(priceCents) || priceCents <= 0) {
     throw new HttpError(
       404,
       'No valuation available for that address. Check the address, or set the value manually.',
     );
   }
 
+  const low = typeof body.priceRangeLow === 'number' ? toCents(body.priceRangeLow) : null;
+  const high = typeof body.priceRangeHigh === 'number' ? toCents(body.priceRangeHigh) : null;
   return {
-    priceCents: toCents(body.price),
-    lowCents:
-      typeof body.priceRangeLow === 'number' ? toCents(body.priceRangeLow) : null,
-    highCents:
-      typeof body.priceRangeHigh === 'number'
-        ? toCents(body.priceRangeHigh)
-        : null,
+    priceCents,
+    lowCents: low !== null && Number.isSafeInteger(low) && low >= 0 && low <= priceCents ? low : null,
+    highCents: high !== null && Number.isSafeInteger(high) && high >= priceCents ? high : null,
     formattedAddress: body.formattedAddress ?? null,
     latitude: typeof body.latitude === 'number' ? body.latitude : null,
     longitude: typeof body.longitude === 'number' ? body.longitude : null,
@@ -111,19 +112,15 @@ export async function fetchValueEstimate(
 }
 
 /** Turns RentCast's status codes into something worth showing a user. */
-async function describeFailure(response: Response): Promise<string> {
+function describeFailure(response: Response): string {
   switch (response.status) {
     case 401:
-      return 'The RentCast API key was rejected. Check RENTCAST_API_KEY.';
+      return 'RentCast estimates are unavailable. Enter the property value manually.';
     case 404:
       return 'No property found at that address. Check it, or set the value manually.';
     case 429:
-      return 'Monthly RentCast quota reached. Valuations resume next cycle, or upgrade the plan.';
-    default: {
-      const detail = await response.text().catch(() => '');
-      return `RentCast request failed (${response.status})${
-        detail ? `: ${detail.slice(0, 200)}` : ''
-      }`;
-    }
+      return 'Monthly RentCast quota reached. Enter the value manually or try next cycle.';
+    default:
+      return 'RentCast could not return a valuation. Enter the property value manually or try again later.';
   }
 }

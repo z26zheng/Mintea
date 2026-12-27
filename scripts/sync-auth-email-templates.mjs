@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { publishedMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const TEMPLATES = join(ROOT, 'supabase', 'templates');
@@ -8,7 +9,7 @@ const TEMPLATES = join(ROOT, 'supabase', 'templates');
 const definitions = [
   ['confirmation', 'Confirm your Mintea email', 'confirmation.html'],
   ['recovery', 'Reset your Mintea password', 'recovery.html'],
-  ['email_change', 'Confirm your new Mintea email', 'email_change.html'],
+  ['email_change', 'Confirm your Mintea email change', 'email_change.html'],
   ['invite', 'You’re invited to Mintea', 'invite.html'],
   [
     'password_changed_notification',
@@ -22,14 +23,14 @@ const definitions = [
   ],
 ];
 
-export async function authEmailTemplatePatch() {
+export async function authEmailTemplatePatch(siteUrl) {
+  const supportUrl = publishedMinteaOrigin(siteUrl ?? '') + '/help';
   const patch = {};
   for (const [name, subject, filename] of definitions) {
     patch[`mailer_subjects_${name}`] = subject;
-    patch[`mailer_templates_${name}_content`] = await readFile(
-      join(TEMPLATES, filename),
-      'utf8',
-    );
+    const template = await readFile(join(TEMPLATES, filename), 'utf8');
+    // The checked-in templates also run directly on local and self-hosted Auth.
+    patch[`mailer_templates_${name}_content`] = template.replaceAll('{{ .SiteURL }}/help', supportUrl);
   }
 
   patch.mailer_notifications_password_changed_enabled = true;
@@ -47,7 +48,7 @@ async function main() {
     throw new Error('SUPABASE_ACCESS_TOKEN is required unless --dry-run is used');
   }
 
-  const patch = await authEmailTemplatePatch();
+  const patch = await authEmailTemplatePatch(process.env.EXPO_PUBLIC_MINTEA_SITE_URL);
   if (dryRun) {
     console.log(
       `Validated ${definitions.length} templates for project ${projectRef.slice(0, 4)}…${projectRef.slice(-4)}.`,

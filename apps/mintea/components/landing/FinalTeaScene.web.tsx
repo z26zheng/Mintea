@@ -7,10 +7,8 @@ import {
 } from 'react';
 import type * as ThreeNamespace from 'three';
 
-import {
-  loadMintLeafModel,
-  type MintLeafModel,
-} from './mintLeafModel.web';
+import type { MintLeafModel } from './mintLeafModel.web';
+import { watchTeaContext } from './teaContextLifecycle';
 import {
   clamp01,
   JOURNEY_LEAF_OPACITY,
@@ -29,13 +27,11 @@ import {
 
 type FinalTeaSceneProps = {
   className?: string;
+  getProgress: () => number;
   journeyProgressRef?: MutableRefObject<number>;
-  progressRef: MutableRefObject<number>;
   reducedMotion?: boolean;
   style?: CSSProperties;
 };
-
-
 
 
 const easeOutCubic = (value: number) => 1 - Math.pow(1 - value, 3);
@@ -66,114 +62,70 @@ function createRadialTexture(
 /**
  * Decorative, progress-driven finale for the landing page.
  *
- * The parent owns scroll choreography and exposes normalized final-section
- * progress through a ref. An optional journey ref keeps the leaf moving in
+ * The parent owns scroll choreography and provides normalized final-section
+ * progress on demand. An optional journey ref keeps the leaf moving in
  * viewport-safe edge corridors before it converges on the stationary cup. The
  * transparent canvas lets copy and color transitions remain independent.
  */
 export function FinalTeaScene({
   className,
+  getProgress,
   journeyProgressRef,
-  progressRef,
   reducedMotion = false,
   style,
 }: FinalTeaSceneProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
+  const [canvasGeneration, setCanvasGeneration] = useState(0);
+  const [staticMode, setStaticMode] = useState(true);
+  const canRenderScene = !staticMode && !reducedMotion;
+
+  useEffect(() => {
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce), (max-width: 700px)');
+    const connection = (
+      navigator as Navigator & { connection?: EventTarget & { saveData?: boolean } }
+    ).connection;
+    const update = () => setStaticMode(motion.matches || Boolean(connection?.saveData));
+    update();
+    motion.addEventListener('change', update);
+    connection?.addEventListener('change', update);
+    return () => {
+      motion.removeEventListener('change', update);
+      connection?.removeEventListener('change', update);
+    };
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
-    if (!canvas || !container) return;
-
-    let cancelled = false;
-    let disposeScene = () => {};
-    let bootstrapObserver: IntersectionObserver | null = null;
-    let clipFrame = 0;
-    let started = false;
-    let cachedFinaleTop: number | null = null;
-    let cachedFinaleBottom: number | null = null;
-    let cachedJourneyRect: DOMRect | null = null;
     setReady(false);
-    const shouldReduceMotion =
-      reducedMotion ||
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!canvas || !container || !canRenderScene ||
+        typeof IntersectionObserver !== 'function' || typeof ResizeObserver !== 'function') return;
 
-    const landingRoot = container.closest<HTMLElement>('.mintea-landing');
-    const journeyElement = container.closest<HTMLElement>(
-      '.landing-leaf-journey',
-    );
-    const finaleElement = landingRoot?.querySelector<HTMLElement>(
-      '.landing-final-cta',
-    );
-    const updateFinaleClip = () => {
-      clipFrame = 0;
-      const viewportRect = container.getBoundingClientRect();
-      const finaleRect = finaleElement?.getBoundingClientRect();
-      const viewportHeight = Math.max(viewportRect.height, 1);
-
-      // Publish for the render loop. Reading layout inside requestAnimationFrame
-      // forces a synchronous reflow every frame, which is the expensive half of
-      // scroll jank; these elements only move when the page scrolls or resizes,
-      // both of which land here, so the loop can read the cache instead.
-      cachedFinaleTop = finaleRect?.top ?? null;
-      cachedFinaleBottom = finaleRect?.bottom ?? null;
-      cachedJourneyRect = journeyElement?.getBoundingClientRect() ?? null;
-      const top = Math.min(
-        viewportHeight,
-        Math.max(0, finaleRect?.top ?? viewportHeight),
-      );
-      const bottom = Math.min(
-        viewportHeight,
-        Math.max(0, viewportHeight - (finaleRect?.bottom ?? 0)),
-      );
-
-      container.style.setProperty('--tea-finale-clip-top', `${top}px`);
-      container.style.setProperty('--tea-finale-clip-bottom', `${bottom}px`);
-      // Raw, unclamped offset of the section from the viewport top. The cup
-      // and the poster fallback are drawn on this fixed stage but belong to
-      // the section, so they translate by this amount to move with it like
-      // ink printed on the page.
-      container.style.setProperty(
-        '--tea-finale-offset',
-        `${finaleRect?.top ?? viewportHeight}px`,
-      );
+    const context = watchTeaContext(canvas, () => setReady(false), () => setCanvasGeneration((value) => value + 1));
+    let started = false;
+    const cleanups: (() => void)[] = [];
+    const disposeScene = () => {
+      for (const cleanup of cleanups.splice(0).reverse()) cleanup();
     };
-    const scheduleFinaleClip = () => {
-      if (clipFrame) return;
-      clipFrame = window.requestAnimationFrame(updateFinaleClip);
-    };
-
-    updateFinaleClip();
-    landingRoot?.addEventListener('scroll', scheduleFinaleClip, {
-      passive: true,
-    });
-    window.addEventListener('resize', scheduleFinaleClip);
 
     const startScene = () => {
-      if (cancelled || started) return;
+      if (!context.isActive() || started) return;
       started = true;
 
-      const connection = (
-        navigator as Navigator & { connection?: { saveData?: boolean } }
-      ).connection;
-      if (connection?.saveData) return;
-
-      void Promise.all([
-        import('three'),
-        import('three/addons/environments/RoomEnvironment.js'),
-      ])
-      .then(([THREE, { RoomEnvironment }]) => {
-        if (cancelled) return;
+      void import('./finalTeaRuntime.web')
+      .then(({ THREE, RoomEnvironment, loadMintLeafModel }) => {
+        if (!context.isActive()) return;
 
         const renderer = new THREE.WebGLRenderer({
           alpha: true,
           antialias: true,
           canvas,
-          powerPreference: 'high-performance',
+          powerPreference: 'low-power',
           premultipliedAlpha: true,
         });
+        cleanups.push(() => renderer.dispose());
         renderer.outputColorSpace = THREE.SRGBColorSpace;
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
         renderer.toneMappingExposure = 0.94;
@@ -185,12 +137,7 @@ export function FinalTeaScene({
         composition.name = 'FinalTeaComposition';
         scene.add(composition);
 
-        // Everything that belongs to the finale section itself — the cup and
-        // its glow — hangs off this anchor. Each frame the anchor is offset by
-        // the section's on-screen position, so the cup rides in with the
-        // section exactly like its headline text does, and stops dead the
-        // moment the section pins. The traveling leaf stays outside the
-        // anchor: it belongs to the page, not the section.
+        // The canvas stays within the closing panel, so the cup can stay still.
         const finaleAnchor = new THREE.Group();
         finaleAnchor.name = 'FinaleSectionAnchor';
         composition.add(finaleAnchor);
@@ -198,6 +145,11 @@ export function FinalTeaScene({
         const geometries = new Set<ThreeNamespace.BufferGeometry>();
         const materials = new Set<ThreeNamespace.Material>();
         const textures = new Set<ThreeNamespace.Texture>();
+        cleanups.push(() => {
+          textures.forEach((texture) => texture.dispose());
+          geometries.forEach((geometry) => geometry.dispose());
+          materials.forEach((material) => material.dispose());
+        });
 
         const trackGeometry = <T extends ThreeNamespace.BufferGeometry>(
           geometry: T,
@@ -214,19 +166,20 @@ export function FinalTeaScene({
           return texture;
         };
 
-        const pmremGenerator = new THREE.PMREMGenerator(renderer);
         const roomEnvironment = new RoomEnvironment();
-        const environmentTarget = pmremGenerator.fromScene(roomEnvironment, 0.035);
-        scene.environment = environmentTarget.texture;
-        pmremGenerator.dispose();
-        roomEnvironment.traverse((object) => {
-          if (!(object instanceof THREE.Mesh)) return;
-          object.geometry.dispose();
-          const roomMaterials = Array.isArray(object.material)
-            ? object.material
-            : [object.material];
-          roomMaterials.forEach((material) => material.dispose());
-        });
+        let pmremGenerator: ThreeNamespace.PMREMGenerator | undefined;
+        try {
+          pmremGenerator = new THREE.PMREMGenerator(renderer);
+          const environmentTarget = pmremGenerator.fromScene(roomEnvironment, 0.035);
+          cleanups.push(() => {
+            scene.environment = null;
+            environmentTarget.dispose();
+          });
+          scene.environment = environmentTarget.texture;
+        } finally {
+          pmremGenerator?.dispose();
+          roomEnvironment.dispose();
+        }
 
         const glowTexture = createRadialTexture(THREE, [
           [0, 'rgba(102, 255, 202, 0.82)'],
@@ -234,20 +187,20 @@ export function FinalTeaScene({
           [0.7, 'rgba(25, 151, 108, 0.09)'],
           [1, 'rgba(10, 91, 67, 0)'],
         ]);
+        if (glowTexture) trackTexture(glowTexture);
         const contactShadowTexture = createRadialTexture(THREE, [
           [0, 'rgba(3, 24, 17, 0.34)'],
           [0.42, 'rgba(5, 38, 27, 0.2)'],
           [0.76, 'rgba(9, 54, 39, 0.07)'],
           [1, 'rgba(9, 54, 39, 0)'],
         ]);
+        if (contactShadowTexture) trackTexture(contactShadowTexture);
         const teaTexture = createRadialTexture(THREE, [
           [0, '#9a5423'],
           [0.42, '#874316'],
           [0.78, '#68280b'],
           [1, '#351003'],
         ]);
-        if (glowTexture) trackTexture(glowTexture);
-        if (contactShadowTexture) trackTexture(contactShadowTexture);
         if (teaTexture) trackTexture(teaTexture);
 
         const backdropGlowMaterial = trackMaterial(
@@ -588,6 +541,10 @@ export function FinalTeaScene({
         leafRig.name = 'FinalTeaMintLeaf';
         composition.add(leafRig);
         let mintLeaf: MintLeafModel | null = null;
+        cleanups.push(() => {
+          mintLeaf?.dispose();
+          mintLeaf = null;
+        });
 
         const ambientLight = new THREE.HemisphereLight(0xfff8e8, 0x0a2e24, 0.62);
         scene.add(ambientLight);
@@ -623,54 +580,20 @@ export function FinalTeaScene({
         let height = 1;
         let visible = false;
         let frame = 0;
+        cleanups.push(() => window.cancelAnimationFrame(frame));
         const renderScene = () => {
+          if (!context.isActive()) return;
           const mobile = width <= 560;
           const tablet = width <= 1120;
-          // Cached by updateFinaleClip on scroll and resize — the only two
-          // things that move these elements. Calling getBoundingClientRect here
-          // would force a synchronous reflow on every animation frame.
-          const finaleRect =
-            cachedFinaleTop === null
-              ? null
-              : { bottom: cachedFinaleBottom ?? 0, top: cachedFinaleTop };
-          const journeyRect = cachedJourneyRect;
-          const journeyVisible = Boolean(
-            journeyRect && journeyRect.top < height && journeyRect.bottom > 0,
-          );
-          const reducedFinaleVisible = Boolean(
-            shouldReduceMotion &&
-            finaleRect &&
-            finaleRect.top <= height * 0.96 &&
-            finaleRect.bottom > 0,
-          );
-          const sceneProgress = shouldReduceMotion
-            ? Number(reducedFinaleVisible)
-            : clamp01(progressRef.current);
-          const journeyProgress = shouldReduceMotion
-            ? Number(reducedFinaleVisible)
-            : clamp01(journeyProgressRef?.current ?? 1);
+          const sceneProgress = clamp01(getProgress());
+          const journeyProgress = clamp01(journeyProgressRef?.current ?? 1);
           const leafTravel = leafTravelAt(sceneProgress);
           const impact = smoothstep(0.53, 0.66, sceneProgress);
           const impactPulse = Math.sin(impact * Math.PI);
           const steamReveal = smoothstep(0.62, 0.86, sceneProgress);
           const settle = smoothstep(0.66, 1, sceneProgress);
 
-          composition.visible = journeyVisible;
-
-          // The cup belongs to the finale section, so it translates with the
-          // section's rect: it rides up during the approach exactly like the
-          // headline text beside it, then holds perfectly still once the
-          // section pins at the top. No visibility gate and no clipping —
-          // an object that moves rigidly with its background can never be
-          // sliced by that background's edge.
-          const finaleTop = finaleRect ? finaleRect.top : height * 4;
-          const worldPerPixel =
-            (2 * Math.tan((camera.fov * Math.PI) / 360) * camera.position.z) /
-            Math.max(height, 1);
-          finaleAnchor.position.y =
-            (-finaleTop * worldPerPixel) /
-            Math.max(composition.scale.y, 0.0001);
-
+          composition.visible = true;
           finalePath.getPoint(leafTravel, finalLeafPosition);
           if (journeyProgressRef) {
             journeyPath.getPoint(journeyProgress, journeyLeafPosition);
@@ -685,12 +608,6 @@ export function FinalTeaScene({
           const contactRebound = Math.sin(smoothstep(0.57, 0.7, sceneProgress) * Math.PI);
           leafRig.position.copy(leafPosition);
           leafRig.position.y += contactRebound * 0.08 - settle * 0.025;
-          // Once the leaf is resting in the tea it belongs to the cup, so it
-          // has to take the cup's section offset too. Without this the cup
-          // rides up with the section as it unpins and leaves the leaf behind,
-          // stranded below the saucer. Both are children of `composition`, so
-          // the offset applies directly.
-          leafRig.position.y += finaleAnchor.position.y * settle;
           const finalConvergence = smoothstep(0, 0.18, sceneProgress);
           leafRig.rotation.set(
             mix(
@@ -714,18 +631,8 @@ export function FinalTeaScene({
           leafRig.scale.setScalar(
             mix(journeyLeafScale, finalLeafScale, finalConvergence),
           );
-          leafRig.visible =
-            Boolean(mintLeaf) &&
-            (!shouldReduceMotion || reducedFinaleVisible) &&
-            (Boolean(journeyProgressRef) || sceneProgress > 0.025);
-
-          // Fade the leaf in over the start of its journey instead of letting
-          // it appear at full strength the moment this scene starts drawing.
-          // The window lands on the "Powerful enough for the details" heading,
-          // so the leaf arrives with that section rather than out of nowhere.
-          mintLeaf?.setOpacity(
-            leafOpacity(journeyProgress, sceneProgress, shouldReduceMotion),
-          );
+          leafRig.visible = Boolean(mintLeaf) && (Boolean(journeyProgressRef) || sceneProgress > 0.025);
+          mintLeaf?.setOpacity(leafOpacity(journeyProgress, sceneProgress));
           mintLeaf?.update(
             journeyProgress * 3.1 + sceneProgress * 4.2,
             Math.max(journeyProgress * 0.35, sceneProgress),
@@ -787,6 +694,7 @@ export function FinalTeaScene({
           renderer.render(scene, camera);
         };
         const resize = () => {
+          if (!context.isActive()) return;
           const rect = container.getBoundingClientRect();
           width = Math.max(rect.width, 1);
           height = Math.max(rect.height, 1);
@@ -823,18 +731,22 @@ export function FinalTeaScene({
         resize();
 
         const resizeObserver = new ResizeObserver(resize);
+        cleanups.push(() => resizeObserver.disconnect());
         resizeObserver.observe(container);
 
         const scheduleRender = () => {
-          if (!visible || frame) return;
+          if (!context.isActive() || !visible || frame) return;
           frame = window.requestAnimationFrame(() => {
             frame = 0;
             renderScene();
           });
         };
+        window.addEventListener('resize', scheduleRender);
+        cleanups.push(() => window.removeEventListener('resize', scheduleRender));
 
         const visibilityObserver = new IntersectionObserver(
           ([entry]) => {
+            if (!context.isActive()) return;
             visible = entry?.isIntersecting ?? false;
             if (visible) {
               scheduleRender();
@@ -849,11 +761,13 @@ export function FinalTeaScene({
           },
           { rootMargin: '180px' },
         );
-        visibilityObserver.observe(journeyElement ?? canvas);
+        cleanups.push(() => visibilityObserver.disconnect());
+        visibilityObserver.observe(canvas);
 
         const progressSource = container.closest('.mintea-landing');
-        const progressObserver = new MutationObserver(scheduleRender);
         if (progressSource) {
+          const progressObserver = new MutationObserver(scheduleRender);
+          cleanups.push(() => progressObserver.disconnect());
           progressObserver.observe(progressSource, {
             attributeFilter: ['style'],
             attributes: true,
@@ -861,83 +775,52 @@ export function FinalTeaScene({
           progressSource.addEventListener('scroll', scheduleRender, {
             passive: true,
           });
+          cleanups.push(() => progressSource.removeEventListener('scroll', scheduleRender));
         }
 
-        disposeScene = () => {
-          window.cancelAnimationFrame(frame);
-          resizeObserver.disconnect();
-          visibilityObserver.disconnect();
-          progressObserver.disconnect();
-          progressSource?.removeEventListener('scroll', scheduleRender);
-          scene.environment = null;
-          environmentTarget.dispose();
-          mintLeaf?.dispose();
-          mintLeaf = null;
-          textures.forEach((texture) => texture.dispose());
-          geometries.forEach((geometry) => geometry.dispose());
-          materials.forEach((material) => material.dispose());
-          renderer.dispose();
-        };
-
-        void loadMintLeafModel(THREE)
+        return loadMintLeafModel(THREE)
           .then((model) => {
-            if (cancelled) {
+            if (!context.isActive() || renderer.getContext().isContextLost()) {
               model.dispose();
               return;
             }
             mintLeaf = model;
             leafRig.add(model.object);
-            setReady(true);
             renderScene();
-          })
-          .catch((error: unknown) => {
-            if (!cancelled) {
-              console.error('The finale mint leaf could not be loaded.', error);
-            }
+            if (!renderer.getContext().isContextLost()) setReady(true);
           });
-
-        renderScene();
       })
       .catch((error: unknown) => {
-        if (!cancelled) {
+        if (context.isActive()) {
+          disposeScene();
           console.warn('The final tea scene could not be initialized.', error);
         }
       });
     };
 
-    if ('IntersectionObserver' in window) {
-      bootstrapObserver = new IntersectionObserver(
-        ([entry]) => {
-          if (!entry?.isIntersecting) return;
-          bootstrapObserver?.disconnect();
-          bootstrapObserver = null;
-          startScene();
-        },
-        { rootMargin: '480px' },
-      );
-      bootstrapObserver.observe(
-        container.closest('.landing-leaf-journey') ?? container,
-      );
-    } else {
-      startScene();
-    }
+    const bootstrapObserver = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry?.isIntersecting) return;
+        bootstrapObserver.disconnect();
+        startScene();
+      },
+      { rootMargin: '480px' },
+    );
+    bootstrapObserver.observe(container.closest('.landing-leaf-journey') ?? container);
 
     return () => {
-      cancelled = true;
-      window.cancelAnimationFrame(clipFrame);
-      landingRoot?.removeEventListener('scroll', scheduleFinaleClip);
-      window.removeEventListener('resize', scheduleFinaleClip);
-      bootstrapObserver?.disconnect();
+      context.dispose();
+      bootstrapObserver.disconnect();
       disposeScene();
     };
-  }, [journeyProgressRef, progressRef, reducedMotion]);
+  }, [canRenderScene, canvasGeneration, getProgress, journeyProgressRef]);
 
   return (
     <div
       ref={containerRef}
       aria-hidden="true"
       className={className}
-      data-ready={ready ? 'true' : 'false'}
+      data-ready={canRenderScene && ready ? 'true' : 'false'}
       style={{
         minHeight: 420,
         overflow: 'hidden',
@@ -947,32 +830,29 @@ export function FinalTeaScene({
         ...style,
       }}
     >
-      <div className="landing-final-tea-poster-clip">
-        <div className="landing-final-tea-poster">
-          <div className="landing-final-poster-glow" />
-          <div className="landing-final-poster-saucer" />
-          <div className="landing-final-poster-cup">
-            <div className="landing-final-poster-handle" />
-            <div className="landing-final-poster-tea" />
-          </div>
-          <img
-            alt=""
-            className="landing-final-poster-leaf"
-            decoding="async"
-            src="/static/landing/mint-leaf-poster-v1.webp"
-          />
-        </div>
-      </div>
-      <canvas
-        ref={canvasRef}
-        style={{
-          display: 'block',
-          height: '100%',
-          opacity: ready ? 1 : 0,
-          transition: 'opacity 500ms ease',
-          width: '100%',
-        }}
+      {/* This is the settled frame of this scene. Swap the two layers in one
+          paint so the leaf cannot appear both in the tea and in midair. */}
+      <img
+        alt=""
+        className="landing-final-tea-poster"
+        decoding="async"
+        loading="lazy"
+        src="/static/landing/tea-still-v1.webp"
+        width={960}
+        height={960}
       />
+      {canRenderScene ? (
+        <canvas
+          key={canvasGeneration}
+          ref={canvasRef}
+          style={{
+            display: 'block',
+            height: '100%',
+            opacity: ready ? 1 : 0,
+            width: '100%',
+          }}
+        />
+      ) : null}
     </div>
   );
 }

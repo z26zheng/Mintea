@@ -56,7 +56,10 @@ async function applyMigrations(db) {
   await db.exec(`
     create role anon;
     create role authenticated;
+    create role service_role bypassrls;
     create schema auth;
+    create table auth.mfa_factors (user_id uuid not null, status text not null);
+    create table auth.sessions (id uuid primary key, user_id uuid not null, aal text);
     grant usage on schema auth to anon, authenticated;
 
     create table auth.users (
@@ -160,8 +163,8 @@ async function seedHousehold(db, userId, label) {
   );
 
   const merchant = await one(
-    `insert into merchants (household_id, name) values ($1, $2) returning id`,
-    [household, `${label} Coffee`],
+    `insert into merchants (household_id, name, account_id) values ($1, $2, $3) returning id`,
+    [household, `${label} Coffee`, account],
   );
 
   const tag = await one(
@@ -171,9 +174,9 @@ async function seedHousehold(db, userId, label) {
 
   const transaction = await one(
     `insert into transactions
-       (household_id, account_id, date, amount_cents, description, category_id)
-     values ($1, $2, '2026-07-02', -1234, $3, $4) returning id`,
-    [household, account, `${label} latte`, category],
+       (household_id, account_id, date, amount_cents, description, category_id, merchant_id)
+     values ($1, $2, '2026-07-02', -1234, $3, $4, $5) returning id`,
+    [household, account, `${label} latte`, category, merchant],
   );
 
   await db.query(
@@ -184,19 +187,19 @@ async function seedHousehold(db, userId, label) {
 
   const rule = await one(
     `insert into transaction_rules
-       (household_id, name, match_description, match_description_normalized, category_id)
-     values ($1, $2, $3, '', $4) returning id`,
-    [household, `${label} rule`, `${label} LATTE`, category],
+       (household_id, name, match_description, match_description_normalized, category_id, account_id)
+     values ($1, $2, $3, '', $4, $5) returning id`,
+    [household, `${label} rule`, `${label} LATTE`, category, account],
   );
 
   const notificationState = await one(
     `insert into notifications
        (household_id, recipient_user_id, notification_key, notification_class,
         notification_kind, severity, icon, title, message, action_label, href)
-     values ($1, $2, 'condition:connection-reconnect', 'condition',
-        'connection-health', 'critical', 'alert-circle-outline',
-        'Connection needs attention', 'Reconnect before balances fall behind.',
-        'Review connections', '/(tabs)/settings')
+     values ($1, $2, 'event:family-fixture', 'event',
+        'family-membership', 'info', 'people-outline',
+        'Family alert fixture', 'Open Mintea to review family alerts.',
+        'Review family', '/family')
      returning id`,
     [household, userId],
   );
@@ -204,7 +207,7 @@ async function seedHousehold(db, userId, label) {
   await db.query(
     `insert into notification_states
        (household_id, user_id, notification_key, notification_id, read_at)
-     values ($1, $2, 'condition:connection-reconnect', $3, null)`,
+     values ($1, $2, 'event:family-fixture', $3, null)`,
     [household, userId, notificationState],
   );
 
@@ -398,7 +401,7 @@ test('notification state is private to each recipient within a household', async
   });
 });
 
-test('notification source records and family events are durable and enqueue one email', async () => {
+test('family events are durable and enqueue email only for the opted-in recipient', async () => {
   await withDb(async (db, alice) => {
     await db.exec(`
       alter table auth.users disable trigger on_auth_user_created;
@@ -406,6 +409,11 @@ test('notification source records and family events are durable and enqueue one 
       values ('${ids.charlie}', 'charlie@example.com');
       alter table auth.users enable trigger on_auth_user_created;
     `);
+    await db.query(
+      `insert into notification_preferences (user_id, notification_kind, email_enabled)
+       values ($1, 'family-membership', true)`,
+      [ids.alice],
+    );
 
     await db.query(
       `insert into household_members (household_id, user_id, role)
@@ -429,14 +437,14 @@ test('notification source records and family events are durable and enqueue one 
     assert.ok(joined.every((row) => row.notification_class === 'event'));
 
     const { rows: joinedDeliveries } = await db.query(
-      `select count(*)::int as n
+      `select delivery.recipient_user_id
          from notification_deliveries as delivery
          join notifications as notification on notification.id = delivery.notification_id
         where notification.household_id = $1
           and notification.notification_kind = 'family-membership'`,
       [alice.household],
     );
-    assert.equal(joinedDeliveries[0].n, 2);
+    assert.deepEqual(joinedDeliveries, [{ recipient_user_id: ids.alice }]);
 
     await db.query(
       `delete from household_members where household_id = $1 and user_id = $2`,

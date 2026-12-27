@@ -102,11 +102,7 @@ export async function sendEmail(
     // Keep local and fixture E2E runs useful without logging message contents or
     // making a provider request. The fixture identity is intentionally not
     // deliverable; this mode is not a bounce or suppression mechanism.
-    console.info('[email:log-only]', {
-      to: message.to,
-      subject: message.subject,
-      idempotencyKey: message.idempotencyKey,
-    });
+    console.info('[email:log-only]');
     return { id: 'log-only' };
   }
 
@@ -118,6 +114,8 @@ export async function sendEmail(
   const fetcher = options.fetcher ?? fetch;
   const response = await fetcher(RESEND_EMAILS_URL, {
     method: 'POST',
+    redirect: 'error',
+    signal: AbortSignal.timeout(8_000),
     headers: {
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
@@ -149,10 +147,7 @@ export async function sendEmail(
     );
   }
 
-  console.info('[email:provider-accepted]', {
-    providerId: payload.id,
-    idempotencyKey: message.idempotencyKey,
-  });
+  console.info('[email:provider-accepted]');
 
   return { id: payload.id };
 }
@@ -186,6 +181,8 @@ export async function getEmailProviderStatus(
     `${RESEND_EMAILS_URL}/${encodeURIComponent(providerId)}`,
     {
       method: 'GET',
+      redirect: 'error',
+      signal: AbortSignal.timeout(5_000),
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'User-Agent': 'Mintea/transactional-email',

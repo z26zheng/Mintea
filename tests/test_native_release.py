@@ -1,0 +1,141 @@
+from io import StringIO
+from pathlib import Path
+import runpy
+from tempfile import TemporaryDirectory
+import unittest
+from xml.etree import ElementTree
+
+
+script = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts" / "check-native-projects.py"))
+check_release = script["check_android_release"]
+
+
+def manifest(extra="", flags="", camera=True, network=True, backup="false"):
+    capture = '<uses-permission android:name="android.permission.CAMERA"/>' if camera else ""
+    connectivity = '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>' if network else ""
+    return StringIO(
+        '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.mintea.app">'
+        f'<application android:allowBackup="{backup}" {flags}/>'
+        f'{capture}{connectivity}{extra}</manifest>'
+    )
+
+
+class TestNativeDisplayNames(unittest.TestCase):
+    def test_ios_display_and_bundle_names_are_mintea(self):
+        check = script["check_ios_display_name"]
+        names = {"CFBundleDisplayName": "Mintea", "CFBundleName": "Mintea"}
+        check(names)
+        check({**names, "CFBundleName": "$(PRODUCT_NAME)"})
+        for key in names:
+            with self.subTest(key=key), self.assertRaisesRegex(SystemExit, "iOS app display name"):
+                check({**names, key: "mintea"})
+
+    def test_ios_requires_the_scene_delegate_to_start_react_native(self):
+        check = script["check_ios_application_scene"]
+        info = {"UIApplicationSceneManifest": {"UISceneConfigurations": {
+            "UIWindowSceneSessionRoleApplication": [{"UISceneDelegateClassName": "EXExpoAppSceneDelegate"}],
+        }}}
+        delegate = "class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {}"
+        check(info, delegate)
+        with self.assertRaisesRegex(SystemExit, "Start React Native through the Expo scene delegate"):
+            check(info, delegate + '\n    factory.startReactNative(withModuleName: "main", in: window)')
+
+    def test_launcher_alias_resolves_its_target_before_inheriting_the_application_label(self):
+        check = script["check_android_display_name"]
+        ns = script["ANDROID"]
+        with TemporaryDirectory() as directory:
+            source = Path(directory)
+            for activity_name, target in ((".Main", "com.mintea.app.Main"), ("com.mintea.app.Main", "Main"),
+                                          ("Main", ".Main"), ("com.example.Main", "com.example.Main")):
+                with self.subTest(activity=activity_name, target=target):
+                    application = ElementTree.Element("application", {ns + "label": "Mintea"})
+                    activity = ElementTree.SubElement(application, "activity", {ns + "name": activity_name})
+                    alias = ElementTree.SubElement(application, "activity-alias", {
+                        ns + "name": ".Shortcut", ns + "targetActivity": target})
+                    launcher = ElementTree.SubElement(alias, "intent-filter")
+                    ElementTree.SubElement(launcher, "action", {ns + "name": "android.intent.action.MAIN"})
+                    ElementTree.SubElement(launcher, "category", {ns + "name": "android.intent.category.LAUNCHER"})
+                    check(source, application)
+                    activity.set(ns + "label", "Stale")
+                    with self.assertRaisesRegex(SystemExit, "launcher label"):
+                        check(source, application)
+                    alias.set(ns + "label", "Mintea")
+                    check(source, application)
+                    del alias.attrib[ns + "label"]
+                    activity.set(ns + "label", "@string/app_name")
+                    with self.assertRaisesRegex(SystemExit, "default Android app_name"):
+                        check(source, application)
+                    for unknown in ("", ".Absent"):
+                        alias.set(ns + "targetActivity", unknown)
+                        with self.assertRaisesRegex(SystemExit, "target activity"):
+                            check(source, application)
+                    alias.set(ns + "targetActivity", target)
+                    ElementTree.SubElement(application, "activity", {ns + "name": target})
+                    with self.assertRaisesRegex(SystemExit, "target activity"):
+                        check(source, application)
+
+    def test_android_resolves_the_application_and_launcher_labels(self):
+        check = script["check_android_display_name"]
+        ns = script["ANDROID"]
+        application = ElementTree.Element("application", {ns + "label": "@string/app_name"})
+        activity = ElementTree.SubElement(application, "activity", {ns + "name": ".MainActivity"})
+        launcher = ElementTree.SubElement(activity, "intent-filter")
+        ElementTree.SubElement(launcher, "action", {ns + "name": "android.intent.action.MAIN"})
+        ElementTree.SubElement(launcher, "category", {ns + "name": "android.intent.category.LAUNCHER"})
+
+        with TemporaryDirectory() as directory:
+            source = Path(directory)
+            default = source / "res/values/strings.xml"
+            localized = source / "res/values-fr/strings.xml"
+            for path in (default, localized):
+                path.parent.mkdir(parents=True)
+            default.write_text('<resources><string name="app_name">Mintea</string></resources>')
+            localized.write_text('<resources><item type="string" name="app_name">Mintea</item></resources>')
+            check(source, application)
+
+            for entry in (activity, launcher):
+                entry.set(ns + "label", "Internal Name")
+                with self.subTest(entry=entry.tag), self.assertRaisesRegex(SystemExit, "launcher label"):
+                    check(source, application)
+                del entry.attrib[ns + "label"]
+
+            localized.write_text('<resources><item type="string" name="app_name">mintea</item></resources>')
+            with self.assertRaisesRegex(SystemExit, "app_name string in every configuration"):
+                check(source, application)
+            localized.unlink()
+            default.unlink()
+            with self.assertRaisesRegex(SystemExit, "default Android app_name"):
+                check(source, application)
+            application.set(ns + "label", "Mintea")
+            check(source, application)
+            application.set(ns + "label", "Internal Name")
+            with self.assertRaisesRegex(SystemExit, "application label"):
+                check(source, application)
+
+
+class TestAndroidRelease(unittest.TestCase):
+    def test_camera_and_lock_can_work_without_gallery_access(self):
+        check_release(manifest('<uses-permission android:name="android.permission.DETECT_SCREEN_CAPTURE"/>'))
+        with self.assertRaisesRegex(SystemExit, "receipt capture"):
+            check_release(manifest(camera=False))
+
+    def test_reconnect_works_without_reading_wifi_details(self):
+        check_release(manifest())
+        with self.assertRaisesRegex(SystemExit, "network status"):
+            check_release(manifest(network=False))
+
+    def test_rejects_library_permissions_including_sdk_limited_entries(self):
+        for name in (
+            "ACCESS_WIFI_STATE", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE", "RECORD_AUDIO",
+            "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "SYSTEM_ALERT_WINDOW",
+        ):
+            for key in ("uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m"):
+                with self.subTest(name=name, key=key), self.assertRaisesRegex(SystemExit, name):
+                    check_release(manifest(f'<{key} android:name="android.permission.{name}" android:maxSdkVersion="33"/>'))
+
+    def test_rejects_backup_debugging_or_global_cleartext_access(self):
+        with self.assertRaisesRegex(SystemExit, "backup"):
+            check_release(manifest(backup="true"))
+        for name in ("debuggable", "usesCleartextTraffic"):
+            with self.subTest(flag=name), self.assertRaisesRegex(SystemExit, name):
+                check_release(manifest(flags=f'android:{name}="true"'))

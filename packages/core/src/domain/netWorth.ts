@@ -2,9 +2,9 @@ import type { IsoDate } from './dates';
 
 export type NetWorthPoint = {
   date: IsoDate;
-  assetsCents: number;
-  liabilitiesCents: number;
-  netCents: number;
+  assetsCents: number | null;
+  liabilitiesCents: number | null;
+  netCents: number | null;
 };
 
 /**
@@ -50,13 +50,16 @@ export function monthlyNetWorthSeries(
 
 /** Absolute and percentage change between the first and last point of a series. */
 export function netWorthChange(series: NetWorthPoint[]): {
-  changeCents: number;
+  changeCents: number | null;
   changeRatio: number | null;
 } {
   const first = series[0];
   const last = series[series.length - 1];
 
   if (!first || !last) return { changeCents: 0, changeRatio: null };
+  if (first.netCents === null || last.netCents === null || series.some(({ netCents }) => netCents === null)) {
+    return { changeCents: null, changeRatio: null };
+  }
 
   const changeCents = last.netCents - first.netCents;
 

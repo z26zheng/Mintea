@@ -1,0 +1,314 @@
+-- The fixture feed has no enrollment endpoint, provider credentials or production mode.
+create schema mintea_bank_pilot;
+revoke all on schema mintea_bank_pilot from public, anon, authenticated, service_role;
+
+create table mintea_bank_pilot.connections (
+  id uuid primary key default gen_random_uuid(),
+  provider text not null check (provider = 'fixture'),
+  environment text not null check (environment = 'sandbox'),
+  owner_id uuid not null,
+  household_id uuid not null,
+  membership_token uuid not null,
+  account_id uuid not null unique references public.accounts(id) on delete cascade,
+  external_account_id text not null check (external_account_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'),
+  currency text not null check (currency ~ '^[A-Z]{3}$'),
+  consent_expires_at timestamptz not null check (isfinite(consent_expires_at)),
+  revoked_at timestamptz,
+  checkpoint text check (checkpoint ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'),
+  foreign key (household_id, owner_id) references public.household_members(household_id, user_id) on delete cascade,
+  unique (owner_id, household_id, provider, environment, external_account_id)
+);
+
+create table mintea_bank_pilot.batches (
+  connection_id uuid not null references mintea_bank_pilot.connections(id) on delete cascade,
+  id uuid not null,
+  next_checkpoint text not null,
+  proof bytea not null,
+  inserted integer not null,
+  primary key (connection_id, id),
+  unique (connection_id, next_checkpoint)
+);
+
+create table mintea_bank_pilot.postings (
+  connection_id uuid not null references mintea_bank_pilot.connections(id) on delete cascade,
+  external_id text not null,
+  transaction_id uuid unique references public.transactions(id) on delete set null,
+  proof bytea not null,
+  primary key (connection_id, external_id)
+);
+
+alter table mintea_bank_pilot.connections enable row level security;
+alter table mintea_bank_pilot.batches enable row level security;
+alter table mintea_bank_pilot.postings enable row level security;
+revoke all on all tables in schema mintea_bank_pilot from public, anon, authenticated, service_role;
+
+-- Account recovery or movement back to an earlier household cannot revive a grant.
+create function mintea_bank_pilot.retire_account() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  update mintea_bank_pilot.connections set revoked_at = clock_timestamp()
+  where account_id = old.id and revoked_at is null;
+  return new;
+end;
+$$;
+
+create trigger retire_bank_pilot_account after update on public.accounts
+  for each row when ((old.household_id, old.owner_user_id, old.visibility, old.currency, old.type, old.is_asset, old.is_manual,
+    old.is_hidden, old.deleted_at, old.merged_into_account_id, old.merged_at, old.plaid_item_id, old.plaid_account_id)
+    is distinct from (new.household_id, new.owner_user_id, new.visibility, new.currency, new.type, new.is_asset, new.is_manual,
+    new.is_hidden, new.deleted_at, new.merged_into_account_id, new.merged_at, new.plaid_item_id, new.plaid_account_id))
+  execute function mintea_bank_pilot.retire_account();
+
+create function mintea_bank_pilot.retire_household() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  update mintea_bank_pilot.connections set revoked_at = clock_timestamp()
+  where owner_id = old.id and household_id = old.household_id and revoked_at is null;
+  return new;
+end;
+$$;
+
+create trigger retire_bank_pilot_household after update of household_id on public.profiles
+  for each row when (old.household_id is distinct from new.household_id)
+  execute function mintea_bank_pilot.retire_household();
+
+create function mintea_bank_pilot.retire_environment() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  update mintea_bank_pilot.connections set revoked_at = clock_timestamp()
+  where household_id = old.id and revoked_at is null;
+  return new;
+end;
+$$;
+
+create trigger retire_bank_pilot_environment after update of plaid_environment on public.households
+  for each row when (old.plaid_environment is distinct from new.plaid_environment)
+  execute function mintea_bank_pilot.retire_environment();
+
+-- Only a trusted caller can supply the verified bearer claims. Lock the
+-- active membership before an account or connection lock, including on revoke.
+create function mintea_bank_pilot.require_reader(p_owner uuid, p_household uuid, p_session uuid, p_aal text, p_sync boolean)
+returns uuid language plpgsql set search_path = '' as $$
+declare viewer public.household_members%rowtype;
+begin
+  select member.* into viewer from public.profiles profile
+  join public.household_members member on member.household_id = profile.household_id and member.user_id = profile.id
+  join public.households household on household.id = profile.household_id
+  where profile.id = p_owner and profile.household_id = p_household
+    and (not p_sync or household.plaid_environment = 'sandbox')
+  for share of profile, member, household;
+  if not found or (p_sync and viewer.role not in ('owner', 'member')) or p_aal is null or p_aal not in ('aal1', 'aal2')
+    or public.financial_mfa_authorized_for_session(p_owner, p_session, p_aal) is not true
+    or exists (select 1 from public.account_deletion_requests request where request.user_id = p_owner
+      or (request.household_id = p_household and request.outcome = 'household-deleted' and request.database_completed_at is null)) then
+    raise exception 'Verify the fixture feed owner.' using errcode = '42501';
+  end if;
+  perform 1 from auth.sessions session where session.id = p_session and session.user_id = p_owner
+    and coalesce((to_jsonb(session)->>'not_after')::timestamptz > clock_timestamp(), true)
+    and (p_aal <> 'aal2' or session.aal::text = 'aal2') for share;
+  if not found then raise exception 'Verify the fixture feed owner.' using errcode = '42501'; end if;
+  return viewer.membership_token;
+end;
+$$;
+
+create function mintea_bank_pilot.lock_source(p_owner uuid, p_household uuid, p_session uuid, p_aal text, p_connection uuid)
+returns mintea_bank_pilot.connections language plpgsql set search_path = '' as $$
+declare
+  membership uuid := mintea_bank_pilot.require_reader(p_owner, p_household, p_session, p_aal, true);
+  source mintea_bank_pilot.connections%rowtype;
+  destination public.accounts%rowtype;
+begin
+  select * into source from mintea_bank_pilot.connections where id = p_connection
+    and household_id = p_household and owner_id = p_owner and membership_token = membership;
+  if not found then raise exception 'Verify the fixture feed owner.' using errcode = '42501'; end if;
+
+  -- Serialize the possible-overlap check with ledger inserts and account
+  -- edits on this owner's bank and card accounts in the same currency.
+  perform 1 from public.accounts account where account.owner_user_id = p_owner and account.household_id = p_household
+    and (account.id = source.account_id or (account.currency::text = source.currency and account.type in ('depository', 'credit')))
+    order by account.id for update;
+  select * into destination from public.accounts where id = source.account_id;
+  if not found or destination.owner_user_id is distinct from p_owner or destination.household_id is distinct from p_household
+    or destination.type <> 'depository' or not destination.is_asset or not destination.is_manual
+    or destination.visibility <> 'private' or destination.is_hidden or destination.deleted_at is not null
+    or destination.merged_into_account_id is not null or destination.merged_at is not null
+    or destination.plaid_item_id is not null or destination.plaid_account_id is not null
+    or destination.currency::text is distinct from source.currency or not public.is_manual_account_currency(source.currency) then
+    raise exception 'The fixture feed destination changed.' using errcode = '40001';
+  end if;
+
+  select * into source from mintea_bank_pilot.connections where id = p_connection
+    and household_id = p_household and owner_id = p_owner and membership_token = membership
+    and account_id = destination.id and currency = destination.currency::text for update;
+  if not found or source.revoked_at is not null or source.consent_expires_at <= clock_timestamp() then
+    raise exception 'The fixture feed consent is unavailable.' using errcode = '40001';
+  end if;
+  perform mintea_bank_pilot.require_reader(p_owner, p_household, p_session, p_aal, true);
+  return source;
+end;
+$$;
+
+create function mintea_bank_pilot.reporting_day(p_household uuid) returns date
+language sql set search_path = '' as $$
+  select (clock_timestamp() at time zone household.timezone)::date
+  from public.households household where household.id = p_household
+$$;
+
+create function mintea_bank_pilot.mask_description(label text) returns text
+language sql immutable strict set search_path = '' as $$
+  -- Use Unicode decimal digits and separators in every database locale.
+  with characters as (
+    select '[' || U&'0-9\0660-\0669\06F0-\06F9\07C0-\07C9\0966-\096F\09E6-\09EF\0A66-\0A6F\0AE6-\0AEF'
+      || U&'\0B66-\0B6F\0BE6-\0BEF\0C66-\0C6F\0CE6-\0CEF\0D66-\0D6F\0DE6-\0DEF\0E50-\0E59\0ED0-\0ED9\0F20-\0F29'
+      || U&'\1040-\1049\1090-\1099\17E0-\17E9\1810-\1819\1946-\194F\19D0-\19D9\1A80-\1A89\1A90-\1A99\1B50-\1B59'
+      || U&'\1BB0-\1BB9\1C40-\1C49\1C50-\1C59\A620-\A629\A8D0-\A8D9\A900-\A909\A9D0-\A9D9\A9F0-\A9F9\AA50-\AA59\ABF0-\ABF9\FF10-\FF19'
+      || U&'\+0104A0-\+0104A9\+010D30-\+010D39\+010D40-\+010D49\+011066-\+01106F\+0110F0-\+0110F9\+011136-\+01113F\+0111D0-\+0111D9'
+      || U&'\+0112F0-\+0112F9\+011450-\+011459\+0114D0-\+0114D9\+011650-\+011659\+0116C0-\+0116C9\+0116D0-\+0116E3\+011730-\+011739'
+      || U&'\+0118E0-\+0118E9\+011950-\+011959\+011BF0-\+011BF9\+011C50-\+011C59\+011D50-\+011D59\+011DA0-\+011DA9\+011DE0-\+011DE9'
+      || U&'\+011F50-\+011F59\+016130-\+016139\+016A60-\+016A69\+016AC0-\+016AC9\+016B50-\+016B59\+016D70-\+016D79\+01CCF0-\+01CCF9'
+      || U&'\+01D7CE-\+01D7FF\+01E140-\+01E149\+01E2F0-\+01E2F9\+01E4F0-\+01E4F9\+01E5F1-\+01E5FA\+01E950-\+01E959\+01FBF0-\+01FBF9]' as digit,
+      U&'[ ./\00A0\1680\2000-\200A\2010-\2015\202F\205F\3000-]' as separator,
+      U&' \00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\202F\205F\3000' as spacing,
+      U&'[\00AD\0600-\0605\061C\06DD\070F\0890-\0891\08E2\180E\200B-\200F\202A-\202E\2060-\2064\2066-\206F\FEFF\FFF9-\FFFB'
+      || U&'\+0110BD\+0110CD\+013430-\+01343F\+01BCA0-\+01BCA3\+01D173-\+01D17A\+0E0001\+0E0020-\+0E007F]' as format_control
+  )
+  select regexp_replace(btrim(regexp_replace(label collate "C", format_control, '', 'g'), spacing),
+    format('(%s%s*){6,}%s', digit, separator, digit), '••••', 'g')
+  from characters
+$$;
+
+create function public.read_bank_feed_pilot(p_owner uuid, p_household uuid, p_session uuid, p_aal text, p_connection uuid)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare source mintea_bank_pilot.connections := mintea_bank_pilot.lock_source(p_owner, p_household, p_session, p_aal, p_connection);
+begin
+  return jsonb_build_object('externalAccountId', source.external_account_id, 'currency', source.currency,
+    'checkpoint', source.checkpoint, 'reportingDay', mintea_bank_pilot.reporting_day(source.household_id));
+end;
+$$;
+
+create function public.revoke_bank_feed_pilot(p_owner uuid, p_household uuid, p_session uuid, p_aal text, p_connection uuid)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare membership uuid := mintea_bank_pilot.require_reader(p_owner, p_household, p_session, p_aal, false);
+begin
+  update mintea_bank_pilot.connections set revoked_at = coalesce(revoked_at, clock_timestamp())
+  where id = p_connection and owner_id = p_owner and household_id = p_household and membership_token = membership;
+  return found;
+end;
+$$;
+
+create function public.commit_bank_feed_pilot(
+  p_owner uuid, p_household uuid, p_session uuid, p_aal text, p_connection uuid, p_batch uuid,
+  p_external_account text, p_expected_checkpoint text, p_next_checkpoint text, p_complete boolean, p_through_date date, p_postings jsonb
+)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  source mintea_bank_pilot.connections%rowtype;
+  receipt mintea_bank_pilot.batches%rowtype;
+  batch_proof bytea;
+  posting record;
+  existing mintea_bank_pilot.postings%rowtype;
+  transaction_id uuid;
+  inserted integer := 0;
+begin
+  if p_batch is null or p_complete is not true or p_next_checkpoint is null
+    or p_through_date is null or p_through_date < date '1900-01-01'
+    or p_next_checkpoint !~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$' or p_next_checkpoint is not distinct from p_expected_checkpoint
+    or (p_expected_checkpoint is not null and p_expected_checkpoint !~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$')
+    or jsonb_typeof(p_postings) is distinct from 'array' or octet_length(p_postings::text) > 1048576 then
+    raise exception 'Provide a complete fixture posting batch.' using errcode = '22023';
+  end if;
+  if jsonb_array_length(p_postings) > 500 or exists (
+    select 1 from jsonb_array_elements(p_postings) item
+    where jsonb_typeof(item) <> 'object' or not (item ?& array['id', 'date', 'amountCents', 'currency', 'description', 'posted'])
+      or item - array['id', 'date', 'amountCents', 'currency', 'description', 'posted'] <> '{}'::jsonb
+      or jsonb_typeof(item->'id') <> 'string' or item->>'id' !~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'
+      or jsonb_typeof(item->'date') <> 'string' or item->>'date' !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+      or jsonb_typeof(item->'amountCents') <> 'number' or item->>'amountCents' !~ '^-?[0-9]{1,13}$'
+      or jsonb_typeof(item->'currency') <> 'string' or item->>'currency' !~ '^[A-Z]{3}$'
+      or jsonb_typeof(item->'description') <> 'string' or length(btrim(item->>'description')) not between 1 and 512
+      or item->>'description' ~ '[[:cntrl:]]' or item->'posted' is distinct from 'true'::jsonb
+  ) or exists (select 1 from jsonb_array_elements(p_postings) item group by item->>'id' having count(*) > 1) then
+    raise exception 'The fixture batch contains invalid postings.' using errcode = '22023';
+  end if;
+
+  source := mintea_bank_pilot.lock_source(p_owner, p_household, p_session, p_aal, p_connection);
+  if source.external_account_id is distinct from p_external_account then
+    raise exception 'The fixture feed account changed.' using errcode = '40001';
+  end if;
+  if p_through_date > mintea_bank_pilot.reporting_day(source.household_id) then
+    raise exception 'The fixture posting window ends after the reporting day.' using errcode = '22023';
+  end if;
+
+  -- Reduce the input before generating receipts or putting descriptions in the ledger.
+  select coalesce(jsonb_agg(jsonb_set(item, '{description}', to_jsonb(mintea_bank_pilot.mask_description(item->>'description')))), '[]'::jsonb)
+    into p_postings from jsonb_array_elements(p_postings) item;
+  if exists (select 1 from jsonb_array_elements(p_postings) item where item->>'description' = '') then
+    raise exception 'The fixture batch contains invalid postings.' using errcode = '22023';
+  end if;
+  select sha256(convert_to(jsonb_build_array(p_expected_checkpoint, p_next_checkpoint, p_through_date,
+      coalesce(jsonb_agg(item order by item->>'id'), '[]'::jsonb))::text, 'UTF8'))
+    into batch_proof from jsonb_array_elements(p_postings) item;
+  select * into receipt from mintea_bank_pilot.batches where connection_id = source.id and id = p_batch;
+  if found then
+    if receipt.proof is distinct from batch_proof then raise exception 'The fixture batch changed.' using errcode = '40001'; end if;
+    return jsonb_build_object('inserted', receipt.inserted, 'replayed', true);
+  end if;
+  if source.checkpoint is distinct from p_expected_checkpoint or exists (
+    select 1 from mintea_bank_pilot.batches where connection_id = source.id and next_checkpoint = p_next_checkpoint
+  ) then raise exception 'The fixture feed checkpoint changed.' using errcode = '40001'; end if;
+
+  -- Existing observations and older-client edits belong to the original rows.
+  -- A changed retained posting pauses the batch for later correction review.
+  for posting in select item->>'id' as id, (item->>'date')::date as date,
+      (item->>'amountCents')::bigint as cents, item->>'currency' as currency, item->>'description' as description,
+      public.normalize_transaction_match(item->>'description') as description_key,
+      sha256(convert_to(item::text, 'UTF8')) as proof from jsonb_array_elements(p_postings) item
+  loop
+    if posting.currency is distinct from source.currency or abs(posting.cents) not between 1 and 1000000000000
+      or posting.date < date '1900-01-01' or posting.date > p_through_date then
+      raise exception 'The fixture posting date, currency or amount is unsupported.' using errcode = '22023';
+    end if;
+    select * into existing from mintea_bank_pilot.postings where connection_id = source.id and external_id = posting.id;
+    if found then
+      if existing.proof is distinct from posting.proof then raise exception 'A fixture posting needs correction review.' using errcode = '40001'; end if;
+      continue;
+    end if;
+    if exists (
+      select 1 from public.transactions entry join public.accounts account on account.id = entry.account_id
+      where entry.household_id = p_household and account.household_id = p_household and account.owner_user_id = p_owner
+        and account.type in ('depository', 'credit') and account.currency::text = source.currency
+        and account.deleted_at is null and account.merged_into_account_id is null and account.merged_at is null
+        and entry.date between posting.date - 1 and posting.date + 1
+        and entry.amount_cents = posting.cents and entry.currency::text = source.currency
+        and entry.deleted_at is null and entry.parent_id is null
+        -- A matching pending row can settle after this feed's posted copy arrives.
+        and (entry.date = posting.date or (posting.description_key ~ '[[:alpha:]]'
+          and public.normalize_transaction_match(mintea_bank_pilot.mask_description(
+            coalesce(nullif(btrim(entry.original_description), ''), entry.description))) = posting.description_key))
+        and not exists (select 1 from mintea_bank_pilot.postings saved where saved.connection_id = source.id and saved.transaction_id = entry.id)
+    ) then raise exception 'A fixture posting may already be in the ledger.' using errcode = '40001'; end if;
+    insert into public.transactions (household_id, account_id, date, amount_cents, currency, description, original_description, needs_review)
+      values (p_household, source.account_id, posting.date, posting.cents, source.currency, posting.description, posting.description, true)
+      returning id into transaction_id;
+    insert into mintea_bank_pilot.postings values (source.id, posting.id, transaction_id, posting.proof);
+    inserted := inserted + 1;
+  end loop;
+
+  perform mintea_bank_pilot.require_reader(p_owner, p_household, p_session, p_aal, true);
+  if source.consent_expires_at <= clock_timestamp() then
+    raise exception 'The fixture feed consent expired.' using errcode = '40001';
+  end if;
+  insert into mintea_bank_pilot.batches values (source.id, p_batch, p_next_checkpoint, batch_proof, inserted);
+  update mintea_bank_pilot.connections set checkpoint = p_next_checkpoint where id = source.id;
+  return jsonb_build_object('inserted', inserted, 'replayed', false);
+end;
+$$;
+
+revoke all on all functions in schema mintea_bank_pilot from public, anon, authenticated, service_role;
+revoke all on function public.read_bank_feed_pilot(uuid, uuid, uuid, text, uuid),
+  public.revoke_bank_feed_pilot(uuid, uuid, uuid, text, uuid),
+  public.commit_bank_feed_pilot(uuid, uuid, uuid, text, uuid, uuid, text, text, text, boolean, date, jsonb)
+  from public, anon, authenticated, service_role;
+grant execute on function public.read_bank_feed_pilot(uuid, uuid, uuid, text, uuid),
+  public.revoke_bank_feed_pilot(uuid, uuid, uuid, text, uuid),
+  public.commit_bank_feed_pilot(uuid, uuid, uuid, text, uuid, uuid, text, text, text, boolean, date, jsonb) to service_role;

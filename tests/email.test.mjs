@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 import {
@@ -11,6 +12,8 @@ import {
   notificationEmail,
   welcomeEmail,
 } from '../supabase/functions/_shared/emailTemplates.ts';
+import { emailOrigin } from '../supabase/functions/_shared/emailOrigin.ts';
+import { configuredMinteaOrigin, publishedMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 import { authEmailTemplatePatch } from '../scripts/sync-auth-email-templates.mjs';
 
 test('brandedEmail escapes user-controlled content and includes a text fallback', () => {
@@ -28,7 +31,8 @@ test('brandedEmail escapes user-controlled content and includes a text fallback'
   assert.match(result.text, /Open Mintea: https:\/\/example.com\/\?a=1&b=2/);
 });
 
-test('sendEmail keeps secrets server-side and sends HTML plus plaintext', async () => {
+test('sendEmail keeps secrets server-side and sends HTML plus plaintext', async (t) => {
+  const log = t.mock.method(console, 'info', () => {});
   let request;
   const result = await sendEmail(
     {
@@ -55,6 +59,9 @@ test('sendEmail keeps secrets server-side and sends HTML plus plaintext', async 
   );
 
   assert.deepEqual(result, { id: 'email_123' });
+  assert.deepEqual(log.mock.calls.map((call) => call.arguments), [['[email:provider-accepted]']]);
+  assert.equal(request.init.redirect, 'error');
+  assert.equal(request.init.signal.aborted, false);
   assert.equal(request.url, 'https://api.resend.com/emails');
   assert.equal(request.init.headers.Authorization, 'Bearer server-secret');
   assert.equal(request.init.headers['Idempotency-Key'], 'welcome/user-123');
@@ -122,14 +129,7 @@ test('sendEmail is log-only without contacting Resend when configured for local/
 
     assert.deepEqual(result, { id: 'log-only' });
     assert.equal(requestCount, 0);
-    assert.deepEqual(logCalls, [[
-      '[email:log-only]',
-      {
-        to: 'mintea-e2e@example.com',
-        subject: 'Welcome',
-        idempotencyKey: 'welcome/e2e',
-      },
-    ]]);
+    assert.deepEqual(logCalls, [['[email:log-only]']]);
   } finally {
     console.info = originalInfo;
   }
@@ -201,13 +201,84 @@ test('hosted Auth template patch contains every branded lifecycle email', async 
   assert.equal(patch.mailer_notifications_email_changed_enabled, true);
 });
 
+test('Auth security notices show a trusted support URL and warn against sharing secrets', async () => {
+  const official = await authEmailTemplatePatch();
+  const selfHosted = await authEmailTemplatePatch('HTTPS://Budget.Example.com/');
+  for (const name of ['password_changed_notification', 'email_changed_notification']) {
+    const key = `mailer_templates_${name}_content`;
+    assert.ok(official[key].includes('<a href="https://mintea-ai.app/help">https://mintea-ai.app/help</a>'));
+    assert.ok(selfHosted[key].includes('<a href="https://budget.example.com/help">https://budget.example.com/help</a>'));
+    assert.match(official[key], /Never share your password, verification codes or sign-in links/);
+    assert.doesNotMatch(official[key], /{{|mailto:/);
+
+    const template = await readFile(new URL(`../supabase/templates/${name}.html`, import.meta.url), 'utf8');
+    assert.ok(template.includes('<a href="{{ .SiteURL }}/help">{{ .SiteURL }}/help</a>'));
+  }
+  assert.match(official.mailer_templates_confirmation_content, /{{ \.ConfirmationURL }}/);
+  for (const origin of ['http://budget.example.com', 'https://budget.example.com/private?code=example']) {
+    await assert.rejects(authEmailTemplatePatch(origin), /Set EXPO_PUBLIC_MINTEA_SITE_URL/);
+  }
+});
+
+test('Auth confirmation and recovery use readable branded actions and explain where to open them', async () => {
+  const patch = await authEmailTemplatePatch();
+  const luminance = (hex) => {
+    const channels = hex.slice(1).match(/../g).map((value) => Number.parseInt(value, 16) / 255);
+    const [red, green, blue] = channels.map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+    return red * 0.2126 + green * 0.7152 + blue * 0.0722;
+  };
+  for (const name of ['confirmation', 'recovery', 'email_change', 'invite']) {
+    const html = patch[`mailer_templates_${name}_content`];
+    const action = html.match(/<td bgcolor="(#[\da-f]{6})"[^>]*>\s*<a href="{{ \.ConfirmationURL }}" style="[^"]*;color:(#[\da-f]{6});font-size:16px/);
+    assert.ok(action, name);
+    assert.ok((luminance(action[2]) + 0.05) / (luminance(action[1]) + 0.05) >= 4.5, name);
+    assert.match(html, /role="presentation"/);
+    assert.match(html, /<p[^>]+>Mintea<\/p>/);
+  }
+  for (const name of ['confirmation', 'recovery']) {
+    assert.match(patch[`mailer_templates_${name}_content`], /Open the newest link in the browser or Mintea app where you requested it\./);
+  }
+});
+
 test('welcome email includes Mintea branding, CTA, HTML, and plaintext', () => {
   const email = welcomeEmail();
 
   assert.match(email.html, /Take a sip of your wealth\./);
-  assert.match(email.html, /https:\/\/mintea-seven\.vercel\.app\//);
-  assert.match(email.text, /Open Mintea: https:\/\/mintea-seven\.vercel\.app\//);
+  assert.match(email.html, /https:\/\/mintea-ai\.app\//);
+  assert.match(email.text, /Open Mintea: https:\/\/mintea-ai\.app\//);
   assert.match(email.text, /cash flow, and net worth/);
+});
+
+test('welcome links normalize the configured public origin without carrying a private route', () => {
+  const site = 'HTTPS://Accounts.Example.com/';
+  const email = welcomeEmail(site);
+  assert.equal(emailOrigin(site), 'https://accounts.example.com');
+  assert.match(email.text, /Open Mintea: https:\/\/accounts\.example\.com\//);
+  assert.ok(email.html.includes('href="https://accounts.example.com/"'));
+  assert.throws(() => welcomeEmail('https://accounts.example.com/private?token=discard'), /^Error: Set MINTEA_APP_URL /);
+});
+
+test('Edge email and the client accept the same canonical public site origins', () => {
+  for (const unset of [undefined, '']) {
+    assert.equal(configuredMinteaOrigin(unset), null);
+    assert.equal(emailOrigin(unset), publishedMinteaOrigin(''));
+  }
+  for (const valid of ['https://example.com', 'HTTPS://MINTEA.EXAMPLE.COM/', 'https://xn--bcher-kva.example.com',
+    'https://example.xn--p1ai']) {
+    assert.ok(configuredMinteaOrigin(valid));
+    assert.equal(emailOrigin(valid), configuredMinteaOrigin(valid));
+  }
+  const host = 'https://mintea.example.com';
+  for (const invalid of [' ', 'https://localhost', 'https://127.0.0.1', 'https://[::1]', 'https://foo',
+    ...['example', 'home', 'internal', 'invalid', 'lan', 'local', 'localhost', 'onion', 'test'].map((suffix) => `https://host.${suffix}`),
+    'https://-bad.example.com', 'https://bad-.example.com', 'https://bad..example.com', 'https://bad.example.com.',
+    'https://xn--a.example.com',
+    `https://${'a'.repeat(64)}.example.com`, `https://${Array(4).fill('a'.repeat(63)).join('.')}.com`,
+    'https://user:password@company.com', 'https://%6din.example.com', 'http://example.com', 'file:///home',
+    `${host}:443`, `${host}:8000`, `${host}/.`, `${host}/archive`, `${host}?`, `${host}#`, `${host}\\`, `${host}\n`, ` ${host}`]) {
+    assert.throws(() => configuredMinteaOrigin(invalid), /^Error: Set EXPO_PUBLIC_MINTEA_SITE_URL /);
+    assert.throws(() => emailOrigin(invalid), /^Error: Set MINTEA_APP_URL /);
+  }
 });
 
 test('notification email uses the shared branded template and escapes alert copy', () => {
@@ -221,4 +292,18 @@ test('notification email uses the shared branded template and escapes alert copy
   assert.match(email.html, /\$87\.50 over your plan &lt;now&gt;/);
   assert.match(email.html, /Review budget/);
   assert.match(email.text, /\$87\.50 over your plan <now>/);
+});
+
+test('weekly review email uses a fixed authenticated path and carries no financial data', async () => {
+  const { weeklyReviewEmail } = await import('../supabase/functions/_shared/weeklyReviewEmail.ts');
+  assert.deepEqual(weeklyReviewEmail('HTTPS://MINTEA.example.com/'), {
+    title: 'Your Mintea weekly review is ready',
+    message: 'Sign in to Mintea to open your current Weekly Review.',
+    action: { label: 'Open Weekly Review', url: 'https://mintea.example.com/review' },
+  });
+  assert.equal(weeklyReviewEmail('').action.url, 'https://mintea-ai.app/review');
+  for (const unsafe of ['javascript:alert(1)', 'https://account:secret@mintea.example.com', 'http://mintea.example.com',
+    'https://mintea.example.com/private/?token=secret#fragment']) {
+    assert.throws(() => weeklyReviewEmail(unsafe), /^Error: Set MINTEA_APP_URL /);
+  }
 });

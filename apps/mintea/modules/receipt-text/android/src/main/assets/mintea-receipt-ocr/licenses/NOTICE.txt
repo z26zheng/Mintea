@@ -1,0 +1,10 @@
+Mintea Android receipt recognition includes Tesseract4Android 4.9.0,
+Copyright 2019 Adaptech s.r.o., Robert Pösel, licensed under Apache License 2.0.
+Mintea rebuilt this release with upstream Leptonica's optional PNG codec disabled.
+
+Tesseract OCR 5.5.1 and the Tesseract tessdata_fast English 4.1.0 model are
+licensed under Apache License 2.0. Leptonica 1.85.0 is distributed under
+the terms in its accompanying notice.
+
+This software is based in part on the work of the Independent JPEG Group.
+See the accompanying IJG README for libjpeg v9f.

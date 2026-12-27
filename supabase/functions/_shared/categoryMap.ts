@@ -2,11 +2,8 @@
  * Maps Plaid's Personal Finance Category taxonomy onto the default Mintea
  * category tree seeded at signup.
  *
- * Resolution order: exact `detailed` match → `primary` fallback → the
- * household's `uncategorized` system category. Names are matched against the
- * user's own categories, so a renamed category simply stops auto-matching
- * rather than breaking ingest — and once the rules engine lands (Phase 2), user
- * rules run after this and win.
+ * Prefer stable keys for system categories and unique names for other
+ * categories. The transaction writer applies any saved user choices.
  */
 
 const DETAILED: Record<string, string> = {
@@ -25,7 +22,6 @@ const DETAILED: Record<string, string> = {
 
   // Loans
   LOAN_PAYMENTS_CAR_PAYMENT: 'Auto Payment',
-  LOAN_PAYMENTS_CREDIT_CARD_PAYMENT: 'Credit Card Payment',
   LOAN_PAYMENTS_MORTGAGE_PAYMENT: 'Mortgage',
   LOAN_PAYMENTS_PERSONAL_LOAN_PAYMENT: 'Loan Repayment',
   LOAN_PAYMENTS_STUDENT_LOAN_PAYMENT: 'Loan Repayment',
@@ -117,8 +113,6 @@ const DETAILED: Record<string, string> = {
 
 const PRIMARY: Record<string, string> = {
   INCOME: 'Other Income',
-  TRANSFER_IN: 'Transfer',
-  TRANSFER_OUT: 'Transfer',
   LOAN_PAYMENTS: 'Loan Repayment',
   BANK_FEES: 'Financial Fees',
   ENTERTAINMENT: 'Events',
@@ -135,38 +129,44 @@ const PRIMARY: Record<string, string> = {
 };
 
 export type CategoryLookup = {
-  byName: Map<string, string>;
-  uncategorizedId: string | null;
+  byName: Map<string, string | null>;
+  bySystemKey: Map<string, string>;
 };
 
-/** Builds the name → id index used to resolve a PFC value to a category row. */
 export function buildCategoryLookup(
   categories: Array<{ id: string; name: string; system_key: string | null }>,
 ): CategoryLookup {
-  const byName = new Map<string, string>();
-  let uncategorizedId: string | null = null;
+  const byName = new Map<string, string | null>();
+  const bySystemKey = new Map<string, string>();
 
   for (const category of categories) {
-    byName.set(category.name.toLowerCase(), category.id);
-    if (category.system_key === 'uncategorized') uncategorizedId = category.id;
+    const name = category.name.trim().toLowerCase();
+    const match = byName.get(name);
+    byName.set(name, match === undefined || match === category.id ? category.id : null);
+    if (category.system_key) bySystemKey.set(category.system_key, category.id);
   }
 
-  return { byName, uncategorizedId };
+  return { byName, bySystemKey };
 }
 
 export function resolveCategoryId(
   pfc: { primary: string; detailed: string } | null,
   lookup: CategoryLookup,
 ): string | null {
-  if (!pfc) return lookup.uncategorizedId;
+  const uncategorized = lookup.bySystemKey.get('uncategorized') ?? null;
+  if (!pfc) return uncategorized;
 
-  const candidates = [DETAILED[pfc.detailed], PRIMARY[pfc.primary]];
-
-  for (const name of candidates) {
-    if (!name) continue;
-    const id = lookup.byName.get(name.toLowerCase());
-    if (id) return id;
+  const transfer = lookup.bySystemKey.get('transfer') ?? lookup.byName.get('transfer');
+  if (pfc.detailed === 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT') {
+    return lookup.bySystemKey.get('credit_card_payment') ?? lookup.byName.get('credit card payment') ??
+      transfer ?? uncategorized;
   }
 
-  return lookup.uncategorizedId;
+  const detailed = DETAILED[pfc.detailed];
+  const detailedMatch = detailed && lookup.byName.get(detailed.toLowerCase());
+  if (detailedMatch) return detailedMatch;
+  if (pfc.primary === 'TRANSFER_IN' || pfc.primary === 'TRANSFER_OUT') return transfer ?? uncategorized;
+
+  const primary = PRIMARY[pfc.primary];
+  return (primary && lookup.byName.get(primary.toLowerCase())) || uncategorized;
 }

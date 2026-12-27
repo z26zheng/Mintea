@@ -69,7 +69,7 @@ reason about and no way for a request to select the wrong one.
 
 ## 4. Context you need before starting
 
-- **Work in a git worktree**, never in `/Users/ziyou/Development/Mintea`. Branch
+- **Work in a dedicated Git worktree.** Branch
   from `origin/main`, and rebase before opening the PR — `main` moves, several
   agents work on this repo at once.
 - **Migrations are append-only.** Never edit or delete a migration that has run
@@ -292,11 +292,12 @@ rejected (no silent default), correct secret name chosen per environment.
 applies the real migrations to PGlite. Assert the new columns exist, default to
 `production`, and reject an invalid value.
 
-**Live, once deployed** — flag the `mintea-e2e@example.com` household
-(`ead3e9e9-37c9-4f09-9415-3ca62484b233`) as `sandbox`, then from the Android
-emulator run: Link with `user_good` / `pass_good` (MFA `1234`), confirm accounts
-and transactions import, run a sync, then disconnect. Confirm throughout that
-the real household's Items still show `status = good` and keep syncing.
+**After deployment**, have a maintainer confirm the disposable test household
+is configured for Sandbox before opening Link. Follow the
+[test account instructions](../CONTRIBUTING.md#test-accounts). On the Android
+emulator, use the Plaid Sandbox credentials only inside Link. Check that
+accounts and transactions import, sync again and disconnect the test Item.
+Never change a personal household to run this check.
 
 Full suite before the PR: `npm run typecheck`, `npm test`,
 `(cd apps/mintea && npx expo-doctor)`, `node scripts/check-migrations.mjs origin/main`.
@@ -323,5 +324,5 @@ Full suite before the PR: `npm run typecheck`, `npm test`,
 
 Custom SMTP, the Auth redirect allow-list, Plaid Dashboard registration of
 `com.mintea.app`, EAS credentials, and store submission. All are tracked in
-[IOS_ANDROID_PLAN.md](IOS_ANDROID_PLAN.md) §7.9 and each needs an account rather
-than code.
+the [mobile release gates](IOS_ANDROID_PLAN.md#release-gates). Verify hosted
+settings and app entitlements together before testing a provider return.

@@ -73,6 +73,19 @@ test('only a positive integer counts as a chunk count', () => {
   assert.equal(parseChunkCount('0'), null);
   assert.equal(parseChunkCount('-1'), null);
   assert.equal(parseChunkCount('1.5'), null);
+  assert.equal(parseChunkCount(' 3'), null);
+  assert.equal(parseChunkCount('3e1'), null);
+  assert.equal(parseChunkCount('0x10'), null);
+  assert.equal(parseChunkCount('9007199254740992'), null);
+  assert.equal(parseChunkCount('8', 8), 8);
+  assert.equal(parseChunkCount('9', 8), null);
   // A leftover session from before chunking would parse as garbage here.
   assert.equal(parseChunkCount('{"access_token":"x"}'), null);
+});
+
+test('explicit chunk count and byte limits remain strict with mixed UTF-8', () => {
+  assert.deepEqual(splitIntoChunks('aé例🙂', 6, 2), ['aé例', '🙂']);
+  assert.throws(() => splitIntoChunks('aé例🙂', 6, 1), /exceeds/);
+  assert.throws(() => splitIntoChunks('a', Number.NaN), /maxBytes/);
+  assert.throws(() => splitIntoChunks('a', 8, 0), /maxChunks/);
 });

@@ -58,9 +58,13 @@ export function utf8ByteLength(value: string): number {
 export function splitIntoChunks(
   value: string,
   maxBytes: number = MAX_SECURE_CHUNK_BYTES,
+  maxChunks?: number,
 ): string[] {
-  if (maxBytes < 4) {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 4) {
     throw new Error('maxBytes must leave room for one UTF-8 code point');
+  }
+  if (maxChunks !== undefined && (!Number.isSafeInteger(maxChunks) || maxChunks < 1)) {
+    throw new Error('maxChunks must be a positive integer');
   }
   if (value === '') return [''];
 
@@ -74,6 +78,9 @@ export function splitIntoChunks(
     const size = utf8ByteLength(codePoint);
 
     if (currentBytes + size > maxBytes) {
+      if (maxChunks !== undefined && chunks.length + 1 >= maxChunks) {
+        throw new Error('Value exceeds the supported secure storage size');
+      }
       chunks.push(current);
       current = '';
       currentBytes = 0;
@@ -102,11 +109,11 @@ export function joinChunks(chunks: (string | null)[]): string | null {
 }
 
 /** Parses the stored chunk count, rejecting anything that isn't a count. */
-export function parseChunkCount(raw: string | null): number | null {
-  if (raw === null) return null;
+export function parseChunkCount(raw: string | null, maxCount = Number.MAX_SAFE_INTEGER): number | null {
+  if (!Number.isSafeInteger(maxCount) || raw === null || !/^[1-9]\d*$/.test(raw)) return null;
 
   const count = Number(raw);
-  if (!Number.isInteger(count) || count < 1) return null;
+  if (!Number.isSafeInteger(count) || count > maxCount) return null;
 
   return count;
 }

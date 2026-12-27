@@ -1,5 +1,6 @@
 import type { MinteaClient } from './client';
 import { unwrap } from './client';
+import { readExportPages } from '../domain/exportPages';
 import type {
   CategoryGroupRow,
   CategoryRow,
@@ -16,24 +17,23 @@ export type CategoryTreeNode = CategoryGroupRow & {
 export async function fetchCategories(
   client: MinteaClient,
 ): Promise<CategoryRow[]> {
-  return unwrap(
-    await client
-      .from('categories')
-      .select('*')
-      .order('display_order', { ascending: true })
-      .order('name', { ascending: true }),
-  );
+  const rows = await readExportPages(async (cursor, size) => {
+    let query = client.from('categories').select('*').order('id').limit(size);
+    if (cursor) query = query.gt('id', cursor);
+    return unwrap(await query);
+  });
+  return rows.sort((a, b) => a.display_order - b.display_order || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
 export async function fetchCategoryGroups(
   client: MinteaClient,
 ): Promise<CategoryGroupRow[]> {
-  return unwrap(
-    await client
-      .from('category_groups')
-      .select('*')
-      .order('display_order', { ascending: true }),
-  );
+  const rows = await readExportPages(async (cursor, size) => {
+    let query = client.from('category_groups').select('*').order('id').limit(size);
+    if (cursor) query = query.gt('id', cursor);
+    return unwrap(await query);
+  });
+  return rows.sort((a, b) => a.display_order - b.display_order || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
 export function buildCategoryTree(
@@ -99,38 +99,28 @@ export async function updateCategory(
       | 'rollover_enabled'
     >
   >,
+  revision?: string,
+  signal?: Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0],
 ): Promise<CategoryRow> {
-  return unwrap(
-    await client.from('categories').update(patch).eq('id', id).select().single(),
-  );
+  let query = client.from('categories').update(patch).eq('id', id);
+  if (revision) query = query.eq('updated_at', revision);
+  const selection = query.select();
+  const { data, error } = await (signal ? selection.abortSignal(signal) : selection).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) throw new Error('This category changed. Refresh and reopen it before saving.');
+  return data;
 }
 
-/**
- * Deletes a category, first moving its transactions elsewhere. Passing
- * `reassignTo: null` leaves them uncategorised — the FK is `on delete set null`,
- * so this is really about giving the user an explicit choice rather than
- * silently orphaning history.
- */
 export async function deleteCategory(
   client: MinteaClient,
-  id: string,
+  category: Pick<CategoryRow, 'id' | 'updated_at'>,
   reassignTo: string | null,
 ): Promise<void> {
-  if (reassignTo) {
-    const { error: moveError } = await client
-      .from('transactions')
-      .update({ category_id: reassignTo })
-      .eq('category_id', id);
-
-    if (moveError) throw new Error(moveError.message);
-  }
-
-  const { error } = await client
-    .from('categories')
-    .delete()
-    .eq('id', id)
-    .eq('is_system', false);
-
+  const { error } = await client.rpc('delete_category_with_reassignment', {
+    p_category_id: category.id,
+    p_expected_updated_at: category.updated_at,
+    p_reassign_to: reassignTo,
+  });
   if (error) throw new Error(error.message);
 }
 
@@ -161,15 +151,14 @@ export async function updateCategoryGroup(
   client: MinteaClient,
   id: string,
   changes: { name?: string; type?: CategoryType },
+  expected?: Pick<CategoryGroupRow, 'name' | 'type'>,
 ): Promise<CategoryGroupRow> {
-  return unwrap(
-    await client
-      .from('category_groups')
-      .update(changes)
-      .eq('id', id)
-      .select()
-      .single(),
-  );
+  let query = client.from('category_groups').update(changes).eq('id', id);
+  if (expected) query = query.eq('name', expected.name).eq('type', expected.type);
+  const { data, error } = await query.select().maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) throw new Error('This group changed. Refresh and reopen it before saving.');
+  return data;
 }
 
 /**
@@ -184,12 +173,16 @@ export async function updateCategoryGroup(
  */
 export async function deleteCategoryGroup(
   client: MinteaClient,
-  id: string,
+  group: Pick<CategoryGroupRow, 'id' | 'name' | 'type'>,
   moveToGroupId: string | null,
+  categoryCount: number,
 ): Promise<number> {
-  const { data, error } = await client.rpc('delete_category_group', {
-    p_group_id: id,
+  const { data, error } = await client.rpc('delete_reviewed_category_group', {
+    p_group_id: group.id,
     p_move_to_group_id: moveToGroupId,
+    p_expected_name: group.name,
+    p_expected_type: group.type,
+    p_expected_count: categoryCount,
   });
 
   if (error) throw new Error(error.message);
@@ -211,36 +204,50 @@ export async function reorderCategoryGroups(
 
 // ----------------------------------------------------------------- merchants
 
-export async function fetchMerchants(
-  client: MinteaClient,
-): Promise<MerchantRow[]> {
-  return unwrap(
-    await client.from('merchants').select('*').order('name', { ascending: true }),
-  );
+async function fetchMerchantCatalog(client: MinteaClient, accountId?: string): Promise<MerchantRow[]> {
+  const rows = await readExportPages(async (cursor, size) => {
+    let query = client.from('merchants').select('*').order('id').limit(size);
+    if (accountId) query = query.eq('account_id', accountId);
+    if (cursor) query = query.gt('id', cursor);
+    return unwrap(await query);
+  });
+  return rows.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
-/**
- * Returns the merchant with this name, creating it if needed. Used on ingest
- * and whenever the user renames a transaction's merchant.
- */
-export async function upsertMerchant(
+export function fetchMerchants(client: MinteaClient): Promise<MerchantRow[]> {
+  return fetchMerchantCatalog(client);
+}
+
+/** Only the visible merchant catalog belonging to the reviewed account. */
+export function fetchAccountMerchants(client: MinteaClient, accountId: string): Promise<MerchantRow[]> {
+  return fetchMerchantCatalog(client, accountId);
+}
+
+export async function fetchTransactionMerchantOptions(
   client: MinteaClient,
-  householdId: string,
+  transactionId: string,
+): Promise<MerchantRow[]> {
+  const rows = await readExportPages(async (cursor, size) => {
+    let query = client.rpc('transaction_merchant_options', { p_transaction_id: transactionId }).order('id').limit(size);
+    if (cursor) query = query.gt('id', cursor);
+    return unwrap(await query);
+  });
+  return rows.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+}
+
+export async function resolveTransactionMerchant(
+  client: MinteaClient,
+  transactionId: string,
   name: string,
-  logoUrl?: string | null,
+  merchantId?: string,
 ): Promise<MerchantRow> {
-  return unwrap(
-    await client
-      .from('merchants')
-      .upsert(
-        {
-          household_id: householdId,
-          name,
-          ...(logoUrl ? { logo_url: logoUrl } : {}),
-        },
-        { onConflict: 'household_id,name' },
-      )
-      .select()
-      .single(),
+  const [merchant] = unwrap(
+    await client.rpc('merchant_for_transaction', {
+      p_transaction_id: transactionId,
+      p_name: name,
+      p_shared_merchant_id: merchantId,
+    }),
   );
+  if (!merchant) throw new Error('Could not choose a merchant');
+  return merchant;
 }
