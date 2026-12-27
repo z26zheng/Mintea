@@ -22,10 +22,10 @@ Record the billing owner, purchase source, store product and offer
 version, verified status, renewal terms, and paid or grace period end.
 Bind the exact purchased allowance to the verified product and preserve
 those terms through renewal, restore and approved household changes.
-The two proposed US offers cost $4.99 monthly or $49.99 annually and cover
-different numbers of logins. Keep the offers distinct in the server record
-and in financial reporting. P14 tests two logins first under its example
-costs. Choose the allowance using current rates and demand evidence.
+The US proposals cost $4.99 monthly or $49.99 annually. They vary in
+logins and live balance requests. Keep them distinct in the server record
+and financial reporting. Test two logins and one live request first under
+P14's example costs. Select one offer using current rates and demand.
 
 Resolve household entitlement and remaining allowances on the server
 before billable work. Map each verified store purchase to one authorized

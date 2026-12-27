@@ -161,7 +161,7 @@ footer p+p { margin-top:9px }
 </div>
 <div class="panel">
 <div class="row"><h2>How many households need to pay?</h2><span class="muted" id="price"></span></div>
-<div class="legend"><span class="key">Expected use</span><span class="key alt">Full use, up to 12 paid months</span></div>
+<div class="legend"><span class="key">Expected use</span><span class="key alt">Full use in a 28-day month</span></div>
 <svg id="curve" role="img" aria-label="Monthly operating result by number of paying households"></svg>
 <p id="curveInfo" class="muted"></p>
 <p id="decision" class="note"></p>
@@ -182,7 +182,7 @@ footer p+p { margin-top:9px }
 <div class="panel"><h2>Can we hold the price?</h2>
 <p id="allowance" class="note" tabindex="-1"></p>
 <button id="trial" type="button" hidden style="margin-top:12px"></button>
-<p class="muted" style="margin-top:6px">Monthly operating result at full use, with a shorter paid lifetime. Each row changes one assumption.</p>
+<p class="muted" style="margin-top:6px">Each row tests a 28-day month with full costs and up to 12 months of paid retention.</p>
 <div id="comparisons"></div></div>
 <section class="panel" aria-labelledby="demandTitle">
 <div class="heading"><h2 id="demandTitle">Would fewer bank logins still pay off?</h2>
@@ -206,12 +206,12 @@ footer p+p { margin-top:9px }
 <p><strong id="profitDifference"></strong></p>
 <p id="demandDecision"></p>
 </div>
-<p class="muted" style="margin-top:10px">The comparison holds replacement slots, live calls, store mix, retention and other costs fixed. Verify demand and funding separately before offering a plan.</p>
+<p class="muted" style="margin-top:10px">This compares two possible launches with the same replacement slots, live calls, store mix and retention. Budget for earlier promises separately. Verify demand and funding before offering a plan.</p>
 </div>
 </div>
 </section>
 <div class="panel"><h2>What changes the result?</h2><div id="scenarios"></div>
-<p class="muted">Full paid usage uses the lower monthly yield, the higher store fee and both billing ceilings. A separate test limits the paid lifetime to 12 months.</p>
+<p class="muted">Full paid usage uses the lower average yield, higher store fee, higher deductions and both billing ceilings. Heavy use also tests 28 days of earnings against a full bill and a paid lifetime of at most 12 months.</p>
 </div>
 <div class="panel"><h2 id="costsTitle">Where each month’s money goes</h2><div id="waterfall"></div>
 <p id="budget" class="note"></p></div>

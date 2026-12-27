@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { fileURLToPath } from 'node:url';
 import { checkEconomics } from './pricing/decision.mjs';
+import { observedMarginIssues } from './pricing/households.mjs';
 
 const minimumMarginPct = 20n;
 const maxCents = 1_000_000_000_000;
@@ -17,10 +18,10 @@ const cadenceTerms = {
 const cadenceNames = Object.keys(cadenceTerms);
 const cadenceFields = ['households', 'grossCents', 'terms'];
 const termFields = ['termSeconds', 'serviceSeconds'];
-const plans = new Map([2, 3].map(logins => [
-  'connect-us-' + monthlyPriceCents + '-' + annualPriceCents + '-' + logins + '-logins-2-calls',
+const plans = new Map([[2, 1], [2, 2], [3, 2]].map(([logins, calls]) => [
+  'connect-us-' + monthlyPriceCents + '-' + annualPriceCents + '-' + logins + '-logins-' + calls + (calls === 1 ? '-call' : '-calls'),
   { monthlyUsd: Number(monthlyPriceCents) / 100, annualUsd: Number(annualPriceCents) / 100,
-    includedItems: logins, monthlyBillableItemsCap: logins, includedCalls: 2, monthlyBillableCallsCap: 2 },
+    includedItems: logins, monthlyBillableItemsCap: logins, includedCalls: calls, monthlyBillableCallsCap: calls },
 ]));
 const costs = [
   'storeFeesCents', 'lossesCents', 'providerCents', 'acquisitionCents', 'serviceCents', 'overheadCents',
@@ -179,10 +180,19 @@ function grossCeiling({ households, priceCents, terms }, monthSeconds) {
   return byService < byHousehold ? byService : byHousehold;
 }
 
-function checkRecognizedRevenue(month, prefix, blockers) {
-  const lastDay = new Date(month.period + '-01T00:00:00Z');
+function secondsInMonth(period) {
+  const lastDay = new Date(period + '-01T00:00:00Z');
   lastDay.setUTCMonth(lastDay.getUTCMonth() + 1, 0);
-  const monthSeconds = BigInt(lastDay.getUTCDate() * secondsPerDay);
+  return BigInt(lastDay.getUTCDate() * secondsPerDay);
+}
+
+function paidSeconds(month) {
+  return cadenceNames.reduce((total, name) => month.revenueByCadence[name].terms
+    .reduce((sum, term) => sum + BigInt(term.serviceSeconds), total), 0n);
+}
+
+function checkRecognizedRevenue(month, prefix, blockers) {
+  const monthSeconds = secondsInMonth(month.period);
   const paying = BigInt(month.payingHouseholds);
   const cadences = cadenceNames.map(name => {
     const { households, terms, grossCents } = month.revenueByCadence[name];
@@ -223,7 +233,7 @@ function summarizeMonth(month, position, rolloutPlan, today, blockers) {
       cadenceNames.some(name => cadenceFields.some(key => month.revenueByCadence[name][key] === null))) {
     blockers.push(prefix + '_missing_totals');
     return {
-      ...month, adoptionPct: null, totalCostCents: null, operatingResultCents: null,
+      ...month, adoptionPct: null, paidServicePct: null, totalCostCents: null, operatingResultCents: null,
       operatingMarginPct: null, marginBeforeCreditsPct: null, netCashMovementCents,
     };
   }
@@ -240,6 +250,7 @@ function summarizeMonth(month, position, rolloutPlan, today, blockers) {
   return {
     ...month,
     adoptionPct: percent(BigInt(month.payingHouseholds), BigInt(month.households)),
+    paidServicePct: percent(paidSeconds(month), BigInt(month.households) * secondsInMonth(month.period)),
     totalCostCents: Number(totalCosts),
     operatingResultCents: Number(operatingResult),
     operatingMarginPct: percent(operatingResult, gross),
@@ -269,6 +280,22 @@ export function evaluatePricingActuals(input, now = new Date()) {
     minimumMarginPct: Number(minimumMarginPct), expectedPeriods, months };
 }
 
+// Apply each observed rate to the planned population, up to the funded
+// payer count. Round households with costs up and paid months down. When
+// capacity binds, keep the same fraction of a month served per subscriber.
+function checkObservedDemand(scenario, month) {
+  const subscribers = BigInt(month.payingHouseholds);
+  const population = BigInt(month.households);
+  const capacity = BigInt(scenario.paying);
+  const projected = BigInt(scenario.households) * subscribers;
+  const limited = projected > capacity * population;
+  const served = limited ? capacity : (projected + population - 1n) / population;
+  const earned = limited ?
+    capacity * paidSeconds(month) / (subscribers * secondsInMonth(month.period)) :
+    BigInt(scenario.households) * paidSeconds(month) / (population * secondsInMonth(month.period));
+  return observedMarginIssues(scenario, Number(served), Number(earned));
+}
+
 // Re-evaluate the original inputs together. Neither two passing reports nor
 // a plan name supplied alongside a forecast establishes matching terms.
 export function checkPricingRollout(input, now = new Date()) {
@@ -282,6 +309,11 @@ export function checkPricingRollout(input, now = new Date()) {
   const terms = plans.get(actuals.plan);
   if (terms && !Object.entries(terms).every(([key, value]) => scenario[key] === value)) {
     blockers.push('forecast_plan_mismatch');
+  }
+  if (blockers.length === 0) {
+    for (const [i, month] of actuals.months.entries()) {
+      blockers.push(...checkObservedDemand(scenario, month).map(code => 'observed_month_' + (i + 1) + '_' + code));
+    }
   }
   return { rolloutPass: blockers.length === 0, blockers };
 }

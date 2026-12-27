@@ -8,16 +8,18 @@ allocation. The check requires at least 20% operating margin before credits
 in each month and revenue from paying households in both. It uses whole-cent
 arithmetic, even at the margin boundary.
 
-Both supported US Connect offers cost $4.99 monthly or $49.99 annually.
-Each allows two live balance requests per household per UTC month and at most
-two billed requests per household per provider month.
+Each US Connect proposal costs $4.99 monthly or $49.99 annually. The login
+limit applies both concurrently and to billed logins per provider month.
+The live request limit applies to both the household's UTC calendar month
+and its billed requests per provider month.
 
-| Plan code | Simultaneous bank logins per household | Billed logins per household per provider month |
+| Plan code | Bank logins | Live requests |
 |---|---:|---:|
+| `connect-us-499-4999-2-logins-1-call` | 2 | 1 |
 | `connect-us-499-4999-2-logins-2-calls` | 2 | 2 |
-| `connect-us-499-4999-3-logins-2-calls` | 3 | 3 |
+| `connect-us-499-4999-3-logins-2-calls` | 3 | 2 |
 
-A replacement counts toward that month's billed login limit. Neither offer
+A replacement counts toward that month's billed login limit. No offer
 includes extra billed slots for replacements. A change in price, login or
 call terms requires two new comparable closed months. If a cohort mixes
 offers, collect new evidence for the selected offer before expanding.
@@ -79,10 +81,30 @@ file above. Keep the command piped directly into the checker.
 The combined check reruns both reviews on the same UTC date. It matches
 the forecast's monthly and annual prices, simultaneous and monthly billed
 login limits, and included and billed call limits to the closed-month offer.
-`forecast_plan_mismatch` holds expansion when any term differs. Other codes
-start with `forecast_` or `actuals_` and identify the failing review. Only
-the decision and blocker codes are printed. This checks the economics.
-It grants no entitlement and cannot turn on purchases or bank access.
+`forecast_plan_mismatch` holds expansion when any term differs. The prefixes
+`forecast_` and `actuals_` identify the individual review that failed.
+
+Once those checks pass, the combined review tests the proposed population
+at **each month's observed demand**. A household paying for a few days can
+incur a full provider charge. Apply the observed paying share to all the
+planned households, capped at the funded number of subscribers. Apply the
+same fraction of paid service time per subscriber even if that cap binds.
+Round households with costs up and full-month revenue equivalents down.
+Charge for the whole month of connections and operating costs. The exact
+ratios drive the decision, independently of the percentages shown.
+
+For example, in a plan for 10,000 households with capacity for 1,000
+subscribers, 2,000 subscribers who each paid for half a month in a
+10,000-household pilot support only 500 equivalent months at that capacity.
+The review still counts 1,000 paying households for expenses. With P14's
+example rates that fails the expected and heavy-use margins.
+
+Codes such as `observed_month_1_stress_margin` flag a failure under the
+older month's demand. Revisit support costs, pricing, allowance or the
+affordable launch population. Keep demand, retention and acquisition
+evidence current. These checks cannot establish demand beyond the pilot.
+The command prints only the decision and blocker codes. It grants no
+entitlement and cannot turn on purchases or bank access.
 
 ## Prepare the monthly totals
 
@@ -150,6 +172,8 @@ Operating result subtracts the six cost totals from recognized gross revenue
 and adds documented credits. Operating margin divides that result by gross.
 The report also shows the margin before applying credits, which must reach
 20% in each month. Adoption divides paying households by total households.
+`paidServicePct` divides paid service seconds by all household seconds
+in the month. Two half-month subscriptions contribute one household-month.
 Percentages round down to two decimal places. Cash movement subtracts cash
 paid from cash received and stays outside the margin decision. Annual
 collections and delayed payouts can make cash movement and recognized profit

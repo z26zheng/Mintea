@@ -8,6 +8,7 @@ import { example } from '../scripts/pricing/households.mjs';
 
 const day = new Date('2027-01-07T01:00:00Z');
 const twoLoginPlan = 'connect-us-499-4999-2-logins-2-calls';
+const pilotPlan = 'connect-us-499-4999-2-logins-1-call';
 const plan = 'connect-us-499-4999-3-logins-2-calls';
 const secondsPerDay = 86400;
 const noService = Object.freeze({ households: 0, grossCents: 0, terms: [] });
@@ -50,6 +51,7 @@ test('orders the two latest UTC months and keeps recognized profit separate from
   assert.deepEqual(result.expectedPeriods, ['2026-11', '2026-12']);
   assert.deepEqual(result.months.map(month => month.period), result.expectedPeriods);
   assert.equal(result.months[0].adoptionPct, '10.00');
+  assert.equal(result.months[0].paidServicePct, '10.00');
   assert.equal(result.months[0].totalCostCents, 369260);
   assert.equal(result.months[0].operatingResultCents, 129740);
   assert.equal(result.months[0].operatingMarginPct, '26.00');
@@ -299,7 +301,7 @@ test('annual prepayments below the old monthly ceiling cannot pass a rollout bel
   const actuals = { source: 'reconciled', plan: twoLoginPlan, months: [
     annualPilotMonth('2026-10', '2026-11-02', 100), annualPilotMonth('2026-11', '2026-12-02', 100),
   ] };
-  const reviewed = forecast({ paying: 1000, includedItems: 2, monthlyBillableItemsCap: 2, reserveBudgetUsd: 10210 }, now);
+  const reviewed = forecast({ paying: 1000, includedItems: 2, monthlyBillableItemsCap: 2, itemUsd: 0.38, reserveBudgetUsd: 10210 }, now);
   const overreported = evaluatePricingActuals(actuals, now);
   assert.deepEqual(overreported.months.map(month => month.marginBeforeCreditsPct), ['21.98', '21.98']);
   assert.deepEqual(overreported.blockers, ['month_1_gross_above_plan_ceiling', 'month_2_gross_above_plan_ceiling']);
@@ -320,7 +322,7 @@ test('overstated monthly revenue cannot turn two under-margin months into a pass
     lossesCents: 12000, acquisitionCents: 28000, serviceCents: 60000, overheadCents: 100000,
   }, 'monthly', [term(termDays, 1000 * daysInMonth(period) * secondsPerDay)]);
   const run = (october, novemberMonth) => checkPricingRollout({
-    forecast: forecast({ paying: 1000, includedItems: 2, monthlyBillableItemsCap: 2, reserveBudgetUsd: 10210 }, now),
+    forecast: forecast({ paying: 1000, includedItems: 2, monthlyBillableItemsCap: 2, itemUsd: 0.38, reserveBudgetUsd: 10210 }, now),
     actuals: { source: 'reconciled', plan: twoLoginPlan, months: [october, novemberMonth] },
   }, now);
   assert.deepEqual(run(
@@ -365,14 +367,17 @@ test('overlapping term windows share one service allowance per household', () =>
   // A December 31 term can serve January 1–30 before a January 31 renewal.
   assert.deepEqual(run({ grossCents: 500 }, [term(31, 30 * secondsPerDay), term(28, secondsPerDay)]),
     { rolloutPass: true, blockers: [] });
-  // Two households can each receive service during the same UTC seconds.
+  // Two households can each receive service during the same UTC seconds,
+  // but four paid days do not demonstrate two full subscribers.
   assert.deepEqual(run({ grossCents: 69, households: 2, payingHouseholds: 2, serviceCents: 1 },
-    [term(28, 1.5 * secondsPerDay), term(29, 2.5 * secondsPerDay)]), { rolloutPass: true, blockers: [] });
+    [term(28, 1.5 * secondsPerDay), term(29, 2.5 * secondsPerDay)]), {
+    rolloutPass: false, blockers: ['observed_month_1_base_margin', 'observed_month_1_stress_margin'],
+  });
 });
 
 test('expansion checks every reviewed price and allowance against the reconciled cohort', () => {
   const actuals = { source: 'reconciled', plan, months: [november, december] };
-  const two = forecast({ paying: 1000, includedItems: 2, monthlyBillableItemsCap: 2, reserveBudgetUsd: 10210 });
+  const two = forecast({ paying: 1000, includedItems: 2, monthlyBillableItemsCap: 2, itemUsd: 0.38, reserveBudgetUsd: 10210 });
   assert.equal(checkEconomics(two.scenario, two.evidence, day).economicsPass, true);
   assert.equal(evaluatePricingActuals(actuals, day).actualsPass, true);
   assert.deepEqual(checkPricingRollout({ forecast: two, actuals }, day),
@@ -380,7 +385,7 @@ test('expansion checks every reviewed price and allowance against the reconciled
   assert.deepEqual(checkPricingRollout({ forecast: two, actuals: {
     ...actuals, plan: twoLoginPlan, months: actuals.months.map(month => ({ ...month, plan: twoLoginPlan })),
   } }, day), { rolloutPass: true, blockers: [] });
-  assert.deepEqual(checkPricingRollout({ forecast: forecast(), actuals }, day), { rolloutPass: true, blockers: [] });
+  assert.deepEqual(checkPricingRollout({ forecast: forecast({ itemUsd: 0.25 }), actuals }, day), { rolloutPass: true, blockers: [] });
   for (const change of [
     { monthlyUsd: 5 }, { annualUsd: 50 }, { includedItems: 2 }, { monthlyBillableItemsCap: 4 },
     { includedCalls: 1 }, { monthlyBillableCallsCap: 3 },
@@ -396,13 +401,62 @@ test('expansion checks every reviewed price and allowance against the reconciled
   assert.deepEqual(stale.blockers, ['forecast_reviewedScenario', 'forecast_launch_reserve', 'actuals_two_months_required']);
 });
 
+test('a profitable pilot and a separately profitable forecast cannot assume higher conversion', () => {
+  const reviewed = forecast();
+  const actuals = { source: 'reconciled', plan, months: [december, november] };
+  assert.equal(evaluatePricingActuals(actuals, day).actualsPass, true);
+  assert.equal(checkEconomics(reviewed.scenario, reviewed.evidence, day).economicsPass, true);
+  assert.deepEqual(checkPricingRollout({ forecast: reviewed, actuals }, day),
+    { rolloutPass: false, blockers: ['observed_month_1_stress_margin', 'observed_month_2_stress_margin'] });
+  const threshold = payingHouseholds => withCadence({ ...november, payingHouseholds });
+  const decision = (a, b) => checkPricingRollout({ forecast: reviewed, actuals: { ...actuals, months: [a, b] } }, day);
+  const passingDecember = withCadence({ ...december, payingHouseholds: 1763 });
+  assert.deepEqual(decision(threshold(1762), passingDecember).blockers, ['observed_month_1_stress_margin']);
+  assert.deepEqual(decision(threshold(1763), passingDecember), { rolloutPass: true, blockers: [] });
+  // Rounded display values are insufficient. Both cases show 17.62%.
+  const scaled = { ...november, payingHouseholds: 176299, households: 1000000 };
+  assert.deepEqual(decision(withCadence(scaled), passingDecember).blockers, ['observed_month_1_stress_margin']);
+  assert.equal(decision(withCadence({ ...scaled, payingHouseholds: 176300 }), passingDecember).rolloutPass, true);
+});
+
+test('one live request has its own offer, two-month evidence and billing ceiling', () => {
+  const pilot = forecast({ includedItems: 2, monthlyBillableItemsCap: 2, paying: 1000, includedCalls: 1,
+    monthlyBillableCallsCap: 1, reserveBudgetUsd: 9970 });
+  const actuals = { source: 'reconciled', plan: pilotPlan, months: [november, december].map(m => ({ ...m, plan: pilotPlan })) };
+  assert.deepEqual(checkPricingRollout({ forecast: pilot, actuals }, day), { rolloutPass: true, blockers: [] });
+  assert.deepEqual(checkPricingRollout({ forecast: forecast(), actuals }, day).blockers, ['forecast_plan_mismatch']);
+  actuals.months[1].plan = twoLoginPlan;
+  assert.deepEqual(checkPricingRollout({ forecast: pilot, actuals }, day).blockers, ['actuals_month_2_plan_mismatch']);
+});
+
+test('partial months pay full bank costs even when planned sales are below observed headcount', () => {
+  const pilot = forecast({ includedItems: 2, monthlyBillableItemsCap: 2, paying: 1000, includedCalls: 1,
+    monthlyBillableCallsCap: 1, reserveBudgetUsd: 9970 });
+  const halfMonth = withCadence({ ...november, payingHouseholds: 2000, plan: pilotPlan }, 'monthly',
+    [term(30, 2000 * 15 * secondsPerDay)]);
+  const actuals = { source: 'reconciled', plan: pilotPlan, months: [halfMonth, { ...december, plan: pilotPlan }] };
+  const report = evaluatePricingActuals(actuals, day);
+  assert.equal(report.actualsPass, true);
+  assert.equal(report.months[0].adoptionPct, '20.00');
+  assert.equal(report.months[0].paidServicePct, '10.00');
+  assert.deepEqual(checkPricingRollout({ forecast: pilot, actuals }, day).blockers,
+    ['observed_month_1_base_margin', 'observed_month_1_stress_margin']);
+  // Charging a partial month to every observed payer costs more than
+  // serving only those who earned the equivalent of full monthly revenue.
+  const partial = withCadence({ ...november, plan: pilotPlan, grossCents: 481000 }, 'monthly',
+    [term(30, 965 * 30 * secondsPerDay)]);
+  actuals.months[0] = partial;
+  assert.equal(evaluatePricingActuals(actuals, day).actualsPass, true);
+  assert.deepEqual(checkPricingRollout({ forecast: pilot, actuals }, day).blockers, ['observed_month_1_stress_margin']);
+});
+
 test('the combined CLI requires original private inputs and only prints the decision and fixed codes', () => {
   const today = new Date();
   const actuals = JSON.parse(cli('--example').stdout);
   actuals.plan = plan;
   actuals.source = 'reconciled';
   actuals.months = actuals.months.map(({ period }) => withCadence({ ...december, period, reconciledOn: today.toISOString().slice(0, 10) }));
-  const input = { forecast: forecast({}, today), actuals };
+  const input = { forecast: forecast({ itemUsd: 0.25 }, today), actuals };
   const result = cli('--check-rollout', JSON.stringify(input));
   assert.equal(result.status, 0);
   assert.deepEqual(JSON.parse(result.stdout), { rolloutPass: true, blockers: [] });
@@ -426,7 +480,7 @@ test('both CLI checks hold on annual prepayments and reject the old input form',
   actuals.source = 'reconciled';
   // Even for February, 101 monthly payers would allow more than $499.90.
   actuals.months = actuals.months.map(({ period }) => annualPilotMonth(period, today, 101));
-  const reviewed = forecast({ paying: 1000, includedItems: 2, monthlyBillableItemsCap: 2, reserveBudgetUsd: 10210 }, now);
+  const reviewed = forecast({ paying: 1000, includedItems: 2, monthlyBillableItemsCap: 2, itemUsd: 0.38, reserveBudgetUsd: 10210 }, now);
   const checks = [
     { mode: '--check', payload: actuals, decision: 'actualsPass', prefix: '' },
     { mode: '--check-rollout', payload: { forecast: reviewed, actuals }, decision: 'rolloutPass', prefix: 'actuals_' },

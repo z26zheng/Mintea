@@ -39,8 +39,9 @@ const groups = [
   ['Store fees and losses', [
     ['iosMonthlyPct', 'iOS share of monthly plans (%)'], ['iosAnnualPct', 'iOS share of annual plans (%)'],
     ['iosFeePct', 'iOS fee (%)'],
-    ['androidFeePct', 'Android fee (%)'], ['lossesPct', 'Reserves and losses (%)'],
-  ], 'The rest of the paying households use Android. Include refunds, tax leakage and billing services as a share of gross revenue.'],
+    ['androidFeePct', 'Android fee (%)'], ['lossesPct', 'Average deductions (%)'],
+    ['worstLossesPct', 'Highest deductions (%)'],
+  ], 'Include refunds, tax leakage and billing services as a share of gross revenue. Check each store and billing period separately. Full use takes the higher deduction rate.'],
   ['Operating costs', [
     ['freeServiceUsd', 'Per free household ($)'], ['paidServiceUsd', 'Per paying household ($)'],
     ['acquisitionUsd', 'Acquire one payer ($)'], ['retainedMonths', 'Paid lifetime (months)'],
@@ -300,9 +301,10 @@ function renderFree(input) {
 }
 
 function ratesAndAlternatives(input, data) {
-  const offer = affordableLoginLimit(input);
+  const offer = pilotAllowance(input);
   const trial = get('trial');
-  trial.hidden = !offer.includedItems || offer.includedItems === input.includedItems;
+  const fewerCalls = offer.includedCalls === 1;
+  trial.hidden = !offer.includedItems || (offer.includedItems === input.includedItems && !fewerCalls);
   const allowanceAdvice = {
     missing_costs: 'Include the bank, store and operating costs to check the login allowance.',
     no_subscribers: 'Enter a paid household count to check the login allowance.',
@@ -312,14 +314,20 @@ function ratesAndAlternatives(input, data) {
   get('allowance').textContent = offer.reason ? allowanceAdvice[offer.reason] :
     (trial.hidden ? 'The full login allowance meets both margins. ' :
       'Test ' + count(offer.includedItems) + (offer.includedItems === 1 ? ' login' : ' logins') +
-      ' instead, with a monthly billing ceiling of ' + count(offer.monthlyBillableItemsCap) + '. ') +
-    'At full use that leaves ' + money(offer.stressProfitUsd) + ' per month (' + percent(offer.stressMarginPct) +
+      (fewerCalls ? ' and one live balance request per household each month. ' :
+        ' instead, with a monthly billing ceiling of ' + count(offer.monthlyBillableItemsCap) + '. ')) +
+    'At full use in a 28-day month that leaves ' + money(offer.stressProfitUsd) + ' (' + percent(offer.stressMarginPct) +
     '). The reserve target is ' + money(offer.launchReserveUsd) + '. Recheck demand before changing the offer.';
   if (!trial.hidden) {
-    trial.textContent = 'Model ' + count(offer.includedItems) + (offer.includedItems === 1 ? ' bank login' : ' bank logins');
+    trial.textContent = fewerCalls ? 'Model 2 logins and 1 live request' :
+      'Model ' + count(offer.includedItems) + (offer.includedItems === 1 ? ' bank login' : ' bank logins');
     trial.onclick = () => {
       controls.get('includedItems').value = offer.includedItems;
       controls.get('monthlyBillableItemsCap').value = offer.monthlyBillableItemsCap;
+      if (fewerCalls) {
+        controls.get('includedCalls').value = offer.includedCalls;
+        controls.get('monthlyBillableCallsCap').value = offer.monthlyBillableCallsCap;
+      }
       render();
       get('allowance').focus();
     };
@@ -344,8 +352,8 @@ function ratesAndAlternatives(input, data) {
   const rows = get('comparisons');
   rows.replaceChildren();
   const lifetime = Math.min(input.retainedMonths, stressPolicy.retainedMonths);
-  get('stressSummary').textContent = 'At full use with ' + count(lifetime) + (lifetime === 1 ? ' paid month' : ' paid months') +
-    ' · ' + money(data.stress.profitUsd) + ' per month · ' + marginText(data.stress, stressPolicy.marginPct) +
+  get('stressSummary').textContent = '28-day month at full use with ' + count(lifetime) + (lifetime === 1 ? ' paid month' : ' paid months') +
+    ' · ' + money(data.stress.profitUsd) + ' · ' + marginText(data.stress, stressPolicy.marginPct) +
     ' against a ' + stressPolicy.marginPct + '% target.';
   const comparisons = [
     ['Current assumptions', 'All included usage at the higher store fee.', data.stress],

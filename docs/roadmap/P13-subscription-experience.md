@@ -40,8 +40,9 @@ explain that a billed login still counts until then. Keep disconnect
 available and offer repair when the same login can be retained.
 
 Show the selected banks and remaining allowance before a live balance
-request. The proposal includes two requests per household per UTC month.
-A refresh across two banks can use both. Ordinary sync and same-login
+request. The first proposal includes one request per household per UTC
+month. Let the user choose one bank. Under a two-request offer, tell the
+user a refresh across two banks can use both. Ordinary sync and same-login
 repair use cached balances without spending a live request. An uncertain
 request can consume the allowance. When the allowance is exhausted, show
 the last cached balance date and continue ordinary sync. There are no

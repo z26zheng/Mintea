@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { evaluate, evaluateFreeLaunch, budgetIssues, costIssues, annualPriceWindow, bankRateCeilings, affordableLoginLimit,
+import { evaluate, evaluateFreeLaunch, budgetIssues, costIssues, annualPriceWindow, bankRateCeilings, affordableLoginLimit, pilotAllowance,
   validateScenario, validateFreeScenario } from './households.mjs';
 
 // Deliberately separate the economic decision from store or provider access.
@@ -24,7 +24,7 @@ function idFor(input, model) {
 }
 
 export function scenarioId(input) {
-  return idFor(validateScenario(input), 'household-plan-5');
+  return idFor(validateScenario(input), 'household-plan-6');
 }
 
 export function freeScenarioId(input) {
@@ -59,6 +59,7 @@ export function checkEconomics(input, evidence, now = new Date()) {
   const blockers = [...reviewIssues(evidence, reviewExample, scenarioId(input), now), ...budgetIssues(input, result)];
   return { economicsPass: blockers.length === 0, blockers, annualPriceWindow: annualPriceWindow(input),
     bankRateCeilings: bankRateCeilings(input), affordableLoginLimit: affordableLoginLimit(input),
+    pilotAllowance: pilotAllowance(input),
     ...(costIssues(input).length ? {} : result) };
 }
 

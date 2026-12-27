@@ -22,31 +22,31 @@ before expanding paid access.
 | Household | One shared plan with separate logins, private accounts and selective sharing | Same household, one subscription and no per-person fees |
 | Money management | Manual balances and activity, reviewed statement imports, categories and rules, splits, tags, custom budgets and rollover, reports, net worth, recurring bills, goals and payoff scenarios | All free tools |
 | Self-service | Credit score journal, report and dispute guidance, cancellation and bill negotiation guides, on-device receipt recognition where available | All free tools |
-| Automation | File updates and on-device insights. Preserve existing connections during the pilot. | Propose up to **three bank logins** with automatic transaction updates, cached balances and **two live balance requests per household per UTC month** |
+| Automation | File updates and on-device insights. Preserve existing connections during the pilot. | Test **two bank logins**, automatic transaction updates, cached balances and **one on-demand balance request per household per UTC month** |
 | Control | Export, correction, recovery, sign-out, revocation and deletion | Same controls, plus clear renewal, cancellation and restore options |
 
 One bank login can cover several checking, card and savings accounts. Count
 provider connections across the household. Show the cost of a connection
-before starting a link. A refresh across two logins can consume both live
-requests. Confirm the bank and available allowance first. Cache hits, ordinary
+before starting a link. Let the user choose which bank gets a live request.
+Confirm the bank and available allowance first. Cache hits, ordinary
 transaction sync and reconnecting the same login do not buy another refresh.
 An uncertain paid request can consume an allowance. Show the date of the
 last balance and fall back to cached data when needed. No overage charges.
 
-**Three billable bank logins per household per provider month.** Count
+**Two billable bank logins per household per provider month.** Count
 every login carried into the month and every new billable connection.
 A login closed after the provider bills it still counts that month. For
-example, after using all three, a household can disconnect at any time,
+example, after using both, a household can disconnect at any time,
 repair an existing login or import a file. It can connect a different bank
 when a slot opens at the next reset. Show that date **before** disconnection.
 Reserve a slot for uncertain creations until reconciled. A repair keeping
 the same billable connection uses no new slot. The current pilot limits
 new requests separately and cannot enforce this paid allowance.
 
-**Two live balance requests per household each month.** Keep automatic
-transaction updates and cached balances available. Identify which bank will
-use each live request and show the remaining count. Default to cached data
-when requests run out. Verify how the provider month lines up with UTC.
+**One live balance request per household each month.** Keep automatic
+transaction updates and cached balances available. Identify the selected
+bank and show the remaining count. Use cached data when the request has
+been spent. Verify how the provider month lines up with UTC.
 If one invoice can include two resets, budget both allowances or align the
 limits before advertising this price.
 
@@ -65,12 +65,12 @@ fall and the two margin tests still pass. Recheck adoption at that price.
 Before adding a fourth bank slot, rerun the model with four billed logins
 and include any same-month replacements allowed on top of those four.
 
-**Pilot two logins first at the proposed price under the example costs.**
-The three-login offer needs better rates or more paying households. One
-login can cover multiple accounts. Measure how many
+**Choose a single offer before taking payment.** With the illustrative
+costs, two logins and one live request clear both margin tests at 10%
+adoption. Compare that with two requests and with a third bank login.
+Both upgrades need better rates or more paying households. Measure how many
 households can connect the banks they actually need and whether they
-keep paying. Choose the allowance before selling a plan. Preserve the
-terms already purchased. If neither offer can fund the free service, keep
+keep paying. Preserve the terms already purchased. If no offer can fund the free service, keep
 the free tools and hold the paid pilot.
 
 **A lapse preserves the free product.** Keep adding entries, editing budgets,
@@ -165,7 +165,7 @@ Use Node 22 from the repository root. The self-contained calculator works
 offline. Its built-in example is fictional, including **all provider rates**.
 Generate both templates again when updating an earlier review. Both now
 separate provider minimums and early payments. Paid reviews also need both
-billing ceilings, one-time costs, payout delays and a funding date. Recalculate the review IDs
+billing ceilings, worst-case deductions, one-time costs, payout delays and a funding date. Recalculate the review IDs
 after checking the new inputs.
 
 ```sh
@@ -205,8 +205,8 @@ applicable bank rates, household service costs and overhead first.
 | `households`, `paying` | All households with costs and the subset paying. Count each once. Include dormant households carrying ongoing expense. |
 | `monthlyUsd`, `annualUsd`, `annualPct` | US ticket prices and the percentage of subscribers billed annually. |
 | `iosMonthlyPct`, `iosAnnualPct` | iOS percentage **within each billing period**. Android receives the remaining share in that group. Web checkout needs its own model. |
-| `iosFeePct`, `androidFeePct`, `lossesPct` | Store commissions and additional gross revenue deductions. Use realized statements for taxes, refunds, billing fees and reserves. |
-| `includedItems`, `monthlyBillableItemsCap`, `avgItems` | Simultaneous logins, maximum billed logins in one provider month and average billed logins per paying household. The proposal caps both at three. A policy that permits an immediate fourth billable login needs a ceiling of at least four. |
+| `iosFeePct`, `androidFeePct`, `lossesPct`, `worstLossesPct` | Store commissions and additional gross revenue deductions. Enter the weighted average and highest deductions across each billing period and store. Use realized statements for taxes, refunds, billing fees and reserves. Full use takes the higher deduction rate. |
+| `includedItems`, `monthlyBillableItemsCap`, `avgItems` | Simultaneous logins, maximum billed logins in one provider month and average billed logins per paying household. A plan with two concurrent logins and an immediate billable replacement needs a ceiling of at least three. |
 | `includedCalls`, `monthlyBillableCallsCap`, `avgCalls` | Live requests offered per household per UTC month, the maximum billed per provider month and the average billed. Include retries, overlapping limits and attempts with uncertain responses. |
 | `itemUsd`, `callUsd` | Price per Item-month and live call. Read the current price sheet privately. The public example is unsuitable for contracting or forecasting. |
 | `legacyItems`, `extraCalls` | Additional billable connections and calls outside those averages, including grandfathered activity. Reconcile the inventory first. Avoid double counting existing subscribers. |
@@ -230,8 +230,11 @@ an unreachable target explicitly. At zero revenue the margin is undefined.
 
 The calculator and `--report` show which annual prices meet both targets.
 Require **20% expected operating margin** or a higher chosen target. Require
-**5% at full use** with the lower monthly yield, higher store fee and a
-paid lifetime of 12 months or the entered lifetime if shorter. A shorter
+**5% in a 28-day month at full use**. Compare 672 hours of earnings
+across the longest monthly and annual terms, allowing one extra hour for
+a clock change. Take the lower of the monthly price × 672/745 and the annual
+price × 672/8,785. Charge the full provider bill, the higher store fee and
+the higher deduction rate. Use 12 paid months or the entered lifetime if shorter. A shorter
 lifetime raises monthly acquisition costs. A safety margin reduces exposure
 to invoice corrections and support costs. These are proposed business
 thresholds. Validate demand, channel fees and available store prices separately.
@@ -244,29 +247,39 @@ retention. All inputs, including labor and acquisition, need real evidence.
 | Monthly outcome | Operating result | Decision |
 |---|---:|---|
 | Expected use, two billed logins and half a live call on average | +$1,071.55 | 24.28% margin. Ordinary break-even is 483 paying households. |
-| Three billed logins and two live calls, 20 paid months | +$121.11 | Too little room to depend on this result. |
-| Same full use with 12 paid months | −$12.23 | Hold. Both margin targets require at least 1,283 paying households at these prices. |
-| Two billed logins and two live calls with 12 paid months | +$387.78 | 9.31% margin under heavy use. Check that a smaller offer can still attract the assumed 1,000 paying households. |
-| Half the expected payers, three billed logins and two live calls with 12 paid months | −$506.11 | Cut acquisition spend if conversion slips. Review the runway immediately. |
-| Four billed logins with 12 paid months | −$412.23 | Do not promise unlimited replacements. |
+| Three logins and two calls, average monthly yield, 20 paid months | +$121.11 | A year-round average can mask losses in a short month. |
+| Three logins and two calls, 28 days at full use, 12 paid months | −$241.30 | Hold. Both margins require 1,763 paying households. |
+| Two logins and two calls, 28 days at full use, 12 paid months | +$158.70 | 4.15% margin. Needs 1,034 paying households or better rates. |
+| **Two logins and one call, 28 days at full use, 12 paid months** | **+$238.70** | **6.24% margin.** Test whether this offer can attract and keep at least 955 paying households. |
+| Half the expected payers, two logins and one call, 28 days at full use | −$380.65 | Cut acquisition spend if conversion slips. Review the runway immediately. |
+| Four billed logins and two calls, 28 days at full use | −$641.30 | Do not promise unlimited replacements. |
 | One extra bank login for every free household at expected paid use | −$2,528.45 | Keep free manual entry and imports. |
 
-At 1,000 paying households the illustrated annual range is $54.26–$59.87.
-Before raising prices, use `bankRateCeilings` to negotiate. At the $49.99
-target and $0.08 per call, the example can pay up to $0.3264 per billed
-login. Each ceiling holds the other rate fixed. A `null` means no positive
+At 1,000 paying households, two logins and one live request support an annual
+price of **$48.99–$59.87**. A second request raises the floor to **$50.68**.
+An annual price change alone cannot fix the three-login case because the
+monthly ticket can also earn too little in 28 days.
+
+Before raising prices, use `bankRateCeilings` to negotiate. To keep $49.99
+annually at $0.08 per call, the two-login pilot can pay up to **$0.4237**
+per login with one request or **$0.3837** with two. With three logins and
+two requests the limit is **$0.2558**. Each ceiling holds the other rate
+fixed. A `null` means no positive
 rate fits at four-decimal precision, or that calls are unused. Never combine
 both ceilings without rerunning the tests. `sponsoredItems` is the smaller
 of the extra login counts each scenario can sustain, at most one per free
 household. It excludes additional calls and replacement costs. Review those
 and reserve funding before offering any subsidy. Trial capacity is finite.
 
-The calculator's **Model 2 bank logins** option and the report's
-`affordableLoginLimit` test the largest allowance up to the entered
-proposal that meets both margins. The calculation keeps the same number
-of extra billable replacements, average billed use and live calls. It
-cannot reduce the ceiling below the measured average or predict lost
-conversions. Review pricing, funding, contracts and demand separately.
+The calculator opens on the richer three-login, two-request scenario.
+Select **Model 2 logins and 1 live request** to try the recommended pilot.
+The report's `affordableLoginLimit` tests the largest allowance up to the
+entered proposal while preserving average billed use, live calls and extra
+replacement slots. If no such allowance passes, `pilotAllowance` can test
+one live request at the proposed price. That suggestion requires usage
+within the smaller plan and no overlapping limits, retries or additional
+replacement slots in the current ceilings. Neither calculation verifies
+funding, contracts or demand.
 
 ### Test the effect on demand
 
@@ -277,21 +290,26 @@ Unedited fields follow the current plan, with one fewer login and an average
 no higher than the smaller billing ceiling. The live call limits and number
 of allowed replacements stay fixed. The forecast cannot predict conversions.
 
-In the example, a two-login offer needs **848** payers to meet both margins.
-At that volume it earns **$756.68** per month, **$314.88 less** than the
-three-login forecast at 1,000 payers. With two billed logins on average,
-preserving the original profit takes **1,000** payers. At 1.8 billed logins
-it takes **963**, so the smaller plan can lose up to 37 payers. The calculator
-compares unrounded amounts. If two UTC call allowances land on one invoice,
-set the billed call ceiling to four. That raises the two-login margin
-threshold to **981** and the reserve at 1,000 payers to **$10,690**. An extra
-billable replacement restores the third login's cost.
+With two logins and one live request, **955** paying households cover both
+margins but earn **$978.33** per month at expected use. Preserving the
+original $1,071.55 profit still takes **1,000** payers at two billed logins
+on average. At 1.8 billed logins it takes **963**. The calculator compares
+unrounded amounts. Two UTC allowances on one invoice double the billed
+call ceiling. For the one-request pilot that raises the threshold to
+**1,034**. For the two-request alternative it rises to **1,239**.
 
-Before selling anything, test both descriptions at the same price with
+Compare alternative launches before anyone subscribes. To revise an existing
+offer, include earlier obligations separately. An extra 750 billable logins
+at $0.40 each add $300 per month and $900 to three months of runway.
+They turn the proposed pilot's $238.70 short-month profit into a $61.30
+loss. Enter `legacyItems` for additional login costs and `extraCalls` for
+additional calls. Reconcile offers with different terms separately.
+
+Before selling anything, test the descriptions at the same price with
 consenting households. Record aggregate counts for offer views, households
 whose banks fit, willingness to pay and expected login use. Keep the free
 option visible. Do not present an interest response as a purchase. Compare
-the lower end of plausible conversion with each threshold. If neither
+the lower end of plausible conversion with each threshold. If no
 offer meets the margins, renegotiate the contract or defer the paid pilot.
 Use actual paid retention and costs before expanding.
 
@@ -299,9 +317,10 @@ Use actual paid retention and costs before expanding.
 costs, or more if the payout delay is longer. Use the higher monthly cost
 of zero sales and maximum usage by the planned cohort. Add acquisition
 for the initial cohort and outstanding cash obligations once. In this
-example the three-login plan needs **$11,410** at 1,000 payers, including
-three months at $2,470 and $4,000 in initial acquisition. The two-login
-case needs $10,210. This assumes commissions and revenue deductions come
+example the two-login, one-request pilot needs **$9,970** at 1,000 payers,
+including three months at $1,990 and $4,000 in initial acquisition.
+Two requests need $10,210. A third login with two requests needs $11,410.
+This assumes commissions and revenue deductions come
 from payouts, and further acquisition can pause. Include cash refunds,
 extra customer acquisition commitments and any separate debits due before
 settlement in outstanding costs. Never count unpaid store proceeds as cash.
@@ -406,7 +425,7 @@ The following thresholds apply to introducing or expanding paid services.
    to any scenario field invalidates the previous review. These fields record
    operator review and cannot establish that evidence independently.
 2. Require at least **20% expected margin** and **5% in the heavy-use case**
-   with up to 12 paid months. Require a real annual saving, a monthly price below $7
+   with 28 days of revenue, full expenses and up to 12 paid months. Require a real annual saving, a monthly price below $7
    and an annual price below $60. If the limits fail, first reduce expensive
    calls, negotiate provider rates or simplify the paid offer.
 3. Examine half the expected conversion at full use with up to 12 paid
@@ -426,7 +445,9 @@ The following thresholds apply to introducing or expanding paid services.
    Match the price, concurrent and monthly login limits, replacement
    policy and live request limits to the offer being expanded. Start a
    new two-month window if any term changes. Keep distinct cohorts separate.
-   Require 20% operating margin before credits in each. Compare household
+   Require 20% operating margin before credits in each. Also require both
+   forecast margins to hold at each month's observed adoption and earned
+   service time, with full connection costs for partial subscribers. Compare household
    retention, conversion, support time, store proceeds,
    API costs and cash spending to the model. Match monthly and annual revenue
    to the service delivered in each month. Keep cash from annual prepayments
