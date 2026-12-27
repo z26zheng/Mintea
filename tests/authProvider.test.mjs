@@ -3152,6 +3152,97 @@ test('legacy Home failures retain a safe retry after scrubbing the original addr
   }
 });
 
+test('admin Auth invitation returns preserve no credentials and leave both readers and Family state untouched', async () => {
+  const path = '/#access_token=untrusted-access&expires_at=1000000&expires_in=3600&refresh_token=untrusted-refresh&token_type=bearer&type=invite';
+  const origin = 'https://example.test';
+  const location = new URL(origin + path);
+  const entry = { id: 'original-entry' };
+  const startup = loadWebAuthStartup({ location, history: { state: entry,
+    replaceState(state, _title, clean) { assert.equal(state, entry); location.href = origin + clean; },
+  } });
+  assert.equal(location.href, origin + '/');
+  assert.equal(startup.initialHomeAuthHelp, 'account-invite');
+  assert.deepEqual(startup.takeInitialWebAuthReturn(), {
+    info: { flow: null, attempt: null, hasCode: false, hasTokens: true, hasError: false },
+    code: null, help: 'account-invite',
+  });
+  assert.equal(startup.takeInitialWebAuthReturn(), null);
+  for (const original of [null, knownSession('original-reader')]) {
+    const provider = authProvider(path, original, knownSession('unexpected-invite-reader'));
+    provider.render();
+    await tick();
+    const auth = provider.render();
+    assert.equal(provider.browser.location.href, provider.browser.location.origin + '/');
+    assert.deepEqual(auth.session, original);
+    assert.match(auth.linkError, /couldn’t finish opening this link/);
+    assert.equal(auth.authReturn, null);
+    assert.equal(auth.resumedInvite, null);
+    assert.equal(auth.familySwitch, null);
+    assert.deepEqual(provider.storedCodeExchanges, []);
+    assert.deepEqual(provider.oauthExchanges, []);
+    assert.deepEqual(provider.redirects, []);
+    assert.deepEqual(provider.revocations, []);
+    for (const saved of [...provider.items.values(), ...provider.tabItems.values()]) {
+      assert.doesNotMatch(saved, /untrusted-access|untrusted-refresh|unexpected-invite-reader/);
+    }
+  }
+});
+
+test('unsupported invitation returns are scrubbed without selecting invitation instructions or exchanging a code', () => {
+  const fragment = 'access_token=first&refresh_token=second&type=invite';
+  const cases = [
+    ['/#type=invite', '/'],
+    ['/#type=invite&access_token=first', '/'],
+    ['/#type=invite&access_token=first&refresh_token=', '/'],
+    [`/#${fragment}&type=invite`, '/'],
+    [`/#${fragment}&email=fixture%40example.test`, '/'],
+    [`/?email=fixture%40example.test&attempt=untrusted#${fragment}`, '/'],
+    ['/?flow=signup&code=fixture#type=invite', '/'],
+    ['/?type=invite&access_token=first&refresh_token=second', '/'],
+    [`/auth/callback?flow=signup&code=fixture#${fragment}`, '/auth/callback'],
+    [`/reset-password?flow=recovery&attempt=fixture#${fragment}`, '/reset-password'],
+    [`/help#${fragment}`, '/help'],
+  ];
+  const origin = 'https://example.test';
+  for (const [path, safe] of cases) {
+    const location = new URL(origin + path);
+    const startup = loadWebAuthStartup({ location, history: {
+      replaceState(_state, _title, clean) { location.href = origin + clean; },
+    } });
+    assert.equal(location.href, origin + safe);
+    assert.equal(startup.initialHomeAuthHelp, null);
+    const result = startup.takeInitialWebAuthReturn();
+    assert.equal(result.code, null);
+    assert.equal(result.info.flow, null);
+    assert.equal(result.info.attempt, null);
+    assert.equal(flow.webAuthCode(origin + path), null);
+  }
+  for (const pathname of ['/', '//untrusted.example']) {
+    const denied = new URL(origin + pathname + '#' + fragment);
+    let replacement;
+    denied.replace = (clean) => { replacement = clean; };
+    const startup = loadWebAuthStartup({ location: denied, history: { replaceState() { throw new Error('History unavailable'); } } });
+    assert.equal(replacement, origin + pathname);
+    assert.equal(startup.initialHomeAuthHelp, null);
+    assert.equal(startup.takeInitialWebAuthReturn().code, null);
+  }
+});
+
+test('an expired GoTrue email link can offer a fresh invitation without identifying the email', () => {
+  const path = '/#error=access_denied&error_code=otp_expired&error_description=Private+fixture%40example.test';
+  const origin = 'https://example.test';
+  const location = new URL(origin + path);
+  const startup = loadWebAuthStartup({ location, history: {
+    replaceState(_state, _title, clean) { location.href = origin + clean; },
+  } });
+  assert.equal(location.href, origin + '/');
+  assert.equal(startup.initialHomeAuthHelp, 'expired-email-link');
+  assert.deepEqual(startup.takeInitialWebAuthReturn(), {
+    info: { flow: null, attempt: null, hasCode: false, hasTokens: false, hasError: true },
+    code: null, help: 'expired-email-link',
+  });
+});
+
 test('early web Welcome requires a bare original root and readable empty sign-in storage', () => {
   const origin = 'https://example.test';
   function start(path = '/', localKeys = [], tabKeys = []) {

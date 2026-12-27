@@ -3045,6 +3045,36 @@ test('a failed legacy Home link shows a safe retry only for the matching browser
   assert.doesNotMatch(page(), /This link didn’t work/);
 });
 
+test('Home shows account invitation setup without exposing the address or switching a reader', () => {
+  const auth = { session: null, linkError: 'untrusted access token and private@example.test' };
+  const startup = { canShowWelcomeWhileOpening: unexpected, startedWithHomeAuthReturn: true, initialHomeAuthHelp: 'account-invite' };
+  const { default: Home } = loadRoute('app/index.tsx', {
+    '../lib/webAuthStartup': startup, '../components/BrandMark': { MinteaMark: unexpected },
+    '../components/auth/VerificationExit': { PendingVerification: unexpected },
+    'expo-router': { Redirect: unexpected, useFocusEffect: empty },
+    'react-native': { Platform: { OS: 'web' } },
+    '../lib/supabase': { isSupabaseConfigured: true },
+    '../lib/auth': { useAuth: () => auth }, '../components/ui': { Loading: ({ label }) => label },
+    '../components/auth/FinishSignIn': { FinishSignIn: unexpected },
+    '../components/SetupScreen': { SetupScreen: unexpected },
+    '../components/landing/LandingPage': { LandingPage: loadLanding() },
+  });
+  const notice = () => renderToStaticMarkup(createElement(Home)).match(/<div[^>]*mt-link-notice[\s\S]*?<\/div>/)?.[0] ?? '';
+  assert.match(notice(), /Set up a Mintea password.*email that received the invitation.*in this browser/);
+  assert.match(notice(), /href="\/forgot-password\?setup=account-invite"[^>]*>Open Forgot password/);
+  assert.doesNotMatch(notice(), /private@example|untrusted|invitation accepted|family\/accept/i);
+  auth.session = { user: { email: 'existing@example.test' } };
+  assert.match(notice(), /You’re signed in.*private browser window.*Continue to your account/);
+  assert.doesNotMatch(notice(), /href="\/forgot-password|existing@example|switch-account/);
+  auth.session = null;
+  auth.signInRestore = { status: 'unavailable' };
+  assert.equal(notice(), '');
+  auth.signInRestore = null;
+  startup.initialHomeAuthHelp = 'expired-email-link';
+  assert.match(notice(), /This link didn’t work.*ask the sender for a new invitation/);
+  assert.doesNotMatch(notice(), /setup=account-invite/);
+});
+
 test('Home keeps an interrupted browser sign-out visible and sends the reader back to the gated app', () => {
   const LandingPage = loadLanding();
   const auth = { session: {}, verificationExit: 'failed', isSigningOut: false };

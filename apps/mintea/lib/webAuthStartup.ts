@@ -1,4 +1,4 @@
-import { cleanAuthReturn, readAuthReturn, webAuthCode } from './authFlow';
+import { cleanAuthReturn, readAuthReturn, webAccountInvitationReturn, webAuthCode } from './authFlow';
 import { SIGN_IN_EMAIL_CHANGE_PATH } from './signInEmailChange';
 
 function captureWebAuthReturn(browser: Pick<Window, 'location' | 'history'>) {
@@ -9,11 +9,28 @@ function captureWebAuthReturn(browser: Pick<Window, 'location' | 'history'>) {
     return null;
   }
   const href = location.href;
+  const invitation = webAccountInvitationReturn(href);
   const info = readAuthReturn(href);
-  if (!info.hasCode && !info.hasTokens && !info.hasError) return null;
+  if (!invitation && !info.hasCode && !info.hasTokens && !info.hasError) return null;
 
-  const scrubbed = replaceAddress(history, cleanAuthReturn(href));
-  return { info, code: scrubbed ? webAuthCode(href) : null };
+  const fragment = new URLSearchParams(location.hash.slice(1));
+  const errors = [...new URLSearchParams(location.search).getAll('error_code'), ...fragment.getAll('error_code')];
+  const expiredHomeEmailLink = location.pathname === '/' && !info.flow && !info.hasCode && !info.hasTokens &&
+    errors.length === 1 && errors[0] === 'otp_expired';
+  // An invitation-shaped return cannot supply navigation context or a signed-in reader.
+  const clean = invitation || expiredHomeEmailLink ? location.pathname : cleanAuthReturn(href);
+  const address = clean.startsWith('//') ? location.origin + clean : clean;
+  const scrubbed = replaceAddress(history, address);
+  if (!scrubbed && invitation) {
+    try { location.replace(location.origin + location.pathname); } catch { /* The browser may deny navigation as well. */ }
+  }
+  const help = scrubbed && invitation === 'instructions' ? 'account-invite'
+    : scrubbed && expiredHomeEmailLink ? 'expired-email-link' : null;
+  return {
+    info: invitation ? { ...info, flow: null, attempt: null } : info,
+    code: scrubbed && !invitation ? webAuthCode(href) : null,
+    help,
+  } as const;
 }
 
 function replaceAddress(history: History, path: string) {
@@ -53,6 +70,7 @@ let initialWebReturn = typeof window !== 'undefined' && window.location && windo
 // The router sees a clean Home address even when it was originally a
 // callback. Keep only the entry type once Auth consumes the exchange.
 export const startedWithHomeAuthReturn = Boolean(initialWebReturn && window.location.pathname === '/');
+export const initialHomeAuthHelp = startedWithHomeAuthReturn ? initialWebReturn?.help ?? null : null;
 
 export function canShowWelcomeWhileOpening() {
   return startedAtFreshWelcome && !initialWebReturn && isFreshWelcome(window, true);

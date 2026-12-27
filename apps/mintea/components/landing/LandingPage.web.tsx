@@ -384,7 +384,7 @@ function focusLandingFragment() {
 
 export function LandingPage({ configured = true, isAuthenticated = false, interruptedSignOut = false, authPending = false, failedHomeLink }: {
   configured?: boolean; isAuthenticated?: boolean; interruptedSignOut?: boolean; authPending?: boolean;
-  failedHomeLink?: 'sign-in' | 'recovery' | null;
+  failedHomeLink?: 'sign-in' | 'recovery' | 'account-invite' | 'expired-email-link' | null;
 }) {
   const page = useRef<HTMLDivElement>(null);
   const headline = useRef<HTMLHeadingElement>(null);
@@ -560,9 +560,19 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
           <p className="mt-shell mt-exit-notice" role="alert">
             <strong>You’re still signed in.</strong> Finish signing out before sharing this browser.
           </p>
+        ) : showAccountActions && failedHomeLink === 'account-invite' ? (
+          <div className="mt-shell mt-link-notice" role="alert">
+            <p><strong>Set up a Mintea password.</strong>{signedIn
+              ? ' You’re signed in on this browser. In a private browser window, open Mintea and choose Sign in, then Forgot password. Enter the email that received the invitation and open the reset link in that same window.'
+              : ' Open Forgot password and enter the email that received the invitation. Request a reset link, then open it in this browser to choose a password.'}</p>
+            <p>If the invitation has expired, ask the sender for a new invitation.</p>
+            {signedIn ? <LandingLink href="/dashboard">Continue to your account</LandingLink>
+              : <LandingLink href="/forgot-password?setup=account-invite">Open Forgot password</LandingLink>}
+          </div>
         ) : showAccountActions && failedHomeLink ? (
           <div className="mt-shell mt-link-notice" role="alert">
             <p><strong>This link didn’t work.</strong>{signedIn ? ' You’re still signed in on this browser.' : ' It may have expired or already been used.'}</p>
+            {failedHomeLink === 'expired-email-link' ? <p>If you were invited to set up a Mintea account, ask the sender for a new invitation.</p> : null}
             {failedHomeLink === 'recovery' ? (
               signedIn
                 ? <LandingLink href="/reset-password">Review reset options</LandingLink>

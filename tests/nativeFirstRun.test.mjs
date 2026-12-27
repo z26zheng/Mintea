@@ -3065,3 +3065,39 @@ test('email-only Web sign-in offers password setup for existing Google users', a
   assert.match(ordinary.render(), /Reset your password/);
   assert.doesNotMatch(ordinary.render(), /Google password/);
 });
+
+
+test('web account invitation opens a blank manual reset form without reusing Family or sign-in context', async () => {
+  const resets = [];
+  const params = { setup: 'account-invite', resume: 'family-switch', status: 'switch-account', email: 'fragment@example.test' };
+  const request = view('app/(auth)/forgot-password.tsx', {
+    platform: 'web', params, auth: {
+      passwordResetDraft: 'previous@example.test', setPasswordResetDraft() {}, resumedInvite: 'previous-family-token',
+      requestPasswordReset: async (...args) => resets.push(args),
+    },
+  });
+  const setup = request.render();
+  assert.match(setup, /Set a Mintea password.*email that received the invitation.*in this browser/);
+  assert.doesNotMatch(setup, /fragment@example|previous@example|Family/);
+  assert.deepEqual(resets, []);
+  assert.equal(request.fields.get('Email address').value, '');
+  await request.actions.get('Send reset link').onPress();
+  assert.deepEqual(resets, []);
+  request.fields.get('Email address').onChangeText(' entered@example.test ');
+  request.render();
+  await request.actions.get('Send reset link').onPress();
+  assert.equal(resets.length, 1);
+  assert.deepEqual(resets[0].slice(0, 2), ['entered@example.test', null]);
+  assert.ok(resets[0][2] instanceof AbortSignal);
+  assert.match(request.render(), /Check your inbox.*in this browser/);
+  request.actions.get('Back to sign in').onPress();
+  assert.deepEqual(request.calls, [['dismissTo', { pathname: '/(auth)/sign-in' }]]);
+
+  const authenticated = view('app/(auth)/forgot-password.tsx', {
+    platform: 'web', params, auth: { session: { user: { id: 'reader', email: 'active@example.test' } },
+      requestPasswordReset: () => assert.fail('A saved sign-in cannot request an invitation reset') },
+  });
+  assert.doesNotMatch(authenticated.render(), /email that received the invitation/);
+  assert.equal(authenticated.fields.has('Email address'), false);
+  assert.equal(authenticated.actions.has('Send reset link'), false);
+});
