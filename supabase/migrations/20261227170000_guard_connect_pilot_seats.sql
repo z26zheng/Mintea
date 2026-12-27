@@ -59,6 +59,9 @@ create trigger connect_keep_policy_on_truncate before truncate on mintea_connect
 create function mintea_connect.record_retired_item()
 returns trigger language plpgsql set search_path = '' as $$
 begin
+  -- There is no pilot retention for households outside this policy. Keep
+  -- accounting for participants while paused, including during cleanup.
+  if not exists (select 1 from mintea_connect.policy) then return new; end if;
   insert into mintea_connect.retirements (household_id, item_digest, confirmed, observed_at)
   select scope.household_id, new.item_digest, new.provider_confirmed,
     coalesce(min(scope.provider_removed_at), clock_timestamp())
@@ -71,6 +74,7 @@ begin
     select request.household_id, null::timestamptz from public.plaid_exchange_requests request
     where request.environment = 'production' and sha256(convert_to(request.provider_item_id, 'UTF8')) = new.item_digest
   ) scope
+  join mintea_connect.policy participant on participant.household_id = scope.household_id
   group by scope.household_id
   on conflict do nothing;
   return new;
@@ -86,6 +90,7 @@ returns trigger language plpgsql set search_path = '' as $$
 begin
   if new.environment is distinct from 'production' or new.terminal_reason is distinct from 'provider_removed'
     or new.terminal_reason is not distinct from old.terminal_reason then return new; end if;
+  if not exists (select 1 from mintea_connect.policy where household_id = new.household_id) then return new; end if;
   insert into mintea_connect.retirements (household_id, item_digest, confirmed, observed_at)
     select new.household_id, removal.item_digest, true, new.closed_at
     from mintea_plaid_escrow.removed_items removal

@@ -106,3 +106,11 @@ local disconnect finalization is still pending. Reconcile provider-only exposure
 and older removals without scoped timestamps against provider records. Admission
 stops if the policy is paused, the window is unavailable, or local exposure
 exceeds reviewed carry plus charged exchanges.
+
+Removal evidence is scoped to households enrolled in the seat pilot,
+including while paused. At initial enrollment, reconcile all charges
+incurred before opt-in against the provider. Earlier disconnects can be
+absent locally. A private record can retain the household ID, one-way Item
+reference, confirmation status and timestamp after deletion. It stores no
+bank credentials, names, balances or transaction history. Verify retention,
+access and final disposal before accepting participants.

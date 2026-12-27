@@ -566,6 +566,8 @@ test('public account deletion explains support for lockouts and records that may
   const retention = guideTopic('privacy', 'retention');
   assert.equal(guideResults('privacy', 'retention')[0], retention);
   assert.match(retention.paragraphs.join(' '), /Service logs and backups may retain information.*Copies you downloaded or shared/);
+  assert.match(retention.paragraphs.join(' '), /bank connection pilot.*provider charges.*after account deletion.*no bank passwords/);
+  assert.match(deletionSections.flatMap(({ paragraphs }) => paragraphs).join(' '), /bank connection pilot.*after deletion.*provider charges/);
   assert.match(deletionSections.flatMap(({ paragraphs }) => paragraphs).join(' '), /service logs, backups or records held by providers.*outside Mintea/);
   assert.match(publicContactCopy['delete-account'].description, /can’t sign in or finish the review.*email this address to request deletion/);
 });

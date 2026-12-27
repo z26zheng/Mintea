@@ -534,6 +534,7 @@ const privacy: readonly GuideTopic[] = [
     aliases: 'retention retained logs backups backup storage copies after deletion',
     paragraphs: [
       'Mintea keeps records you save for ongoing use, such as transactions and receipt files, in your account. How removal works depends on the record. The account deletion review tells you what Mintea will remove from its active systems and what the Family will keep.',
+      'If your household joins a bank connection pilot, Mintea keeps limited records of connection attempts and removals to track provider charges, even after account deletion. These can include a household ID, a reference to the connection, counts, dates and confirmation status. They contain no bank passwords, balances or transactions.',
       'Service logs and backups may retain information after it is removed from your account. Copies you downloaded or shared can remain where you saved or sent them. Outside services handle their own records under their policies. Use the Privacy contact for questions about retention or your personal data.',
     ],
   },

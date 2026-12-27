@@ -32,7 +32,11 @@ Verify both logins can be completed and confirm the cost of starting and
 finishing a connection. At the example rates, 118 possible additional
 charges fit both margin targets. The 2,000 extra charges possible if
 everyone connects at once would produce a loss. Keep paid enrollment
-closed until the cost and the server limits are verified.
+closed until the cost and the server limits are verified. The
+[private pilot guard](PLAID_PILOT_BUDGET.md#rehearse-the-private-connect-seat-guard)
+checks two bank slots against the provider billing period. It starts off.
+Purchases, automatic renewal, reserved completion of a started Link and
+provider reconciliation still require production verification.
 
 Size the first group from [available funding](roadmap/P14-pricing.md#start-with-a-funded-group).
 With the illustrative $600 monthly overhead, the 100-household case loses

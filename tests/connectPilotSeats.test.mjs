@@ -7,6 +7,28 @@ import { home, otherHome, owner, outsider, rows, scenario } from './support/hous
 const fingerprint = digit => digit.repeat(64);
 const paused = { phase: 'paused', claim_id: null };
 
+test('Connect keeps no additional removal records for a household outside the pilot', () =>
+  scenario(async db => {
+    await db.query("update households set plaid_environment = 'production' where id = $1", [home]);
+    const disconnect = async id => {
+      const [item] = await rows(db, `insert into public.plaid_items (household_id,owner_user_id,plaid_item_id,plaid_environment)
+        values ($1,$2,$3,'production') returning id`, [home, owner, id]);
+      await db.query("insert into public.plaid_item_secrets (item_id,access_token) values ($1,'fictional-grant')", [item.id]);
+      const [removal] = await rows(db, "select * from begin_plaid_disconnect($1,$2,$3,'keep')", [item.id, home, owner]);
+      const args = [item.id, home, owner, removal.attempt_id];
+      await db.query('select record_plaid_disconnect_provider($1,$2,$3,$4)', args);
+      await db.query('select finish_plaid_disconnect($1,$2,$3,$4)', args);
+    };
+    await disconnect('fixture-before-pilot');
+    await db.query('insert into mintea_connect.policy (household_id) values ($1)', [otherHome]);
+    await disconnect('fixture-outside-pilot');
+    assert.deepEqual(await rows(db, 'select * from mintea_connect.retirements'), []);
+    await db.query('insert into mintea_connect.policy (household_id) values ($1)', [home]);
+    await disconnect('fixture-paused-pilot');
+    assert.deepEqual(await rows(db, 'select household_id from mintea_connect.retirements where confirmed'),
+      [{ household_id: home }], 'only participating households keep removal evidence, including while paused');
+  }));
+
 test('Connect seats are an opt-in cap on fresh admissions while the pilot and escrow rules still apply', () =>
   scenario(async db => {
     const session = randomUUID();

@@ -88,6 +88,15 @@ checks can block deletion to protect other members' history. Test both cases
 and an interrupted deletion. Exports and files already shared outside Mintea
 remain under the control of whoever holds a copy.
 
+The bank pilot keeps private spending records to prevent repeated charges.
+Lifetime dispatch receipts contain a household identifier, action and receipt
+number. For households enrolled in the separate Connect limit, window counts
+and removal evidence can also survive deletion. The latter contains a
+household identifier, derived bank connection reference, confirmation status
+and timestamp. Confirm retention, access, lawful purpose and final disposal
+before opt-in. Verify the [pilot controls](../PLAID_PILOT_BUDGET.md) during
+deletion and confirm unrelated households create no Connect removal records.
+
 The Android build disables Android Auto Backup. Confirm the deployed
 retention periods and deletion behavior for hosted logs, database and
 storage backups, support email and provider records with the operators of

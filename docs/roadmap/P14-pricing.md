@@ -40,8 +40,9 @@ example, after using both, a household can disconnect at any time,
 repair an existing login or import a file. It can connect a different bank
 when a slot opens at the next reset. Show that date **before** disconnection.
 Reserve a slot for uncertain creations until reconciled. A repair keeping
-the same billable connection uses no new slot. The current pilot limits
-new requests separately and cannot enforce this paid allowance.
+the same billable connection uses no new slot. The private pilot can
+limit fresh exchanges for each reviewed period. A started Link still has
+no guaranteed slot and the pilot has no verified purchase entitlement.
 
 **Keep the offer on hold until both logins can actually connect.** The
 [separate cost check](#fund-new-bank-connections) covers attempts that may
@@ -407,9 +408,22 @@ a provider nor grants access.
    available when new work is paused. Record the review date in
    `connectionExposureReviewedOn` only after checking this evidence.
 
-The [current Plaid pilot](../PLAID_PILOT_BUDGET.md) retains its separate
-lifetime dispatch limits. A spreadsheet or a local exercise cannot
-demonstrate production enforcement.
+The [private Connect limit](../PLAID_PILOT_BUDGET.md#rehearse-the-private-connect-seat-guard)
+adds a two-slot check to the separately funded lifetime dispatch limits.
+It starts off. The operator records verified provider dates and carry after
+the cutoff. A fresh exchange reserves a slot, its provider unit and the
+exchange receipt together. Exact retries and cleanup still work when new
+activity is paused. Confirmed removals still count for their billing period.
+The server rejects unreviewed periods. Workers check the time left before
+making a new request.
+
+Before offering this to paying households, verify the entitlement and
+its expiry on the server. Reserve completion capacity for the specific
+household before opening Link, or block the start. A second reader can
+currently consume an available slot while the first reader is connecting.
+Reconcile uncertain requests and older provider charges before releasing
+capacity. Check timeouts around a real provider cutoff. Keep paid access
+off until these controls and funding have been verified together.
 
 ### Start with a funded group
 
