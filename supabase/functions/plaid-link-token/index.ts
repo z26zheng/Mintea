@@ -20,6 +20,7 @@ import {
   householdPlaidEnvironment,
   loadItemForCaller,
   requireCaller,
+  requireCallerSession,
 } from '../_shared/supabase.ts';
 
 type Body = {
@@ -142,10 +143,21 @@ Deno.serve(
       throw new HttpError(400, 'Invalid Plaid Link redirect URI');
     }
 
+    const newLiveLink = !body.itemId && linkEnvironment === 'production';
+    if (newLiveLink) {
+      const session = await requireCallerSession(req, caller);
+      req.signal.throwIfAborted();
+      const { data: reserved, error } = await caller.admin.rpc('claim_plaid_pilot_link', {
+        p_owner_id: caller.userId, p_household_id: caller.householdId, ...session,
+      });
+      if (error || reserved !== true) return plaidEnrollmentPausedResponse();
+    }
+
     const response = await plaid<LinkTokenCreateResponse>(
       '/link/token/create',
       { ...request, ...callback.plaid },
       linkEnvironment,
+      newLiveLink ? req.signal : undefined,
     );
 
     if (!response.link_token) {

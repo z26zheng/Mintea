@@ -26,7 +26,8 @@ const status = load('plaid-exchange/status.ts', { '../_shared/http.ts': http });
 const recovery = load('plaid-exchange/recovery.ts', { '../_shared/http.ts': http });
 const persist = load('plaid-exchange/persist.ts');
 
-function fixture(endpoint, { environment = 'production', readerId = owner, settings = {}, phase = 'exchange' } = {}) {
+function fixture(endpoint, { environment = 'production', readerId = owner, settings = {}, phase = 'fresh',
+  linkClaim = { data: true }, exchangeClaim = { data: { phase: 'paused', claim_id: null } }, linkFailure } = {}) {
   let route;
   const calls = [];
   const settingsRead = [];
@@ -42,6 +43,7 @@ function fixture(endpoint, { environment = 'production', readerId = owner, setti
     },
     plaid(path, body, scope) {
       calls.push({ path, body, scope });
+      if (linkFailure) return Promise.reject(linkFailure);
       return Promise.resolve({ link_token: 'synthetic-link', expiration: '2026-12-27T06:30:00Z' });
     },
     preparePlaidRequest() {
@@ -49,7 +51,6 @@ function fixture(endpoint, { environment = 'production', readerId = owner, setti
     },
   };
   const admin = {
-    auth: { getClaims: async () => ({ data: { claims: { sub: readerId, session_id: 'current-session', aal: 'aal1' } } }) },
     rpc(name, args) {
       calls.push({ name, args });
       const outcomes = {
@@ -58,8 +59,9 @@ function fixture(endpoint, { environment = 'production', readerId = owner, setti
         attach_plaid_exchange: { phase: 'saved', saved_item_id: itemId },
         finish_saved_plaid_exchange: [{ phase: 'saved', saved_item_id: itemId }],
       };
-      assert.ok(Object.hasOwn(outcomes, name));
-      const reply = { data: outcomes[name] };
+      assert.ok(Object.hasOwn(outcomes, name) || name === 'claim_plaid_pilot_link' || name === 'claim_plaid_pilot_exchange');
+      const reply = name === 'claim_plaid_pilot_link' ? linkClaim :
+        name === 'claim_plaid_pilot_exchange' ? exchangeClaim : { data: outcomes[name] };
       return Object.assign(Promise.resolve(reply), { single: async () => reply, abortSignal: async () => reply });
     },
   };
@@ -71,6 +73,7 @@ function fixture(endpoint, { environment = 'production', readerId = owner, setti
     '../_shared/plaidSetup.ts': { finishPlaidSetup: async () => { throw new Error('Missing synthetic provider keys'); } },
     '../_shared/supabase.ts': {
       requireCaller: async () => ({ admin, userId: readerId, householdId: 'current-household' }),
+      requireCallerSession: async () => ({ p_session_id: 'current-session', p_aal: 'aal1' }),
       householdPlaidEnvironment: async () => environment,
       loadItemForCaller: async (_caller, requestedId) => {
         if (requestedId !== itemId || readerId !== owner) throw new http.HttpError(404, 'Connection not found');
@@ -105,10 +108,28 @@ test('new production Link stays paused unless the verified caller matches the co
   }
   const allowed = fixture('link-token', { settings: pilot });
   assert.equal((await allowed.send({})).status, 200);
-  assert.equal(allowed.calls[0].path, '/link/token/create');
-  assert.equal(allowed.calls[0].scope, 'production');
-  assert.deepEqual(allowed.calls[0].body.user, { client_user_id: owner });
-  assert.deepEqual(allowed.calls[0].body.products, ['transactions']);
+  const [claim, dispatch] = allowed.calls;
+  assert.deepEqual(claim, { name: 'claim_plaid_pilot_link', args: {
+    p_owner_id: owner, p_household_id: 'current-household', p_session_id: 'current-session', p_aal: 'aal1',
+  } });
+  assert.equal(dispatch.path, '/link/token/create');
+  assert.equal(dispatch.scope, 'production');
+  assert.deepEqual(dispatch.body.user, { client_user_id: owner });
+  assert.deepEqual(dispatch.body.products, ['transactions']);
+});
+
+test('Production Link waits for a positive budget claim and does not retry a lost provider reply', async t => {
+  for (const linkClaim of [{ data: false }, { error: { code: 'PGRST202' } }, { data: null }]) {
+    const denied = fixture('link-token', { settings: pilot, linkClaim });
+    const reply = await denied.send({});
+    assert.equal(reply.status, 503);
+    assert.deepEqual(await reply.json(), pause);
+    assert.deepEqual(denied.calls.map(({ name }) => name), ['claim_plaid_pilot_link']);
+  }
+  t.mock.method(console, 'error', () => {});
+  const lost = fixture('link-token', { settings: pilot, linkFailure: new Error('Synthetic reply lost') });
+  assert.equal((await lost.send({})).status, 500);
+  assert.deepEqual(lost.calls.map(({ name, path }) => name ?? path), ['claim_plaid_pilot_link', '/link/token/create']);
 });
 
 test('Sandbox Link and owner-verified production repair do not consult the enrollment setting', async () => {
@@ -126,6 +147,8 @@ test('Sandbox Link and owner-verified production repair do not consult the enrol
   const wrongReader = fixture('link-token', { readerId: other });
   assert.equal((await wrongReader.send({ itemId })).status, 404);
   assert.deepEqual(wrongReader.calls, []);
+  assert.equal((await repair.send({ itemId: 'not-a-saved-item' })).status, 404);
+  assert.equal(repair.calls.length, 1);
 });
 
 test('production exchange exposes the same pause and preserves status and saved authorization', async () => {
@@ -134,10 +157,15 @@ test('production exchange exposes the same pause and preserves status and saved 
   assert.equal(denied.status, 503);
   assert.equal(denied.headers.get('Cache-Control'), 'private, no-store');
   assert.deepEqual(await denied.json(), pause);
-  assert.deepEqual(closed.calls.map(({ name }) => name), ['begin_plaid_exchange', 'close_plaid_exchange_without_grant']);
-  const [begin, close] = closed.calls.map(({ args }) => args);
-  assert.equal(close.p_fingerprint, begin.p_fingerprint);
-  assert.equal(close.p_reason, 'not_dispatched');
+  assert.deepEqual(closed.calls.map(({ name }) => name), ['begin_plaid_exchange']);
+  for (const exchangeClaim of [{ data: { phase: 'paused', claim_id: null } }, { error: { code: 'PGRST202' } }]) {
+    const exhausted = fixture('exchange', { settings: pilot, exchangeClaim });
+    const reply = await exhausted.send({ publicToken: 'synthetic-outstanding-public-token' });
+    assert.equal(reply.status, 503);
+    assert.deepEqual(await reply.json(), pause);
+    assert.deepEqual(exhausted.calls.map(({ name }) => name), ['begin_plaid_exchange', 'claim_plaid_pilot_exchange']);
+    assert.deepEqual(exhausted.calls[0].args, exhausted.calls[1].args);
+  }
 
   const existing = fixture('exchange', { phase: 'resume' });
   assert.deepEqual(await (await existing.send({ action: 'status' })).json(), { status: 'uncertain' });

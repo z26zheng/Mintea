@@ -47,10 +47,17 @@ export async function beginOrResumeExchange(
   const stopped = () => new HttpError(409, 'This bank connection attempt was cancelled.');
   if (signal.aborted) throw stopped();
 
-  const { data: claim, error: claimError } = await admin.rpc('begin_plaid_exchange', {
-    ...scope, p_fingerprint: fingerprint,
-  }).single<Claim>();
-  if (claimError || !claim) throw new HttpError(409, 'Could not start linking this bank in your current household.');
+  const args = { ...scope, p_fingerprint: fingerprint };
+  const { data: initial, error: claimError } = await admin.rpc('begin_plaid_exchange', args).single<Claim>();
+  if (claimError || !initial) throw new HttpError(409, 'Could not start linking this bank in your current household.');
+  let claim = initial;
+  if (scope.p_environment === 'production' && initial.phase === 'fresh') {
+    if (signal.aborted) throw stopped();
+    if (!permitsEnrollment(scope.p_environment, scope.p_owner_id)) throw new PlaidEnrollmentPaused();
+    const { data: reserved, error } = await admin.rpc('claim_plaid_pilot_exchange', args).single<Claim>();
+    if (error || !reserved || reserved.phase === 'paused') throw new PlaidEnrollmentPaused();
+    claim = reserved;
+  }
   if (claim.phase === 'busy') throw new HttpError(409, 'This bank is already being linked. Try again shortly.');
   if (!claim.claim_id || (claim.phase !== 'exchange' && claim.phase !== 'resume')) {
     throw new HttpError(409, 'Review Bank connections before trying to link this bank again.');
@@ -68,9 +75,9 @@ export async function beginOrResumeExchange(
     await close('not_dispatched');
     throw stopped();
   }
-  if (!permitsEnrollment(scope.p_environment, scope.p_owner_id)) {
-    // The database only returns 'exchange' for a fresh lease. With no call
-    // sent, this lease can close without changing any prior authorization.
+  if (scope.p_environment === 'production' && initial.phase === 'exchange') {
+    // An older database can grant an unbudgeted production lease. Close it
+    // without dispatching, even when the Edge pilot setting is enabled.
     await close('not_dispatched');
     throw new PlaidEnrollmentPaused();
   }

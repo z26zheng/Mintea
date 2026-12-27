@@ -13,12 +13,12 @@ const grant = { item_id: 'synthetic-item', access_token: 'synthetic-grant' };
 const providerError = (status: number, code: string, requestId: string | undefined = 'provider-fixture') =>
   new PlaidApiError(status, { error_type: 'INVALID_INPUT', error_code: code, request_id: requestId });
 
-function fixture({ prepareError, dispatchError, cancelAfterClaim = false, cancelBeforeClaim = false, phase = 'exchange',
-  stageFailures = 0, exchangeScope = scope, permitsEnrollment, closeResult = true }: {
+function fixture({ prepareError, dispatchError, cancelAfterClaim = false, cancelBeforeClaim = false, phase,
+  stageFailures = 0, exchangeScope = scope, permitsEnrollment, closeResult = true, pilotPhase = 'exchange', lostPilotClaim = false }: {
   prepareError?: Error; dispatchError?: Error; cancelAfterClaim?: boolean; cancelBeforeClaim?: boolean;
   phase?: string; stageFailures?: number; exchangeScope?: ExchangeScope;
   permitsEnrollment?: (environment: ExchangeScope['p_environment'], ownerId: string) => boolean;
-  closeResult?: boolean;
+  closeResult?: boolean; pilotPhase?: string; lostPilotClaim?: boolean;
 } = {}) {
   const calls: Array<[string, unknown]> = [];
   const controller = new AbortController();
@@ -30,8 +30,13 @@ function fixture({ prepareError, dispatchError, cancelAfterClaim = false, cancel
       calls.push([name, JSON.parse(String(options?.body))]);
       switch (name) {
         case 'begin_plaid_exchange':
+          if (exchangeScope.p_environment === 'sandbox' && cancelAfterClaim) controller.abort();
+          return Promise.resolve(Response.json({ phase: phase ?? (exchangeScope.p_environment === 'sandbox' ? 'exchange' : 'fresh'),
+            claim_id: 'synthetic-exchange' }));
+        case 'claim_plaid_pilot_exchange':
           if (cancelAfterClaim) controller.abort();
-          return Promise.resolve(Response.json({ phase, claim_id: 'synthetic-exchange' }));
+          return Promise.resolve(lostPilotClaim ? Response.json({ code: '57014' }, { status: 503 }) :
+            Response.json({ phase: pilotPhase, claim_id: 'synthetic-exchange' }));
         case 'stage_plaid_exchange':
           return Promise.resolve(stageFailures-- > 0 ? Response.json({ code: '57014' }, { status: 503 }) : Response.json(true));
         case 'close_plaid_exchange_without_grant':
@@ -106,16 +111,20 @@ Deno.test('a lost stage response retries just the database write and does not re
   assert.deepEqual(names(existing.calls), ['prepare', 'begin_plaid_exchange']);
 });
 
-Deno.test('paused live exchange closes only the fresh claim and never loads provider credentials', async () => {
+Deno.test('paused live exchange never obtains a lease or loads provider credentials', async () => {
   const live = { ...scope, p_environment: 'production' } as const;
   const paused = fixture({ exchangeScope: live, permitsEnrollment: () => false, prepareError: new Error('missing key') });
   await assert.rejects(paused.run(), PlaidEnrollmentPaused);
-  assert.deepEqual(names(paused.calls), ['begin_plaid_exchange', 'close_plaid_exchange_without_grant']);
-  assert.deepEqual(paused.calls[1][1], {
-    p_owner_id: live.p_owner_id, p_attempt_id: 'synthetic-exchange', p_reason: 'not_dispatched',
-    p_fingerprint: (paused.calls[0][1] as { p_fingerprint: string }).p_fingerprint,
-  });
-  const unconfirmed = fixture({ exchangeScope: live, permitsEnrollment: () => false, closeResult: false });
+  assert.deepEqual(names(paused.calls), ['begin_plaid_exchange']);
+  for (const result of [{ pilotPhase: 'paused' }, { lostPilotClaim: true }]) {
+    const exhausted = fixture({ ...result, exchangeScope: live, permitsEnrollment: () => true });
+    await assert.rejects(exhausted.run(), PlaidEnrollmentPaused);
+    assert.deepEqual(names(exhausted.calls), ['begin_plaid_exchange', 'claim_plaid_pilot_exchange']);
+  }
+  const oldDatabase = fixture({ exchangeScope: live, permitsEnrollment: () => true, phase: 'exchange' });
+  await assert.rejects(oldDatabase.run(), PlaidEnrollmentPaused);
+  assert.deepEqual(names(oldDatabase.calls), ['begin_plaid_exchange', 'close_plaid_exchange_without_grant']);
+  const unconfirmed = fixture({ exchangeScope: live, phase: 'exchange', closeResult: false });
   await assert.rejects(unconfirmed.run(), (error: unknown) => isStatus(503)(error) && !(error instanceof PlaidEnrollmentPaused));
   assert.deepEqual(names(unconfirmed.calls), ['begin_plaid_exchange', 'close_plaid_exchange_without_grant']);
 });
@@ -143,12 +152,20 @@ Deno.test('an admitted live exchange dispatches once and preserves an in-flight 
   }
   const worker = fixture({ exchangeScope: live, permitsEnrollment });
   await worker.run();
-  assert.deepEqual(names(worker.calls), ['begin_plaid_exchange', 'prepare', 'dispatch', 'stage_plaid_exchange']);
+  assert.deepEqual(names(worker.calls), ['begin_plaid_exchange', 'claim_plaid_pilot_exchange', 'prepare', 'dispatch', 'stage_plaid_exchange']);
   assert.equal(admissions, 1);
 
   const failed = fixture({ exchangeScope: live, permitsEnrollment: () => true, prepareError: new Error('missing key') });
   await assert.rejects(failed.run(), isStatus(503));
-  assert.deepEqual(names(failed.calls), ['begin_plaid_exchange', 'prepare', 'close_plaid_exchange_without_grant']);
+  assert.deepEqual(names(failed.calls), ['begin_plaid_exchange', 'claim_plaid_pilot_exchange', 'prepare', 'close_plaid_exchange_without_grant']);
+
+  const lost = fixture({ exchangeScope: live, permitsEnrollment: () => true, dispatchError: new Error('fixture response lost') });
+  await assert.rejects(lost.run(), isStatus(503));
+  assert.deepEqual(names(lost.calls), ['begin_plaid_exchange', 'claim_plaid_pilot_exchange', 'prepare', 'dispatch']);
+
+  const canceled = fixture({ exchangeScope: live, permitsEnrollment: () => true, cancelAfterClaim: true });
+  await assert.rejects(canceled.run(), isStatus(409));
+  assert.deepEqual(names(canceled.calls), ['begin_plaid_exchange', 'claim_plaid_pilot_exchange', 'close_plaid_exchange_without_grant']);
 });
 
 Deno.test('a bank disconnection needs explicit provider confirmation', async () => {

@@ -1,7 +1,7 @@
 /** Exchange a single-use Plaid token and keep partial account setup recoverable. */
 import { handler, json, readJson, HttpError } from '../_shared/http.ts';
 import { PlaidEnrollmentPaused, plaidEnrollmentPausedResponse } from '../_shared/plaidEnrollment.ts';
-import { householdPlaidEnvironment, loadItemForCaller, requireCaller } from '../_shared/supabase.ts';
+import { householdPlaidEnvironment, loadItemForCaller, requireCaller, requireCallerSession } from '../_shared/supabase.ts';
 import { finishPlaidSetup } from '../_shared/plaidSetup.ts';
 import { beginOrResumeExchange } from './exchange.ts';
 import { recoverSavedAuthorization, recoveryAction } from './recovery.ts';
@@ -17,21 +17,16 @@ Deno.serve(handler(async (req) => {
   const statusRequest = !recovery && isExchangeStatusRequest(body);
   if (req.method !== 'POST') throw new HttpError(405, 'Use POST.');
 
-  const bearer = req.headers.get('Authorization')!.slice(7);
-  const { data, error } = await caller.admin.auth.getClaims(bearer);
-  const claims = data?.claims;
-  if (error || claims?.sub !== caller.userId || !claims.session_id || !claims.aal) {
-    throw new HttpError(401, 'Verify your sign-in.');
-  }
+  const session = await requireCallerSession(req, caller);
   if (recovery) {
     return recoverSavedAuthorization(caller.admin, {
       p_owner_id: caller.userId, p_household_id: caller.householdId, p_environment: await householdPlaidEnvironment(caller),
-      p_session_id: claims.session_id, p_aal: claims.aal,
+      ...session,
     }, recovery, req.signal);
   }
   if (statusRequest) {
     const environment = await householdPlaidEnvironment(caller);
-    const status = await readExchangeStatus(caller, environment, claims.session_id, claims.aal);
+    const status = await readExchangeStatus(caller, environment, session.p_session_id, session.p_aal);
     const response = json({ status });
     response.headers.set('Cache-Control', 'private, no-store');
     return response;
@@ -48,7 +43,7 @@ Deno.serve(handler(async (req) => {
   const environment = await householdPlaidEnvironment(caller);
   const scope = {
     p_owner_id: caller.userId, p_household_id: caller.householdId, p_environment: environment,
-    p_session_id: claims.session_id, p_aal: claims.aal,
+    ...session,
   };
   let attempt;
   try {
