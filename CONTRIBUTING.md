@@ -189,10 +189,23 @@ Require email confirmation, turn off email autoconfirm and enable TOTP
 enrollment and verification on the disposable GoTrue instance. This fixture
 can submit a bare loopback `/auth/callback` in addition to Mintea's
 query-bearing signup return. Run the same command with
-`MINTEA_LOCAL_AUTH_MFA=1`. This checks enrollment, sign-in, renewal and
-sign-out during a delayed challenge. Keep the authenticator seed, codes
+`MINTEA_LOCAL_AUTH_MFA=1`. This checks enrollment, sign-in, renewal,
+sign-out during a delayed challenge and removal of a verified method.
+With security notices enabled, count one enrollment and two removal
+notices, one for a discarded setup and one for the verified method.
+Keep the authenticator seed, codes
 and all links inside the fixture. Stop and remove the fixture after each
 mode, including its database and temporary credentials.
+
+To rehearse a Supabase Auth invitation, invite only
+`mintea-invite@example.test` through the disposable instance with its
+loopback SMTP capture. Require confirmation, set the SMTP minimum interval
+to one second or less, and return both `link` and `to` for each captured
+action. Run the same command with `MINTEA_LOCAL_AUTH_INVITATION=1`. The
+test confirms that an invitation link cannot install a sign-in, requests a
+new password reset explicitly and checks the invited account and used link.
+Keep the administrator key inside the fixture. Family sharing uses a
+separate invitation and never requires this administrative operation.
 
 For an email address change, use a disposable local instance with signup
 confirmation enabled, email autoconfirm off, Secure Email Change on and

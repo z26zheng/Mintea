@@ -5,6 +5,7 @@
  * This mode requires email autoconfirm off, an empty SMTP capture queue, and
  * the fixture's minimum SMTP frequency set to 1 second or less.
  * Set MINTEA_LOCAL_AUTH_MFA=1 with signup confirmation required and TOTP enrollment and verification enabled.
+ * Set MINTEA_LOCAL_AUTH_INVITATION=1 with the isolated Auth invite described in CONTRIBUTING.md.
  * Set MINTEA_LOCAL_AUTH_EMAIL_CHANGE=1 to check secure email changes. That mode
  * also needs double confirmation and recipient addresses in SMTP capture.
  * Set MINTEA_LOCAL_AUTH_NATIVE=1 to rehearse native email returns with
@@ -171,6 +172,7 @@ function mountProvider({ client, storage, sdkSessionStorage, storageKey, href, m
     }, browser, env),
     './supabase': supabase,
     './authSession': authSession,
+    './deletionReceipt': { retireOtherDeletionReceipt: async () => {} },
     './authFlow': authFlow,
     './signInEmailChange': signInEmail,
     './webAuthStartup': loadModule(compileLib('webAuthStartup.ts'), {
@@ -271,8 +273,10 @@ async function untilState(view, predicate, description) {
 async function run() {
   check(process.env.MINTEA_LOCAL_AUTH_QA === '1', 'Set MINTEA_LOCAL_AUTH_QA=1 to run against your isolated GoTrue fixture.');
   const nativeMode = process.env.MINTEA_LOCAL_AUTH_NATIVE === '1';
-  const alternateModes = ['MINTEA_LOCAL_AUTH_MFA', 'MINTEA_LOCAL_AUTH_EMAIL_CHANGE', 'MINTEA_LOCAL_AUTH_CONFIRM_RESEND'];
-  check(!nativeMode || !alternateModes.some((mode) => process.env[mode] === '1'), 'Run the native email rehearsal separately from the other auth modes.');
+  const modes = ['MINTEA_LOCAL_AUTH_MFA', 'MINTEA_LOCAL_AUTH_EMAIL_CHANGE', 'MINTEA_LOCAL_AUTH_CONFIRM_RESEND',
+    'MINTEA_LOCAL_AUTH_NATIVE', 'MINTEA_LOCAL_AUTH_INVITATION'];
+  check(modes.filter((mode) => process.env[mode] === '1').length <= 1,
+    'Run each local email rehearsal separately from the other auth modes.');
   const local = loopback(process.env.MINTEA_LOCAL_AUTH_URL);
   check(local.href === local.origin + '/', 'MINTEA_LOCAL_AUTH_URL must be an origin without a path.');
   const mail = loopback(process.env.MINTEA_LOCAL_AUTH_MAIL_URL);
@@ -743,6 +747,50 @@ async function run() {
     }
   }
 
+  if (process.env.MINTEA_LOCAL_AUTH_INVITATION === '1') {
+    // An admin invitation has no originating PKCE attempt. Never redeem
+    // the supplied implicit credentials in the Mintea session.
+    const email = 'mintea-invite@example.test';
+    const invitation = await captureEmail(email);
+    check(invitation.searchParams.get('type') === 'invite', 'The capture queue should contain an Auth invitation.');
+    const returned = await verifyEmail(invitation);
+    const fragment = new URLSearchParams(returned.hash.slice(1));
+    check(fragment.get('type') === 'invite' && fragment.has('access_token') && fragment.has('refresh_token'),
+      'The invitation must exercise an implicit Auth return.');
+    const device = createDevice();
+    const view = mountProvider({ ...device, storageKey, href: returned.href, makeSdk, env });
+    let recovery;
+    try {
+      const start = await untilState(view, (state) => !state.isLoading,
+        'The invitation confirmation should finish opening.');
+      check(!start.session && !start.queryViewer && !device.shared.has(storageKey) &&
+        !view.location.hash && !view.location.search && !codeExchanges && !resetRequests,
+      'The invitation must be scrubbed without signing in or sending anything.');
+      await sleep(1100);
+      await start.requestPasswordReset(email);
+      const callback = await verifyEmail(await captureEmail(email));
+      view.dispose();
+      recovery = mountProvider({ ...device, storageKey, href: callback.href, makeSdk, env });
+      const setup = await untilState(recovery, (state) => state.isRecoveringPassword && state.mfaStatus === 'ready',
+        'The new user-requested recovery must open password setup.');
+      check(!setup.queryViewer && setup.session?.user.email === email && codeExchanges === 1 && resetRequests === 1,
+        'Password setup must use only the invitation recipient’s own new recovery request.');
+      const next = password();
+      await setup.updatePassword(next);
+      const login = await createDevice().client.auth.signInWithPassword({ email, password: next });
+      check(!login.error && login.data.user?.id === setup.session.user.id,
+        'The new password should sign in to the invited account.');
+      const used = await verifyEmail(invitation);
+      check(authFlow.readAuthReturn(used.href).hasError && !authFlow.readAuthReturn(used.href).hasTokens,
+        'A second visit must not return a new login.');
+    } finally {
+      recovery?.dispose();
+      view.dispose();
+    }
+    process.stdout.write('Passed local GoTrue invitation verification, private reset, same-user sign-in and used link rejection.\n');
+    return;
+  }
+
   if (nativeMode) {
     const native = nativeHarnessModules();
     await verifyNativeReturns('ios', native);
@@ -859,7 +907,28 @@ async function run() {
       release.resolve();
       delayed.dispose();
     }
-    process.stdout.write('Passed local GoTrue TOTP setup, discard, verification, sign-in, session renewal, and sign-out during a delayed challenge.\n');
+    // Exercise verified removal separately from discarding an unfinished
+    // setup. The capture fixture can count the two security notices.
+    const removal = createDevice();
+    const signedIn = await removal.client.auth.signInWithPassword(user);
+    check(!signedIn.error && signedIn.data.user?.id === original.user.id,
+      'The original reader should be able to sign back in before removing a method.');
+    const account = mountProvider({ ...removal, storageKey, href: base + '/security/mfa', makeSdk, env });
+    try {
+      const locked = await untilState(account, (state) => state.mfaStatus === 'required',
+        'The active method must still be required after signing out during a challenge.');
+      await sleep(30_200 - Date.now() % 30_000);
+      await locked.verifySignInAuthenticator(factorId, fixtureCode(), new AbortController().signal);
+      const verified = await untilState(account, (state) => state.mfaStatus === 'ready' && state.queryViewer === original.user.id,
+        'The original verified sign-in must be active before removing the authenticator.');
+      await verified.authenticatorSettings.remove(factorId);
+      check((await verified.authenticatorSettings.list()).length === 0,
+        'The verified factor should be gone after removing it in settings.');
+      await verified.signOut();
+    } finally {
+      account.dispose();
+    }
+    process.stdout.write('Passed local GoTrue TOTP setup, discard, verification, sign-in, session renewal, delayed challenge sign-out and verified removal.\n');
     return;
   }
 
