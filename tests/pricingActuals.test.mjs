@@ -180,6 +180,9 @@ test('bounds recognized revenue by service time and price for each cadence', () 
   // The term from February 28 ends on March 28, then a 31-day term starts.
   const marchTerms = [term(28, 27 * secondsPerDay), term(31, 4 * secondsPerDay)];
   assert.equal(aprilReview(closedFebruary, marchMonthly(546, marchTerms)).actualsPass, true);
+  // February 28 at 23:59:59 UTC−12 is March 1 at 11:59:59 UTC. A 28-day
+  // term starting then earns its entire $4.99 in March.
+  assert.equal(aprilReview(closedFebruary, marchMonthly(499, [term(28, 28 * secondsPerDay)])).actualsPass, true);
   assert.deepEqual(aprilReview(closedFebruary, marchMonthly(546, [term(28, 31 * secondsPerDay)])).blockers,
     ['month_2_invalid_cadence_term']);
   const partial = [term(28, 10 * 3600)];
@@ -440,6 +443,28 @@ test('overstated monthly revenue cannot turn two under-margin months into a pass
   ), { rolloutPass: false, blockers: ['actuals_month_1_invalid_cadence_term', 'actuals_month_2_invalid_cadence_term'] });
 });
 
+test('a 28-day February term cannot earn 29 full UTC days in March', () => {
+  const now = new Date('2027-04-12T00:00:00Z');
+  const month = (period, reconciledOn, grossCents, serviceDays, overheadCents) => withCadence({
+    period, reconciledOn, plan: pilotPlan, households: 1, payingHouseholds: 1, paidStarts: 0,
+    grossCents, storeFeesCents: 50, lossesCents: 7, providerCents: 40,
+    acquisitionCents: 0, serviceCents: 15, overheadCents,
+    providerUsage: { billedLogins: 1, billedCalls: 0, bankCents: 40 },
+    cash: { receivedCents: grossCents - 57, paidCents: 55 + overheadCents },
+  }, 'monthly', [term(28, serviceDays * secondsPerDay)]);
+  const february = month('2027-02', '2027-03-05', 499, 28, 280);
+  const reviewed = forecast({ ...pilotScenario, households: 100, paying: 100, fixedUsd: 3, annualPct: 0,
+    iosFeePct: 15, reserveBudgetUsd: 1000 }, now);
+  const run = (grossCents, serviceDays) => checkPricingRollout({
+    forecast: reviewed, actuals: { source: 'reconciled', plan: pilotPlan,
+      months: [february, month('2027-03', '2027-04-05', grossCents, serviceDays, 300)] },
+  }, now);
+
+  // The extra revenue would lift the reported margin past 20% on $4.12 of expenses.
+  assert.deepEqual(run(516, 29), { rolloutPass: false, blockers: ['actuals_month_2_invalid_cadence_term'] });
+  assert.deepEqual(run(499, 28), { rolloutPass: false, blockers: ['actuals_month_2_below_margin'] });
+});
+
 test('overlapping term windows share one service allowance per household', () => {
   const now = new Date('2027-03-07T01:00:00Z');
   const january = {
@@ -455,17 +480,24 @@ test('overlapping term windows share one service allowance per household', () =>
     actuals: { source: 'reconciled', plan, months: [withCadence({ ...january, ...changes }, 'monthly', terms), february] },
   }, now);
 
-  // The 28-day and 29-day terms can cover at most the final three UTC days
-  // together, even with the billing time-zone allowance. Five reported days
+  // The 28-day and 29-day terms share the final two days and 14 hours of
+  // the UTC month, starting at January 30 midnight UTC+14. Five reported days
   // falsely put the month above the operating margin threshold.
   assert.deepEqual(run({ grossCents: 87 }, [term(28, 2 * secondsPerDay), term(29, 3 * secondsPerDay)]),
     { rolloutPass: false, blockers: ['actuals_month_1_invalid_cadence_term'] });
-  assert.deepEqual(run({ grossCents: 53 }, [term(28, 2 * secondsPerDay), term(29, secondsPerDay)]),
+  assert.deepEqual(run({ grossCents: 36 }, [term(28, secondsPerDay), term(29, secondsPerDay)]),
     { rolloutPass: false, blockers: ['actuals_month_1_below_margin'] });
 
   const clockVariant = { termSeconds: 28 * secondsPerDay + 3600, serviceSeconds: 1.5 * secondsPerDay };
   assert.deepEqual(run({ grossCents: 54, serviceCents: 1 }, [term(28, 1.5 * secondsPerDay), clockVariant]),
     { rolloutPass: false, blockers: ['actuals_month_1_invalid_cadence_term'] });
+
+  // A January 31 midnight renewal in UTC+14 contributes 38 UTC hours.
+  const atUtcBoundary = 38 * 3600;
+  assert.deepEqual(run({ grossCents: 29 }, [term(28, atUtcBoundary)]),
+    { rolloutPass: false, blockers: ['actuals_month_1_below_margin'] });
+  assert.deepEqual(run({ grossCents: 29 }, [term(28, atUtcBoundary + 1)]),
+    { rolloutPass: false, blockers: ['actuals_month_1_invalid_cadence_term', 'actuals_month_1_below_margin'] });
 
   // A December 31 term can serve January 1–30 before a January 31 renewal.
   assert.deepEqual(run({ grossCents: 500 }, [term(31, 30 * secondsPerDay), term(28, secondsPerDay)]),

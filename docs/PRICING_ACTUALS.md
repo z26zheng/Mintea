@@ -243,11 +243,14 @@ household counts or service seconds do not fit.
 
 `invalid_cadence_term` indicates that a duration or the claimed service time
 cannot fit a calendar term intersecting the reporting month. The calendar
-check allows month-end billing anchors, leap years, adjacent UTC dates and
-up to one hour for daylight changes. Duration groups within each billing
-cadence share the same hours when their possible dates overlap. A household
-cannot claim five days of service across two groups confined to the same
-three dates. The aggregate is a reasonableness check.
+check allows month-end billing anchors, leap years and up to one hour for
+daylight changes. Each local billing date can extend into its adjacent UTC
+dates within the UTC+14 and UTC−12 offset limits. For example, a 28-day
+monthly term starting in February cannot earn 29 full UTC days in March.
+Duration groups within each billing cadence share the same hours when their
+possible dates overlap. A household cannot claim five days of service across
+two groups confined to the same three dates. The aggregate is a reasonableness
+check.
 Keep charge-level records private and reconcile actual service windows,
 rounding and any atypical store extension or nonstandard offer against those
 records. Leave that month unverified if you cannot prepare a supported

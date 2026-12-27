@@ -9,6 +9,8 @@ const minimumMarginPct = 20n;
 const maxCents = 1_000_000_000_000;
 const secondsPerDay = 86_400;
 const secondsPerHour = 3_600;
+const maxHoursAheadOfUtc = 14;
+const maxHoursBehindUtc = 12;
 const cadenceMonths = { monthly: 1, annual: 12 };
 const cadenceNames = Object.keys(cadenceMonths);
 const cadenceFields = ['households', 'grossCents', 'terms'];
@@ -124,6 +126,7 @@ function possibleTermService(period, termMonths) {
   const start = new Date(monthStart);
   start.setUTCMonth(start.getUTCMonth() - termMonths, 0);
   const dayMs = secondsPerDay * 1000;
+  const hourMs = secondsPerHour * 1000;
   const coverage = new Map();
   for (; start <= monthEnd; start.setUTCDate(start.getUTCDate() + 1)) {
     const startMonthEnd = new Date(start);
@@ -135,10 +138,11 @@ function possibleTermService(period, termMonths) {
     const endMonthLastDay = end.getUTCDate();
     for (let anchor = startDay; anchor <= lastAnchor; anchor++) {
       end.setUTCDate(Math.min(anchor, endMonthLastDay));
-      // Any local billing time may land on the adjacent UTC date. Keep
-      // that allowance and bound the coverage within the reporting month.
-      const first = Math.max(monthStart.getTime(), start.getTime() - dayMs);
-      const last = Math.min(monthEnd.getTime(), end.getTime() + 2 * dayMs);
+      // A local billing date can start at UTC+14 or end at UTC−12.
+      // Bound both ends at the actual offset limits. Padding to whole UTC
+      // days would allow extra service before or after a term can be active.
+      const first = Math.max(monthStart.getTime(), start.getTime() - maxHoursAheadOfUtc * hourMs);
+      const last = Math.min(monthEnd.getTime(), end.getTime() + dayMs + maxHoursBehindUtc * hourMs);
       if (first >= last) continue;
       const duration = (end.getTime() - start.getTime()) / 1000;
       const prior = coverage.get(duration);
