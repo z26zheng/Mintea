@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { handoffNativePush, readNativePushReceipts } from '../_shared/expoPush.ts';
 import { HttpError, json, readJson } from '../_shared/http.ts';
 import { refreshNotificationConditions } from '../_shared/notificationEvaluation.ts';
+import { withServicePreflight } from '../_shared/servicePreflight.ts';
 import { serviceClient, type Caller } from '../_shared/supabase.ts';
 
 const PAGE_SIZE = 4;
@@ -54,7 +55,7 @@ async function checkReceipts(admin: Caller['admin'], accessToken: string) {
   return { checked: updates.length };
 }
 
-Deno.serve(async (request) => {
+Deno.serve(withServicePreflight(async (request) => {
   try {
     if (request.method !== 'POST') throw new HttpError(405, 'Use POST for native push dispatch');
     const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -110,4 +111,4 @@ Deno.serve(async (request) => {
     // Database/provider responses may contain credentials. Only emit a generic error.
     return json({ error: 'Could not run native push dispatch' }, 500);
   }
-});
+}));

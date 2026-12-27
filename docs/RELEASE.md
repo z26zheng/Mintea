@@ -873,8 +873,9 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    delivery require separate checks. [Export verification](../scripts/check-client-export.mjs)
 
    The readiness probe checks the anonymous version RPC before and after
-   15 Edge preflights, including
-   `simplefin-connect`. Each result must equal
+   all 17 Edge preflights. The push scheduler and email feedback handler
+   return the release header on an empty response without reading credentials,
+   processing an event or sending anything. Each result must equal
    `20261227030500@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs

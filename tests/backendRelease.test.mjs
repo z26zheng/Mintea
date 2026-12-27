@@ -269,6 +269,15 @@ test('the release check recognizes the changed SimpleFIN review and rejects over
     }
   }));
 
+test('each deployed Edge entry point has exactly one release probe', () => {
+  const directory = 'supabase/functions';
+  const functions = readdirSync(directory).filter((name) => existsSync(join(directory, name, 'index.ts')));
+  assert.deepEqual([...clientFunctions].sort(), functions.sort());
+  for (const name of ['notification-email-feedback', 'native-push-dispatch']) {
+    assert.match(readFileSync(join(directory, name, 'index.ts'), 'utf8'), /Deno\.serve\(withServicePreflight\(/);
+  }
+});
+
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
   assert.equal(release, creditSandboxRelease);
   const observed = [];
@@ -292,7 +301,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
     ? Response.json(release)
     : request(url, options)), false);
   assert.equal(markerReads, 2);
-  for (const stale of ['plaid-sync', 'plaid-webhook', 'delete-account', 'transaction-receipt', 'credit-report', 'savings-transfer-worker', 'simplefin-connect']) {
+  for (const stale of clientFunctions) {
     assert.equal(await ready(env, (url, options) => url.endsWith('/' + stale)
       ? new Response(null, { headers: { 'X-Mintea-Release': maintenanceVersion } })
       : request(url, options)), false);
@@ -557,7 +566,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         const shared = join(base, 'functions', '_shared');
         assert.ok(readFileSync(join(shared, 'release.ts'), 'utf8').includes(version));
         assert.ok(readFileSync(join(shared, 'http.ts'), 'utf8').includes("'X-Mintea-Release': workerRelease"));
-        for (const name of [...clientFunctions, 'notification-email-feedback', 'native-push-dispatch']) {
+        for (const name of clientFunctions) {
           const path = join('functions', name, 'index.ts');
           assert.deepEqual(readFileSync(join(base, path)), readFileSync(join('supabase', path)));
         }
