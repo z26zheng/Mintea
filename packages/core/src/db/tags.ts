@@ -46,9 +46,9 @@ export async function createTag(
     household_id: input.householdId,
     name: input.name,
     ...(input.color ? { color: input.color } : {}),
-  }).select().single();
+  }).select();
   if (signal) request = request.abortSignal(signal);
-  return unwrap(await request);
+  return unwrap(await request.single());
 }
 
 export async function updateTag(
