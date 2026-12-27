@@ -2453,6 +2453,7 @@ test('narrow Welcome balances text scaling with reachable account and demo contr
   assert.match(phone, /\.mintea-landing :is\(\.mt-green, \.mt-hero-secondary\) \{ min-height: 50px;/);
   assert.match(css, /\.mintea-landing :is\(\.mt-green, \.mt-hero-secondary\) \{ font-size: \.9375rem;/);
   assert.match(landscape, /\.mt-hero :is\(\.mt-green, \.mt-hero-secondary\) \{ min-height: 44px;/);
+  assert.match(smallPhone, /@container landing \(max-width: 27rem\) \{[\s\S]*?\.mt-actions\[data-entry-actions\] \{ display: grid; grid-template-columns: minmax\(0, \.94fr\) minmax\(0, 1\.06fr\);/);
   assert.match(smallPhone, /@container landing \(max-width: 22rem\) \{\s*\.mt-actions\[data-entry-actions\] \{ display: grid; grid-template-columns: minmax\(0, 1fr\);/);
   assert.match(css, /\.mintea-landing \.mt-hero-secondary:is\(:hover, :focus-visible\) \{[^}]*border-color: var\(--green\);/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.mintea-landing, \.mintea-landing \*[^}]*transition: none !important;[^}]*animation: none !important;[^}]*scroll-behavior: auto !important;/);
