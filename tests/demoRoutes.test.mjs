@@ -1424,6 +1424,7 @@ test('Free Help explains paused signups and links to the demo and free workflows
     });
     const html = renderToStaticMarkup(createElement(Guide, { kind: 'help' }));
     assert.match(html, /When signups are open, you can create a free account without a payment card/);
+    assert.match(html, /In Settings, open Household plan to see Connect availability/);
     assert.match(html, /Mintea Connect is a proposed U\.S\. paid plan.*Public enrollment is closed/);
     assert.ok(links.includes('/terms'));
     assert.equal(links.includes('/preview'), status === 'signed out');

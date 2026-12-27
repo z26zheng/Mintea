@@ -31,7 +31,7 @@ const help: readonly GuideTopic[] = [
   {
     id: 'pricing', group: 'Getting started', title: 'How much does Mintea cost?', exactMatchOnly: true,
     paragraphs: [
-      'You can use Mintea Free without a trial or recurring charge. When signups are open, you can create an account without a payment card. Manual accounts, statement imports, budgets, bills, savings goals, reports and data exports are included. In Settings, open Household plan to see Connect availability.',
+      'You can use Mintea Free without a trial or recurring charge. When signups are open, you can create a free account without a payment card. Manual accounts, statement imports, budgets, bills, savings goals, reports and data exports are included. In Settings, open Household plan to see Connect availability.',
       'You can record transactions, add memos and tags, create categories, split purchases and track net worth for free. Family members can sign in separately and choose which accounts to share.',
       'In Overview, choose Import statements or Add manual account. For a file, look for Download or Export transactions at your bank and choose CSV, OFX, QFX, QBO or CAMT.053. Pick the matching account or add a manual account, then review the entries before saving.',
       'To organize future entries, open a saved purchase or deposit in a private manual cash, bank or credit card account. Under Organize, choose Set up a rule. Rules fill missing details on matching manual entries and supported statement imports in that account.',
@@ -478,7 +478,7 @@ const privacy: readonly GuideTopic[] = [
     id: 'connect-billing-data', group: 'Data and services', title: 'What information would Mintea use for Connect billing?',
     aliases: 'connect Stripe RevenueCat privacy payment purchase billing subscription apple google store checkout pseudonymous',
     paragraphs: [
-      'Public enrollment for Mintea Connect is closed. If Connect is offered and you choose to subscribe on the web, you enter payment and billing details on Stripe’s hosted checkout. Mintea sends Stripe a billing identifier, checkout reference and plan. Mintea uses verified purchase and subscription information to manage access, reconcile payments and respond to billing requests.',
+      'Public enrollment for Mintea Connect is closed. If Connect is offered and you choose to subscribe on the web, Stripe’s hosted checkout asks for your contact and payment details, billing address and a U.S. shipping address to check eligibility and tax. Connect is a digital subscription. Nothing will be shipped. Mintea sends Stripe a billing identifier, checkout reference and plan. Mintea uses verified purchase and subscription information to manage access, reconcile payments and respond to billing requests.',
       'If you subscribe in the app, the App Store or Google Play handles your payment. RevenueCat uses a pseudonymous billing identifier and store purchase data to help Mintea verify the plan, renewals, expiration and refunds.',
       'Mintea keeps bank linking separate from billing. It does not send bank sign-in credentials, access tokens, balances or financial transaction history to Stripe, RevenueCat, Apple or Google for Connect billing. Billing providers handle their own records under their own policies.',
     ],
