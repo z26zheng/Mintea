@@ -1020,7 +1020,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           if (await sessionStorage.getItem(NATIVE_OAUTH_KEY) || !queued()) return false;
           const taskEpoch = authTask.getEpoch();
           const expected = link.kind === 'code' && !info.hasError && !info.hasTokens
-            ? await sessionForReturn(client, info).catch(() => false) : false;
+            ? await sessionForReturn(client, info).catch<false>(() => false) : false;
           if (!queued()) return false;
           if (link.kind !== 'code' || expected === false) {
             await finishLink(info, null, taskEpoch, expectedCallback);
