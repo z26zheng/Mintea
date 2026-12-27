@@ -302,6 +302,91 @@ function renderFree(input) {
     'Modeled funding requirement met. Review evidence and verify the spending limits separately.';
 }
 
+function applyOffer(terms) {
+  for (const [key, value] of Object.entries(terms)) controls.get(key).value = value;
+  render();
+}
+
+function compareOffers(input) {
+  const selected = connectOffers.find(({ terms }) => matchesOffer(input, terms));
+  get('bundles').hidden = !selected;
+  get('offerHint').textContent = selected ?
+    'Compare monthly operating results at full use in a 28-day month. Choose a limit to update the entire forecast.' :
+    'Custom forecast. Changing a reviewed offer can alter the cost of existing bank connections.';
+  if (!selected) {
+    get('offerDetail').textContent = 'Keep these terms for your calculations. The three pilot options require matching prices and billing limits.';
+    return;
+  }
+  for (const { terms, code } of connectOffers) {
+    const { includedItems: items, includedCalls: calls } = terms;
+    const button = get('offer' + items + calls);
+    const active = code === selected.code;
+    const label = items + ' logins · ' + calls + (calls === 1 ? ' request' : ' requests');
+    button.replaceChildren();
+    button.append(element('span', label));
+    button.setAttribute('aria-pressed', String(active));
+    button.disabled = input.avgItems > items || input.avgCalls > calls;
+    if (button.disabled) {
+      button.append(element('small', 'Entered usage exceeds this allowance.'));
+      button.onclick = null;
+      continue;
+    }
+    const choice = { ...withMarginFloor(input), ...terms };
+    const base = scenario(choice);
+    const stress = stressScenario(choice);
+    const result = element('b', money(stress.profitUsd));
+    result.className = positive(stress.profitUsd);
+    const need = base.targetPaying === null || stress.targetPaying === null ? null :
+      Math.max(base.targetPaying, stress.targetPaying);
+    button.append(result, element('small', (active ? 'Selected · ' : '') +
+      (need === null ? 'Margins out of reach' : count(need) + ' payers needed')));
+    button.onclick = () => applyOffer(terms);
+    if (active) {
+      get('offerDetail').textContent = money(input.monthlyUsd) + ' monthly or ' + money(input.annualUsd) +
+        ' annually per household. ' + (base.meetsTarget && stress.meetsTarget ?
+          'Both margin targets met at the entered volume.' : 'One or both margins fall short at this volume.') +
+        ' Cash required before payouts is ' + money(base.launchReserveUsd) + '.';
+    }
+  }
+}
+
+function compareCohorts(input) {
+  const group = get('sizes');
+  group.replaceChildren();
+  get('sizeNote').textContent = 'Compare monthly profit at ' + percent(100 * input.paying / input.households) +
+    ' paid adoption and ' + money(input.fixedUsd) + ' in fixed costs. Payer counts round down. Other commitments stay in place.';
+  const sizes = cohortSensitivity(input);
+  for (const cohort of sizes) {
+    const chosen = cohort.households === input.households;
+    const row = element('div');
+    row.className = chosen ? 'size chosen' : 'size';
+    row.setAttribute('role', 'listitem');
+    const label = element('strong', count(cohort.households));
+    label.append(element('small', count(cohort.paying) + ' paying' + (chosen ? ' · Current' : '')));
+    row.append(label);
+    for (const [name, amount, style] of [
+      ['Expected', cohort.profitUsd, positive(cohort.profitUsd)],
+      ['Heavy use', cohort.stressProfitUsd, positive(cohort.stressProfitUsd)],
+      ['Fixed limit', cohort.maximumFixedUsd, cohort.meetsMargins ? 'up' : 'down'],
+      ['Cash needed', cohort.launchReserveUsd, ''],
+    ]) {
+      const field = element('b');
+      field.className = style;
+      field.append(element('small', name), element('span', amount === null ? 'None' : money(amount)));
+      row.append(field);
+    }
+    group.append(row);
+  }
+  const first = sizes.find(c => c.households === 100);
+  const allPay = stressScenario({ ...input, households: 100, paying: 100 });
+  const fixed = first.maximumFixedUsd === null ?
+    'Even zero fixed overhead cannot deliver both margins.' :
+    'Both margins allow up to ' + money(first.maximumFixedUsd) + ' in monthly fixed costs.';
+  get('firstHundred').textContent = 'At 100 households with ' + count(first.paying) + ' paying, ' +
+    (first.meetsMargins ? 'the model meets both margins. ' : 'a pilot needs separate funding. ') + fixed +
+    (allPay.coversCosts ? '' : ' Even with all 100 paying, heavy use loses ' + money(-allPay.profitUsd) + ' a month.');
+}
+
 function ratesAndAlternatives(input, data) {
   const offer = pilotAllowance(input);
   const trial = get('trial');
@@ -360,6 +445,9 @@ function ratesAndAlternatives(input, data) {
     ' against a ' + stressPolicy.marginPct + '% target.';
   const comparisons = [
     ['Current assumptions', 'All included usage at the higher store fee.', data.stress],
+    ['Another $0.25 in support per payer', 'Five percent of payers need ten extra minutes at $30 per hour.',
+      input.extraSupportUsd <= fieldSpec('extraSupportUsd').max - 0.25 ?
+        stressScenario({ ...input, extraSupportUsd: Number((input.extraSupportUsd + 0.25).toFixed(4)) }) : null],
     ['One extra billed login', 'One replacement per paying household beyond the ceiling.',
       input.monthlyBillableItemsCap < fieldSpec('monthlyBillableItemsCap').max ?
         stressScenario({ ...input, monthlyBillableItemsCap: input.monthlyBillableItemsCap + 1 }) : null],
@@ -385,7 +473,7 @@ function ratesAndAlternatives(input, data) {
 
 function showPaidResults(visible) {
   get('noResult').hidden = visible;
-  for (const id of ['results', 'demandLink', 'ratesLink', 'costsLink']) get(id).hidden = !visible;
+  for (const id of ['results', 'offersLink', 'scaleLink', 'demandLink', 'ratesLink', 'costsLink']) get(id).hidden = !visible;
 }
 
 function render() {
@@ -443,6 +531,8 @@ function render() {
     'From ' + money(range.minimumUsd) + ' to ' + money(range.maximumUsd) + ' per year meets the ' +
     percent(range.minimumMarginPct) + ' expected and ' + percent(range.stressMarginPct) +
     ' heavy-use margin targets. Each price saves money over twelve monthly payments.';
+  compareOffers(input);
+  compareCohorts(input);
   ratesAndAlternatives(input, data);
   compareDemand(input, data);
   plot(input, data);

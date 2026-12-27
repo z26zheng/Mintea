@@ -1,11 +1,5 @@
 // USD, one calendar month, one subscription per household. No customer records.
 // The public example is invented. Keep contract prices and observed cohorts private.
-export const proposal = Object.freeze({
-  monthlyUsd: 4.99, annualUsd: 49.99, includedItems: 3, includedCalls: 2,
-  monthlyBillableItemsCap: 3, monthlyBillableCallsCap: 2,
-  minimumMarginPct: 20,
-});
-
 // These floors are release criteria. Scenario inputs can raise the expected
 // margin target but cannot reduce the protection against heavy use.
 export const stressPolicy = Object.freeze({ marginPct: 5, retainedMonths: 12 });
@@ -23,6 +17,8 @@ export const connectOffers = Object.freeze([[3, 2], [2, 2], [2, 1]].map(([logins
 export function matchesOffer(input, terms) {
   return Object.entries(terms).every(([key, value]) => input[key] === value);
 }
+
+export const proposal = Object.freeze({ ...connectOffers.at(-1).terms, minimumMarginPct: 20 });
 
 export const example = Object.freeze({
   households: 10000, paying: 1000, ...proposal,
@@ -251,6 +247,7 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
       room - items - floors.calls, room - floors.items - floors.calls];
   }, minimumCount);
   const available = beforeBank - revenue * target / basis;
+  const overheadRoom = available - bank + dollars(input.fixedUsd);
   const room = available - linked - max(floors.calls, refreshed);
   const atTarget = profit * basis >= revenue * target && revenue > 0n;
   const meetingCost = profit >= 0n;
@@ -286,6 +283,7 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
     profitUsd: display(profit), marginPct: revenue > 0n ? 100 * Number(profit) / Number(revenue) : null,
     perPaidNetUsd: display(net), perPaidBankUsd: display((itemRate * billableItems + callRate * calls) / basis),
     bankBudgetUsd: display(available), bankHeadroomUsd: display(available - bank),
+    maximumFixedUsd: revenue > 0n && overheadRoom >= 0n ? Number(overheadRoom / (scale / 100n)) / 100 : null,
     // Extra Items can consume unused shared or Item commitments, but
     // never the unspent portion of a separate live-call commitment.
     additionalItemsAtTarget: !atTarget || itemRate === 0n || freeBank ? null : Number(min(room / itemRate, n - paid)),
@@ -355,6 +353,28 @@ function stressScenario(input) {
 
 function withMarginFloor(input) {
   return { ...input, minimumMarginPct: Math.max(input.minimumMarginPct, proposal.minimumMarginPct) };
+}
+
+// Compare complete, alternative launch sizes at the same paying share.
+// Round new sales down to whole households and keep all fixed obligations.
+// Never infer demand from this comparison or reduce an existing cohort.
+export function cohortSensitivity(input) {
+  validateScenario(input);
+  if (costIssues(input).length) return [];
+  const sizes = [...new Set([100, 1000, 5000, 10000, input.households])].sort((a, b) => a - b);
+  return sizes.map(households => {
+    const paying = Number(BigInt(households) * BigInt(input.paying) / BigInt(input.households));
+    const plan = withMarginFloor({ ...input, households, paying });
+    const base = scenario(plan);
+    const stress = stressScenario(plan);
+    return {
+      households, paying, profitUsd: base.profitUsd, stressProfitUsd: stress.profitUsd,
+      launchReserveUsd: base.launchReserveUsd, reserveCovered: base.reserveCovered,
+      meetsMargins: base.meetsTarget && stress.meetsTarget,
+      maximumFixedUsd: base.maximumFixedUsd === null || stress.maximumFixedUsd === null ? null :
+        Math.min(base.maximumFixedUsd, stress.maximumFixedUsd),
+    };
+  });
 }
 
 // Check closed invoices at the observed volume before applying a rate to

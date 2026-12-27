@@ -282,8 +282,11 @@ of the extra login counts each scenario can sustain, at most one per free
 household. It excludes additional calls and replacement costs. Review those
 and reserve funding before offering any subsidy. Trial capacity is finite.
 
-The calculator opens on the richer three-login, two-request scenario.
-Select **Model 2 logins and 1 live request** to try the recommended pilot.
+The calculator and private template start with **two logins and one live
+request**. Under **Which bank allowance fits?**, choose any supported offer
+that covers measured use. Compare the short-month result, subscriber
+threshold and reserve. Custom prices or extra billing slots keep their own
+assumptions and disable the offer buttons.
 The report's `affordableLoginLimit` tests the largest allowance up to the
 entered proposal while preserving average billed use, live calls and extra
 replacement slots. This sensitivity analysis can include a single login.
@@ -292,6 +295,39 @@ It tests three logins and two requests, two and two, or two and one. It preserve
 measured use and never drops extra commitments from the billing ceilings.
 An unsupported custom offer gets no recommendation. Neither calculation
 verifies funding, contracts or demand.
+
+### Start with a funded group
+
+A small group can test usability and willingness to pay. Size that pilot
+from cash on hand. Use **Can the first 100 households cover costs?** in the
+calculator or `cohortSensitivity` in the private report. Compare complete
+launches at the same paid share, with sales rounded down to whole households.
+Keep fixed expenses, commitments and earlier obligations intact. Never use
+the smaller row to exclude existing users.
+
+With the example's 10% paid share and $600 per month of overhead, the
+two-login pilot needs separate funding well into the thousands of users.
+
+| Households | Paying | Expected result | Heavy use in 28 days | Maximum fixed costs per month | Cash before payouts |
+|---:|---:|---:|---:|---:|---:|
+| 100 | 10 | −$583.28 | −$591.61 | $6.47 | $1,881.70 |
+| 1,000 | 100 | −$432.84 | −$516.13 | $64.75 | $2,617.00 |
+| 5,000 | 500 | +$235.78 | −$180.65 | $323.75 | $5,885.00 |
+| 10,000 | 1,000 | +$1,071.55 | +$238.70 | $647.50 | $9,970.00 |
+
+The fixed limit rounds down to whole cents and preserves both margins.
+At 100 households even 100 subscribers would lose $480.13 in a short
+month at $600 fixed. If total fixed costs truly reached just $6 with ten
+subscribers, the example would earn $10.72 normally and $2.39 in the heavy
+month, requiring $99.70 before payouts. Include labor and compliance before
+using that assumption. A funded test can lose money. A profitable model
+can still lack cash to open.
+
+Begin with free manual tracking and imports under verified limits. Measure
+returning households and how many can cover their banks with two logins.
+Test descriptions with consent, without taking payment. Start a paid test
+only after the applicable release criteria pass, then verify actual results
+before expanding. Price and usage controls cannot replace a provider agreement.
 
 ### Test the effect on demand
 

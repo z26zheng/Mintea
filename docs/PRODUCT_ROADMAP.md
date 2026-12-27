@@ -21,6 +21,12 @@ balance request per month. Compare demand for a second request and a third
 login before choosing an allowance. Keep existing purchases on their
 verified terms if a future offer changes.
 
+Size the first group from [available funding](roadmap/P14-pricing.md#start-with-a-funded-group).
+With the illustrative $600 monthly overhead, the 100-household case loses
+money even with everyone paying. At 10% adoption the 5,000-household case
+earns money in an average month and loses money in the short month.
+Measure acquisition spend, paid starts and support time before expanding.
+
 Count replacements within the monthly billed login limit. Show the next
 available date before someone gives up a slot. The [calculator](roadmap/P14-pricing.md#what-the-numbers-mean)
 finds affordable bank rates and annual prices at a 20% expected margin

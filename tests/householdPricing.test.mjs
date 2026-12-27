@@ -8,8 +8,12 @@ import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { checkEconomics, checkFreeLaunch, freeReviewExample, freeScenarioId, reviewExample, scenarioId } from '../scripts/pricing/decision.mjs';
 import { affordableLoginLimit, annualPriceWindow, bankRateCeilings, compareSmallerPlan, evaluate, pilotAllowance,
-  evaluateFreeLaunch, example, freeExample, proposal, stressPolicy } from '../scripts/pricing/households.mjs';
+  cohortSensitivity, connectOffers, evaluateFreeLaunch, example as pilotExample, freeExample,
+  proposal, stressPolicy } from '../scripts/pricing/households.mjs';
 
+// Exercise the higher-risk, three-login offer throughout the original
+// comparison suite, including its downgrade to the recommended pilot.
+const example = Object.freeze({ ...pilotExample, ...connectOffers[0].terms });
 const day = new Date('2026-12-27T16:52:51Z');
 const reviews = Object.fromEntries(Object.keys(reviewExample).map(k => [k, '2026-12-27']));
 const viable = { ...example, paying: 2300, reserveBudgetUsd: 22343 };
@@ -19,7 +23,7 @@ function cli(mode, input) {
   });
 }
 
-test('the proposal discounts annual billing, covers the household and conserves the monthly ledger', () => {
+test('the three-login comparison discounts annual billing and conserves the monthly ledger', () => {
   const { base, full, stress, freeBank, noSales, annualSavingUsd, conversionPct } = evaluate(example);
   assert.equal(annualSavingUsd, 9.89);
   assert.equal(conversionPct, 10);
@@ -360,6 +364,47 @@ test('holding the price keeps replacement room, measured usage and live calls in
       if (limit.includedItems) assert.equal(limit.monthlyBillableItemsCap - limit.includedItems, extra);
     }
   }
+});
+
+test('the private template and calculator start on the supported two-login, one-request pilot', () => {
+  const input = JSON.parse(cli('--example').stdout);
+  assert.deepEqual(input.scenario, pilotExample);
+  assert.equal(pilotAllowance(input.scenario).code, 'connect-us-499-4999-2-logins-1-call');
+  assert.ok(cli('--html').stdout.includes('const initial = ' + JSON.stringify(input.scenario) + ';'));
+  const cohort = cohortSensitivity(pilotExample);
+  assert.deepEqual(cohort.map(r => [r.households, r.paying, r.maximumFixedUsd, r.launchReserveUsd, r.meetsMargins]), [
+    [100, 10, 6.47, 1881.7, false], [1000, 100, 64.75, 2617, false],
+    [5000, 500, 323.75, 5885, false], [10000, 1000, 647.5, 9970, true],
+  ]);
+  assert.equal(cohort[0].profitUsd.toFixed(2), '-583.28');
+  assert.equal(cohort[0].stressProfitUsd.toFixed(2), '-591.61');
+  assert.equal(cohort[2].profitUsd.toFixed(2), '235.78');
+  assert.equal(cohort[2].stressProfitUsd.toFixed(2), '-180.65');
+  assert.deepEqual(checkEconomics(pilotExample, {}, day).cohortSensitivity, cohort);
+  for (const row of cohort) {
+    const atLimit = { ...pilotExample, households: row.households, paying: row.paying, fixedUsd: row.maximumFixedUsd };
+    const passes = s => evaluate(s).base.meetsTarget && evaluate(s).stress.meetsTarget;
+    assert.equal(passes(atLimit), true);
+    assert.equal(passes({ ...atLimit, fixedUsd: Number((atLimit.fixedUsd + 0.01).toFixed(2)) }), false);
+  }
+});
+
+test('cohort examples floor demand, preserve commitments and keep funding separate from margin', () => {
+  const plan = { ...pilotExample, households: 250, paying: 22, extraSupportUsd: 0.1, additionalPaidStarts: 20,
+    reserveBudgetUsd: 3000, legacyItems: 65, minimumUsd: 100, extraBankInvoices: 1, pendingCostsUsd: 11 };
+  const rows = cohortSensitivity(plan);
+  assert.deepEqual(rows.map(r => [r.households, r.paying]), [[100, 8], [250, 22], [1000, 88], [5000, 440], [10000, 880]]);
+  assert.equal(rows[0].reserveCovered, true);
+  assert.equal(rows[0].meetsMargins, false);
+  assert.equal(rows[0].maximumFixedUsd, null);
+  for (const row of rows) {
+    const run = evaluate({ ...plan, households: row.households, paying: row.paying });
+    assert.equal(row.profitUsd, run.base.profitUsd);
+    assert.equal(row.stressProfitUsd, run.stress.profitUsd);
+    assert.equal(row.launchReserveUsd, run.base.launchReserveUsd);
+  }
+  assert.deepEqual(cohortSensitivity({ ...pilotExample, fixedUsd: 0 }), []);
+  assert.ok(cohortSensitivity({ ...pilotExample, paying: 0 }).every(r => r.maximumFixedUsd === null));
 });
 
 test('a smaller offer separates the release margin floor from expected profit parity', () => {
@@ -724,7 +769,7 @@ test('free launch CLI needs no prices, shows the reserve privately, and rejects 
 });
 
 test('the calculator preserves exact gate meaning in its displays and highlights invalid assumptions', () => {
-  const html = cli('--html').stdout;
+  const html = cli('--html-input', { scenario: example, evidence: {} }).stdout;
   const code = html.match(/<script type="module">([\s\S]+?)<\/script>/)[1];
   const fields = [];
   class Element {
@@ -766,6 +811,28 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   };
   const fullUse = () => get('scenarios').children.find(row => row.children[0].textContent === 'Full paid usage');
   const stressPoints = () => get('curve').children.find(el => el.getAttribute('class') === 'stress').getAttribute('points');
+  assert.equal(get('offer32').getAttribute('aria-pressed'), 'true');
+  get('offer21').onclick();
+  assert.equal(get('offer21').getAttribute('aria-pressed'), 'true');
+  assert.equal(get('offer21').children[1].textContent, '$238.70');
+  assert.equal(get('offer22').children[1].textContent, '$158.70');
+  assert.equal(get('offer32').children[1].textContent, '-$241.30');
+  assert.match(get('firstHundred').textContent, /10 paying.*\$6\.47.*\$480\.13/);
+  assert.equal(get('sizes').children.length, 4);
+  assert.match(get('offerDetail').textContent, /Both margin targets met.*\$9,970.00/);
+  set('extraSupportUsd', 0.25);
+  assert.equal(get('offer21').children[1].textContent, '-$11.30');
+  assert.match(get('offerDetail').textContent, /fall short.*\$10,720.00/);
+  get('offer22').onclick();
+  set('avgCalls', 1.5);
+  assert.equal(get('offer21').disabled, true);
+  assert.equal(get('offer21').onclick, null);
+  get('offer32').onclick();
+  assert.equal(field('extraSupportUsd').value, 0.25);
+  assert.equal(field('avgCalls').value, 1.5);
+  set('monthlyBillableItemsCap', 4);
+  assert.equal(get('bundles').hidden, true);
+  get('reset').handlers.get('click')();
   assert.match(get('freeFunding').textContent, /\$3,000.00 still to fund/);
   assert.match(get('allowance').textContent, /Test 2 logins and one live balance request.*\$238.70.*6.24%/);
   set('avgItems', 1);
@@ -869,10 +936,12 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.equal(get('itemCeiling').textContent, '$0.2558');
   assert.equal(get('callCeiling').textContent, 'No rate fits');
   assert.match(get('sponsorship').textContent, /No additional free bank logins/);
-  assert.equal(get('comparisons').children.length, 4);
+  assert.equal(get('comparisons').children.length, 5);
   set('iosFeePct', 0);
   assert.equal(get('results').hidden, true);
   assert.equal(get('demandLink').hidden, true);
+  assert.equal(get('offersLink').hidden, true);
+  assert.equal(get('scaleLink').hidden, true);
   assert.equal(get('ratesLink').hidden, true);
   assert.equal(get('costsLink').hidden, true);
   assert.equal(get('freeResults').hidden, false);
@@ -883,7 +952,7 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.equal(get('demandLink').hidden, false);
   assert.equal(get('callCeiling').textContent, '$0.1505');
   assert.match(get('sponsorship').textContent, /352 extra bank logins/);
-  assert.equal(get('comparisons').children.length, 3);
+  assert.equal(get('comparisons').children.length, 4);
   set('paying', 0);
   assert.match(get('annualWindow').textContent, /Enter a paid household count/);
   get('reset').handlers.get('click')();

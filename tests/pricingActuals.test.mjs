@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { checkPricingRollout, evaluatePricingActuals } from '../scripts/pricing-actuals.mjs';
 import { checkEconomics, reviewExample, scenarioId } from '../scripts/pricing/decision.mjs';
-import { example } from '../scripts/pricing/households.mjs';
+import { connectOffers, example } from '../scripts/pricing/households.mjs';
 
 const day = new Date('2027-01-07T01:00:00Z');
 const twoLoginPlan = 'connect-us-499-4999-2-logins-2-calls';
@@ -283,7 +283,7 @@ const script = fileURLToPath(new URL('../scripts/pricing-actuals.mjs', import.me
 const cli = (mode, input) => spawnSync(process.execPath, [script, mode], { input, encoding: 'utf8' });
 
 function forecast(changes = {}, now = day) {
-  const scenario = { ...example, paying: 2300, reserveBudgetUsd: 30000, ...changes };
+  const scenario = { ...example, ...connectOffers[0].terms, paying: 2300, reserveBudgetUsd: 30000, ...changes };
   const evidence = Object.fromEntries(Object.keys(reviewExample).map(key => [key, now.toISOString().slice(0, 10)]));
   evidence.reviewedScenario = scenarioId(scenario);
   return { scenario, evidence };

@@ -76,6 +76,30 @@ input[type=range] { padding:4px 0; accent-color:var(--green); cursor:pointer }
 .insight div { padding:14px; background:#f3f7f3; border-radius:14px; min-width:0 }
 .insight b { display:block; font-size:21px; letter-spacing:-.03em; line-height:1.25; overflow-wrap:anywhere; margin:4px 0 }
 .insight b.down { font-size:17px }
+.bundles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:16px }
+.bundles button { display:grid; align-content:start; gap:4px; padding:13px; border:1px solid #c8d9ce; border-radius:15px; text-align:left; background:#fff; color:var(--ink); overflow-wrap:anywhere }
+.bundles button:hover:enabled { background:#f2f9f3 }
+.bundles button[aria-pressed=true] { border-color:var(--green); box-shadow:inset 0 0 0 1px var(--green); background:#ecf8ee }
+.bundles button:disabled { color:var(--quiet); cursor:default; background:#f4f6f5 }
+.bundles b { font-size:19px; letter-spacing:-.025em }
+.bundles small { font-weight:500 }
+#bundles[hidden] { display:none }
+.scale { margin-top:14px }
+.size { display:grid; grid-template-columns:1fr repeat(4,minmax(0,1fr)); align-items:baseline; padding:12px 6px; gap:6px; border-top:1px solid var(--line); font-size:14px; overflow-wrap:anywhere; text-align:right }
+.size strong { text-align:left }
+.size small { display:block; font-weight:400 }
+.size.chosen { background:#eff7f0; border-radius:10px; border-color:transparent }
+.size b { letter-spacing:-.025em; font-weight:600 }
+.size b small { letter-spacing:0 }
+.size-head { padding-top:0; border:0; color:var(--quiet); font-size:13px }
+.size b small { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+@media(max-width:1020px) and (min-width:831px), (max-width:650px) {
+  .size-head { display:none }
+  .size { grid-template-columns:repeat(2,minmax(0,1fr)); text-align:left; padding:12px; gap:10px }
+  .size strong { grid-column:1/-1 }
+  .size strong small { display:inline; margin-left:8px }
+  .size b small { position:static; width:auto; height:auto; overflow:visible; clip-path:none }
+}
 .compare { font-size:14px; padding:12px 0; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:12px; align-items:center }
 .compare:last-child { border:0; padding-bottom:0 }
 .compare b { text-align:right; overflow-wrap:anywhere }
@@ -107,6 +131,9 @@ footer p+p { margin-top:9px }
   .panel { padding:17px; border-radius:18px }
   #fields { display:block }
   .insight { grid-template-columns:1fr }
+  .bundles { grid-template-columns:1fr }
+  .bundles button { grid-template-columns:1fr auto; align-items:center }
+  .bundles button small { grid-column:1/-1 }
   .alternatives { grid-template-columns:1fr; gap:10px }
   .alternatives label { display:grid; align-items:center; grid-template-columns:1fr minmax(0,6.5rem) }
   .alternatives input { text-align:right }
@@ -136,7 +163,9 @@ footer p+p { margin-top:9px }
 <nav aria-label="Model sections">
 <a href="#inputs">Assumptions</a>
 <a href="#freeTitle">Free launch</a>
-<a href="#demandTitle" id="demandLink">Compare plans</a>
+<a href="#offersTitle" id="offersLink">Bank limits</a>
+<a href="#scaleTitle" id="scaleLink">Pilot size</a>
+<a href="#demandTitle" id="demandLink">Demand</a>
 <a href="#ratesTitle" id="ratesLink">Provider rates</a>
 <a href="#costsTitle" id="costsLink">Monthly costs</a>
 </nav>
@@ -159,6 +188,16 @@ footer p+p { margin-top:9px }
 </div>
 <p class="flag" id="stressSummary"></p>
 </div>
+<section class="panel" aria-labelledby="offersTitle">
+<h2 id="offersTitle">Which bank allowance fits?</h2>
+<p class="muted" id="offerHint" style="margin-top:5px"></p>
+<div id="bundles" role="group" aria-label="Proposed Connect offers" class="bundles">
+<button type="button" id="offer21"></button>
+<button type="button" id="offer22"></button>
+<button type="button" id="offer32"></button>
+</div>
+<p id="offerDetail" aria-live="polite" class="note"></p>
+</section>
 <div class="panel">
 <div class="row"><h2>How many households need to pay?</h2><span class="muted" id="price"></span></div>
 <div class="legend"><span class="key">Expected use</span><span class="key alt">Full use in a 28-day month</span></div>
@@ -167,6 +206,16 @@ footer p+p { margin-top:9px }
 <p id="decision" class="note"></p>
 <p id="requiredPaying" class="muted" style="margin-top:10px"></p>
 </div>
+<section class="panel" aria-labelledby="scaleTitle">
+<h2 id="scaleTitle">Can the first 100 households cover costs?</h2>
+<p class="muted" id="sizeNote" style="margin-top:5px"></p>
+<div class="scale">
+<div aria-hidden="true" class="size size-head"><strong>Households</strong><span>Expected</span><span>Heavy use</span><span>Fixed limit</span><span>Cash needed</span></div>
+<div id="sizes" role="list" aria-label="Alternative household counts"></div>
+</div>
+<p class="note" id="firstHundred"></p>
+<p class="muted" style="margin-top:10px">The fixed limit is the most monthly overhead that keeps both margins. Cash covers full bills before payouts. These are separate launch sizes. Confirm actual demand, service capacity and rate changes before expanding.</p>
+</section>
 <div class="panel">
 <h2 id="ratesTitle">How much can we pay the bank provider?</h2>
 <p class="muted" style="margin-top:5px">Each limit holds the other rate fixed. Recalculate after changing either one.</p>
@@ -189,7 +238,7 @@ footer p+p { margin-top:9px }
 <button id="resetAlternative" class="reset-link" type="button">Reset comparison</button></div>
 <p id="oneLogin" class="muted" hidden>The current plan includes one bank login. Choose at least two to compare a smaller allowance.</p>
 <div id="alternatives">
-<p class="muted">Estimate demand for a smaller plan at the same price. Editing this comparison leaves your main assumptions unchanged.</p>
+<p class="muted">Estimate demand for a smaller allowance at the same price. The one-login case is illustrative. Editing this comparison leaves your main assumptions unchanged.</p>
 <div class="alternatives" id="alternativeFields"></div>
 <p id="alternativeNote" class="muted"></p>
 <p id="alternativeError" role="alert"></p>
