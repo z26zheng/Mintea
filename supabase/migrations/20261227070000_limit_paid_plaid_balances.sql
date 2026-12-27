@@ -24,6 +24,9 @@ create table mintea_plaid_balance.household_usage (
   primary key (month_start, household_id)
 );
 revoke all on all tables in schema mintea_plaid_balance from public, anon, authenticated, service_role;
+alter table mintea_plaid_balance.policy enable row level security;
+alter table mintea_plaid_balance.service_usage enable row level security;
+alter table mintea_plaid_balance.household_usage enable row level security;
 
 -- Reuse the observation ordering and cooldown for both routes. The old
 -- public entry point can still serve Sandbox and cached requests, but even
@@ -101,3 +104,12 @@ revoke all on function public.begin_plaid_balance_observation(uuid, uuid, boolea
   public.claim_plaid_production_balance(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.begin_plaid_balance_observation(uuid, uuid, boolean),
   public.claim_plaid_production_balance(uuid, uuid) to service_role;
+
+do $release$
+begin
+  update mintea_deploy.backend set contract = '20261227070000', revision = null
+    where singleton and contract = '20261227054000';
+  if not found then raise exception 'Could not verify the previous Mintea backend contract'; end if;
+end
+$release$;
+notify pgrst, 'reload schema';
