@@ -31,8 +31,18 @@ if (process.env.MINTEA_LOCAL_CONNECT_BILLING !== '1') {
           ${reviewFixtureConnectRenewal}
         when 'promote' then update public.household_members set role = 'owner' where user_id = p_id;
         when 'demote' then update public.household_members set role = 'member' where user_id = p_id;
+        when 'stale-checkout-membership' then
+          update mintea_billing.checkouts set membership_token = gen_random_uuid() where id = p_id;
+        when 'current-checkout-membership' then
+          update mintea_billing.checkouts c set membership_token = member.membership_token
+            from mintea_billing.subjects subject join public.household_members member
+              on member.user_id = subject.payer_id and member.household_id = subject.household_id
+            where c.id = p_id and c.subject_id = subject.id;
         when 'expire' then update mintea_billing.checkouts set created_at = created_at - interval '2 hours',
           expires_at = expires_at - interval '2 hours' where id = p_id;
+        when 'resolve' then update mintea_billing.checkouts set resolved_at = clock_timestamp() where id = p_id;
+        when 'release-fixture' then update mintea_billing.checkouts set released_at = clock_timestamp() where id = p_id;
+        when 'reopen-fixture' then update mintea_billing.checkouts set resolved_at = null, released_at = null where id = p_id;
         when 'depart' then delete from public.household_members where user_id = p_id;
         when 'redact' then update mintea_billing.subjects set payer_id = null where payer_id = p_id;
         when 'remove-policy' then delete from mintea_billing.policy where household_id = p_id;
@@ -67,6 +77,7 @@ async function rehearse({ service, client, readers }) {
   const begin = (args, p_source, p_cadence = 'annual') =>
     service.rpc('begin_connect_checkout', { ...args, p_source, p_cadence, p_model: 'a'.repeat(64) });
   const manage = (args, p_source) => service.rpc('read_connect_billing_owner', { ...args, p_source }).then(checked);
+  const restoreCheckout = (args, p_source) => service.rpc('begin_connect_restore', { ...args, p_source }).then(checked);
   const apply = body => service.rpc('apply_verified_connect_event', body).then(checked);
   const release = (args, p_checkout_id) => service.rpc('release_connect_checkout', { ...args, p_checkout_id }).then(checked);
 
@@ -108,10 +119,32 @@ async function rehearse({ service, client, readers }) {
     p_verified_at: stamp(clock), p_paid_through: null, p_grace_through: null, p_provider_closed: false,
   };
   assert.equal(await apply({ ...event, p_environment: 'sandbox' }), false);
-  const [restore] = checked(await service.rpc('begin_connect_restore', { ...purchase.payer, p_source: purchase.source }));
+  await admin('demote', purchase.payer.p_user_id);
+  assert.deepEqual(await manage(purchase.payer, purchase.source), [{
+    billing_subject: purchase.billing_subject, source_reference: null,
+  }]);
+  assert.notEqual((await manage(purchase.other, purchase.source))[0].billing_subject, purchase.billing_subject);
+  for (const source of ['stripe', 'apple', 'google'].filter(source => source !== purchase.source)) {
+    assert.deepEqual(await manage(purchase.payer, source), []);
+    assert.deepEqual(await restoreCheckout(purchase.payer, source), []);
+  }
+  const [pending] = checked(await service.rpc('read_connect_pending_checkout', purchase.payer));
+  assert.equal(pending.can_resume, false);
+  assert.deepEqual(checked(await begin(purchase.payer, purchase.source)), []);
+  assert.equal(await release(purchase.payer, purchase.checkout_id), false);
+  for (const state of ['resolve', 'release-fixture']) {
+    await admin(state, purchase.checkout_id);
+    assert.deepEqual(await manage(purchase.payer, purchase.source), []);
+    assert.deepEqual(await restoreCheckout(purchase.payer, purchase.source), []);
+    await admin('reopen-fixture', purchase.checkout_id);
+  }
+  await admin('stale-checkout-membership', purchase.checkout_id);
+  assert.deepEqual(await manage(purchase.payer, purchase.source), []);
+  assert.deepEqual(await restoreCheckout(purchase.payer, purchase.source), []);
+  await admin('current-checkout-membership', purchase.checkout_id);
+  const [restore] = await restoreCheckout(purchase.payer, purchase.source);
   assert.equal(restore.billing_subject, purchase.billing_subject);
   assert.equal(await apply({ ...event, p_restore_id: restore.restore_id }), false);
-  await admin('demote', purchase.payer.p_user_id);
   assert.equal(await apply(event), true);
   await admin('promote', purchase.payer.p_user_id);
   assert.equal(await release(purchase.payer, purchase.checkout_id), false);
