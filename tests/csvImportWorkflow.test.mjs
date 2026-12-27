@@ -275,6 +275,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     '../../components/SimplefinConnection': { SimplefinConnection: 'Bridge', SimplefinStatementActions: 'BridgeActions', simplefinAccountLabel },
     '../../components/CsvSourceAccountPicker': { CsvSourceAccountPicker: 'CsvSourceAccountPicker' },
     '../../components/RequireAuth': { RequireAuth: 'RequireAuth' },
+    '../../components/family/FamilyInvitationFirst': { FamilyInvitationFirst: 'FamilyInvitationFirst' },
     '../../components/WalletActivityReview': { WalletActivityReview: 'WalletActivityReview' },
     '../../components/useDraftExit': draftExit,
     '../../components/ui': Object.fromEntries(['Button', 'Card', 'ErrorNotice', 'IconBadge', 'ModalHeader', 'Screen', 'SegmentedControl']
@@ -459,6 +460,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         props.accessibilityLabel === 'Continue with this destination despite possible matches');
       return {
         button,
+        buttonLabels: nodes.filter(({ type }) => type === 'Button').map(({ props }) => props.label),
         control: (value) => nodes.find(({ type, props }) => type === 'SegmentedControl' &&
           props.options.some((option) => option.value === value))?.props,
         headingRow: nodes.find(({ type, props }) => type === 'View' && props.onLayout &&
@@ -474,6 +476,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         inlineAccount: nodes.find(({ type }) => type === 'ManualAccountForm')?.props.simplefin,
         bridgeActions: nodes.find(({ type }) => type === 'BridgeActions')?.props,
         checkIn: nodes.find(({ type }) => type === 'PersonalCheckInCalendar')?.props,
+        familyInvitation: nodes.find(({ type }) => type === 'FamilyInvitationFirst')?.props,
         sourcePicker: nodes.find(({ type }) => type === 'CsvSourceAccountPicker')?.props,
         columnMapping: nodes.find(({ type }) => type === 'CsvColumnMapping')?.props,
         sameDestination: sameDestination?.props,
@@ -2821,6 +2824,32 @@ test('statement import explains where to get a transaction export and what to do
   }
 });
 
+test('direct statement import offers the invitation route before creating the first account', async () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const view = workflow([], statement, undefined, os);
+    const initial = view.show();
+    assert.equal(initial.familyInvitation.householdId, 'home');
+    assert.equal(initial.familyInvitation.canOpen(), true);
+    assert.ok(initial.button('Add manual account'));
+
+    await initial.button('Choose statement file').onPress();
+    const selected = view.show();
+    assert.ok(selected.familyInvitation);
+    assert.equal(selected.section('Statement file').detail, 'travel.csv');
+    const captured = selected.familyInvitation.canOpen;
+    view.setFocused(false);
+    view.cover();
+    assert.equal(captured(), false);
+    view.setFocused(true);
+    const returned = view.show();
+    assert.equal(returned.familyInvitation.canOpen(), true);
+    assert.equal(returned.section('Statement file').detail, 'travel.csv');
+    assert.ok(returned.button('Add manual account'));
+    assert.deepEqual(view.requests, []);
+    assert.equal(workflow([account], statement, undefined, os).show().familyInvitation, undefined);
+  }
+});
+
 test('Import shows the originating account only as an explicit choice after a fresh account read', async () => {
   const linked = { ...account, id: 'linked', name: 'Everyday checking', is_manual: false, plaid_item_id: 'bank' };
   for (const os of ['web', 'ios', 'android']) {
@@ -3284,6 +3313,7 @@ test('standard Monarch and Mint exports preview both signs and keep exact matche
       '12/17/2026,Market return,POS REFUND,4.70,credit,Groceries,Checking,,', 'direction-column'],
   ]) {
     const view = workflow([account], [header, purchase, refund].join('\r\n'));
+    assert.match(view.show().section('Statement file').detail, /CSV \(including Apple Card, Monarch Money or Rocket Money\)/);
     await view.show().button('Choose statement file').onPress();
     view.show().accountPicker.onSelect(account);
     const current = view.show();
@@ -4432,6 +4462,29 @@ test('check a possible match in the destination without discarding the file or s
   }
 });
 
+test('a changed CSV match clears the override and sends only newly reviewed evidence on retry', async () => {
+  const original = 'a'.repeat(64);
+  const replacement = 'b'.repeat(64);
+  const unchecked = 'c'.repeat(64);
+  const { view, plan } = await previewExitFile('web', (rows) => ({ possibleMatches: rows,
+    possibleMatchEvidence: { 2: original, 3: unchecked } }));
+  view.show().preview.onOverride(2);
+  const save = view.show().button('Import 1 transaction');
+  save.onPress();
+  assert.deepEqual(view.requests.at(-1).approval, {
+    approved: [2], reviewedPossible: [2, 3], reviewedPending: [], overrides: [2], reviewedOverrideEvidence: { 2: original },
+  });
+  await view.complete({ plan: { ...plan, possibleMatchEvidence: { 2: replacement, 3: unchecked } }, imported: 0, changed: true });
+  const refreshed = view.show();
+  assert.match(refreshed.error.message, /The ledger changed since your preview/);
+  assert.deepEqual(refreshed.preview.overrides, []);
+  save.onPress();
+  assert.equal(view.requests.length, 2);
+  refreshed.preview.onOverride(2);
+  view.show().button('Import 1 transaction').onPress();
+  assert.deepEqual(view.requests.at(-1).approval.reviewedOverrideEvidence, { 2: replacement });
+});
+
 test('file review can reopen Activity after Back during a covered account check', async () => {
   for (const os of ['web', 'ios', 'android']) {
     const { view } = await previewExitFile(os, (rows) => ({ possibleMatches: rows }));
@@ -4632,6 +4685,11 @@ test('choosing another source after posting moves focus from the removed receipt
     view.show().button('Import 1 transaction').onPress();
     await view.complete({ plan, imported: 1, changed: false });
     const next = 'Choose another account from this file';
+    const receipt = view.show();
+    assert.match(receipt.text, /1 more account in this file to review/);
+    assert.equal(receipt.button(next).variant, 'primary');
+    assert.equal(receipt.button('Done').variant, 'secondary');
+    assert.deepEqual(receipt.buttonLabels.filter((label) => label === next || label === 'Done'), [next, 'Done']);
     const requestsBefore = view.focus.length;
     view.show().button(next).onPress();
     view.show().sourcePicker.onClose();
@@ -4954,7 +5012,11 @@ test('reselecting detected format and completing or matching a source leaves the
         await view.complete({ plan, imported: 1, changed: false });
       }
     });
-    assert.doesNotMatch(view.show().text, /unfinished mapping work/);
+    const receipt = view.show();
+    assert.doesNotMatch(receipt.text, /unfinished mapping work/);
+    assert.equal(receipt.button('Choose another account from this file').variant, prior === 'untouched' ? 'primary' : 'secondary');
+    assert.equal(receipt.button('Done').variant, prior === 'untouched' ? 'secondary' : 'primary');
+    if (prior !== 'untouched') assert.doesNotMatch(receipt.text, /more accounts? in this file to review/);
     assert.equal(view.guarded, false);
     view.show().button('Done').onPress();
     assert.deepEqual(view.departures, [['dismiss']]);

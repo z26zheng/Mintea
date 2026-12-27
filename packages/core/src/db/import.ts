@@ -36,11 +36,22 @@ export type CsvImportApproval = {
   reviewedPossible: number[];
   reviewedPending: number[];
   overrides: number[];
+  reviewedOverrideEvidence?: Readonly<Record<string, string>>;
   categoryReview?: {
     destination: Pick<AccountRow, 'name' | 'owner_user_id' | 'household_id' | 'visibility' | 'type'>;
     assignments: CsvReviewedCategory[];
   };
 };
+
+function readCsvOverrideEvidence(value: unknown, lines: readonly number[]): Readonly<Record<string, string>> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== lines.length) return null;
+  const evidence = value as Record<string, unknown>;
+  if (!lines.every((line) => {
+    const stamp = evidence[String(line)];
+    return typeof stamp === 'string' && /^[a-f0-9]{64}$/.test(stamp);
+  })) return null;
+  return evidence as Record<string, string>;
+}
 
 /** Preview and commit both use the account-scoped, atomic database matcher. */
 export async function prepareCsvImport(
@@ -51,6 +62,9 @@ export async function prepareCsvImport(
 ): Promise<{ plan: ImportPlan; imported: number; changed: boolean; statementSaved?: boolean }> {
   if (signal?.aborted) throw new Error('Import canceled.');
   const statement = input.bankStatement;
+  if (!statement && approval?.overrides.length && !readCsvOverrideEvidence(approval.reviewedOverrideEvidence, approval.overrides)) {
+    throw new Error('Preview the CSV again before including possible matches. No import started.');
+  }
   const args = {
     p_account_id: input.accountId,
     p_currency: input.currency,
@@ -101,14 +115,10 @@ export async function prepareCsvImport(
       ? client.rpc('import_reviewed_simplefin_statement', { ...reviewedStatement, p_simplefin_review_id: reviewId! })
       : client.rpc(statement.format === 'apple-card' ? 'import_reviewed_apple_card' : 'import_reviewed_bank_statement',
         { ...reviewedStatement, p_format: statement.format })
-    : approval && categoryReview?.assignments.length
-    ? client.rpc('import_reviewed_csv_transactions_v4', {
+    : client.rpc('import_reviewed_csv_transactions_v5', {
       ...args,
-      p_approved_lines: approval.approved,
-      p_reviewed_possible_lines: approval.reviewedPossible,
-      p_reviewed_pending_lines: approval.reviewedPending,
-      p_override_lines: approval.overrides,
-      p_category_review: {
+      ...(approval?.reviewedOverrideEvidence ? { p_override_evidence: approval.reviewedOverrideEvidence } : {}),
+      ...(categoryReview?.assignments.length ? { p_category_review: {
         destination: {
           name: categoryReview.destination.name,
           owner_user_id: categoryReview.destination.owner_user_id,
@@ -120,17 +130,16 @@ export async function prepareCsvImport(
           line: choice.line, category_id: choice.categoryId, name: choice.name, updated_at: choice.updatedAt,
           group_id: choice.groupId, group_name: choice.groupName, group_type: choice.groupType,
         })),
-      },
-    })
-    : client.rpc('import_reviewed_csv_transactions_v3', args);
+      } } : {}),
+    });
   const { data, error } = await (signal ? request.abortSignal(signal) : request).single();
   if (signal?.aborted) throw new Error('Import canceled.');
   if (error) {
     if (statement && ['PGRST202', '42883'].includes(error.code)) {
       throw new Error('Reviewed statement imports are currently unavailable. Your import was not saved.');
     }
-    if (categoryReview?.assignments.length && ['PGRST202', '42883'].includes(error.code)) {
-      throw new Error('Reviewed categories are currently unavailable. Your import was not saved.');
+    if (!statement && ['PGRST202', '42883'].includes(error.code)) {
+      throw new Error('Reviewed CSV imports are currently unavailable. Your import was not saved.');
     }
     if (simplefin) {
       if (error.code === 'PT503') {
@@ -171,6 +180,11 @@ export async function prepareCsvImport(
   if (statement && (typeof saved !== 'boolean' || (approval && !data.preview_changed && !saved))) {
     throw new Error('Could not confirm the statement receipt. Check Activity before continuing.');
   }
+  const possibleMatchEvidence = !statement && 'possible_match_evidence' in data
+    ? readCsvOverrideEvidence(data.possible_match_evidence, approval && !data.preview_changed ? [] : data.possible_match_lines) : null;
+  if (!statement && !possibleMatchEvidence) {
+    throw new Error('Could not verify the CSV match evidence. Check Activity and preview the file again.');
+  }
   const newLines = new Set(data.new_lines);
   const exactLines = new Set(data.exact_match_lines);
   const possibleLines = new Set(data.possible_match_lines);
@@ -189,6 +203,7 @@ export async function prepareCsvImport(
       duplicates: rows.filter((row) => exactLines.has(row.line)),
       ...(simplefin ? { changedPostings: rows.filter((row) => changedPostings.has(row.line)) } : {}),
       possibleMatches: rows.filter((row) => possibleLines.has(row.line)),
+      ...(possibleMatchEvidence ? { possibleMatchEvidence } : {}),
       pendingMatches,
     },
     imported: data.inserted_count,

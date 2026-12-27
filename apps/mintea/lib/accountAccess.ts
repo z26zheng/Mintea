@@ -348,6 +348,12 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
     },
     verifiedScope: () => state.status === 'ready' ? lastFingerprint : undefined,
     lastVerifiedHousehold: () => lastFingerprint === undefined ? undefined : (JSON.parse(lastFingerprint) as [string])[0],
+    isSoloOwnerWithNoAccounts(viewer: string, householdId: string) {
+      if (state.status !== 'ready' || !lastFingerprint) return false;
+      const [household, members, accounts] = JSON.parse(lastFingerprint) as [string, [string, string][], unknown[]];
+      return household === householdId && members.length === 1 && members[0]?.[0] === viewer &&
+        members[0]?.[1] === 'owner' && accounts.length === 0;
+    },
     possibleOwnAccountAddition({ revision, viewer, householdId }: Pick<AccountRecordingReceipt, 'viewer' | 'householdId' | 'revision'>) {
       return state.status === 'ready' && state.revision === revision + 1 && Boolean(previousFingerprint && lastFingerprint &&
         addedOwnAccount(previousFingerprint, lastFingerprint, viewer, householdId));

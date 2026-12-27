@@ -25,6 +25,23 @@ function deferred() {
   return { promise, resolve };
 }
 
+test('the invitation shortcut requires a verified sole owner with no accounts', async () => {
+  const solo = [members[0]];
+  let fingerprint = accountAccessFingerprint(viewer, solo, []);
+  const monitor = createAccountAccessMonitor({ initialCache: {}, replaceCache: () => ({}), read: async () => fingerprint });
+  assert.equal(monitor.isSoloOwnerWithNoAccounts(viewer, household), false);
+  await monitor.activate();
+  assert.equal(monitor.isSoloOwnerWithNoAccounts(viewer, household), true);
+  assert.equal(monitor.isSoloOwnerWithNoAccounts(partner, household), false);
+  assert.equal(monitor.isSoloOwnerWithNoAccounts(viewer, 'different household'), false);
+  for (const [people, rows] of [[members, []], [[{ ...members[0], role: 'member' }], []], [solo, [accounts[0]]]]) {
+    fingerprint = accountAccessFingerprint(viewer, people, rows);
+    await monitor.verify();
+    assert.equal(monitor.isSoloOwnerWithNoAccounts(viewer, household), false);
+  }
+  monitor.pause();
+});
+
 test('account setup checks a receipt only for one new unlinked account owned by the same reader', async () => {
   const added = { ...accounts[0], id: 'new', visibility: 'private' };
   for (const [next, eligible] of [

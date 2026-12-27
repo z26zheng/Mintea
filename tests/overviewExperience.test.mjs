@@ -58,6 +58,7 @@ function loadOverview(file, modules, globals = {}) {
   if (file === 'Welcome.tsx') {
     modules['react-native'] = { Pressable: pass, ...modules['react-native'] };
     modules['../ui'] = { DecorativeIcon: empty, ...modules['../ui'] };
+    modules['../family/FamilyInvitationFirst'] ??= { FamilyInvitationFirst: empty };
     modules['../../lib/theme'] ??= { useTheme: () => ({ colors: {} }) };
   }
   if (file === 'Activity.tsx') {
@@ -958,6 +959,22 @@ test('first-account setup keeps manual and budget actions available while bank a
     '../PlaidConnectOptions': { PlaidConnectOptions }, '../PlaidLink': { LinkAccountButton }, '../ui': ui,
     '../PlaidLinkFailure': { PlaidConnectionSaving: Saving },
   });
+  let offerInvite = true;
+  let currentInviteSession = true;
+  let inviteScreenFocused = true;
+  const { FamilyInvitationFirst } = loadOverview('../family/FamilyInvitationFirst.tsx', {
+    'expo-router': { useNavigation: () => ({ isFocused: () => inviteScreenFocused }) },
+    'react-native': {
+      Platform: platform, View: pass,
+      Pressable: (props) => { controls.set(props.accessibilityLabel, props); return props.children; },
+      Text: ({ children, nativeID }) => { if (nativeID) details.set(nativeID, children); return children; },
+    },
+    '../../lib/accountAccessBoundary': { useAccountAccess: () => ({ monitor: {
+      getSnapshot: () => ({ recoveryExit: null }), isSoloOwnerWithNoAccounts: (viewer, home) => offerInvite && viewer === 'self' && home === 'home',
+    } }) },
+    '../../lib/auth': { useAuth: () => ({ queryViewer: 'self', sessionScope, isCurrentSession: () => currentInviteSession }) },
+    '../../lib/routeModal': { useRouteModal: () => (route) => routes.push(route) },
+  });
   const { Welcome, AccountSetupCard } = loadOverview('Welcome.tsx', {
     'expo-router': { useRouter: () => router, useNavigation: () => router }, 'react-native': {
       Platform: platform, View: pass, useWindowDimensions: () => ({ width: windowWidth, height: windowHeight, fontScale }),
@@ -974,6 +991,7 @@ test('first-account setup keeps manual and budget actions available while bank a
     },
     'react-native-safe-area-context': { SafeAreaView: pass },
     '../../lib/routeModal': { useRouteModal: () => (route) => routes.push(route) },
+    '../family/FamilyInvitationFirst': { FamilyInvitationFirst },
     '../PlaidConnectOptions': { PlaidConnectionFeedback: empty },
     './FirstBankAction': { FirstBankAction }, './WelcomeIllustration': { WelcomeIllustration: empty }, '../ui': ui,
   });
@@ -1074,6 +1092,10 @@ test('first-account setup keeps manual and budget actions available while bank a
     fontScale = scale;
     const phone = renderSetup(ready);
     assert.match(phone, /Account setup.*Add manual accountStart with a balance\..*Import statementsBring in transactions from a file\..*Optional.*Connect a bank with Plaid/);
+    assert.match(phone, /Join a family.*Use your invitation before adding accounts or saving a budget.*Add manual account/);
+    const invitation = controls.get('Join a family');
+    assert.match(invitation.className, /min-h-\[44px\].*android:min-h-\[48px\]/s);
+    assert.equal(details.get(invitation['aria-describedby']), 'Use your invitation before adding accounts or saving a budget.');
     assert.match(setupTitle, /text-lg leading-6/);
     assert.equal(phone.indexOf('Skip for now') < phone.indexOf('Add manual account'), scale === 1);
     for (const [label, description] of [['Add manual account', 'Start with a balance.'], ['Import statements', 'Bring in transactions from a file.']]) {
@@ -1102,6 +1124,7 @@ test('first-account setup keeps manual and budget actions available while bank a
     assert.equal(controls.get('Add manual account').accessibilityHint, 'Start with a balance.');
     assert.equal(controls.get('Import statements').accessibilityHint, 'Bring in transactions from a file.');
     assert.equal(controls.get('Import statements')['aria-describedby'], undefined);
+    assert.equal(controls.get('Join a family').accessibilityHint, 'Use your invitation before adding accounts or saving a budget.');
   }
   actions.get('Skip for now')();
   assert.equal(skipped, 1);
@@ -1109,6 +1132,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   fontScale = 1;
   const recovery = renderSetup({ data: [{ household_id: 'home', owner_user_id: 'self' }], isSuccess: true }, 'Review removed accounts');
   assert.match(recovery, /Account setup.*Skip for now.*Review removed accounts.*Add manual account.*Import statements.*Review bank connections/);
+  assert.doesNotMatch(recovery, /Join a family/);
   const retry = renderSetup({ isError: true });
   assert.match(retry, /Skip for now.*Add manual account.*Import statements.*Couldn’t check bank connections.*Retry bank connections/);
   fontScale = 2;
@@ -1120,6 +1144,22 @@ test('first-account setup keeps manual and budget actions available while bank a
   exchangeReview = null;
   windowWidth = 1260;
   assert.match(renderSetup({ data: [], isSuccess: true }), /Add manual account.*Import statements.*Connect a bank with Plaid.*Add real estate.*Skip for now/);
+  const openInvitation = controls.get('Join a family').onPress;
+  const routeCount = routes.length;
+  currentInviteSession = false;
+  openInvitation();
+  currentInviteSession = true;
+  inviteScreenFocused = false;
+  openInvitation();
+  inviteScreenFocused = true;
+  offerInvite = false;
+  openInvitation();
+  assert.equal(routes.length, routeCount);
+  assert.doesNotMatch(renderSetup(ready), /Join a family/);
+  offerInvite = true;
+  renderSetup(ready);
+  controls.get('Join a family').onPress();
+  assert.deepEqual(routes.slice(routeCount), ['/family/accept']);
 
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const queries = new QueryClient();

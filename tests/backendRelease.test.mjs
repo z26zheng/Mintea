@@ -119,7 +119,11 @@ const adjacentCsvRelease = '20261227160000';
 const adjacentCsvMigration = 'supabase/migrations/20261227160000_review_adjacent_csv_postings.sql';
 const connectSeatsRelease = '20261227170000';
 const connectSeatsMigration = 'supabase/migrations/20261227170000_guard_connect_pilot_seats.sql';
+const csvOverrideRelease = '20261227180000';
+const csvOverrideMigration = 'supabase/migrations/20261227180000_bind_csv_override_evidence.sql';
 const csvMatcherRpc = 'mintea_statement_import.review_csv_rows(uuid,text,jsonb,boolean,integer[],integer[],integer[],integer[])';
+const csvOverrideEvidenceRpc = 'mintea_statement_import.csv_override_evidence(uuid,text,jsonb,integer[])';
+const csvOverrideImportRpc = 'public.import_reviewed_csv_transactions_v5(uuid,text,jsonb,integer[],integer[],integer[],integer[],jsonb,jsonb)';
 const cachedBalanceObservationRpc = 'public.apply_plaid_cached_balance_observation(uuid,uuid,timestamptz,jsonb)';
 const propertyEstimateRpc = 'public.claim_rentcast_estimate(uuid,uuid,uuid,text,text,uuid,timestamptz)';
 const manualRuleRpc = 'public.create_manual_account_rule(uuid,timestamptz,uuid,text,uuid,uuid,uuid,boolean)';
@@ -643,6 +647,12 @@ test('the release check verifies private rule scope, authoring, capture and all 
       [change(importRpcs[0], 'p_rows, true', 'p_rows, false'), 'csv_guard'],
       [change(csvMatcherRpc, "signal.label ~ ''[[:alpha:]]''", 'true'), 'csv_guard'],
       [`grant execute on function ${csvMatcherRpc} to service_role`, 'csv_guard'],
+      [`delete from supabase_migrations.schema_migrations where version = '${csvOverrideRelease}'`, 'csv_guard'],
+      [change(csvOverrideImportRpc, 'p_override_evidence is distinct from evidence', 'false'), 'csv_guard'],
+      [change(csvOverrideEvidenceRpc, 'for share of tx', 'for key share of tx'), 'csv_guard'],
+      [`revoke execute on function ${csvOverrideImportRpc} from authenticated`, 'csv_guard'],
+      [`grant execute on function ${csvOverrideImportRpc} to authenticated with grant option`, 'csv_guard'],
+      [`grant execute on function ${csvOverrideEvidenceRpc} to service_role`, 'csv_guard'],
       [change(statementRpc, 'p_rows, false', 'p_rows, true'), 'statement_import_guard'],
       ...[statementRpc, walletRpc].map((fn) => [projected(fn), 'statement_import_guard']),
       [change(walletRpc, ' or r.card_payment is true', ''), 'statement_import_guard'],
@@ -796,7 +806,7 @@ test('each deployed Edge entry point has exactly one release probe', () => {
 });
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, connectSeatsRelease);
+  assert.equal(release, csvOverrideRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -849,7 +859,8 @@ test('web promotion verifies the exact schema and all client endpoints without s
     simplefinRecheckRelease + '@' + revision, simplefinOverlapRelease + '@' + revision, simplefinStopRelease + '@' + revision,
     balanceCostRelease + '@' + revision, plaidPilotRelease + '@' + revision, manualRuleRelease + '@' + revision,
     propertyEstimateRelease + '@' + revision, cachedCoverageRelease + '@' + revision, pilotAdmissionRelease + '@' + revision,
-    skipCaptureRelease + '@' + revision, adjacentCsvRelease + '@' + revision, release, release + '@' + 'a'.repeat(40)]) {
+    skipCaptureRelease + '@' + revision, adjacentCsvRelease + '@' + revision, connectSeatsRelease + '@' + revision,
+    release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
   }
@@ -1024,7 +1035,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         suggestionLockRelease, simplefinOverlapRelease, finalReturnCheckRelease, pendingFactsRelease, legacySavingsReturnRelease,
         simplefinReviewBindingRelease, creditSandboxRelease, simplefinStopRelease, balanceCostRelease, plaidPilotRelease, manualRuleRelease,
         propertyEstimateRelease, cachedCoverageRelease, pilotAdmissionRelease, skipCaptureRelease, registrationRelease,
-        receiptBudgetRelease, adjacentCsvRelease, connectSeatsRelease]) {
+        receiptBudgetRelease, adjacentCsvRelease, connectSeatsRelease, csvOverrideRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1611,7 +1622,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= adjacentCsvRelease ? adjacentCsvRelease
+        const expected = step >= connectSeatsRelease ? connectSeatsRelease
+          : step >= adjacentCsvRelease ? adjacentCsvRelease
           : step >= receiptBudgetRelease ? receiptBudgetRelease
           : step >= registrationRelease ? registrationRelease
           : step >= skipCaptureRelease ? skipCaptureRelease
@@ -1820,6 +1832,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [registrationRelease, receiptBudgetMigration, skipCaptureRelease],
           [receiptBudgetRelease, adjacentCsvMigration, registrationRelease],
           [adjacentCsvRelease, connectSeatsMigration, receiptBudgetRelease],
+          [connectSeatsRelease, csvOverrideMigration, adjacentCsvRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {

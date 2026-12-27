@@ -17,6 +17,7 @@ import {
 
 import { AccountPicker } from '../../components/AccountPicker';
 import { ManualAccountForm } from '../../components/accounts/ManualAccountForm';
+import { FamilyInvitationFirst } from '../../components/family/FamilyInvitationFirst';
 import { CsvColumnMapping } from '../../components/CsvColumnMapping';
 import { CsvImportCategories } from '../../components/CsvImportCategories';
 import { CsvImportChecklist } from '../../components/CsvImportChecklist';
@@ -1615,6 +1616,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     setError(null);
     const controller = new AbortController();
     importController.current = controller;
+    const chosenOverrides = new Set(overrides);
     run.mutate({
       controller, attempt: reviewAttempt,
       input,
@@ -1632,6 +1634,10 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         reviewedPossible: plan.possibleMatches.map(({ line }) => line).sort((a, b) => a - b),
         reviewedPending: plan.pendingMatches.map(({ line }) => line).sort((a, b) => a - b),
         overrides,
+        ...(plan.possibleMatchEvidence && overrides.length ? {
+          reviewedOverrideEvidence: Object.fromEntries(Object.entries(plan.possibleMatchEvidence)
+            .filter(([line]) => chosenOverrides.has(Number(line)))),
+        } : {}),
         ...csvCategoryApproval(selected, kept.assignments),
       } } : {}),
     });
@@ -1674,6 +1680,16 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const otherSkipped = Math.max(0, (done?.outcome.skipped ?? 0) - excludedTransfers);
   const canPlanNextImport = done?.scope.statementCheckIn && done.totals && done.count > 0 &&
     !(done.outcome.possible || done.outcome.pendingBank || done.outcome.changedPostings || done.outcome.skipped || done.scope.appleSkipped);
+  const remainingSources = done && multiSource && sourceAccounts ? sourceAccounts.groups.filter(({ value, ambiguous }) => {
+    if (ambiguous || value === done.scope.sourceKey) return false;
+    const progress = mappings.get(value);
+    return !progress || csvMappingUnfinished(progress);
+  }).length : 0;
+  const prioritizeNextAccount = remainingSources > 0 && Boolean(done?.totals);
+  const chooseAnotherAccount = done && multiSource ? (
+    <Button label="Choose another account from this file" variant={prioritizeNextAccount ? 'primary' : 'secondary'}
+      onPress={anotherSource} disabled={busy} />
+  ) : null;
 
   function receiptBalanceDestination(rows: AccountRow[] | undefined) {
     if (!done?.count || !done.totals || !done.scope.reviewManualBalance) return;
@@ -1865,9 +1881,12 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
               {done.scope.appleSkipped ? <Text className={detailText}>
                 {`${done.scope.appleSkipped.toLocaleString()} ${done.scope.appleSkipped === 1 ? 'row' : 'rows'} skipped before matching.`}
               </Text> : null}
-              {otherDraftCount > 0 ? <Text className={detailText}>{otherDraftNotice}</Text> : null}
+              {remainingSources > otherDraftCount ? <Text className={detailText}>
+                {`${remainingSources.toLocaleString()} more ${remainingSources === 1 ? 'account' : 'accounts'} in this file to review.`}
+              </Text> : otherDraftCount > 0 ? <Text className={detailText}>{otherDraftNotice}</Text> : null}
               <View className="flex-row flex-wrap gap-2">
-                <Button label="Done" onPress={exit.close} disabled={exitBusy} />
+                {prioritizeNextAccount ? chooseAnotherAccount : null}
+                <Button label="Done" variant={prioritizeNextAccount ? 'secondary' : 'primary'} onPress={exit.close} disabled={exitBusy} />
                 {balanceDestination ? (
                   <Button ref={balanceTrigger} label="Update balance" variant="secondary" disabled={accountActionDisabled}
                     accessibilityLabel={`Update balance for ${accountChoiceLabel(balanceDestination, accountQualifiers)}`}
@@ -1880,9 +1899,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                 ) : null}
                 {!done.totals || done.outcome.possible > 0 || done.outcome.pendingBank > 0 ? <Button label="Preview again" variant="secondary"
                   onPress={() => submit(false)} loading={run.isPending} disabled={!canPreview || busy} /> : null}
-                {multiSource ? (
-                  <Button label="Choose another account from this file" variant="secondary" onPress={anotherSource} disabled={busy} />
-                ) : null}
+                {!prioritizeNextAccount ? chooseAnotherAccount : null}
                 {bridgeActions ?? <Button ref={pickerFocus} label="Import another file" variant="secondary" onPress={chooseFile} loading={choosingFile} disabled={busy || exitBusy} />}
               </View>
               {canPlanNextImport ? (
@@ -1902,7 +1919,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                       <SectionHeading title={bridge ? 'SimpleFIN preview' : 'Statement file'} headingRef={multiSource ? undefined : focus.target('file')}
                         detail={bridgeLabel ?? (appleCard ? 'Apple Card · USD credit card' : bankStatement ? `${bankStatement.format === 'camt' ? 'CAMT.053' : bankStatement.format.toUpperCase()} · ${bankStatement.currency} ${bankAccountLabel}`
                           : source ? maskCsvAccountText(source.name, sourceNumber)
-                            : 'Look for Download or Export transactions in your bank’s app or website. Choose CSV (including Apple Card), OFX, QFX, QuickBooks Web Connect (.qbo) or CAMT.053.')} />
+                            : 'Look for Download or Export transactions in your bank’s app or website. Use CSV (including Apple Card, Monarch Money or Rocket Money), OFX, QFX, QuickBooks Web Connect (.qbo) or CAMT.053.')} />
                     </View>
                   </View>
                   {statementNextStep ? (
@@ -1952,6 +1969,11 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   ) : destinationSetupHelp ? (
                     <>
                       <Text className={detailText}>{destinationSetupHelp}</Text>
+                      {destinations.setup === 'empty' && !bridge ? (
+                        <FamilyInvitationFirst householdId={householdId} disabled={accountEditorBlocked}
+                          fallback={() => manualAccountTrigger.current ?? filePicker.current}
+                          canOpen={() => !activeRequest.current && currentReview.current === reviewAttempt} />
+                      ) : null}
                       <Button ref={manualAccountTrigger} label="Add manual account" variant="secondary"
                         onPress={() => addManualAccount()} disabled={accountEditorBlocked} />
                     </>
