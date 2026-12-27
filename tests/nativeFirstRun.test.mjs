@@ -449,13 +449,13 @@ test('Expo Router selects the native sample route on iOS and Android and the cur
 
 test('native welcome puts a disclosed sample before account creation and reflows around the safe areas', () => {
   const phone = view('components/landing/LandingPage.tsx', { width: 320, height: 568, fontScale: 1.7 });
-  assert.match(phone.render(), /Explore a sample household.*fictional data.*No sign-in needed.*Create a free account/);
+  assert.match(phone.render(), /Explore a sample household.*fictional data.*No sign-in needed.*Check signup availability.*free for your household.*No payment card required.*paused during the pilot/);
   phone.actions.get('Explore a sample household').onPress();
-  phone.actions.get('Create a free account').onPress();
+  phone.actions.get('Check signup availability').onPress();
   assert.deepEqual(phone.calls, [['push', '/preview'], ['push', { pathname: '/(auth)/sign-in', params: { mode: 'sign-up' } }]]);
   assert.equal(phone.images[0].resizeMode, 'cover');
   assert.equal(phone.images[0].accessible, false);
-  assert.match(phone.render(), /Create a free account.*Sample net worth/);
+  assert.match(phone.render(), /Check signup availability.*Sample net worth/);
 
   const standard = view('components/landing/LandingPage.tsx');
   assert.match(standard.render(), /Your money,\s*in focus\./);
@@ -475,7 +475,7 @@ test('offline releases keep the native chart and sample without personal account
     const demo = view('components/landing/LandingPage.tsx', { configured: false, platform });
     const welcome = demo.render();
     assert.match(welcome, /Interactive demo.*Sample net worth.*fictional data.*Personal accounts are unavailable/s);
-    assert.doesNotMatch(welcome, /Sign in|Create a free account/);
+    assert.doesNotMatch(welcome, /Sign in|Check signup availability|free for your household/);
     demo.actions.get('Explore a sample household').onPress();
     demo.actions.get('Help').onPress();
     demo.actions.get('Privacy policy').onPress();
@@ -1682,10 +1682,10 @@ test('a full pilot leaves returning and pending-confirmation users a clear path 
   }
 });
 
-test('rechecking a signup pause reports the result and restores the form for a slot or an unknown result', async () => {
-  for (const available of [true, null]) {
-    const results = [false, false, available];
-    const screen = view('app/(auth)/sign-in.tsx', { platform: 'ios', params: { mode: 'sign-up' },
+test('an unknown recheck keeps the paused signup form closed until availability is verified', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const results = [false, false, null, true];
+    const screen = view('app/(auth)/sign-in.tsx', { platform, params: { mode: 'sign-up' },
       readRegistration: async () => results.shift(),
     });
     screen.render();
@@ -1697,8 +1697,17 @@ test('rechecking a signup pause reports the result and restores the form for a s
     assert.match(screen.render(), /Checking signup availability/);
     await Promise.resolve();
     assert.match(screen.render(), /New signups are still paused/);
-    assert.ok(screen.accessibilityEvents.some(([kind, text]) => kind === 'announcement' && text === 'New signups are still paused.'));
     screen.actions.get('Check availability').onPress();
+    await Promise.resolve();
+    assert.match(screen.render(), /Couldn’t confirm that signup has reopened/);
+    assert.equal(screen.actions.has('Create account'), false);
+    for (const label of ['Sign in', 'Resend confirmation', 'Check availability']) assert.ok(screen.actions.has(label));
+    if (platform === 'ios') {
+      assert.ok(screen.accessibilityEvents.some(([kind, text]) => kind === 'announcement' && text === 'New signups are still paused.'));
+      assert.ok(screen.accessibilityEvents.some(([kind, text]) => kind === 'announcement' && text.includes('Couldn’t confirm that signup has reopened')));
+    }
+    screen.actions.get('Check availability').onPress();
+    assert.match(screen.render(), /Checking signup availability/);
     await Promise.resolve();
     assert.match(screen.render(), /Create your account/);
     assert.equal(screen.actions.get('Create account').disabled, false);

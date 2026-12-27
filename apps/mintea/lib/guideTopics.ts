@@ -193,6 +193,7 @@ const help: readonly GuideTopic[] = [
       'On Android or iPhone, open an eligible posted purchase in your own account before splitting it. In Receipts, open a saved JPEG or PNG, or choose a picture under Add a receipt. Select Read item prices on this device. Android reads English receipts.',
       'To stop a scan, choose Cancel reading. If a scan is interrupted, return to the picture and choose Read item prices on this device again.',
       'Check the prices against the picture. Use Show more prices to see the rest. Edit or deselect items before adding them to the draft. To keep a new picture on this purchase, choose Save receipt during review. Adding the items without saving clears the selection and leaves the picture on your device.',
+      'If new attachments are paused, you can still open saved receipts and read prices on your device. Add the reviewed items to your split without uploading a picture.',
       'Assign categories to the items. Review allocation shows how tax or any difference is shared across the items. If everything belongs in one category, set it under Details instead.',
       'You can also enter prices or paste receipt text in the split calculator. Save split stores the category amounts.',
     ], command: 'transactions',
@@ -377,6 +378,7 @@ const help: readonly GuideTopic[] = [
     paragraphs: [
       'Open the newest invitation or choose Family → Join a family and paste the link. If you see a different email, choose Switch account and confirm. Sign in with the address that received the invitation. If asked, paste the link again after signing in.',
       'Choose Check invitation to see the Family name, your role and anything that would prevent you from joining. Switching accounts never joins a Family automatically. If you join, other members can see your sign-in email and any display name.',
+      'If you’re new to Mintea, accept the invitation before adding accounts, connecting a bank or importing activity. Joining replaces an eligible empty signup household. If signup is paused, people who still need an account must wait for signup to reopen.',
       'An existing household with bank connections or account history cannot move automatically. Keep your records. Removing an account can still leave history that blocks a move.',
     ], command: 'family',
   },
@@ -483,7 +485,7 @@ const privacy: readonly GuideTopic[] = [
     aliases: 'ocr image jpeg png file camera photo attachment split',
     paragraphs: [
       'Receipt scanning is optional on iOS and Android. Opening a saved receipt downloads a copy after an access check. The image and recognized text stay on the device during scanning. Reading prices from a saved picture does not upload another copy. If you save a split, Mintea stores the reviewed category amounts with your transaction.',
-      'Save receipt separately uploads a selected file to private Supabase storage. You can remove saved files from the transaction. Your device or file provider can keep the original image, and copies you download or share remain outside Mintea.',
+      'Save receipt separately uploads a selected file to private Supabase storage. New attachment uploads may pause when storage capacity is reached. Existing attachments remain available to open, download or remove. Your device or file provider can keep the original image, and copies you download or share remain outside Mintea.',
     ],
   },
   {

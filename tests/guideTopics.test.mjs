@@ -467,6 +467,7 @@ test('saved receipts can be scanned again without confusing a split with an uplo
   const help = guideTopic('help', 'receipt-prices').paragraphs.join(' ');
   assert.match(help, /open a saved JPEG or PNG.*Read item prices on this device/);
   assert.match(help, /Show more prices.*Save receipt during review.*without saving clears the selection/);
+  assert.match(help, /new attachments are paused.*open saved receipts and read prices on your device.*without uploading/);
   assert.match(help, /Review allocation.*one category.*Details.*Save split/);
   assert.match(guideTopic('privacy', 'receipt-storage').paragraphs.join(' '), /downloads a copy after an access check.*does not upload another copy/);
 });
@@ -486,6 +487,7 @@ test('access and correction guides describe the limits of a local change', () =>
   assert.equal(guideTopic('help', 'authenticator').command, undefined);
   assert.match(help('other-sessions'), /Settings → Access → Sign out other devices.*tabs sharing this login stay signed in.*cannot renew.*current access expires.*does not erase files/);
   assert.match(help('invitation'), /Switch account.*paste the link again.*never joins.*sign-in email/);
+  assert.match(help('invitation'), /accept the invitation before adding accounts.*empty signup household.*signup to reopen/);
   assert.match(help('leave-family'), /Signing out keeps your Family membership.*Separation review.*lose access/);
   assert.match(guideTopic('privacy', 'family').paragraphs.join(' '), /People shows your sign-in email.*does not hide your email/);
 });
@@ -494,6 +496,7 @@ test('public disclosures describe private scores, device-only receipt scans, and
   const text = (id) => guideTopic('privacy', id).paragraphs.join(' ');
   assert.match(text('credit'), /private Credit center.*excluded from shared reports.*eligible for removal in a cleanup run 30 days after provider cleanup/);
   assert.match(text('receipt-storage'), /iOS and Android.*stay on the device.*Save receipt separately.*private Supabase storage/);
+  assert.match(text('receipt-storage'), /uploads may pause when storage capacity is reached.*available to open, download or remove/);
   assert.match(text('device'), /temporary workspace.*secure storage.*Synced goals are stored online/);
   assert.match(text('bill-requests'), /time-limited.*confirm cancellation or accept a quote yourself/);
   assert.match(text('test-transfers'), /synthetic accounts.*Dwolla Sandbox.*No real funds move/);
