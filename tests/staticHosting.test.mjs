@@ -189,6 +189,17 @@ test('the Netlify command produces internal rewrites, asset shadowing, and a pri
   }
 });
 
+test('the landing illustration can include Three.js shader functions in the packaged client', (t) => {
+  for (const packageExport of [packageCloudflarePages, packageNetlify]) {
+    const { source, output, write } = fixture(t);
+    const file = '/_expo/static/js/web/illustration.js';
+    const shader = 'const shader = "void RE_IndirectDiffuse_Physical() {}";';
+    write(file, shader);
+    packageExport(source, output, env);
+    assert.equal(readFileSync(join(output, file), 'utf8'), shader);
+  }
+});
+
 test('rejects source maps, forbidden files, unauthorized bundle credentials and symbolic links', (t) => {
   const { source, output, write } = fixture(t);
   const foreignFixture = `https://${'test'.repeat(5)}.supabase.co`;
@@ -204,6 +215,7 @@ test('rejects source maps, forbidden files, unauthorized bundle credentials and 
     ['/forms/card.html', '<form>Unapproved upload</form>', /unexpected file/],
     ['/.env', 'SECRET=fixture', /hidden or unexpected path/],
     ['/_expo/static/js/web/unsafe.js', '"sb_secret_fixture_secret"', /credential-shaped value/],
+    ['/_expo/static/js/web/unsafe.js', '"re_' + 'fixture-MIXed_'.repeat(2) + '"', /credential-shaped value/],
     ['/_expo/static/js/web/unsafe.js', '"sb_publishable_another_fixture_key"', /unexpected Supabase public key/],
     ['/_expo/static/js/web/unsafe.js', JSON.stringify(foreignFixture), /unexpected Supabase project/],
     ['/_expo/static/js/web/unsafe.js', `"eyJhbGciOiJIUzI1NiJ9.${Buffer.from('{"role":"service_role"}').toString('base64url')}.fixture"`, /unexpected Supabase JWT/],

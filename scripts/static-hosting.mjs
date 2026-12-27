@@ -68,7 +68,9 @@ function checkPublicSources(bytes, file, env) {
     throw new PackageError('The export references a source map. Rebuild it without source maps.');
   }
   const secrets = [
-    /\b(?:sb_secret_|whsec_)[A-Za-z0-9_+/=-]{8,}|\bsbp_[a-f0-9]{40}\b|\bre_[A-Za-z0-9_]{18,}/i,
+    /\b(?:sb_secret_|whsec_)[A-Za-z0-9_+/=-]{8,}|\bsbp_[a-f0-9]{40}\b/i,
+    // Resend's prefix is lowercase. Three.js uses RE_ for shader functions.
+    /\bre_[A-Za-z0-9_-]{18,}/,
     /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----|\baccess-(?:sandbox|development|production)-[a-f0-9-]{36}\b/i,
     /\bpostgres(?:ql)?:\/\/[^/\s:]+:[^@\s]+@/i,
   ];
