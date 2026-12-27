@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
-import { checkEconomics, reviewExample, scenarioId } from '../scripts/pricing/decision.mjs';
-import { evaluate, example, proposal } from '../scripts/pricing/households.mjs';
+import { runInNewContext } from 'node:vm';
+import { checkEconomics, checkFreeLaunch, freeReviewExample, freeScenarioId, reviewExample, scenarioId } from '../scripts/pricing/decision.mjs';
+import { evaluate, evaluateFreeLaunch, example, freeExample, proposal } from '../scripts/pricing/households.mjs';
 
 const day = new Date('2026-12-27T16:52:51Z');
 const reviews = Object.fromEntries(Object.keys(reviewExample).map(k => [k, '2026-12-27']));
@@ -183,4 +184,142 @@ test('calculator runs offline with the same validated numeric model and no embed
   assert.equal((html.match(/<script\b/g) ?? []).length, 1);
   assert.equal(cli('--html-input', { scenario: { ...viable, paying: '</script>' }, evidence: {} }).status, 2);
   assert.equal(cli('--html').status, 0);
+});
+
+const fundedFree = {
+  ...freeExample, households: 100, legacyItems: 2, pendingItems: 1, newItemsCap: 3,
+  monthlyCallCap: 10, minimumUsd: 4, otherProviderUsd: 2, fixedUsd: 10,
+  pendingCostsUsd: 7.1234, reserveBudgetUsd: 67.1234,
+};
+const freeEvidence = (scenario, reviewedOn = '2026-12-27') => ({
+  ...Object.fromEntries(Object.keys(freeReviewExample).map(key => [key, reviewedOn])),
+  reviewedScenario: freeScenarioId(scenario),
+});
+
+test('free launch reserves fund legacy, pending, and maximum new provider usage plus unpaid costs', () => {
+  const score = scenario => checkFreeLaunch(scenario, freeEvidence(scenario), day);
+  const exact = score(fundedFree);
+  assert.equal(exact.billableItems, 6);
+  assert.equal(exact.itemUsd, 2.4);
+  assert.equal(exact.callUsd, 0.8);
+  assert.equal(exact.minimumTopUpUsd, 0.8);
+  assert.equal(exact.monthlyCostUsd, 20);
+  assert.equal(exact.launchReserveUsd, 67.1234);
+  assert.equal(exact.fundedMonths, 3);
+  assert.equal(exact.freeLaunchPass, true);
+  const short = score({ ...fundedFree, reserveBudgetUsd: 67.1233 });
+  assert.equal(short.fundedMonths, 2);
+  assert.equal(short.shortfallUsd, 0.0001);
+  assert.deepEqual(short.blockers, ['free_launch_reserve']);
+  assert.equal(score({ ...fundedFree, pendingCostsUsd: 70 }).fundedMonths, 0);
+
+  const overMinimum = score({ ...fundedFree, newItemsCap: 6 });
+  assert.equal(overMinimum.bankUsd, 4.4);
+  assert.equal(overMinimum.launchReserveUsd, 68.3234);
+  assert.equal(overMinimum.freeLaunchPass, false);
+  const manualOnly = { ...freeExample, itemUsd: 0, callUsd: 0, reserveBudgetUsd: 3000 };
+  assert.equal(score(manualOnly).freeLaunchPass, true);
+  const unknownPendingRate = score({ ...manualOnly, pendingItems: 1 });
+  assert.deepEqual(unknownPendingRate.blockers, ['missing_unit_cost']);
+  assert.equal(unknownPendingRate.fundedMonths, null);
+  assert.equal(unknownPendingRate.reserveCovered, null);
+  assert.deepEqual(score({ ...manualOnly, monthlyCallCap: 1 }).blockers, ['missing_unit_cost']);
+  assert.ok(score({ ...fundedFree, fixedUsd: 0 }).blockers.includes('missing_operating_cost'));
+  assert.ok(score({ ...fundedFree, freeServiceUsd: 0 }).blockers.includes('missing_operating_cost'));
+  for (const patch of [{ monthlyUsd: 4.99 }, { pendingItems: null }, { newItemsCap: 1.5 }, { monthlyCallCap: -1 },
+    { pendingCostsUsd: 0.00001 }, { fixedUsd: undefined }]) {
+    assert.throws(() => evaluateFreeLaunch({ ...fundedFree, ...patch }));
+  }
+});
+
+test('free launch uses its own fresh evidence and holds when the reviewed numbers change', () => {
+  const evidence = freeEvidence(fundedFree, '2026-11-27');
+  assert.equal(checkFreeLaunch(fundedFree, evidence, day).freeLaunchPass, true);
+  for (const key of Object.keys(freeReviewExample).filter(key => key !== 'reviewedScenario')) {
+    assert.deepEqual(checkFreeLaunch(fundedFree, { ...evidence, [key]: '2026-11-26' }, day).blockers, [key]);
+    assert.deepEqual(checkFreeLaunch(fundedFree, { ...evidence, [key]: '2026-12-28' }, day).blockers, [key]);
+  }
+  const changed = { ...fundedFree, pendingItems: 2 };
+  assert.deepEqual(checkFreeLaunch(changed, evidence, day).blockers, ['reviewedScenario']);
+  assert.equal(freeScenarioId(fundedFree), freeScenarioId(Object.fromEntries(Object.entries(fundedFree).reverse())));
+  assert.throws(() => checkFreeLaunch(fundedFree, { ...evidence, competitorPricesReviewedOn: '2026-12-27' }, day));
+  assert.throws(() => checkEconomics(fundedFree, evidence, day));
+});
+
+test('free launch CLI needs no prices, shows the reserve privately, and rejects a paid scenario', () => {
+  const sample = JSON.parse(cli('--example-free').stdout);
+  assert.deepEqual(sample, { scenario: freeExample, evidence: freeReviewExample });
+  const today = new Date().toISOString().slice(0, 10);
+  const input = { scenario: fundedFree, evidence: freeEvidence(fundedFree, today) };
+  assert.equal(cli('--id-free', input).stdout.trim(), input.evidence.reviewedScenario);
+  const green = cli('--check-free', input);
+  assert.equal(green.status, 0);
+  assert.deepEqual(JSON.parse(green.stdout), { freeLaunchPass: true, blockers: [] });
+  assert.equal(JSON.parse(cli('--report-free', input).stdout).launchReserveUsd, 67.1234);
+  const underfunded = { ...fundedFree, reserveBudgetUsd: 67.1233 };
+  assert.equal(cli('--check-free', { scenario: underfunded, evidence: freeEvidence(underfunded, today) }).status, 1);
+  assert.equal(cli('--check-free', { scenario: example, evidence: reviews }).status, 2);
+  assert.equal(cli('--check-free', { ...input, evidence: { label: 'PRIVATE' } }).status, 2);
+});
+
+test('the calculator preserves exact gate meaning in its displays and highlights invalid assumptions', () => {
+  const html = cli('--html').stdout;
+  const code = html.match(/<script type="module">([\s\S]+?)<\/script>/)[1];
+  const fields = [];
+  class Element {
+    attributes = new Map();
+    handlers = new Map();
+    children = [];
+    style = {};
+    clientWidth = 700;
+    append(...nodes) { this.children.push(...nodes); }
+    replaceChildren() { this.children = []; }
+    addEventListener(name, handler) { this.handlers.set(name, handler); }
+    getAttribute(name) { return this.attributes.get(name) ?? null; }
+    setAttribute(name, value) { this.attributes.set(name, value); }
+    removeAttribute(name) { this.attributes.delete(name); }
+    get valueAsNumber() { return this.value === '' ? NaN : Number(this.value); }
+  }
+  const elements = new Map();
+  const get = id => {
+    if (!elements.has(id)) elements.set(id, new Element());
+    return elements.get(id);
+  };
+  const document = {
+    getElementById: get, createElementNS: () => new Element(),
+    createElement(tag) {
+      const node = new Element();
+      if (tag === 'input') fields.push(node);
+      return node;
+    },
+  };
+  // The inline module has no imports. Run its declarations in a DOM fixture
+  // without opening a browser or evaluating HTML outside the calculator.
+  runInNewContext(code.replace(/^export /gm, ''), { document, window: new Element() });
+  const field = key => fields.find(node => node.id === key);
+  const set = (key, value) => {
+    field(key).value = value;
+    field(key).handlers.get('input')();
+  };
+  assert.match(get('freeFunding').textContent, /\$3,000.00 still to fund/);
+  set('fixedUsd', 634.351);
+  assert.ok(evaluate({ ...example, fixedUsd: 634.351 }).base.marginPct < 20);
+  assert.equal(get('margin').textContent, '<20.00%');
+  assert.equal(get('result').textContent, 'Below the margin requirement');
+  set('fixedUsd', 441.942);
+  const fullUse = get('scenarios').children.find(row => row.children[0].textContent === 'Full paid allowance');
+  assert.equal(fullUse.children[1].textContent, '−<$0.01');
+  assert.equal(get('result').textContent, 'A loss at full use');
+  set('paying', 10001);
+  assert.match(get('error').textContent, /Paying households cannot exceed all households/);
+  assert.equal(field('paying').getAttribute('aria-invalid'), 'true');
+  assert.equal(get('freeResults').hidden, false);
+  set('monthlyUsd', '');
+  assert.match(get('error').textContent, /Monthly price/);
+  assert.equal(get('freeResults').hidden, false);
+  set('pendingItems', 1);
+  assert.match(get('freeSpend').textContent, /^1 billable bank login /);
+  get('reset').handlers.get('click')();
+  assert.equal(field('paying').getAttribute('aria-invalid'), null);
+  assert.equal(get('profit').textContent, '$858.63');
 });

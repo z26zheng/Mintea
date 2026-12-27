@@ -3,8 +3,19 @@ const get = id => document.getElementById(id);
 const currency = Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const compact = Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 1 });
 const count = x => x === null ? 'Out of reach' : x.toLocaleString('en-US');
-const percent = x => x === null ? 'No sales' : x.toFixed(1) + '%';
-const money = value => currency.format(Math.abs(value) < 0.005 ? 0 : value);
+const percent = x => x === null ? 'No sales' : x.toFixed(2) + '%';
+function money(value) {
+  if (value === 0) return currency.format(0);
+  if (Math.abs(value) < 0.005) return (value < 0 ? '−' : '') + '<$0.01';
+  return currency.format(value);
+}
+
+function marginText(result, target) {
+  if (result.marginPct !== null && !result.meetsTarget && Number(result.marginPct.toFixed(2)) >= target) {
+    return '<' + percent(target);
+  }
+  return percent(result.marginPct);
+}
 const positive = value => value >= 0 ? 'up' : 'down';
 
 const groups = [
@@ -30,8 +41,13 @@ const groups = [
     ['acquisitionUsd', 'Acquire one payer ($)'], ['retainedMonths', 'Paid lifetime (months)'],
     ['fixedUsd', 'Fixed monthly costs ($)'], ['reserveBudgetUsd', 'Funded launch reserve ($)'],
   ], 'Count hosting, payroll, compliance, support and overhead once. Acquisition spend is spread over the expected paid lifetime. The reserve is a separate funding check.'],
+  ['Free launch costs and limits', [
+    ['pendingItems', 'Pending bank logins'], ['newItemsCap', 'Maximum new logins open at once'],
+    ['monthlyCallCap', 'Total monthly billable calls'], ['pendingCostsUsd', 'Unpaid one-time costs ($)'],
+  ], 'Include pending and new logins separately from legacy logins. Count all possible billable calls on the free service, including retries. Enter unpaid invoices, setup and other one-time cash costs once.'],
 ];
 const controls = new Map();
+const fieldLabels = new Map(groups.flatMap(([, entries]) => entries));
 function element(tag, text) {
   const el = document.createElement(tag);
   if (text !== undefined) el.textContent = text;
@@ -47,11 +63,12 @@ for (const [title, entries, note] of groups) {
     field.type = 'number';
     field.autocomplete = 'off';
     field.id = key;
-    field.min = String(integerRanges[key]?.[0] ?? (ticketFields.includes(key) ? 0.01 : 0));
-    field.max = String(integerRanges[key]?.[1] ?? (percentFields.includes(key) ? 100 : 1000000000));
-    field.step = integerRanges[key] ? '1' : percentFields.includes(key) || ticketFields.includes(key) ? '0.01' : '0.0001';
+    const { min, max, precision } = fieldSpec(key);
+    field.min = String(min);
+    field.max = String(max);
+    field.step = String(10 ** -precision);
     field.required = true;
-    field.value = initial[key];
+    field.value = initial[key] ?? freeExample[key];
     field.addEventListener('input', render);
     controls.set(key, field);
     label.append(field);
@@ -115,23 +132,70 @@ function plot(input, data) {
   svg.setAttribute('aria-label', 'Operating result by paying households. ' + note);
 }
 
+function validationMessage(id, error) {
+  get(id).textContent = error?.message.replace(/^Check (\w+)\./,
+    (message, key) => fieldLabels.has(key) ? `Check ${fieldLabels.get(key)}.` : message) ?? '';
+  for (const key of error?.fields ?? []) {
+    const field = controls.get(key);
+    field.setAttribute('aria-invalid', 'true');
+    const description = field.getAttribute('aria-describedby');
+    field.setAttribute('aria-describedby', description ? description + ' ' + id : id);
+  }
+}
+
+function renderFree(input) {
+  let result;
+  try {
+    result = evaluateFreeLaunch(input);
+  } catch (error) {
+    validationMessage('freeError', error);
+    get('freeResults').hidden = true;
+    return;
+  }
+  validationMessage('freeError');
+  get('freeResults').hidden = false;
+  get('freeMonthly').textContent = result.fundedMonths === null ? 'Monthly costs are incomplete' :
+    money(result.monthlyCostUsd) + ' per month at the entered limits';
+  get('freeRunway').textContent = result.fundedMonths === null ? '' :
+    count(result.fundedMonths) + ' whole months funded after unpaid one-time costs.';
+  const logins = result.billableItems === 1 ? 'billable bank login' : 'billable bank logins';
+  const calls = result.monthlyCallCap === 1 ? 'billable call' : 'billable calls';
+  get('freeSpend').textContent = count(result.billableItems) + ' ' + logins + ' and up to ' + count(result.monthlyCallCap) +
+    ' ' + calls + ' per month.' + (result.fundedMonths === null ? '' :
+      ' Three months plus unpaid costs require ' + money(result.launchReserveUsd) + '.');
+  const explanations = {
+    missing_operating_cost: 'Enter fixed overhead and the cost of serving a free household.',
+    missing_unit_cost: 'Enter rates for every billable login and call.',
+    free_launch_reserve: money(result.shortfallUsd) + ' still to fund.',
+  };
+  get('freeFunding').textContent = result.blockers.length ? result.blockers.map(key => explanations[key]).join(' ') :
+    'Modeled funding requirement met. Review evidence and verify the spending limits separately.';
+}
+
 function render() {
+  for (const field of controls.values()) {
+    field.removeAttribute('aria-invalid');
+    field.removeAttribute('aria-describedby');
+  }
+  const readings = Object.fromEntries([...controls].map(([key, field]) => [key, field.valueAsNumber]));
+  const fromControls = template => Object.fromEntries(Object.keys(template).map(key => [key, readings[key]]));
+  renderFree(fromControls(freeExample));
+  const input = fromControls(example);
   let data;
-  const input = Object.fromEntries([...controls].map(([key, field]) => [key, field.valueAsNumber]));
   try {
     data = evaluate(input);
   } catch (error) {
-    get('error').textContent = error.message;
+    validationMessage('error', error);
     get('noResult').hidden = false;
     get('results').hidden = true;
     return;
   }
-  get('error').textContent = '';
+  validationMessage('error');
   get('results').hidden = false;
   get('noResult').hidden = true;
   const main = data.base;
   get('profit').textContent = money(main.profitUsd);
-  get('margin').textContent = percent(main.marginPct);
+  get('margin').textContent = marginText(main, input.minimumMarginPct);
   get('breakEven').textContent = count(main.breakEvenPaying);
   get('conversion').textContent = percent(data.conversionPct);
   const issues = budgetIssues(input, data);
@@ -139,7 +203,8 @@ function render() {
     competitive_price_or_annual_discount: 'Review prices and the annual discount',
     missing_unit_cost: 'Confirm bank rates',
     missing_operating_cost: 'Include operating costs',
-    base_margin: 'Below the margin requirement',
+    base_margin: input.minimumMarginPct < proposal.minimumMarginPct ?
+      'The required target is at least ' + percent(proposal.minimumMarginPct) : 'Below the margin requirement',
     full_allowance_loss: 'A loss at full use',
     launch_reserve: 'The launch reserve needs funding',
   };
@@ -201,7 +266,7 @@ if (isCustom) {
   get('intro').textContent = 'Illustrative rates and household counts. Change the assumptions to test a plan. This calculator cannot enable billing.';
 }
 get('reset').addEventListener('click', () => {
-  for (const [key, field] of controls) field.value = initial[key];
+  for (const [key, field] of controls) field.value = initial[key] ?? freeExample[key];
   render();
 });
 window.addEventListener('resize', render);

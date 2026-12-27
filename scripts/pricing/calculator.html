@@ -31,7 +31,7 @@ details { border-top:1px solid var(--line); margin-top:14px }
 summary { padding:14px 0 0; font-weight:650; cursor:pointer }
 label { display:grid; grid-template-columns:1fr 6.5rem; gap:10px; align-items:center; margin:11px 0; font-size:14px }
 input { min-width:0; text-align:right; padding:9px 8px; border:1px solid #bfcec4; background:#fcfdfb; border-radius:10px; width:100% }
-input:invalid { border-color:var(--down) }
+input:invalid,input[aria-invalid=true] { border-color:var(--down) }
 input[type=range] { padding:4px 0; accent-color:var(--green); cursor:pointer }
 [role=alert] { color:var(--down); font-weight:600; margin-top:12px }
 .summary { display:grid; gap:16px; min-width:0 }
@@ -52,7 +52,7 @@ input[type=range] { padding:4px 0; accent-color:var(--green); cursor:pointer }
 .key:before { display:inline-block; width:18px; vertical-align:middle; margin-right:7px; content:''; border-top:3px solid #008964 }
 .key.alt:before { border-top:3px dashed #996132 }
 #margin { color:#d1ffe7 }
-#results[hidden] { display:none }
+#results[hidden],#freeResults[hidden] { display:none }
 .down { color:var(--down) }
 .up { color:var(--green) }
 #scenarios>div { display:grid; grid-template-columns:1fr auto; grid-template-rows:auto auto; gap:3px 12px; border-top:1px solid var(--line); padding:14px 0 }
@@ -101,7 +101,7 @@ footer p+p { margin-top:9px }
 <p id="error" role="alert"></p>
 </section>
 <div>
-<p id="noResult" hidden>Fix the highlighted inputs to recalculate.</p>
+<p id="noResult" hidden>Fix the indicated assumptions to recalculate the paid scenarios.</p>
 <section class="summary" id="results" aria-label="Monthly economics">
 <div class="panel hero">
 <p class="muted">Estimated monthly operating result</p>
@@ -124,7 +124,16 @@ footer p+p { margin-top:9px }
 </div>
 <div class="panel"><h2>Where each month’s money goes</h2><div id="waterfall"></div>
 <p id="budget" class="note"></p></div>
-<div class="panel"><h2>Before launch</h2><p id="reserve" class="note"></p><p id="review" class="muted" style="margin-top:14px"></p></div>
+<div class="panel"><h2>Before a paid launch</h2><p id="reserve" class="note"></p><p id="review" class="muted" style="margin-top:14px"></p></div>
+</section>
+<section class="panel" aria-labelledby="freeTitle" style="margin-top:16px">
+<h2 id="freeTitle">Fund the free launch</h2>
+<p id="freeError" role="alert"></p>
+<div id="freeResults">
+<div class="note" aria-live="polite"><strong id="freeMonthly"></strong><p id="freeRunway"></p><p id="freeFunding"></p></div>
+<p id="freeSpend" class="muted" style="margin-top:10px"></p>
+</div>
+<p class="muted" style="margin-top:10px">Uses shared service costs, bank rates and funded reserve with the free launch limits. Enforce every paid provider limit separately.</p>
 </section>
 </div>
 </div>

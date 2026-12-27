@@ -95,6 +95,11 @@ publish a dated, feature-by-feature comparison only when those checks pass.
   refunds, taxes absorbed and fixed infrastructure. Count each cost once.
   A founder working unpaid still has a labor cost. Keep one-time setup,
   payout delays, working capital and income taxes in the cash plan.
+- Hosting quotas can stop service even when the cash reserve is funded. An
+  approved Netlify Free deployment has a 300-credit monthly ceiling. Estimate
+  deploy traffic and requests and transfer from both signed-in and public
+  visitors, including repeat asset loads under `Cache-Control: no-store`.
+  Check plan terms and quota headroom separately. [Netlify pricing](https://www.netlify.com/pricing/)
 
 ## Run the model privately
 
@@ -121,9 +126,10 @@ node scripts/pricing.mjs --report < "$PLAN"
 node scripts/pricing.mjs --check < "$PLAN"
 ```
 
-The report includes exact modeled amounts. The check prints a decision and
-blocker names only. Both return 0 for passing economics, 1 for a hold, and
-2 for invalid input. A pass never enables billing or provider access.
+The report includes modeled amounts. Thresholds use exact arithmetic before
+formatting the results. The check prints a decision and blocker names only.
+Both return 0 for passing economics, 1 for a hold, and 2 for invalid input.
+A pass never enables billing or provider access.
 
 | Input | Meaning |
 |---|---|
@@ -155,11 +161,49 @@ lowest yield and highest store fee loses about $158. The example fails the
 release check. Giving every free household a provider connection is a separate
 sensitivity test. Never fund that benefit out of unused trial slots.
 
+## Fund the free launch
+
+Run the free-launch check on its own private scenario before public rollout.
+It uses no subscription prices, forecast revenue, or store fees. The
+calculator’s **Fund the free launch** panel uses the shared household, cost
+and reserve assumptions and the separate free-launch limits from its controls.
+
+```sh
+node scripts/pricing.mjs --example-free
+node scripts/pricing.mjs --id-free < "$FREE_PLAN"
+node scripts/pricing.mjs --report-free < "$FREE_PLAN"
+node scripts/pricing.mjs --check-free < "$FREE_PLAN"
+```
+
+Set `FREE_PLAN` to a separate private file outside source control. Keep
+unverified inputs out of reports used for release decisions. Fill in the five
+UTC review dates for rates, provider inventory, overhead, limits and funded
+cash. Dates expire after 30 days. Put the current `--id-free` value in
+`reviewedScenario` after review. Any change to the assumptions requires a new
+review. A pass records an operator decision based on these inputs. Verify the
+actual provider inventory, available cash and server caps separately.
+
+| Free-launch input | Meaning |
+|---|---|
+| `households`, `freeServiceUsd`, `fixedUsd` | Upper planned household count, monthly service cost per free household and fixed monthly overhead. Include inactive households with ongoing costs. Both costs are required. |
+| `legacyItems`, `pendingItems`, `newItemsCap` | Already billable connections, unresolved connections that can still become billable and the hard upper bound on additional billable connections open at once during the runway. Count each possible billed Item once. A monthly connection cap can accumulate Items across months. |
+| `monthlyCallCap` | Maximum monthly billable calls across legacy activity, unresolved attempts, retry behavior and extra calls the launch enables. Count upstream attempts, including a lost response that may still be billed. |
+| `itemUsd`, `callUsd`, `minimumUsd`, `otherProviderUsd` | Confirm rates for any counted Items and calls. Use the minimum only if both usage charges count toward it. Budget separate commitments and other provider costs in addition. |
+| `pendingCostsUsd`, `reserveBudgetUsd` | Unpaid invoices, setup and other one-time cash expenses outside the monthly model, and cash committed for free launch. Count every liability once. |
+
+Spend at the entered limits must fit within three months of funded service
+plus unpaid one-time expenses. Funded months deduct those unpaid expenses
+first and remain unknown while operating costs or applicable rates are missing. Choose zero usage only after reconciling dormant, broken, pending and
+legacy connections and disabling any uncapped billable action. Any extra
+paid provider operation available to free households needs an enforced cap
+and a place in this budget. For new bank connections, budget the maximum
+open Items over the full runway. For uncertain provider fees or quotas, keep
+the corresponding paid operations closed until reviewed.
+
 ## Release criteria
 
-These are proposed operating thresholds. They apply to introducing or
-expanding paid services. A free release still needs a funded operating budget
-and verified hard caps on all paid provider operations it enables.
+The free rollout uses the [funded free-launch check](#fund-the-free-launch).
+The following thresholds apply to introducing or expanding paid services.
 
 1. Confirm current contracts, cohorts, total costs, store mix, comparative
    prices and active limits. Keep the evidence private. Record the six UTC

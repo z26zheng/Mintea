@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { example, validateScenario } from './pricing/households.mjs';
-import { checkEconomics, reviewExample, scenarioId } from './pricing/decision.mjs';
+import { example, freeExample, validateScenario, validateFreeScenario } from './pricing/households.mjs';
+import { checkEconomics, checkFreeLaunch, reviewExample, freeReviewExample, scenarioId, freeScenarioId } from './pricing/decision.mjs';
 
-const usage = 'Use --example, --html, or --check, --report, --id or --html-input with a private scenario on standard input.';
+const usage = 'Use --example, --example-free, or --html. With a private scenario on standard input, use --check, --report, --id, --html-input, --check-free, --report-free, or --id-free.';
 const sample = { scenario: example, evidence: reviewExample };
 
-async function privateInput() {
+async function privateInput(validate = validateScenario) {
   if (process.stdin.isTTY) throw new Error('Provide the private scenario through standard input.');
   const parts = [];
   let size = 0;
@@ -26,7 +26,7 @@ async function privateInput() {
       !Object.hasOwn(data, 'scenario') || !Object.hasOwn(data, 'evidence')) {
     throw new Error('Provide a scenario and evidence dates only.');
   }
-  validateScenario(data.scenario);
+  validate(data.scenario);
   return data;
 }
 
@@ -51,6 +51,21 @@ async function main() {
     case '--example':
       console.log(JSON.stringify(sample, null, 2));
       return;
+    case '--example-free':
+      console.log(JSON.stringify({ scenario: freeExample, evidence: freeReviewExample }, null, 2));
+      return;
+    case '--id-free':
+      console.log(freeScenarioId((await privateInput(validateFreeScenario)).scenario));
+      return;
+    case '--check-free':
+    case '--report-free': {
+      const { scenario, evidence } = await privateInput(validateFreeScenario);
+      const result = checkFreeLaunch(scenario, evidence);
+      const { freeLaunchPass, blockers } = result;
+      console.log(JSON.stringify(mode === '--check-free' ? { freeLaunchPass, blockers } : result, null, 2));
+      process.exitCode = freeLaunchPass ? 0 : 1;
+      return;
+    }
     case '--id':
       console.log(scenarioId((await privateInput()).scenario));
       return;

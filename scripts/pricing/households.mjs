@@ -14,38 +14,70 @@ export const example = Object.freeze({
   retainedMonths: 20, fixedUsd: 600, reserveBudgetUsd: 0,
 });
 
+export const freeExample = Object.freeze({
+  households: example.households,
+  legacyItems: 0, pendingItems: 0, newItemsCap: 0, monthlyCallCap: 0,
+  itemUsd: example.itemUsd, callUsd: example.callUsd, minimumUsd: 0, otherProviderUsd: 0,
+  freeServiceUsd: example.freeServiceUsd, fixedUsd: example.fixedUsd,
+  pendingCostsUsd: 0, reserveBudgetUsd: 0,
+});
+
 const integerRanges = {
   households: [1, 100000000], paying: [0, 100000000], legacyItems: [0, 1000000000], extraCalls: [0, 1000000000],
   includedItems: [1, 100], includedCalls: [0, 1000], retainedMonths: [1, 240],
+  pendingItems: [0, 1000000000], newItemsCap: [0, 1000000000], monthlyCallCap: [0, 1000000000],
 };
 const percentFields = ['annualPct', 'iosMonthlyPct', 'iosAnnualPct', 'iosFeePct', 'androidFeePct', 'lossesPct', 'minimumMarginPct'];
 const ticketFields = ['monthlyUsd', 'annualUsd'];
-const expected = Object.keys(example);
+const inputError = (message, fields) => Object.assign(new Error(message), { fields });
+
+// Keep the controls and command-line validation on the same bounds.
+const fieldSpec = key => {
+  const percentage = percentFields.includes(key);
+  const ticket = ticketFields.includes(key);
+  const precision = integerRanges[key] ? 0 : percentage || ticket ? 2 : 4;
+  const [min, max] = integerRanges[key] ?? [ticket ? 0.01 : 0,
+    key === 'minimumMarginPct' ? 99.99 : percentage ? 100 : 1000000000];
+  return { min, max, precision };
+};
 
 // Reject blanks, imprecise inputs and unknown fields. No customer or contract
 // identifiers are accepted. Arithmetic stays exact through the release decision.
-export function validateScenario(input) {
+function validateFields(input, template, name) {
+  const expected = Object.keys(template);
   if (!input || typeof input !== 'object' || Array.isArray(input) ||
       expected.length !== Object.keys(input).length || !expected.every(k => Object.hasOwn(input, k))) {
-    throw new Error('Use exactly the fields in the pricing example.');
+    throw new Error(`Use exactly the fields in the ${name} example.`);
   }
   for (const key of expected) {
     const value = input[key];
-    const percentage = percentFields.includes(key);
-    const precision = integerRanges[key] ? 0 : percentage || ticketFields.includes(key) ? 2 : 4;
-    const [min, max] = integerRanges[key] ?? [ticketFields.includes(key) ? 0.01 : 0, percentage ? 100 : 1000000000];
+    const { min, max, precision } = fieldSpec(key);
     if (!Number.isFinite(value) || value < min || value > max || Number(value.toFixed(precision)) !== value) {
-      throw new Error('Check ' + key + '. Use a number from ' + min + ' to ' + max + ' with up to ' + precision + ' decimal places.');
+      throw inputError(`Check ${key}. Use a number from ${min} to ${max} with up to ${precision} decimal places.`, [key]);
     }
   }
-  if (input.paying > input.households) throw new Error('Paying households cannot exceed all households.');
-  if (input.avgItems > input.includedItems || input.avgCalls > input.includedCalls) {
-    throw new Error('Average use must fit the included connections and refreshes.');
+}
+
+export function validateScenario(input) {
+  validateFields(input, example, 'pricing');
+  if (input.paying > input.households) {
+    throw inputError('Paying households cannot exceed all households.', ['paying', 'households']);
   }
-  if (input.minimumMarginPct >= 100 ||
-      Math.max(input.iosFeePct, input.androidFeePct) + input.lossesPct >= 100) {
-    throw new Error('Allow for positive revenue after store fees, refunds and reserves.');
+  if (input.avgItems > input.includedItems) {
+    throw inputError('Average paid logins cannot exceed included bank logins.', ['avgItems', 'includedItems']);
   }
+  if (input.avgCalls > input.includedCalls) {
+    throw inputError('Average paid calls cannot exceed included live calls.', ['avgCalls', 'includedCalls']);
+  }
+  if (max(pct(input.iosFeePct), pct(input.androidFeePct)) + pct(input.lossesPct) >= basis) {
+    const fee = input.iosFeePct >= input.androidFeePct ? 'iosFeePct' : 'androidFeePct';
+    throw inputError('The highest store fee plus reserves and losses must be below 100%.', [fee, 'lossesPct']);
+  }
+  return input;
+}
+
+export function validateFreeScenario(input) {
+  validateFields(input, freeExample, 'free-launch');
   return input;
 }
 
@@ -55,6 +87,36 @@ const units = value => BigInt(Math.round(value * 10000));
 const max = (a, b) => a > b ? a : b;
 const min = (a, b) => a < b ? a : b;
 const ceil = (a, b) => (a + b - 1n) / b;
+
+export function evaluateFreeLaunch(input) {
+  validateFreeScenario(input);
+  const billableItems = input.legacyItems + input.pendingItems + input.newItemsCap;
+  const itemCost = BigInt(billableItems) * units(input.itemUsd);
+  const callCost = BigInt(input.monthlyCallCap) * units(input.callUsd);
+  const bank = max(units(input.minimumUsd), itemCost + callCost);
+  const service = BigInt(input.households) * units(input.freeServiceUsd);
+  const fixed = units(input.fixedUsd) + units(input.otherProviderUsd);
+  const monthly = bank + service + fixed;
+  const pending = units(input.pendingCostsUsd);
+  const reserve = units(input.reserveBudgetUsd);
+  const required = 3n * monthly + pending;
+  const display = amount => Number(amount) / Number(basis);
+  const blockers = [];
+  if (!input.freeServiceUsd || !input.fixedUsd) blockers.push('missing_operating_cost');
+  if ((billableItems > 0 && !input.itemUsd) || (input.monthlyCallCap > 0 && !input.callUsd)) {
+    blockers.push('missing_unit_cost');
+  }
+  const costsKnown = blockers.length === 0;
+  if (reserve < required) blockers.push('free_launch_reserve');
+  return {
+    billableItems, monthlyCallCap: input.monthlyCallCap,
+    itemUsd: display(itemCost), callUsd: display(callCost), minimumTopUpUsd: display(bank - itemCost - callCost),
+    bankUsd: display(bank), serviceUsd: display(service), fixedUsd: display(fixed), monthlyCostUsd: display(monthly),
+    pendingCostsUsd: display(pending), launchReserveUsd: display(required),
+    shortfallUsd: display(max(0n, required - reserve)), reserveCovered: costsKnown ? reserve >= required : null,
+    fundedMonths: costsKnown ? Number(max(0n, reserve - pending) / monthly) : null, blockers,
+  };
+}
 
 // Both inequalities must hold: revenue covers usage AND the contractual
 // minimum. This also handles zero contribution and unreachable targets.

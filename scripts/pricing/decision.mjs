@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { evaluate, budgetIssues, validateScenario } from './households.mjs';
+import { evaluate, evaluateFreeLaunch, budgetIssues, validateScenario, validateFreeScenario } from './households.mjs';
 
 // Deliberately separate the economic decision from store or provider access.
 // Dates describe private evidence reviewed by an operator. No contract,
@@ -10,12 +10,24 @@ export const reviewExample = Object.freeze({
   reviewedScenario: null,
 });
 
+export const freeReviewExample = Object.freeze({
+  ratesReviewedOn: null, inventoryReconciledOn: null, overheadReviewedOn: null,
+  limitsTestedOn: null, fundingReviewedOn: null, reviewedScenario: null,
+});
+
 // Bind the operator's review to the exact scenario, independent of JSON key
 // order. This change detector does not authenticate or authorize the reviewer.
-export function scenarioId(input) {
-  validateScenario(input);
+function idFor(input, model) {
   const ordered = Object.keys(input).sort().map(key => [key, input[key]]);
-  return createHash('sha256').update(JSON.stringify(['household-plan-1', ordered])).digest('hex');
+  return createHash('sha256').update(JSON.stringify([model, ordered])).digest('hex');
+}
+
+export function scenarioId(input) {
+  return idFor(validateScenario(input), 'household-plan-1');
+}
+
+export function freeScenarioId(input) {
+  return idFor(validateFreeScenario(input), 'free-household-launch-1');
 }
 
 function recent(value, today) {
@@ -26,19 +38,29 @@ function recent(value, today) {
   return days >= 0 && days <= 30;
 }
 
-export function checkEconomics(input, evidence, now = new Date()) {
-  const result = evaluate(input);
+function reviewIssues(evidence, template, id, now) {
   if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence) ||
-      Object.keys(evidence).some(k => !Object.hasOwn(reviewExample, k))) {
+      Object.keys(evidence).some(k => !Object.hasOwn(template, k))) {
     throw new Error('Supply only the fields in the private review example.');
   }
   const blockers = [];
-  for (const key of Object.keys(reviewExample).filter(k => k !== 'reviewedScenario')) {
+  for (const key of Object.keys(template).filter(k => k !== 'reviewedScenario')) {
     if (!Object.hasOwn(evidence, key) || !recent(evidence[key], now)) blockers.push(key);
   }
-  if (!Object.hasOwn(evidence, 'reviewedScenario') || evidence.reviewedScenario !== scenarioId(input)) {
+  if (!Object.hasOwn(evidence, 'reviewedScenario') || evidence.reviewedScenario !== id) {
     blockers.push('reviewedScenario');
   }
-  blockers.push(...budgetIssues(input, result));
+  return blockers;
+}
+
+export function checkEconomics(input, evidence, now = new Date()) {
+  const result = evaluate(input);
+  const blockers = [...reviewIssues(evidence, reviewExample, scenarioId(input), now), ...budgetIssues(input, result)];
   return { economicsPass: blockers.length === 0, blockers, ...result };
+}
+
+export function checkFreeLaunch(input, evidence, now = new Date()) {
+  const { blockers: fundingIssues, ...result } = evaluateFreeLaunch(input);
+  const blockers = [...reviewIssues(evidence, freeReviewExample, freeScenarioId(input), now), ...fundingIssues];
+  return { freeLaunchPass: blockers.length === 0, blockers, ...result };
 }
