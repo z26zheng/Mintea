@@ -86,6 +86,8 @@ const simplefinOverlapRelease = '20261227003000';
 const simplefinOverlapMigration = 'supabase/migrations/20261227003000_review_simplefin_linked_account_holds.sql';
 const finalReturnCheckRelease = '20261227004500';
 const finalReturnCheckMigration = 'supabase/migrations/20261227004500_confirm_final_savings_return_check.sql';
+const pendingFactsRelease = '20261227010000';
+const pendingFactsMigration = 'supabase/migrations/20261227010000_preserve_simplefin_pending_bank_facts.sql';
 const finalReturnCheckRpc = 'public.record_automated_savings_observation(uuid,uuid,text,text,boolean,boolean)';
 const suggestionLockRelease = '20261227001000';
 const suggestionLockMigration = 'supabase/migrations/20261227001000_reject_busy_category_suggestions.sql';
@@ -229,7 +231,7 @@ const activityTimestamp = 'public.activity_recorded_at(public.transactions)';
 const activityPurchase = 'public.activity_purchase_id(public.transactions)';
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, finalReturnCheckRelease);
+  assert.equal(release, pendingFactsRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -450,7 +452,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       for (const marker of [playbookRelease, returnChecksRelease, recentMatchRelease, plannedUndoRelease, chargeReadRelease,
         savingsAttentionRelease, publicationRelease, simplefinPostingRelease, simplefinReceiptRelease, simplefinRecheckRelease,
         simplefinLedgerLockRelease, versionedUndoRelease, scheduleReviewRelease, plannedOutcomeRelease, rateRelease, suggestionRelease,
-        suggestionLockRelease, simplefinOverlapRelease, finalReturnCheckRelease]) {
+        suggestionLockRelease, simplefinOverlapRelease, finalReturnCheckRelease, pendingFactsRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -973,7 +975,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= simplefinOverlapRelease ? simplefinOverlapRelease
+        const expected = step >= finalReturnCheckRelease ? finalReturnCheckRelease
+          : step >= simplefinOverlapRelease ? simplefinOverlapRelease
           : step >= suggestionLockRelease ? suggestionLockRelease
           : step >= subscriptionTransferEvidenceRelease ? subscriptionTransferEvidenceRelease
           : step >= deletionRecoveryRelease ? deletionRecoveryRelease
@@ -1148,6 +1151,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [subscriptionTransferEvidenceRelease, suggestionLockMigration, deletionRecoveryRelease],
           [suggestionLockRelease, simplefinOverlapMigration, subscriptionTransferEvidenceRelease],
           [simplefinOverlapRelease, finalReturnCheckMigration, suggestionLockRelease],
+          [finalReturnCheckRelease, pendingFactsMigration, simplefinOverlapRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -2127,10 +2131,17 @@ $$;
       'alter table mintea_bridge.review_postings disable row level security',
       'grant select on mintea_bridge.linked_overlap_previews to authenticated',
       'alter table mintea_bridge.linked_overlap_previews disable row level security',
+      'grant select (amount_cents) on mintea_bank.pending_transaction_observations to authenticated',
+      'alter table mintea_bank.pending_transaction_observations disable row level security',
       `delete from supabase_migrations.schema_migrations where version = '${simplefinReceiptRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${simplefinRecheckRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${simplefinLedgerLockRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${simplefinOverlapRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${pendingFactsRelease}'`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('public.apply_plaid_transaction_delta_internal(uuid,uuid,text,text,timestamptz,jsonb,jsonb,text[])'::regprocedure),
+          'having count(*) = 1', 'having count(*) > 1');
+      end; $drift$`,
       `do $drift$ begin
         execute replace(pg_get_functiondef('${simplefinImportRpc}'::regprocedure),
           'order by tx.id for share of tx;', 'order by tx.id;');

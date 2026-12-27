@@ -492,6 +492,13 @@ from one day before to one day after the selected date span. It runs again
 just before saving. Activity in another account can change during the save.
 The destination’s own duplicate checks still apply when Mintea writes the rows.
 
+SimpleFIN defers possible matches to pending Plaid holds on compatible
+accounts you own. Mintea uses the hold amount and date received from the
+bank, so changes you make in Activity leave the overlap check intact. For
+an older edited hold with no bank amount saved, a matching bank payee and
+exact bank day can still defer the row. After the hold settles, refresh
+the preview to review the possible posted match before importing.
+
 After submitting one account, selecting another source from the same
 preview for that destination requires an extra confirmation before review.
 Check Activity if the first submission lost its reply. Returning to the

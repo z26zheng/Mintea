@@ -342,10 +342,15 @@ test('SimpleFIN defers matching holds on the reader’s linked cards and recheck
     await db.query(`insert into transactions (household_id,account_id,date,amount_cents,currency,description)
       values ($1,$2,$3,-1500,'CAD','Unrelated market')`, [home, destination, date]);
     assert.deepEqual((await request()).new_lines, [2, 3, 4, 5, 6, 7, 8]);
-    const [{ id: cornerHold }] = await rows(db, `insert into transactions
-      (household_id,account_id,date,authorized_date,amount_cents,currency,description,original_description,is_pending,plaid_transaction_id)
-      values ($1,$2,'2026-12-20','2026-12-21',-4317,'CAD','Store','CORNER STORE 123456789',true,'corner-hold')
-      returning id`, [home, linkedAccount]);
+    const pendingCorner = {
+      operation: 'added', plaid_transaction_id: 'corner-hold', plaid_account_id: 'linked-card',
+      date: '2026-12-20', authorized_date: '2026-12-21', amount_cents: -4317, currency: 'CAD',
+      original_description: 'CORNER STORE 123456789', merchant_name: 'Corner Store', is_pending: true,
+    };
+    await db.query('select * from public.apply_plaid_transaction_sync($1,$2,null,$3,now(),$4,$5,$6)',
+      [item, home, 'holds-cursor', '[]', JSON.stringify([pendingCorner]), []]);
+    const [{ id: cornerHold }] = await rows(db, 'select id from transactions where account_id=$1 and plaid_transaction_id=$2',
+      [linkedAccount, pendingCorner.plaid_transaction_id]);
     await db.query(`insert into transactions
       (household_id,account_id,date,authorized_date,amount_cents,currency,description,is_pending,plaid_transaction_id,deleted_at,plaid_pending_removed_at)
       values ($1,$2,$4::date - 1,$4::date - 1,-3500,'CAD','Dinner',true,'dinner-hold',null,null),
@@ -365,9 +370,22 @@ test('SimpleFIN defers matching holds on the reader’s linked cards and recheck
     assert.deepEqual(Object.keys(stale.pending_match_deadlines), ['5']);
     await db.query(`update transactions set date = '2026-12-10', date_overridden = true,
       amount_cents = -4318, amount_overridden = true where id = $1`, [cornerHold]);
+    await db.query(`update transactions set amount_cents = -6001, amount_overridden = true
+      where account_id = $1 and plaid_transaction_id = 'removed-hold'`, [linkedAccount]);
+    const edited = await request();
+    assert.deepEqual(edited.pending_match_lines, [2, 4, 5]);
+    assert.deepEqual(edited.new_lines, [3, 6, 7, 8]);
+    const invalidApproval = await request([2, 3, 6, 7, 8], [4, 5], [9]);
+    assert.equal(invalidApproval.preview_changed, true);
+    assert.equal(invalidApproval.inserted_count, 0);
+    await db.query('select * from public.apply_plaid_transaction_sync($1,$2,$3,$4,now(),$5,$6,$7)',
+      [item, home, 'holds-cursor', 'replay-cursor', '[]', JSON.stringify([{ ...pendingCorner, amount_cents: -9000 }]), []]);
+    assert.deepEqual((await request()).pending_match_lines, [2, 4, 5], 'a repeated add cannot replace bank hold evidence');
+    assert.deepEqual(await rows(db, 'select amount_cents::int, date::text from transactions where id=$1', [cornerHold]),
+      [{ amount_cents: -4318, date: '2026-12-10' }]);
 
-    await db.query('select * from public.apply_plaid_transaction_sync($1,$2,null,$3,now(),$4,$5,$6)',
-      [item, home, 'settled-cursor', '[]', JSON.stringify([{
+    await db.query('select * from public.apply_plaid_transaction_sync($1,$2,$3,$4,now(),$5,$6,$7)',
+      [item, home, 'replay-cursor', 'settled-cursor', '[]', JSON.stringify([{
         operation: 'added', plaid_transaction_id: 'corner-posting', pending_transaction_id: 'corner-hold',
         plaid_account_id: 'linked-card', date: '2026-12-24', authorized_date: '2026-12-20', amount_cents: -4317,
         currency: 'CAD', original_description: 'CORNER STORE 123456789', merchant_name: 'Corner Store', is_pending: false,
@@ -377,6 +395,11 @@ test('SimpleFIN defers matching holds on the reader’s linked cards and recheck
     assert.equal(afterSettlement.inserted_count, 0);
     assert.deepEqual(afterSettlement.possible_match_lines, [2, 9]);
     assert.deepEqual(afterSettlement.pending_match_lines, [4, 5]);
+    assert.deepEqual(await rows(db, 'select transaction_id from mintea_bank.pending_transaction_observations where transaction_id=$1',
+      [cornerHold]), []);
+    for (const role of ['anon', 'authenticated', 'service_role']) {
+      await assert.rejects(asRole(role, () => db.exec('select * from mintea_bank.pending_transaction_observations')), denied);
+    }
     const approved = await request([3, 6, 7, 8], [4, 5], [2, 9]);
     assert.equal(approved.preview_changed, false);
     assert.equal(approved.inserted_count, 4);
