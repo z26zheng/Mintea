@@ -17,11 +17,11 @@ test('Connect research funds two possible attempts for one success and reproduce
   assert.equal(plan.monthlyBillableCallsCap, 2);
   assert.equal(run('--check-connect', sample).status, 1);
   for (const [changes, profit, downside, minimum, opening] of [
-    [{}, '1027.42', '-129.54', 1473, '-929.54'],
-    [{ iosFeePct: 15 }, '1424.60', '444.06', 799, '-355.94'],
-    [{ itemUsd: 0.30, callUsd: 0.10 }, '1217.42', '30.46', 1192, '-569.54'],
-    [{ itemUsd: 0.30, callUsd: 0.10, iosFeePct: 15 }, '1614.60', '604.06', 708, '4.06'],
-    [{ monthlyUsd: 5.99, annualUsd: 59.99 }, '1663.42', '375.33', 873, '-424.67'],
+    [{}, '1027.42', '-142.97', 1500, '-942.97'],
+    [{ iosFeePct: 15 }, '1424.60', '427.57', 809, '-372.43'],
+    [{ itemUsd: 0.30, callUsd: 0.10 }, '1217.42', '17.03', 1210, '-582.97'],
+    [{ itemUsd: 0.30, callUsd: 0.10, iosFeePct: 15 }, '1614.60', '587.57', 716, '-12.43'],
+    [{ monthlyUsd: 5.99, annualUsd: 59.99 }, '1663.42', '359.21', 885, '-440.79'],
   ]) {
     const input = { ...plan, ...changes };
     const { base, stress } = evaluate(input);
@@ -30,8 +30,8 @@ test('Connect research funds two possible attempts for one success and reproduce
     assert.equal(Math.max(base.targetPaying, stress.targetPaying), minimum);
     assert.equal(connectionCapacity(input, days).allNewStressProfitUsd.toFixed(2), opening);
   }
-  assert.equal(bankRateCeilings(plan).itemUsd, 0.2396);
-  assert.equal(connectionCapacity(plan, days).allNewRateCeilingUsd, 0.1198);
+  assert.equal(bankRateCeilings(plan).itemUsd, 0.2334);
+  assert.equal(connectionCapacity(plan, days).allNewRateCeilingUsd, 0.1167);
   assert.equal(evaluate(plan).base.launchReserveUsd, 10960);
 });
 
