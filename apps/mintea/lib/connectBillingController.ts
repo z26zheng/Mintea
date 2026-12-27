@@ -130,7 +130,7 @@ export function connectBillingController(session: ConnectSession, platform: Bill
           },
         };
       } else if (data.status === 'free') {
-        next = { state: { kind: !web && data.canRestore === true ? 'unavailable' : 'off' }, source };
+        next = { state: { kind: !web && platform.configured && data.canRestore === true ? 'free' : 'off' }, source };
       } else {
         next = { state: { kind: 'ended', reason: data.status }, isBillingOwner: owner, source: origin ?? source };
         if (origin === source && data.canManage === true) next.manage = () => act('manage');

@@ -134,6 +134,22 @@ for (const source of ['apple', 'google']) {
     }
   });
 
+  test(source + ' identifies a free household with store restore available during a sales pause', async t => {
+    const permitted = { ...free, canRestore: true };
+    const f = await setup(t, source, [permitted, { subject, expiresAt: future, restoreId: other }, permitted]);
+    assert.equal(f.read().state.kind, 'free');
+    assert.equal(f.read().checkout, undefined);
+    assert.deepEqual(f.actions, []);
+    f.read().restore();
+    await tick();
+    assert.deepEqual(f.actions, [['restore', subject]]);
+    assert.equal(f.read().state.kind, 'free');
+    assert.match(f.read().feedback.message, /No verified purchase/);
+    const unconfigured = await setup(t, source, [permitted], { configured: false });
+    assert.equal(unconfigured.read().state.kind, 'off');
+    assert.equal(unconfigured.read().restore, undefined);
+  });
+
   test(source + ' restore and management recheck identity, and the SDK alone cannot reinstate access', async t => {
     const f = await setup(t, source, [{ ...paid(source), status: 'lapsed', endsAt: null },
       { subject, expiresAt: future, restoreId: other }, { ...paid(source), status: 'cancelling' },

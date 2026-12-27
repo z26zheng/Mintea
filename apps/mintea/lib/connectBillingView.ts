@@ -11,6 +11,7 @@ export type ConnectOffer = Record<ConnectTerm, ConnectSku>;
 export type ConnectBillingState =
   | { kind: 'loading' }
   | { kind: 'off' }
+  | { kind: 'free' }
   | { kind: 'unavailable' }
   | { kind: 'available'; offer: ConnectOffer }
   | { kind: 'pending'; term?: ConnectTerm }

@@ -102,7 +102,8 @@ for (const platform of ['web', 'ios', 'android']) {
     assert.match(text, /Mintea Free \$0 per household/);
     assert.match(text, /Current household plan/);
     assert.match(text, /import bank statements.*rules and split transactions.*household.*Export/i);
-    assert.match(text, /Connect is not for sale/);
+    assert.match(text, /New Connect subscriptions are paused/);
+    assert.match(text, /Set budgets, track goals/);
     assert.match(text, /SimpleFIN Bridge has its own subscription, billed separately by SimpleFIN/);
     assert.doesNotMatch(text, /\$4\.99|\$49\.99|checkout|restore purchase|legacy worker/i);
     assert.deepEqual(controls.filter(({ type }) => type === 'Link').map(({ props }) => [props.label, props.href]),
@@ -161,7 +162,7 @@ for (const platform of ['web', 'ios', 'android']) {
     assert.match(offline.text, platform === 'web' ? /temporarily unavailable.*Contact Mintea support/ : /cancel in your subscriptions/);
     assert.ok(offline.controls.some(node => node.type === 'Support'));
     assert.match(payer.text, /Plan price is \$49\.99 USD before tax/);
-    assert.match(payer.text, /No current balance checks available.*Resets Jan 1, 2027 \(UTC\)/);
+    assert.match(payer.text, /Current balance check used this month.*Resets Jan 1, 2027 \(UTC\)/);
     assert.ok(payer.text.includes(`through ${providerName[platform]}`));
     assert.doesNotMatch(payer.text, /Current household plan/);
     payer.button('Manage Connect').onPress();
@@ -176,7 +177,11 @@ for (const platform of ['web', 'ios', 'android']) {
     const grace = view.plan({ ...billing, isBillingOwner: false, remainingBalanceChecks: 1,
       state: { kind: 'grace', term: 'annual', accessEndsAt: '2027-01-05T00:00:00Z' } });
     assert.match(grace.text, /Grace period ends Jan 5, 2027/);
-    assert.match(grace.text, /1 current balance check available/);
+    assert.match(grace.text, /1 unused current balance check.*Choose an eligible bank you’ve linked/);
+    assert.doesNotMatch(grace.text, /check available/);
+    const review = grace.controls.find(n => n.props.label === 'Review bank connections');
+    assert.deepEqual(review.props.href, { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } });
+    assert.doesNotMatch(payer.text, /Review bank connections/);
   });
 
   test(`${platform}: the original payer can check and manage a renewal after access has ended`, () => {
@@ -233,6 +238,19 @@ for (const platform of ['web', 'ios', 'android']) {
     }
   });
 
+  if (platform !== 'web') test(`${platform}: restoring a prior purchase does not turn Free into a service error`, () => {
+    const view = fixture(platform);
+    let restores = 0;
+    const current = view.plan({
+      state: { kind: 'free' }, source: sourceFor[platform], restore: () => restores++,
+    });
+    assert.match(current.text, /Current household plan/);
+    assert.match(current.text, /Restore it with the original store account/);
+    assert.doesNotMatch(current.text, /temporarily unavailable|Continue to checkout|Manage Connect/);
+    current.button('Restore purchase').onPress();
+    assert.equal(restores, 1);
+  });
+
   test(`${platform}: pending checkout resumes only verified owner's Stripe checkout on web`, () => {
     const view = fixture(platform);
     const actions = [];
@@ -262,7 +280,7 @@ for (const platform of ['web', 'ios', 'android']) {
     assert.doesNotMatch(view.plan(billing).text, /Current balance check used/);
     const unavailable = view.plan({ ...billing, remainingBalanceChecks: 0, balanceStatus: 'unavailable' });
     assert.match(unavailable.text, /Current balance check temporarily unavailable.*Resets Jan 1, 2027 \(UTC\)/);
-    assert.doesNotMatch(unavailable.text, /Current balance check used/);
+    assert.doesNotMatch(unavailable.text, /Current balance check used|Review bank connections/);
     const inProgress = view.plan({ ...billing, balanceStatus: 'in_progress' });
     assert.match(inProgress.text, /Current balance check in progress/);
     assert.doesNotMatch(inProgress.text, /Current balance check used/);

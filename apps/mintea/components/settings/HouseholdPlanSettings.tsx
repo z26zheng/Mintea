@@ -37,12 +37,13 @@ function FreePlan({ current }: { current: boolean }) {
           <Text className="text-3xl font-semibold tracking-tight text-ink-950 dark:text-white">$0</Text>
           <Text className={body}>per household</Text>
         </View>
-        <Text className={body}>{current ? 'No trial or payment card.' : 'Free tools are included with every household plan.'}</Text>
+        <Text className={body}>{current ? 'No trial or payment card required.' : 'Free tools are included with every household plan.'}</Text>
         {current ? <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">Current household plan</Text> : null}
       </View>
       <View className="gap-1.5">
         <Text className={body}>Add accounts by hand or import bank statements.</Text>
         <Text className={body}>Organize activity with rules and split transactions.</Text>
+        <Text className={body}>Set budgets, track goals and review spending together.</Text>
         <Text className={body}>Share accounts you choose with your household.</Text>
         <Text className={body}>Export your accounts and activity.</Text>
       </View>
@@ -134,12 +135,12 @@ function paidStatus(state: ConnectBillingState, stale: boolean, billingOwner: bo
     const end = dateLabel(state.accessEndsAt);
     return {
       label: billingOwner ? 'Payment needs attention' : 'Grace period',
-      detail: [term, end ? `Grace period ends ${end}` : null].filter(Boolean).join(' · '),
+      detail: [term, end ? `Grace period ends ${end} (UTC)` : null].filter(Boolean).join(' · '),
     };
   }
   const end = dateLabel(state.periodEndsAt);
   if (state.kind === 'cancelled') {
-    const expires = end ? `Access ends ${end}` : 'Access through the current period';
+    const expires = end ? `Access ends ${end} (UTC)` : 'Access through the current period';
     return { label: 'Renewal canceled', detail: term ? `${term} · ${expires}` : expires };
   }
   return { label: 'Active for your household', detail: term && end ? `${term} · Paid through ${end} (UTC)` : term };
@@ -151,13 +152,17 @@ function BalanceAllowance({ remaining, resetAt, status }: {
   const reset = dateLabel(resetAt);
   const label = status === 'in_progress' ? 'Current balance check in progress'
     : status === 'unavailable' ? 'Current balance check temporarily unavailable'
-    : remaining === 1 ? '1 current balance check available' : 'No current balance checks available';
+    : remaining === 1 ? '1 unused current balance check' : 'Current balance check used this month';
   return (
     <View className="gap-1 rounded-xl bg-mint-100 p-3 dark:bg-mint-900">
       <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
         {label}
       </Text>
       {reset ? <Text className={body}>Resets {reset} (UTC).</Text> : null}
+      {status === undefined && remaining === 1 ? <>
+        <Text className={body}>Choose an eligible bank you’ve linked. You’ll confirm before using the check.</Text>
+        <PublicResourceLink href={{ pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } }} label="Review bank connections" />
+      </> : null}
     </View>
   );
 }
@@ -170,14 +175,15 @@ export function HouseholdPlanView({ billing }: { billing: ConnectBillingView }) 
   const paid = paidStatus(state, stale, purchaser);
   const offer = state.kind === 'available' && checkout && !stale && matchesPlatform ? state.offer : null;
   const showPlan = Boolean(paid || offer);
-  const currentFree = !stale && (state.kind === 'off' || state.kind === 'available' || state.kind === 'pending' ||
+  const currentFree = !stale && (state.kind === 'off' || state.kind === 'free' || state.kind === 'available' || state.kind === 'pending' ||
     state.kind === 'ended' || state.kind === 'coveredElsewhere');
   const canManage = Boolean((paid || state.kind === 'ended') && manage && !stale && purchaser && matchesPlatform);
   const canResume = Boolean(state.kind === 'pending' && resume && !stale && purchaser && source === 'stripe' && matchesPlatform);
   const canRestore = Boolean(restore && !stale && matchesPlatform && state.kind !== 'off' && state.kind !== 'loading' && billing.isBillingOwner !== false);
   const canRefresh = Boolean(refresh && state.kind !== 'off' && (stale || state.kind === 'pending' || state.kind === 'unavailable' ||
     ((paid || state.kind === 'ended') && purchaser && matchesPlatform)));
-  const statusMessage = state.kind === 'off' ? 'Connect is not for sale.'
+  const statusMessage = state.kind === 'off' ? 'New Connect subscriptions are paused.'
+    : state.kind === 'free' ? 'Already purchased Connect for this household? Restore it with the original store account.'
     : stale ? 'Refresh to confirm your current household plan.'
     : state.kind === 'unavailable' ? 'Connect status is temporarily unavailable.'
     : state.kind === 'loading' ? 'Checking your household plan…'
