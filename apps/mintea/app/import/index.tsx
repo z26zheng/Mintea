@@ -69,6 +69,7 @@ const amountFormats: Array<{ value: CsvAmountFormat; label: string }> = [
 const formatGroupGap = 16;
 const noRocketConfirmations: ReadonlySet<number> = new Set();
 const detailText = 'max-w-full text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]';
+const csvTransferReview = 'For a single transfer entry, choose a transfer category in Activity. To link both entries, open either one and choose Match transfer in Actions when a match is available.';
 const sourceFieldLabels: Record<CsvSourceField, string> = {
   category: 'Categories', note: 'Notes', tag: 'Tags', reportExclusion: 'Report exclusions',
 };
@@ -108,7 +109,10 @@ type StatementRequest = {
   submitted: boolean;
 };
 type AppleCardSelection = { key: string; excluded: ReadonlySet<number> };
-type PostedImport = { count: number; categorized: number; currency: string; totals: ReturnType<typeof sumImportAmounts> | null; scope: ImportScope; outcome: CsvImportOutcome };
+type PostedImport = {
+  count: number; categorized: number; transferHints: number; currency: string;
+  totals: ReturnType<typeof sumImportAmounts> | null; scope: ImportScope; outcome: CsvImportOutcome;
+};
 type SourceChange = { group: CsvSourceAccount; attempt: string; phase: 'closing-picker' | 'request' | 'confirming' };
 type BridgePreview = {
   account: SimplefinPreviewAccount;
@@ -807,9 +811,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     }
     const fields = (Object.keys(sourceFieldLabels) as CsvSourceField[]).filter((field) => counts[field] > 0);
     const allocations = parsed.sourceReview?.skippedAllocations ?? 0;
-    const transfers = rows.some((row) => row.transferCandidate);
+    const transfers = !!appleCard && rows.some((row) => row.transferCandidate);
     return fields.length || allocations || transfers ? { counts, fields, allocations, transfers } : null;
-  }, [approvedRows, formatConfirmed, kept, parsed, plan]);
+  }, [appleCard, approvedRows, formatConfirmed, kept, parsed, plan]);
   const overlappingSources = !selected ? [] : bridge
     ? [...(bridge.submittedSourcePositions.get(selected.id) ?? [])].filter((position) => position !== bridge.snapshot.accounts.indexOf(bridge.account))
     : [...mappings].flatMap(([sourceKey, progress]) =>
@@ -1000,9 +1004,11 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         const lines = new Set(approval.approved);
         const outcome = csvImportOutcome(result.plan, scope.skipped, { approval, imported: result.imported });
         recordMapping(scope.sourceKey, scope.destination, outcome);
-        const totals = result.imported === lines.size ? sumImportAmounts(input.rows.filter(({ line }) => lines.has(line))) : null;
+        const postedRows = result.imported === lines.size ? input.rows.filter(({ line }) => lines.has(line)) : null;
+        const totals = postedRows ? sumImportAmounts(postedRows) : null;
+        const transferHints = input.bankStatement ? 0 : postedRows?.filter((row) => row.transferCandidate && !row.hidden).length ?? 0;
         setDone({ count: result.imported, categorized: totals ? approval.categoryReview?.assignments.length ?? 0 : 0,
-          currency: input.currency, scope, totals, outcome });
+          transferHints, currency: input.currency, scope, totals, outcome });
         setReview(null);
         void queryClient.invalidateQueries();
       } else {
@@ -1829,6 +1835,11 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
               {appleCard?.payments ? (
                 <Text className={detailText}>Imported card payments count as transfers. If the withdrawal appears in Activity, link it to the payment to keep both sides out of spending and income.</Text>
               ) : null}
+              {done.transferHints > 0 ? (
+                <Text className={detailText}>
+                  {`Your file marked ${done.transferHints.toLocaleString()} ${done.transferHints === 1 ? 'imported entry as a transfer' : 'imported entries as transfers'}. Reports treat ${done.transferHints === 1 ? 'it' : 'them'} as income or spending. ${csvTransferReview}`}
+                </Text>
+              ) : null}
               {done.categorized ? (
                 <Text className={detailText}>
                   Kept categories on {done.categorized.toLocaleString()} {done.categorized === 1 ? 'transaction' : 'transactions'}.
@@ -2290,9 +2301,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                           {`${sourceReview.allocations.toLocaleString()} split ${sourceReview.allocations === 1 ? 'allocation stays' : 'allocations stay'} in the CSV. You can recreate splits from the original charges in Activity.`}
                         </Text>
                       ) : null}
-                      {sourceReview.transfers ? <Text className={detailText}>{appleCard
-                        ? 'Card payments count as transfers and stay out of income. You can link each payment to its bank withdrawal in Activity when both appear.'
-                        : 'Link transfers in Activity after both entries appear there.'}</Text> : null}
+                      {sourceReview.transfers ? (
+                        <Text className={detailText}>Card payments count as transfers and stay out of income. You can link each payment to its bank withdrawal in Activity when both appear.</Text>
+                      ) : null}
                     </View>
                   ) : null}
                   {simplefinMatchInput && simplefinScopeReady ? !simplefinMatches ? (
@@ -2664,6 +2675,7 @@ function ImportPreview({
   });
   const [page, setPage] = useState(0);
   const included = plan ? approvedRows : rows;
+  const includedTransferHints = !!plan && !bankStatement && included.some((row) => row.transferCandidate && !row.hidden);
   const duplicates = plan?.duplicates ?? [];
   const changed = plan?.changedPostings ?? [];
   const possible = plan?.possibleMatches ?? [];
@@ -2694,6 +2706,11 @@ function ImportPreview({
   return (
     <>
       {currency && included.length ? <ImportTotals currency={currency} amounts={sumImportAmounts(included)} /> : null}
+      {includedTransferHints ? (
+        <Text accessibilityLiveRegion="polite" aria-live="polite" className={detailText}>
+          Your file marked some included entries as transfers. Reports will treat them as income or spending. {csvTransferReview}
+        </Text>
+      ) : null}
       <View className="flex-row flex-wrap gap-2">
         {tabs.map(({ id, label, count }) => (
           <Pressable key={id} onPress={() => { setCurrent(id); setPage(0); }} accessibilityRole="button"

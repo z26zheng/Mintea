@@ -2051,6 +2051,9 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const pairedRecord = paired.data?.id === record.transfer_pair_id ? paired.data : undefined;
   const categoryById = new Map((categories.data ?? []).map((entry) => [entry.id, entry]));
   const visibleCategoryId = suggestionNeedsReview ? current.category_id : draft.categoryId;
+  const unclassifiedTransferHint = record.source_transfer && !record.transfer_pair_id && !record.is_hidden &&
+    !record.is_pending && !record.deleted_at && !record.has_splits && !record.parent_id && !staleSnapshot &&
+    (!record.category_id || categoryById.get(record.category_id)?.system_key === 'uncategorized');
   const editingCategoryImpact = !record.transfer_pair_id && !record.has_splits
     ? categoryImpactContext([{ amount_cents: signedAmount, currency: record.currency }], BUDGET_CURRENCY) : undefined;
   const reviewedGroup = categoryTree.isSuccess && !categoryTree.isPaused && !categoryTree.isPlaceholderData
@@ -2573,6 +2576,11 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
               ) : null}
               <EditorChoice label="Category" value={transactionCategoryLabel(visibleCategoryId, categoryById.get(visibleCategoryId ?? '')?.name, categories.isLoading)}
                 compact={compactForm} onPress={() => setPicker('category')} buttonRef={categoryTrigger} disabled={busy} />
+              {unclassifiedTransferHint ? (
+                <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+                  The import marked this entry as a transfer. Reports count it as income or spending. If it is a transfer, choose a transfer category for this entry, or use Match transfer in Actions when a match is available.
+                </Text>
+              ) : null}
               {categoryNote ? <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-600 dark:text-ink-300">{categoryNote}</Text> : null}
               {suggestion && suggestionAccountRevision && !dirty ? (
                 <View className="gap-1 rounded-xl bg-ink-50 px-3 py-2 dark:bg-ink-800">

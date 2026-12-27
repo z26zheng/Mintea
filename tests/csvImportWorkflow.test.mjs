@@ -3361,6 +3361,49 @@ test('category choices apply only to the reviewed rows and reveal what still sta
   assert.ok(view.show().button('Review account in Activity'));
 });
 
+test('CSV transfer guidance follows newly included visible rows through preview and a confirmed receipt', async () => {
+  for (const imported of [3, 2]) {
+    const view = workflow([account], [
+      'Date,Description,Category,Amount,Hidden',
+      '2026-12-11,Card payment,Credit Card Payment,-100,no',
+      '2026-12-12,Previously imported,Transfer,100,no',
+      '2026-12-13,Already excluded,Transfer,25,yes',
+      '2026-12-14,Market,Groceries,-40,no',
+    ].join('\n'));
+    await view.show().button('Choose statement file').onPress();
+    view.show().accountPicker.onSelect(account);
+    view.show().singleAccount.onPress();
+    view.show().control('positive-inflow').onChange('positive-inflow');
+    const preview = view.show().button('Preview import');
+    assert.equal(preview.disabled, false);
+    preview.onPress();
+    const { rows } = view.requests[0].input;
+    assert.deepEqual(rows.map(({ transferCandidate, hidden }) => [Boolean(transferCandidate), Boolean(hidden)]),
+      [[true, false], [true, false], [true, true], [false, false]]);
+    const plan = { rows, toImport: rows.slice(2), duplicates: [rows[1]], possibleMatches: [rows[0]], pendingMatches: [] };
+    await view.complete({ plan, changed: false, imported: 0 });
+    assert.doesNotMatch(view.show().previewText(), /Reports will treat them as income or spending/);
+
+    view.show().preview.onOverride(2);
+    const reviewed = view.show();
+    assert.match(reviewed.previewText(), /Reports will treat them as income or spending.*choose a transfer category.*Match transfer/);
+    reviewed.button('Import 3 transactions').onPress();
+    const { approval } = view.requests.at(-1);
+    assert.deepEqual(approval.approved, [2, 4, 5]);
+    assert.deepEqual(approval.overrides, [2]);
+    assert.equal(approval.categoryReview, undefined);
+
+    await view.complete({ plan, changed: false, imported });
+    const receipt = view.show();
+    if (imported === 3) {
+      assert.match(receipt.text, /marked 1 imported entry as a transfer.*income or spending.*choose a transfer category.*Match transfer/);
+      assert.ok(receipt.button('Review account in Activity'));
+    } else {
+      assert.doesNotMatch(receipt.text, /Your file marked/);
+    }
+  }
+});
+
 test('a category revision, failed refresh or changed ledger cannot replace a reviewed assignment', async () => {
   const { view, plan } = await previewCategoryFile();
   const { categories } = view.show();
