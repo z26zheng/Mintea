@@ -3,7 +3,7 @@ import test from 'node:test';
 import { guideResults, guides, guideTopic } from '../apps/mintea/lib/guideTopics.ts';
 import { deletionSections, getPublicSupportContact, publicContactCopy } from '../apps/mintea/lib/publicResources.ts';
 import { searchSettings } from '../apps/mintea/components/settings/settingsCatalog.ts';
-import { searchWorkspaceCommands, workspaceCommands } from '../apps/mintea/lib/workspaceCommands.ts';
+import { searchWorkspaceCommands, submittedSearchResult, workspaceCommands } from '../apps/mintea/lib/workspaceCommands.ts';
 
 test('help finds common tasks, including privacy questions, using only published text', () => {
   for (const [query, result] of [
@@ -30,6 +30,44 @@ test('help finds common tasks, including privacy questions, using only published
   assert.deepEqual(guideResults('help', 'example@example.test'), []);
   assert.equal(guideResults('help', '  '), guides.help);
   assert.equal(guideResults('privacy', '  '), guides.privacy);
+});
+
+test('pricing searches open the free-use answer in Help on web and mobile', () => {
+  const href = { pathname: '/help', params: { topic: 'pricing' } };
+  const topic = guideTopic('help', href.params.topic);
+  assert.equal(topic.title, 'How much does Mintea cost?');
+  for (const query of ['pricing', 'Mintea pricing', 'what is free', 'What’s free in Mintea?',
+    'Is Mintea free to use?', topic.title, 'do I need to pay to use Mintea', 'Can I use Mintea without paying?']) {
+    assert.equal(guideResults('help', query)[0], topic, query);
+    assert.equal(guideResults('help', query, false)[0], topic, query);
+    for (const native of [false, true]) {
+      const search = (value) => searchWorkspaceCommands(value, native);
+      assert.deepEqual(search(query)[0]?.href, href, query);
+      assert.deepEqual(submittedSearchResult(query, '', 0, [], search)?.href, href, query);
+    }
+  }
+  const answer = topic.paragraphs.join(' ');
+  assert.match(answer, /free to use today.*without a payment card/);
+  assert.match(answer, /Manual accounts, statement imports, budgets, bills, savings goals, reports and data exports are included/);
+  assert.match(answer, /download a CSV statement.*Activity, choose Import.*review the entries before saving/);
+  assert.match(answer, /private manual bank or card account.*Set up a rule.*entries you record or import later/);
+  assert.match(answer, /Bank connections are optional.*SimpleFIN Bridge is a separate paid service/);
+  assert.equal(workspaceCommands.find(({ id }) => id === topic.command)?.href, '/import');
+});
+
+test('bill and bank cost searches keep their existing results', () => {
+  assert.equal(guideResults('help', 'subscription price')[0]?.id, 'subscriptions');
+  assert.equal(guideResults('help', 'compare prices')[0]?.id, 'negotiate-bills');
+  assert.equal(guideResults('help', 'bank charge')[0]?.id, 'wrong-charge');
+  assert.equal(guideResults('help', 'SimpleFIN fee')[0]?.id, 'simplefin');
+  for (const native of [false, true]) {
+    assert.equal(searchWorkspaceCommands('compare prices', native)[0]?.id, 'bill-negotiation');
+    assert.equal(searchWorkspaceCommands('bank fee', native)[0]?.id, 'import');
+    for (const query of ['tracked subscription prices', 'bank fees']) {
+      assert.ok(!guideResults('help', query).some(({ id }) => id === 'pricing'), query);
+      assert.ok(!searchWorkspaceCommands(query, native).some(({ id }) => id === 'pricing-guide'), query);
+    }
+  }
 });
 
 test('Wallet statement help explains Apple Card file review and where payments belong', () => {

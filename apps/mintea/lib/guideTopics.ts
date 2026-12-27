@@ -9,6 +9,7 @@ export type GuideTopic = {
   paragraphs: readonly string[];
   aliases?: string;
   exactAliases?: readonly string[];
+  exactMatchOnly?: boolean;
   command?: string;
   billGuide?: 'cancel' | 'negotiate';
   creditReportLinkLabel?: string;
@@ -25,6 +26,15 @@ const help: readonly GuideTopic[] = [
       'Yes. Choose Accounts → Add manual account. Pick the account type, enter its name and balance, then check who can see it. A checking or savings account is a good place to start.',
       'Open the account and choose Record activity, or use Add transaction in Transactions. A manual balance is a separate reading. Update it in Accounts when your balance changes.',
     ], command: 'add-account',
+  },
+  {
+    id: 'pricing', group: 'Getting started', title: 'How much does Mintea cost?', exactMatchOnly: true,
+    paragraphs: [
+      'Mintea is free to use today. You can create an account without a payment card. Manual accounts, statement imports, budgets, bills, savings goals, reports and data exports are included.',
+      'To start, download a CSV statement from your bank. In Activity, choose Import. Pick the matching account or add a manual account, then review the entries before saving.',
+      'To organize future entries, open a posted purchase or deposit in a private manual bank or card account and choose Set up a rule. A rule can fill in missing details on matching entries you record or import later.',
+      'Bank connections are optional. Where available, SimpleFIN Bridge is a separate paid service.',
+    ], command: 'import',
   },
   {
     id: 'import', group: 'Getting started', title: 'How do I bring in a statement?',
@@ -571,6 +581,7 @@ export function guideResults(kind: GuideKind, value: string, simplefinActivityAl
   return topics.flatMap((entry) => {
     const { title, terms, exactAliases } = index.get(entry)!;
     if (entry.id === preferred || exactAliases?.includes(phrase)) return [{ entry, score: Number.MAX_SAFE_INTEGER }];
+    if (entry.exactMatchOnly) return [];
     let score = 0;
     for (const word of words) {
       if (title.includes(word)) score += 4;

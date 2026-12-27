@@ -2494,6 +2494,15 @@ test('Welcome describes the demo separately from signup and uses the resolved th
   }
 });
 
+test('the public FAQ answers what Mintea costs and how to get started', () => {
+  const Landing = loadLanding();
+  const page = renderToStaticMarkup(createElement(Landing));
+  const faq = /<details><summary>How much does Mintea cost\?<span[^>]*><\/span><\/summary><p>([^<]+)<\/p><\/details>/.exec(page)?.[1];
+  assert.match(faq, /free to use today.*without a payment card/);
+  assert.match(faq, /Start with a statement import or a manual account.*rules for private manual accounts.*export your records/);
+  assert.match(faq, /Bank connections are optional.*SimpleFIN Bridge is a separate paid service/);
+});
+
 test('compact Welcome navigation opens its section links and dismisses with focus in the right place', () => {
   const listeners = new Map();
   const effects = [];

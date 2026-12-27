@@ -14,10 +14,19 @@ const cancelSubscription = { topic: 'subscriptions', command: 'bill-cancellation
 const negotiateBill = { topic: 'negotiate-bills', command: 'bill-negotiation' };
 const bankAlternatives = { topic: 'unsupported-bank', command: 'bank-alternatives-guide' };
 const simplefin = { topic: 'simplefin', command: 'simplefin-access' };
+const pricing = { topic: 'pricing', command: 'pricing-guide' };
+const pricingRequests = new Set([
+  'pricing', 'mintea pricing', 'mintea price', 'price mintea', 'cost mintea', 'mintea cost',
+  'free plan', 'mintea free plan', 'what is free', 'whats free', 'what is free in mintea', 'whats free in mintea',
+  'is mintea free', 'is mintea free use', 'use mintea for free', 'use mintea without paying',
+  'much does mintea cost', 'what does mintea cost', 'does mintea cost anything',
+  'need pay use mintea', 'need pay for mintea', 'have pay for mintea', 'have pay use mintea',
+]);
 
 /** @param {string} text Lowercase words separated by single spaces. */
 function serviceSearch(text) {
   const phrase = text.split(' ').filter((word) => !filler.has(word)).join(' ');
+  if (pricingRequests.has(phrase.replace(/^what s /, 'whats '))) return pricing;
   const bankRequest = phrase.replace(/^(?:what (?:is|are)|is there|are there|use|find) /, '');
   if (/^(?:plaid alternatives?|alternatives? plaid|(?:other|another|alternate|alternative|second) bank (?:providers?|connectors?|connection (?:methods?|options?)))$/.test(bankRequest) ||
       /^(?:connect|link) (?:bank(?: account)?|account) without plaid$/.test(phrase)) return bankAlternatives;
