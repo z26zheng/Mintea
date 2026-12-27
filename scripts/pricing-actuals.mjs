@@ -7,10 +7,17 @@ const maxCents = 1_000_000_000_000;
 // These codes identify fixed offers. Changes to the simulator's defaults
 // must not change the meaning of previously collected evidence.
 const monthlyPriceCents = 499n;
-const annualPriceCents = 4999;
+const annualPriceCents = 4999n;
+const secondsPerDay = 86_400n;
+const cadenceTerms = {
+  monthly: { priceCents: monthlyPriceCents, shortestTermSeconds: 28n * secondsPerDay },
+  annual: { priceCents: annualPriceCents, shortestTermSeconds: 365n * secondsPerDay },
+};
+const cadenceNames = Object.keys(cadenceTerms);
+const cadenceFields = ['households', 'serviceSeconds', 'grossCents'];
 const plans = new Map([2, 3].map(logins => [
   'connect-us-' + monthlyPriceCents + '-' + annualPriceCents + '-' + logins + '-logins-2-calls',
-  { monthlyUsd: Number(monthlyPriceCents) / 100, annualUsd: annualPriceCents / 100,
+  { monthlyUsd: Number(monthlyPriceCents) / 100, annualUsd: Number(annualPriceCents) / 100,
     includedItems: logins, monthlyBillableItemsCap: logins, includedCalls: 2, monthlyBillableCallsCap: 2 },
 ]));
 const costs = [
@@ -18,7 +25,7 @@ const costs = [
 ];
 const coreCosts = ['storeFeesCents', 'providerCents', 'serviceCents', 'overheadCents'];
 const totals = ['households', 'payingHouseholds', 'grossCents', ...costs];
-const required = ['period', 'plan', 'reconciledOn', ...totals];
+const required = ['period', 'plan', 'reconciledOn', 'revenueByCadence', ...totals];
 const cashFields = ['receivedCents', 'paidCents'];
 const usage = 'Use --example or provide private JSON on standard input with --report, --check or --check-rollout.';
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -58,6 +65,15 @@ function checkMonthShape(month) {
   if (['grossCents', ...costs].some(key => month[key] !== null && !cents(month[key]))) {
     throw new Error('Use nonnegative whole USD cents for revenue and each cost, or null while preparing.');
   }
+  if (!hasFields(month.revenueByCadence, cadenceNames) || cadenceNames.some(name => {
+    const cadence = month.revenueByCadence[name];
+    return !hasFields(cadence, cadenceFields) ||
+      (cadence.households !== null && !count(cadence.households)) ||
+      (cadence.serviceSeconds !== null && !count(cadence.serviceSeconds)) ||
+      (cadence.grossCents !== null && !cents(cadence.grossCents));
+  })) {
+    throw new Error('Provide the monthly and annual household counts, service seconds and recognized cents, or null totals while preparing.');
+  }
   if (Object.hasOwn(month, 'creditsCents') && !cents(month.creditsCents)) {
     throw new Error('Use nonnegative whole USD cents for credits, or omit the field.');
   }
@@ -77,13 +93,41 @@ function percent(numerator, denominator) {
   return (rounded < 0n ? '-' : '') + absolute / 100n + '.' + String(absolute % 100n).padStart(2, '0');
 }
 
-function grossCeiling(month) {
+function grossCeiling({ households, serviceSeconds, priceCents, shortestTermSeconds }, monthSeconds) {
+  if (households === 0n) return 0n;
+  const roundUp = seconds => (priceCents * seconds + shortestTermSeconds - 1n) / shortestTermSeconds;
+  // Each household's cadence subtotal may round up by less than one cent.
+  // Also enforce the largest possible whole-month subtotal per household.
+  const byService = roundUp(serviceSeconds) + households - 1n;
+  const byHousehold = households * roundUp(monthSeconds);
+  return byService < byHousehold ? byService : byHousehold;
+}
+
+function checkRecognizedRevenue(month, prefix, blockers) {
   const lastDay = new Date(month.period + '-01T00:00:00Z');
   lastDay.setUTCMonth(lastDay.getUTCMonth() + 1, 0);
-  // A monthly charge spread over the shortest billing period permits the
-  // highest daily rate. Round up once per household for cent allocation.
-  const perHousehold = (monthlyPriceCents * BigInt(lastDay.getUTCDate()) + 27n) / 28n;
-  return perHousehold * BigInt(month.payingHouseholds);
+  const monthSeconds = BigInt(lastDay.getUTCDate()) * secondsPerDay;
+  const paying = BigInt(month.payingHouseholds);
+  const cadences = cadenceNames.map(name => {
+    const { households, serviceSeconds, grossCents } = month.revenueByCadence[name];
+    return {
+      ...cadenceTerms[name],
+      households: BigInt(households), serviceSeconds: BigInt(serviceSeconds), grossCents: BigInt(grossCents),
+    };
+  });
+  const [monthly, annual] = cadences;
+  if (monthly.grossCents + annual.grossCents !== BigInt(month.grossCents)) {
+    blockers.push(prefix + '_gross_cadence_mismatch');
+  }
+  if (monthly.households + annual.households < paying || monthly.serviceSeconds + annual.serviceSeconds > paying * monthSeconds ||
+      cadences.some(({ households, serviceSeconds }) => households > paying ||
+        serviceSeconds < households || serviceSeconds > households * monthSeconds)) {
+    blockers.push(prefix + '_inconsistent_cadence_service');
+    return;
+  }
+  if (cadences.some(cadence => cadence.grossCents > grossCeiling(cadence, monthSeconds))) {
+    blockers.push(prefix + '_gross_above_plan_ceiling');
+  }
 }
 
 function summarizeMonth(month, position, rolloutPlan, today, blockers) {
@@ -94,7 +138,8 @@ function summarizeMonth(month, position, rolloutPlan, today, blockers) {
   if (month.plan === null) blockers.push(prefix + '_plan_unconfirmed');
   else if (rolloutPlan !== null && month.plan !== rolloutPlan) blockers.push(prefix + '_plan_mismatch');
   const netCashMovementCents = month.cash ? month.cash.receivedCents - month.cash.paidCents : null;
-  if (totals.some(key => month[key] === null)) {
+  if (totals.some(key => month[key] === null) ||
+      cadenceNames.some(name => cadenceFields.some(key => month.revenueByCadence[name][key] === null))) {
     blockers.push(prefix + '_missing_totals');
     return {
       ...month, adoptionPct: null, totalCostCents: null, operatingResultCents: null,
@@ -103,16 +148,14 @@ function summarizeMonth(month, position, rolloutPlan, today, blockers) {
   }
   if (month.payingHouseholds === 0) blockers.push(prefix + '_zero_paying_households');
   if (coreCosts.some(key => month[key] === 0)) blockers.push(prefix + '_missing_core_cost');
+  checkRecognizedRevenue(month, prefix, blockers);
   const costBeforeCredits = costs.reduce((sum, key) => sum + BigInt(month[key]), 0n);
   const totalCosts = costBeforeCredits - BigInt(month.creditsCents ?? 0);
   const gross = BigInt(month.grossCents);
   const operatingResult = gross - totalCosts;
   const resultBeforeCredits = gross - costBeforeCredits;
   if (gross === 0n) blockers.push(prefix + '_zero_gross');
-  else {
-    if (month.payingHouseholds && gross > grossCeiling(month)) blockers.push(prefix + '_gross_above_plan_ceiling');
-    if (resultBeforeCredits * 100n < gross * minimumMarginPct) blockers.push(prefix + '_below_margin');
-  }
+  else if (resultBeforeCredits * 100n < gross * minimumMarginPct) blockers.push(prefix + '_below_margin');
   return {
     ...month,
     adoptionPct: percent(BigInt(month.payingHouseholds), BigInt(month.households)),
@@ -169,6 +212,9 @@ function example(now = new Date()) {
     months: [2, 1].map(prior => ({
       period: utcMonth(now, prior), plan: null, reconciledOn: null,
       ...Object.fromEntries(totals.map(key => [key, null])),
+      revenueByCadence: Object.fromEntries(cadenceNames.map(name => [name,
+        Object.fromEntries(cadenceFields.map(key => [key, null])),
+      ])),
     })),
   };
 }

@@ -26,6 +26,7 @@ offers, collect new evidence for the selected offer before expanding.
 
 From the repository root, use Node 22. Create a private directory outside Git,
 shared folders and CI. The starter leaves all financial totals and counts blank.
+Regenerate any older input that lacks the monthly and annual revenue breakdown.
 
 ```sh
 umask 077
@@ -95,7 +96,8 @@ separate from the underlying expense.
 | `period`, `reconciledOn` | The UTC month as `YYYY-MM` and the reconciliation date as `YYYY-MM-DD`. Use `null` while the month is open or unverified. |
 | `plan` | The supported offer actually used by the paying cohort that month. Use `null` for mixed or unverified terms. |
 | `households`, `payingHouseholds` | All households with ongoing service costs and the subset receiving paid service that month. Count each household once. Include relevant inactive households and annual subscribers during their recognized service months. |
-| `grossCents` | Gross recognized Connect subscription revenue before store commissions and refunds. Allocate every charge to its service period, including annual and partial months. Exclude tax collected on behalf of governments. |
+| `grossCents` | Gross recognized Connect subscription revenue from the closed books before store commissions and refunds. Allocate every charge to its service period, including annual and partial months. Exclude tax collected on behalf of governments. |
+| `revenueByCadence.monthly`, `revenueByCadence.annual` | For each cadence, enter `households` served, `serviceSeconds` of earned paid time in the UTC month, and `grossCents` recognized from that time. Enter three zeros for a verified unused cadence. Use `null` for a total still being reconciled. |
 | `storeFeesCents`, `lossesCents` | Recognized store and billing fees, plus refunds, chargebacks and other reconciled revenue deductions outside those fees. Record each deduction once. Enter expenses before credits. |
 | `providerCents` | Provider charges attributable to the month, including invoice minimums, calls, retained or replaced connections, legacy items and other charges. Reconcile recurring obligations to the period and enter expenses before credits. |
 | `acquisitionCents` | Actual acquisition costs assigned to the month. Include each expense once. Exclude this amount from service and overhead and leave modeled lifetime amortization out of the actuals. |
@@ -103,13 +105,28 @@ separate from the underlying expense.
 | Optional `creditsCents` | Documented credits against expenses in the closed records. Enter the aggregate once. The reported operating result includes these credits. The expansion threshold uses the margin before credits. |
 | Optional `cash` | `receivedCents` and `paidCents` are nonnegative operating cash totals for the month. Enter both or omit the object. If receipts reflect net payouts, record only additional cash payments in the outflow. |
 
-The revenue check bounds recognized gross by the paying household count
-times the largest plausible daily yield. It spreads $4.99 over 28 days,
-multiplies by the number of days in the closed month and rounds up to a
-whole cent per household. For a 31-day month this permits up to $5.53 per
-paying household. Annual subscribers and households with partial service
-months can yield less. Counting annual cash collections as a single month's
-revenue or including another offer can exceed this ceiling.
+Build the cadence totals from store charges and paid service intervals. Clip
+each interval to the closed UTC month and count each elapsed second of a
+household's paid service once, even if store periods overlap. One day is
+86,400 seconds. If a household changes cadence during the month, assign the
+service time to the corresponding terms. Count that household once in each
+applicable cadence and once in `payingHouseholds`. Include paid access even
+when the household does not use the app. The checker holds for inconsistent
+household counts or service time beyond what the reported households can fit
+in the month. The cadence revenue totals must add to the independently
+reconciled `grossCents`.
+
+The revenue ceiling uses the highest daily yield for each supported ticket,
+spreading $4.99 over 28 days and $49.99 over 365 days. The calculation uses
+the exact reported service seconds and allows each household's cadence
+subtotal to round up to a whole cent. Group each household's recognized
+revenue by cadence before allocating it to whole cents. For 31 complete days
+the ceiling per household is $5.53 on monthly billing or $4.25 on annual
+billing. Partial service yields a smaller ceiling. This check expects
+recognition over actual elapsed service time. Reconcile any schedule or
+rounding differences against the books before submitting the review. Record
+actual payouts in cash receipts and recognize annual charges over the earned
+service period.
 
 Operating result subtracts the six cost totals from recognized gross revenue
 and adds documented credits. Operating margin divides that result by gross.
