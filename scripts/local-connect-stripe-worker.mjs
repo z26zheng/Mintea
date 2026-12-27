@@ -94,6 +94,7 @@ const fake = {
       .map(term => term.payment), has_more: false,
   }) },
   paymentIntents: { retrieve: id => [...terms.values()].find(term => term.intent.id === id).intent },
+  disputes: { list: () => ({ data: [], has_more: false }) },
   charges: { retrieve: id => [...terms.values()].find(term => term.charge.id === id).charge },
 };
 

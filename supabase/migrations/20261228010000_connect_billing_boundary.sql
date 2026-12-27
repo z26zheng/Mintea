@@ -119,6 +119,8 @@ create table mintea_billing.subscriptions (
   -- Expiry, refunds and failed collections alone do not prove that a
   -- subscription stopped billing. Keep one possible charge per household.
   provider_closed boolean not null default false,
+  -- Store the last verified Stripe period and a one-way charge fingerprint.
+  stripe_payment_term jsonb check (source = 'stripe' or stripe_payment_term is null),
   check (not provider_closed or status in ('lapsed','refunded','revoked')),
   primary key (source, environment, lineage_digest)
 );
@@ -456,7 +458,8 @@ $$;
 create function public.apply_verified_connect_event(
   p_source text, p_environment text, p_event_id text, p_lineage text, p_billing_subject uuid,
   p_checkout_id uuid, p_restore_id uuid, p_cadence text, p_status text, p_purchased_at timestamptz,
-  p_verified_at timestamptz, p_paid_through timestamptz, p_grace_through timestamptz, p_provider_closed boolean
+  p_verified_at timestamptz, p_paid_through timestamptz, p_grace_through timestamptz, p_provider_closed boolean,
+  p_stripe_term jsonb default null
 ) returns boolean language plpgsql security definer set search_path = '' as $$
 declare
   subject mintea_billing.subjects%rowtype;
@@ -470,6 +473,10 @@ declare
   ending timestamptz;
   existing_end timestamptz;
   existing boolean;
+  stripe_term jsonb;
+  same_stripe_term boolean := false;
+  later_stripe_term boolean := false;
+  restores_paid_term boolean := false;
 begin
   if p_source is null or p_source not in ('stripe','apple','google')
     or p_environment is distinct from 'production'
@@ -486,11 +493,29 @@ begin
     or (p_grace_through is not null and (not isfinite(p_grace_through) or p_paid_through is null
       or p_grace_through < p_paid_through or p_grace_through > p_paid_through + interval '90 days')) then return false; end if;
 
+  if p_stripe_term is not null then
+    if p_source <> 'stripe' or jsonb_typeof(p_stripe_term) is distinct from 'object'
+      or p_stripe_term - array['charge','start','end','disputeWon'] <> '{}'::jsonb
+      or coalesce(p_stripe_term->>'charge', '') !~ '^[a-f0-9]{64}$'
+      or jsonb_typeof(p_stripe_term->'start') is distinct from 'number'
+      or jsonb_typeof(p_stripe_term->'end') is distinct from 'number'
+      or coalesce(p_stripe_term->>'start', '') !~ '^[1-9][0-9]{0,11}$'
+      or coalesce(p_stripe_term->>'end', '') !~ '^[1-9][0-9]{0,11}$'
+      or jsonb_typeof(p_stripe_term->'disputeWon') is distinct from 'boolean' then return false; end if;
+    if (p_stripe_term->>'start')::bigint < extract(epoch from p_purchased_at)
+      or (p_stripe_term->>'start')::bigint > extract(epoch from p_verified_at)
+      or (p_stripe_term->>'end')::bigint <= (p_stripe_term->>'start')::bigint
+      or (p_stripe_term->>'end')::bigint > (p_stripe_term->>'start')::bigint + 400 * 86400
+      or extract(epoch from p_paid_through) > (p_stripe_term->>'end')::bigint
+      or extract(epoch from p_grace_through) > (p_stripe_term->>'end')::bigint then return false; end if;
+    stripe_term := p_stripe_term - 'disputeWon';
+  end if;
+
   lineage := sha256(convert_to(p_lineage, 'UTF8'));
   event_key := sha256(convert_to(jsonb_build_array(p_source, p_environment, p_event_id)::text, 'UTF8'));
   snapshot := sha256(convert_to(jsonb_build_array(p_lineage, p_billing_subject, p_cadence, p_status, p_provider_closed,
     extract(epoch from p_purchased_at), extract(epoch from p_verified_at), extract(epoch from p_paid_through),
-    extract(epoch from p_grace_through))::text, 'UTF8'));
+    extract(epoch from p_grace_through), p_stripe_term)::text, 'UTF8'));
   select * into subject from mintea_billing.subjects s where s.id = p_billing_subject;
   if not found or subject.household_id is null or subject.payer_id is null then return false; end if;
 
@@ -519,8 +544,22 @@ begin
     ) then return false; end if;
     select e.snapshot_digest into previous from mintea_billing.events e where e.event_digest = event_key;
     if found then return previous = snapshot; end if;
-    if p_verified_at <= subscription.verified_at or (subscription.provider_closed and not p_provider_closed) or
-      (subscription.status in ('refunded','revoked') and p_status in ('pending','active','cancelling','past_due')) then return false; end if;
+    if p_verified_at <= subscription.verified_at or (subscription.provider_closed and not p_provider_closed) then return false; end if;
+    if stripe_term is not null and subscription.stripe_payment_term is not null then
+      same_stripe_term := stripe_term = subscription.stripe_payment_term;
+      later_stripe_term := (stripe_term->>'start')::bigint >= (subscription.stripe_payment_term->>'end')::bigint
+        and stripe_term->>'charge' <> subscription.stripe_payment_term->>'charge';
+      if not (same_stripe_term or later_stripe_term) then return false; end if;
+    end if;
+    if subscription.status in ('refunded','revoked') and p_status in ('pending','active','cancelling','past_due') then
+      -- An older positive observation cannot restore a denied payment. An
+      -- independent later payment or Stripe winning the exact disputed
+      -- charge can cover a subscription that still bills under this lineage.
+      restores_paid_term := p_status <> 'pending' and p_paid_through is not null and
+        (later_stripe_term or (same_stripe_term and subscription.status = 'revoked' and
+          (p_stripe_term->>'disputeWon')::boolean));
+      if restores_paid_term is not true then return false; end if;
+    end if;
     select * into strict checkout from mintea_billing.checkouts c where c.id = subscription.checkout_id;
   else
     -- Initial grants require checkout proof. Native events bind to the
@@ -555,15 +594,18 @@ begin
   insert into mintea_billing.events values (event_key, snapshot);
   if existing then
     update mintea_billing.subscriptions s set status =
-      case when subscription.status in ('refunded','revoked') then subscription.status else p_status end,
+      case when subscription.status in ('refunded','revoked') and restores_paid_term is not true
+          and (p_source <> 'stripe' or p_status <> 'refunded') then subscription.status else p_status end,
       provider_closed = p_provider_closed, verified_at = p_verified_at,
+      stripe_payment_term = coalesce(stripe_term, subscription.stripe_payment_term),
       paid_through = p_paid_through, grace_through = p_grace_through
       where s.source = p_source and s.environment = p_environment and s.lineage_digest = lineage;
   else
     insert into mintea_billing.subscriptions
-      (source, environment, lineage_digest, subject_id, checkout_id, source_reference, cadence, status, verified_at, paid_through, grace_through, provider_closed)
+      (source, environment, lineage_digest, subject_id, checkout_id, source_reference, cadence, status, verified_at,
+        paid_through, grace_through, provider_closed, stripe_payment_term)
       values (p_source, p_environment, lineage, subject.id, checkout.id, case when p_source = 'stripe' then p_lineage end,
-        p_cadence, p_status, p_verified_at, p_paid_through, p_grace_through, p_provider_closed);
+        p_cadence, p_status, p_verified_at, p_paid_through, p_grace_through, p_provider_closed, stripe_term);
   end if;
   if p_status <> 'pending' then
     update mintea_billing.checkouts c set stripe_session = null, resolved_at = coalesce(c.resolved_at, clock_timestamp()) where c.id = checkout.id;
@@ -584,7 +626,7 @@ revoke all on function public.read_connect_billing(uuid,uuid,uuid,text),
   public.reserve_connect_billing_request(uuid,uuid,uuid,text,text),
   public.connect_sales_funded(uuid,uuid,uuid,text,text),
   public.begin_connect_restore(uuid,uuid,uuid,text,text),
-  public.apply_verified_connect_event(text,text,text,text,uuid,uuid,uuid,text,text,timestamptz,timestamptz,timestamptz,timestamptz,boolean)
+  public.apply_verified_connect_event(text,text,text,text,uuid,uuid,uuid,text,text,timestamptz,timestamptz,timestamptz,timestamptz,boolean,jsonb)
   from public, anon, authenticated, service_role;
 grant execute on function public.read_connect_billing(uuid,uuid,uuid,text),
   public.begin_connect_checkout(uuid,uuid,uuid,text,text,text),
@@ -595,7 +637,7 @@ grant execute on function public.read_connect_billing(uuid,uuid,uuid,text),
   public.reserve_connect_billing_request(uuid,uuid,uuid,text,text),
   public.connect_sales_funded(uuid,uuid,uuid,text,text),
   public.begin_connect_restore(uuid,uuid,uuid,text,text),
-  public.apply_verified_connect_event(text,text,text,text,uuid,uuid,uuid,text,text,timestamptz,timestamptz,timestamptz,timestamptz,boolean)
+  public.apply_verified_connect_event(text,text,text,text,uuid,uuid,uuid,text,text,timestamptz,timestamptz,timestamptz,timestamptz,boolean,jsonb)
   to service_role;
 
 do $release$

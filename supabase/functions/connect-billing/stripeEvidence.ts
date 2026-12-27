@@ -1,4 +1,5 @@
 import type Stripe from 'npm:stripe@23.4.0';
+import type { StripePaymentTerm } from './verified.ts';
 
 export type Cadence = 'monthly' | 'annual';
 export type StripeOutcome =
@@ -19,6 +20,7 @@ export type StripeOutcome =
       paidThrough: string | null;
       graceThrough: string | null;
       providerClosed?: boolean;
+      stripeTerm?: StripePaymentTerm;
     };
   };
 
@@ -26,7 +28,7 @@ export type Offer = { id: string; cadence: Cadence; cents: number; interval: 'mo
 export type Binding = { subject: string; checkoutId: string; cadence: Cadence };
 
 type VerifiedEvent = Extract<StripeOutcome, { kind: 'event' }>['event'];
-type Coverage = Pick<VerifiedEvent, 'status' | 'paidThrough' | 'graceThrough'>;
+type Coverage = Pick<VerifiedEvent, 'status' | 'paidThrough' | 'graceThrough' | 'stripeTerm'>;
 
 export const ignored = { kind: 'ignored' } as const;
 export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -102,7 +104,7 @@ export function invoiceSubscription(invoice: Stripe.Invoice) {
     : null;
 }
 
-function paidInvoiceEnd(
+function paidInvoiceTerm(
   invoice: Stripe.Invoice,
   subscription: Stripe.Subscription,
   item: Stripe.SubscriptionItem,
@@ -134,7 +136,7 @@ function paidInvoiceEnd(
     !isoSeconds(line.period.start) || !isoSeconds(line.period.end) || line.period.start < subscription.start_date ||
     line.period.end <= line.period.start || line.period.end > item.current_period_end
   ) return null;
-  return line.period.end;
+  return { start: line.period.start, end: line.period.end };
 }
 
 async function verifiedCharge(client: Stripe, invoice: Stripe.Invoice): Promise<Stripe.Charge | null> {
@@ -163,6 +165,23 @@ async function verifiedCharge(client: Stripe, invoice: Stripe.Invoice): Promise<
     charge.payment_method_details?.type !== 'card'
   ) return null;
   return charge;
+}
+
+async function digestHex(value: string) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function disputeState(client: Stripe, charge: Stripe.Charge) {
+  // The charge flag describes whether it has been disputed. Require the
+  // exact Stripe dispute's current disposition to restore the same payment.
+  const disputes = await client.disputes.list({ charge: charge.id, limit: 2 });
+  if (disputes.has_more === false && disputes.data.length === 0 && !charge.disputed) return 'none';
+  const [dispute] = disputes.data;
+  return disputes.has_more === false && disputes.data.length === 1 && dispute?.livemode === true &&
+    stripeId(dispute.id, 'dp_') && stripeId(dispute.charge, 'ch_') === charge.id &&
+    stripeId(dispute.payment_intent, 'pi_') === stripeId(charge.payment_intent, 'pi_') &&
+    dispute.status === 'won' ? 'won' : 'unresolved';
 }
 
 function withoutCoverage(status: Coverage['status']): Coverage {
@@ -199,22 +218,26 @@ async function currentCoverage(
     if (!prior.data[0]) return withoutCoverage('past_due');
     invoice = prior.data[0];
   }
-  const invoiceEnd = paidInvoiceEnd(invoice, subscription, item, offer);
-  if (!invoiceEnd) return withoutCoverage('lapsed');
+  const term = paidInvoiceTerm(invoice, subscription, item, offer);
+  if (!term) return withoutCoverage('lapsed');
   const charge = await verifiedCharge(client, invoice);
   if (!charge) return withoutCoverage('lapsed');
-  if (charge.refunded || charge.amount_refunded > 0) return withoutCoverage('refunded');
-  if (charge.disputed) return withoutCoverage('revoked');
+  const stripeTerm: StripePaymentTerm = { ...term, charge: await digestHex(charge.id), disputeWon: false };
+  if (charge.refunded || charge.amount_refunded > 0) return { ...withoutCoverage('refunded'), stripeTerm };
+  const dispute = await disputeState(client, charge);
+  if (dispute === 'unresolved') return { ...withoutCoverage('revoked'), stripeTerm };
   if (cancelled) return withoutCoverage('lapsed');
 
-  const expires = subscription.cancel_at !== null ? Math.min(subscription.cancel_at, invoiceEnd) : invoiceEnd;
+  stripeTerm.disputeWon = dispute === 'won';
+  const expires = subscription.cancel_at !== null ? Math.min(subscription.cancel_at, term.end) : term.end;
   const paidThrough = isoSeconds(expires);
   if (!paidThrough || expires <= subscription.start_date || expires * 1000 <= verifiedAt.valueOf()) {
     return withoutCoverage('lapsed');
   }
-  if (late) return { status: 'past_due', paidThrough, graceThrough: paidThrough };
-  if (invoiceEnd !== item.current_period_end) return withoutCoverage('lapsed');
+  if (late) return { status: 'past_due', paidThrough, graceThrough: paidThrough, stripeTerm };
+  if (term.end !== item.current_period_end) return withoutCoverage('lapsed');
   return {
+    stripeTerm,
     status: subscription.cancel_at_period_end || subscription.cancel_at !== null ? 'cancelling' : 'active',
     paidThrough,
     graceThrough: null,
@@ -271,8 +294,6 @@ export async function subscriptionOutcome(
     ...coverage,
     ...(providerClosed ? { providerClosed: true } : {}),
   };
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(event)));
-  const eventId = 'stripe:v1:' +
-    Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, '0')).join('');
+  const eventId = 'stripe:v1:' + await digestHex(JSON.stringify(event));
   return { kind: 'event', event: { ...event, eventId } };
 }

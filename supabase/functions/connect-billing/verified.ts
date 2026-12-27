@@ -1,6 +1,12 @@
 export type Source = 'stripe' | 'apple' | 'google';
 export type Store = Exclude<Source, 'stripe'>;
 export type Cadence = 'monthly' | 'annual';
+export type StripePaymentTerm = {
+  charge: string;
+  start: number;
+  end: number;
+  disputeWon: boolean;
+};
 export type VerifiedEvent = {
   source: Source;
   eventId: string;
@@ -15,6 +21,7 @@ export type VerifiedEvent = {
   graceThrough: string | null;
   /** Explicit evidence the provider cannot renew this subscription. */
   providerClosed?: boolean;
+  stripeTerm?: StripePaymentTerm;
 };
 
 export type Env = (name: string) => string | undefined;
@@ -37,5 +44,6 @@ export function evidenceArguments(event: VerifiedEvent, restoreId: string | null
     p_lineage: event.lineage, p_billing_subject: event.subject, p_checkout_id: event.checkoutId, p_restore_id: restoreId,
     p_cadence: event.cadence, p_status: event.status, p_purchased_at: event.purchasedAt, p_verified_at: event.verifiedAt,
     p_paid_through: event.paidThrough, p_grace_through: event.graceThrough, p_provider_closed: event.providerClosed === true,
+    ...(event.stripeTerm ? { p_stripe_term: event.stripeTerm } : {}),
   };
 }

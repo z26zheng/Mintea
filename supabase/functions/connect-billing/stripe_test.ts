@@ -181,6 +181,9 @@ function fixture(cadence: 'monthly' | 'annual' = 'monthly') {
     customer: customerId,
     payment_method_details: { type: 'card' },
   };
+  const dispute = { id: 'dp_fixture', charge: chargeId, payment_intent: paymentId, livemode: true, status: 'needs_response' };
+  let disputeRows: typeof dispute[] = [];
+  let moreDisputes = false;
   const calls: Array<readonly unknown[]> = [];
   let time = now * 1000;
   let lastInvoice = invoice;
@@ -271,7 +274,13 @@ function fixture(cadence: 'monthly' | 'annual' = 'monthly') {
       },
     },
     refunds: { retrieve: (id: string) => Promise.resolve({ id, charge: chargeId }) },
-    disputes: { retrieve: (id: string) => Promise.resolve({ id, livemode: true, payment_intent: paymentId }) },
+    disputes: {
+      list: (query: Stripe.DisputeListParams) => {
+        calls.push(['dispute list', query]);
+        return Promise.resolve({ data: disputeRows, has_more: moreDisputes });
+      },
+      retrieve: (id: string) => Promise.resolve({ ...dispute, id }),
+    },
   };
   const adapter = stripeAdapter((key) => settings[key], {
     client: client as unknown as Stripe,
@@ -288,6 +297,11 @@ function fixture(cadence: 'monthly' | 'annual' = 'monthly') {
     payment,
     intent,
     charge,
+    dispute,
+    disputes: (rows: typeof dispute[], hasMore = false) => {
+      disputeRows = rows;
+      moreDisputes = hasMore;
+    },
     calls,
     paidThrough,
     time: (value: number) => {
@@ -644,4 +658,37 @@ Deno.test('an older signed paid event verifies current refund or dispute facts w
     assert.equal(current.paidThrough, null);
     assert.deepEqual(event(await view.adapter.webhook(earlier.raw, earlier.signature)), current);
   }
+});
+
+
+Deno.test('only an exact won dispute restores the captured Stripe term', async () => {
+  const view = fixture();
+  const original = event(await view.reconcile());
+  assert.ok(original.stripeTerm);
+  assert.equal(original.stripeTerm.disputeWon, false);
+  assert.match(original.stripeTerm.charge, /^[a-f0-9]{64}$/);
+
+  view.charge.disputed = true;
+  view.disputes([view.dispute]);
+  const revoked = event(await view.reconcile());
+  assert.equal(revoked.status, 'revoked');
+  assert.deepEqual(revoked.stripeTerm, original.stripeTerm);
+
+  view.disputes([{ ...view.dispute, status: 'won', charge: 'ch_different' }]);
+  assert.equal(event(await view.reconcile()).status, 'revoked');
+  view.disputes([{ ...view.dispute, status: 'won' }], true);
+  assert.equal(event(await view.reconcile()).status, 'revoked');
+
+  view.disputes([{ ...view.dispute, status: 'won' }]);
+  const restored = event(await view.reconcile());
+  assert.equal(restored.status, 'active');
+  assert.deepEqual(restored.stripeTerm, { ...original.stripeTerm, disputeWon: true });
+  assert.deepEqual(view.calls.find(([name]) => name === 'dispute list'), ['dispute list', { charge: chargeId, limit: 2 }]);
+
+  view.charge.disputed = false;
+  assert.deepEqual(event(await view.reconcile()).stripeTerm, restored.stripeTerm);
+  view.charge.refunded = true;
+  const refunded = event(await view.reconcile());
+  assert.equal(refunded.status, 'refunded');
+  assert.deepEqual(refunded.stripeTerm, original.stripeTerm);
 });
