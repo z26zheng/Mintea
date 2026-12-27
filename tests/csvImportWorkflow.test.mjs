@@ -78,6 +78,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   let effects;
   let removeGuard;
   let readerId = 'reader';
+  let routeFocused = true;
   let sessionScope = {};
   let routeKey = 'import';
   let previousRoute = 'activity';
@@ -177,7 +178,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   };
   const dismiss = () => depart(['dismiss']);
   const navigation = {
-    canGoBack: () => false, dispatch: (action) => depart(['dispatch', action]), isFocused: () => true,
+    canGoBack: () => false, dispatch: (action) => depart(['dispatch', action]), isFocused: () => routeFocused,
     addListener(type, handler) {
       routeEvents.addEventListener(type, handler);
       return () => routeEvents.removeEventListener(type, handler);
@@ -207,7 +208,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       useNavigation: () => navigation,
       usePathname: () => '/import',
       useRoute: () => ({ key: routeKey }),
-      useIsFocused: () => true,
+      useIsFocused: () => routeFocused,
       useFocusEffect: (effect) => react.useEffect(effect, [effect]),
     },
   };
@@ -383,6 +384,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     background() { for (const listener of appState) listener('background'); },
     blurWindow() { browser.dispatchEvent(new Event('blur')); },
     blurRoute() { routeEvents.dispatchEvent(new Event('blur')); },
+    setFocused(focused) { routeFocused = focused; },
     setAccessStatus(status) { accessStatus = status; for (const listener of accessListeners) listener(); },
     browserBack() {
       return browser.navigation.dispatchEvent(Object.assign(new Event('navigate', { cancelable: true }), {
@@ -1369,7 +1371,8 @@ test('SimpleFIN shows both nearby dates and requires a new confirmation when onl
 });
 
 test('SimpleFIN imports the selected lines into the chosen destination when the warning stays the same', async () => {
-  const view = workflow([account, linkedSimplefinMatch]);
+  const destination = { ...account, is_asset: true, current_balance_cents: 74000 };
+  const view = workflow([destination, linkedSimplefinMatch]);
   view.trackSimplefinMatches();
   const source = bridgeAccount('Coffee');
   const writes = [];
@@ -1379,7 +1382,7 @@ test('SimpleFIN imports the selected lines into the chosen destination when the 
   };
   view.backend.simplefinMatches = async (_client, input) => [{ accountId: linkedSimplefinMatch.id, lines: [input.rows[0].line] }];
   view.show().bridge.onChoose(source, { accounts: [source] });
-  selectBridgeDestination(view, account).button('Preview import').onPress();
+  selectBridgeDestination(view, destination).button('Preview import').onPress();
   await view.runRequest();
   const { input } = view.requests[0];
   view.show();
@@ -1391,7 +1394,9 @@ test('SimpleFIN imports the selected lines into the chosen destination when the 
   assert.equal(writes[0].input, input);
   assert.equal(writes[0].input.accountId, account.id);
   assert.deepEqual(writes[0].approval.approved, [input.rows[0].line]);
-  assert.ok(view.show().button('Review account in Activity'));
+  const receipt = view.show();
+  assert.ok(receipt.button('Review account in Activity'));
+  assert.equal(receipt.button('Update balance'), undefined);
 });
 
 test('SimpleFIN can recover a saved receipt when the cross-account check is unavailable', async () => {
@@ -4194,10 +4199,10 @@ test('explicit destination, statement format and single-account confirmation are
   assert.equal(view.guarded, true);
 });
 
-async function previewExitFile(os, outcome) {
-  const view = workflow([account], statement, undefined, os);
+async function previewExitFile(os, outcome, destination = account, accounts = [destination]) {
+  const view = workflow(accounts, statement, undefined, os);
   await view.show().button('Choose statement file').onPress();
-  view.show().accountPicker.onSelect(account);
+  view.show().accountPicker.onSelect(destination);
   view.show().control('positive-inflow').onChange('positive-inflow');
   view.show().control('mdy').onChange('mdy');
   view.show().button('Preview import').onPress();
@@ -4206,6 +4211,91 @@ async function previewExitFile(os, outcome) {
   await view.complete({ plan, imported: 0, changed: false });
   return { view, plan };
 }
+
+const balanceAccount = { ...account, current_balance_cents: 74000, is_asset: true };
+
+test('a completed statement opens a separate balance review for the imported account on web, iOS and Android', async () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const destination = { ...balanceAccount, id: 'credit', name: 'Card', type: 'credit', is_asset: false, current_balance_cents: -5200 };
+    const { view, plan } = await previewExitFile(os, (rows) => ({ toImport: rows }), destination, [balanceAccount, destination]);
+    const label = 'Update balance';
+    assert.equal(view.show().button(label), undefined);
+    assert.match(view.show().text, /After importing, choose Update balance/);
+    view.show().button('Import 2 transactions').onPress();
+    assert.equal(view.show().button(label), undefined);
+    await view.complete({ plan, imported: 2, changed: false });
+
+    const opener = new view.FocusControl();
+    const heading = new view.FocusControl();
+    const receipt = view.show((button) => { button(label).ref.current = opener; });
+    receipt.section('Imported 2 transactions').headingRef(heading);
+    assert.match(receipt.text, /The import left your account balance unchanged.*Check the current amount/);
+    assert.equal(receipt.button(label).accessibilityLabel, 'Update balance for Card');
+    receipt.button(label).onPress({ currentTarget: opener });
+    receipt.button(label).onPress({ currentTarget: opener });
+    assert.equal(view.modalOpeners.length, 1);
+    const [modal] = view.modalOpeners;
+    assert.deepEqual(modal.href, { pathname: '/account/[id]', params: { id: destination.id, focus: 'balance' } });
+    assert.equal(modal.opener, opener);
+    assert.equal(modal.fallback(), heading);
+    assert.deepEqual(view.departures, []);
+    assert.equal(view.requests.length, 2);
+
+    view.setFocused(false);
+    view.show();
+    view.setFocused(true);
+    const returning = view.show();
+    assert.ok(returning.section('Imported 2 transactions'));
+    if (os !== 'web') assert.deepEqual(view.restoredFocus, [{ target: opener, event: 'focus' }]);
+    returning.button(label).onPress({ currentTarget: opener });
+    assert.equal(view.modalOpeners.length, 2);
+    assert.equal(view.requests.length, 2);
+  }
+});
+
+test('balance review stays unavailable for receipts without a confirmed total or without an eligible manual destination', async () => {
+  const cases = [
+    { destination: balanceAccount, imported: 1 },
+    { destination: { ...balanceAccount, is_manual: false, plaid_item_id: 'bank' }, imported: 2 },
+    { destination: { ...balanceAccount, visibility: 'family', owner_user_id: 'partner' }, imported: 2 },
+    { destination: { ...balanceAccount, type: 'investment' }, imported: 2 },
+  ];
+  for (const { destination, imported } of cases) {
+    const { view, plan } = await previewExitFile('web', (rows) => ({ toImport: rows }), destination);
+    view.show().button('Import 2 transactions').onPress();
+    await view.complete({ plan, imported, changed: false });
+    assert.equal(view.show().button('Update balance'), undefined);
+  }
+});
+
+test('a captured receipt action cannot open balance review after the destination or reader changes', async () => {
+  const { view, plan } = await previewExitFile('web', (rows) => ({ toImport: rows }), balanceAccount);
+  view.show().button('Import 2 transactions').onPress();
+  await view.complete({ plan, imported: 2, changed: false });
+  const action = view.show().button('Update balance');
+  assert.ok(action);
+  const open = () => action.onPress({ currentTarget: {} });
+
+  view.accountRead.isFetching = true;
+  assert.equal(view.show().button('Update balance').disabled, true);
+  open();
+  view.accountRead.isFetching = false;
+  view.setAccessStatus('checking');
+  open();
+  view.setAccessStatus('ready');
+  for (const changed of [
+    { is_hidden: true }, { currency: 'CAD' }, { visibility: 'family' }, { is_manual: false, plaid_item_id: 'bank' },
+  ]) {
+    view.accountRead.data = [{ ...balanceAccount, ...changed }];
+    open();
+  }
+  view.accountRead.data = [balanceAccount];
+  view.replaceReader('other');
+  open();
+  assert.deepEqual(view.modalOpeners, []);
+  assert.equal(view.requests.length, 2);
+  assert.equal(view.show().button('Update balance'), undefined);
+});
 
 test('web Escape and Back preserve a possible-match review until discard is confirmed', async () => {
   const { view } = await previewExitFile('web', ([possible, exact]) => ({ possibleMatches: [possible], duplicates: [exact] }));
@@ -4478,14 +4568,14 @@ test('iOS waits for each source-switch modal to dismiss and preserves the review
   assert.deepEqual(view.departures, []);
 });
 
-async function postOtherSource(os, prepareDraft = (view) => view.show().accountPicker.onSelect(account)) {
-  const view = workflow([account, card], twoSources, undefined, os);
+async function postOtherSource(os, prepareDraft = (view) => view.show().accountPicker.onSelect(account), destination = card) {
+  const view = workflow([account, destination], twoSources, undefined, os);
   await view.show().button('Choose statement file').onPress();
   const [draft, posted] = view.show().checklist.groups;
   view.show().checklist.onSelect(draft);
   await prepareDraft(view);
   view.show().checklist.onSelect(posted);
-  view.show().accountPicker.onSelect(card);
+  view.show().accountPicker.onSelect(destination);
   view.show().button('Preview import').onPress();
   const rows = view.requests.at(-1).input.rows;
   const plan = { rows, toImport: rows, duplicates: [], possibleMatches: [], pendingMatches: [] };
@@ -4494,6 +4584,18 @@ async function postOtherSource(os, prepareDraft = (view) => view.show().accountP
   await view.complete({ plan, imported: 1, changed: false });
   return { view, draft, posted };
 }
+
+test('opening balance review keeps an unfinished mapping for another source', async () => {
+  const destination = { ...card, is_asset: false, current_balance_cents: -5200 };
+  const { view, draft } = await postOtherSource('web', undefined, destination);
+  assert.equal(view.guarded, true);
+  const receipt = view.show();
+  receipt.button('Update balance').onPress({ currentTarget: {} });
+  assert.equal(view.modalOpeners.length, 1);
+  assert.deepEqual(view.departures, []);
+  assert.equal(view.show().confirmation, undefined);
+  assert.equal(view.show().checklist.mappings.get(draft.value).destination.id, account.id);
+});
 
 test('a posted source discloses unfinished destination mapping and guards receipt exits', async () => {
   const cases = [

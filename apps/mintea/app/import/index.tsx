@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   accountsQuery, ACTIVITY_SETUP_HELP, buildImportRows, categoryTreeQuery, centsToCsvAmount, CSV_IMPORT_ROW_LIMIT, csvCategorySuggestions,
   csvAmountHeaderCurrency, csvCurrencySymbolsMatch, csvSourceAccountLabel, csvSourceAccounts, defaultCsvSourceAccount, detectColumns,
-  checkSimplefinImportReceipt, fetchAccounts, fetchActiveAccountsForExport, fetchProfile, fetchSimplefinDestinationMatches, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvForReview, prepareCsvImport,
+  canConfirmManualAccountBalance, checkSimplefinImportReceipt, fetchAccounts, fetchActiveAccountsForExport, fetchProfile, fetchSimplefinDestinationMatches, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvForReview, prepareCsvImport,
   isManualAccountCurrency, isValidIsoDate, manualActivityAccounts, maskCsvAccountText, parseAppleCardStatement, parseCamtStatement, parseCsvAmount, parseOfxStatement, profileQuery, suggestedCsvAmountSign, sumImportAmounts,
   type AccountRow, type AmountSign, type ColumnMapping, type CsvAmountFormat, type CsvImportApproval, type CsvImportInput,
   type CsvSourceAccount, type CsvSourceField, type DateOrder, type ImportPlan,
@@ -93,7 +93,7 @@ type DestinationSuggestion = Pick<StatementDestinationSuggestion, 'accountId' | 
 type DescriptionChoice = 'skip-rows' | 'full-text';
 type ImportReview = { plan: ImportPlan; key: string; input: CsvImportInput; verification?: string | undefined };
 type ImportScope = { key: string; destination: CsvImportDestination; sourceKey?: string; sourceName?: string;
-  skipped: number; appleSkipped?: number; statementCheckIn: boolean };
+  skipped: number; appleSkipped?: number; statementCheckIn: boolean; reviewManualBalance: boolean };
 type ImportRequest = { input: CsvImportInput; scope: ImportScope; approval?: CsvImportApproval; simplefinMatches?: string;
   attempt: string; controller: AbortController };
 type SimplefinMatches = Awaited<ReturnType<typeof fetchSimplefinDestinationMatches>>;
@@ -416,6 +416,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const manualAccountTrigger = useRef<View>(null);
   const destinationTrigger = useRef<View>(null);
   const filePicker = useRef<View>(null);
+  const receiptHeading = useRef<Text>(null);
+  const balanceTrigger = useRef<View>(null);
+  const balanceVisit = useRef<'opening' | 'away' | null>(null);
   const focus = useInlineFocus<'response' | 'destination' | 'file' | 'picker' | 'header' | 'rocket-review'>();
   const pickerFocus = focus.target('picker', Platform.OS === 'web' ? filePicker : undefined);
   useEffect(() => {
@@ -588,6 +591,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const selected = bankStatement && currentDestination && accountChoice && !sameStatementDestination(currentDestination, accountChoice)
     ? undefined : currentDestination;
   const selectedLabel = selected ? accountChoiceLabel(selected, accountQualifiers) : '';
+  const offerBalanceReview = !!selected && bankStatement?.format !== 'simplefin' && canConfirmManualAccountBalance(selected, readerId);
   const currency = selected?.currency;
   const destinationSetupHelp = fileStatement && !destinationAccounts.length
     ? `Add a manual ${bankAccountLabel} in ${fileStatement.currency}, or choose another file.`
@@ -1605,6 +1609,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       scope: { key: reviewKey, destination: { id: selected.id, name: selected.name, currency: selected.currency,
         identity: csvImportDestinationIdentity(selected) }, sourceKey: resolvedSourceValue,
         sourceName, skipped: parsed.problems.length - (appleExcluded?.size ?? 0),
+        reviewManualBalance: offerBalanceReview,
         // An account column identifies rows, but cannot distinguish bank CSVs from aggregator exports.
         statementCheckIn: input.bankStatement?.format !== 'simplefin' && !fromMintea && !sourceAccounts &&
           (selected.type === 'depository' || selected.type === 'credit'),
@@ -1657,6 +1662,43 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const otherSkipped = Math.max(0, (done?.outcome.skipped ?? 0) - excludedTransfers);
   const canPlanNextImport = done?.scope.statementCheckIn && done.totals && done.count > 0 &&
     !(done.outcome.possible || done.outcome.pendingBank || done.outcome.changedPostings || done.outcome.skipped || done.scope.appleSkipped);
+
+  function receiptBalanceDestination(rows: AccountRow[] | undefined) {
+    if (!done?.count || !done.totals || !done.scope.reviewManualBalance) return;
+    const { destination } = done.scope;
+    return rows?.find((account) => account.id === destination.id &&
+      csvImportDestinationIdentity(account) === destination.identity && canConfirmManualAccountBalance(account, readerId));
+  }
+
+  const balanceDestination = canChooseDestination ? receiptBalanceDestination(accounts.data) : undefined;
+  const balanceActionDisabled = !focused || !scope || busy || exitBusy || confirmingDiscard || accounts.isFetching;
+  function openImportedBalance(opener: unknown) {
+    if (!balanceDestination || balanceActionDisabled || balanceVisit.current || activeRequest.current ||
+        currentReview.current !== reviewAttempt || !navigation.isFocused() || !isCurrentSession()) return;
+    const access = monitor.getSnapshot();
+    if (access.status !== 'ready' || access.revision !== revision) return;
+    const current = queryClient.getQueryState<AccountRow[]>(accountQuery.queryKey);
+    const latest = current?.status === 'success' && current.fetchStatus === 'idle' ? receiptBalanceDestination(current.data) : undefined;
+    if (!latest) return;
+    balanceVisit.current = 'opening';
+    openModal({ pathname: '/account/[id]', params: { id: latest.id, focus: 'balance' } },
+      opener, () => receiptHeading.current);
+  }
+
+  useEffect(() => {
+    if (!balanceVisit.current) return;
+    if (!focused) {
+      balanceVisit.current = 'away';
+      return;
+    }
+    if (balanceVisit.current !== 'away' || accounts.isFetching || !scope) return;
+    balanceVisit.current = null;
+    if (Platform.OS === 'web' || !isCurrentSession()) return;
+    const access = monitor.getSnapshot();
+    if (access.status !== 'ready' || access.revision !== revision) return;
+    const target = balanceDestination ? balanceTrigger.current : receiptHeading.current;
+    if (target) AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
+  }, [accounts.isFetching, balanceDestination, focused, isCurrentSession, monitor, revision, scope]);
 
   if (headerReview) {
     const { line, file } = headerReview;
@@ -1736,12 +1778,14 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
             <Card className={`gap-4 ${panelPadding}`}>
               <IconBadge name="checkmark-outline" size={42} />
               <View accessibilityLiveRegion="polite">
-                <SectionHeading headingRef={error ? undefined : focus.target('response')} title={`Imported ${done.count.toLocaleString()} ${done.count === 1 ? 'transaction' : 'transactions'}`}
+                <SectionHeading headingRef={error ? receiptHeading : focus.target('response', receiptHeading)} title={`Imported ${done.count.toLocaleString()} ${done.count === 1 ? 'transaction' : 'transactions'}`}
                   detail={`${done.scope.sourceName ? `${done.scope.sourceName} imported into` : 'Imported into'} ${accountChoiceLabel(done.scope.destination, accountQualifiers)}. New transactions are marked for review.`} />
               </View>
               {done.totals ? <ImportTotals currency={done.currency} amounts={done.totals} /> :
                 <ErrorNotice message="The import did not confirm all reviewed rows. Preview this source again to see what remains." />}
-              <Text className={detailText}>The import left your account balance unchanged.</Text>
+              <Text className={detailText}>{balanceDestination
+                ? 'The import left your account balance unchanged. Check the current amount with your bank or card issuer before updating it.'
+                : 'The import left your account balance unchanged.'}</Text>
               {appleCard?.payments ? (
                 <Text className={detailText}>Imported card payments count as transfers. If the withdrawal appears in Activity, link it to the payment to keep both sides out of spending and income.</Text>
               ) : null}
@@ -1773,6 +1817,11 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
               {otherDraftCount > 0 ? <Text className={detailText}>{otherDraftNotice}</Text> : null}
               <View className="flex-row flex-wrap gap-2">
                 <Button label="Done" onPress={exit.close} disabled={exitBusy} />
+                {balanceDestination ? (
+                  <Button ref={balanceTrigger} label="Update balance" variant="secondary" disabled={balanceActionDisabled}
+                    accessibilityLabel={`Update balance for ${accountChoiceLabel(balanceDestination, accountQualifiers)}`}
+                    onPress={(event) => openImportedBalance(event.currentTarget)} />
+                ) : null}
                 {done.count > 0 ? (
                   <Button label="Review account in Activity" variant="secondary" disabled={exitBusy} onPress={() => exit.confirmExit(() => router.dismissTo({
                     pathname: '/(tabs)/transactions', params: { accountId: done.scope.destination.id, review: '1', resetFilters: '1' },
@@ -2062,7 +2111,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                     </Text>
                   ) : null}
                   {plan && selected?.is_manual ? (
-                    <Text className={detailText}>Importing transactions won’t change your balance. Update it separately in Accounts.</Text>
+                    <Text className={detailText}>{offerBalanceReview
+                      ? 'Your balance stays unchanged. After importing, choose Update balance to record the current amount separately.'
+                      : 'Importing transactions won’t change your balance. Update it separately in Accounts.'}</Text>
                   ) : null}
                   {plan && bankStatement?.format !== 'simplefin' && selected?.is_manual &&
                     selected.visibility === 'private' && selected.owner_user_id === readerId &&
