@@ -21,7 +21,7 @@ const granted: Claim = { outcome: 'granted', retry_after_seconds: null };
 async function refreshFixture(body: unknown, {
   environment = 'production', itemCount = 1, recentLiveBalance = false,
   claims = [] as Claim[], transactionError = undefined as string | undefined, failCachedBalance = false,
-  expectedStatus = 200,
+  expectedStatus = 200, automationBudget = null as number | null,
   cachedReceipt = { applied: true, accounts_updated: 1, accounts_expected: 1, cached_unsupported: false } as {
     applied: boolean; accounts_updated: number; accounts_expected: number | null; cached_unsupported: boolean | null;
   },
@@ -81,6 +81,12 @@ async function refreshFixture(body: unknown, {
       const rpc = path.split('/').at(-1)!;
       switch (rpc) {
         case 'financial_mfa_authorized_for_session': return Promise.resolve(Response.json(true));
+        case 'read_plaid_automation_budget_v1': {
+          assert.deepEqual(JSON.parse(String(init?.body)), {
+            p_item_id: claimsRequested.at(-1)?.p_item_id, p_household_id: household,
+          });
+          return Promise.resolve(Response.json(automationBudget));
+        }
         case 'claim_manual_plaid_refresh': {
           claimsRequested.push(JSON.parse(String(init?.body)));
           return Promise.resolve(Response.json(claims[claimsRequested.length - 1] ?? granted));
@@ -178,6 +184,24 @@ Deno.test('reconnect verifies consent and syncs without a live balance even with
       assert.deepEqual(result.balanceObservations, [{ itemId, outcome: 'unchanged' }]);
     }
   }
+});
+
+Deno.test('paused paid coverage stops refresh while verified repair can still restore consent', async () => {
+  const paused = await refreshFixture({ itemId }, { automationBudget: 0 });
+  assert.deepEqual(paused.providerPaths, []);
+  assert.deepEqual(paused.balanceCalls, []);
+  assert.equal(paused.result.pausedConnections, 1);
+  assert.equal(paused.result.transactionsFailed, 0);
+  assert.equal(paused.finishes[0].p_succeeded, false);
+
+  const repaired = await refreshFixture({ itemId, afterReconnect: true }, { automationBudget: 0 });
+  assert.deepEqual(repaired.providerPaths, ['/item/get']);
+  assert.equal(repaired.result.reconnectVerified, true);
+  assert.equal(repaired.result.pausedConnections, 1);
+
+  const active = await refreshFixture({ itemId, transactionsOnly: true }, { automationBudget: 15_000 });
+  assert.deepEqual(active.providerPaths, ['/transactions/sync']);
+  assert.equal(active.result.pausedConnections, undefined);
 });
 
 Deno.test('ordinary Sandbox refresh still requests and applies a due live balance', async () => {

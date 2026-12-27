@@ -10,7 +10,7 @@
  */
 import { handler, HttpError, json, readJson } from '../_shared/http.ts';
 import { plaid, requireEnv } from '../_shared/plaid.ts';
-import { permitsNewPlaidEnrollment, plaidDispatchBefore, plaidEnrollmentPausedResponse } from '../_shared/plaidEnrollment.ts';
+import { permitsNewPlaidEnrollment, permitsPaidPlaidEnrollment, plaidDispatchBefore, plaidEnrollmentPausedResponse } from '../_shared/plaidEnrollment.ts';
 import {
   minteaAndroidPackageName,
   plaidCallbackReleaseHeaders,
@@ -100,7 +100,9 @@ Deno.serve(
     // Server-side, from the household. Anything the client sent about an
     // environment is ignored — there is no request field for it by design.
     const environment = await householdPlaidEnvironment(caller);
-    if (!body.itemId && !permitsNewPlaidEnrollment(environment, caller.userId)) {
+    const allowPilot = !body.itemId && permitsNewPlaidEnrollment(environment, caller.userId);
+    const allowPaid = !body.itemId && permitsPaidPlaidEnrollment(environment);
+    if (!body.itemId && !allowPilot && !allowPaid) {
       return plaidEnrollmentPausedResponse();
     }
 
@@ -196,10 +198,13 @@ Deno.serve(
       req.signal.throwIfAborted();
       const claimStartedAt = performance.now();
       try {
-        const { data: claim, error } = await caller.admin.rpc('claim_plaid_pilot_link_v2', scope).single<{ admitted: boolean; dispatch_budget_ms: number | null; reservation_id: string | null }>();
+        const request = allowPaid
+          ? caller.admin.rpc('claim_plaid_live_link_v3', { ...scope, p_allow_pilot: allowPilot })
+          : caller.admin.rpc('claim_plaid_pilot_link_v2', scope);
+        const { data: claim, error } = await request.single<{ admitted: boolean; dispatch_budget_ms: number | null; reservation_id: string | null }>();
         if (error || claim?.admitted !== true) return plaidEnrollmentPausedResponse();
         const { dispatch_budget_ms: budgetMs, reservation_id: id } = claim;
-        if (budgetMs !== null || id !== null) {
+        if (budgetMs !== null || id !== null || !allowPilot) {
           if (typeof id !== 'string' || id.length !== 36 || !reservationUuid.test(id)) return plaidEnrollmentPausedResponse();
           dispatchBefore = plaidDispatchBefore(budgetMs, claimStartedAt);
           if (dispatchBefore === undefined || performance.now() >= dispatchBefore) return plaidEnrollmentPausedResponse();

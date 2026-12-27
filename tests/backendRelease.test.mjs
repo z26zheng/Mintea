@@ -133,6 +133,8 @@ const manualRefreshRelease = '20261227230000';
 const manualRefreshMigration = 'supabase/migrations/20261227230000_limit_manual_plaid_refreshes.sql';
 const connectBillingRelease = '20261228010000';
 const connectBillingMigration = 'supabase/migrations/20261228010000_connect_billing_boundary.sql';
+const paidConnectRelease = '20261228020000';
+const paidConnectMigration = 'supabase/migrations/20261228020000_guard_paid_plaid_connect.sql';
 const csvMatcherRpc = 'mintea_statement_import.review_csv_rows(uuid,text,jsonb,boolean,integer[],integer[],integer[],integer[])';
 const csvOverrideEvidenceRpc = 'mintea_statement_import.csv_override_evidence(uuid,text,jsonb,integer[])';
 const csvOverrideImportRpc = 'public.import_reviewed_csv_transactions_v5(uuid,text,jsonb,integer[],integer[],integer[],integer[],jsonb,jsonb)';
@@ -534,7 +536,7 @@ test('the release check verifies the production Plaid connection pilot without r
     // so a body or grant check alone cannot reject the invalid response shape.
     function changeRpcHeader(signature, before, after, migration = connectSeatsMigration) {
       const name = signature.split('(')[0];
-      const sql = readFileSync(migration, 'utf8').split('create function ' + name + '(')[1].split('$$;')[0];
+      const sql = readFileSync(migration, 'utf8').split('function ' + name + '(')[1].split('$$;')[0];
       const header = sql.slice(0, sql.indexOf('$$'));
       assert.ok(header.includes(before), name);
       return `drop function ${signature};
@@ -546,7 +548,8 @@ test('the release check verifies the production Plaid connection pilot without r
     try {
       await db.exec(readFileSync(pilotAdmissionMigration, 'utf8').split('do $release$')[0]);
       await db.exec(oldBegin);
-      await db.query('delete from supabase_migrations.schema_migrations where version = any($1)', [[connectSeatsRelease, linkPreviewRelease]]);
+      await db.query('delete from supabase_migrations.schema_migrations where version = any($1)',
+        [[connectSeatsRelease, linkPreviewRelease, connectBillingRelease, paidConnectRelease]]);
       await db.query('update mintea_deploy.backend set contract = $1', [adjacentCsvRelease]);
       assert.equal((await read()).plaid_exchange_guard, false, 'the earlier release cannot have the Connect lifecycle routines');
       await db.exec(oldStatus);
@@ -563,7 +566,8 @@ test('the release check verifies the production Plaid connection pilot without r
       await db.exec(oldBegin);
       await db.exec(oldStatus);
       await db.exec(oldOpenExchange);
-      await db.query('delete from supabase_migrations.schema_migrations where version = any($1)', [[connectSeatsRelease, linkPreviewRelease]]);
+      await db.query('delete from supabase_migrations.schema_migrations where version = any($1)',
+        [[connectSeatsRelease, linkPreviewRelease, connectBillingRelease, paidConnectRelease]]);
       await db.query('delete from supabase_migrations.schema_migrations where version = $1', [pilotAdmissionRelease]);
       await db.query('update mintea_deploy.backend set contract = $1', [cachedCoverageRelease]);
       const previous = await read();
@@ -579,6 +583,16 @@ test('the release check verifies the production Plaid connection pilot without r
       [`delete from supabase_migrations.schema_migrations where version = '${pilotAdmissionRelease}'`],
       [`delete from supabase_migrations.schema_migrations where version = '${connectSeatsRelease}'`, true],
       [`delete from supabase_migrations.schema_migrations where version = '${linkPreviewRelease}'`],
+      [`delete from supabase_migrations.schema_migrations where version = '${paidConnectRelease}'`],
+      ['grant execute on function public.claim_plaid_live_link_v3(uuid,uuid,uuid,text,boolean) to authenticated'],
+      ['revoke execute on function public.read_plaid_automation_budget_v1(uuid,uuid) from service_role'],
+      ['alter table mintea_connect.link_starts alter column paid set default true'],
+      [changeRpcHeader('public.claim_plaid_live_exchange_v3(uuid,uuid,text,text,uuid,text,boolean)', 'p_allow_pilot boolean',
+        'p_allow_paid boolean', paidConnectMigration)],
+      [`do $drift$ begin
+        execute replace(pg_get_functiondef('mintea_connect.paid_window_is_funded(mintea_connect.provider_windows,timestamptz)'::regprocedure),
+          '>= mintea_connect.paid_reserved_units(p_checked_at)', '>= 0');
+      end; $drift$`],
       ['grant execute on function public.read_plaid_pilot_availability_v1(uuid,uuid,uuid,text) to authenticated'],
       ['alter function public.read_plaid_pilot_availability_v1(uuid,uuid,uuid,text) volatile'],
       [`do $drift$ begin
@@ -626,12 +640,12 @@ test('the release check verifies the production Plaid connection pilot without r
       [`grant execute on function ${registerPlaidPilotLinkRpc} to anon`],
       [`create function public.register_plaid_pilot_link(uuid,text,timestamptz) returns boolean
         language sql as $$ select true $$`],
-      [changeRpcHeader(registerPlaidPilotLinkRpc, 'p_reservation_id uuid', 'p_registration_id uuid')],
+      [changeRpcHeader(registerPlaidPilotLinkRpc, 'p_reservation_id uuid', 'p_registration_id uuid', paidConnectMigration)],
       [changeRpcHeader('public.confirm_plaid_pilot_link(text,text)', 'p_public_fingerprint text', 'p_token_fingerprint text')],
       [changeRpcHeader('public.claim_plaid_pilot_link_v2(uuid,uuid,uuid,text)', 'dispatch_budget_ms bigint', 'budget_ms bigint')],
       [changeRpcHeader('public.claim_plaid_pilot_exchange_v2(uuid,uuid,text,text,uuid,text)', 'claim_id uuid', 'claim_id text')],
       [changeRpcHeader('public.read_plaid_pilot_availability_v1(uuid,uuid,uuid,text)', 'period_ends_at timestamptz',
-        'period_ends_at timestamp', linkPreviewMigration)],
+        'period_ends_at timestamp', paidConnectMigration)],
       ['alter function public.claim_plaid_pilot_link_v2(uuid,uuid,uuid,text) strict'],
       ['grant execute on function mintea_connect.open_link_status(uuid,uuid,boolean,timestamptz) to service_role'],
       ['grant execute on function mintea_connect.settle_incomplete_link(uuid,text,text) to authenticated'],

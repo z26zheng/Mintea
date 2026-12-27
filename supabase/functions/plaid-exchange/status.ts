@@ -52,14 +52,15 @@ type LinkAvailability = {
 export async function readLinkAvailability(
   { admin, userId, householdId }: Caller,
   session: { p_session_id: string; p_aal: string },
+  allowPaid = false,
+  allowPilot = true,
 ): Promise<LinkAvailability> {
   const unknown: LinkAvailability = { availability: 'unknown', periodEndsAt: null };
-  const { data, error } = await admin.rpc('read_plaid_pilot_availability_v1', {
-    p_owner_id: userId,
-    p_household_id: householdId,
-    p_session_id: session.p_session_id,
-    p_aal: session.p_aal,
-  }).single<{ availability: unknown; period_ends_at: unknown }>();
+  const scope = { p_owner_id: userId, p_household_id: householdId, ...session };
+  const request = allowPaid
+    ? admin.rpc('read_plaid_live_availability_v3', { ...scope, p_allow_pilot: allowPilot })
+    : admin.rpc('read_plaid_pilot_availability_v1', scope);
+  const { data, error } = await request.single<{ availability: unknown; period_ends_at: unknown }>();
   if (error?.code === '42501') throw new HttpError(403, 'Could not verify your current household.');
   if (error || !data || Object.keys(data).length !== 2 ||
       (data.availability !== 'available' && data.availability !== 'unavailable')) return unknown;

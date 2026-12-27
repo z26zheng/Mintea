@@ -10,7 +10,7 @@ if (process.env.MINTEA_LOCAL_CONNECT_BILLING !== '1') {
     insert into mintea_billing.policy (household_id, funded_through)
       select id, clock_timestamp() + interval '1 day' from public.households;
     update mintea_billing.budget set checkout_limit = 7 where singleton;
-    create function mintea_connect.paid_checkout_available(uuid) returns boolean
+    create or replace function mintea_connect.paid_checkout_available(p_household_id uuid) returns boolean
       language sql set search_path = '' as $$select true$$;
     create function public.fixture_connect_billing(p_action text, p_id uuid) returns void
       language plpgsql security definer set search_path = '' as $$

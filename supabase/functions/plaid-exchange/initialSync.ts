@@ -1,4 +1,5 @@
 import { claimManualRefresh } from '../_shared/manualPlaidRefresh.ts';
+import { plaidAutomationSignal } from '../_shared/plaidAutomation.ts';
 import type { PlaidEnvironment } from '../_shared/plaidEnvironment.ts';
 import { finishPlaidSetup } from '../_shared/plaidSetup.ts';
 import type { Caller } from '../_shared/supabase.ts';
@@ -30,11 +31,13 @@ async function completeInitialSync(caller: Caller, itemId: string, environment: 
     if (!item || !accessToken || signal.aborted) return;
 
     const context = { id: itemId, householdId, accessToken, plaidEnvironment: environment, cursor: null };
+    const dispatchSignal = await plaidAutomationSignal(admin, householdId, context, signal);
+    if (dispatchSignal === null) return;
     if (item.setup_pending) {
-      const setup = await finishPlaidSetup(admin, { ...context, ownerId }, signal);
-      if (setup.setup_pending || signal.aborted) return;
+      const setup = await finishPlaidSetup(admin, { ...context, ownerId }, dispatchSignal);
+      if (setup.setup_pending || dispatchSignal?.aborted) return;
     }
-    const sync = await syncTransactions(admin, context, signal);
+    const sync = await syncTransactions(admin, context, dispatchSignal);
     succeeded = (sync.applied || sync.superseded) && !sync.historyPending && !sync.reviewRequired;
   } finally {
     await lock.finish(succeeded);

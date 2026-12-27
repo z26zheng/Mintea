@@ -274,8 +274,9 @@ export async function syncCachedBalances(
   admin: SupabaseClient,
   item: BalanceItem,
   now: Date = new Date(),
+  signal?: AbortSignal,
 ): Promise<number> {
-  return (await observeCachedBalances(admin, item, now, false))?.accounts_updated ?? 0;
+  return (await observeCachedBalances(admin, item, now, false, signal))?.accounts_updated ?? 0;
 }
 
 export function syncCachedBalancesWithCoverage(admin: SupabaseClient, item: BalanceItem, signal?: AbortSignal) {

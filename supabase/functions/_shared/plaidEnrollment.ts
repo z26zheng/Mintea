@@ -16,6 +16,13 @@ export function permitsNewPlaidEnrollment(
   return typeof approvedReader === 'string' && readerId.test(approvedReader) && approvedReader === ownerId;
 }
 
+export function permitsPaidPlaidEnrollment(
+  environment: PlaidEnvironment,
+  readEnv: (name: string) => string | undefined = (name) => Deno.env.get(name),
+): boolean {
+  return environment === 'production' && readEnv('MINTEA_PLAID_PAID_CONNECT_ENABLED') === 'true';
+}
+
 export class PlaidEnrollmentPaused extends HttpError {
   constructor() {
     super(503, pauseMessage);
