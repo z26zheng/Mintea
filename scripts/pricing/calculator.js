@@ -383,7 +383,7 @@ function compareOffers(input) {
   const selected = options.find(({ terms }) => matchesOffer(input, terms));
   get('bundles').hidden = !selected;
   get('offerHint').textContent = selected ?
-    'Compare monthly operating results at full use in a 28-day month. Choose a limit to update the entire forecast.' :
+    'Each option shows profit at full use in a 28-day month and the bank bill. Connect allows up to 33 days per monthly term and 368 per year. The older comparisons use calendar terms.' :
     'Custom forecast. Changing a reviewed offer can alter the cost of existing bank connections.';
   if (!selected) {
     get('offerDetail').textContent = 'Keep these terms for your calculations. The bundle options require matching prices and billing limits.';
@@ -411,7 +411,8 @@ function compareOffers(input) {
     const need = base.targetPaying === null || stress.targetPaying === null ? null :
       Math.max(base.targetPaying, stress.targetPaying);
     button.append(result, element('small', (active ? 'Selected · ' : '') +
-      (need === null ? 'Margins out of reach' : count(need) + ' payers needed')));
+      (need === null ? 'Margins out of reach' : count(need) + ' payers needed')),
+      element('small', 'Bank bill ' + money(stress.bankUsd) + (code === connectPilotCode ? ' · Connect' : ' · Calendar comparison')));
     button.onclick = () => applyOffer(terms);
     if (active) {
       get('offerDetail').textContent = money(input.monthlyUsd) + ' monthly or ' + money(input.annualUsd) +
@@ -1239,7 +1240,7 @@ function ratesAndAlternatives(input, data) {
 
 function showPaidResults(visible) {
   get('noResult').hidden = visible;
-  for (const id of ['results', 'offersLink', 'providerLink', 'packLink', 'connectionLink', 'priceLink', 'webChannelLink', 'mixLink', 'scaleLink', 'demandLink', 'ratesLink', 'costsLink']) get(id).hidden = !visible;
+  for (const id of ['results', 'offersLink', 'providerLink', 'packLink', 'connectionLink', 'priceLink', 'webChannelLink', 'mixLink', 'scaleLink', 'demandLink', 'ratesLink', 'retentionLink', 'costsLink']) get(id).hidden = !visible;
   if (!visible) {
     get('webComparisonResults').hidden = true;
     get('mixResults').hidden = true;
@@ -1366,6 +1367,19 @@ function render() {
     count(replacementStarts) + (replacementStarts === 1 ? ' replacement start and ' : ' replacement starts and ') +
     count(input.additionalPaidStarts) + (input.additionalPaidStarts === 1 ? ' other start' : ' other starts') +
     ' beyond the initial cohort.';
+  const showRunoff = !replacements.reason && matchesConnectPilot(withMarginFloor(input));
+  get('closedSales').hidden = !showRunoff;
+  if (showRunoff) {
+    const { months, paying, monthlyAttritionPct } = runoffAssumptions(input);
+    const atRunoff = evaluate({ ...withMarginFloor(input), paying });
+    const funded = atRunoff.base.meetsTarget && atRunoff.full.coversCosts && atRunoff.stress.meetsTarget;
+    get('closedSalesEstimate').textContent = 'At ' + percent(monthlyAttritionPct) + ' monthly attrition, ' +
+      count(paying) + ' of ' + count(input.paying) + ' payers remain after ' + count(months) + ' months.';
+    get('closedSalesProfit').textContent = 'At that volume, monthly profit is ' + money(atRunoff.base.profitUsd) +
+      ' at expected use and ' + money(atRunoff.stress.profitUsd) + ' under stress. ' +
+      (funded ? 'Both modeled margins hold.' : 'At least one margin falls short.');
+    get('closedSalesProfit').className = funded ? 'up' : 'down';
+  }
   get('budget').textContent = main.bankBudgetUsd < 0 ?
     'Other costs already exceed the margin budget. Bank discounts alone cannot close the gap.' :
     'Monthly bank budget at the target margin is ' + money(main.bankBudgetUsd) +

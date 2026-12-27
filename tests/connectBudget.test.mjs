@@ -199,6 +199,20 @@ test('the offline CLI only emits review SQL on an exact approved plan', () => {
   review.snapshot.snapshotUtc = iso(new Date());
   assert.equal(run('--example-connect-budget').status, 0);
   assert.match(run('--sql-connect-snapshot').stdout, /^begin read only;/);
+  const report = run('--report-connect-budget', review);
+  assert.equal(report.status, 0, report.stderr);
+  assert.deepEqual(JSON.parse(report.stdout), {
+    pass: true, blockers: [], lateApprovalReserveRequiredUsd: checkConnectBudget(review, new Date()).lateApprovalReserveRequiredUsd,
+    runoff: { months: 12, monthlyAttritionPct: 0, paying: 1 },
+  });
+  const failed = run('--report-connect-budget', { ...review, approval: null });
+  assert.equal(failed.status, 1);
+  assert.ok(JSON.parse(failed.stdout).blockers.includes('unapproved_launch_evidence'));
+  assert.doesNotMatch(failed.stdout, /fixture-|snapshotUtc|approvedOn|providerNewItemCapacity|[a-f0-9]{64}/);
+  const invalid = run('--report-connect-budget', { ...review, badField: 'PRIVATE' });
+  assert.equal(invalid.status, 2);
+  assert.equal(invalid.stdout, '');
+  assert.doesNotMatch(invalid.stderr, /PRIVATE/);
   const model = run('--id-connect-budget', review);
   assert.equal(model.status, 0, model.stderr);
   const wrong = run('--sql-connect-budget', review, '0'.repeat(64));

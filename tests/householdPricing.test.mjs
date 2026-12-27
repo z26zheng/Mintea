@@ -1716,6 +1716,15 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.equal(get('connectionCash').textContent, '$13,360.00');
   assert.equal(get('connectionLate').textContent, '$3,453.34');
   assert.equal(get('connectionTotal').textContent, '$16,813.34');
+  assert.match(get('offerCheck').children[3].textContent, /Bank bill \$960\.00 · Connect/);
+  assert.match(get('offer22').children[3].textContent, /Bank bill \$960\.00 · Calendar comparison/);
+  assert.equal(get('closedSales').hidden, false);
+  assert.match(get('closedSalesEstimate').textContent, /1,000 of 1,000 payers remain after 12 months/);
+  set('monthlyReplacementPct', 10);
+  assert.match(get('closedSalesEstimate').textContent, /282 of 1,000 payers remain after 12 months/);
+  assert.match(get('closedSalesProfit').textContent, /at least one margin falls short/i);
+  assert.equal(get('closedSalesProfit').className, 'down');
+  set('monthlyReplacementPct', 0);
   assert.match(get('connectionTotalNote').textContent, /1,000 checkouts/);
   assert.match(get('connectionTotalStatus').textContent, /\$16,813\.34 still to fund/);
   set('iosFeePct', 15);
@@ -1734,4 +1743,7 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   get('reset').handlers.get('click')();
   assert.equal(get('connectionTotalRow').hidden, true);
   assert.equal(get('connectionTotalNote').hidden, true);
+  assert.equal(get('closedSales').hidden, true);
+  set('monthlyUsd', -1);
+  assert.equal(get('retentionLink').hidden, true);
 });

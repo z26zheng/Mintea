@@ -66,6 +66,12 @@ The last column assumes each new Link and exchange could count separately and al
 
 At the same $4.99 / $49.99 prices and 50% web adoption in each billing period, the example earns $1,410.45 monthly at expected use and $338.17 under stress before added web service and acquisition costs. The full cohort through stores alone still loses $142.97 under stress. Using the calculator's discounted web example at $4.49 / $44.99 lowers the modeled stress margin to 4.51%. Fund both channel endpoints unless purchase capacity can enforce the expected mix.
 
+A budget that assumes we can replace every lost subscriber can overstate
+profit after the first cohort closes. At 10% monthly attrition with no new
+sales, 1,500 payers become 423 after 12 months. The initial budget tests
+both payment cadences at the reduced count. Keep support, acquisition and
+bank costs in the scenario. [Test retention and replacement costs](roadmap/P14-pricing.md#run-the-model-privately).
+
 **Decision order.** First verify unit definitions, negotiate billable starts and secure the appropriate store commission. Test a funded, capped cohort using one price per household. Measure demand without taking payment through consented research. If the lower price fails, test the $5.99 / $59.99 option separately with the same acceptance criteria. A higher price changes conversion. Keep its figures out of the launch catalog until revalidated. Never silently shrink an existing purchase.
 
 ### Why skip refresh bundles?

@@ -168,15 +168,23 @@ release, reviewers, gates, evidence references and the decision.
    `@` and the deployed commit. Supply the approved scenario, opening
    exposure, evidence, service limits, sales deadline and six all-in
    channel and cadence fee bounds. Include fixed per-charge costs as a
-   percentage at that price. Avoid double-counting shared deductions.
+   percentage at that price. Use the highest service, support and acquisition
+   costs among available channels for the shared inputs. Avoid double-counting
+   shared deductions.
 4. Allow at least 60 minutes per new checkout and the modeled paid days
    before the earliest provider cutoff. Reserve a separate
    `lateApprovalReserveUsd` **within** verified cash for a full-cohort
    opening invoice with zero earnings. The remainder must cover the
    normal opening and payout delay. Use `approved-private-evidence` only
    after independent approval with dated source references.
-5. Within 15 minutes of capture and in the same UTC month, run
+5. Within 15 minutes of capture and in the same UTC month, check
+   `node scripts/pricing.mjs --report-connect-budget < private-budget.json`.
+   It reports the late approval provision and projected payer count without
+   replacements. The `unfunded_monthly_runoff` and `unfunded_annual_runoff`
+   holds require a new plan or stronger evidence before opening.
+   Generate the current v4 approval digest with
    `node scripts/pricing.mjs --id-connect-budget < private-budget.json`.
+   Earlier digests are invalid.
    Review the resulting digest against the approved input. Use
    `node scripts/pricing.mjs --sql-connect-budget APPROVED_DIGEST < private-budget.json`.
    Inspect and rehearse the generated transaction. It rolls back by default.

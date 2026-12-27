@@ -732,6 +732,19 @@ export function replacementCapacity(input) {
     fundedLimitPct: funded === null ? null : funded / 100 };
 }
 
+export function runoffAssumptions(scenario) {
+  validateScenario(scenario);
+  // The initial sales window is shorter than a sold annual term. Unused
+  // authorizations are not a replacement cohort after that window closes.
+  // Stress the sold annual term or longer payout runway using the reviewed
+  // monthly replacement assumption as attrition, rounded down once.
+  const months = Math.max(12, scenario.payoutLagMonths);
+  const basis = 10_000n;
+  const surviving = basis - BigInt(Math.round(scenario.monthlyReplacementPct * 100));
+  const paying = Number(BigInt(scenario.paying) * surviving ** BigInt(months) / basis ** BigInt(months));
+  return { months, monthlyAttritionPct: scenario.monthlyReplacementPct, paying };
+}
+
 // Every new Link and its exchange can represent two independent provider
 // charges until reliable evidence says otherwise. Measure the most extra
 // exposure affordable across the entire service. This is a cost bound,

@@ -861,6 +861,25 @@ cohort fits. A missing ceiling means it fails even with no replacements.
 These percentages measure acquisition costs only. They assume the same
 service time and fees. Validate retention and pricing separately.
 
+**What if we cannot replace subscribers?** Each new purchase uses a place
+in the initial checkout budget. A cancellation does not return it. Once
+the approved sales window closes, an unused place cannot generate a sale.
+The initial budget now tests how many households would still pay if the
+monthly replacement percentage became attrition with no replacement revenue.
+It compounds for the longer of 12 months or the modeled payout delay, then
+rounds down once. It retains the reviewed costs and tests the remaining
+count against both billing cadences at the highest applicable fees. Annual
+earnings at this lower count test a possible future sales mix. Existing
+annual customers retain their service through expiry.
+
+For example, 1,500 paying households at 10% monthly attrition fall to 423
+after 12 months. At 2%, 1,177 remain. In a separate 10,000-household test
+using $0.25 per login, $0.08 per call, 15% store fees, $4 acquisition,
+4% deductions, $0.25 additional support under stress and 3,000 possible
+extra billed logins, the 10% case fails both cadence checks. The 2% case
+passes. Review this result with `--report-connect-budget` and obtain a fresh
+v4 budget digest. See [first cohort approval](../CONNECT_BILLING.md#approve-the-first-cohort).
+
 For cash, count the initial starts, the other starts entered and the higher
 of the recurring forecast across later months and the
 [observed replacement pace](../PRICING_ACTUALS.md#match-the-forecast-before-expansion)

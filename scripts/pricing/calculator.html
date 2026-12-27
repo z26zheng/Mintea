@@ -48,7 +48,7 @@ input[type=range] { padding:4px 0; accent-color:var(--green); cursor:pointer }
 #result.warn { color:#ffdbc3 }
 .hero .flag { color:#dcf4e6; margin-top:15px; font-size:14px }
 .opening { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 12px; margin-top:14px; border-top:1px solid #ffffff42; padding-top:13px; font-size:14px }
-.opening a { color:inherit; text-underline-offset:4px; font-weight:650 }
+.hero .opening a { color:#b7ffcf; text-underline-offset:4px; font-weight:650 }
 .opening a:focus-visible { outline-color:white }
 #openingSummary { flex:1 1 17rem; color:#caffd9 }
 #openingSummary.warn { color:#ffdbc3 }
@@ -237,6 +237,7 @@ footer p+p { margin-top:9px }
 <a href="#scaleTitle" id="scaleLink">Pilot size</a>
 <a href="#demandTitle" id="demandLink">Demand</a>
 <a href="#ratesTitle" id="ratesLink">Provider rates</a>
+<a href="#replacementTitle" id="retentionLink">Retention</a>
 <a href="#costsTitle" id="costsLink">Monthly costs</a>
 </nav>
 <div class="layout">
@@ -529,6 +530,12 @@ footer p+p { margin-top:9px }
 <div><small>Monthly share that also fits the cash budget</small><b id="replacementCash"></b></div>
 </div>
 <p id="replacementSummary" aria-live="polite"></p>
+<div id="closedSales" class="note" hidden>
+<strong>What if we can’t replace anyone?</strong>
+<p id="closedSalesEstimate"></p>
+<p id="closedSalesProfit"></p>
+<p class="muted">This stress test treats the monthly replacement rate as attrition. It keeps the same costs, fees and bank commitments. Annual buyers retain their paid time. Check each payment channel separately before opening sales.</p>
+</div>
 </section>
 <div class="panel"><h2>Before a paid launch</h2><p id="reserve" class="note"></p><p id="review" class="muted" style="margin-top:14px"></p></div>
 </section>
