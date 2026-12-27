@@ -2,8 +2,8 @@
 
 Updated December 27, 2026. The local checks include the populated
 backend at `3715deb3`, iOS simulator recovery at `2d326438`,
-mobile Release builds at `1448b110`, browser
-workflows at `406ca907` and `fe9c4e46`, and local Supabase Auth at
+Android emulator recovery at `e211f9bb`, mobile Release builds at `1448b110`,
+browser account switching at `da9ce506`, and local Supabase Auth at
 `a39557c8`.
 The [release roadmap](PRODUCT_ROADMAP.md) tracks remaining validation
 and external approvals.
@@ -20,10 +20,10 @@ evidence. The [product review](PRODUCT_REVIEW.md) lists concrete test cases.
 Three new developer checks separate access from customer availability.
 The [credit check](CREDIT_CENTER.md#check-spinwheel-setup-without-sending-a-text)
 reads setup and enrollment status without sending an SMS. The [Dwolla
-check](AUTOMATED_SAVINGS.md#verify-dwolla-sandbox-api-access) verifies a
-test application without moving money. The [FinBank check](INSTITUTION_COVERAGE.md#observe-account-types-for-a-fictional-finbank-login)
-counts which account types a fictional login returns. A passing check
-does not establish live credit, transfer or additional bank coverage.
+check](AUTOMATED_SAVINGS.md#verify-dwolla-sandbox-api-access) verified
+application access without moving money. The [FinBank checks](INSTITUTION_COVERAGE.md#verify-mastercard-testing-access)
+found one fictional USD checking account and seven posted credits in
+30 days. Live credit, transfers and additional bank coverage remain open.
 
 - **Everyday tasks come first.** In the development build a reader can
   switch from Profile, find the sign-out review for another device,
@@ -78,7 +78,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
 | Bank aggregation | Implemented — Plaid with separate Sandbox and Production merge checks, owner review for split corrections, removed transfer entries and [restoring an edited date or amount](roadmap/P1-smart-transactions.md#reviewing-bank-values) | Core — Plaid, Finicity and MX | Free |
-| User-selectable data provider | Partial — Plaid is the only automatic aggregator. Free statement import and gated [SimpleFIN Bridge review](roadmap/P8-connectivity.md#preview-through-simplefin-bridge) remain alternatives. The [Finicity reader](roadmap/P8-connectivity.md#mastercard-open-finance-us), [MX catalog and member checks](MX_INTEGRATION.md) and Teller rehearsal use fictional responses. Confirm [institution and account coverage](INSTITUTION_COVERAGE.md) before offering a second automatic provider. | Core — recommended default, alternates behind a `…` | Absent |
+| User-selectable data provider | Partial — Plaid is the only automatic aggregator. Free statement import and gated [SimpleFIN Bridge review](roadmap/P8-connectivity.md#preview-through-simplefin-bridge) remain alternatives. The [Finicity reader](roadmap/P8-connectivity.md#mastercard-open-finance-us) reached FinBank in Sandbox. [MX](MX_INTEGRATION.md) and Teller rehearsals use simulated responses. Confirm [institution and account coverage](INSTITUTION_COVERAGE.md) before offering a second automatic provider. | Core — recommended default, alternates behind a `…` | Absent |
 | Plain-language connection errors | Shipped. Candidate distinguishes pending bank setup, sign-in recovery, unsupported banks and balance-only warnings. Statement imports stay available. [Bank checks](roadmap/P8-connectivity.md) | Core | Free |
 | In-place reconnect (Link update mode) | Shipped | Core | Free |
 | On-demand balance refresh | Shipped — 1×/item/hour | Core | Premium |

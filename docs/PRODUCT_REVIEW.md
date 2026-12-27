@@ -193,6 +193,26 @@ the credit entry available for date review.
 
 ### Current release candidate
 
+At `da9ce506`, a local Chrome check used two fictional households.
+**Profile → Switch account** returned to a blank sign-in form. After a
+second reader signed in and reloaded, only the second household's activity
+was present. **Profile → Sign out** returned to sign-in and stayed signed
+out on reload. The test used a local Auth substitute and PostgREST.
+
+At 320 × 568, 390 × 844 and 667 × 375, the sample offered account creation
+and sign-in before scrolling through the tasks. Back restored focus to the
+chosen link at each width. In the signed-in Overview, a $24.99 purchase and
+equal refund remained visible under **Offset by credits**. A $10 purchase
+and $15.25 refund showed a $5.25 net credit. The detail rows accounted for
+both results.
+
+On December 27, the [FinBank Sandbox check](INSTITUTION_COVERAGE.md#verify-mastercard-testing-access)
+observed one mock checking account and seven credits. The [Dwolla check](AUTOMATED_SAVINGS.md#verify-dwolla-sandbox-api-access)
+verified an application token and the Sandbox API root. The
+[mobile configuration](IOS_ANDROID_PLAN.md#current-state) matched the
+public release settings. No customer data, transfers or store uploads
+were part of these checks.
+
 On December 27, Google Search Console confirmed ownership of the public
 domain. The linked Play account showed **Website verified** and **Trader**
 after reload. Google was still reviewing the uploaded documents. The

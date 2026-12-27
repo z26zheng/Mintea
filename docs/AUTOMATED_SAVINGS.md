@@ -165,6 +165,11 @@ an eligible Bank Balance Check result for the checking source.
 
 ## Verify Dwolla Sandbox API access
 
+On December 27, Mintea obtained an application token and verified the
+authenticated Sandbox root. The check stopped there. Customer eligibility,
+account ownership, balance checks and the transfer lifecycle remain untested
+against the external Sandbox.
+
 An authorized operator can check a Dwolla Sandbox application key and secret
 before enrolling a workspace. Supply `MINTEA_DWOLLA_SANDBOX_KEY` and
 `MINTEA_DWOLLA_SANDBOX_SECRET` through the private process environment. Run from

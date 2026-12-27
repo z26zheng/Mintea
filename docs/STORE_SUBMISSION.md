@@ -35,6 +35,10 @@ sign out from Profile, then test a warm password-reset return on each
 signed candidate. Confirm that returning to an earlier email link cannot
 replace a newer login. Record outcomes without email contents or codes.
 
+On December 27, the [six EAS Production settings](IOS_ANDROID_PLAN.md#current-state)
+matched the approved project and public client configuration. The local
+store target check passed. Verify them again on the signed upload file.
+
 Confirm the release owner's EAS project UUID and set `MINTEA_EAS_PROJECT_ID`
 in the shell that starts the EAS build and in its production environment.
 Use the same approved UUID when checking the download. Expo embeds it in
@@ -290,6 +294,10 @@ home page at `/help`, `/privacy`, `/delete-account` and
 review. In the local candidate, the three public guides opened separately
 and Privacy linked to the deletion guide. Validate the authenticated
 review and the full round trip on the deployed site before submission.
+On December 27, both hosts still served the previous HTML without the
+candidate's canonical links or publisher information. Domain verification
+in Play succeeded independently. Keep the store URLs in draft until the
+deployed pages pass their checks.
 
 Verify each candidate URL signed out after the [custom domain rollout](RELEASE.md#custom-public-domain)
 before using it in either console.

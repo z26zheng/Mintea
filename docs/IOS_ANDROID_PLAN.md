@@ -74,9 +74,11 @@ builds and verify the destination of each hosted email before distribution.
 Keep native provider sign-in and email changes off until their separate
 return paths are ready.
 
-The Mintea Expo project exists. Its production environment now has the
-project ID used to check the build target. No store package was uploaded
-during setup. Apple is reviewing the organization enrollment. Google
+On December 27, Expo Production had six verified project settings.
+The project ID, publisher, support address, site origin, Supabase URL and
+public client key each appeared once after reloading. The public values
+passed the local target checks. Signing and distribution remain separate.
+No store package was uploaded during setup. Apple is reviewing the organization enrollment. Google
 received the organization certificate and saved the Trader declaration.
 Play Console confirmed [website ownership](STORE_SUBMISSION.md#verify-the-organization-website).
 Google is reviewing the representative's identity. Phone verification

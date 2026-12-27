@@ -12,6 +12,13 @@ The current candidate requires contract `20261227030500` and the exact build
 revision on the schema and Edge Functions. A clean database has 286 migration
 records. A project with the [Family preview](#family-preview-history) has 289.
 
+Before a business launch, confirm the hosting plan permits the intended use.
+Section 4 of [Vercel's terms](https://vercel.com/legal/terms) limits Hobby to
+personal or noncommercial use. A free app and low traffic alone do not
+establish eligibility. Confirm coverage or choose an approved hosting plan
+before serving the business release. Preserve existing email, domain proofs
+and sign-in returns if the host changes.
+
 ## Backend deployment credentials
 
 Use the GitHub Actions environment `mintea-backend` for both hosted database

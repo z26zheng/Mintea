@@ -123,13 +123,23 @@ unrelated account, an incomplete read or an ambiguous posting cannot
 establish a match. The operator sees counts. These tests leave production
 account types and coverage unverified.
 
-The CLI and fixtures exercise the offline foundation. The app still uses Plaid
-for automatic connectivity and SimpleFIN for reviewed imports. A live second feed
+The catalog comparison and replay fixtures run offline. The provider checks
+use approved test accounts when explicitly enabled. The app still uses Plaid
+for automatic connectivity and offers gated SimpleFIN review. A live second feed
 needs approved provider access, coverage and consent checks on the approved tenant,
 and the storage and reviewed duplicate handling described in the
 [connectivity roadmap](roadmap/P8-connectivity.md#p81--a-second-aggregation-provider).
 
 ## Verify Mastercard testing access
+
+On December 27, the Mintea US Sandbox project authenticated and found the
+exact fictional testing customer. A separate account check after the initial
+refresh returned one active USD checking account. From November 27 through
+December 26, 2026 UTC, the transaction check saw seven posted credits,
+no debits, no shadows, no zero amounts and no postings outside the window.
+It wrote nothing to Mintea. This verifies the reader against FinBank.
+Debit signs, page boundaries and real institution coverage still need
+independent checks.
 
 Use the [access check](../scripts/check-finicity-access.mjs) only from an operator
 workspace with an approved Mastercard Open Finance US Sandbox project and an

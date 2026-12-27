@@ -12,11 +12,20 @@ The weekly check-in is the test. Can I tell what changed, whether I have room in
 
 **What is ready to try?** The development build supports manual credit
 scores, statement imports, savings plans and self-service cancellation
-and negotiation. The December 27 review confirmed a credit sandbox,
-a transfer sandbox and access to the Mastercard developer portal.
-Verify each product separately before connecting a test household.
+and negotiation. On December 27 we verified Spinwheel and Dwolla
+Sandbox access and read one fictional checking account through Mastercard.
+No credit pull, money movement or bank import took place.
 The bill partner acknowledged an inquiry. No staffed service is active.
 Plaid remains the only automatic bank feed. [Coverage checks](INSTITUTION_COVERAGE.md)
+
+**Can Mintea connect a real bank through Mastercard?** No. On December 27,
+the Open Finance project showed **Sandbox ready** and **Production not
+requested**. Mastercard requires [company verification](https://developer.mastercard.com/platform/documentation/account-management/company-verification/)
+first. Next, obtain production permission for the exact US products, verify
+the price and customer consent flow, then test connection, refresh,
+duplicate handling, revocation and deletion in a restricted pilot. Keep
+customer access disabled until those checks pass. Repeat the approval and
+end-to-end checks for every external integration.
 
 **When can I install it?** Apple is reviewing the organization. Google
 Play verified the contact mailboxes and organization website, received
@@ -315,8 +324,9 @@ New users can add a manual account and returning users can record activity.
 After a retryable connection failure, **Other ways to add activity**
 keeps the alternatives available. Where available, SimpleFIN Bridge
 requires its own paid subscription. Plaid remains the automatic feed.
-The [MX catalog and fictional member checks](MX_INTEGRATION.md) and [Finicity Sandbox check](roadmap/P8-connectivity.md#mastercard-open-finance-us)
-need approved test access to verify additional institutions and account types.
+The [Finicity Sandbox check](roadmap/P8-connectivity.md#mastercard-open-finance-us)
+read seven posted credits from one fictional account. [MX](MX_INTEGRATION.md)
+access is pending. Neither check establishes new coverage for a real bank.
 [Connection alternatives](roadmap/P8-connectivity.md#preview-through-simplefin-bridge)
 
 An expired [web Sandbox return](roadmap/P8-connectivity.md#returning-from-bank-sign-in)
@@ -450,9 +460,9 @@ Starting from Bank connections leaves the choice open. The new
 [institution comparison](INSTITUTION_COVERAGE.md) checks which account
 types a second provider could reach using approved catalog samples. Plaid
 remains the only automatic feed. The [Mastercard Sandbox check](roadmap/P8-connectivity.md#mastercard-open-finance-us)
-can read an approved testing customer’s mock checking account. Confirm
-new coverage with real institution evidence before offering a provider
-choice. Keep Teller testing separate until developer access is verified.
+verified a mock checking account and posted credits. Verify debits, page
+boundaries and real account coverage before offering a provider choice.
+Keep Teller testing separate until developer access is verified.
 
 [Sign-in tests](PRODUCT_REVIEW.md#december-26-browser-and-sign-in-checks)
 cover a locked device, a replaced login and a browser reload during a
@@ -617,7 +627,7 @@ before release. Physical testing is deferred.
 | [P2 · Reports](roadmap/P2-reports.md) | Cash flow with paired period comparisons, linked posted evidence and bank corrections applied to the original income or expense, day and week calendar, linked trend selection and numbered Sankey drilldowns, private and Family views, Ask Mintea questions about cash movements, changes by category or merchant, purchase counts and days with no recorded purchases that exclude automatic split corrections, personal report images that hide exact amounts by default, and tagged business or rental statements with CSV | Hosted saved-view recovery and withdrawal checks, more supported questions and bookkeeper review of statement exports |
 | [P3 · Budget](roadmap/P3-budgeting.md) | First-limit guidance, USD fixed and flexible limits, current-month purchase previews that open the daily cash forecast, an upcoming target calendar, exact deadlines and private funding checks, weekly pacing, cap reviews, carry on new and existing limits, exclusions, history resets, private tag caps, a savings preview, a daily allowance compared with the current plan before spending, a refill calculator and opt-in reminders for funding and due dates | Test reminders across time zones. A personal refill calculation is temporary |
 | [P4 · Bills](roadmap/P4-recurring-bills.md) | Agendas with a preview count and separate currency totals, calendar and reviewed private payment matches for manual bills and unambiguous detected renewals, monthly posted subscription spending, renewal and duplicate checks, an optional final one-time bill that reopens from the cancellation, read-only review of post-cancellation and unusually high charges, first-year cost comparisons with separate charge dates, opt-in Family schedules, cancellation and negotiation guides with a generic calendar follow-up, and private request history | Verify posted history with changed prices, removed matches, and canceled renewals on the release environment. Check browser download, native sharing, and manual calendar import. Verify scheduled reminders on staging separately. Advisory concierge starts disabled pending provider and operator approval. [Assisted bills](ASSISTED_BILLS.md) |
-| [P5 · Goals](roadmap/P5-goals.md) | Private or shared goals, linked balances, deadline pacing, interrupted save recovery, due-date checks, contribution receipts and reviewed Undo of the latest eligible private manual or planned contribution, private transfer receipts and debt strategy comparisons. Test-only automated schedules use synthetic accounts | Reconcile linked savings across institutions. External Dwolla Sandbox testing and all live transfer approvals remain pending. [Automated savings](AUTOMATED_SAVINGS.md) |
+| [P5 · Goals](roadmap/P5-goals.md) | Private or shared goals, linked balances, deadline pacing, interrupted save recovery, due-date checks, contribution receipts and reviewed Undo of the latest eligible private manual or planned contribution, private transfer receipts and debt strategy comparisons. Test-only automated schedules use synthetic accounts. Dwolla Sandbox application access passed | Verify two synthetic funding sources and the transfer lifecycle. Reconcile linked savings across institutions and obtain live transfer approval. [Automated savings](AUTOMATED_SAVINGS.md) |
 | [P6 · Households](roadmap/P6-family-accounts.md) | Invitation review, roles, shared summaries, withdrawable reports, named readers for eligible bills, participant-only goals, assignments, attribution, reviewed readers on account creation, owner-only visibility history, private recovery of removed accounts and a two-step exit for eligible non-owners without dependent data | Account moves between populated households, ownership transfers and more history of shared changes |
 | [P7 · Investments](roadmap/P7-investments.md) | Manual positions, reviewed CSV, cross-account overlap and allocation comparisons, private open purchase lots, statement sales with reviewed lot reconciliation and gains where basis is known, private annual sales CSV, allocation, price and quantity changes, gains on positions with known basis, checked cash-flow history, Modified Dietz, time-weighted account returns with a manually entered benchmark, and a same-currency comparison of two accounts over common verified dates | Verify partial results and access changes. Verified quotes, fund contents, benchmark feeds and provider reconciliation |
 | [P8 · Connectivity](roadmap/P8-connectivity.md) | Plaid and manual entry, first-run CSV import, partial balance warnings, reviewed Apple Card CSV, OFX, QFX, QBO and CAMT.053 files, a gated on-demand SimpleFIN Bridge preview with posting receipts, opt-in category matching, masked account labels, a choice before sending flagged descriptions, protected drafts, validation of currency, split and transfer evidence, pending-match holds, late purchase, refund and card payment review with Undo, balance histories, resumable setup, paged sync, owner review of removed transfer entries, automatic recovery on eligible exact reposts and reviewed split corrections | Verify late postings and provider recovery in Plaid Sandbox. Keep SimpleFIN gated pending an approved test, then validate setup, preview, cooldown and revocation. Use the [institution snapshot](INSTITUTION_RELIABILITY.md) and missing-bank feedback to evaluate another automatic aggregator |
