@@ -47,12 +47,20 @@ export function connectPlaidRetirementGuard(migrationDigest) {
             where has_function_privilege(client.role, p.oid, 'EXECUTE') <> (expected.worker and client.role = 'service_role')
               or has_function_privilege(client.role, p.oid, 'EXECUTE WITH GRANT OPTION'))))
       and not exists (select 1 from (values
-        ('public.plaid_exchange_requests', 'connect_remember_paid_exchange', 'remember_paid_exchange', 5),
-        ('public.plaid_exchange_requests', 'connect_remember_paid_item', 'remember_paid_item', 17),
-        ('mintea_billing.subscriptions', 'connect_retirement_billing_changed', 'billing_changed', 23)
-        ) expected(relation, name, routine, trigger_type)
+        ('public.plaid_exchange_requests', 'connect_remember_paid_exchange', 'remember_paid_exchange', 5, array[]::text[]),
+        ('public.plaid_exchange_requests', 'connect_remember_paid_item', 'remember_paid_item', 17, array['local_item_id']),
+        ('mintea_billing.subscriptions', 'connect_retirement_billing_changed', 'billing_changed', 23,
+          array['status','paid_through','grace_through','provider_closed'])
+        ) expected(relation, name, routine, trigger_type, watched)
         where not exists (select 1 from pg_trigger t where t.tgrelid = to_regclass(expected.relation)
           and t.tgname = expected.name and t.tgtype = expected.trigger_type and t.tgenabled in ('O','A')
+          and not t.tgisinternal and t.tgqual is null and t.tgnargs = 0
+          and t.tgconstraint = 0 and not t.tgdeferrable and not t.tginitdeferred
+          and t.tgoldtable is null and t.tgnewtable is null
+          and expected.watched = array(
+            select a.attname::text from unnest(t.tgattr) with ordinality col(num,pos)
+            join pg_catalog.pg_attribute a on a.attrelid = t.tgrelid and a.attnum = col.num and not a.attisdropped
+            order by col.pos)
           and t.tgfoid = to_regprocedure('${privateSchema}.' || expected.routine || '()')))
     ))
   `;

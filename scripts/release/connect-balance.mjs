@@ -48,7 +48,10 @@ export function connectBalanceGuard(migrationDigest) {
               or has_any_column_privilege(client.role, r.oid, 'SELECT,INSERT,UPDATE,REFERENCES'))
           and exists (select 1 from pg_index i where i.indrelid = r.oid
             and i.indexrelid = to_regclass('mintea_connect_balance.connect_balance_one_completed_month')
-            and i.indisunique and i.indisvalid and i.indisready
+            and i.indisunique and i.indisvalid and i.indisready and i.indislive and i.indimmediate
+            and i.indnkeyatts = 2 and i.indnatts = 2 and i.indexprs is null
+            and pg_get_indexdef(i.indexrelid, 1, true) = 'household_id'
+            and pg_get_indexdef(i.indexrelid, 2, true) = 'month_start'
             and pg_get_expr(i.indpred, r.oid) = '(state = ''completed''::text)')
           and exists (select 1 from pg_constraint c where c.conrelid = r.oid and c.contype = 'u'
             and pg_get_constraintdef(c.oid) = 'UNIQUE (household_id, month_start, attempt_number)')

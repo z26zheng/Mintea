@@ -2403,6 +2403,14 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       `delete from supabase_migrations.schema_migrations where version = '${connectBalanceRelease}'`,
       'alter table mintea_connect_balance.attempts disable row level security',
       'drop index mintea_connect_balance.connect_balance_one_completed_month',
+      `drop index mintea_connect_balance.connect_balance_one_completed_month;
+       create unique index connect_balance_one_completed_month on mintea_connect_balance.attempts (month_start) where state = 'completed'`,
+      `drop index mintea_connect_balance.connect_balance_one_completed_month;
+       create unique index connect_balance_one_completed_month on mintea_connect_balance.attempts (month_start, household_id) where state = 'completed'`,
+      `drop index mintea_connect_balance.connect_balance_one_completed_month;
+       create unique index connect_balance_one_completed_month on mintea_connect_balance.attempts (household_id) include (month_start) where state = 'completed'`,
+      `drop index mintea_connect_balance.connect_balance_one_completed_month;
+       create unique index connect_balance_one_completed_month on mintea_connect_balance.attempts (household_id, month_start, request_id) where state = 'completed'`,
       'alter table mintea_connect_balance.attempts drop constraint attempts_attempt_number_check',
       'grant execute on function public.read_connect_balance_quota(uuid,uuid,uuid,text) to authenticated',
     ]) {
@@ -2433,6 +2441,14 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       `delete from supabase_migrations.schema_migrations where version = '${retirementRelease}'`,
       'alter table mintea_billing.subscriptions disable trigger connect_retirement_billing_changed',
       'alter table public.plaid_exchange_requests disable trigger connect_remember_paid_item',
+      `create or replace trigger connect_remember_paid_item after update of local_item_id on public.plaid_exchange_requests
+       for each row when (false) execute function mintea_connect_retirement.remember_paid_item()`,
+      `create or replace trigger connect_remember_paid_item after update of household_id on public.plaid_exchange_requests
+       for each row execute function mintea_connect_retirement.remember_paid_item()`,
+      `create or replace trigger connect_remember_paid_exchange after insert on public.plaid_exchange_requests
+       for each row execute function mintea_connect_retirement.remember_paid_exchange('unexpected')`,
+      `create or replace trigger connect_retirement_billing_changed before insert or update of status on mintea_billing.subscriptions
+       for each row execute function mintea_connect_retirement.billing_changed()`,
       'grant select on mintea_connect_retirement.jobs to authenticated',
       'grant execute on function public.claim_connect_plaid_retirement(uuid) to anon',
     ]) {
@@ -2451,6 +2467,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       'alter table mintea_billing.policy disable trigger connect_keep_billing_policy',
       'alter table mintea_billing.subjects disable trigger connect_before_billing_detach',
       'alter table public.household_members disable trigger connect_before_family_departure',
+      `create or replace trigger connect_before_family_departure before delete or update of created_at on public.household_members
+       for each row execute function mintea_billing.observe_departure()`,
       'grant select (stripe_session) on mintea_billing.departures to service_role',
       'grant execute on function public.connect_closure_work(text,uuid) to anon',
       'grant execute on function mintea_billing.resolve_reviewed_checkout(uuid,text) to service_role',
