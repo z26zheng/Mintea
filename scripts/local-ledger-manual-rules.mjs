@@ -6,6 +6,7 @@ const core = new URL('../packages/core/src/', import.meta.url);
 export async function checkManualAccountRules({ client, readers, householdId, account, expense, category, group, date, loseReply, signal }) {
   const { unwrap } = await import(new URL('db/client.ts', core));
   const { prepareCsvImport } = await import(new URL('db/import.ts', core));
+  const { captureManualTransaction, checkManualRecording } = await import(new URL('db/manualCapture.ts', core));
   const { createTag } = await import(new URL('db/tags.ts', core));
   const { fetchTransactionEditorSnapshot } = await import(new URL('db/transactionEditor.ts', core));
   const { createManualAccountRule, fetchTransactionRules, setTransactionRuleEnabled, updateTransactionRuleSettings } =
@@ -33,7 +34,7 @@ export async function checkManualAccountRules({ client, readers, householdId, ac
   const sourceId = await capture(ruleCategory.id);
   const review = manualAccountRuleSource((await snapshot(sourceId)).transaction, destination, readers.owner.id, group.type);
   assert.ok(review);
-  const actions = { merchantId: null, categoryId: ruleCategory.id, tagId: tag.id, flagForReview: false };
+  const actions = { merchantId: null, categoryId: ruleCategory.id, tagId: tag.id, flagForReview: true };
   const lost = loseReply('create_manual_account_rule');
   await assert.rejects(createManualAccountRule(client(readers.owner, lost.adapt), review, actions, signal));
   assert.equal(lost.committed, true);
@@ -57,6 +58,27 @@ export async function checkManualAccountRules({ client, readers, householdId, ac
 
   await expectClassification(await capture(), ruleCategory.id, [tag.id]);
   await expectClassification(await capture(explicitCategory.id), explicitCategory.id, [tag.id]);
+
+  const skipped = {
+    householdId, requestId: randomUUID(), kind: 'expense', accountId: destination.id, accountVisibility: 'private',
+    currency: 'USD', date, amountCents: 2357, description: payee, notes: 'Fictional exception', skipSavedRules: true,
+  };
+  const lostCapture = loseReply('capture_manual_transaction');
+  await assert.rejects(captureManualTransaction(client(readers.owner, lostCapture.adapt), skipped, signal));
+  assert.equal(lostCapture.committed, true);
+  const { transaction_id: skippedId } = await captureManualTransaction(owner, skipped, signal);
+  assert.equal(await checkManualRecording(owner, householdId, skipped.requestId, signal), skippedId);
+  await assert.rejects(captureManualTransaction(owner, { ...skipped, skipSavedRules: false }, signal), { code: '23505' });
+  const skippedRows = unwrap(await owner.from('transactions').select('id')
+    .eq('account_id', destination.id).eq('amount_cents', -2357).abortSignal(signal));
+  assert.deepEqual(skippedRows, [{ id: skippedId }]);
+  await expectClassification(skippedId, null, []);
+  const skippedEntry = (await snapshot(skippedId)).transaction;
+  assert.equal(skippedEntry.notes, skipped.notes);
+  assert.equal(skippedEntry.needs_review, false);
+  const nextMatch = await capture();
+  await expectClassification(nextMatch, ruleCategory.id, [tag.id]);
+  assert.equal((await snapshot(nextMatch)).transaction.needs_review, true);
 
   const qfx = `<?xml version="1.0" encoding="UTF-8"?>
 <?OFX OFXHEADER="200" VERSION="203" SECURITY="NONE"?>
@@ -111,5 +133,5 @@ export async function checkManualAccountRules({ client, readers, householdId, ac
   const paused = await setTransactionRuleEnabled(owner, rule.id, false, rule.updated_at);
   assert.equal(paused.enabled, false);
   await expectClassification(await capture(), null, []);
-  console.log('Passed private manual rule creation, lost reply recovery, future capture and QFX, reviewed categories, pause and reader isolation.');
+  console.log('Passed private manual rules, capture exceptions and retries, future capture and QFX, reviewed categories, pause and reader isolation.');
 }

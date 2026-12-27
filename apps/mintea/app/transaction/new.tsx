@@ -13,6 +13,7 @@ import {
   canReviewManualActivityBalance,
   captureManualTransaction,
   categoryTreeQuery,
+  eligibleManualRuleAccount,
   formatExactMoney,
   formatFullDate,
   manualActivityAccounts,
@@ -190,6 +191,7 @@ function NewTransaction() {
   const [category, setCategory] = useState<CategoryRow | null>(null);
   const [categoryNotice, setCategoryNotice] = useState<string | null>(null);
   const [tagIds, setTagIds] = useState<string[]>([]);
+  const [skipRulesAccount, setSkipRulesAccount] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
   const [showDetails, setShowDetails] = useState(false);
   const [picker, setPicker] = useState<'account' | 'destination' | 'category' | 'tags' | null>(null);
@@ -271,7 +273,7 @@ function NewTransaction() {
   const entry = accounts.data && !accounts.isPlaceholderData && !profile.isPlaceholderData && householdId && ownerId && ownerId === queryViewer
     ? manualActivityAccounts(accounts.data, householdId, ownerId) : null;
   const eligible = entry?.eligible ?? [];
-  const dirty = Boolean(amount || description || notes || tagIds.length || category || kind !== initialKind
+  const dirty = Boolean(amount || description || notes || tagIds.length || skipRulesAccount || category || kind !== initialKind
     || accountId !== initialAccountId || transferSourceChosen || destinationId !== null || (dateOverride !== null && dateOverride !== today));
   // Keep the displayed date once a draft has begun, including across midnight.
   useEffect(() => {
@@ -301,6 +303,8 @@ function NewTransaction() {
   const transferSource = ownedManual.find((account) =>
     account.id === transferAccountId && (!expectedTransferCurrency || account.currency === expectedTransferCurrency));
   const source = isTransfer ? transferSource : eligible.find((account) => account.id === transactionAccountId);
+  const skipRulesAccountId = !isTransfer && eligibleManualRuleAccount(source, ownerId) ? source.id : null;
+  const skipSavedRules = skipRulesAccountId !== null && skipRulesAccountId === skipRulesAccount;
   const transferDestinations = source ? ownedManual.filter((account) =>
     account.id !== source.id && account.currency === source.currency,
   ) : [];
@@ -385,7 +389,8 @@ function NewTransaction() {
         return recheck;
       } else if (code === '23505') {
         setRecordingIssue('check-activity');
-      } else if (!request.checking && DEFINITIVE_REJECTIONS.has(code ?? '')) {
+      } else if (!request.checking && (DEFINITIVE_REJECTIONS.has(code ?? '') ||
+          (request.input.skipSavedRules && code === 'PGRST202'))) {
         if (request.localScope) void manualRecordingStore.forget(request.localScope, request.input.requestId).catch(() => {});
         pendingRequest.current = null;
         return;
@@ -581,6 +586,7 @@ function NewTransaction() {
       }
     }
     if (next === 'transfer') {
+      setSkipRulesAccount(null);
       if (transferSourceId !== null) {
         // A missing source must be reviewed before its currency can affect a draft.
         changeAmountCurrency(transferSource?.currency);
@@ -642,6 +648,7 @@ function NewTransaction() {
         notes: notes.trim() || undefined,
         categoryId: isTransfer ? undefined : isRefund ? expenseCategory?.id : category?.id,
         tagIds: [...tagIds],
+        ...(skipSavedRules ? { skipSavedRules: true } : {}),
       },
     };
     // Until the response is conclusive, keep the exact submitted input and
@@ -862,7 +869,9 @@ function NewTransaction() {
               ? `Nothing was recorded. Account sharing changed. ${recordingAudience}`
               : 'Nothing was recorded. Account sharing changed. Review the selected accounts before trying again.'} />
         ) : create.error ? (
-          <ErrorNotice message={create.error.message} />
+          <ErrorNotice message={create.variables?.input.skipSavedRules && (create.error as { code?: string }).code === 'PGRST202'
+            ? 'Nothing was recorded. This server cannot skip saved rules yet. Turn off the option to record with rules, or try again later.'
+            : create.error.message} />
         ) : null}
         <SegmentedControl options={MODES} value={kind} columns={modeColumns} compact={compactForm} onChange={changeKind} disabled={busy} />
         {categoryNotice ? <Text role="status" accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
@@ -971,9 +980,18 @@ function NewTransaction() {
               error={attempted ? descriptionError : undefined}
             />
 
-            {!isTransfer && source?.is_manual && source.owner_user_id === ownerId && source.visibility === 'private' &&
-            (source.type === 'depository' || source.type === 'credit') ? (
-              <Text className="text-xs leading-5 text-ink-600 dark:text-ink-400">Matching rules can fill in missing details when you save.</Text>
+            {!checking && !queryError && skipRulesAccountId ? (
+              <View className="gap-1">
+                <Text className="text-xs leading-5 text-ink-600 dark:text-ink-400">Matching rules can fill in missing details when you save.</Text>
+                <Pressable accessibilityRole="checkbox" accessibilityLabel="Skip saved rules for this entry"
+                  accessibilityState={{ checked: skipSavedRules, disabled: busy }} disabled={busy}
+                  onPress={() => setSkipRulesAccount(skipSavedRules ? null : skipRulesAccountId)}
+                  className={`min-h-11 self-start flex-row items-center gap-2 rounded-lg px-2 ${FOCUS}`}>
+                  <Ionicons name={skipSavedRules ? 'checkbox-outline' : 'square-outline'} size={18}
+                    color={colors.accent} accessible={false} aria-hidden />
+                  <Text className="shrink text-sm font-medium text-ink-800 dark:text-ink-200">Skip saved rules for this entry</Text>
+                </Pressable>
+              </View>
             ) : null}
 
             {!isTransfer && !isRefund ? categoryField : null}
@@ -1051,6 +1069,7 @@ function NewTransaction() {
               setTransferSourceChosen(differsFromSuggestion);
               if (account.id !== source?.id) setDestinationId(null);
             } else {
+              if (account.id !== source?.id) setSkipRulesAccount(null);
               setAccountId(account.id);
             }
           }
