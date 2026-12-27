@@ -131,21 +131,29 @@ test('chart picker arrows move focus and leave the current selection in place un
 });
 
 
-test('filter picker arrows browse radios and Space confirms the focused choice', () => {
-  const { actions, items, key } = fixture('radio', 'radio', 'radio');
+test('picker arrows skip unavailable radios and Space confirms the focused choice', () => {
+  const { actions, items, key } = fixture('radio', 'radio', 'radio', 'radio', 'radio');
   items[0].checked = true;
+  items[1].disabled = items[4].disabled = true;
   movePickerRadioFocus(key('ArrowDown'));
   movePickerRadioFocus(key('End'));
   movePickerRadioFocus(key('ArrowDown'));
   movePickerRadioFocus(key('ArrowUp'));
-  assert.deepEqual(actions, [['focus', 1], ['focus', 2], ['focus', 0], ['focus', 2]]);
+  assert.deepEqual(actions, [['focus', 2], ['focus', 3], ['focus', 0], ['focus', 3]]);
   assert.equal(items[0].checked, true);
-  assert.equal(items[2].checked, undefined);
+  assert.equal(items[3].checked, undefined);
   for (const name of ['Enter', ' ', 'Escape', 'Tab']) {
     const event = key(name);
     movePickerRadioFocus(event);
     assert.equal(event.defaultPrevented, false);
   }
   activateChoiceWithSpace(key(' '));
-  assert.deepEqual(actions.at(-1), ['click', 2]);
+  assert.deepEqual(actions.at(-1), ['click', 3]);
+
+  actions.length = 0;
+  items.forEach((item) => { item.disabled = true; });
+  const disabled = key('ArrowUp');
+  movePickerRadioFocus(disabled);
+  assert.equal(disabled.defaultPrevented, false);
+  assert.deepEqual(actions, []);
 });

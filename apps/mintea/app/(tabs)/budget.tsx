@@ -64,7 +64,7 @@ import { BudgetCopyPreview } from '../../components/budget/BudgetCopyPreview';
 import { BudgetHistoryReset } from '../../components/budget/BudgetHistoryReset';
 import { BudgetDialog } from '../../components/budget/BudgetDialog';
 import { BudgetLimitDialog, hasBudgetAmountDraft } from '../../components/budget/BudgetLimitDialog';
-import { movePickerRadioFocus } from '../../lib/choiceKeyboard';
+import { moveInlineRadio, movePickerRadioFocus } from '../../lib/choiceKeyboard';
 import { BudgetPlanToolbar } from '../../components/budget/BudgetPlanToolbar';
 import { BudgetMonthNavigation, budgetMonthLabel } from '../../components/budget/BudgetMonthNavigation';
 import { BudgetSummary } from '../../components/budget/BudgetSummary';
@@ -1144,10 +1144,13 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
             ) : null}
             <View className="gap-2">
               <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">Limit type</Text>
-              <View accessibilityRole="radiogroup" accessibilityLabel="Limit type" className="flex-row gap-2">
+              <View accessibilityRole="radiogroup" accessibilityLabel="Limit type" className="flex-row gap-2"
+                {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
                 {(['flexible', 'fixed'] as const).map((bucket) => (
                   <Pressable key={bucket} accessibilityRole="radio" accessibilityState={{ checked: editor.bucket === bucket, disabled: limitBusy }}
-                    aria-checked={editor.bucket === bucket} disabled={limitBusy} onPress={() => setEditor({ ...editor, bucket })}
+                    aria-checked={editor.bucket === bucket} disabled={limitBusy}
+                    tabIndex={Platform.OS === 'web' ? (!limitBusy && editor.bucket === bucket ? 0 : -1) : undefined}
+                    onPress={() => setEditor({ ...editor, bucket })}
                     className={`min-h-11 flex-1 items-center justify-center rounded-xl border px-3 ${focus} ${editor.bucket === bucket
                       ? 'border-mint-600 bg-mint-50 dark:border-mint-700 dark:bg-mint-950'
                       : 'border-ink-200 hover:bg-ink-50 dark:border-ink-800 dark:hover:bg-ink-800'}`}>

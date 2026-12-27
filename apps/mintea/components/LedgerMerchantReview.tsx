@@ -6,6 +6,7 @@ import {
   type BulkMerchantChange, type BulkMerchantChoice, type MinteaClient, type TransactionView,
 } from '@mintea/core';
 
+import { moveInlineRadio } from '../lib/choiceKeyboard';
 import { Button, ErrorNotice, Field, Skeleton } from './ui';
 import { LedgerActionChoice, LedgerActionDialog } from './LedgerActionDialog';
 import { TransactionAmount } from './TransactionAmount';
@@ -31,6 +32,7 @@ export function LedgerMerchantReview({
   apply: (change: BulkMerchantChange) => void;
 }) {
   const [mode, setMode] = useState<'set' | 'clear'>('set');
+  const [focusSearchOnMount, setFocusSearchOnMount] = useState(true);
   const [search, setSearch] = useState('');
   const [attempted, setAttempted] = useState(false);
   const [review, setReview] = useState<{ change: BulkMerchantChange; transactions: TransactionView[] } | null>(null);
@@ -120,21 +122,28 @@ export function LedgerMerchantReview({
             <Button label={chosen.kind === 'clear' ? 'Clear merchants' : 'Apply merchant change'}
               disabled={disabled || staleMerchant || matched === review.transactions.length}
               onPress={() => apply(review.change)} />
-            <Button label="Back" variant="ghost" disabled={disabled} onPress={() => { setReview(null); setShown(PAGE_SIZE); }} />
+            <Button label="Back" variant="ghost" disabled={disabled} onPress={() => { setFocusSearchOnMount(true); setReview(null); setShown(PAGE_SIZE); }} />
           </View>
         </View>
       ) : (
         <View className="gap-3">
-          <View accessibilityRole="radiogroup" accessibilityLabel="Merchant action" className="flex-row gap-2">
-            {([['set', 'Set merchant'], ['clear', 'Clear merchant']] as const).map(([value, label]) => (
-              <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: mode === value }}
-                aria-checked={mode === value} onPress={() => { setMode(value); setAttempted(false); }}
-                className={`min-h-11 flex-1 items-center justify-center rounded-xl border px-2 ${focus} ${mode === value
-                  ? 'border-mint-600 bg-mint-50 dark:border-mint-700 dark:bg-mint-950'
-                  : 'border-ink-200 hover:bg-ink-50 dark:border-ink-700 dark:hover:bg-ink-800'}`}>
-                <Text className="text-center text-sm font-semibold text-ink-900 dark:text-ink-50">{label}</Text>
-              </Pressable>
-            ))}
+          <View accessibilityRole="radiogroup" accessibilityLabel="Merchant action" className="flex-row gap-2"
+            {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
+            {([['set', 'Set merchant'], ['clear', 'Clear merchant']] as const).map(([value, label]) => {
+              const checked = mode === value;
+              const webDisabled = Platform.OS === 'web' && disabled;
+              return (
+                <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked, disabled: webDisabled }}
+                  aria-checked={checked} disabled={webDisabled}
+                  tabIndex={Platform.OS === 'web' ? (!webDisabled && checked ? 0 : -1) : undefined}
+                  onPress={() => { setFocusSearchOnMount(false); setMode(value); setAttempted(false); }}
+                  className={`min-h-11 flex-1 items-center justify-center rounded-xl border px-2 ${focus} ${checked
+                    ? 'border-mint-600 bg-mint-50 dark:border-mint-700 dark:bg-mint-950'
+                    : 'border-ink-200 hover:bg-ink-50 dark:border-ink-700 dark:hover:bg-ink-800'}`}>
+                  <Text className="text-center text-sm font-semibold text-ink-900 dark:text-ink-50">{label}</Text>
+                </Pressable>
+              );
+            })}
           </View>
           {mode === 'clear' ? (
             <>
@@ -145,7 +154,7 @@ export function LedgerMerchantReview({
             <>
               <Field label="Merchant name" placeholder="Search or enter a name" value={search}
                 onChangeText={(next) => { setSearch(next); setAttempted(false); setShown(PAGE_SIZE); }}
-                autoFocus={Platform.OS === 'web'} editable={!disabled}
+                autoFocus={Platform.OS === 'web' && focusSearchOnMount} editable={!disabled}
                 autoComplete="off" maxLength={100} onSubmitEditing={useTypedName}
                 error={attempted && !cleaned ? 'Enter a merchant name of up to 80 characters.' : undefined} />
               {catalog.isPending ? <Skeleton className="h-20" rounded="xl" /> : catalog.isError ? (

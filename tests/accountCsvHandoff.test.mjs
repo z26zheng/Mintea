@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import * as choiceKeyboard from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as csv from '../packages/core/src/domain/csv.ts';
 
 import { browserFileHandoff } from './exportHandoffHarness.mjs';
@@ -102,6 +103,7 @@ function exportScreen(platform) {
       const startingSession = session;
       return { ...session, isCurrentSession: () => startingSession === session };
     } },
+    '../../lib/choiceKeyboard': choiceKeyboard,
     '../../lib/fileHandoff': fileHandoff,
     '../../lib/saveFile': { canSaveFiles: true, saveTextFile: async (name, contents, mime, isCurrent, verify, handoff) => {
       assert.equal(mime, 'text/csv');

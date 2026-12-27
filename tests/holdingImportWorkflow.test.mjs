@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 
+import * as choiceKeyboard from '../apps/mintea/lib/choiceKeyboard.ts';
+
 import { parseDelimitedCsvFile } from '../packages/core/src/domain/csvImport.ts';
 import * as holdings from '../packages/core/src/domain/holdings.ts';
 
@@ -69,6 +71,8 @@ function workflow(platform = 'web', eligibleAccounts = accounts) {
     } },
     '../SceneModal': { SceneModal: 'SceneModal' },
     '../CsvNumberFormat': {},
+    '../lib/choiceKeyboard': choiceKeyboard,
+    '../../lib/choiceKeyboard': choiceKeyboard,
     '../../lib/pickCsvFile': { pickCsvFile: async () => pickedFile },
     '../../lib/saveFile': { saveTextFile: async () => {} },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
@@ -87,7 +91,7 @@ function workflow(platform = 'web', eligibleAccounts = accounts) {
     slot = 0;
     effects = [];
     const nodes = [];
-    const hosts = new Set();
+    const hosts = new Map();
     const text = (node) => typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node)
       ? node.map(text).join('') : node?.props ? text(node.props.children) : '';
     function visit(node) {
@@ -100,7 +104,7 @@ function workflow(platform = 'web', eligibleAccounts = accounts) {
         document.activeElement = this;
         focus.push(this.name);
       }, scrollTo() {} };
-      hosts.add(host);
+      hosts.set(node, host);
       if (typeof ref === 'function') ref(host);
       else if (ref) ref.current = host;
       visit(node.props.children);
@@ -109,18 +113,39 @@ function workflow(platform = 'web', eligibleAccounts = accounts) {
       close: () => { closed++; }, opener: { current: null }, onImported: (...receipt) => imported.push(receipt) });
     visit(tree);
     // Detached choices lose focus before the hook's effect runs.
-    if (!hosts.has(document.activeElement)) document.activeElement = body;
+    if (![...hosts.values()].includes(document.activeElement)) document.activeElement = body;
     effects.forEach((run) => run());
     frames.forEach((run) => run());
     frames.clear();
     const find = (predicate) => nodes.find(predicate)?.props;
+    const groupNode = nodes.find(({ props }) => props.accessibilityRole === 'radiogroup');
+    function keyChoice(prefix, key) {
+      const currentTarget = { querySelectorAll: () => radios };
+      const radios = [groupNode.props.children].flat(Infinity).map((node) => {
+        const host = hosts.get(node);
+        return Object.assign(host, {
+          tagName: 'DIV', ownerDocument: document, click: node.props.onPress,
+          getAttribute: (name) => name === 'role' ? 'radio' : String(node.props[name]),
+          closest: (selector) => selector === '[role="radiogroup"]' ? currentTarget : node.props.disabled ? host : null,
+        });
+      });
+      const target = radios.find(({ name }) => name.startsWith(prefix));
+      assert.ok(target, prefix);
+      document.activeElement = target;
+      const event = { key, currentTarget, target, nativeEvent: {}, defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; } };
+      if (key === ' ') choiceKeyboard.activateChoiceWithSpace(event);
+      else groupNode.props.onKeyDown(event);
+      assert.equal(event.defaultPrevented, true);
+    }
     return {
       text: () => text(tree),
       close: find(({ type }) => type === 'ModalHeader').onClose,
       back: find(({ type }) => type === 'SceneModal').onRequestClose,
       button: (label) => find((node) => node.type === 'Button' && node.props.label === label),
       choice: (role, prefix) => find((node) => node.props.accessibilityRole === role && text(node).startsWith(prefix)),
-      group: find(({ props }) => props.accessibilityRole === 'radiogroup')?.accessibilityLabel,
+      group: groupNode?.props.accessibilityLabel,
+      keyChoice,
     };
   }
 
@@ -214,6 +239,32 @@ test('a replacement with a single holdings destination keeps the account and foc
   assert.ok(mapping.button('First account · USD'));
   assert.equal(mapping.button('Review import').disabled, false);
   assert.equal(flow.focus.at(-1), 'Match CSV columns');
+});
+
+test('holdings picker arrows skip assigned columns and only confirmation changes a choice', async () => {
+  const flow = workflow();
+  await flow.file();
+  flow.render().button('First account · USD').onPress();
+  const accountPicker = flow.render();
+  accountPicker.keyChoice('First account', 'ArrowDown');
+  assert.equal(flow.focus.at(-1), 'Second account · USD');
+  assert.equal(flow.render().choice('radio', 'First account')['aria-checked'], true);
+  accountPicker.keyChoice('Second account', ' ');
+  assert.equal(flow.render().group, undefined);
+  assert.equal(flow.focus.at(-1), 'Second account · USD');
+
+  flow.render().choice('button', 'Ticker').onPress();
+  const columns = flow.render();
+  assert.equal(columns.choice('radio', '1. Name').disabled, true);
+  columns.keyChoice('7. Alternate symbol', 'Home');
+  assert.match(flow.focus.at(-1), /^6\. Symbol/);
+  columns.keyChoice('6. Symbol', 'ArrowDown');
+  assert.match(flow.focus.at(-1), /^7\. Alternate symbol/);
+  assert.equal(flow.render().choice('radio', '6. Symbol')['aria-checked'], true);
+  columns.keyChoice('7. Alternate symbol', ' ');
+  assert.equal(flow.render().group, undefined);
+  assert.match(flow.focus.at(-1), /Ticker.*7\. Alternate symbol/);
+  assert.equal(flow.requests.length, 0);
 });
 
 test('a chooser closes before the import and returns focus to the control that opened it', async () => {

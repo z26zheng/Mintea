@@ -12,6 +12,7 @@ import {
 
 import { CsvNumberFormat } from '../CsvNumberFormat';
 import { SceneModal } from '../SceneModal';
+import { movePickerRadioFocus } from '../../lib/choiceKeyboard';
 import { pickCsvFile } from '../../lib/pickCsvFile';
 import { saveTextFile } from '../../lib/saveFile';
 import { useTheme } from '../../lib/theme';
@@ -68,7 +69,8 @@ function Mapping({ source, mapping, open, disabled, openerRef, onToggle, onChang
             </View>
           </Pressable>
           {open === field.key ? (
-            <View accessibilityRole="radiogroup" accessibilityLabel={`${field.label} column`} className="gap-1 border-t border-ink-200 p-2 dark:border-ink-700">
+            <View accessibilityRole="radiogroup" accessibilityLabel={`${field.label} column`} className="gap-1 border-t border-ink-200 p-2 dark:border-ink-700"
+              {...(Platform.OS === 'web' ? { onKeyDown: movePickerRadioFocus } : {})}>
               {header.map((_, index) => {
                 const used = Object.entries(mapping).some(([key, selected]) => key !== field.key && selected === index);
                 return (
@@ -289,7 +291,8 @@ export function HoldingImport({ client, accounts, initialAccount, today, visible
                   {!accounts.length ? <Text className={body}>No eligible investment account is available.</Text> : null}
                   <Button ref={busy ? undefined : navigation.target('account')} label={current ? `${current.name} · ${current.currency}` : 'Choose an investment account'}
                     variant="secondary" disabled={Boolean(busy)} className="self-start" onPress={() => toggleChooser('account')} />
-                  {chooser === 'account' ? <View accessibilityRole="radiogroup" accessibilityLabel="Destination investment account" className="gap-1">
+                  {chooser === 'account' ? <View accessibilityRole="radiogroup" accessibilityLabel="Destination investment account" className="gap-1"
+                    {...(Platform.OS === 'web' ? { onKeyDown: movePickerRadioFocus } : {})}>
                     {accounts.map((account) => (
                       <Pressable key={account.id} accessibilityRole="radio" aria-checked={account.id === current?.id}
                         accessibilityState={{ checked: account.id === current?.id, disabled: Boolean(busy) }} disabled={Boolean(busy)}
