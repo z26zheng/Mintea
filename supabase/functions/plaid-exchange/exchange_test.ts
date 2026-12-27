@@ -14,9 +14,9 @@ const providerError = (status: number, code: string, requestId: string | undefin
   new PlaidApiError(status, { error_type: 'INVALID_INPUT', error_code: code, request_id: requestId });
 
 function fixture({ prepareError, dispatchError, cancelAfterClaim = false, cancelBeforeClaim = false, phase,
-  stageFailures = 0, exchangeScope = scope, permitsEnrollment, closeResult = true, pilotPhase = 'exchange', lostPilotClaim = false, pilotBudget = 60_000, claimDelay = 0 }: {
+  pendingReplies = 0, stageFailures = 0, exchangeScope = scope, permitsEnrollment, closeResult = true, pilotPhase = 'exchange', lostPilotClaim = false, pilotBudget = 60_000, claimDelay = 0 }: {
   prepareError?: Error; dispatchError?: Error; cancelAfterClaim?: boolean; cancelBeforeClaim?: boolean;
-  phase?: string; stageFailures?: number; exchangeScope?: ExchangeScope;
+  phase?: string; pendingReplies?: number; stageFailures?: number; exchangeScope?: ExchangeScope;
   permitsEnrollment?: (environment: ExchangeScope['p_environment'], ownerId: string) => boolean;
   closeResult?: boolean; pilotPhase?: string; lostPilotClaim?: boolean; pilotBudget?: unknown; claimDelay?: number;
 } = {}) {
@@ -36,6 +36,9 @@ function fixture({ prepareError, dispatchError, cancelAfterClaim = false, cancel
             claim_id: 'synthetic-exchange' }));
         case 'claim_plaid_pilot_exchange_v2':
           if (cancelAfterClaim) controller.abort();
+          if (pendingReplies-- > 0) return Promise.resolve(Response.json({
+            phase: 'pending', claim_id: null, dispatch_budget_ms: null,
+          }));
           if (claimDelay) await new Promise(resolve => setTimeout(resolve, claimDelay));
           return Promise.resolve(lostPilotClaim ? Response.json({ code: '57014' }, { status: 503 }) :
             Response.json({ phase: pilotPhase, claim_id: 'synthetic-exchange', dispatch_budget_ms: pilotBudget }));
@@ -59,7 +62,10 @@ function fixture({ prepareError, dispatchError, cancelAfterClaim = false, cancel
         calls.push(['dispatch', path]);
         return dispatchError ? Promise.reject(dispatchError) : Promise.resolve(grant);
       };
-    }, permitsEnrollment) };
+    }, permitsEnrollment, (ms) => {
+      calls.push(['wait', ms]);
+      return Promise.resolve();
+    }) };
 }
 const names = (calls: Array<[string, unknown]>) => calls.map(([name]) => name);
 const isStatus = (status: number) => (error: unknown) => error instanceof HttpError && error.status === status;
@@ -170,6 +176,40 @@ Deno.test('an admitted live exchange dispatches once and preserves an in-flight 
   const canceled = fixture({ exchangeScope: live, permitsEnrollment: () => true, cancelAfterClaim: true });
   await assert.rejects(canceled.run(), isStatus(409));
   assert.deepEqual(names(canceled.calls), ['begin_plaid_exchange', 'claim_plaid_pilot_exchange_v2', 'close_plaid_exchange_without_grant']);
+});
+
+Deno.test('only explicit pending Link evidence can wait, and an exchange still dispatches at most once', async () => {
+  const live = { ...scope, p_environment: 'production' } as const;
+  const expected = { exchangeScope: live, permitsEnrollment: () => true };
+  const delayed = fixture({ ...expected, pendingReplies: 2 });
+  await delayed.run();
+  const claim = 'claim_plaid_pilot_exchange_v2';
+  assert.deepEqual(names(delayed.calls), ['begin_plaid_exchange', claim, 'wait', claim, 'wait', claim,
+    'prepare', 'dispatch', 'stage_plaid_exchange']);
+  assert.deepEqual(delayed.calls[1], delayed.calls[5]);
+
+  const missing = fixture({ ...expected, pendingReplies: 20 });
+  await assert.rejects(missing.run(), isStatus(409));
+  assert.equal(names(missing.calls).filter(name => name === claim).length, 6);
+  assert.deepEqual(missing.calls.filter(([name]) => name === 'wait').map(([, ms]) => ms), [250, 500, 1000, 2000, 3000]);
+  assert.ok(!names(missing.calls).includes('prepare'));
+
+  const malformed = fixture({ ...expected, pilotPhase: 'pending' });
+  await assert.rejects(malformed.run(), isStatus(409));
+  assert.deepEqual(names(malformed.calls), ['begin_plaid_exchange', claim]);
+
+  const canceled = fixture({ ...expected, cancelAfterClaim: true, pendingReplies: 1 });
+  await assert.rejects(canceled.run(), isStatus(409));
+  assert.deepEqual(names(canceled.calls), ['begin_plaid_exchange', claim]);
+
+  let active = true;
+  const paused = fixture({ ...expected, pendingReplies: 1, permitsEnrollment: () => {
+    const granted = active;
+    active = false;
+    return granted;
+  } });
+  await assert.rejects(paused.run(), PlaidEnrollmentPaused);
+  assert.deepEqual(names(paused.calls), ['begin_plaid_exchange', claim, 'wait']);
 });
 
 Deno.test('a late live exchange closes its lease without dispatching and exact retry only reads the receipt', async () => {

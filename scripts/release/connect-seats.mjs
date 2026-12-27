@@ -10,12 +10,16 @@ export function connectSeatsGuard(migrationDigest) {
     [schema, 'keep_policy', '', 'trigger', 'plpgsql', 'v'],
     [schema, 'keep_provider_window', '', 'trigger', 'plpgsql', 'v'],
     [schema, 'inventory_slots', 'uuid,timestamptz', 'bigint', 'sql', 's'],
-    [schema, 'allow_reservation', 'uuid,text,boolean', 'record', 'plpgsql', 'v'],
+    [schema, 'keep_start', '', 'trigger', 'plpgsql', 'v'],
+    [schema, 'retire_starts', '', 'trigger', 'plpgsql', 'v'],
+    [schema, 'allow_reservation', 'uuid,text,boolean,bigint,uuid,uuid,text', 'record', 'plpgsql', 'v'],
     [schema, 'record_retired_item', '', 'trigger', 'plpgsql', 'v'],
     [schema, 'record_retired_exchange', '', 'trigger', 'plpgsql', 'v'],
     [schema, 'keep_retirement', '', 'trigger', 'plpgsql', 'v'],
-    ['mintea_plaid_pilot', 'reserve_with_deadline', 'uuid,uuid,text,boolean', 'record', 'plpgsql', 'v'],
+    ['mintea_plaid_pilot', 'reserve_with_deadline', 'uuid,uuid,text,boolean,uuid,text', 'record', 'plpgsql', 'v'],
     ['mintea_plaid_pilot', 'begin_exchange_with_deadline', 'uuid,uuid,text,text,uuid,text,boolean,boolean', 'record', 'plpgsql', 'v'],
+    ['public', 'register_plaid_pilot_link', 'uuid,text,timestamptz', 'boolean', 'plpgsql', 'v'],
+    ['public', 'confirm_plaid_pilot_link', 'text,text', 'boolean', 'plpgsql', 'v'],
     ['public', 'claim_plaid_pilot_link_v2', 'uuid,uuid,uuid,text', 'record', 'plpgsql', 'v'],
     ['public', 'claim_plaid_pilot_exchange_v2', 'uuid,uuid,text,text,uuid,text', 'record', 'plpgsql', 'v'],
   ].map(([namespace, name, inputs, type, language, volatility]) =>
@@ -57,7 +61,8 @@ export function connectSeatsGuard(migrationDigest) {
     and not exists (
       select 1 from (values
         ('policy', 2, array['household_id']),
-        ('provider_windows', 5, array['household_id', 'starts_at']),
+        ('provider_windows', 7, array['household_id', 'starts_at']),
+        ('link_starts', 7, array['reservation_id']),
         ('retirements', 4, array['household_id', 'item_digest', 'confirmed'])
       ) as expected(name, columns, key)
       where not exists (
@@ -81,7 +86,8 @@ export function connectSeatsGuard(migrationDigest) {
                 join pg_catalog.pg_attribute a on a.attrelid = r.oid and a.attnum = k.attnum
                 order by k.position) = expected.key
           )
-          and 2 = (select count(*) from pg_catalog.pg_trigger t where t.tgrelid = r.oid and not t.tgisinternal)
+          and (case when r.relname = 'provider_windows' then 3 else 2 end) =
+            (select count(*) from pg_catalog.pg_trigger t where t.tgrelid = r.oid and not t.tgisinternal)
       )
     )
     and not exists (
@@ -92,7 +98,16 @@ export function connectSeatsGuard(migrationDigest) {
         ('provider_windows', 'starts_at', 'timestamptz'::regtype, null),
         ('provider_windows', 'ends_at', 'timestamptz'::regtype, null),
         ('provider_windows', 'carried_slots', 'integer'::regtype, null),
+        ('provider_windows', 'starts', 'integer'::regtype, '0'),
         ('provider_windows', 'exchanges', 'integer'::regtype, '0'),
+        ('provider_windows', 'reviewed_carry', 'integer'::regtype, null),
+        ('link_starts', 'reservation_id', 'uuid'::regtype, null),
+        ('link_starts', 'household_id', 'uuid'::regtype, null),
+        ('link_starts', 'starts_at', 'timestamptz'::regtype, null),
+        ('link_starts', 'scope_digest', 'bytea'::regtype, null),
+        ('link_starts', 'link_digest', 'bytea'::regtype, null),
+        ('link_starts', 'public_digest', 'bytea'::regtype, null),
+        ('link_starts', 'claimed', 'boolean'::regtype, 'false'),
         ('retirements', 'household_id', 'uuid'::regtype, null),
         ('retirements', 'item_digest', 'bytea'::regtype, null),
         ('retirements', 'confirmed', 'boolean'::regtype, null),
@@ -102,7 +117,8 @@ export function connectSeatsGuard(migrationDigest) {
         select 1 from pg_catalog.pg_attribute a
         left join pg_catalog.pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
         where a.attrelid = to_regclass('${schema}.' || expected.relation) and a.attname = expected.name
-          and a.attnum > 0 and not a.attisdropped and a.atttypid = expected.type and a.atttypmod = -1 and a.attnotnull
+          and a.attnum > 0 and not a.attisdropped and a.atttypid = expected.type and a.atttypmod = -1
+          and a.attnotnull = (expected.name not in ('reviewed_carry', 'link_digest', 'public_digest'))
           and a.attgenerated = '' and a.attidentity = ''
           and pg_get_expr(d.adbin, d.adrelid) is not distinct from expected.initial
       )
@@ -110,23 +126,46 @@ export function connectSeatsGuard(migrationDigest) {
     and not exists (
       select 1 from (values
         ('provider_windows', '(carried_slots >= 0)'),
+        ('provider_windows', '((starts >= 0) AND (starts <= 2))'),
+        ('provider_windows', '(exchanges <= starts)'),
         ('provider_windows', '((exchanges >= 0) AND (exchanges <= 2))'),
         ('provider_windows', '(isfinite(starts_at) AND isfinite(ends_at) AND (((ends_at - starts_at) >= ''27 days''::interval) AND ((ends_at - starts_at) <= ''32 days''::interval)))'),
+        ('provider_windows', '(reviewed_carry >= 0)'),
+        ('link_starts', '(octet_length(scope_digest) = 32)'),
+        ('link_starts', '(octet_length(link_digest) = 32)'),
+        ('link_starts', '(octet_length(public_digest) = 32)'),
+        ('link_starts', '((public_digest IS NULL) OR (link_digest IS NOT NULL))'),
+        ('link_starts', '((NOT claimed) OR (public_digest IS NOT NULL))'),
         ('retirements', '(octet_length(item_digest) = 32)')
       ) as expected(relation, expression)
       where not exists (select 1 from pg_catalog.pg_constraint c
         where c.conrelid = to_regclass('${schema}.' || expected.relation) and c.contype = 'c' and c.convalidated
           and pg_get_expr(c.conbin, c.conrelid) = expected.expression)
     )
-    and exists (
-      select 1 from pg_catalog.pg_constraint c
-      where c.conrelid = to_regclass('${schema}.provider_windows') and c.confrelid = to_regclass('${schema}.policy')
-        and c.contype = 'f' and c.convalidated and not c.condeferrable
-        and c.confdeltype = 'a' and c.confupdtype = 'a' and c.confmatchtype = 's'
-        and c.conkey = array[(select attnum from pg_catalog.pg_attribute
-          where attrelid = c.conrelid and attname = 'household_id')]
-        and c.confkey = array[(select attnum from pg_catalog.pg_attribute
-          where attrelid = c.confrelid and attname = 'household_id')]
+    and not exists (
+      select 1 from (values
+        ('provider_windows', 'policy', 'c', array['household_id']),
+        ('retirements', 'policy', 'c', array['household_id']),
+        ('link_starts', 'provider_windows', 'a', array['household_id','starts_at'])
+      ) expected(name, parent, on_delete, cols)
+      where not exists (select 1 from pg_catalog.pg_constraint c
+        where c.conrelid = to_regclass('${schema}.' || expected.name)
+          and c.confrelid = to_regclass('${schema}.' || expected.parent)
+          and c.contype = 'f' and c.convalidated and not c.condeferrable
+          and c.confdeltype::text = expected.on_delete and c.confupdtype = 'a' and c.confmatchtype = 's'
+          and expected.cols = array(select a.attname::text from unnest(c.conkey) with ordinality k(i, pos)
+            join pg_catalog.pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.i order by k.pos)
+          and expected.cols = array(select a.attname::text from unnest(c.confkey) with ordinality k(i, pos)
+            join pg_catalog.pg_attribute a on a.attrelid = c.confrelid and a.attnum = k.i order by k.pos))
+    )
+    and not exists (
+      select 1 from (values ('link_digest'), ('public_digest')) expected(name)
+      where not exists (select 1 from pg_catalog.pg_constraint c
+        join pg_catalog.pg_index i on i.indexrelid = c.conindid
+        join pg_catalog.pg_attribute a on a.attrelid = c.conrelid and a.attname = expected.name
+        where c.conrelid = to_regclass('${schema}.link_starts') and c.contype = 'u'
+          and c.convalidated and not c.condeferrable and c.conkey = array[a.attnum]
+          and i.indisunique and i.indisvalid and i.indisready and not i.indnullsnotdistinct)
     )
     and not exists (
       select 1 from (values
@@ -134,6 +173,9 @@ export function connectSeatsGuard(migrationDigest) {
         ('${schema}.policy', 'connect_keep_policy_on_truncate', 'keep_policy', 34, ''),
         ('${schema}.provider_windows', 'connect_keep_provider_window', 'keep_provider_window', 31, ''),
         ('${schema}.provider_windows', 'connect_keep_windows_on_truncate', 'keep_provider_window', 34, ''),
+        ('${schema}.provider_windows', 'connect_retire_starts', 'retire_starts', 17, 'reviewed_carry'),
+        ('${schema}.link_starts', 'connect_keep_start', 'keep_start', 27, ''),
+        ('${schema}.link_starts', 'connect_keep_starts_on_truncate', 'keep_start', 34, ''),
         ('${schema}.retirements', 'connect_keep_retirement', 'keep_retirement', 27, ''),
         ('${schema}.retirements', 'connect_keep_retirements_on_truncate', 'keep_retirement', 34, ''),
         ('mintea_plaid_escrow.removed_items', 'connect_record_retired_item', 'record_retired_item', 21, 'provider_confirmed'),

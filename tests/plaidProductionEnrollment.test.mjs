@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
@@ -10,6 +11,12 @@ const pilot = { MINTEA_PLAID_PRODUCTION_ENROLLMENT: 'pilot', MINTEA_PLAID_PRODUC
 const pause = { code: 'PLAID_PRODUCTION_ENROLLMENT_PAUSED',
   error: 'New live bank connections are paused. Check Bank connections before trying again, or import a statement.' };
 const selector = 'a'.repeat(64);
+const reservation = '34444444-4444-4444-8444-444444444444';
+const timedClaim = { data: { admitted: true, dispatch_budget_ms: 30_000, reservation_id: reservation } };
+const linkToken = 'link-production-synthetic-LiNK_01';
+const linkClock = Date.parse('2027-02-28T21:00:00.000Z');
+const linkLifetimeMs = (4 * 60 * 60 + 30) * 1000;
+const linkExpiration = new Date(linkClock + linkLifetimeMs).toISOString();
 
 function load(path, modules = {}, deno) {
   const source = readFileSync(new URL(`../supabase/functions/${path}`, import.meta.url), 'utf8');
@@ -27,7 +34,10 @@ const recovery = load('plaid-exchange/recovery.ts', { '../_shared/http.ts': http
 const persist = load('plaid-exchange/persist.ts');
 
 function fixture(endpoint, { environment = 'production', readerId = owner, settings = {}, phase = 'fresh',
-  linkClaim = { data: { admitted: true, dispatch_budget_ms: null } }, claimDelay = 0, exchangeClaim = { data: { phase: 'paused', claim_id: null } }, linkFailure } = {}) {
+  linkClaim = { data: { admitted: true, dispatch_budget_ms: null, reservation_id: null } },
+  linkReply = { link_token: 'synthetic-link', expiration: '2026-12-27T06:30:00Z' },
+  registerLink = async () => ({ data: true }), claimDelay = 0,
+  exchangeClaim = { data: { phase: 'paused', claim_id: null } }, linkFailure } = {}) {
   let route;
   const calls = [];
   const settingsRead = [];
@@ -42,10 +52,10 @@ function fixture(endpoint, { environment = 'production', readerId = owner, setti
       assert.equal(name, 'SUPABASE_URL');
       return 'https://fixture.example.test';
     },
-    plaid(path, body, scope) {
-      calls.push({ path, body, scope });
+    plaid(path, body, scope, _signal, dispatchBefore) {
+      calls.push({ path, body, scope, dispatchBefore });
       if (linkFailure) return Promise.reject(linkFailure);
-      return Promise.resolve({ link_token: 'synthetic-link', expiration: '2026-12-27T06:30:00Z' });
+      return Promise.resolve(linkReply);
     },
     preparePlaidRequest() {
       assert.fail('A production recovery or a denied exchange must not load provider credentials');
@@ -54,6 +64,7 @@ function fixture(endpoint, { environment = 'production', readerId = owner, setti
   const admin = {
     rpc(name, args) {
       calls.push({ name, args });
+      if (name === 'register_plaid_pilot_link') return registerLink(args);
       const outcomes = {
         read_plaid_exchange_status: 'uncertain', begin_plaid_exchange: { phase, claim_id: 'synthetic-lease' },
         close_plaid_exchange_without_grant: true, review_saved_plaid_exchange: [],
@@ -111,13 +122,17 @@ test('new production Link stays paused unless the verified caller matches the co
     assert.deepEqual(denied.calls, []);
   }
   const allowed = fixture('link-token', { settings: pilot });
-  assert.equal((await allowed.send({})).status, 200);
+  const reply = await allowed.send({});
+  assert.equal(reply.status, 200);
+  assert.deepEqual(await reply.json(), { linkToken: 'synthetic-link', expiration: '2026-12-27T06:30:00Z' });
+  assert.equal(allowed.calls.length, 2);
   const [claim, dispatch] = allowed.calls;
   assert.deepEqual(claim, { name: 'claim_plaid_pilot_link_v2', args: {
     p_owner_id: owner, p_household_id: 'current-household', p_session_id: 'current-session', p_aal: 'aal1',
   } });
   assert.equal(dispatch.path, '/link/token/create');
   assert.equal(dispatch.scope, 'production');
+  assert.equal(dispatch.dispatchBefore, undefined);
   assert.deepEqual(dispatch.body.user, { client_user_id: owner });
   assert.deepEqual(dispatch.body.products, ['transactions']);
 });
@@ -136,10 +151,23 @@ test('Production Link waits for a positive budget claim and does not retry a los
   assert.deepEqual(lost.calls.map(({ name, path }) => name ?? path), ['claim_plaid_pilot_link_v2', '/link/token/create']);
 });
 
-test('Production Link never dispatches with an expired or malformed budget', async () => {
-  for (const [budget, claimDelay] of [[0, 0], ['1000', 0], [undefined, 0], [1, 20]]) {
+test('Production Link never dispatches with a missing, malformed or expired timed claim', async () => {
+  const invalid = [
+    [{}, 0],
+    [{ dispatch_budget_ms: null }, 0],
+    [{ reservation_id: null }, 0],
+    [{ dispatch_budget_ms: null, reservation_id: reservation }, 0],
+    [{ dispatch_budget_ms: 1000, reservation_id: null }, 0],
+    [{ dispatch_budget_ms: 1000, reservation_id: 'not-a-uuid' }, 0],
+    [{ dispatch_budget_ms: 1000, reservation_id: reservation + '\n' }, 0],
+    ...[0, -1, 1.5, '1000', undefined, Infinity, Number.MAX_SAFE_INTEGER + 1].map(
+      budget => [{ dispatch_budget_ms: budget, reservation_id: reservation }, 0],
+    ),
+    [{ dispatch_budget_ms: 1, reservation_id: reservation }, 20],
+  ];
+  for (const [fields, claimDelay] of invalid) {
     const worker = fixture('link-token', {
-      settings: pilot, linkClaim: { data: { admitted: true, dispatch_budget_ms: budget } }, claimDelay,
+      settings: pilot, linkClaim: { data: { admitted: true, ...fields } }, claimDelay,
     });
     const response = await worker.send({});
     assert.equal(response.status, 503);
@@ -148,9 +176,97 @@ test('Production Link never dispatches with an expired or malformed budget', asy
   }
 });
 
+test('timed production Link releases the exact token only after its fingerprint is registered', async t => {
+  t.mock.method(Date, 'now', () => linkClock);
+  const expiration = linkExpiration.replace('Z', '+00:00');
+  const enteredRegistration = Promise.withResolvers();
+  const registration = Promise.withResolvers();
+  const worker = fixture('link-token', {
+    settings: pilot, linkClaim: timedClaim, linkReply: { link_token: linkToken, expiration },
+    registerLink: () => {
+      enteredRegistration.resolve();
+      return registration.promise;
+    },
+  });
+  let released = false;
+  const result = worker.send({}).then(response => {
+    released = true;
+    return response;
+  });
+  await Promise.race([enteredRegistration.promise, result]);
+  assert.equal(released, false);
+  assert.deepEqual(worker.calls.map(({ name, path }) => name ?? path),
+    ['claim_plaid_pilot_link_v2', '/link/token/create', 'register_plaid_pilot_link']);
+  assert.ok(worker.calls[1].dispatchBefore > performance.now());
+  assert.deepEqual(worker.calls[2].args, {
+    p_reservation_id: reservation,
+    p_link_fingerprint: createHash('sha256').update(linkToken).digest('hex'),
+    p_expires_at: linkExpiration,
+  });
+  assert.equal(JSON.stringify(worker.calls).includes(linkToken), false);
+
+  registration.resolve({ data: true });
+  const response = await result;
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+  assert.deepEqual(await response.json(), { linkToken, expiration });
+});
+
+test('timed production Link pauses on invalid provider credentials or expiry without binding', async t => {
+  t.mock.method(Date, 'now', () => linkClock);
+  const invalidReplies = [
+    null,
+    {},
+    ...[null, 1, '', 'link-production-', 'link-sandbox-fixture', 'link-production-bad token', 'link-production-' + 'x'.repeat(257), linkToken + '\n'].map(
+      token => ({ link_token: token, expiration: linkExpiration }),
+    ),
+    ...[undefined, 1, 'not-a-date', '2027-02-29T00:00:00Z', '2027-02-28T24:00:00Z',
+      '2027-02-28T22:00:00', '2027-03-01T00:00:00+01:00', linkExpiration + '\n',
+      new Date(linkClock).toISOString(), new Date(linkClock - 1).toISOString(),
+      new Date(linkClock + linkLifetimeMs + 1).toISOString(), linkExpiration.replace('.000Z', '.000001Z'),
+    ].map(expiration => ({ link_token: linkToken, expiration })),
+  ];
+  for (const linkReply of invalidReplies) {
+    const worker = fixture('link-token', { settings: pilot, linkClaim: timedClaim, linkReply });
+    const response = await worker.send({});
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), pause);
+    assert.deepEqual(worker.calls.map(({ name, path }) => name ?? path), ['claim_plaid_pilot_link_v2', '/link/token/create']);
+  }
+  const lost = fixture('link-token', { settings: pilot, linkClaim: timedClaim, linkFailure: new Error('Synthetic response lost') });
+  assert.deepEqual(await (await lost.send({})).json(), pause);
+  assert.deepEqual(lost.calls.map(({ name, path }) => name ?? path), ['claim_plaid_pilot_link_v2', '/link/token/create']);
+});
+
+test('timed production Link pauses when binding is unconfirmed or expires during registration', async t => {
+  let now = linkClock;
+  t.mock.method(Date, 'now', () => now);
+  const log = t.mock.method(console, 'error', () => {});
+  for (const registerLink of [
+    async () => ({ data: false }),
+    async () => ({ data: 'true' }),
+    async () => ({ data: null }),
+    async () => ({ data: true, error: { details: linkToken } }),
+    async () => { throw new Error(linkToken); },
+    async () => { now = Date.parse(linkExpiration); return { data: true }; },
+  ]) {
+    const worker = fixture('link-token', {
+      settings: pilot, linkClaim: timedClaim, linkReply: { link_token: linkToken, expiration: linkExpiration }, registerLink,
+    });
+    const response = await worker.send({});
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+    assert.deepEqual(await response.json(), pause);
+    assert.deepEqual(worker.calls.map(({ name, path }) => name ?? path),
+      ['claim_plaid_pilot_link_v2', '/link/token/create', 'register_plaid_pilot_link']);
+  }
+  assert.equal(log.mock.callCount(), 0);
+});
+
 test('Sandbox Link and owner-verified production repair do not consult the enrollment setting', async () => {
   const sandbox = fixture('link-token', { environment: 'sandbox' });
   assert.equal((await sandbox.send({})).status, 200);
+  assert.equal(sandbox.calls.length, 1);
   assert.equal(sandbox.calls[0].scope, 'sandbox');
   assert.equal(sandbox.settingsRead.some((name) => name.startsWith('MINTEA_PLAID_PRODUCTION_')), false);
 

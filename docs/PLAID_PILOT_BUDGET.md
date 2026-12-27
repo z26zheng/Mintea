@@ -14,7 +14,8 @@ establish from the client's public token that the two requests share one
 provider creation or charge.
 
 Both requests reserve under the same database lock before contacting Plaid.
-Starting Link requires two available units under both the pilot lifetime allowance
+Outside the private Connect guard, starting Link requires two available
+units under both the pilot lifetime allowance
 and the household cap. It spends one unit. A fresh exchange can use the final
 unit. Another eligible exchange can spend the available unit before Link
 returns. An exchange lease and its unit commit together. An exact-token retry
@@ -72,45 +73,101 @@ help reconcile those counts with the provider.
 ## Rehearse the private Connect seat guard
 
 The [seat migration](../supabase/migrations/20261227170000_guard_connect_pilot_seats.sql)
-adds an optional second cap to the existing pilot. It creates no participating
-households and grants no entitlement. Keep enrollment off pending approval of
-provider terms, verified store coverage and funding for Items beyond the two
-included logins. Continue to budget the outbound Link and exchange units above.
+adds a second limit for a household that opts into a private test. It
+enrolls no households. It grants no paid access. Keep enrollment off during
+deployment and while verifying the agreement, supported banks, signed
+events, expiration rules, storage and funding.
 
-For a disposable rehearsal, use an owner session to add a paused policy row
-for the fictional household. Record a verified provider window with exact
-start and end timestamps and the carried login count. Include active or
-unsettled Items, provider-only exposure, and all carry-in charges for that
-window, including any removed before the snapshot. Review each successor
-after its preceding cutoff, using that exact cutoff as its start. There is
-no automatic rollover. A record
-may increase its carried count, and cannot reduce charges or change its dates.
+Verify [Plaid’s Link events](https://plaid.com/docs/api/link/#session_finished)
+for the exact account and flow. Mintea uses standard, single-bank Link.
+Plaid requires separate enablement for session results on this flow.
+Confirm that event delivery, including retries, is covered by the
+agreement and operating budget. Verify signed Production callbacks
+reach the intended project. Never copy the payload, tokens or signature
+to logs or the support inbox.
 
-Link checks that a seat is available without claiming the next exchange's
-seat. Each fresh exchange charges one of the two seats in the same transaction
-as its funded provider unit and lease. Even a canceled or failed fresh exchange
-keeps its charge through that window. Deploy both deadline-aware Edge workers
-before opting in and let any earlier enrollment requests finish while enrollment
-is off. The workers count claim transit and processing against the
-dispatch allowance and stop before the cutoff, with time reserved for the
-provider timeout. If a fresh exchange reaches this limit before dispatch, its
-lease closes without refunding the provider unit or seat. Exact retries,
-saved recovery and disconnect use the existing paths.
+### Check the first window
 
-Compare the reviewed carry with
-`mintea_connect.inventory_slots(household_id, starts_at)` in the owner session.
-This is a read-only lower bound that includes unresolved exchange receipts and
-durable scoped removal evidence. A confirmed removal remains charged in its
-window even after local deletion. It can release carry in a later window while
-local disconnect finalization is still pending. Reconcile provider-only exposure
-and older removals without scoped timestamps against provider records. Admission
-stops if the policy is paused, the window is unavailable, or local exposure
-exceeds reviewed carry plus charged exchanges.
+1. Keep the Edge and lifetime pilot switches off. Deploy Link, exchange
+   and webhook together. Drain earlier workers. Let previous tokens expire
+   and verify all old Items and charges with the provider. Confirm the
+   signed callback arrives for the tested product. Costs and retention
+   need separate approval.
+2. In a disposable fixture, have the database owner create a paused
+   `mintea_connect.policy` for one fictional household. Set up its
+   `provider_windows` row with exact dates and the verified
+   `carried_slots`. Include active Items, unresolved attempts, charges
+   incurred before joining the pilot and billed removals in this window.
+   Compare it with `mintea_connect.inventory_slots(household_id, starts_at)`.
+   That is a lower bound. It cannot see external activity or every older
+   removal.
+3. Exercise the private guard only after confirming the household, scope,
+   lifetime limits and remaining provider funds. Test the fixture with a
+   single carried login, no carry and two carried logins. A window can
+   consume at most two bank slots including carry. Neither a new start
+   nor its exchange can proceed when the reviewed carry and admitted
+   exchanges fail to cover local inventory.
 
-Removal evidence is scoped to households enrolled in the seat pilot,
-including while paused. At initial enrollment, reconcile all charges
-incurred before opt-in against the provider. Earlier disconnects can be
-absent locally. A private record can retain the household ID, one-way Item
-reference, confirmation status and timestamp after deletion. It stores no
-bank credentials, names, balances or transaction history. Verify retention,
-access and final disposal before accepting participants.
+### Complete one login
+
+A new Link reserves one of the household's two slots. It spends one
+lifetime dispatch unit and needs room for a later exchange plus every
+other pending start. Keep the single pilot reader and household and their
+funded limits unchanged until outstanding requests are reconciled. An
+interrupted, expired or canceled attempt can hold its slot through the
+end of the window. A restart requires fresh capacity.
+
+The issuing worker validates the returned expiry and binds a one-way
+token reference before returning the token. The webhook verifies the
+signed body and accepts one successful Production `SESSION_FINISHED`
+result with exactly one public token. Only the matching public token,
+reader, session, membership and window can consume that reservation.
+Another public token cannot complete the login. The worker briefly
+rechecks the database if the signed event is late. No lease or exchange
+attempt is made during the wait. If proof is still missing, review the
+attempt before retrying. The worker never guesses a match.
+
+A fresh exchange marks its own start used, spends another dispatch
+unit and records a recovery lease in the same transaction. Exact retries
+can resume a saved authorization. A receipt with an unknown outcome
+needs reconciliation. A matched session establishes which login the
+exchange belongs to. Keep both provider units spent until the actual
+billing terms and invoice have been reviewed. The lifetime ledger has
+no refund path. Recovery, repair and disconnect remain available when
+new work is paused.
+
+Mintea stops new starts in the last 4 hours, 31 minutes and 30 seconds
+of a window. This allows for a standard four-hour Link token, the
+public-token window and transport time. Verify the actual expiry and
+billing boundaries before testing with a provider. A fresh exchange must
+also leave at least 30 seconds before both the cutoff and the end of the
+90-second lease. Transit time counts. If either deadline is missed the
+worker stops before dispatch. These checks cannot establish when a
+provider will finish processing a request.
+
+### Reconcile a window and dispose of records
+
+Keep new work off while closing a window. After its exact end, reconcile
+**every** Link start, including timeouts and starts with no exchange,
+against provider inventory and statements. A removal still counts in the
+period in which it was billed. Set the ended row's `reviewed_carry` once,
+using the confirmed amount of exposure to carry forward. Count uncertain
+charges conservatively. Leave it unset if the amount cannot be established.
+This review freezes the row and deletes the temporary session and token
+references for the window. It never resets the lifetime counters.
+
+Use the previous end as the next start. A successor is blocked until the
+previous row is reviewed. Its carried count must cover both the owner's
+review and current local evidence. Increase an active carried count if a
+new liability appears. No clock reset restores an allowance automatically.
+
+Only participating households have these additional records. After
+household deletion, pause both policies and verify final settlement with
+the provider. Retain any required billing records for the approved term.
+Once disposal is due, the database owner can delete that household's
+`mintea_connect.policy` row. The database requires the household to be
+gone, every window closed and reviewed, the final carry zero and no
+remaining local exposure. The deletion also removes the household's
+window counts and removal evidence. Other households, the separate
+lifetime receipts and the shared provider removal fence remain intact.
+Verify the allowed retention periods and this procedure before opt-in.

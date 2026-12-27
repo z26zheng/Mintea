@@ -9,7 +9,7 @@
  *    re-authenticates the existing connection instead of creating a duplicate.
  */
 import { handler, HttpError, json, readJson } from '../_shared/http.ts';
-import { plaid, PlaidDispatchWindowClosed, requireEnv } from '../_shared/plaid.ts';
+import { plaid, requireEnv } from '../_shared/plaid.ts';
 import { permitsNewPlaidEnrollment, plaidDispatchBefore, plaidEnrollmentPausedResponse } from '../_shared/plaidEnrollment.ts';
 import {
   minteaAndroidPackageName,
@@ -21,6 +21,7 @@ import {
   loadItemForCaller,
   requireCaller,
   requireCallerSession,
+  type SupabaseClient,
 } from '../_shared/supabase.ts';
 
 type Body = {
@@ -47,6 +48,45 @@ type LinkTokenCreateResponse = {
   link_token: string;
   expiration: string;
 };
+
+const reservationUuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const liveLinkToken = /^link-production-[A-Za-z0-9_-]{1,256}$/;
+const utcExpiration = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(?:Z|\+00:00)$/;
+const maximumLinkLifetimeMs = (4 * 60 * 60 + 30) * 1000;
+
+async function registerTimedLink(
+  admin: SupabaseClient,
+  reservationId: string,
+  response: LinkTokenCreateResponse | null,
+): Promise<boolean> {
+  const linkToken = response?.link_token;
+  const expiration = response?.expiration;
+  if (typeof linkToken !== 'string' || liveLinkToken.exec(linkToken)?.[0] !== linkToken ||
+      typeof expiration !== 'string') return false;
+  const parsed = utcExpiration.exec(expiration);
+  if (!parsed || parsed[0] !== expiration) return false;
+  const expiresAt = Date.parse(expiration);
+  const now = Date.now();
+  const latest = now + maximumLinkLifetimeMs;
+  if (!(expiresAt > now && expiresAt <= latest) ||
+      (expiresAt === latest && /[1-9]/.test(parsed[2]?.slice(3) ?? ''))) return false;
+  const expiresAtIso = new Date(expiresAt).toISOString();
+  // Date.parse accepts some dates by rolling them into the following month.
+  if (expiresAtIso.slice(0, 19) !== parsed[1]) return false;
+
+  try {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(linkToken));
+    const fingerprint = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    const { data, error } = await admin.rpc('register_plaid_pilot_link', {
+      p_reservation_id: reservationId,
+      p_link_fingerprint: fingerprint,
+      p_expires_at: expiresAtIso,
+    });
+    return !error && data === true && expiresAt > Date.now();
+  } catch {
+    return false;
+  }
+}
 
 Deno.serve(
   handler(async (req) => {
@@ -145,16 +185,26 @@ Deno.serve(
 
     const newLiveLink = !body.itemId && linkEnvironment === 'production';
     let dispatchBefore: number | undefined;
+    let reservationId: string | undefined;
     if (newLiveLink) {
       const session = await requireCallerSession(req, caller);
       req.signal.throwIfAborted();
       const claimStartedAt = performance.now();
-      const { data: claim, error } = await caller.admin.rpc('claim_plaid_pilot_link_v2', {
-        p_owner_id: caller.userId, p_household_id: caller.householdId, ...session,
-      }).single<{ admitted: boolean; dispatch_budget_ms: number | null }>();
-      if (error || claim?.admitted !== true) return plaidEnrollmentPausedResponse();
-      dispatchBefore = plaidDispatchBefore(claim.dispatch_budget_ms, claimStartedAt);
-      if (dispatchBefore !== undefined && performance.now() >= dispatchBefore) return plaidEnrollmentPausedResponse();
+      try {
+        const { data: claim, error } = await caller.admin.rpc('claim_plaid_pilot_link_v2', {
+          p_owner_id: caller.userId, p_household_id: caller.householdId, ...session,
+        }).single<{ admitted: boolean; dispatch_budget_ms: number | null; reservation_id: string | null }>();
+        if (error || claim?.admitted !== true) return plaidEnrollmentPausedResponse();
+        const { dispatch_budget_ms: budgetMs, reservation_id: id } = claim;
+        if (budgetMs !== null || id !== null) {
+          if (typeof id !== 'string' || id.length !== 36 || !reservationUuid.test(id)) return plaidEnrollmentPausedResponse();
+          dispatchBefore = plaidDispatchBefore(budgetMs, claimStartedAt);
+          if (dispatchBefore === undefined || performance.now() >= dispatchBefore) return plaidEnrollmentPausedResponse();
+          reservationId = id;
+        }
+      } catch {
+        return plaidEnrollmentPausedResponse();
+      }
     }
 
     let response: LinkTokenCreateResponse;
@@ -167,10 +217,13 @@ Deno.serve(
         dispatchBefore,
       );
     } catch (error) {
-      if (dispatchBefore !== undefined && error instanceof PlaidDispatchWindowClosed) return plaidEnrollmentPausedResponse();
+      if (reservationId !== undefined) return plaidEnrollmentPausedResponse();
       throw error;
     }
 
+    if (reservationId !== undefined && !await registerTimedLink(caller.admin, reservationId, response)) {
+      return plaidEnrollmentPausedResponse();
+    }
     if (!response.link_token) {
       throw new HttpError(502, 'Plaid did not return a link token');
     }

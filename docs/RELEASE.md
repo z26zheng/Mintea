@@ -752,11 +752,14 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    and that retrying the same approval adds nothing.
    Apply the [private Connect seat guard](../supabase/migrations/20261227170000_guard_connect_pilot_seats.sql).
    Keep Connect enrollment off. In a disposable fixture, verify that a
-   reviewed window with one carried login admits one fresh exchange while
-   preserving the independent pilot dispatch budget and existing recovery.
-   Verify delayed claims stop before provider dispatch, confirmed removals
-   remain charged through their window, and successor review happens after
-   the preceding cutoff. Deploy both deadline-aware Plaid workers before opt-in.
+   reviewed window with one carried login admits one Link reservation and
+   only its confirmed exchange. Verify an unmatched token cannot spend a
+   second unit and an exact retry cannot create another Item. Test late
+   claims against both deadlines, removals, mandatory rollover review
+   and disposal for a settled, deleted household. Deploy Link, exchange
+   and webhook together. Confirm provider enablement and delivery of the
+   [signed session result](PLAID_PILOT_BUDGET.md#complete-one-login)
+   on standard Link before any private opt-in.
    Require `20261227170000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.

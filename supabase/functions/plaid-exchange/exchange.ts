@@ -30,6 +30,7 @@ export async function beginOrResumeExchange(
   admin: SupabaseClient, scope: ExchangeScope, publicToken: string, signal: AbortSignal,
   prepare = preparePlaidRequest<ProviderGrant>,
   permitsEnrollment = permitsNewPlaidEnrollment,
+  waitForConfirmation = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)),
 ) {
   const prepareDispatch = () => prepare('/item/public_token/exchange', { public_token: publicToken }, scope.p_environment);
   let dispatch: ReturnType<typeof prepare> | undefined;
@@ -53,18 +54,33 @@ export async function beginOrResumeExchange(
   let claim = initial;
   let dispatchBefore: number | undefined;
   if (scope.p_environment === 'production' && initial.phase === 'fresh') {
-    if (signal.aborted) throw stopped();
-    if (!permitsEnrollment(scope.p_environment, scope.p_owner_id)) throw new PlaidEnrollmentPaused();
-    const claimStartedAt = performance.now();
-    const { data: reserved, error } = await admin.rpc('claim_plaid_pilot_exchange_v2', args)
-      .single<Claim & { dispatch_budget_ms: number | null }>();
-    if (error || !reserved || reserved.phase === 'paused') throw new PlaidEnrollmentPaused();
-    claim = reserved;
-    // Every new live attempt has a 90-second lease, even without a
-    // Connect policy. Reject stale worker/database combinations that
-    // omit the lease limit or return only a far-future provider cutoff.
-    const budget = reserved.dispatch_budget_ms;
-    dispatchBefore = budget === null || budget > 60_000 ? claimStartedAt : plaidDispatchBefore(budget, claimStartedAt);
+    // The client and signed Link completion can arrive in either order.
+    // Only recheck an explicit pending result with no lease. A lost RPC
+    // response might already have spent the last unit and must not loop.
+    const delays = [250, 500, 1000, 2000, 3000];
+    for (let index = 0; ; index++) {
+      if (signal.aborted) throw stopped();
+      if (!permitsEnrollment(scope.p_environment, scope.p_owner_id)) throw new PlaidEnrollmentPaused();
+      const claimStartedAt = performance.now();
+      const { data: reserved, error } = await admin.rpc('claim_plaid_pilot_exchange_v2', args)
+        .single<Claim & { dispatch_budget_ms: number | null }>();
+      if (error || !reserved || reserved.phase === 'paused') throw new PlaidEnrollmentPaused();
+      if (reserved.phase === 'pending') {
+        if (signal.aborted) throw stopped();
+        if (reserved.claim_id !== null || reserved.dispatch_budget_ms !== null || index >= delays.length) {
+          throw new HttpError(409, 'Bank confirmation is still pending. Review Bank connections before trying again.');
+        }
+        await waitForConfirmation(delays[index]);
+        continue;
+      }
+      claim = reserved;
+      // Every new live attempt has a 90-second lease, even without a
+      // Connect policy. Reject stale worker/database combinations that
+      // omit the lease limit or return only a far-future provider cutoff.
+      const budget = reserved.dispatch_budget_ms;
+      dispatchBefore = budget === null || budget > 60_000 ? claimStartedAt : plaidDispatchBefore(budget, claimStartedAt);
+      break;
+    }
   }
   if (claim.phase === 'busy') throw new HttpError(409, 'This bank is already being linked. Try again shortly.');
   if (!claim.claim_id || (claim.phase !== 'exchange' && claim.phase !== 'resume')) {

@@ -6,10 +6,10 @@
  * request itself: Plaid signs every webhook with an ES256 JWT whose
  * `request_body_sha256` claim must match the body we actually received.
  * Without that check anyone could POST here and trigger syncs or flip an
- * Item's status.
+ * Item's status or confirm a bank connection.
  */
-import { jwtVerify, decodeProtectedHeader, importJWK, type JWK } from 'npm:jose@5.10.0';
-import { corsHeaders, handler, json } from '../_shared/http.ts';
+import type { JWK } from 'npm:jose@5.10.0';
+import { handler, json } from '../_shared/http.ts';
 import { plaid } from '../_shared/plaid.ts';
 import {
   parsePlaidEnvironment,
@@ -21,8 +21,10 @@ import {
   syncFailureInfo,
   syncTransactions,
 } from '../_shared/sync.ts';
+import { handlePlaidLinkWebhook, type LinkWebhookFields } from './linkConfirmation.ts';
+import { createPlaidWebhookVerifier } from './verification.ts';
 
-type WebhookBody = {
+type WebhookBody = LinkWebhookFields & {
   webhook_type?: string;
   webhook_code?: string;
   item_id?: string;
@@ -30,12 +32,11 @@ type WebhookBody = {
   consent_expiration_time?: string | null;
 };
 
-const MAX_AGE_SECONDS = 5 * 60;
-
 // Keyed by environment as well as key id: the two environments issue different
 // keys and a `kid` collision across them would otherwise verify a sandbox
-// webhook against a production key, or the reverse.
-const keyCache = new Map<string, JWK>();
+// webhook against a production key, or the reverse. Cache in-flight lookups
+// as well so concurrent deliveries for an unknown key share the same request.
+const keyCache = new Map<string, Promise<JWK>>();
 
 async function verificationKey(
   keyId: string,
@@ -45,92 +46,37 @@ async function verificationKey(
   const cached = keyCache.get(cacheKey);
   if (cached) return cached;
 
-  const response = await plaid<{ key: JWK }>(
+  const lookup = plaid<{ key: JWK }>(
     '/webhook_verification_key/get',
     { key_id: keyId },
     environment,
-  );
-
-  keyCache.set(cacheKey, response.key);
-  return response.key;
-}
-
-async function sha256Hex(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest(
-    'SHA-256',
-    new TextEncoder().encode(value),
-  );
-
-  return [...new Uint8Array(digest)]
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('');
-}
-
-/** Returns true only if the request genuinely came from Plaid. */
-async function isFromPlaid(
-  token: string,
-  rawBody: string,
-  environment: PlaidEnvironment,
-): Promise<boolean> {
+  ).then(({ key }) => key);
+  keyCache.set(cacheKey, lookup);
   try {
-    const header = decodeProtectedHeader(token);
-
-    // Plaid signs with ES256. Refusing anything else blocks the classic
-    // "alg: none" and HMAC-confusion downgrades.
-    if (header.alg !== 'ES256' || !header.kid) return false;
-
-    const key = await importJWK(
-      await verificationKey(header.kid, environment),
-      'ES256',
-    );
-    const { payload } = await jwtVerify(token, key, { algorithms: ['ES256'] });
-
-    const issuedAt = payload.iat;
-    if (typeof issuedAt !== 'number') return false;
-    if (Math.floor(Date.now() / 1000) - issuedAt > MAX_AGE_SECONDS) return false;
-
-    const expected = payload.request_body_sha256;
-    if (typeof expected !== 'string') return false;
-
-    const actual = await sha256Hex(rawBody);
-
-    // Constant-time comparison; both are fixed-length hex digests.
-    if (expected.length !== actual.length) return false;
-
-    let mismatch = 0;
-    for (let i = 0; i < expected.length; i += 1) {
-      mismatch |= expected.charCodeAt(i) ^ actual.charCodeAt(i);
-    }
-
-    return mismatch === 0;
-  } catch {
-    console.warn('Webhook verification failed');
-    return false;
+    return await lookup;
+  } catch (error) {
+    keyCache.delete(cacheKey);
+    throw error;
   }
 }
+
+const isFromPlaid = createPlaidWebhookVerifier(verificationKey);
 
 Deno.serve(
   handler(async (req) => {
     const token = req.headers.get('plaid-verification');
-    const rawBody = await req.text();
-
-    const unauthorized = () =>
-      new Response(JSON.stringify({ error: 'Invalid signature' }), {
-        status: 401,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
-
+    const unauthorized = () => json({ error: 'Invalid signature' }, 401);
     if (!token) return unauthorized();
 
+    const rawBody = await req.arrayBuffer();
     // The body is parsed *before* the signature is checked, which reverses the
-    // usual order and is safe here for a specific reason: the verification key
-    // endpoint is environment-specific, so the Item has to be resolved first to
-    // know which environment's key to check against.
+    // usual order. Link confirmations use the production verifier. Item events
+    // need the stored Item to select the environment-specific verification key.
     //
     // Nothing is trusted in the meantime. The unverified `item_id` only selects
     // which key the signature is checked against — a forged webhook naming a
-    // sandbox Item is still checked against sandbox's key and still fails, and
-    // no state is read or written until verification passes.
+    // sandbox Item is still checked against sandbox's key and still fails.
+    // Nothing is written until verification passes.
     //
     // The one thing this does expose is whether a given `item_id` is tracked
     // here: unknown ids answer 200 while known ids with a bad signature answer
@@ -139,15 +85,19 @@ Deno.serve(
     let body: WebhookBody;
 
     try {
-      body = JSON.parse(rawBody) as WebhookBody;
+      body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(rawBody)) as WebhookBody;
     } catch {
       return unauthorized();
     }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return unauthorized();
 
-    const admin = serviceClient();
-
+    if (body.webhook_type === 'LINK') {
+      return await handlePlaidLinkWebhook(body, rawBody, token, isFromPlaid, (fingerprints) =>
+        serviceClient().rpc('confirm_plaid_pilot_link', fingerprints));
+    }
     if (!body.item_id) return json({ ignored: true });
 
+    const admin = serviceClient();
     const { data: item, error: itemError } = await admin
       .from('plaid_items')
       .select(
