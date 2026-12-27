@@ -43,6 +43,11 @@ Reserve a slot for uncertain creations until reconciled. A repair keeping
 the same billable connection uses no new slot. The current pilot limits
 new requests separately and cannot enforce this paid allowance.
 
+**Keep the offer on hold until both logins can actually connect.** The
+[separate cost check](#fund-new-bank-connections) covers attempts that may
+create additional charges. It also tests what happens if everyone starts
+linking banks in the same provider month.
+
 **One live balance request per household each month.** Keep automatic
 transaction updates and cached balances available. Identify the selected
 bank and show the remaining count. Use cached data when the request has
@@ -165,8 +170,9 @@ Use Node 22 from the repository root. The self-contained calculator works
 offline. Its built-in example is fictional, including **all provider rates**.
 Generate both templates again when updating an earlier review. Both now
 separate provider minimums and early payments. Paid reviews also need both
-billing ceilings, worst-case deductions, heavy-use support, one-time costs,
-payout delays and a funding date. Recalculate the review IDs
+billing ceilings, a service-wide limit for uncertain bank charges,
+worst-case deductions, heavy-use support, one-time costs, payout delays
+and a funding date. Recalculate the review IDs
 after checking the new inputs.
 
 ```sh
@@ -211,6 +217,7 @@ applicable bank rates, household service costs and overhead first.
 | `includedCalls`, `monthlyBillableCallsCap`, `avgCalls` | Live requests offered per household per UTC month, the maximum billed per provider month and the average billed. Include retries, overlapping limits and attempts with uncertain responses. |
 | `itemUsd`, `callUsd` | Price per Item-month and live call. Read the current price sheet privately. The public example is unsuitable for contracting or forecasting. |
 | `legacyItems`, `extraCalls` | Additional billable connections and calls outside those averages, including grandfathered activity. Reconcile the inventory first. Avoid double counting existing subscribers. |
+| `unsettledItemCap` | Maximum extra possible billed logins across the entire service, including after cancellation. Count pending and abandoned connections, carryovers and independent charges until reconciled. Exclude charges already in forecast billed usage or confirmed inventory. Count a billed replacement only once. Use zero only with proof that no extra exposure is possible. |
 | `minimumUsd`, `itemMinimumUsd`, `callMinimumUsd` | Use one shared monthly minimum covering both charges, **or** model each product's own minimum. Set unused minimums to zero. A $100 login minimum with $80 of logins and $30 of calls costs $130. The same usage with a shared $100 minimum costs $110. |
 | `otherProviderUsd`, `pendingCostsUsd` | Add monthly commitments outside these products and any outstanding one-time cash expenses respectively. Count each cost once. Review stepped pricing and annual commitments separately before relying on a monthly estimate. |
 | `freeServiceUsd`, `paidServiceUsd`, `fixedUsd` | Monthly operating cost per household of each kind and fixed overhead for the entire business. Exclude amounts counted elsewhere. |
@@ -295,6 +302,72 @@ It tests three logins and two requests, two and two, or two and one. It preserve
 measured use and never drops extra commitments from the billing ceilings.
 An unsupported custom offer gets no recommendation. Neither calculation
 verifies funding, contracts or demand.
+
+### Fund new bank connections
+
+The illustration above assumes **no extra unresolved charges**. A bank
+login may include several accounts. Starting Plaid Link and exchanging the
+result can each carry a risk of a new billable Item. Mintea cannot prove
+the two requests concern one billable Item from the client response alone.
+This uncertainty can change whether the proposed price works.
+
+The private calculator's **Simultaneous linking** section and the
+`connectionCapacity` field in `--report` show how many additional Item
+charges fit both margins, then how many also fit the cash reserve. Those
+are total limits across the service. A limit of zero means one more
+charge would exceed at least one constraint. An infeasible limit means
+even the plan without extras falls short.
+
+Using the same fictional rates, with two logins and one balance request
+for each of 1,000 subscribers in 10,000 households, each extra charge costs $0.40.
+
+| Extra possible charges | 28-day operating result | Operating margin | Required cash |
+|---:|---:|---:|---:|
+| 0 | +$238.70 | 6.24% | $9,970.00 |
+| 118 | +$191.50 | 5.01% | $10,111.60 |
+| 119 | +$191.10 | Below 5% before rounding | $10,112.80 |
+| 2,000 | −$561.30 | −14.68% | $12,370.00 |
+
+At the proposed annual price, the highest affordable login rate drops
+from **$0.4237 to $0.2118** if each new login can leave a second charge.
+Both ceilings keep calls at $0.08. The last row assumes everyone links
+at once, starting with an empty pool of pending charges. The calculator
+keeps a larger entered limit. Add earlier unresolved charges, retries
+and abandoned links to the scenario when those can overlap.
+
+**Decision.** Negotiate a rate that covers those costs, obtain verified
+provider evidence that releases extra charges, or test a smaller intake
+before selling access. A $9,970 reserve alone leaves no cash for additional
+Items in this example. With $10,111.60, 118 possible extras would cover at
+most 59 two-bank starts before reconciliation, assuming no other pending
+charges. That is a ceiling on new attempts under those assumptions. It
+does not establish that a 59-subscriber business is profitable.
+
+Use `node scripts/pricing/connect-login-example.mjs` to rehearse the
+following with fictional records. This exercise neither communicates with
+a provider nor grants access.
+
+1. Track a household's active and billed bank logins separately from
+   potential provider charges. Reserve a customer slot on a new exchange.
+   Each fresh Link and exchange also needs independent provider capacity.
+   Starting Link requires room for both requests. A competing exchange
+   can take the second unit before the first Link finishes.
+2. Without verified pairing, two provider units can fund one complete
+   login. Four can cover both. Consolidate charges only for the exact
+   earlier Link and saved exchange with trusted evidence for the same
+   billable Item and window. Keep uncertainty through resets. Confirmed
+   removals stay in the current month's billed totals.
+3. Before charging, verify both limits on the server with overlapping
+   requests and real contract boundaries. Fund every unresolved charge
+   even at zero sales. Reserve capacity before a provider request. Do
+   not sell an allowance that concurrent signups can make unusable.
+   Keep earlier receipt recovery, disconnection and free features
+   available when new work is paused. Record the review date in
+   `connectionExposureReviewedOn` only after checking this evidence.
+
+The [current Plaid pilot](../PLAID_PILOT_BUDGET.md) retains its separate
+lifetime dispatch limits. A spreadsheet or a local exercise cannot
+demonstrate production enforcement.
 
 ### Start with a funded group
 
@@ -480,7 +553,8 @@ The free rollout uses the [funded free-launch check](#fund-the-free-launch).
 The following thresholds apply to introducing or expanding paid services.
 
 1. Confirm current contracts, cohorts, total costs, store mix, comparative
-   prices, support at full use, funding and active limits. Keep the evidence private. Record the eight UTC
+   prices, support at full use, funding, [connection costs](#fund-new-bank-connections)
+   and active limits. Keep the evidence private. Record the nine UTC
    review dates in `evidence` as `YYYY-MM-DD` and put the current `--id` value
    in `reviewedScenario` after review. Dates expire after 30 days. A change
    to any scenario field invalidates the previous review. These fields record

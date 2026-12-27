@@ -25,7 +25,7 @@ export const example = Object.freeze({
   annualPct: 70, iosMonthlyPct: 60, iosAnnualPct: 60, iosFeePct: 30, androidFeePct: 15,
   lossesPct: 3, worstLossesPct: 3,
   avgItems: 2, avgCalls: 0.5, itemUsd: 0.40, callUsd: 0.08,
-  legacyItems: 0, extraCalls: 0, minimumUsd: 0, itemMinimumUsd: 0, callMinimumUsd: 0, otherProviderUsd: 0,
+  legacyItems: 0, unsettledItemCap: 0, extraCalls: 0, minimumUsd: 0, itemMinimumUsd: 0, callMinimumUsd: 0, otherProviderUsd: 0,
   freeServiceUsd: 0.04, paidServiceUsd: 0.15, extraSupportUsd: 0, acquisitionUsd: 4,
   additionalPaidStarts: 0,
   retainedMonths: 20, fixedUsd: 600, pendingCostsUsd: 0, extraBankInvoices: 0, otherProviderAdvanceUsd: 0,
@@ -45,6 +45,7 @@ const integerRanges = {
   includedItems: [1, 100], monthlyBillableItemsCap: [1, 1000], includedCalls: [0, 1000], retainedMonths: [1, 240],
   monthlyBillableCallsCap: [0, 100000], payoutLagMonths: [0, 24], extraBankInvoices: [0, 1000],
   additionalPaidStarts: [0, 1000000000],
+  unsettledItemCap: [0, 100000000000],
   pendingItems: [0, 1000000000], newItemsCap: [0, 1000000000], monthlyCallCap: [0, 1000000000],
 };
 const percentFields = ['annualPct', 'iosMonthlyPct', 'iosAnnualPct', 'iosFeePct', 'androidFeePct',
@@ -91,6 +92,10 @@ export function validateScenario(input) {
   if (Object.hasOwn(input ?? {}, 'includedCalls') && !Object.hasOwn(input, 'monthlyBillableCallsCap')) {
     throw inputError('Enter monthlyBillableCallsCap, the most calls billed per paying household in a provider month.',
       ['monthlyBillableCallsCap']);
+  }
+  if (Object.hasOwn(input ?? {}, 'includedItems') && !Object.hasOwn(input, 'unsettledItemCap')) {
+    throw inputError('Enter unsettledItemCap for possible extra bank charges across the entire paid service.',
+      ['unsettledItemCap']);
   }
   validateFields(input, example, 'pricing');
   if (input.paying > input.households) {
@@ -231,8 +236,12 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
   const calls = units(fullUse ? input.monthlyBillableCallsCap : input.avgCalls);
   const itemRate = dollars(input.itemUsd);
   const callRate = dollars(input.callUsd);
+  // Existing connections and the service-wide ceiling for uncertain
+  // provider charges can both outlast subscribers. Fund them even at zero
+  // sales. Neither changes what a household is entitled to connect.
+  const outsideItems = BigInt(input.legacyItems) + BigInt(input.unsettledItemCap);
   const subscriptions = count => itemRate * (count * billableItems + basis *
-    (BigInt(input.legacyItems) + (freeBank ? n - count : 0n))) / basis;
+    (outsideItems + (freeBank ? n - count : 0n))) / basis;
   const refreshes = count => callRate * (count * calls + basis * BigInt(input.extraCalls)) / basis;
   const afterOperations = count => (net - acquisition - paidService) * count - freeService * (n - count) - fixed;
   const beforeBank = afterOperations(paid);
@@ -261,7 +270,7 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
   const noSalesBank = floors.bill(subscriptions(0n), refreshes(0n));
   const noSalesCost = -afterOperations(0n) + noSalesBank;
   const fullUsageBank = floors.bill(
-    itemRate * (paid * BigInt(input.monthlyBillableItemsCap) + BigInt(input.legacyItems) + (freeBank ? n - paid : 0n)),
+    itemRate * (paid * BigInt(input.monthlyBillableItemsCap) + outsideItems + (freeBank ? n - paid : 0n)),
     callRate * (paid * BigInt(input.monthlyBillableCallsCap) + BigInt(input.extraCalls)),
   );
   const fullUsageCost = fixed + (n - paid) * freeService + paid * heavyService + fullUsageBank;
@@ -410,6 +419,8 @@ export function observedCostIssues(input, month) {
   }
   // Reforecast if either invoice includes more activity than the reviewed
   // averages. Extra obligations count once, outside the per-payer amount.
+  // A closed invoice is no longer uncertain. Move confirmed extra Items
+  // into the reviewed inventory instead of silently spending contingency.
   if ((items - BigInt(input.legacyItems)) * basis > paid * units(input.avgItems) ||
       (calls - BigInt(input.extraCalls)) * basis > paid * units(input.avgCalls)) {
     issues.push('provider_volume');
@@ -442,32 +453,77 @@ export function coversObservedAcquisitionReserve(input, { replacementStarts, mon
 // The two limits are independent negotiations. Raise one unit price at
 // a time, keeping the other fixed. Rounding up a quoted rate could turn
 // a failing offer into an apparent pass, so search units of $0.0001.
+function bankRateCeiling(plan, key) {
+  const feasible = units => {
+    const test = { ...plan, [key]: units / 10000 };
+    return scenario(test).meetsTarget && stressScenario(test).meetsTarget;
+  };
+  if (!feasible(1)) return null;
+  let low = 1;
+  let high = fieldSpec(key).max * 10000;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (feasible(middle)) low = middle;
+    else high = middle - 1;
+  }
+  return low / 10000;
+}
+
 export function bankRateCeilings(input) {
   validateScenario(input);
   if (costIssues(input).length) return { reason: 'missing_costs' };
   if (!input.paying) return { reason: 'no_subscribers' };
   const plan = withMarginFloor(input);
-  function ceiling(key) {
-    const feasible = units => {
-      const test = { ...plan, [key]: units / 10000 };
-      return scenario(test).meetsTarget && stressScenario(test).meetsTarget;
-    };
-    if (!feasible(1)) return null;
-    let low = 1;
-    let high = fieldSpec(key).max * 10000;
-    while (low < high) {
-      const middle = Math.ceil((low + high) / 2);
-      if (feasible(middle)) low = middle;
-      else high = middle - 1;
-    }
-    return low / 10000;
-  }
   const base = scenario(plan);
   const stress = stressScenario(plan);
   return {
-    itemUsd: ceiling('itemUsd'),
-    callUsd: plan.monthlyBillableCallsCap || plan.extraCalls ? ceiling('callUsd') : null,
+    itemUsd: bankRateCeiling(plan, 'itemUsd'),
+    callUsd: plan.monthlyBillableCallsCap || plan.extraCalls ? bankRateCeiling(plan, 'callUsd') : null,
     sponsoredItems: Math.min(base.additionalItemsAtTarget ?? 0, stress.additionalItemsAtTarget ?? 0),
+  };
+}
+
+// Every new Link and its exchange can represent two independent provider
+// charges until reliable evidence says otherwise. Measure the most extra
+// exposure affordable across the entire service. This is a cost bound,
+// not an entitlement, a reservation or a claim about actual Plaid billing.
+export function connectionCapacity(input) {
+  validateScenario(input);
+  if (costIssues(input).length) return { reason: 'missing_costs' };
+  if (!input.paying) return { reason: 'no_subscribers' };
+  const plan = withMarginFloor(input);
+  const at = unsettledItemCap => ({ ...plan, unsettledItemCap });
+  const meets = (current, cash) => {
+    const base = scenario(current);
+    return base.meetsTarget && (!cash || base.reserveCovered) && stressScenario(current).meetsTarget;
+  };
+  // Increasing the cap never lowers an invoice or the reserve. Search
+  // whole Items and keep the exact margin and cash comparisons throughout.
+  function highest(ceiling, cash) {
+    if (ceiling === null || !meets(at(0), cash)) return null;
+    let low = 0;
+    let high = ceiling;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      if (meets(at(mid), cash)) low = mid;
+      else high = mid - 1;
+    }
+    return low;
+  }
+  const marginLimit = highest(fieldSpec('unsettledItemCap').max, false);
+  const fundedLimit = highest(marginLimit, true);
+  // Start with an empty contingency pool and one extra possible charge
+  // per paid login. Keep a larger entered ceiling. Prior unsettled holds,
+  // retries and abandoned flows can require a still larger ceiling.
+  const allNewCap = Math.max(input.unsettledItemCap, input.paying * input.monthlyBillableItemsCap);
+  const allNew = at(allNewCap);
+  const stress = stressScenario(allNew);
+  return {
+    unsettledItemCap: input.unsettledItemCap, marginLimit, fundedLimit, allNewCap,
+    allNewStressProfitUsd: stress.profitUsd, allNewStressMarginPct: stress.marginPct,
+    allNewReserveUsd: stress.launchReserveUsd, allNewMeetsMargins: meets(allNew, false),
+    allNewStressMeetsTarget: stress.meetsTarget,
+    allNewReserveCovered: stress.reserveCovered, allNewRateCeilingUsd: bankRateCeiling(allNew, 'itemUsd'),
   };
 }
 
