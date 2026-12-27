@@ -75,7 +75,7 @@ export function PlaidConnectOptions({
 
   const closeDifferentAccount = () => setProfileDraft(null);
   const connectionDescription = firstSetup
-    ? `Optional. Read-only sync of balances and transactions. ${newConnectionDetails}`
+    ? `Approve read-only access to balances and transactions through Plaid and your bank. You don’t need a separate Plaid account. ${newConnectionLimit}`
     : newConnectionDetails;
 
   return (
