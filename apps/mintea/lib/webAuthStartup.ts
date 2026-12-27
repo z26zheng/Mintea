@@ -31,7 +31,7 @@ function isFreshWelcome(browser: Pick<Window, 'location' | 'localStorage' | 'ses
   if (pathname !== '/' || search) return false;
   // The original address must be bare. Once Welcome is visible, its own
   // anchors can update the fragment while authentication is still opening.
-  if (hash && !(allowSection && /^#(?:top|main-content|features|how|questions|about)$/.test(hash))) return false;
+  if (hash && !(allowSection && /^#(?:top|main-content|features|how|pricing|questions|about)$/.test(hash))) return false;
   // Only a clean visitor can see the public page before the SDK finishes.
   // Any other key may belong to sign-in, recovery or another browser tab.
   try {

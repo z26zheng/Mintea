@@ -29,22 +29,23 @@ function Brand() {
 const landingSections = [
   { href: '#features', label: 'Features' },
   { href: '#how', label: 'How it works' },
+  { href: '#pricing', label: 'Pricing' },
   { href: '#questions', label: 'FAQ' },
 ] as const;
 
-function LandingSectionLinks({ showAbout, recovery = false, onChoose }: {
-  showAbout: boolean; recovery?: boolean; onChoose?: (event: MouseEvent<HTMLAnchorElement>) => void;
+function LandingSectionLinks({ showAbout, showPricing, recovery = false, onChoose }: {
+  showAbout: boolean; showPricing: boolean; recovery?: boolean; onChoose?: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
   return (
     <>
-      {landingSections.filter(({ href }) => !recovery || href === '#questions')
+      {landingSections.filter(({ href }) => recovery ? href === '#questions' : showPricing || href !== '#pricing')
         .map(({ href, label }) => <a key={href} href={href} onClick={onChoose}>{label}</a>)}
       {showAbout ? <a className="mt-about-link" href="#about" aria-label="About Mintea" onClick={onChoose}>About</a> : null}
     </>
   );
 }
 
-function CompactNavigation({ showAbout, recovery }: { showAbout: boolean; recovery: boolean }) {
+function CompactNavigation({ showAbout, showPricing, recovery }: { showAbout: boolean; showPricing: boolean; recovery: boolean }) {
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -80,7 +81,7 @@ function CompactNavigation({ showAbout, recovery }: { showAbout: boolean; recove
         <span aria-hidden="true" className="mt-nav-label">Menu</span>
       </button>
       <nav aria-label="Main navigation" className="mt-nav-panel" id={panelId} hidden={!open}>
-        <LandingSectionLinks showAbout={showAbout} recovery={recovery} onChoose={chooseSection} />
+        <LandingSectionLinks showAbout={showAbout} showPricing={showPricing} recovery={recovery} onChoose={chooseSection} />
       </nav>
     </div>
   );
@@ -292,6 +293,35 @@ function AccountActionSlot({ labels, className, arrow = false, children }: {
   );
 }
 
+function FreePlan({ signedIn, pending }: { signedIn: boolean; pending: boolean }) {
+  return (
+    <section className="mt-shell mt-pricing" id="pricing" tabIndex={-1} aria-labelledby="pricing-title">
+      <div className="mt-plan">
+        <div className="mt-plan-summary">
+          <h2 id="pricing-title">Mintea Free</h2>
+          <p className="mt-plan-rate"><strong>$0</strong> <span>per household<br /> per month</span></p>
+          <p>Free today. No trial or payment card.</p>
+          <AccountActionSlot labels={['Create free account', 'Open app']} className="mt-pill mt-green" arrow>
+            {pending ? null : signedIn ? (
+              <LandingLink key="open" href="/dashboard" data-landing-account="open-app" className="mt-pill mt-green">Open app<Arrow /></LandingLink>
+            ) : (
+              <LandingLink key="signup" href="/sign-in?mode=sign-up" className="mt-pill mt-green">Create free account<Arrow /></LandingLink>
+            )}
+          </AccountActionSlot>
+        </div>
+        <div className="mt-plan-details">
+          <ul>
+            <li><b>Track spending without a bank login.</b> Import statements or enter purchases by hand. Split transactions, add tags and save rules.</li>
+            <li><b>Plan together.</b> Share a budget, track bills and set savings goals. Each person gets a separate login and can keep accounts private.</li>
+            <li><b>Take your records with you.</b> Review reports and export your accounts and transactions as CSV files.</li>
+          </ul>
+          <p>Bank connections are optional. Availability varies by institution. SimpleFIN Bridge requires a separate paid subscription.</p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function ClosingScene({ primary, label, accountAction, configured, authPending }: {
   primary: Href; label: string; accountAction?: AccountAction | undefined; configured: boolean; authPending: boolean;
 }) {
@@ -332,7 +362,7 @@ function matchesReturnLink(node: HTMLAnchorElement | undefined, link: Omit<Retur
 
 function landingFragment() {
   const section = window.location.hash.slice(1);
-  return ['top', 'features', 'how', 'questions', 'main-content', 'about', 'purchase'].includes(section)
+  return ['top', 'features', 'how', 'pricing', 'questions', 'main-content', 'about', 'purchase'].includes(section)
     ? document.getElementById(section) : null;
 }
 
@@ -488,7 +518,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
       <header id="top" tabIndex={-1} className="mt-shell mt-topbar">
         <Brand />
         <nav aria-label="Main navigation">
-          <LandingSectionLinks showAbout={Boolean(publicContact)} recovery={resumeExit} />
+          <LandingSectionLinks showAbout={Boolean(publicContact)} showPricing={configured} recovery={resumeExit} />
         </nav>
         <div className="mt-account">
           {resumeExit ? (
@@ -513,7 +543,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
             </>
           )}
         </div>
-        <CompactNavigation showAbout={Boolean(publicContact)} recovery={resumeExit} />
+        <CompactNavigation showAbout={Boolean(publicContact)} showPricing={configured} recovery={resumeExit} />
       </header>
       <main id="main-content" tabIndex={-1}>
         {resumeExit ? (
@@ -566,6 +596,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
         </section>
         {!signedIn && !authPending && !failedHomeLink ? <PurchasePlanner /> : null}
         {resumeExit ? null : <><MoneyStories returnHref={initialReturn.current?.link.href} /><HowItWorks /></>}
+        {configured && !resumeExit ? <FreePlan signedIn={signedIn} pending={authPending} /> : null}
         <section className="mt-shell mt-faq" id="questions" tabIndex={-1} aria-labelledby="faq-title">
           <h2 id="faq-title">Common questions.</h2>
           <div>
