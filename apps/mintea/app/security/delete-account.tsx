@@ -570,6 +570,11 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
                   <Text className="text-sm font-semibold leading-5 text-ink-900 dark:text-ink-50">
                     This review covers {preview.ownedAccounts} {preview.ownedAccounts === 1 ? 'account' : 'accounts'} and {preview.connections} bank {preview.connections === 1 ? 'connection' : 'connections'}.
                   </Text>
+                  {process.env.EXPO_PUBLIC_MINTEA_CONNECT === 'true' ? (
+                    <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
+                      If you pay for Connect, deletion ends household access. Mintea requests cancellation for web purchases. Cancel App Store or Google Play subscriptions in the original store to stop future charges.
+                    </Text>
+                  ) : null}
                   <Text className="text-sm leading-5 text-negative dark:text-red-300">This can’t be undone.</Text>
                   {!preview.inProgress && !resumeOnly ? <>
                     {preview.ownedAccounts > 0 || preview.connections > 0 ? (

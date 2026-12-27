@@ -1,112 +1,121 @@
-[Roadmap index](../PRODUCT_ROADMAP.md) · [Pricing and release criteria](P14-pricing.md) · [Subscription experience](P13-subscription-experience.md)
+[Roadmap index](../PRODUCT_ROADMAP.md) · [Connect billing](../CONNECT_BILLING.md) · [Pricing and release criteria](P14-pricing.md) · [Subscription experience](P13-subscription-experience.md)
 
 # P12 — Subscription infrastructure
 
-**December 27, 2026 decision. Keep purchases off.** P14 defines the free
-product, proposed Connect offer and release criteria. Use the funded
-free-launch review for the free release. Connect remains an optional
-household proposal. The permanent free tier is how people try Mintea.
-Keep live bureau reports, staffed cancellation and negotiation, and
-automated money movement outside Connect.
+**December 27, 2026 decision. Keep purchases off.** The release candidate
+implements gated Stripe hosted checkout on the web and App Store and Google
+Play purchases through RevenueCat. Public enrollment stays closed while
+the [paid release criteria](P14-pricing.md#release-criteria) and
+[store submission checks](../STORE_SUBMISSION.md#connect-paid-review) remain
+open. Apply the funded free-launch review to the free release. The free
+tier has no trial or required payment card. Live bureau reports, staffed
+cancellation and negotiation, and automated money movement have separate
+release decisions.
 
 ## P12.1 — The entitlement boundary
 
-Keep one subscription per household with no per-person fees. A verified
-entitlement governs purchased bank automation only. Existing membership
-and account visibility determine who can see data. Manual accounts and
-activity, statement imports, rules, reporting, planning, family sharing,
-self-service tools and data controls remain available in every billing
-state.
+One verified purchase covers the household. It governs purchased bank
+automation. Membership and account visibility still determine who can see
+records. Manual accounts and activity, statement imports, rules, reporting,
+planning, family sharing, self-service tools and data controls continue
+throughout the billing lifecycle.
 
-Record the billing owner, purchase source, store product and offer
-version, verified status, renewal terms, and paid or grace period end.
-Bind the exact purchased allowance to the verified product and preserve
-those terms through renewal, restore and approved household changes.
-The [US launch candidate](../CONNECT_STRATEGY.md) costs $4.99 monthly
-or $49.99 annually. Use `connect-us-499-4999-2-logins-1-check-v1`
-for two logins and one completed check with up to two provider attempts
-per UTC month. Keep comparison offers outside the production catalog.
+The [U.S. launch candidate](../CONNECT_STRATEGY.md) is $4.99 monthly or
+$49.99 annually per household before applicable tax. The offer
+`connect-us-499-4999-2-logins-1-check-v1` covers two eligible bank logins
+and one completed current balance check with up to two provider attempts
+per UTC month. Login capacity includes separate concurrent and billed
+limits. The bank provider's window resets billed login capacity, and the
+UTC calendar month resets the balance check allowance.
 
-Resolve household entitlement and remaining allowances on the server
-before billable work. Map each verified store purchase to one authorized
-household. Prevent a second checkout when coverage already exists or an
-earlier attempt is unresolved, including across stores.
+The server binds the payer, household, purchase source, product and term
+to the original checkout or verified restore. It resolves coverage and
+remaining allowances before paid provider work. Active coverage or an
+unresolved checkout blocks competing checkout across channels. Verified
+lifecycle events update the original purchase. A provider return, app
+receipt or SDK callback prompts verification.
 
 ## P12.2 — In-app purchase on both platforms
 
-The proposed paid pilot uses StoreKit and Google Play Billing. RevenueCat
-is an option for receipt verification and lifecycle events. Compare its
-fees and operating costs with direct store integration under P14. Use the
-current platform requirements for each intended region. Keep the free
-release purchase-free and keep trials and external checkout links out of
-the pilot.
-
-Verify purchase evidence and authenticate provider events according to the
-chosen integration. Reconcile with the store on renewal, interrupted
-checkout, restore, refund and revocation. Make replays and retries
-idempotent and use current verified state for late or out-of-order events.
-Keep test entitlements and store sandbox purchases outside production
-entitlement and provider access.
+iOS uses the App Store with StoreKit 2. Android uses Google Play Billing.
+The RevenueCat SDK opens the store purchase flow and identifies the
+purchaser with a pseudonymous billing identifier. The server verifies
+product, store, environment and subscription state through RevenueCat.
+Keep store sandbox evidence in isolated testing. The production verifier
+requires production evidence.
 
 | Platform | Review and test before a paid pilot |
 |---|---|
-| iOS | In App Store Connect, check product IDs, subscription group, terms, localization and territories. Exercise purchase, restore, interrupted confirmation, renewal and refund or revocation on a signed build with StoreKit sandbox. Open Apple’s subscription management and purchase history from the app. |
-| Android | In Play Console, check the subscription and monthly and annual base plans, territories, localized terms and current Billing Library requirements. Install the signed internal-track build with a license test account. Exercise pending and completed purchases, renewal, interruption, cancellation, restore and revocation. Open Play’s subscription management and order history from the app. |
-| Web | Confirm the same household can see verified store coverage and find billing management for its purchase source. Verify that the free site and current release have no checkout or paid gate. |
+| iOS | Verify `com.mintea.app.connect.monthly` and `com.mintea.app.connect.annual`, subscription group, U.S. availability, agreements, disclosures and the signed purchase sheet. Exercise purchase, interruption, restore, renewal, cancellation, grace, refund and revocation with isolated test services. Open Apple subscription management from the app. |
+| Android | Verify subscription `mintea_connect`, its `monthly` and `annual` base plans, U.S. availability, disclosures and Billing Library requirements. Exercise completed and pending purchases, interruption, restore, renewal, cancellation, grace and revocation on a Play-signed test install with isolated test services. Open Google Play subscription management from the app. |
+| Both | Confirm verified coverage on both apps and web, with purchase details and channel-specific controls limited to the payer. Record the exact builds and backend. Repeat verification of enrollment off for the free release. |
 
-Check the publisher, console agreements, actual commissions and localized
-price and renewal disclosures before enabling products. Follow the
-[store submission guide](../STORE_SUBMISSION.md) for the signed release.
+Confirm publisher agreements, commission and fees, taxes, localized
+disclosures and platform rules for each intended channel. Follow the
+[store submission guide](../STORE_SUBMISSION.md#connect-paid-review).
 
-## P12.3 — Web billing, deferred
+## P12.3 — Web billing
 
-Web shows verified store coverage. Evaluate a separate web checkout under
-its own channel economics, seller, tax, invoice, support and platform
-review. A future payment provider can feed the same household entitlement
-model.
+Mintea's publisher sells the web plan through Stripe hosted checkout
+on the approved Mintea web origin. Stripe collects payment, billing and
+US shipping addresses, calculates applicable tax and provides the billing
+portal.
+The server checks the approved USD price and interval before offering
+checkout and verifies the exact paid checkout or subscription before
+granting coverage. The payer can resume an eligible open checkout or
+check plan status after an interrupted return. Verify the full charge,
+tax, renewal, receipt, portal and authenticated lifecycle events with
+the intended Stripe configuration before accepting payment.
 
 ## P12.4 — Lifecycle mechanics
 
-Honor verified paid time after cancellation and any grace period reported
-by the store. Apply a verified refund or revocation at its effective time.
-At lapse, end purchased automation and preserve the free product and its
-history. Preserve earlier connections during the pilot, review them with
-their owners and budget for them separately. Obtain any needed authority
-before ending a connection, verify provider-side removal and retain a
-retry path. Pausing sync alone can leave billable connections open.
+Cancellation preserves verified paid time. Past-due coverage lasts through
+verified grace. Refund or revocation can end coverage earlier. When coverage
+ends, Connect automation stops and the household retains its Free tools and
+saved history. A [scheduled store change](../CONNECT_BILLING.md#scheduled-store-changes)
+keeps the original payer and checkout. Include that obligation in renewal
+funding until the new term or closure is verified. Rehearse both storefronts,
+including a switch after the old subscription ID closes, a missed callback,
+a mismatched predecessor and a reversed Apple refund.
+Tracked paid Plaid Items can still incur charges. Retire them
+after confirmed provider closure and scope checks. Verified removal converts
+kept accounts to manual records. Review earlier pilot and legacy Items
+separately. [Paid Plaid Item retirement](../CONNECT_PLAID_RETIREMENT.md)
 
-Keep the store subscription with its payer's store account. Coordinate
-payer departure, account deletion and merges with the existing Family
-and deletion reviews. Resolve competing active subscriptions with the
-payers and their stores before combining coverage. Explain the effect of
-each action before confirmation. Avoid automatic rebinding, credit or
-renewal assumptions.
+When the payer leaves or deletes their Mintea account, the household loses
+that purchase's coverage. Billing cleanup is recorded for reconciliation.
+For a web purchase, confirm closure of the exact Stripe checkout or
+subscription. For a native purchase, the payer manages their subscription
+with the originating store. Mintea keeps the account deletion and departure
+paths available while billing closure is reconciled. Existing ownership and
+bank cleanup checks still apply. Review competing subscriptions before a
+household merge and preserve each purchase's original binding.
 
 ## Acceptance tests
 
 - With purchases off, exercise new and returning free households on web,
-  iOS and Android, with no bank login or payment method. Confirm free work,
-  support, account controls and export remain reachable.
-- Race two members attempting to subscribe. Drop a checkout reply and
-  replay authenticated events in reverse order. Reopen or restore from
-  another device. Verify the same household receives one entitlement
-  and events for another household, a test product or an unverified
-  purchase grant nothing. Keep private account visibility unchanged.
-- For the chosen offer, test simultaneous and provider-month billed login
-  limits and the household and service live-request caps. Cover concurrent
-  links, a charged replacement, a repair of the same login, an uncertain
-  reply, and overlap between the provider month and UTC call reset. Confirm
-  fallback to cached balances and access to disconnect and retry.
-- Simulate cancellation, verified grace ending and refund or revocation.
-  Verify the cutoffs, remote removal and retry where authorized. Exercise
-  payer departure and deletion with an active subscription. Reconcile
-  billed Items and confirm the free tier and signed-out support paths
-  remain accessible.
+  iOS and Android. Verify account creation without a card or bank login,
+  free tools, support, account controls and export.
+- Race two checkout attempts. Interrupt the reply, replay authenticated
+  events in reverse order and restore on another device. Verify a single
+  entitlement and reject evidence for another household, a mismatched
+  product or a test purchase in production.
+- Test simultaneous and provider-window billed login limits and UTC
+  household and service balance limits. Cover concurrent links, charged
+  replacement, same-login repair, uncertain replies and separate resets.
+  Check the cached balance fallback and disconnection.
+- Test cancellation, grace expiry, refund, revocation, payer departure and
+  account deletion. Verify the cutoffs, source-specific actions, exact Stripe
+  closure or operator review, and paid Plaid Item reconciliation. Confirm
+  Free history remains accessible to eligible household members and
+  signed-out support remains reachable.
 
 ## Sequencing
 
-Before a paid pilot, apply [P14’s release criteria](P14-pricing.md#release-criteria)
-to the exact proposed offer. Verify purchase, disclosure and recovery on
-the intended channels. Before wider rollout, require the combined forecast
-and two closed months for the same offer. Changes to the offer restart
-that evidence window.
+Local tests with fictional provider responses cover billing transitions
+against a disposable database. Check the exact signed clients and provider
+configurations before a paid pilot. The candidate source and local tests
+cannot establish live payment, storefront approval or deployed readiness.
+Before expansion, require the combined forecast and two closed months for
+the same offer. Changes to the offer restart that evidence window.
+[Connect billing](../CONNECT_BILLING.md) · [Paid release criteria](P14-pricing.md#release-criteria)

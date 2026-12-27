@@ -468,7 +468,7 @@ function observeInitialImport({
       if (signal.aborted || !sameScope()) return;
       if (monitor && monitor.getSnapshot().status !== 'ready') continue;
       try {
-        const items = await fetchPlaidItems(client, signal);
+        const items = await fetchPlaidItems(client, signal, { includeInitialHistory: true });
         if (signal.aborted || !sameScope()) return;
         const item = items.find((row) => row.id === itemId && row.owner_user_id === userId && row.household_id === householdId);
         if (!item) {
@@ -490,7 +490,7 @@ function observeInitialImport({
           hasAccounts = !error && Boolean(data?.length);
         }
         if (signal.aborted || !sameScope()) return;
-        const finished = hasAccounts && Boolean(item.last_synced_at);
+        const finished = hasAccounts && item.initial_history_complete === true;
         if (hasAccounts && (!foundAccounts || finished)) {
           await monitor?.verify();
           if (signal.aborted || !sameScope()) return;

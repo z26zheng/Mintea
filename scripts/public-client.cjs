@@ -62,7 +62,25 @@ function checkProductionClientTarget(env, { store = false } = {}) {
   if (store || isStoreBuild(env)) checkReleaseIdentity(env);
 }
 
+function nativeBillingKey(env, platform) {
+  const ios = platform === 'ios';
+  const name = ios ? 'EXPO_PUBLIC_REVENUECAT_IOS_KEY' : 'EXPO_PUBLIC_REVENUECAT_ANDROID_KEY';
+  const key = env[name];
+  if (!key) return;
+  const pattern = ios ? /^appl_[A-Za-z0-9_-]+$/ : /^goog_[A-Za-z0-9_-]+$/;
+  if (key.trim() !== key || !pattern.test(key)) {
+    throw new Error(`Supply a RevenueCat public app key for ${name}, or omit it.`);
+  }
+  return key;
+}
+
 function assertPublicClient(env, requiredProject) {
+  nativeBillingKey(env, 'ios');
+  nativeBillingKey(env, 'android');
+  const connect = env.EXPO_PUBLIC_MINTEA_CONNECT;
+  if (connect && !['true', 'false'].includes(connect)) {
+    throw new Error('Set EXPO_PUBLIC_MINTEA_CONNECT to true or false.');
+  }
   const url = env.EXPO_PUBLIC_SUPABASE_URL;
   const key = env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
   const webGoogle = env.EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN;
@@ -129,5 +147,5 @@ function nativeSignInConfig(env) {
 
 module.exports = {
   assertPublicClient, checkIosStoreSignIn, checkProductionClientTarget, checkReleaseIdentity,
-  checkStorePublicConfig, checkStoreSupportContact, isStoreBuild, nativeSignInConfig,
+  checkStorePublicConfig, checkStoreSupportContact, isStoreBuild, nativeBillingKey, nativeSignInConfig,
 };

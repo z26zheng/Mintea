@@ -116,6 +116,36 @@ test('mixed cached-only refreshes keep setup, history, and actionable connection
   assert.equal(superseded.message, 'Some balances could not update. Try refreshing again later.');
 });
 
+test('paused bank updates stay visible without offering a retry, even after using cached balances', () => {
+  const paused = { connectionsAttempted: 1, pausedConnections: 1, transactionsFailed: 0,
+    errors: ['Refresh is paused for some bank connections.'] };
+  for (const result of [paused, { ...paused, transactionsSynced: 1, cachedBalanceFallback: true,
+    balanceObservations: [{ itemId: 'paused-bank', outcome: 'unchanged' }] }]) {
+    const notice = plaidAccountRefreshFeedback(result).notice;
+    assert.equal(notice.kind, 'paused');
+    assert.equal(notice.severity, 'warning');
+    assert.equal(notice.action, 'connections');
+    assert.match(notice.message, /Refresh is paused.*Check your bank for current (?:amounts|balances)/);
+    if (result.cachedBalanceFallback) assert.match(notice.message, /last available balances/);
+    assert.doesNotMatch(notice.message, /try again|refreshing again/i);
+  }
+
+  const repair = plaidConnectionRefreshFeedback({ ...paused, reconnectVerified: true }, { afterReconnect: true });
+  assert.equal(repair.afterReconnect, false);
+  assert.equal(repair.notice.kind, 'paused');
+  assert.equal(repair.notice.action, 'connections');
+});
+
+test('a paused bank warning keeps independent bank correction and refresh deferral information', () => {
+  const result = { connectionsAttempted: 2, pausedConnections: 1, activityReviewsRequired: 1, cachedBalanceFallback: true,
+    refreshDeferrals: [{ itemId: 'third-bank', reason: 'retry_later', retryAfterSeconds: 30 }] };
+  const { notice } = plaidAccountRefreshFeedback(result);
+  assert.equal(notice.kind, 'paused');
+  assert.equal(notice.action, 'connections');
+  assert.match(notice.message, /Refresh is paused.*bank correction needs review.*Other bank refreshes were deferred/);
+  assert.doesNotMatch(notice.message, /before refreshing again/i);
+});
+
 test('a pagination mutation restarts from the stored cursor and discards abandoned rows', async () => {
   const seen = [];
   const mutation = new Error('pagination changed');
@@ -137,6 +167,7 @@ test('a pagination mutation restarts from the stored cursor and discards abandon
     removed: ['existing'],
     cursor: 'end',
     historyPending: false,
+    initialHistoryComplete: false,
   });
 });
 
@@ -175,13 +206,37 @@ test('initial transaction history can be pending without an error or a cursor', 
   );
   assert.equal(initial.cursor, null);
   assert.equal(initial.historyPending, true);
+  assert.equal(initial.initialHistoryComplete, false);
+  const firstPage = await collectPlaidTransactionDelta(
+    async () => response({ added: [fakeTransaction('recent')], transactions_update_status: 'INITIAL_UPDATE_COMPLETE' }),
+    null,
+    () => false,
+  );
+  assert.equal(firstPage.historyPending, true);
+  assert.equal(firstPage.initialHistoryComplete, false);
   const ready = await collectPlaidTransactionDelta(
     async () => response({ transactions_update_status: 'HISTORICAL_UPDATE_COMPLETE' }),
     'prior',
     () => false,
   );
   assert.equal(ready.historyPending, false);
+  assert.equal(ready.initialHistoryComplete, true);
   assert.equal(ready.cursor, 'end');
+});
+
+test('a one-bank cooldown retains the server retry time for a manual sync or reconnect', () => {
+  const result = {
+    connectionsAttempted: 0,
+    refreshDeferrals: [{ itemId: 'bank', reason: 'recent', retryAfterSeconds: 43 }],
+    errors: ['A bank refresh already finished recently.'],
+  };
+  for (const afterReconnect of [true, false]) {
+    const feedback = plaidConnectionRefreshFeedback(result, { afterReconnect });
+    assert.equal(feedback.afterReconnect, afterReconnect);
+    assert.equal(feedback.notice.kind, 'deferred');
+    assert.equal(feedback.notice.action, null);
+    assert.match(feedback.notice.message, /Wait about 43 seconds/);
+  }
 });
 
 test('foreground feedback distinguishes partial progress without displaying provider diagnostics', () => {

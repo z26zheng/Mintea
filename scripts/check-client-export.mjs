@@ -5,7 +5,7 @@ import { closeSync, constants, fstatSync, openSync, readFileSync, readdirSync, r
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs, parseEnv } from 'node:util';
-import { assertPublicClient, checkProductionClientTarget, checkReleaseIdentity, checkStorePublicConfig, checkStoreSupportContact, isStoreBuild } from './public-client.cjs';
+import { assertPublicClient, checkProductionClientTarget, checkReleaseIdentity, checkStorePublicConfig, checkStoreSupportContact, isStoreBuild, nativeBillingKey } from './public-client.cjs';
 import { createRequire } from 'node:module';
 import { landingImagePins, maximumLandingImageBytes } from './landing-webp.mjs';
 import { checkIosAssociation } from './plaid-ios-association.mjs';
@@ -28,6 +28,7 @@ export const vercelPublicSettings = [
   'EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL',
   'EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN',
   'EXPO_PUBLIC_MINTEA_PLAID_WEB_OAUTH',
+  'EXPO_PUBLIC_MINTEA_CONNECT',
   'MINTEA_PLAID_IOS_TEAM_ID',
   'MINTEA_STORE_BUILD',
   'EAS_BUILD_PROFILE',
@@ -38,10 +39,13 @@ const publicPageTitles = {
   home: 'Mintea — Free budgeting and personal finance',
   help: 'Help · Mintea',
   privacy: 'Privacy policy · Mintea',
+  terms: 'Connect terms · Mintea',
   'delete-account': 'Delete your Mintea account · Mintea',
 };
 const publicPageRoutes = Object.keys(publicPageTitles);
 const deletionReviewPath = '/security/delete-account';
+const connectReturnPath = '/settings';
+const connectReturn = connectReturnPath + '?section=profile&task=household-plan';
 const officialStoreOrigin = releaseIdentity.origin;
 // Probe the client destination and both shapes of a provider return.
 // All parameters are constants without a real session or verifier. Never
@@ -73,6 +77,7 @@ const publishedReturns = authDestinations.flatMap((path) => {
   '/sign-in',
   '/verify-mfa',
   '/link/oauth?oauth_state_id=mintea-static-check',
+  connectReturn,
 ]);
 const maximumEntryBytes = 24 * 1024 * 1024;
 const maximumPublicAssets = 24;
@@ -86,7 +91,8 @@ const storeSiteUsage = 'store-site [--revision <full-git-sha>] [--ios-bank-retur
 const publishedRevisionPages = [
   ...publicPageRoutes.map((route) => ({ path: publicPagePath(route), route, file: `static/resources/${route}.html` })),
   ...['/sign-in', '/verify-mfa', '/auth/callback', '/reset-password', '/auth/email-change',
-    '/family/accept', '/link/oauth', PLAID_IOS_CALLBACK_PATH].map((path) => ({ path, file: 'index.html', privateReturn: true })),
+    '/family/accept', '/link/oauth', PLAID_IOS_CALLBACK_PATH, connectReturnPath]
+    .map((path) => ({ path, file: 'index.html', privateReturn: true })),
   { path: deletionReviewPath, file: 'index.html' },
 ];
 // Bare paths are already covered by the manifest. Probe the submitted and
@@ -258,6 +264,12 @@ export function checkClientExport(platform, directory, env, { productionWeb = fa
   const entries = files.map((file) => readFileSync(join(directory, file)));
   if (!entries.some((entry) => entry.includes(url) && entry.includes(key))) {
     throw new Error(`The ${platform} export does not contain the expected public client configuration. Check the environment and rebuild.`);
+  }
+  if (platform !== 'web') {
+    const billingKey = nativeBillingKey(env, platform);
+    if (billingKey && !entries.some(entry => entry.includes(billingKey))) {
+      throw new Error(`The ${platform} export is missing the configured RevenueCat public app key.`);
+    }
   }
   const site = env.EXPO_PUBLIC_MINTEA_SITE_URL;
   if (site && !(platform === 'web' ? hasWebValue(entries, site) : entries.some((entry) => entry.includes(site)))) {
@@ -757,6 +769,7 @@ const demoProviderSettings = [
   /\b(?:access|link|public)-(?:sandbox|development|production)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/i,
   /\b[0-9][\w-]*\.apps\.googleusercontent\.com\b/,
   /\bAIza[A-Za-z0-9_-]{35}\b/,
+  /\b(?:appl|goog)_[A-Za-z0-9_-]+/,
   /\b(?:nativeSimplefin|iosGoogleAndApple|androidGoogle)["']?\s*:\s*(?:true|!0)(?=[\s,}])/,
   /\b(?:nativePushProjectId|plaidIosLink)["']?\s*:\s*["'][^"']+/,
 ];

@@ -2,7 +2,8 @@
 
 December 27, 2026 · [Roadmap](PRODUCT_ROADMAP.md) · [Release procedure](RELEASE.md) · [Store disclosures](store/privacy-worksheet.md)
 
-Before selling bank automation, apply [the Connect cost review](CONNECT_STRATEGY.md).
+Before selling bank automation, apply [the Connect cost review](CONNECT_STRATEGY.md)
+and [commission each payment channel](CONNECT_BILLING.md).
 Record the billing unit, minimum, overlap, fan-out and retry charges for
 each service privately. Rehearse competing requests, loss of confirmation,
 revocation, restored purchases and cancellation on all three clients.
@@ -53,6 +54,8 @@ product access and each customer’s consent are three separate decisions.
 
 | Integration | Evidence on December 27 | What unlocks production |
 |---|---|---|
+| **Stripe web billing** | Hosted Checkout, portal, signed notifications and recovery run against local fixtures. Live products, portal and settlement are unverified. | Verify prices, US tax setup, address collection, cancellation, refunds, disputes, payment evidence and the exact web return. Reconcile payment and payout before admitting households. |
+| **App Store and Google Play billing** | The native client and RevenueCat server verification are implemented. Store-approved products and live transaction evidence are unverified. | Verify the publisher, signed store installs, both cadences, pending approvals, restore, grace, expiry and cancellation on each platform. Check [funding for renewals](CONNECT_RENEWALS.md) and a sales pause. |
 | **Plaid** | The existing workspace has an individual [Trial](https://plaid.com/docs/account/billing/#trial-plans) that can access real banks. Removing an Item does not restore the trial slot. [Transport checks](PLAID_TRANSPORT.md) use fictional responses. | Verify business eligibility, branding, product approval, cost of existing Items, redirects, Android package and webhooks before expanding access. Verify explicit secrets per environment. Exercise a signed web and mobile return, reconnect, correction, removal and account deletion. Preserve the original Item environment for cleanup. |
 | **Mastercard Open Finance US / Finicity** | [One fictional FinBank checking account](INSTITUTION_COVERAGE.md#verify-mastercard-testing-access) returned seven posted credits in 30 days. [Selected-row rehearsal](FINBANK_REVIEW.md) uses a disposable ledger. | Finish due diligence, request the exact production products and obtain approval for the planned data use. Follow the [bank checks below](#mastercard-and-other-bank-connections). |
 | **MX** | A developer inquiry was sent. Access to an approved Integration tenant remains unconfirmed. [The reader](MX_INTEGRATION.md) has simulated coverage. | Obtain Integration access and any IP allowlisting. Verify catalog entries against actual test account types, consent, freshness and price. Obtain separate production product approval before a pilot. |

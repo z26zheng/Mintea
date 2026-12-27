@@ -74,9 +74,10 @@ function fixture(endpoint, { environment = 'production', readerId = owner, setti
         attach_plaid_exchange: { phase: 'saved', saved_item_id: itemId },
         finish_saved_plaid_exchange: [{ phase: 'saved', saved_item_id: itemId }],
       };
-      assert.ok(Object.hasOwn(outcomes, name) || name === 'claim_plaid_pilot_link_v2' || name === 'claim_plaid_pilot_exchange_v2');
-      const reply = name === 'claim_plaid_pilot_link_v2' ? linkClaim :
-        name === 'claim_plaid_pilot_exchange_v2' ? exchangeClaim : { data: outcomes[name] };
+      const link = name === 'claim_plaid_pilot_link_v2' || name === 'claim_plaid_live_link_v3';
+      const exchange = name === 'claim_plaid_pilot_exchange_v2' || name === 'claim_plaid_live_exchange_v3';
+      assert.ok(Object.hasOwn(outcomes, name) || link || exchange);
+      const reply = link ? linkClaim : exchange ? exchangeClaim : { data: outcomes[name] };
       return Object.assign(Promise.resolve(reply), { single: async () => {
         if (claimDelay && name === 'claim_plaid_pilot_link_v2') await new Promise(resolve => setTimeout(resolve, claimDelay));
         return reply;
@@ -88,6 +89,7 @@ function fixture(endpoint, { environment = 'production', readerId = owner, setti
     '../_shared/plaid.ts': plaid,
     '../_shared/plaidEnrollment.ts': admission,
     '../_shared/plaidLinkCallback.ts': callbacks,
+    '../_shared/plaidAutomation.ts': { plaidAutomationSignal: async () => undefined },
     '../_shared/plaidSetup.ts': { finishPlaidSetup: async () => {
       setupCalls.push('setup');
       throw new Error('Missing synthetic provider keys');
@@ -156,6 +158,27 @@ test('Production Link waits for a positive budget claim and does not retry a los
   const lost = fixture('link-token', { settings: pilot, linkFailure: new Error('Synthetic reply lost') });
   assert.equal((await lost.send({})).status, 500);
   assert.deepEqual(lost.calls.map(({ name, path }) => name ?? path), ['claim_plaid_pilot_link_v2', '/link/token/create']);
+});
+
+test('paid Link requires its timed reservation without contacting the pilot route on denial', async t => {
+  t.mock.method(Date, 'now', () => linkClock);
+  const settings = { MINTEA_PLAID_PAID_CONNECT_ENABLED: 'true' };
+  const allowed = fixture('link-token', {
+    settings, linkClaim: timedClaim, linkReply: { link_token: linkToken, expiration: linkExpiration },
+  });
+  assert.equal((await allowed.send({})).status, 200);
+  assert.deepEqual(allowed.calls.map(({ name, path }) => name ?? path),
+    ['claim_plaid_live_link_v3', '/link/token/create', 'register_plaid_pilot_link']);
+  assert.equal(allowed.calls[0].args.p_allow_pilot, false);
+
+  for (const options of [
+    { settings },
+    { settings: { ...settings, ...pilot }, linkClaim: { data: { admitted: false } } },
+  ]) {
+    const denied = fixture('link-token', options);
+    assert.equal((await denied.send({})).status, 503);
+    assert.deepEqual(denied.calls.map(({ name }) => name), ['claim_plaid_live_link_v3']);
+  }
 });
 
 test('Production Link never dispatches with a missing, malformed or expired timed claim', async () => {

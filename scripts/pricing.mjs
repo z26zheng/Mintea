@@ -7,11 +7,16 @@ import {
   example, freeBankLimitsExample, freeExample, openingExample, validateOpening, validateScenario, validateFreeScenario,
   webCostExample, webRates,
 } from './pricing/households.mjs';
+import { operatingExample, projectOperations, applyOperations } from './pricing/operations.mjs';
 import { providerComparisonExample, compareProviderCosts } from './pricing/provider-comparison.mjs';
 import { checkConnectPilot, checkEconomics, checkFreeLaunch, reviewExample, freeReviewExample, scenarioId, freeScenarioId } from './pricing/decision.mjs';
 
-const usage = 'Use --example-connect and --check-connect to check the launch bundle. Use --example, --example-free, --example-web or --html. To compare bank feeds, use --example-providers and --report-providers. For optional live balance packs, use --example-refresh-pack and --report-refresh-pack. For web pricing research, pipe the private web scenario to --report-web. To combine Apple, Play and web, use --example-mix and --report-mix. To test separate channel assumptions, use --example-channel-downside and --report-channel-downside. With a private scenario on standard input, use --check, --check-opening, --report, --id, --html-input, --check-free, --report-free, or --id-free. To size free bank linking, use --example-free-bank-capacity and --report-free-bank-capacity. For a deployed free rollout, use --example-provider-budget, --example-enrollment, --example-receipt-budget, --sql-free-rollout, --id-free-rollout, --check-free-rollout or --report-free-rollout.';
+const usage = 'Use --example-operations and --report-operations to estimate shared infrastructure and overhead. Use --example-connect and --check-connect to check the launch bundle. For an initial checkout budget, use --example-connect-budget, --sql-connect-snapshot, --report-connect-budget, --id-connect-budget, or --sql-connect-budget with the privately approved fingerprint. Use --html-connect for the offline pilot calculator or --example, --example-free, --example-web or --html for comparisons. To compare bank feeds, use --example-providers and --report-providers. For optional live balance packs, use --example-refresh-pack and --report-refresh-pack. For web pricing research, pipe the private web scenario to --report-web. To combine Apple, Play and web, use --example-mix and --report-mix. To test separate channel assumptions, use --example-channel-downside and --report-channel-downside. With a private scenario on standard input, use --check, --check-opening, --report, --id, --html-input, --check-free, --report-free, or --id-free. To size free bank linking, use --example-free-bank-capacity and --report-free-bank-capacity. For a deployed free rollout, use --example-provider-budget, --example-enrollment, --example-receipt-budget, --sql-free-rollout, --id-free-rollout, --check-free-rollout or --report-free-rollout.';
+const renewalUsage = ' For renewal runway, use --example-connect-renewals, --sql-connect-renewals, --check-connect-renewals, or --sql-review-connect-renewals with the approved review ID.';
 const sample = { scenario: example, opening: openingExample, evidence: reviewExample };
+const connectDefaults = { ...example, ...connectPilot, lossesPct: 4, worstLossesPct: 4, extraSupportUsd: 0.25,
+  fixedUsd: 0, pendingCostsUsd: 0, otherProviderUsd: 0 };
+const connectExample = applyOperations(connectDefaults, operatingExample);
 
 async function readPrivateJson() {
   if (process.stdin.isTTY) throw new Error('Provide the private scenario through standard input.');
@@ -50,10 +55,12 @@ function html(scenario, custom, opening = openingExample) {
   // dates cannot be set here and the output cannot grant any entitlement.
   const code = [
     source('households.mjs'),
+    source('operations.mjs'),
     source('provider-comparison.mjs'),
     'const initial = ' + JSON.stringify(scenario) + ';',
     'const initialOpening = ' + JSON.stringify(opening) + ';',
     'const isCustom = ' + String(custom) + ';',
+    'const itemizeByDefault = ' + String(scenario === connectExample) + ';',
     source('calculator.js'),
   ].join('\n');
   const hash = createHash('sha256').update(code).digest('base64');
@@ -61,22 +68,92 @@ function html(scenario, custom, opening = openingExample) {
 }
 
 async function main() {
-  const [mode] = process.argv.slice(2);
-  if (process.argv.length !== 3) throw new Error(usage);
+  const [mode, approvedId, ...extra] = process.argv.slice(2);
+  if (extra.length || (['--sql-connect-budget', '--sql-review-connect-renewals'].includes(mode) ? !approvedId : approvedId !== undefined)) throw new Error(usage + renewalUsage);
   switch (mode) {
     case '--example':
       console.log(JSON.stringify(sample, null, 2));
       return;
+    case '--example-operations':
+      console.log(JSON.stringify({ households: example.households, paying: example.paying,
+        checkoutLimit: example.households, payoutLagMonths: example.payoutLagMonths, operations: operatingExample }, null, 2));
+      return;
+    case '--report-operations': {
+      const data = await readPrivateJson();
+      const fields = ['households', 'paying', 'checkoutLimit', 'payoutLagMonths', 'operations'];
+      if (!data || Object.keys(data).length !== fields.length || !fields.every(key => Object.hasOwn(data, key))) {
+        throw new Error('Enter only the inputs from the operating example.');
+      }
+      console.log(JSON.stringify(projectOperations(data.operations, data), null, 2));
+      return;
+    }
     case '--example-connect':
-      console.log(JSON.stringify({ ...sample, scenario: {
-        ...example, ...connectPilot, lossesPct: 4, worstLossesPct: 4, extraSupportUsd: 0.25,
-      } }, null, 2));
+      console.log(JSON.stringify({ ...sample, scenario: connectExample }, null, 2));
       return;
     case '--check-connect': {
       const { scenario, evidence, opening } = await privateInput();
       const decision = checkConnectPilot(scenario, evidence, new Date(), opening);
       console.log(JSON.stringify(decision, null, 2));
       process.exitCode = decision.connectCostPass ? 0 : 1;
+      return;
+    }
+    case '--example-connect-budget': {
+      const { connectBudgetExample } = await import('./pricing/connect-budget.mjs');
+      console.log(JSON.stringify(connectBudgetExample, null, 2));
+      return;
+    }
+    case '--sql-connect-snapshot': {
+      const { connectBudgetSnapshotSql } = await import('./pricing/connect-budget.mjs');
+      process.stdout.write(connectBudgetSnapshotSql());
+      return;
+    }
+    case '--example-connect-renewals': {
+      const { connectRenewalExample } = await import('./pricing/connect-renewals.mjs');
+      console.log(JSON.stringify(connectRenewalExample, null, 2));
+      return;
+    }
+    case '--sql-connect-renewals': {
+      const { connectRenewalSnapshotSql } = await import('./pricing/connect-renewals.mjs');
+      process.stdout.write(connectRenewalSnapshotSql());
+      return;
+    }
+    case '--sql-review-connect-renewals': {
+      const { connectRenewalReviewSql } = await import('./pricing/connect-renewals.mjs');
+      const result = connectRenewalReviewSql(await readPrivateJson(), approvedId);
+      if (!result.pass) {
+        console.error(JSON.stringify({ pass: false, blockers: result.blockers }));
+        process.exitCode = 1;
+        return;
+      }
+      process.stdout.write(result.sql);
+      return;
+    }
+    case '--check-connect-renewals': {
+      const { checkConnectRenewals } = await import('./pricing/connect-renewals.mjs');
+      const decision = checkConnectRenewals(await readPrivateJson());
+      console.log(JSON.stringify(decision, null, 2));
+      process.exitCode = decision.pass ? 0 : 1;
+      return;
+    }
+    case '--report-connect-budget':
+    case '--id-connect-budget':
+    case '--sql-connect-budget': {
+      const { checkConnectBudget, connectBudgetSql } = await import('./pricing/connect-budget.mjs');
+      const input = await readPrivateJson();
+      const result = mode === '--sql-connect-budget' ? connectBudgetSql(input, approvedId) : checkConnectBudget(input);
+      if (mode === '--report-connect-budget') {
+        const { pass, blockers, lateApprovalReserveRequiredUsd, runoff } = result;
+        console.log(JSON.stringify({ pass, blockers, lateApprovalReserveRequiredUsd, runoff }, null, 2));
+        process.exitCode = pass ? 0 : 1;
+        return;
+      }
+      if (!result.pass) {
+        console.error(JSON.stringify({ pass: false, blockers: result.blockers,
+          lateApprovalReserveRequiredUsd: result.lateApprovalReserveRequiredUsd }));
+        process.exitCode = 1;
+        return;
+      }
+      process.stdout.write(mode === '--id-connect-budget' ? result.id + '\n' : result.sql);
       return;
     }
     case '--example-providers':
@@ -227,6 +304,9 @@ async function main() {
       process.exitCode = result.economicsPass ? 0 : 1;
       return;
     }
+    case '--html-connect':
+      console.log(html(connectExample, false));
+      return;
     case '--html':
       console.log(html(example, false));
       return;
@@ -235,7 +315,7 @@ async function main() {
       console.log(html(scenario, true, opening));
       return;
     }
-    default: throw new Error(usage);
+    default: throw new Error(usage + renewalUsage);
   }
 }
 
@@ -243,6 +323,10 @@ main().catch(error => {
   const mode = process.argv[2];
   if (['--check-free-rollout', '--report-free-rollout', '--id-free-rollout'].includes(mode)) console.error('Invalid private free rollout input. See the pricing runbook.');
   else if (mode === '--sql-free-rollout') console.error('Could not prepare the free rollout snapshot query.');
-  else console.error(error.message);
+  else if (['--report-connect-budget', '--id-connect-budget', '--sql-connect-budget', '--sql-connect-snapshot'].includes(mode)) {
+    console.error('Could not prepare the initial Connect budget review. Check the private inputs and command arguments.');
+  } else if (['--sql-connect-renewals', '--check-connect-renewals', '--sql-review-connect-renewals'].includes(mode)) {
+    console.error('Could not prepare the private Connect renewal review. See docs/CONNECT_RENEWALS.md.');
+  } else console.error(error.message);
   process.exitCode = 2;
 });

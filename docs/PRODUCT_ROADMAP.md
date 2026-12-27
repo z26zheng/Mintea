@@ -12,7 +12,10 @@ The weekly check-in is the test. Can I tell what changed, whether I have room in
 
 Use the [household strategy and cost scenarios](CONNECT_STRATEGY.md) to
 decide whether the optional plan can launch. Keep sales off while evidence
-is missing. The release candidate must demonstrate these outcomes.
+is missing. The [billing implementation](CONNECT_BILLING.md) spans the
+shared household plan, Stripe web checkout, native App Store and Play
+purchases, and verified server-side bank access. The release candidate
+must demonstrate these outcomes.
 
 - Free households can import, budget, share and export without a card or bank login.
 - One purchase covers one household. All clients show the same verified
@@ -23,6 +26,20 @@ is missing. The release candidate must demonstrate these outcomes.
 - Run `--check-connect` with actual commitments, first-month exposure,
   measured demand and an approved cash reserve, then verify the agreed
   offer against [two closed months](PRICING_ACTUALS.md) before expansion.
+- Review [the opening budget](CONNECT_BILLING.md#approve-the-first-cohort)
+  for the exact households and provider windows. Include potential renewals
+  and late native approvals in [the daily review](CONNECT_RENEWALS.md).
+  Verify departure and [bank retirement](CONNECT_PLAID_RETIREMENT.md)
+  operations with new sales paused.
+
+**Current estimate for the proposed bundle.** At the illustrative rates,
+1,000 payers among 10,000 households produce $560.36 in monthly operating
+profit at expected use, a $610.03 loss under stress and a $1,410.03 loss
+under a simultaneous opening. The [operating budget](OPERATING_COSTS.md)
+includes commercial hosting, Supabase, delivery, security, staffing and overhead.
+The steady-state model needs 2,200 payers
+to meet both margin targets. Actual provider prices, store commissions
+and demand remain unverified. Keep sales closed.
 
 ## Release priority · Fund the free tier
 
@@ -36,6 +53,12 @@ logins with automatic transaction updates, cached balances and one completed
 balance check per UTC month. Compare demand for a second request and a third
 login before choosing an allowance. Keep existing purchases on their
 verified terms if a future offer changes.
+
+### Earlier one-attempt comparisons
+
+The figures below compare alternatives with the earlier cost assumptions.
+Use the [current two-attempt figures](CONNECT_STRATEGY.md#model-decisions)
+for the launch decision.
 
 Before choosing the price, [compare $4.49 with $4.99 monthly](roadmap/P14-pricing.md#test-a-lower-monthly-price)
 at the same $49.99 annual price and bank limits. At the example costs, the
@@ -54,8 +77,8 @@ selecting the channel and price. Keep checkout disabled during research.
 before offering a discount. At a fictional $250 of extra monthly expense,
 a 50% web share earns $74.14 less than stores alone. Preserving profit
 requires at least 71.08% on web if both billing periods have the same
-share. Check half the expected adoption, zero web sales and no paid
-sales. At 500 subscribers split evenly across web and stores, a full-use
+share. Check half the expected adoption, all-store and all-web sales, and
+no paid sales. At 500 subscribers split evenly across web and stores, a full-use
 28-day month would lose $477.91. Verify the timing of web fees before
 committing that cost.
 
@@ -63,8 +86,7 @@ Check [which households switch to web](roadmap/P14-pricing.md#which-subscribers-
 At $100 in example monthly web costs, a 50% web share could gain $75.86
 or lose $56.53 per month depending on the store mix left behind. Measure
 refunds, acquisition costs and turnover separately before offering a discount.
-Fund the costlier whole-household split, and check that the reserve also
-covers a full cohort that stays in the stores.
+Fund the costlier whole-household split and both routes at full capacity.
 
 Before selling Connect, [fund uncertain bank charges](roadmap/P14-pricing.md#fund-new-bank-connections).
 Verify both logins can be completed and confirm the cost of starting and
@@ -771,7 +793,7 @@ before release. Physical testing is deferred.
 | [P9 · Planning and usability](roadmap/P9-advanced-planning.md) | Linked sample decisions with Back and focus recovery, reduced-motion scrolling, web pages loaded on demand with per-page recovery, responsive navigation, sign-in return to requested pages, keyboard search and a skip link, Settings with private draft search and conflict review, a configurable Overview with a per-reader detail switch, first-day history guidance and dated changes by account, cash-flow bars and the 30-day bill total by currency, weekly review, purchase tests with a daily shortfall breakdown and alternative amounts and dates against a minimum cash balance, a before-payday low balance, manual pay dates, explicit forecast omissions and custom cash cushions, unlinked bills in Weekly review even without a matching account, five local scenarios, native shortcuts and launcher widgets | Inspect widget links and locked-app behavior on hardware and test with assistive technology |
 | [P10 · Currency](roadmap/P10-multi-currency.md) | Optional current and recent net worth in 25 display currencies with source-history links and separate changes for original balances, exchange rates and newly represented accounts | Hosted rate imports, longer history, freshness monitoring and a household planning currency |
 | [P11 · Notifications](roadmap/P11-notifications.md) | Recipient-specific alerts that reconcile bank corrections on splits, private preferences, in-app budget deadlines, weekly review reminders, optional email with signed bounce and complaint handling, and separately authorized native push | Hosted schedule, real delivery and suppression checks, and consent on physical devices |
-| [P14 · Pricing and profitability](roadmap/P14-pricing.md) | Free feature list, competitor prices, household proposal, cost simulator, rate ceilings and [actuals check](PRICING_ACTUALS.md) | Reconcile contracts, inventory, adoption, cash, cap enforcement and downside before launch |
+| [P14 · Pricing and profitability](roadmap/P14-pricing.md) | Free workflows, US pricing research, cost simulator, [checkout and bank limits](CONNECT_BILLING.md), opening and renewal funding checks | Commission the three channels, verify contracts, funding and adoption, then reconcile [actuals](PRICING_ACTUALS.md) before expansion |
 | [P12 · Billing infrastructure](roadmap/P12-subscriptions.md) and [P13 · Billing screens](roadmap/P13-subscription-experience.md) | Charging remains off | Verify entitlement, renewal, restore, cancellation and free access after lapse before enabling purchases |
 | [Credit center](CREDIT_CENTER.md) | Score guidance, private manual scores with an explicit date, bureau and model, confirmed bureau review dates, a private JSON export, an optional check-in calendar file and links to official U.S. reports, dispute, freeze and fraud resources. Enrolled testers can authorize one fictional report with MFA | Verify external Sandbox recovery and cleanup when available. Live reports, supplied scores and ongoing monitoring require provider and operational approval |
 

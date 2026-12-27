@@ -49,6 +49,7 @@ function fixture({ applied = true, expected = 2, updated = 1, realtime = true, c
       assert.equal(init?.method, 'POST');
       assert.equal(body.p_item_id, item.id);
       assert.equal(body.p_household_id, item.householdId);
+      if (path === 'read_plaid_automation_budget_v1') return Promise.resolve(Response.json(null));
       if (path === 'claim_plaid_production_balance' && productionClaim) {
         assert.deepEqual(Object.keys(body).sort(), ['p_household_id', 'p_item_id']);
         return Promise.resolve(productionClaim(init?.signal));
@@ -167,7 +168,8 @@ Deno.test('production uses cached balances when a paid reservation is denied, in
       assert.deepEqual(await refreshRealtimeBalancesIfDue(admin, { ...item, plaidEnvironment: 'production' }, now), {
         accountsUpdated: 1, refreshed: false, skipped: false, cachedOnly: true,
       });
-      assert.deepEqual(calls, ['claim_plaid_production_balance', 'begin_plaid_balance_observation', 'apply_plaid_balance_observation']);
+      assert.deepEqual(calls, ['claim_plaid_production_balance', 'begin_plaid_balance_observation',
+        'read_plaid_automation_budget_v1', 'apply_plaid_balance_observation']);
     }
   }, 'production');
   assert.equal(providerCalls, outcomes.length);
@@ -198,6 +200,7 @@ Deno.test('a timed-out reservation cannot dispatch even when a late reply grants
       const deadline = new AbortController();
       AbortSignal.timeout = (timeout) => {
         assert.equal(timeout, 3_000);
+        AbortSignal.timeout = originalTimeout;
         return deadline.signal;
       };
       const { admin, calls, writes } = fixture({ realtime: false, claim: !lateReply,
@@ -226,7 +229,7 @@ Deno.test('a timed-out reservation cannot dispatch even when a late reply grants
       assert.equal(readCount, lateReply ? 0 : 1);
       assert.equal(writes.length, lateReply ? 0 : 1);
       assert.deepEqual(calls, ['claim_plaid_production_balance', 'begin_plaid_balance_observation',
-        ...(lateReply ? [] : ['apply_plaid_balance_observation'])]);
+        ...(lateReply ? [] : ['read_plaid_automation_budget_v1', 'apply_plaid_balance_observation'])]);
     }
   } finally {
     AbortSignal.timeout = originalTimeout;
@@ -249,7 +252,8 @@ Deno.test('cached fallback propagates health outcomes with one guarded write and
         });
     }, 'production', () => Response.json({ error_code: code }, { status }));
     assert.equal(requestCount, 1);
-    assert.deepEqual(calls, ['claim_plaid_production_balance', 'begin_plaid_balance_observation', ...(update ? ['plaid_items'] : [])]);
+    assert.deepEqual(calls, ['claim_plaid_production_balance', 'begin_plaid_balance_observation',
+      'read_plaid_automation_budget_v1', ...(update ? ['plaid_items'] : [])]);
     assert.deepEqual(healthWrites, update ? [{ ...update, balance_health_started_at: null }] : []);
     assert.deepEqual(writes, []);
   }

@@ -1,8 +1,10 @@
 # Releasing Mintea
 
 Before public rollout, confirm the [free service budget and spending limits](roadmap/P14-pricing.md#release-criteria).
-Before charging, also verify the household economics check against current
-private evidence, the store products and the free experience after lapse.
+Before charging, follow the [Connect billing runbook](CONNECT_BILLING.md).
+Verify the opening economics against current private evidence, the store
+products and the free experience after lapse. Check [renewal funding](CONNECT_RENEWALS.md)
+with the reviewed households in scope and all server sales switches off.
 Before expanding a paid pilot, reconcile [two closed months](PRICING_ACTUALS.md)
 and review actual operating margin and cash movement separately.
 An economic pass cannot activate billing or unlock provider access.
@@ -15,9 +17,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261227230000` and the exact build
-revision on the schema and Edge Functions. A clean database has 304 migration
-records. A project with the [Family preview](#family-preview-history) has 307.
+The current candidate requires contract `20261228060000` and the exact build
+revision on the schema and Edge Functions. A clean database has 311 migration
+records. A project with the [Family preview](#family-preview-history) has 314.
 
 Track [each integration's production approval](PRODUCTION_INTEGRATIONS.md)
 separately from the release revision. A deployed worker can be disabled,
@@ -802,7 +804,30 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    an ordinary failure, and recovery after an abandoned lease. Confirm signed
    webhooks still use the existing automatic sync path and Production keeps
    serving cached balances.
-   Require `20261227230000` and a cleared deployment revision before
+   Apply the [Connect billing boundary](../supabase/migrations/20261228010000_connect_billing_boundary.sql)
+   and [paid bank admission guard](../supabase/migrations/20261228020000_guard_paid_plaid_connect.sql).
+   Keep `MINTEA_PLAID_PAID_CONNECT_ENABLED` unset through the worker rollout.
+   Verify Link, exchange, Refresh and signed webhooks against the new schema
+   before setting it to `true` for an approved rollout.
+   Rehearse checkout for an explicitly managed household with an enabled bank
+   policy, a reconciled provider window and enough audited global dispatch units
+   to fund every enabled paid window. The provider window includes carried
+   logins. Verify both Link and exchange recheck coverage, an expired plan pauses
+   Refresh and automatic sync, and an exact saved authorization can still attach.
+   Apply the [one-bank balance allowance](../supabase/migrations/20261228030000_connect_current_balance.sql)
+   and [first transaction history receipt](../supabase/migrations/20261228033000_record_plaid_initial_history.sql).
+   Verify a failed or incomplete read cannot count as a delivered balance.
+   Replaying an initial sync after an interrupted save must respect its cooldown.
+   Apply [billing departure recovery](../supabase/migrations/20261228040000_reconcile_connect_departures.sql)
+   and [paid Plaid retirement](../supabase/migrations/20261228050000_reconcile_lapsed_connect_plaid.sql).
+   Rehearse an interrupted closure, verified termination and safe reactivation.
+   Verify saved history survives and earlier bank connections stay untouched.
+   Apply [in-flight bank coverage checks](../supabase/migrations/20261228060000_fence_paid_plaid_automation.sql).
+   Revoke coverage during a sync. Verify no later page can be dispatched and
+   no staged bank update can commit. Follow the [billing runbook](CONNECT_BILLING.md)
+   for separate storefront, provider, cost and operations checks. All sales
+   stay disabled through deployment.
+   Require `20261228060000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -1014,10 +1039,10 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    delivery require separate checks. [Export verification](../scripts/check-client-export.mjs)
 
    The readiness probe checks the anonymous version RPC before and after
-   all 17 Edge preflights. The push scheduler and email feedback handler
+   all 20 Edge preflights. The push scheduler and email feedback handler
    return the release header on an empty response without reading credentials,
    processing an event or sending anything. Each result must equal
-   `20261227230000@<full commit SHA>` for the exact build.
+   `20261228060000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait

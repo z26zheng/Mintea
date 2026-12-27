@@ -155,6 +155,7 @@ function setup(platform = 'web') {
       Button: (props) => { buttons.set(props.label, props); return props.label; },
       ErrorNotice: ({ message }) => message, Card: pass, DecorativeIcon: empty, Divider: empty, Skeleton: empty,
     },
+    './HouseholdPlanSettings': { HouseholdPlanSettings: empty },
     './SettingsLinks': { SettingsDisclosure: ({ label, expanded, children, ...props }) => {
       screen.disclosures.push(label);
       screen.disclosureControls.set(label, props);

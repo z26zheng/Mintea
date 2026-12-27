@@ -304,6 +304,25 @@ function routeAcquisitionCash(paid, webPayers, periods, store, web) {
   };
 }
 
+function maximumRouteCash(paid, periods, storeRate, webRate, cashAt) {
+  const gcd = (a, b) => {
+    while (b > 0n) [a, b] = [b, a % b];
+    return a;
+  };
+  // The replacement roundings repeat at this interval. Between allocations
+  // with the same remainder, acquired starts change linearly and operating
+  // cash is the higher of two linear costs. Only check the ends of each run.
+  const interval = basis / gcd(gcd(basis, periods * storeRate), periods * webRate);
+  let required = max(cashAt(0n), cashAt(paid));
+  const lastMixed = paid - 1n;
+  for (let first = 1n; first <= min(lastMixed, interval); first++) {
+    const last = first + (lastMixed - first) / interval * interval;
+    required = max(required, cashAt(first));
+    if (last !== first) required = max(required, cashAt(last));
+  }
+  return required;
+}
+
 function blendedBilling(input, web, { fullUse, cadence, annual, monthlyTicket, annualTicket,
   monthlyWebTicket, annualWebTicket, monthlyWebFee, annualWebFee }) {
   const appleFee = pct(input.iosFeePct);
@@ -343,12 +362,14 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
   const webLife = profile ? BigInt(fullUse ?
     Math.min(profile.webRetainedMonths, stressPolicy.retainedMonths) : profile.webRetainedMonths) : 1n;
   // An opening can earn less service against the same provider bill.
-  // Expected earnings use a share of a normal month. The downside
-  // uses the longest supported terms, including a clock change.
+  // Connect budgets both provider attempts and the longest verified store
+  // terms. Earlier allowance comparisons retain their calendar-term example.
   const days = BigInt(earnedDays);
   const hours = days * 24n;
-  const monthHours = 31n * 24n + 1n;
-  const yearHours = 366n * 24n + 1n;
+  const connectTerms = input.includedCalls === connectPilot.includedCalls &&
+    input.monthlyBillableCallsCap >= connectPilot.monthlyBillableCallsCap;
+  const monthHours = connectTerms ? 33n * 24n : 31n * 24n + 1n;
+  const yearHours = connectTerms ? 368n * 24n : 366n * 24n + 1n;
   // Exact across term length, commissions, payer mix, unit quantities and
   // acquisition amortization. Convert only for display.
   const serviceScale = shortMonth ? monthHours * yearHours : earnedDays === 28 ? 1n : 28n;
@@ -469,14 +490,14 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
   const otherStartCost = webWeight === 0n ? startCost :
     webWeight === channelWeight ? webStartCost : max(startCost, webStartCost);
   const upfrontCash = dollars(input.pendingCostsUsd) + dollars(web?.setupUsd ?? 0) + advances;
-  const launchAt = webPayers => {
+  const launchAt = (webPayers, additionalStartCost = otherStartCost) => {
     const { replacementStarts, acquisitionCash } = separateAcquisition ?
       routeAcquisitionCash(paid, webPayers, replacementPeriods, { startCost, replacementRate },
         { startCost: webStartCost, replacementRate: webReplacementRate }) :
       { replacementStarts: commonReplacements, acquisitionCash: (paid + commonReplacements) * startCost };
     const fullUsageCost = sharedFullUsageCost + webPayers * webService;
     const fundedStarts = replacementStarts + otherStarts;
-    const launchAcquisition = acquisitionCash + otherStarts * otherStartCost;
+    const launchAcquisition = acquisitionCash + otherStarts * additionalStartCost;
     const launchReserve = reservePeriods * max(noSalesCost, fullUsageCost) + launchAcquisition + upfrontCash;
     return { fullUsageCost, fundedStarts, launchAcquisition, launchReserve };
   };
@@ -488,6 +509,18 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
   const { fullUsageCost, fundedStarts, launchAcquisition, launchReserve } = lower.launchReserve > upper.launchReserve ||
     (lower.launchReserve === upper.launchReserve && lower.fundedStarts > upper.fundedStarts) ? lower : upper;
   const funded = dollars(input.reserveBudgetUsd);
+  const fundingDollars = amount => Number(ceil(amount, scale / basis)) / Number(basis);
+  function fundingForAnyChannelMix() {
+    // Additional starts may use either route, even if the first cohort did
+    // not. Without distinct acquisition schedules, all-web is most costly.
+    const cashAt = count => launchAt(count, max(startCost, webStartCost)).launchReserve;
+    const required = separateAcquisition ?
+      maximumRouteCash(paid, replacementPeriods, replacementRate, webReplacementRate, cashAt) : cashAt(paid);
+    return {
+      requiredUsd: fundingDollars(required), shortfallUsd: fundingDollars(max(0n, required - funded)),
+      covered: funded >= required,
+    };
+  }
   const result = {
     grossUsd: display(revenue), storeUsd: display(stores * paid),
     reserveUsd: display(losses * paid), netUsd: display(net * paid),
@@ -540,10 +573,9 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
       max(forecastAcquisition * divisor, startCost * replacementStarts * factor);
     return projected * room * divisor >= comparedExpenses * basis * rateScale * period * priceScale;
   }
-  return { result, profit, scale, display, thresholds, supportsPaidService, channels, webWeight,
+  return { result, profit, scale, display, thresholds, supportsPaidService, channels, webWeight, fundingForAnyChannelMix,
     // Rates can require fractions of a cent. Keep the budget's precision.
-    fundingUsd: Number(ceil(launchReserve, scale / basis)) / Number(basis),
-    fundingGapUsd: Number(ceil(max(0n, launchReserve - funded), scale / basis)) / Number(basis),
+    fundingUsd: fundingDollars(launchReserve), fundingGapUsd: fundingDollars(max(0n, launchReserve - funded)),
   };
 }
 
@@ -730,6 +762,19 @@ export function replacementCapacity(input) {
     fundedLimitPct: funded === null ? null : funded / 100 };
 }
 
+export function runoffAssumptions(scenario) {
+  validateScenario(scenario);
+  // The initial sales window is shorter than a sold annual term. Unused
+  // authorizations are not a replacement cohort after that window closes.
+  // Stress the sold annual term or longer payout runway using the reviewed
+  // monthly replacement assumption as attrition, rounded down once.
+  const months = Math.max(12, scenario.payoutLagMonths);
+  const basis = 10_000n;
+  const surviving = basis - BigInt(Math.round(scenario.monthlyReplacementPct * 100));
+  const paying = Number(BigInt(scenario.paying) * surviving ** BigInt(months) / basis ** BigInt(months));
+  return { months, monthlyAttritionPct: scenario.monthlyReplacementPct, paying };
+}
+
 // Every new Link and its exchange can represent two independent provider
 // charges until reliable evidence says otherwise. Measure the most extra
 // exposure affordable across the entire service. This is a cost bound,
@@ -771,12 +816,12 @@ export function connectionCapacity(input, openingInputs) {
     unsettledItemCap: Math.max(input.unsettledItemCap, requiredOpeningCap(paying)),
   });
   const openingBase = current => scenario(current, { earnedDays });
-  const openingStress = current => stressModel(current, undefined, undefined, earnedDays).result;
-  const openingMeets = current => openingBase(current).meetsTarget && openingStress(current).meetsTarget;
+  const openingStress = current => stressModel(current, undefined, undefined, earnedDays);
+  const openingMeets = current => openingBase(current).meetsTarget && openingStress(current).result.meetsTarget;
   const allNew = opening(input.paying);
   const allNewCap = allNew.unsettledItemCap;
   const base = openingBase(allNew);
-  const stress = openingStress(allNew);
+  const { result: stress, profit: stressProfit, scale: stressScale } = openingStress(allNew);
   // An ordinary threshold holds the number of unresolved charges fixed.
   // An opening has one more possible charge for EACH new billed login.
   // The provider floors and the entered cap are maxima of linear costs.
@@ -801,6 +846,7 @@ export function connectionCapacity(input, openingInputs) {
     openingAssumptions, earnedDays, openingRequiredItemCap: requiredOpeningCap(input.paying),
     allNewMinimum: minimum, allNewBaseProfitUsd: base.profitUsd, allNewBaseMarginPct: base.marginPct,
     allNewStressProfitUsd: stress.profitUsd, allNewStressMarginPct: stress.marginPct,
+    allNewStressLossFundingUsd: Number(ceil(max(0n, -stressProfit), stressScale / 100n)) / 100,
     allNewReserveUsd: stress.launchReserveUsd, allNewMeetsMargins: base.meetsTarget && stress.meetsTarget,
     allNewStressMeetsTarget: stress.meetsTarget,
     allNewReserveCovered: stress.reserveCovered, allNewRateCeilingUsd: bankRateCeiling(allNew, 'itemUsd', openingMeets),
@@ -1213,12 +1259,17 @@ function compareMixedPricing(input, options, overrides) {
   const paid = BigInt(input.paying);
   const half = Math.floor(plan.paying / 2);
   const withoutWebSales = { ...web, mix: { ...mix, monthlyWebPct: 0, annualWebPct: 0 } };
-  // At full capacity buyers can all choose stores while web bills stay due.
-  // Before payouts, store acquisition and service costs are cadence-independent.
+  const withoutStoreSales = { ...web, mix: { ...mix, monthlyWebPct: 100, annualWebPct: 100 } };
+  // Buyers can all choose either route while fixed web bills stay due.
+  // Before payouts, acquisition and service costs are cadence-independent.
   const allStore = scenarioModel(plan, { web: withoutWebSales });
-  const allStoreFunding = {
-    requiredUsd: allStore.fundingUsd, shortfallUsd: allStore.fundingGapUsd, covered: allStore.result.reserveCovered,
-  };
+  const allWeb = scenarioModel(plan, { web: withoutStoreSales });
+  const endpointFunding = model => ({
+    requiredUsd: model.fundingUsd, shortfallUsd: model.fundingGapUsd, covered: model.result.reserveCovered,
+  });
+  const allStoreFunding = endpointFunding(allStore);
+  const allWebFunding = endpointFunding(allWeb);
+  const funding = base.fundingForAnyChannelMix();
   const mixedFundingUsd = Math.max(...mixedModels.map(model => model.fundingUsd));
   const mixedFundingGapUsd = Math.max(...mixedModels.map(model => model.fundingGapUsd));
   const mixedReserveCovered = outcomes.every(result => result.reserveCovered);
@@ -1257,15 +1308,13 @@ function compareMixedPricing(input, options, overrides) {
       meetsStressMargin: monthly.result.meetsTarget && annual.result.meetsTarget,
       profitChangeUsd: base.display(change), preservesStoreProfit: input.paying ? change >= 0n : null,
     },
-    funding: {
-      requiredUsd: Math.max(mixedFundingUsd, allStoreFunding.requiredUsd),
-      shortfallUsd: Math.max(mixedFundingGapUsd, allStoreFunding.shortfallUsd),
-      covered: mixedReserveCovered && allStoreFunding.covered,
-    },
+    funding,
     downside: {
       halfAdoption: mixedDemandCase({ ...alternative, paying: half }, web),
       noWebSales: { ...mixedDemandCase(plan, withoutWebSales, allStore), funding: allStoreFunding },
+      allWebSales: { ...mixedDemandCase(plan, withoutStoreSales, allWeb), funding: allWebFunding },
       halfAdoptionNoWebSales: mixedDemandCase({ ...plan, paying: half }, withoutWebSales),
+      halfAdoptionAllWebSales: mixedDemandCase({ ...plan, paying: half }, withoutStoreSales),
     },
     firstWebFeesUsd: {
       expected: firstWebFees(base, web, paid),

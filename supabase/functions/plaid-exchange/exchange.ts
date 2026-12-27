@@ -1,6 +1,6 @@
 import { HttpError } from '../_shared/http.ts';
 import { PlaidApiError, PlaidDispatchWindowClosed, preparePlaidRequest } from '../_shared/plaid.ts';
-import { permitsNewPlaidEnrollment, plaidDispatchBefore, PlaidEnrollmentPaused } from '../_shared/plaidEnrollment.ts';
+import { permitsNewPlaidEnrollment, permitsPaidPlaidEnrollment, plaidDispatchBefore, PlaidEnrollmentPaused } from '../_shared/plaidEnrollment.ts';
 import type { PlaidEnvironment } from '../_shared/plaidEnvironment.ts';
 import type { SupabaseClient } from '../_shared/supabase.ts';
 import { persistExchangedGrant, type ProviderGrant } from './persist.ts';
@@ -48,6 +48,7 @@ export async function beginOrResumeExchange(
     checkOnce = false,
     prepare = preparePlaidRequest<ProviderGrant>,
     permitsEnrollment = permitsNewPlaidEnrollment,
+    permitsPaidEnrollment = permitsPaidPlaidEnrollment,
     waitForConfirmation = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)),
   } = {},
 ) {
@@ -79,10 +80,14 @@ export async function beginOrResumeExchange(
     const delays = [250, 500, 1000, 2000, 3000];
     for (let index = 0; ; index++) {
       if (signal.aborted) throw stopped();
-      if (!permitsEnrollment(scope.p_environment, scope.p_owner_id)) throw new PlaidEnrollmentPaused();
+      const allowPilot = permitsEnrollment(scope.p_environment, scope.p_owner_id);
+      const allowPaid = permitsPaidEnrollment(scope.p_environment);
+      if (!allowPilot && !allowPaid) throw new PlaidEnrollmentPaused();
       const claimStartedAt = performance.now();
-      const { data: reserved, error } = await admin.rpc('claim_plaid_pilot_exchange_v2', args)
-        .single<Claim & { dispatch_budget_ms: number | null }>();
+      const request = allowPaid
+        ? admin.rpc('claim_plaid_live_exchange_v3', { ...args, p_allow_pilot: allowPilot })
+        : admin.rpc('claim_plaid_pilot_exchange_v2', args);
+      const { data: reserved, error } = await request.single<Claim & { dispatch_budget_ms: number | null }>();
       if (error || !reserved || reserved.phase === 'paused') throw new PlaidEnrollmentPaused();
       if (reserved.phase === 'pending') {
         if (signal.aborted) throw stopped();

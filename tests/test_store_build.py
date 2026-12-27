@@ -177,6 +177,15 @@ class TestStoreBuild(unittest.TestCase):
             with self.subTest(message=message), self.assertRaisesRegex(SystemExit, message):
                 check(manifest, BUILD)
 
+    def test_play_billing_permission_is_required_when_configured(self):
+        check = script["check_android_manifest"]
+        billing = '<uses-permission android:name="com.android.vending.BILLING"/>'
+        check(android_manifest(permission=billing), BUILD)
+        check(android_manifest(permission=billing), BUILD, billing=True)
+        for permission in ("", billing.replace("/>", ' android:maxSdkVersion="32"/>')):
+            with self.subTest(permission=permission), self.assertRaisesRegex(SystemExit, "Play Billing permission"):
+                check(android_manifest(permission=permission), BUILD, billing=True)
+
     def test_android_requires_an_exported_launcher_with_the_browser_callback(self):
         check = script["check_android_manifest"]
         check(android_manifest(activity=android_activity(name=f"{PACKAGE}.MainActivity"),
@@ -244,7 +253,7 @@ class TestStoreBuild(unittest.TestCase):
 
             with patch.dict(os.environ, {"MINTEA_ANDROID_UPLOAD_SHA256": "a" * 64}, clear=True), patch.dict(check.__globals__, {
                 "run": run, "runpy": SimpleNamespace(run_path=read_receipt_or_manifest),
-                "check_bundle": lambda data, url, key: self.assertEqual(data, b"fixture"),
+                "check_bundle": lambda data, url, key, target: self.assertEqual((data, target), (b"fixture", "android")),
             }):
                 write_bundle({"scheme": APP["scheme"]})
                 check(bundle, bundletool, BUILD, "https://example.test", "fixture")
@@ -328,7 +337,28 @@ class TestStoreBuild(unittest.TestCase):
             with self.subTest(message=message), self.assertRaisesRegex(SystemExit, message):
                 check(strings, url, key)
         with self.assertRaisesRegex(SystemExit, "Hermes"):
-            script["check_bundle"](b"plain bundle", url, key)
+            script["check_bundle"](b"plain bundle", url, key, "ios")
+
+    def test_bundle_revenuecat_key_matches_the_reviewed_platform(self):
+        check = script["check_native_billing_strings"]
+        for platform, name, key in (
+            ("ios", "EXPO_PUBLIC_REVENUECAT_IOS_KEY", "appl_mintea_fixture"),
+            ("android", "EXPO_PUBLIC_REVENUECAT_ANDROID_KEY", "goog_mintea_fixture"),
+        ):
+            with self.subTest(platform=platform):
+                self.assertFalse(check({b"unrelated"}, platform, {}))
+                self.assertFalse(check({b"unrelated"}, platform, {"EXPO_PUBLIC_MINTEA_CONNECT": "true"}))
+                self.assertTrue(check({key.encode()}, platform, {name: key}))
+                for strings, env in (
+                    (set(), {name: key}),
+                    ({key.encode()}, {}),
+                    ({(key + "_other").encode()}, {name: key}),
+                    ({key.encode(), (key + "_other").encode()}, {name: key}),
+                ):
+                    with self.assertRaisesRegex(SystemExit, "does not match"):
+                        check(strings, platform, env)
+                with self.assertRaisesRegex(SystemExit, "public app key"):
+                    check(set(), platform, {name: "sk_fixture"})
 
     def test_ios_checks_the_bundle_id_version_settings_and_usage(self):
         check = script["check_ios_info"]

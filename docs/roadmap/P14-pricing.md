@@ -17,6 +17,10 @@ before expanding paid access.
 
 ## Launch bundle and comparison scenarios
 
+Refresh any opening review recorded before the full-attempt model. Its older
+review ID no longer passes. Recheck both the subscriber threshold and the
+bank rate ceiling with the entire attempt allowance.
+
 Use [the household strategy](../CONNECT_STRATEGY.md) and `--example-connect`
 for the candidate sold on web, iOS and Android. It budgets **two provider
 attempts for one delivered check**. `--check-connect` requires matching terms,
@@ -24,6 +28,30 @@ verified opening cost inputs and cash. The earlier one-attempt scenarios below
 remain useful benchmarks. Their results alone cannot clear the release.
 Compare [additional providers](../CONNECT_STRATEGY.md#when-does-a-second-connector-help)
 and [refresh packs](../CONNECT_STRATEGY.md#why-skip-refresh-bundles) separately.
+
+At 10,000 households and 1,000 payers, the current illustrative offer
+earns $560.36 per month at expected use and loses $610.03 at full
+use under stress. A simultaneous opening loses $1,410.03. The steady-state
+model requires 2,200 payers for both margins. These are modeled outcomes.
+No public competitor price establishes Mintea's private cost.
+Check the [full assumptions](../CONNECT_STRATEGY.md#model-decisions).
+
+**Infrastructure and operating expenses are a release dependency.** The
+[operating worksheet](../OPERATING_COSTS.md) estimates $945.33 in a
+typical month and reserves $1,067.06 in a busy month. It covers Vercel
+Pro, Supabase compute, storage, egress, email, monitoring, mobile builds,
+annual store fees, security, insurance and maintenance labor. Verify the
+rate card, actual invoices and load-test capacity before admitting anyone.
+Use `--example-operations` and `--report-operations` to review the workload
+separately. The Connect approval digest covers the worksheet and references
+to the supporting evidence. Recheck after any tier or usage change.
+Older comparison examples with $600 flat overhead remain historical
+benchmarks. Use the current Connect calculation to decide whether to launch.
+
+The server and three clients implement the guarded household offer.
+[Payment setup](../CONNECT_BILLING.md) still requires commercial access,
+signed store verification, a real cost review and reconciled funding.
+Free remains the default.
 
 ## What a household gets
 
@@ -81,9 +109,10 @@ fall and the two margin tests still pass. Recheck adoption at that price.
 Before adding a fourth bank slot, rerun the model with four billed logins
 and include any same-month replacements allowed on top of those four.
 
-**Choose a single offer before taking payment.** With the illustrative
-costs, two logins and one live request clear both margin tests at 10%
-adoption. Compare that with two requests and with a third bank login.
+**Choose a single offer before taking payment.** The earlier one-attempt
+example cleared both margin tests at 10% adoption. With a second attempt
+and support costs the proposed bundle misses the stress margin at that
+same adoption. Compare that with two requests and with a third bank login.
 Both upgrades need better rates or more paying households. Measure how many
 households can connect the banks they actually need and whether they
 keep paying. Preserve the terms already purchased. If no offer can fund the free service, keep
@@ -193,12 +222,18 @@ after checking the new inputs.
 ```sh
 umask 077
 mkdir -p .artifacts
-node scripts/pricing.mjs --html > .artifacts/household-pricing.html
+node scripts/pricing.mjs --html-connect > .artifacts/household-pricing.html
 node --test tests/householdPricing.test.mjs tests/webPricing.test.mjs tests/blendedChannels.test.mjs
 ```
 
+The Connect example includes two billed attempts for one delivered check.
+Its opening table adds a separate provision for late store approvals. It
+assumes one possible checkout per projected subscriber. Use the full approved
+checkout limit for a real launch. The older `--html` and `--example` commands
+retain the one-attempt comparison.
+
 For real assumptions, set `PLAN` to a private file **outside** source
-control, shared folders and CI. Start from `node scripts/pricing.mjs --example`
+control, shared folders and CI. Start from `node scripts/pricing.mjs --example-connect`
 and replace all illustrative inputs. No account identifiers or credentials
 belong in the scenario. Store provider agreements separately. A custom HTML
 file embeds its starting assumptions. Keep the file and reports private.
@@ -258,10 +293,11 @@ The calculator and `--report` show which monthly and annual prices meet
 both targets. Test one price at a time. Each range holds the other price
 fixed and keeps a genuine annual discount. Changing both requires a new run.
 Require **20% expected operating margin** or a higher chosen target. Require
-**5% in a 28-day month at full use**. Compare 672 hours of earnings
-across the longest monthly and annual terms, allowing one extra hour for
-a clock change. Take the lower of the monthly price × 672/745 and the annual
-price × 672/8,785. Charge the full provider bill, the higher store fee and
+**5% in a 28-day month at full use**. For Connect, take the lower of the
+monthly price × 28/33 and annual price × 28/368, using the longest terms
+accepted by store verification. Earlier allowance comparisons used
+calendar terms with one extra hour for a clock change, or monthly price ×
+672/745 and annual price × 672/8,785. Charge the full provider bill, the higher store fee and
 the higher deduction rate. Use 12 paid months or the entered lifetime if shorter. A shorter
 lifetime raises monthly acquisition costs. A safety margin reduces exposure
 to invoice corrections and support costs. These are proposed business
@@ -473,6 +509,7 @@ stores, expected monthly profit turns into a $126.29 loss. In the short
 month at full use, the loss is $477.91. If all 500 pay in stores while
 the web cost stays, that loss rises to $630.65. The calculator tests these
 cases automatically, rounding half adoption down to whole households.
+It also tests the entire cohort and the half-adoption cohort on the web.
 Keep $10,720 funded if the service still promises capacity for 1,000
 subscribers.
 
@@ -486,13 +523,19 @@ the benefit, in which case the calculator shows a maximum share.
 Check expected profit, both margins and cash separately. The full-use cases
 test all monthly or all annual at the corresponding entered web share and
 higher commission for remaining store sales. Fund the highest reserve across
-the forecast, full use and all-store sales at the full subscriber count.
-The all-store case keeps committed web setup and overhead and uses the store
-acquisition and replacement costs. The profit forecast can use fractional
+the forecast, full use, all-store sales and all-web sales at the full
+subscriber count. Both endpoints keep committed web setup and overhead
+and use their route's acquisition, replacement and per-subscriber costs.
+The profit forecast can use fractional
 households. For cash, test both adjacent whole-household allocations with
 their own service and acquisition costs. At the example rates, 1,001 subscribers
 with a 50% web share and $0.50 extra service cost per web buyer need $10,728.47
-in cash. The allocation with 501 web buyers sets that target.
+for that mix. The 501-web-buyer allocation sets the mix amount. Fund
+$11,478.47 because all 1,001 buyers can choose web.
+When buyers choose the channel, fund the most expensive whole-household
+allocation, including mixes between the endpoints. Replacement starts round
+up separately on routes with different acquisition rates. Reserve other
+unallocated starts at the more expensive route.
 The cash target rounds up to the nearest $0.0001 the budget accepts. Review
 the zero-sales costs before committing to a channel. Free rollout uses its
 [own caps and inventory](#fund-the-free-launch).
@@ -834,6 +877,27 @@ cohort fits. A missing ceiling means it fails even with no replacements.
 These percentages measure acquisition costs only. They assume the same
 service time and fees. Validate retention and pricing separately.
 
+**What if we cannot replace subscribers?** Each new purchase uses a place
+in the initial checkout budget. A cancellation does not return it. Once
+the approved sales window closes, an unused place cannot generate a sale.
+The initial budget now tests how many households would still pay if the
+monthly replacement percentage became attrition with no replacement revenue.
+It compounds for the longer of 12 months or the modeled payout delay, then
+rounds down once. It retains the reviewed costs and tests the remaining
+count against both billing cadences at the highest applicable fees. Annual
+earnings at this lower count test a possible future sales mix. Existing
+annual customers retain their service through expiry.
+
+For example, 1,500 paying households at 10% monthly attrition fall to 423
+after 12 months. At 2%, 1,177 remain. In a separate 10,000-household test
+using **$600 historical overhead**, $0.25 per login, $0.08 per call,
+15% store fees, $4 acquisition, 4% deductions, $0.25 additional support
+under stress and 3,000 possible extra billed logins, the 10% case fails
+both cadence checks. The 2% case passes at that lower overhead. The
+[current $1,067.06 budget](../CONNECT_STRATEGY.md#model-decisions) fails
+at 2% even at a $0.20 login fee. Review this result with
+`--report-connect-budget` and obtain a fresh v6 budget digest. See [first cohort approval](../CONNECT_BILLING.md#approve-the-first-cohort).
+
 For cash, count the initial starts, the other starts entered and the higher
 of the recurring forecast across later months and the
 [observed replacement pace](../PRICING_ACTUALS.md#match-the-forecast-before-expansion)
@@ -1038,7 +1102,18 @@ private review. Require this in addition to release and deployment checks.
    Verify free use, consent, receipt validation, restore, refund, downgrade,
    revocation and deletion on web and signed store clients. Block enrollment
    first during a cost incident. Preserve cleanup, recovery and free work.
-5. Before wider release, run the [combined forecast and closed-month check](../PRICING_ACTUALS.md#match-the-forecast-before-expansion)
+5. For the first sale, follow the [initial budget procedure](../CONNECT_BILLING.md#approve-the-first-cohort).
+   Check the exact provider windows, household cap and both paid attempts.
+   Fund late approvals separately within available cash. Recheck
+   [renewal funding](../CONNECT_RENEWALS.md) daily, including possible
+   switches to annual terms. Match the original private budget and verify
+   cash for every invoice month through the longest commitment plus lead
+   time. Include old syncing households and every overlapping UTC quota
+   month. Price [support, acquisition, response and advance costs](../OPERATING_COSTS.md#costs-that-can-change-the-decision)
+   before launch. Reconcile every pending payment by source. Confirm the
+   departure and bank retirement reviews remain current before accepting
+   another purchase.
+6. Before wider release, run the [combined forecast and closed-month check](../PRICING_ACTUALS.md#match-the-forecast-before-expansion)
    with `node scripts/pricing-actuals.mjs --check-rollout`.
    Match the price, concurrent and monthly login limits, replacement
    policy and live request limits to the offer being expanded. Start a

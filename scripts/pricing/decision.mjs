@@ -29,8 +29,8 @@ function idFor(input, model) {
 export function scenarioId(input, opening) {
   const scenario = validateScenario(input);
   const { minimumPaidServiceDays, otherUnsettledItems } = validateOpening(opening);
-  return minimumPaidServiceDays === null && otherUnsettledItems === null ? idFor(scenario, 'household-plan-11') :
-    idFor({ ...scenario, minimumPaidServiceDays, otherUnsettledItems }, 'household-plan-opening-1');
+  return minimumPaidServiceDays === null && otherUnsettledItems === null ? idFor(scenario, 'household-plan-12') :
+    idFor({ ...scenario, minimumPaidServiceDays, otherUnsettledItems }, 'household-plan-opening-3');
 }
 
 export function freeScenarioId(input) {

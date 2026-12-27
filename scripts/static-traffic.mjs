@@ -16,6 +16,7 @@ const pages = new Map([
   ['home', ['static/resources/home.html', '/']],
   ['help', ['static/resources/help.html', '/help']],
   ['privacy', ['static/resources/privacy.html', '/privacy']],
+  ['terms', ['static/resources/terms.html', '/terms']],
   ['delete-account', ['static/resources/delete-account.html', '/delete-account']],
   ['app', ['index.html', '/accounts']],
 ]);
@@ -25,7 +26,7 @@ const maxAssetBytes = 25 * 1024 * 1024;
 
 function publicFile(file) {
   return ['index.html', '404.html', 'favicon.ico', 'og.png', appleAssociation].includes(file) ||
-    /^static\/resources\/(?:home|help|privacy|delete-account)\.html$/.test(file) ||
+    /^static\/resources\/(?:home|help|privacy|terms|delete-account)\.html$/.test(file) ||
     /^_expo\/static\/(?:css\/[^/]+\.css|js\/web\/[^/]+\.js)$/.test(file) ||
     /^assets\/.+\.(?:png|jpe?g|gif|webp|svg|woff2?|ttf|otf)$/.test(file) ||
     /^static\/landing\/[^/]+\.(?:webp|glb)$/.test(file) ||
@@ -150,7 +151,7 @@ function estimateProfile(files, measurements, budget, visits) {
 }
 
 export function estimateStaticTraffic(directory, { page = 'home', publishes = 0, reservedCredits = 0, visits = null } = {}) {
-  if (!pages.has(page)) throw new Error('Choose home, app, help, privacy or delete-account.');
+  if (!pages.has(page)) throw new Error('Choose home, app, help, privacy, terms or delete-account.');
   if (!Number.isSafeInteger(publishes) || publishes < 0 || publishes > 1_000_000) throw new Error('Use a whole production publish count from 0 to 1000000.');
   if (!Number.isFinite(reservedCredits) || reservedCredits < 0 || reservedCredits > 1_000_000 ||
       Number(reservedCredits.toFixed(2)) !== reservedCredits) throw new Error('Use reserved credits from 0 to 1000000 with at most two decimal places.');

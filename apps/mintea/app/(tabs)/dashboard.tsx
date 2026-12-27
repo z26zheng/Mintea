@@ -944,6 +944,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
             : 'Couldn’t reload accounts from Mintea.'} onRetry={retry} /> : null}
           {details ? <><PlaidConnectionFeedback /><RefreshFeedback state={sync} /></>
             : syncingBanks || sync.notice?.kind === 'deferred' ? <RefreshFeedback state={sync} />
+            : sync.notice?.kind === 'paused' ? <ErrorNotice message="Bank refresh is paused." />
             : sync.notice?.severity === 'warning' ? <ErrorNotice message="Bank activity may be out of date." onRetry={refresh} /> : null}
           {details && !chartVisible && (currencies.length > 1 || currency !== 'USD') ? (
             <View className="mb-4 flex-row flex-wrap items-center gap-2">

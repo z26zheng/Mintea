@@ -34,7 +34,7 @@ async function completeInitialSync(caller: Caller, itemId: string, environment: 
     const context = { id: itemId, householdId, accessToken, plaidEnvironment: environment, cursor: null };
     if (item.setup_pending) {
       const setup = await finishPlaidSetup(admin, { ...context, ownerId }, signal);
-      if (setup.setup_pending || signal.aborted) return;
+      if (setup.setup_pending || signal?.aborted) return;
     }
     const sync = await syncTransactions(admin, context, signal);
     succeeded = (sync.applied || sync.superseded) && !sync.historyPending && !sync.reviewRequired;

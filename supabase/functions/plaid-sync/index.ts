@@ -75,6 +75,7 @@ Deno.serve(
     let pendingSetup = 0;
     let unsupportedConnections = 0;
     let unsupportedBalanceConnections = 0;
+    let pausedConnections = 0;
 
     for (const item of items) {
       const observation: SyncResult['balanceObservations'][number] = { itemId: item.id as string, outcome: 'unchanged' };
@@ -180,7 +181,9 @@ Deno.serve(
           if (!transactions.applied && transactions.historyPending) continue;
         } catch (failure) {
           const issue = syncFailureInfo(failure);
-          if (issue.code === 'PRODUCT_NOT_READY') {
+          if (issue.code === 'MPC01') {
+            pausedConnections += 1;
+          } else if (issue.code === 'PRODUCT_NOT_READY') {
             if (finishingSetup) pendingSetup += 1;
             else totals.pendingHistory += 1;
           } else {
@@ -236,6 +239,10 @@ Deno.serve(
           } else if (balances.refreshed && balances.accountsUpdated > 0) observation.outcome = 'complete';
         } catch (failure) {
           const issue = syncFailureInfo(failure);
+          if (issue.code === 'MPC01') {
+            pausedConnections += 1;
+            continue;
+          }
           succeeded = false;
           totals.balanceRefreshesFailed += 1;
           totals.reconnectRequired += Number(issue.reconnect);
@@ -257,6 +264,7 @@ Deno.serve(
     const errors = [
       ...(totals.transactionsFailed ? ['Some bank transactions could not refresh.'] : []),
       ...(totals.balanceRefreshesFailed ? ['Some bank balances could not refresh.'] : []),
+      ...(pausedConnections ? ['Refresh is paused for some bank connections.'] : []),
       ...(!totals.connectionsAttempted && refreshDeferrals.length ? ['A bank refresh is already running or only just finished.'] : []),
     ];
     const allFailed = !refreshDeferrals.length && totals.transactionsFailed > 0 && totals.transactionsFailed === totals.connectionsAttempted;
@@ -265,6 +273,7 @@ Deno.serve(
       ...(afterReconnect === true ? { reconnectVerified } : {}),
       ...(refreshDeferrals.length ? { refreshDeferrals } : {}),
       ...(pendingSetup ? { pendingSetup } : {}),
+      ...(pausedConnections ? { pausedConnections } : {}),
       ...(unsupportedConnections ? { unsupportedConnections } : {}),
       ...(unsupportedBalanceConnections ? { unsupportedBalanceConnections } : {}),
       ...(errors.length ? { errors } : {}),

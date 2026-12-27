@@ -1,4 +1,5 @@
-import { isAssetAccount, mapAccountType, plaid, PlaidApiError, toCents, type InstitutionResponse, type PlaidAccount } from './plaid.ts';
+import { isAssetAccount, mapAccountType, plaid, PlaidApiError, preparePlaidRequest, toCents, type InstitutionResponse, type PlaidAccount } from './plaid.ts';
+import { plaidAutomationDispatchSignal, PlaidAutomationPaused } from './plaidAutomation.ts';
 import type { PlaidEnvironment } from './plaidEnvironment.ts';
 import { HttpError } from './http.ts';
 import type { SupabaseClient } from './supabase.ts';
@@ -36,15 +37,16 @@ export async function finishPlaidSetup(
   };
 
   if (current.setup_pending) {
-    const metadataSignal = () => {
-      const timeout = AbortSignal.timeout(7000);
-      return signal ? AbortSignal.any([timeout, signal]) : timeout;
+    const readMetadata = async <T>(path: string, body: Record<string, unknown>) => {
+      const request = preparePlaidRequest<T>(path, body, item.plaidEnvironment, { timeoutMs: 7_000 });
+      return request(await plaidAutomationDispatchSignal(admin, item, signal));
     };
     const startedAt = new Date().toISOString();
     let accounts: PlaidAccount[];
     try {
       ({ accounts } = await plaid<{ accounts: PlaidAccount[] }>(
-        '/accounts/get', { access_token: item.accessToken }, item.plaidEnvironment, signal,
+        '/accounts/get', { access_token: item.accessToken }, item.plaidEnvironment,
+        await plaidAutomationDispatchSignal(admin, item, signal),
       ));
     } catch (failure) {
       if (failure instanceof PlaidApiError) {
@@ -78,20 +80,21 @@ export async function finishPlaidSetup(
 
     if (!current.institution_name) {
       try {
-        const info = await plaid<{ item: { institution_id: string | null } }>(
-          '/item/get', { access_token: item.accessToken }, item.plaidEnvironment, metadataSignal(),
+        const info = await readMetadata<{ item: { institution_id: string | null } }>(
+          '/item/get', { access_token: item.accessToken },
         );
         args.p_institution_id = info.item.institution_id;
         if (args.p_institution_id) {
-          const institution = await plaid<InstitutionResponse>('/institutions/get_by_id', {
+          const institution = await readMetadata<InstitutionResponse>('/institutions/get_by_id', {
             institution_id: args.p_institution_id,
             country_codes: (Deno.env.get('PLAID_COUNTRY_CODES') ?? 'US').split(',').map((x) => x.trim()).filter(Boolean),
             options: { include_optional_metadata: true },
-          }, item.plaidEnvironment, metadataSignal());
+          });
           args.p_institution_name = institution.institution.name;
           args.p_institution_logo = institution.institution.logo;
         }
-      } catch {
+      } catch (error) {
+        if (error instanceof PlaidAutomationPaused) throw error;
         // Optional metadata must not prevent account and snapshot setup.
         console.warn('Bank metadata was unavailable during setup');
       }
@@ -99,6 +102,7 @@ export async function finishPlaidSetup(
   }
 
   const { data: saved, error: saveError } = await admin.rpc('finish_plaid_setup', args).single<LinkedAccounts>();
+  if (saveError?.code === 'MPC01') throw new PlaidAutomationPaused();
   if (saveError?.code === 'MTS02') throw new HttpError(409, 'This bank connection is no longer available for setup.');
   if (saveError?.code === 'MTS03') throw new HttpError(409, 'Bank setup changed. Refresh Accounts to check the current connection.');
   if (saveError || !saved) throw new HttpError(503, 'The bank connection was saved. Refresh Accounts to finish loading balances.');

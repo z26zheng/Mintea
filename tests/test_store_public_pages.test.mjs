@@ -51,6 +51,7 @@ const actionDestinations = [
   '/sign-in',
   '/verify-mfa',
   '/link/oauth?oauth_state_id=mintea-static-check',
+  '/settings?section=profile&task=household-plan',
 ];
 const returns = destinations.flatMap((path) => [
   path,
@@ -71,6 +72,7 @@ const pageTitles = {
   '/': 'Mintea — Free budgeting and personal finance',
   '/help': 'Help · Mintea',
   '/privacy': 'Privacy policy · Mintea',
+  '/terms': 'Connect terms · Mintea',
   '/delete-account': 'Delete your Mintea account · Mintea',
 };
 const information = Object.keys(pageTitles);

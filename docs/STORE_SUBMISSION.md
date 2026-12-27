@@ -112,7 +112,7 @@ python3 scripts/check-store-submission.py android "$PLAY_AAB" \
 
 The check validates the embedded EAS project, build ID and source revision,
 signing, package and listing text. It requests
-`/`, `/help`, `/privacy` and `/delete-account` from the
+`/`, `/help`, `/privacy`, `/terms` and `/delete-account` from the
 approved site without signing in. Each URL must serve HTML directly over
 HTTPS, declare its own canonical URL, and show the configured publisher and
 support mailbox with JavaScript disabled. Each page must have its own Mintea
@@ -232,7 +232,10 @@ Google and Apple switch is for builds outside the store profile.
 The candidate uses read-only Plaid account sync, manual credit records and
 savings goal tracking. Free imports accept supported CSV, OFX, QFX and
 CAMT.053 files, plus QuickBooks Web Connect (.qbo) bank and credit card
-statements. Spinwheel and Dwolla run in restricted test configurations.
+statements. Check the listing's bank-link claim against the funded
+enrollment scope on the deployed backend. Tell reviewers which accounts can
+link a new bank and provide authorized Sandbox access for that flow.
+Spinwheel and Dwolla run in restricted test configurations.
 Verify they remain unavailable to ordinary production accounts.
 [Native sign-in guard](../apps/mintea/app/(auth)/sign-in.tsx) · [Apple login rules, §4.8](https://developer.apple.com/app-store/review/guidelines/#login-services) · [Plaid connection](../supabase/functions/plaid-link-token/index.ts) · [Statement import](../apps/mintea/app/import/index.tsx)
 
@@ -252,6 +255,52 @@ preparation. Users confirm any cancellation or offer with their biller and
 record the result themselves. Verify concierge intake and staff desk work are
 disabled in the release backend before submission.
 [Bill guidance and concierge availability](ASSISTED_BILLS.md)
+
+## Connect paid review
+
+The initial store drafts describe the Free release. Verify on the exact
+signed iOS and Android builds and deployed backend that **Settings → Profile
+→ Household plan** shows Free and offers no new Connect purchases. Check
+that a free reviewer can sign in without a payment method and use manual
+accounts, imports, budgets, sharing and exports. Verify that each native app
+offers only its own store purchase path when its channel is enabled.
+
+For a later paid submission, configure and review the U.S. monthly and
+annual subscriptions with each store. The candidate offer is $4.99 monthly
+or $49.99 annually per household before applicable tax. Annual saves $9.89
+compared with twelve monthly payments. Check the full charge, automatic
+renewal, renewal timing, applicable tax, cancellation instructions, provider
+receipt, and plan name and limits in the exact signed purchase flow. Confirm
+the offer covers two eligible bank logins and one completed current balance
+check, with up to two attempts per UTC month. The billed login window follows
+the bank provider. Keep pricing comparisons and alternate prices out of the
+submitted product catalog.
+[Connect billing](CONNECT_BILLING.md) · [Release criteria](roadmap/P14-pricing.md#release-criteria)
+
+Supply dedicated synthetic reviewer access for any restricted purchase
+and recovery paths. Use the secure App Review or App access fields for
+credentials and exact steps. Confirm how each store will review purchase
+and entitlement. The production verifier rejects sandbox evidence.
+Use dedicated test services for signed sandbox checkout and end-to-end
+verification, and confirm the reviewer can exercise the submitted path
+before requesting review. Test interruption, status
+recovery and native restore, renewal, grace, cancellation, refund and
+revocation. Verify the matching provider management link, cross-platform
+coverage, payer-only billing details and the Free tools after cutoff.
+Exercise payer departure and account deletion. Verify the Stripe closure
+path for web purchases and explain that the payer manages any continuing
+native subscription with its store. The local fictional-provider checks
+establish behavior in a disposable ledger. Record signed-device results
+and provider verification separately.
+[Apple worksheet](store/apple.en-US.md#connect-paid-review) · [Play worksheet](store/google-play.en-US.md#connect-paid-app-access)
+
+Before enabling web checkout, verify publisher and tax setup, hosted checkout,
+the billing portal and exact checkout and subscription reconciliation in
+the intended Stripe configuration. Complete the private cost and operational
+reviews before opening any channel. Confirm the public terms and support
+links and complete privacy declarations for the exact binary, SDKs and
+enabled services. Leave public purchases off until those checks pass.
+[Public URLs](#public-urls) · [Privacy worksheet](store/privacy-worksheet.md)
 
 ## Optional SimpleFIN Bridge
 
@@ -301,8 +350,8 @@ deployed pages pass their checks.
 
 Verify each candidate URL signed out after the [custom domain rollout](RELEASE.md#custom-public-domain)
 before using it in either console.
-The GitHub Actions promotion check verifies the published Home, Help, Privacy
-and Delete account pages on both hosts against the metadata, no-JavaScript
+The GitHub Actions promotion check verifies the published Home, Help, Privacy,
+Connect terms and Delete account pages on both hosts against the metadata, no-JavaScript
 content and entry assets of the verified prebuilt deployment.
 
 | Field | Candidate URL | Acceptance check |
@@ -310,6 +359,7 @@ content and entry assets of the verified prebuilt deployment.
 | Apple Support URL | `https://mintea-ai.app/help` | Public Mintea support page with a working publisher contact method and any legally required postal or phone contact. A search-only help page or link to public issues alone is insufficient for private account support. |
 | Apple marketing URL and Play website | `https://mintea-ai.app/` | Functional Mintea home page that accurately describes the release. |
 | Apple and Play privacy policy | `https://mintea-ai.app/privacy` | Public, accessible Mintea privacy policy with publisher and privacy contact, data flows and provider roles, sharing, security, retention, and deletion. Verify in-app access. Google requires an active public non-PDF URL. |
+| Connect terms for paid review | `https://mintea-ai.app/terms` | Verify the signed-out page on the approved deployment and the link from native and web Household plan. Check price and renewal terms, cancellation, privacy and support links, and Apple's standard EULA where applicable. |
 | Play account deletion URL | `https://mintea-ai.app/delete-account` | Public Mintea page with a prominent, working web route to request deletion without reinstalling the app. Verify identity as needed. A link back to a download or a help article alone is insufficient. |
 
 The in-app path is **Settings → Access → Review account deletion**. Verify

@@ -25,6 +25,18 @@ nav a { color:var(--green); font-size:14px; font-weight:600; text-underline-offs
 [id] { scroll-margin-top:16px }
 .layout { display:grid; grid-template-columns:minmax(300px, .95fr) minmax(0,2fr); gap:22px; margin:26px 0 18px; align-items:start }
 .panel { background:white; border:1px solid var(--line); border-radius:22px; padding:23px; min-width:0 }
+.itemize { display:flex; flex-wrap:wrap; gap:9px; align-items:center; font-weight:600; cursor:pointer; margin:16px 0 }
+.itemize input { width:20px; height:20px; accent-color:var(--green); margin:0 }
+input:disabled { color:var(--quiet); background:#f1f5ef; opacity:1 }
+.cost-stack { display:flex; height:13px; border-radius:9px; overflow:hidden; margin:18px 0 10px; background:var(--line) }
+.cost-legend { display:flex; flex-wrap:wrap; gap:6px 16px; font-size:13px }
+.cost-legend i { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px }
+#operationsPanel .op-table { margin:12px 0 }
+#operationsPanel .op-table td { text-align:right; overflow-wrap:anywhere }
+#operationsPanel .op-table th { overflow-wrap:anywhere }
+#operationsPanel .op-table thead th:not(:first-child) { text-align:right }
+#operationsPanel .op-table tbody tr:last-child { font-weight:700 }
+#operatingMeters, #operatingFunds { margin-top:9px }
 .controls { padding:20px }
 @media(min-width:831px) and (min-height:560px) {
   .controls { position:sticky; top:16px; max-height:calc(100vh - 32px); overflow:auto; scrollbar-gutter:stable }
@@ -48,7 +60,7 @@ input[type=range] { padding:4px 0; accent-color:var(--green); cursor:pointer }
 #result.warn { color:#ffdbc3 }
 .hero .flag { color:#dcf4e6; margin-top:15px; font-size:14px }
 .opening { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 12px; margin-top:14px; border-top:1px solid #ffffff42; padding-top:13px; font-size:14px }
-.opening a { color:inherit; text-underline-offset:4px; font-weight:650 }
+.hero .opening a { color:#b7ffcf; text-underline-offset:4px; font-weight:650 }
 .opening a:focus-visible { outline-color:white }
 #openingSummary { flex:1 1 17rem; color:#caffd9 }
 #openingSummary.warn { color:#ffdbc3 }
@@ -226,6 +238,7 @@ footer p+p { margin-top:9px }
 <p class="lead" id="intro">Test one paid plan against the cost of serving every household. No purchases or bank connections happen here.</p>
 <nav aria-label="Model sections">
 <a href="#inputs">Assumptions</a>
+<a href="#operationsTitle">Infrastructure and payroll</a>
 <a href="#freeTitle">Free launch</a>
 <a href="#offersTitle" id="offersLink">Bank limits</a>
 <a href="#providerTitle" id="providerLink">Bank providers</a>
@@ -237,6 +250,7 @@ footer p+p { margin-top:9px }
 <a href="#scaleTitle" id="scaleLink">Pilot size</a>
 <a href="#demandTitle" id="demandLink">Demand</a>
 <a href="#ratesTitle" id="ratesLink">Provider rates</a>
+<a href="#replacementTitle" id="retentionLink">Retention</a>
 <a href="#costsTitle" id="costsLink">Monthly costs</a>
 </nav>
 <div class="layout">
@@ -247,8 +261,7 @@ footer p+p { margin-top:9px }
 </section>
 <div>
 <p id="noResult" hidden>Fix the indicated assumptions to recalculate the paid scenarios.</p>
-<section class="summary" id="results" aria-label="Monthly economics">
-<div class="panel hero">
+<div class="panel hero" id="summaryHero" style="margin-bottom:16px">
 <p class="muted">Estimated monthly operating result · App stores only</p>
 <div class="row" aria-live="polite" aria-atomic="true"><b id="profit"></b><span id="result"></span></div>
 <div class="stats">
@@ -259,6 +272,35 @@ footer p+p { margin-top:9px }
 <p class="flag" id="stressSummary"></p>
 <div class="opening"><a href="#connectionTitle">First month of linking</a><span id="openingSummary"></span></div>
 </div>
+<section class="panel" id="operationsPanel" aria-labelledby="operationsTitle">
+<div class="heading">
+<h2 id="operationsTitle" tabindex="-1">What does it cost to run Mintea?</h2>
+<button type="button" id="resetOperations" class="reset-link">Reset worksheet</button>
+</div>
+<p class="muted" style="margin-top:6px">US commercial pricing · December 27, 2026. Workload, contracts and staffing are examples. No usage data is collected here.</p>
+<label class="itemize"><input id="useOperations" type="checkbox">Use itemized costs throughout the model</label>
+<p class="muted">The worksheet and manual mode keep separate totals for fixed costs, extra monthly fees and unpaid costs. Switching back restores what you entered in that mode.</p>
+<p id="operationsError" role="alert"></p>
+<div id="operationsReport">
+<div class="insight">
+<div><small>Typical shared costs / month</small><b id="typicalOperating"></b><small id="typicalInfra"></small></div>
+<div><small>Busy month budget</small><b id="busyOperating"></b><small id="busyInfra"></small></div>
+</div>
+<p id="operationsImpact" class="note"></p>
+<div class="cost-stack" id="operatingBar" aria-hidden="true"></div>
+<div class="cost-legend" id="operatingLegend"></div>
+<details><summary>Monthly bills and capacity</summary>
+<table class="compare-table op-table" aria-label="Shared expenses by month and category">
+<thead><tr><th scope="col">Expense in USD</th><th scope="col">Typical</th><th scope="col">Busy</th></tr></thead>
+<tbody id="operatingRows"></tbody>
+</table>
+<p class="muted" id="operatingMeters"></p>
+<p class="muted" id="operatingFunds"></p>
+</details>
+</div>
+<div id="operatingFields"></div>
+</section>
+<section class="summary" id="results" aria-label="Monthly economics" style="margin-top:16px">
 <section class="panel" aria-labelledby="offersTitle">
 <h2 id="offersTitle">Which bank allowance fits?</h2>
 <p class="muted" id="offerHint" style="margin-top:5px"></p>
@@ -331,11 +373,14 @@ footer p+p { margin-top:9px }
 <table class="compare-table" aria-label="Cost of simultaneous linking">
 <tbody>
 <tr><th scope="row">Opening profit and margin at full use</th><td><span id="connectionStress"></span><small id="connectionMargins"></small></td></tr>
-<tr><th scope="row">Cash needed before payouts</th><td><span id="connectionCash"></span><small id="connectionCashStatus"></small></td></tr>
+<tr><th scope="row">Opening cash before payouts</th><td><span id="connectionCash"></span><small id="connectionCashStatus"></small></td></tr>
+<tr id="connectionLateRow" hidden><th scope="row">Separate provision for late store approvals</th><td><span id="connectionLate"></span><small>One opening window with zero earned days</small></td></tr>
+<tr id="connectionTotalRow" hidden><th scope="row">Combined opening cash</th><td><strong id="connectionTotal"></strong><small id="connectionTotalStatus"></small></td></tr>
 <tr><th scope="row">Paying households needed if all start together</th><td><span id="openingMinimum"></span><small id="openingMinimumCash"></small></td></tr>
 <tr><th scope="row">Maximum login rate for both margins</th><td><span id="connectionRate"></span><small>Per month with other rates fixed</small></td></tr>
 </tbody>
 </table>
+<p class="muted" id="connectionTotalNote" hidden></p>
 <button type="button" id="modelConnectionCap" hidden></button>
 <p class="muted">Cost illustration only. Verify actual charges and provider limits separately.</p>
 </div>
@@ -466,7 +511,7 @@ footer p+p { margin-top:9px }
 <p id="mixTarget"></p>
 <p id="mixThreshold" class="muted" style="margin-top:6px"></p>
 <div id="mixDownside" hidden>
-<h3>What if demand falls short?</h3>
+<h3>What if demand or channel mix changes?</h3>
 <p class="muted">Profit in a 28-day month at full use. Committed web costs stay in every case.</p>
 <div id="mixDownsideRows"></div>
 </div>
@@ -526,6 +571,12 @@ footer p+p { margin-top:9px }
 <div><small>Monthly share that also fits the cash budget</small><b id="replacementCash"></b></div>
 </div>
 <p id="replacementSummary" aria-live="polite"></p>
+<div id="closedSales" class="note" hidden>
+<strong>What if we can’t replace anyone?</strong>
+<p id="closedSalesEstimate"></p>
+<p id="closedSalesProfit"></p>
+<p class="muted">This stress test treats the monthly replacement rate as attrition. It keeps the same costs, fees and bank commitments. Annual buyers retain their paid time. Check each payment channel separately before opening sales.</p>
+</div>
 </section>
 <div class="panel"><h2>Before a paid launch</h2><p id="reserve" class="note"></p><p id="review" class="muted" style="margin-top:14px"></p></div>
 </section>

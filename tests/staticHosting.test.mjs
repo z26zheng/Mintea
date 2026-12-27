@@ -21,7 +21,7 @@ const env = {
 const entry = '/_expo/static/js/web/entry.js';
 const css = '/_expo/static/css/entry.css';
 const appRoutes = ['/accounts', '/security/delete-account', '/verify-mfa', '/sign-in', '/family/accept', '/link/ios',
-  '/link/oauth?oauth_state_id=fixture', '/auth/callback?flow=signup&code=fixture',
+  '/link/oauth?oauth_state_id=fixture', '/settings?section=profile&task=household-plan', '/auth/callback?flow=signup&code=fixture',
   '/auth/email-change?code=fixture', '/reset-password?flow=recovery&code=fixture'];
 const assetPaths = [entry, css, '/_expo/static/js/web/%5Bid%5D-fixture.js', '/assets/__node_modules/@expo/image@2x.png',
   '/static/pdfjs/6.5.438/wasm/LICENSE_OPENJPEG', '/.well-known/apple-app-site-association'];
@@ -32,8 +32,10 @@ const resourcePages = {
   '/': ['home', 'Mintea — Free budgeting and personal finance'],
   '/help': ['help', 'Help · Mintea'],
   '/privacy': ['privacy', 'Privacy policy · Mintea'],
+  '/terms': ['terms', 'Connect terms · Mintea'],
   '/delete-account': ['delete-account', 'Delete your Mintea account · Mintea'],
 };
+const publicRewrites = vercel.rewrites.filter(({ destination }) => destination.startsWith('/static/resources/'));
 
 function fixture(t, { entryPath = entry, deletionLink = true } = {}) {
   const tmp = mkdtempSync(join(tmpdir(), 'mintea-static-hosting-test-'));
@@ -79,7 +81,7 @@ test('the Pages package preserves the public documents, Expo assets, and private
   assert.deepEqual(packageCloudflarePages(source, output, appEnv), { revision: env.GITHUB_SHA });
 
   const rewrites = readFileSync(join(output, '_redirects'), 'utf8').trim().split('\n').map((line) => line.split(' '));
-  assert.deepEqual(rewrites.toSorted(), vercel.rewrites.slice(0, 4)
+  assert.deepEqual(rewrites.toSorted(), publicRewrites
     .map(({ source, destination }) => [source, destination.slice(0, -5), '200']).toSorted());
   assert.equal(readFileSync(join(output, '_headers'), 'utf8'), headersWithAssociation);
   assert.equal(existsSync(join(output, '404.html')), false);
@@ -132,9 +134,10 @@ test('the Netlify command produces internal rewrites, asset shadowing, and a pri
   assert.equal(existsSync(join(source, '404.html')), false);
 
   const rewrites = readFileSync(join(output, '_redirects'), 'utf8').trim().split('\n').map((line) => line.split(' '));
-  assert.deepEqual(rewrites.slice(0, 4).toSorted(), vercel.rewrites.slice(0, 4)
+  const publicCount = Object.keys(resourcePages).length;
+  assert.deepEqual(rewrites.slice(0, publicCount).toSorted(), publicRewrites
     .map(({ source, destination }) => [source, destination, '200!']).toSorted());
-  assert.deepEqual(rewrites.slice(4, 7), [
+  assert.deepEqual(rewrites.slice(publicCount, publicCount + 3), [
     ['/security/delete-account', '/index.html', '200'], ['/auth/*', '/index.html', '200'], ['/link/*', '/index.html', '200'],
   ]);
   assert.deepEqual(rewrites.at(-1), ['/*', '/index.html', '200']);

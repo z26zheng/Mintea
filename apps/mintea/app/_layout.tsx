@@ -92,7 +92,7 @@ export default function RootLayout() {
   const stack = (
     <Stack
       screenLayout={({ children, route }) => {
-        const guide = ["help", "privacy", "delete-account"].includes(route.name);
+        const guide = ["help", "privacy", "terms", "delete-account"].includes(route.name);
         const detail = Platform.OS === "web" && !["index", "(tabs)", "(auth)", "preview"].includes(route.name);
         const scene = detail ? <WebDetailScene route={route.name}>{children}</WebDetailScene> : children;
         // All other scenes may depend on providers that are absent in a demo-only build.
@@ -128,6 +128,7 @@ export default function RootLayout() {
       <Stack.Screen name="index" />
       <Stack.Screen name="help" />
       <Stack.Screen name="privacy" />
+      <Stack.Screen name="terms" />
       <Stack.Screen name="delete-account" />
       <Stack.Screen name="(auth)" />
       <Stack.Screen name="(tabs)" />

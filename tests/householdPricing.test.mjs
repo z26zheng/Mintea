@@ -10,6 +10,7 @@ import { checkEconomics, checkFreeLaunch, freeReviewExample, freeScenarioId, rev
 import { affordableLoginLimit, annualPriceWindow, monthlyPriceWindow, compareMonthlyPrice, monthlyComparisonOffer,
   bankRateCeilings, compareSmallerPlan, evaluate, pilotAllowance,
   cohortSensitivity, replacementCapacity, connectOffers, evaluateFreeBankCapacity, evaluateFreeLaunch,
+  blendedChannelExample, channelDownsideExample, compareChannelDownside, connectPilot, connectionCapacity,
   example as pilotExample, freeBankLimitsExample, freeExample,
   proposal, stressPolicy } from '../scripts/pricing/households.mjs';
 
@@ -80,6 +81,53 @@ test('a short month still pays a full bank bill and takes the more costly deduct
   assert.throws(() => evaluate({ ...plan, worstLossesPct: -1 }), /worstLossesPct/);
   const { worstLossesPct, ...old } = plan;
   assert.throws(() => evaluate(old), /pricing example/);
+});
+
+test('Connect stress uses the longest verified native billing terms', () => {
+  const plan = { ...pilotExample, ...connectPilot, lossesPct: 4, worstLossesPct: 4, extraSupportUsd: 0.25 };
+  const { stress } = evaluate(plan);
+  assert.ok(Math.abs(stress.grossUsd - 1000 * 49.99 * 28 / 368) < 1e-9);
+  assert.equal(stress.profitUsd.toFixed(2), '-142.97');
+  assert.equal(stress.targetPaying, 1500);
+  assert.equal(evaluate({ ...plan, paying: 1499 }).stress.meetsTarget, false);
+  assert.equal(evaluate({ ...plan, paying: 1500 }).stress.meetsTarget, true);
+  const monthlyLimited = evaluate({ ...plan, annualUsd: 59.50 });
+  assert.ok(Math.abs(monthlyLimited.stress.grossUsd - 1000 * 4.99 * 28 / 33) < 1e-9);
+  const opening = connectionCapacity(plan, { minimumPaidServiceDays: 28, otherUnsettledItems: 0 });
+  assert.equal(opening.allNewStressProfitUsd.toFixed(2), '-942.97');
+  assert.equal(opening.allNewReserveUsd, 13360);
+  const priorReview = createHash('sha256').update(JSON.stringify([
+    'household-plan-11', Object.keys(plan).sort().map(key => [key, plan[key]]),
+  ])).digest('hex');
+  assert.ok(checkEconomics(plan, { ...reviews, reviewedScenario: priorReview }, day).blockers.includes('reviewedScenario'));
+});
+
+test('mixed cash funding covers an unrestricted move to web and rounds each card charge conservatively', () => {
+  const plan = { ...pilotExample, ...connectPilot, reserveBudgetUsd: 12960, lossesPct: 4, worstLossesPct: 4,
+    extraSupportUsd: 0.25 };
+  const options = { ...blendedChannelExample, webMonthlyUsd: 4.99, webAnnualUsd: 49.99 };
+  const assumptions = { ...channelDownsideExample, webAcquisitionUsd: 8, webRetainedMonths: 12 };
+  const result = compareChannelDownside(plan, options, assumptions);
+  assert.equal(result.blended.stressFundingUsd, 12960);
+  assert.equal(result.downside.noWebSales.funding.requiredUsd, 10960);
+  assert.equal(result.downside.allWebSales.funding.requiredUsd, 14960);
+  assert.deepEqual(result.funding, { requiredUsd: 14960, shortfallUsd: 2000, covered: false });
+  assert.deepEqual(result.firstWebFeesUsd, { expected: 900.5, allMonthly: 260, allAnnual: 1175 });
+});
+
+test('cash covers separately rounded replacements at every whole-household sales mix', () => {
+  const plan = { ...pilotExample, ...connectPilot, monthlyReplacementPct: 5 };
+  const assumptions = { ...channelDownsideExample, webAcquisitionUsd: 4.0001 };
+  const compare = reserveBudgetUsd => compareChannelDownside({ ...plan, reserveBudgetUsd }, blendedChannelExample, assumptions);
+  const endpointBudget = compare(10610.11);
+  assert.equal(endpointBudget.downside.noWebSales.funding.covered, true);
+  assert.equal(endpointBudget.downside.allWebSales.funding.covered, true);
+  assert.equal(endpointBudget.blended.stressReserveCovered, true);
+  // With 999 web customers and one store customer, the two channels need
+  // 100 and one replacement starts. Either single-channel mix needs 100.
+  assert.deepEqual(endpointBudget.funding, { requiredUsd: 10614.1099, shortfallUsd: 3.9999, covered: false });
+  assert.equal(compare(10614.1098).funding.shortfallUsd, 0.0001);
+  assert.equal(compare(10614.1099).funding.covered, true);
 });
 
 test('monthly prices keep an annual discount and both margins at exact cent boundaries', () => {
@@ -516,7 +564,23 @@ test('holding the price keeps replacement room, measured usage and live calls in
   }
 });
 
-test('the private template and calculator start on the supported two-login, one-request pilot', () => {
+test('the offline Connect calculator and CLI share the public launch example without evidence or storage', () => {
+  const input = JSON.parse(cli('--example-connect').stdout);
+  const built = cli('--html-connect');
+  assert.equal(built.status, 0);
+  const code = built.stdout.match(/<script type="module">([\s\S]+?)<\/script>/)[1];
+  const digest = createHash('sha256').update(code).digest('base64');
+  assert.ok(built.stdout.includes("default-src 'none'; script-src 'sha256-" + digest + "'"));
+  assert.ok(code.includes('const initial = ' + JSON.stringify(input.scenario) + ';'));
+  assert.ok(code.includes('const initialOpening = ' + JSON.stringify(input.opening) + ';'));
+  assert.match(code, /const isCustom = false/);
+  assert.equal(input.scenario.monthlyBillableCallsCap, 2);
+  assert.equal(input.scenario.includedCalls, 1);
+  assert.equal(evaluate(input.scenario).base.profitUsd.toFixed(2), '560.36');
+  assert.doesNotMatch(built.stdout, /ratesReviewedOn|fetch\(|localStorage|sessionStorage|XMLHttpRequest|<script src/);
+});
+
+test('the original comparison template keeps the one-request bank allowance', () => {
   const input = JSON.parse(cli('--example').stdout);
   assert.deepEqual(input.scenario, pilotExample);
   assert.equal(pilotAllowance(input.scenario).code, 'connect-us-499-4999-2-logins-1-call');
@@ -802,7 +866,7 @@ test('a CRLF checkout generates the same executable offline calculator and inlin
   const root = mkdtempSync(join(tmpdir(), 'mintea-pricing-crlf-'));
   t.after(() => rmSync(root, { force: true, recursive: true }));
   mkdirSync(join(root, 'pricing'));
-  for (const file of ['pricing.mjs', 'pricing/decision.mjs', 'pricing/households.mjs', 'pricing/provider-comparison.mjs', 'pricing/calculator.html', 'pricing/calculator.js']) {
+  for (const file of ['pricing.mjs', 'pricing/decision.mjs', 'pricing/households.mjs', 'pricing/operations.mjs', 'pricing/provider-comparison.mjs', 'pricing/calculator.html', 'pricing/calculator.js']) {
     const source = readFileSync(new URL('../scripts/' + file, import.meta.url), 'utf8');
     writeFileSync(join(root, file), source.replace(/\r?\n/g, '\r\n'));
   }
@@ -1153,7 +1217,7 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   set('webLossesPct', '');
   set('webAcquisitionUsd', 10);
   set('webMonthlyReplacementPct', 20);
-  assert.equal(get('mixReserve').textContent, '$15,270.00');
+  assert.equal(get('mixReserve').textContent, '$20,270.00');
   assert.equal(get('mixProfit').textContent, '$247.41');
   for (const [key, invalid] of [['webRetainedMonths', 0], ['webRetainedMonths', 1.5],
     ['webMonthlyReplacementPct', -1], ['webAcquisitionUsd', 1.00111], ['webWorstLossesPct', 100.01]]) {
@@ -1165,14 +1229,20 @@ test('the calculator preserves exact gate meaning in its displays and highlights
     assert.equal(get('mixResults').hidden, false);
     assert.equal(field(key).getAttribute('aria-invalid'), null);
   }
+  set('monthlyReplacementPct', 5);
+  set('webAcquisitionUsd', 4.0001);
+  assert.match(get('mixCash').textContent, /still to fund for the most expensive sales mix/);
+  set('webAcquisitionUsd', '');
+  set('monthlyReplacementPct', 0);
   set('paying', 1001);
   setWebCost('webMonthlyOverhead', 0);
   setWebCost('webPerPayer', 0.50);
   set('reserveBudgetUsd', 10727.72);
-  assert.equal(get('mixReserve').textContent, '$10,728.47');
-  assert.equal(get('mixCash').textContent, '$0.75 still to fund across 3 months.');
-  set('reserveBudgetUsd', 10728.47);
+  assert.equal(get('mixReserve').textContent, '$11,478.47');
+  assert.equal(get('mixCash').textContent, '$750.75 still to fund if everyone pays on the web.');
+  set('reserveBudgetUsd', 11478.47);
   assert.match(get('mixVerdict').textContent, /Cash target covered/);
+  assert.match(get('mixCash').textContent, /Covers every mix of store and web sales/);
   set('paying', 1000);
   setWebCost('webPerPayer', 0);
   setWebCost('webMonthlyOverhead', 100);
@@ -1186,8 +1256,8 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.match(get('mixVerdict').textContent, /Both margin targets.*Cash target unfunded/);
   assert.equal(get('mixDownsideRows').children[1].children[0].children[1].textContent, '$14,530.00 cash needed');
   set('reserveBudgetUsd', 14530);
-  assert.equal(get('mixVerdict').className, 'note');
-  assert.match(get('mixVerdict').textContent, /Cash target covered/);
+  assert.equal(get('mixVerdict').className, 'note hold');
+  assert.match(get('mixVerdict').textContent, /modeled mix.*downside case falls short.*Cash target covered/);
   set('reserveBudgetUsd', 0);
   set('fixedUsd', 600);
   set('acquisitionUsd', 4);
@@ -1198,7 +1268,8 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   setWebCost('webMonthlyOverhead', 250);
   assert.equal(get('mixProfit').textContent, '$997.41');
   assert.equal(get('mixDownside').hidden, false);
-  assert.deepEqual(get('mixDownsideRows').children.map(row => row.children[1].textContent), ['-$477.91', '-$11.30', '-$630.65']);
+  assert.deepEqual(get('mixDownsideRows').children.map(row => row.children[1].textContent),
+    ['-$477.91', '-$11.30', '-$630.65', '$599.66', '-$325.17']);
   assert.match(get('mixFirstFees').textContent, /\$832\.50.*\$255\.00.*\$1,080\.00/);
   assert.equal(get('mixReserve').textContent, '$10,720.00');
   assert.match(get('mixVerdict').textContent, /\$74\.14 less/);
@@ -1305,7 +1376,7 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.equal(webMetric(1, 'Cash at that payer count').textContent, '$8,959.35');
   assert.equal(get('offer21').children[1].textContent, '$238.70');
   assert.equal(get('offer22').children[1].textContent, '$158.70');
-  assert.equal(get('offerCheck').children[1].textContent, '$158.70');
+  assert.equal(get('offerCheck').children[1].textContent, '$145.07');
   get('offerCheck').onclick();
   assert.equal(get('offerCheck').getAttribute('aria-pressed'), 'true');
   assert.match(get('review').textContent, /Connect pilot/);
@@ -1585,6 +1656,7 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.match(get('openingMinimumCash').textContent, /8,082.*\$40,864\.17.*More cash needed/);
   assert.equal(get('connectionCash').textContent, '$12,370.00');
   assert.equal(get('connectionRate').textContent, '$0.2118');
+  assert.equal(get('connectionLateRow').hidden, true);
   assert.equal(get('connectionMargins').textContent, 'At least one margin falls short.');
   set('reserveBudgetUsd', 9970);
   assert.equal(get('connectionFundedLimit').textContent, '0');
@@ -1654,4 +1726,45 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.equal(get('openingMinimum').textContent, 'Out of reach');
   assert.match(get('openingSummary').textContent, /Hold/);
   assert.equal(get('modelConnectionCap').hidden, true);
+
+  get('reset').handlers.get('click')();
+  get('offerCheck').onclick();
+  set('lossesPct', 4);
+  set('worstLossesPct', 4);
+  set('extraSupportUsd', 0.25);
+  assert.equal(get('connectionLateRow').hidden, false);
+  assert.equal(get('connectionTotalRow').hidden, false);
+  assert.equal(get('connectionCash').textContent, '$13,360.00');
+  assert.equal(get('connectionLate').textContent, '$3,453.34');
+  assert.equal(get('connectionTotal').textContent, '$16,813.34');
+  assert.match(get('offerCheck').children[3].textContent, /Bank bill \$960\.00 · Connect/);
+  assert.match(get('offer22').children[3].textContent, /Bank bill \$960\.00 · Calendar comparison/);
+  assert.equal(get('closedSales').hidden, false);
+  assert.match(get('closedSalesEstimate').textContent, /1,000 of 1,000 payers remain after 12 months/);
+  set('monthlyReplacementPct', 10);
+  assert.match(get('closedSalesEstimate').textContent, /282 of 1,000 payers remain after 12 months/);
+  assert.match(get('closedSalesProfit').textContent, /at least one margin falls short/i);
+  assert.equal(get('closedSalesProfit').className, 'down');
+  set('monthlyReplacementPct', 0);
+  assert.match(get('connectionTotalNote').textContent, /1,000 checkouts/);
+  assert.match(get('connectionTotalStatus').textContent, /\$16,813\.34 still to fund/);
+  set('iosFeePct', 15);
+  set('itemUsd', 0.10);
+  set('unsettledItemCap', 2000);
+  set('reserveBudgetUsd', 12013.3399);
+  assert.match(get('openingSummary').textContent, /Hold.*late approvals.*\$12,013\.34/);
+  assert.equal(get('openingSummary').className, 'warn');
+  assert.equal(get('connectionTotalStatus').textContent, '$0.0001 still to fund.');
+  set('reserveBudgetUsd', 12013.34);
+  assert.match(get('connectionTotalStatus').textContent, /Both cash amounts are covered/);
+  assert.match(get('openingSummary').textContent, /Enter service days/);
+  set('monthlyBillableCallsCap', 4);
+  assert.equal(get('connectionTotalRow').hidden, false);
+  assert.equal(get('openingSummary').className, 'warn');
+  get('reset').handlers.get('click')();
+  assert.equal(get('connectionTotalRow').hidden, true);
+  assert.equal(get('connectionTotalNote').hidden, true);
+  assert.equal(get('closedSales').hidden, true);
+  set('monthlyUsd', -1);
+  assert.equal(get('retentionLink').hidden, true);
 });

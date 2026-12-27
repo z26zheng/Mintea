@@ -32,10 +32,11 @@ const publicRoutes = {
   '/': ['home', 'Mintea — Free budgeting and personal finance'],
   '/help': ['help', 'Help · Mintea'],
   '/privacy': ['privacy', 'Privacy policy · Mintea'],
+  '/terms': ['terms', 'Connect terms · Mintea'],
   '/delete-account': ['delete-account', 'Delete your Mintea account · Mintea'],
 };
 const returns = ['/sign-in', '/verify-mfa', '/auth/callback', '/reset-password', '/auth/email-change',
-  '/family/accept', '/link/oauth', '/link/ios'];
+  '/family/accept', '/link/oauth', '/link/ios', '/settings'];
 const pages = [...Object.keys(publicRoutes), ...returns, '/security/delete-account'];
 const homeReturns = ['/?code=mintea-static-check', '/?error=access_denied', '/?error_code=otp_expired',
   '/?error_description=mintea-static-check',
@@ -45,6 +46,7 @@ const homeReturns = ['/?code=mintea-static-check', '/?error=access_denied', '/?e
   '/?provider_refresh_token=mintea-static-check',
 ];
 const attempt = '00000000-0000-4000-8000-000000000000';
+const connectReturn = '/settings?section=profile&task=household-plan';
 const queryReturns = [
   `/auth/callback?flow=signup&attempt=mail.${attempt}`,
   `/auth/callback?flow=oauth&attempt=${attempt}`,
@@ -54,6 +56,7 @@ const queryReturns = [
   '/auth/email-change?code=mintea-static-check',
   '/auth/email-change?error=access_denied',
   '/link/oauth?oauth_state_id=mintea-static-check',
+  connectReturn,
 ]);
 
 function pageDocument(path, template = stamped, contact = false) {
@@ -190,7 +193,7 @@ test('public page exports bind the production entry and offer account deletion o
     execFileSync(process.execPath, ['--experimental-strip-types', injector], { cwd, env, stdio: 'pipe' });
     const hasReleaseStamp = production && !demo;
     if (hasReleaseStamp) checkBuiltWebRevision(dist, env);
-    for (const file of [indexFile, ...['home', 'help', 'privacy', 'delete-account'].map((page) =>
+    for (const file of [indexFile, ...['home', 'help', 'privacy', 'terms', 'delete-account'].map((page) =>
       join(dist, 'static/resources', page + '.html'))]) {
       const content = readFileSync(file, 'utf8');
       assert.equal(content.includes(marker), hasReleaseStamp);
@@ -327,10 +330,22 @@ test('promotion rejects stale, redirected, mislabeled, and unbounded landing ima
   } }), /manifest must include the required landing images/);
 });
 
-test('both aliases keep sign-in, recovery and bank returns private after promotion', async () => {
+test('Vercel routes the Stripe return to the app shell and sets private headers', () => {
+  const config = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
+  const { pathname } = new URL(connectReturn, origins[0]);
+  const rewrite = config.rewrites.find(({ source }) => new RegExp('^(?:' + source + ')$').test(pathname));
+  assert.equal(rewrite?.destination, '/index.html');
+  const settings = config.headers.find(({ source }) => source === pathname);
+  const headers = Object.fromEntries(settings?.headers.map(({ key, value }) => [key, value]) ?? []);
+  assert.equal(headers['Cache-Control'], 'no-store');
+  assert.equal(headers['Referrer-Policy'], 'no-referrer');
+});
+
+test('both aliases keep sign-in, bank and billing returns private after promotion', async () => {
   for (const [host, path, missing] of [
     [origins[0], '/auth/callback', 'referrer-policy'], [origins[1], '/reset-password', 'cache-control'],
     [origins[0], '/link/ios', 'cache-control'], [origins[1], '/family/accept', 'referrer-policy'],
+    [origins[0], '/settings', 'referrer-policy'],
   ]) {
     await assert.rejects(checkPublishedWebRevision(revision, async (url) => {
       if (url.endsWith(entryPath)) return javascript(entry);
@@ -345,25 +360,28 @@ test('both aliases keep sign-in, recovery and bank returns private after promoti
 test('promotion checks privacy, redirects and the built app entry on query-bearing returns', async (t) => {
   const manifest = checkBuiltWebRevision(writeExport(t), { GITHUB_SHA: revision });
   for (const origin of origins) {
-    const target = origin + queryReturns[1];
     const alternateEntry = '/_expo/static/js/web/alternate-entry.js';
-    const serve = (altered) => async (url) => {
-      if (url === target) return altered();
-      if (url.endsWith(entryPath)) return javascript(entry);
-      if (url.endsWith(stylesheetPath)) return stylesheet();
-      return html(pageDocument(new URL(url).pathname));
-    };
-    for (const header of ['cache-control', 'referrer-policy']) {
-      await assert.rejects(checkPublishedWebRevision(revision, serve(() => {
-        const response = html(stamped);
-        response.headers.delete(header);
-        return response;
-      }), { manifest }), /must set Cache-Control no-store and Referrer-Policy no-referrer/);
+    for (const path of [queryReturns[1], connectReturn]) {
+      const serve = (altered) => async (url) => {
+        if (url === origin + path) return altered();
+        if (url.endsWith(entryPath)) return javascript(entry);
+        if (url.endsWith(stylesheetPath)) return stylesheet();
+        return html(pageDocument(new URL(url).pathname));
+      };
+      for (const header of ['cache-control', 'referrer-policy']) {
+        await assert.rejects(checkPublishedWebRevision(revision, serve(() => {
+          const response = html(stamped);
+          response.headers.delete(header);
+          return response;
+        }), { manifest }), /must set Cache-Control no-store and Referrer-Policy no-referrer/);
+      }
+      await assert.rejects(checkPublishedWebRevision(revision,
+        serve(() => Response.redirect(origin + path.split('?')[0])), { manifest }),
+      /must return HTTP 200 HTML directly/);
+      await assert.rejects(checkPublishedWebRevision(revision,
+        serve(() => html(stamped.replace(entryPath, alternateEntry))), { manifest }),
+      /does not match the verified prebuilt entry manifest/);
     }
-    await assert.rejects(checkPublishedWebRevision(revision,
-      serve(() => Response.redirect(origin + '/auth/callback')), { manifest }), /must return HTTP 200 HTML directly/);
-    await assert.rejects(checkPublishedWebRevision(revision,
-      serve(() => html(stamped.replace(entryPath, alternateEntry))), { manifest }), /does not match the verified prebuilt entry manifest/);
   }
 });
 

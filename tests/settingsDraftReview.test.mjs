@@ -101,6 +101,7 @@ function editor(initial, save) {
       ? typeof children === 'function' ? children(() => settlements.push(label)) : children : null, SettingsLinks: empty, SettingsHeading: pass },
     './SessionSettings': { SessionSettings: pass },
     './settingsCatalog': catalog,
+    './HouseholdPlanSettings': { HouseholdPlanSettings: empty },
     './settingsDrafts': drafts,
   };
   const { ProfileSettings } = load('../apps/mintea/components/settings/ProfileSettings.tsx', (module) => modules[module] ?? require(module));
@@ -271,6 +272,16 @@ test('Settings returns to the previous tab and scopes retained drafts to the ver
     querySelector: () => null, closest: () => null,
     scrollIntoView: () => focusEvents.push('reveal'),
   };
+  const planTrigger = {
+    focus: () => focusEvents.push('plan focus'),
+    scrollIntoView: () => focusEvents.push('plan reveal'),
+  };
+  const planContainer = {
+    querySelector(selector) {
+      assert.equal(selector, '[aria-expanded="true"]', 'pricing search should focus the disclosure before a purchase option');
+      return planTrigger;
+    },
+  };
   let tabState;
   let tabs;
   const tabNavigation = {
@@ -296,8 +307,8 @@ test('Settings returns to the previous tab and scopes retained drafts to the ver
       Platform: { OS: 'web' }, useWindowDimensions: () => dimensions,
       Keyboard: { dismiss: empty },
       AccessibilityInfo: { sendAccessibilityEvent: (node, action) => {
-        assert.equal(node, identityAction);
-        focusEvents.push(action);
+        assert.ok(node === identityAction || node === planTrigger);
+        focusEvents.push(node === planTrigger ? `plan ${action}` : action);
       } },
       Text: pass, ScrollView: ({ children, ref }) => {
         if (ref) ref.current = { scrollTo: () => focusEvents.push('scroll'), getScrollableNode: empty };
@@ -337,6 +348,7 @@ test('Settings returns to the previous tab and scopes retained drafts to the ver
     '../../components/settings/ProfileSettings': { ProfileSettings: (props) => {
       panels.profile = props;
       if (props.topic === 'identity') props.targetRef(identityAction);
+      if (props.topic === 'household-plan') props.targetRef(modules['react-native'].Platform.OS === 'web' ? planContainer : planTrigger);
       return null;
     } },
     '../../components/settings/BankSettings': { BankSettings: (props) => { panels.banks = props; return null; } },
@@ -399,6 +411,13 @@ test('Settings returns to the previous tab and scopes retained drafts to the ver
       renderWithEffects();
       assert.deepEqual(focusEvents, []);
     }
+    focusEvents.length = 0;
+    Object.assign(params, commands.searchWorkspaceCommands('Mintea pricing', platform !== 'web')[0].href.params);
+    renderWithEffects();
+    renderWithEffects();
+    assert.equal(panels.profile.topic, 'household-plan');
+    assert.equal(params.task, undefined);
+    assert.deepEqual(focusEvents, platform === 'web' ? ['plan focus', 'plan reveal'] : ['plan focus']);
     const back = buttons.get('Back to Reports');
     assert.equal(back.disabled, false);
     if (platform === 'web') assert.equal(tabState.history.length, priorDepth + 1);

@@ -95,13 +95,20 @@ test('launch cash pairs each whole-household allocation with its own service and
   const webCostsMore = compareChannelDownside(plan, withWebService(4), changes);
   assert.equal(webCostsMore.blended.launchAcquisitionUsd, 12); // Two web buyers and one store buyer.
   assert.equal(webCostsMore.blended.fullUsageCostUsd, 1010.97);
-  assert.equal(webCostsMore.funding.requiredUsd, 3044.91);
+  assert.equal(webCostsMore.blended.launchReserveUsd, 3044.91);
+  // All three households can pay online, adding one more service charge
+  // each month and saving $9 in acquisition versus the proposed mix.
+  assert.equal(webCostsMore.funding.requiredUsd, 3047.91);
+  assert.deepEqual(webCostsMore.funding, webCostsMore.downside.allWebSales.funding);
 
   const churn = compareChannelDownside({ ...plan, acquisitionUsd: 2, monthlyReplacementPct: 10 },
     withWebService(4), overrides({ webMonthlyReplacementPct: 30 }));
   assert.equal(churn.blended.fundedAdditionalStarts, 3); // Two web replacements and one in stores.
   assert.equal(churn.blended.launchAcquisitionUsd, 12);
-  assert.equal(churn.funding.requiredUsd, 3044.91);
+  assert.equal(churn.blended.launchReserveUsd, 3044.91);
+  // Three web households plus ceil(3 × 2 × 30%) replacements cost $10.
+  assert.equal(churn.funding.requiredUsd, 3054.91);
+  assert.deepEqual(churn.funding, churn.downside.allWebSales.funding);
 });
 
 test('the funding target keeps full-capacity store acquisition and committed web costs', () => {

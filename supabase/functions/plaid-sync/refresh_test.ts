@@ -19,9 +19,11 @@ type Claim = { outcome: string; retry_after_seconds: number | null };
 const granted: Claim = { outcome: 'granted', retry_after_seconds: null };
 
 async function refreshFixture(body: unknown, {
-  environment = 'production', itemCount = 1, recentLiveBalance = false,
+  environment = 'production', itemCount = 1, recentLiveBalance = false, setupPending = false,
   claims = [] as Claim[], transactionError = undefined as string | undefined, failCachedBalance = false,
-  expectedStatus = 200,
+  expectedStatus = 200, automationBudget = null as number | null,
+  automationBudgets = [] as number[], firstPageHasMore = false, transactionCommitError = false,
+  stallProviderAt = undefined as string | undefined,
   cachedReceipt = { applied: true, accounts_updated: 1, accounts_expected: 1, cached_unsupported: false } as {
     applied: boolean; accounts_updated: number; accounts_expected: number | null; cached_unsupported: boolean | null;
   },
@@ -30,6 +32,7 @@ async function refreshFixture(body: unknown, {
   const originalFetch = globalThis.fetch;
   const originalEnv = Deno.env.get;
   const providerPaths: string[] = [];
+  let budgetChecks = 0;
   const balanceCalls: Array<[string, boolean | undefined]> = [];
   const claimsRequested: Array<{ p_item_id: string; p_owner_id: string; p_household_id: string; p_lease_id: string;
     p_reconnect: boolean }> = [];
@@ -40,7 +43,7 @@ async function refreshFixture(body: unknown, {
     id: index === 0 ? itemId : `${itemId}-${index}`, plaid_item_id: 'provider-item',
     status: 'good', updated_at: observedAt, transactions_cursor: 'previous-cursor',
     last_balance_refreshed_at: recentLiveBalance ? observedAt : null,
-    plaid_environment: environment, plaid_item_secrets: { access_token: 'synthetic' },
+    plaid_environment: environment, setup_pending: setupPending, plaid_item_secrets: { access_token: 'synthetic' },
   }));
   const jwtClaims = { sub: owner, aal: 'aal1', session_id: 'synthetic-session', exp: Math.floor(now.getTime() / 1000) + 60 };
   const token = ['eyJhbGciOiJIUzI1NiJ9', btoa(JSON.stringify(jwtClaims)).replace(/=+$/, ''), 'c2ln'].join('.');
@@ -53,13 +56,16 @@ async function refreshFixture(body: unknown, {
       if (url.origin !== database) {
         assert.equal(url.host, `${environment}.plaid.com`);
         providerPaths.push(path);
+        if (path === stallProviderAt) return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
+        });
         if (path === '/item/get') {
           return Promise.resolve(Response.json({ item: { item_id: 'provider-item', error: null } }));
         }
         if (path === '/transactions/sync') {
           if (transactionError) return Promise.resolve(Response.json({ error_code: transactionError }, { status: 400 }));
           return Promise.resolve(Response.json({
-            added: [], modified: [], removed: [], next_cursor: 'next-cursor', has_more: false,
+            added: [], modified: [], removed: [], next_cursor: 'next-cursor', has_more: firstPageHasMore,
           }));
         }
         assert.ok(path === '/accounts/get' || path === '/accounts/balance/get');
@@ -81,6 +87,12 @@ async function refreshFixture(body: unknown, {
       const rpc = path.split('/').at(-1)!;
       switch (rpc) {
         case 'financial_mfa_authorized_for_session': return Promise.resolve(Response.json(true));
+        case 'read_plaid_automation_budget_v1': {
+          assert.deepEqual(JSON.parse(String(init?.body)), {
+            p_item_id: claimsRequested.at(-1)?.p_item_id, p_household_id: household,
+          });
+          return Promise.resolve(Response.json(automationBudgets[budgetChecks++] ?? automationBudget));
+        }
         case 'claim_manual_plaid_refresh': {
           claimsRequested.push(JSON.parse(String(init?.body)));
           return Promise.resolve(Response.json(claims[claimsRequested.length - 1] ?? granted));
@@ -88,7 +100,8 @@ async function refreshFixture(body: unknown, {
         case 'finish_manual_plaid_refresh':
           finishes.push(JSON.parse(String(init?.body)));
           return Promise.resolve(Response.json(true));
-        case 'apply_reviewed_plaid_transaction_sync':
+        case 'apply_reviewed_plaid_transaction_sync_with_history':
+          if (transactionCommitError) return Promise.resolve(Response.json({ code: 'MPC01', message: 'Paused' }, { status: 400 }));
           return Promise.resolve(Response.json({ applied: true, added: 0, modified: 0, removed: 0, accounts_imported: 0 }));
         case 'claim_plaid_production_balance':
           // An enabled, funded policy would grant a live dispatch if consulted.
@@ -178,6 +191,73 @@ Deno.test('reconnect verifies consent and syncs without a live balance even with
       assert.deepEqual(result.balanceObservations, [{ itemId, outcome: 'unchanged' }]);
     }
   }
+});
+
+Deno.test('paused paid coverage stops refresh while verified repair can still restore consent', async () => {
+  const paused = await refreshFixture({ itemId }, { automationBudget: 0 });
+  assert.deepEqual(paused.providerPaths, []);
+  assert.deepEqual(paused.balanceCalls, []);
+  assert.equal(paused.result.pausedConnections, 1);
+  assert.equal(paused.result.transactionsFailed, 0);
+  assert.equal(paused.finishes[0].p_succeeded, false);
+
+  const repaired = await refreshFixture({ itemId, afterReconnect: true }, { automationBudget: 0 });
+  assert.deepEqual(repaired.providerPaths, ['/item/get']);
+  assert.equal(repaired.result.reconnectVerified, true);
+  assert.equal(repaired.result.pausedConnections, 1);
+
+  const active = await refreshFixture({ itemId, transactionsOnly: true }, { automationBudget: 15_000 });
+  assert.deepEqual(active.providerPaths, ['/transactions/sync']);
+  assert.equal(active.result.pausedConnections, undefined);
+});
+
+Deno.test('coverage loss stops the next transaction page and the later cached request', async () => {
+  const duringPages = await refreshFixture({ itemId }, { automationBudgets: [15_000, 0], firstPageHasMore: true });
+  assert.deepEqual(duringPages.providerPaths, ['/transactions/sync']);
+  assert.equal(duringPages.result.transactionsSynced, 0);
+  assert.equal(duringPages.result.pausedConnections, 1);
+  assert.equal(duringPages.finishes[0].p_succeeded, false);
+
+  const afterCommit = await refreshFixture({ itemId }, { automationBudgets: [15_000, 0] });
+  assert.deepEqual(afterCommit.providerPaths, ['/transactions/sync']);
+  assert.equal(afterCommit.result.transactionsSynced, 1);
+  assert.equal(afterCommit.result.accountsUpdated, 0);
+  assert.equal(afterCommit.result.pausedConnections, 1);
+
+  const beforeCommit = await refreshFixture({ itemId }, { automationBudget: 15_000, transactionCommitError: true });
+  assert.deepEqual(beforeCommit.providerPaths, ['/transactions/sync']);
+  assert.equal(beforeCommit.result.transactionsSynced, 0);
+  assert.equal(beforeCommit.result.pausedConnections, 1);
+});
+
+Deno.test('a paid cutoff during a provider request pauses manual refresh and keeps completed progress', async () => {
+  const pausedDuringTransactions = await refreshFixture({ itemId }, {
+    automationBudget: 100, stallProviderAt: '/transactions/sync',
+  });
+  assert.deepEqual(pausedDuringTransactions.providerPaths, ['/transactions/sync']);
+  assert.equal(pausedDuringTransactions.result.pausedConnections, 1);
+  assert.equal(pausedDuringTransactions.result.transactionsFailed, 0);
+  assert.equal(pausedDuringTransactions.finishes[0].p_succeeded, false);
+
+  const pausedDuringBalances = await refreshFixture({ itemId }, {
+    automationBudget: 100, stallProviderAt: '/accounts/get',
+  });
+  assert.deepEqual(pausedDuringBalances.providerPaths, ['/transactions/sync', '/accounts/get']);
+  assert.equal(pausedDuringBalances.result.pausedConnections, 1);
+  assert.equal(pausedDuringBalances.result.transactionsSynced, 1);
+  assert.equal(pausedDuringBalances.result.balanceRefreshesFailed, 0);
+  assert.equal(pausedDuringBalances.result.accountsUpdated, 0);
+});
+
+Deno.test('a paid cutoff during optional setup metadata stops setup without a retryable failure', async () => {
+  const { result, providerPaths, finishes } = await refreshFixture({ itemId }, {
+    setupPending: true, automationBudget: 100, stallProviderAt: '/item/get',
+  });
+  assert.deepEqual(providerPaths, ['/accounts/get', '/item/get']);
+  assert.equal(result.pausedConnections, 1);
+  assert.equal(result.transactionsFailed, 0);
+  assert.equal(result.accountsImported, 0);
+  assert.equal(finishes[0].p_succeeded, false);
 });
 
 Deno.test('ordinary Sandbox refresh still requests and applies a due live balance', async () => {

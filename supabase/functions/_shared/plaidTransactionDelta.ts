@@ -11,6 +11,7 @@ export async function collectPlaidTransactionDelta(
   removed: string[];
   cursor: string | null;
   historyPending: boolean;
+  initialHistoryComplete: boolean;
 }> {
   // Plaid invalidates every page from an interrupted pagination. Restart from
   // the stored cursor so an abandoned attempt contributes no ledger changes.
@@ -61,13 +62,15 @@ export async function collectPlaidTransactionDelta(
         if (!page.has_more) break;
       }
 
+      const initialHistoryComplete = updateStatus === 'HISTORICAL_UPDATE_COMPLETE';
       return {
         changes: [...changes.values()],
         removed: [...removed],
         cursor,
-        historyPending:
+        historyPending: !initialHistoryComplete && (
           updateStatus === 'NOT_READY' || updateStatus === 'INITIAL_UPDATE_COMPLETE' ||
-          (cursor === null && changes.size === 0 && removed.size === 0),
+          (cursor === null && changes.size === 0 && removed.size === 0)),
+        initialHistoryComplete,
       };
     } catch (error) {
       if (attempt >= 3 || !isPaginationMutation(error)) throw error;

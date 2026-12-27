@@ -1780,6 +1780,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   let historyDismissal;
   let dismissOptions;
   let refreshing = false;
+  let syncNotice;
   let reloadCalls = 0;
   let bankSyncCalls = 0;
   let pullRefresh;
@@ -1842,7 +1843,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       attach(ref, label);
       return label;
     },
-    Card: pass, IconBadge: empty, ErrorNotice: ({ message }) => message, IconButton: ({ label, className, ref, onPress }) => {
+    Card: pass, IconBadge: empty, ErrorNotice: ({ message, onRetry }) => onRetry ? `${message} Try again` : message,
+    IconButton: ({ label, className, ref, onPress }) => {
       actions.set(label, onPress);
       attach(ref, label);
       return createElement('button', { 'aria-label': label, className });
@@ -2067,6 +2069,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/overview/Activity': actualActivity,
     '../../components/AccountRefresh': { useAccountRefresh: () => ({
       refreshing, reloading: refreshing, syncingBanks: refreshing, reload: () => { reloadCalls++; }, refresh: () => { bankSyncCalls++; },
+      notice: syncNotice,
     }), RefreshFeedback: empty },
     '../../components/PlaidConnectOptions': { PlaidConnectionFeedback: empty }, '../../components/overview/Welcome': setup,
   }, { ...frames, document, HTMLElement: Control });
@@ -2838,6 +2841,27 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     } finally {
       reads.accounts = previousAccounts;
       width = previousWidth;
+      render();
+    }
+  });
+
+  await context.test('Overview with details hidden shows the bank pause without a retry', () => {
+    const previousAccounts = reads.accounts;
+    const previousVisibility = hideDetails;
+    const [manual] = previousAccounts.data;
+    reads.accounts = successful([{ ...manual, id: 'linked-checking', is_manual: false, plaid_item_id: 'bank' }]);
+    hideDetails = true;
+    try {
+      syncNotice = { kind: 'paused', severity: 'warning', action: 'connections' };
+      const page = render();
+      assert.match(page, /Bank refresh is paused/);
+      assert.doesNotMatch(page, /Try again/);
+      syncNotice = { kind: 'transactions', severity: 'warning', action: 'refresh' };
+      assert.match(render(), /Bank activity may be out of date\. Try again/);
+    } finally {
+      syncNotice = undefined;
+      hideDetails = previousVisibility;
+      reads.accounts = previousAccounts;
       render();
     }
   });

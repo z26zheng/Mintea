@@ -42,27 +42,65 @@ Lead with a task people can complete today. **Bring a statement, fix a category 
 | [Mastercard](https://developer.mastercard.com/), [MX](https://www.mx.com/) and other vendors | Production quotes and access remain unconfirmed. | Compare total commitments at observed volumes, including parallel links, callbacks, account and transaction add-ons, setup fees, support and deletion. Route only an authorized bank to its chosen provider. |
 | [Apple](https://developer.apple.com/app-store/small-business-program/), [Google Play](https://support.google.com/googleplay/android-developer/answer/112622) | Use 30% ordinary Apple until eligible and approved for 15%. Model 15% for auto-renewing Play subscriptions including billing. | Verify actual contracts, territories, taxes, proceeds, fees after refunds, annual renewals and settlement dates. |
 | [RevenueCat](https://www.revenuecat.com/pricing) | At $2,500 monthly tracked revenue the public 1% price is $25 on the entire tracked total. | Test threshold months and annual purchase spikes using tracked volume. Keep its fee separate from store commission. |
-| [Stripe](https://stripe.com/pricing), [Billing](https://stripe.com/billing/pricing), [Tax](https://stripe.com/tax/pricing) | Example standard domestic card fees 2.9% + $0.30, Billing 0.7%, no-code Tax Basic 0.5% if applicable | At these assumptions a $4.99 charge costs about $0.50 and $49.99 costs $2.35 before disputes, tax liability, international cards and support. Confirm actual fee rounding and remittance. Use a web-only hosted checkout. |
+| [Stripe](https://stripe.com/pricing), [Billing](https://stripe.com/billing/pricing), [Tax](https://stripe.com/tax/pricing) | Example standard domestic card fees 2.9% + $0.30, Billing 0.7%, no-code Tax Basic 0.5% if applicable | Rounding each component up to cents gives $0.52 per $4.99 charge and $2.35 per $49.99 charge before sales tax, disputes, international cards and support. Confirm actual fee rounding and remittance. Use a web-only hosted checkout. |
 
-Also budget commercial hosting, database, file storage, egress, receipt uploads, email, observability, insurance, compliance, labor, customer support, chargebacks, acquisition and business overhead. A free or personal infrastructure tier is a temporary allowance. Obtain separate private quotes for credit, transfer and staffed services. No single quoted API price represents all of Mintea.
+The [operating worksheet](OPERATING_COSTS.md) prices commercial hosting, database compute, file storage, egress, receipt uploads, email, observability, insurance, compliance, labor and business overhead. Model customer support, chargebacks and acquisition separately. A free or personal infrastructure tier is a temporary allowance. Obtain separate private quotes for credit, transfer and staffed services. No single quoted API price represents all of Mintea.
 
 ## Model decisions
 
 The following numbers are **fictional scenarios**, before corporate income tax. They are neither a Plaid quote nor an estimate based on Mintea's private invoices. Reproduce them with the repository calculator. A positive month alone does not establish profitability.
 
-Start with 10,000 households, 1,000 subscribers, 70% annual, 60% Apple in each cadence and 40% Play. Assume $0.40 per login per month, $0.08 per provider call, two logins and half a call on average, $0.04 free or $0.15 paid service cost per household per month, $600 fixed overhead and $4 acquisition per subscriber spread over 20 months. Stress uses 28 days of earned revenue, the lowest yield, the highest commission, full bills and at most 12 retained months. Annual cash is earned over the term.
+Start with 10,000 households, 1,000 subscribers, 70% annual, 60% Apple in each cadence and 40% Play. Assume $0.40 per login per month, $0.08 per provider call, two logins and half a call on average, $0.04 free or $0.15 paid incremental service cost per household per month, $1,067.06 in shared operating expenses and $4 acquisition per subscriber spread over 20 months. The shared budget covers Vercel, Supabase, delivery, maintenance labor and the [business costs](OPERATING_COSTS.md#where-the-amounts-come-from) of serving the whole cohort. Stress uses 28 days of earned revenue against up to 33 monthly or 368 annual days, the highest commission, full bills and at most 12 retained months. Annual revenue is earned over the term.
 
-The original one-attempt case with 3% deductions yields $1,071.55 monthly, 24.28% expected margin and $238.70 under stress. The proposed benefit needs room for a second billed attempt. Add one percentage point to deductions as a conservative proxy for the tracking fee and $0.25 of extra support per payer under stress. Replace both assumptions with actuals before launch.
+The historical one-attempt comparison used $600 flat overhead, calendar billing terms and 3% deductions. It yields $1,071.55 monthly, 24.28% expected margin and $238.70 under stress. The proposed benefit needs room for a second billed attempt. Add one percentage point to deductions as a conservative proxy for the tracking fee and $0.25 of extra support per payer under stress. Replace both assumptions with actuals before launch.
 
 | Change to this two-attempt scenario | Expected monthly profit | Heavy-use profit | Minimum payers for both margins at 10,000 households | Heavy use if all logins open together |
 |---|---:|---:|---:|---:|
-| $4.99 / $49.99 with ordinary Apple commission | $1,027.42 | −$129.54 | 1,473 | −$929.54 |
-| Verified 15% Apple commission | $1,424.60 | $444.06 | 799 | −$355.94 |
-| $0.30 per login and $0.10 per call, one call per selected bank per attempt | $1,217.42 | $30.46 | 1,192 | −$569.54 |
-| Both 15% Apple and the lower login cost above | $1,614.60 | $604.06 | 708 | $4.06 |
-| Alternative $5.99 / $59.99, original costs and commission | $1,663.42 | $375.33 | 873 | −$424.67 |
+| $4.99 / $49.99 with ordinary Apple commission | $560.36 | −$610.03 | 2,200 | −$1,410.03 |
+| If Apple verifies 15% commission | $957.54 | −$39.49 | 1,186 | −$839.49 |
+| $0.30 per login and $0.10 per call, one call per selected bank per attempt | $750.36 | −$450.03 | 1,775 | −$1,050.03 |
+| Both 15% Apple and the lower login cost above | $1,147.54 | $120.51 | 1,050 | −$479.49 |
+| Alternative $5.99 / $59.99, original costs and commission | $1,196.36 | −$107.85 | 1,298 | −$907.85 |
 
-The last column assumes each new Link and exchange could count separately and all earn 28 days. That is a conservative exposure bound until reconciled. A short first month is worse. At 1,000 subscribers and ordinary commissions the first row needs a maximum **$0.2396 per monthly login**, or **$0.1198** with that opening exposure, holding the other assumptions fixed. Ordinary full-use funding requires $10,960 including acquisition over three months. The opening needs $13,360. These examples assume no extra advance invoices or earlier unresolved charges. **None of these opening examples clears the required safety margins.** A verified lower commission and a contract clarifying billable starts have greater value than selling extra refreshes.
+The last column assumes each new Link and exchange could count separately and all earn 28 days. That is a conservative exposure bound until reconciled. A short first month is worse. At 1,000 subscribers and ordinary commissions, even zero monthly login fees cannot meet both margin targets at the assumed call cost. With verified 15% Apple fees, the maximum is **$0.2851 per monthly login**, or **$0.1425** with the opening exposure. For the original $0.40 login rate, ordinary full-use funding requires $12,475.42 including acquisition and unpaid bills over three months. The opening requires $14,875.42 plus a separate $3,920.40 provision for one full opening window with zero earned days. Budget $18,795.82 in total at this size. These examples assume no extra advance invoices or earlier unresolved charges. **None of these opening examples clears the required safety margins.** A verified lower commission and a contract clarifying billable starts have greater value than selling extra refreshes.
+
+At the same $4.99 / $49.99 prices and 50% web adoption in each billing period, the example earns $943.39 monthly at expected use and loses $128.89 under stress before incremental web service and acquisition costs. The full cohort through stores alone loses $610.03 under stress. Using the calculator's discounted web example at $4.49 / $44.99 lowers the modeled stress margin to −8.42%. Fund the costliest feasible allocation of whole households across channels.
+
+A budget that assumes we can replace every lost subscriber can overstate
+profit after the first cohort closes. At 10% monthly attrition with no new
+sales, 2,200 payers become 621 after 12 months. The initial budget tests
+both payment cadences at the reduced count. Keep support, acquisition and
+bank costs in the scenario. [Test retention and replacement costs](roadmap/P14-pricing.md#run-the-model-privately).
+
+**A negotiating target.** Test 1,500 payers, both store rates at 15%, $0.20 per login and $0.08 per balance call. Keep the full $1,067.06 operating allowance. After reconciling all duplicate charges, steady service earns $2,769.84 in an expected month and $1,274.30 under stress. Opening approval must reserve 3,000 possible additional charges at $0.20 each. With that $600 held in the cost model, expected profit is **$2,169.84** and 28-day stressed profit is **$674.30**.
+
+| UTC quota months within a provider bill | Attempts budgeted | 28-day stressed result | Three-month opening cash plus late approvals | Result at 1% monthly attrition with no replacements |
+|---|---:|---:|---:|---|
+| One, aligned | 3,000 | $674.30 · 11.82% | $20,402.48 | Passes with $20,522.48 cash including replacement funding |
+| Two | 6,000 | $434.30 · 7.61% | $21,362.48 | Fails the 12-month retention test |
+| Three | 9,000 | $194.30 · 3.41% | $22,322.48 | Fails the opening margin even without attrition |
+
+The cash column assumes zero turnover and no other advances. One aligned
+window needs at least 26 earned days, with 6.50% opening margin. At 25
+days it falls to 3.52%. One percent monthly attrition leaves 1,329
+subscribers after 12 months. Two percent leaves 1,177 and fails both
+cadences at these costs. For the two-month overlap, 2,200 subscribers at
+the same rates and 2% attrition clear both cadence checks in the example.
+Use actual invoice periods and verified retention before committing.
+
+**Cash through renewal.** The short opening reserve is only the first
+test. In a separate illustration, start January 2 with a one-day sales
+window, up to two 368-day terms and five days of operator lead time.
+This touches 25 calendar months. At the 1,500-payer aligned target with
+no earlier bank exposures, the [daily funding check](CONNECT_RENEWALS.md)
+computes a $71,285.50 ordinary service floor and $840 of incremental
+late-approval exposure. It retains the higher initial $3,947.06 late
+provision for all 1,500 slots, bringing the minimum to **$75,232.56**
+before other outstanding costs. Reconcile acquisition, unpaid fees,
+invoices already covered, payout timing and other earmarks separately.
+The two tests share service costs. Adding their totals would count many
+of the same bills twice. These are conservative obligations before credit
+for future collections. Verify a real quote, funding and actual demand.
 
 **Decision order.** First verify unit definitions, negotiate billable starts and secure the appropriate store commission. Test a funded, capped cohort using one price per household. Measure demand without taking payment through consented research. If the lower price fails, test the $5.99 / $59.99 option separately with the same acceptance criteria. A higher price changes conversion. Keep its figures out of the launch catalog until revalidated. Never silently shrink an existing purchase.
 
@@ -76,7 +114,7 @@ In the original illustrative case, moving 40% of both logins and calls to a prov
 
 ## Reproduce and release
 
-Use Node 22. The [offline calculator](roadmap/P14-pricing.md#what-the-numbers-mean) uses public examples by default. Choose the two-login, one-check, two-attempt comparison. Keep private quotes, usage, review dates and reports outside Git and CI. Do not place identifiers or secrets in the inputs.
+Use Node 22. Generate the [offline calculator](roadmap/P14-pricing.md#run-the-model-privately) with `--html-connect` to start with the same fictional two-login, one-check, two-attempt offer as the CLI. Its combined cash illustration assumes one possible checkout for each projected paying household. Use the full approved checkout limit in the operator budget. Keep private quotes, usage, review dates and reports outside Git and CI. Do not place identifiers or secrets in the inputs.
 
 ```sh
 node scripts/pricing.mjs --example-refresh-pack | node scripts/pricing.mjs --report-refresh-pack
@@ -91,3 +129,21 @@ The last two commands intentionally exit nonzero for unfunded examples. Use the 
 2. Require 20% expected and 5% stressed margin, enough cash for at least three months and through first payout, and a passing opening at the reviewed paid and free caps. Reconcile account fan-out and fund every overlapping provider window. Review the actual channel mix and individual downside, including a store-only mix.
 3. Rehearse web, iOS, Android and server with provider test purchases, delayed confirmation, restores, refunds, cancellations, account deletion, lapse and a complete no-card workflow. Verify opt-in limits, account visibility and removal against the intended deployment.
 4. Before widening access, require [two recent closed months](PRICING_ACTUALS.md) for `connect-us-499-4999-2-logins-1-check-v1`. Stop new sales and enrollment if funding, data quality or reconciliation fails. Preserve paid time, management, repairs and free work.
+
+Follow the [billing runbook](CONNECT_BILLING.md) for payment verification,
+the initial spending limit and the [recurring funding review](CONNECT_RENEWALS.md).
+Sales stay closed until each intended channel has passed a purchase and
+recovery rehearsal and the operator can reconcile payments and bank costs.
+
+For the first paid cohort, capture the owner-only `--sql-connect-snapshot` and
+run `--id-connect-budget` on the completed private budget. Choose
+`salesThrough` so every reviewed provider window retains the modeled minimum
+earned service days after the last checkout can complete. A new checkout
+requires a full hour before that deadline. The approved SQL records the exact
+households and provider windows. Another household or a replacement window
+requires review before selling access there.
+
+Set `lateApprovalReserveUsd` aside from the verified cash total to cover a
+full-cohort opening window with zero earned days if native purchase approvals
+arrive late. The ordinary launch and payout reserve must fit the remaining
+cash.

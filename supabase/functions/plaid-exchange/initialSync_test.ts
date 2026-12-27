@@ -165,7 +165,8 @@ function workerFixture({
         assert.equal(args.p_accounts[0].plaid_account_id, 'fixture-checking');
         item.setup_pending = false;
         return Response.json({ setup_pending: false, institution_name: item.institution_name, accounts_linked: 1, accounts_imported: 1 });
-      case 'apply_reviewed_plaid_transaction_sync':
+      case 'apply_reviewed_plaid_transaction_sync_with_history':
+        assert.equal(args.p_initial_history_complete, true);
         item.transactions_cursor = args.p_next_cursor;
         return Response.json({ applied: true, added: 0, modified: 0, removed: 0, accounts_imported: 0 });
       default:

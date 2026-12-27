@@ -3,8 +3,9 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { checkPricingRollout, evaluatePricingActuals } from '../scripts/pricing-actuals.mjs';
+import { reconcilePaidTerms } from '../scripts/pricing/actuals-terms.mjs';
 import { checkEconomics, reviewExample, scenarioId } from '../scripts/pricing/decision.mjs';
-import { connectOffers, example } from '../scripts/pricing/households.mjs';
+import { connectOffers, connectPilot, connectPilotCode, example } from '../scripts/pricing/households.mjs';
 
 const day = new Date('2027-01-07T01:00:00Z');
 const twoLoginPlan = 'connect-us-499-4999-2-logins-2-calls';
@@ -21,6 +22,10 @@ function daysInMonth(period) {
 
 function term(days, serviceSeconds) {
   return { termSeconds: days * secondsPerDay, serviceSeconds };
+}
+
+function paidTerm(cadence, startsAt, endsAt, source = 'stripe') {
+  return { source, cadence, chargeCents: cadence === 'monthly' ? 499 : 4999, startsAt, endsAt };
 }
 
 function withCadence(month, name = 'monthly', terms) {
@@ -250,6 +255,88 @@ test('allows leap-year renewals, restored billing anchors and daylight changes',
   const monthlyFebruary = withCadence({ ...february, grossCents: 499 });
   assert.equal(aprilReview(monthlyFebruary, withCadence({ ...march, grossCents: 500 }, 'monthly', restored)).actualsPass, true);
   assert.equal(aprilReview(monthlyFebruary, withCadence({ ...march, grossCents: 501 }, 'monthly', daylight)).actualsPass, true);
+});
+
+test('provider evidence derives exact closed-month accrual for verified 33- and 368-day terms', () => {
+  const annual = paidTerm('annual', '2026-11-01T00:00:00Z', '2027-11-04T00:00:00Z', 'apple');
+  const first = paidTerm('monthly', '2026-11-01T00:00:00.125Z', '2026-12-04T00:00:00Z', 'google');
+  const second = paidTerm('monthly', '2026-12-04T00:00:00Z', '2027-01-06T00:00:00Z', 'google');
+  const month = (base, monthlyGross, annualGross, monthlyTerms) => ({
+    ...closedMonth(base, { selected: connectPilotCode, paying: 2, annual: 1, fixedCents: 10, paidCents: 10 }),
+    grossCents: monthlyGross + annualGross,
+    revenueByCadence: {
+      monthly: { households: 1, grossCents: monthlyGross, terms: null },
+      annual: { households: 1, grossCents: annualGross, terms: null },
+    },
+    termEvidence: { version: 1, groups: [
+      { households: 1, terms: monthlyTerms },
+      { households: 1, terms: [annual] },
+    ] },
+  });
+  const input = { source: 'reconciled', plan: connectPilotCode,
+    months: [month(november, 454, 408, [first]), month(december, 468, 421, [first, second])] };
+  const report = evaluatePricingActuals(input, day);
+  assert.deepEqual(report.blockers, []);
+  assert.deepEqual(report.months[0].revenueByCadence.monthly.terms, [{
+    termSeconds: 33 * secondsPerDay - 0.125, serviceSeconds: 30 * secondsPerDay - 0.125,
+  }]);
+  assert.deepEqual(report.months[1].revenueByCadence.annual.terms, [term(368, 31 * secondsPerDay)]);
+  assert.doesNotMatch(JSON.stringify(report), /termEvidence|startsAt|endsAt|2026-11-01T00:00:00\.125Z/);
+
+  const calendar = structuredClone(input);
+  calendar.months[0].revenueByCadence.annual.terms = [term(366, 30 * secondsPerDay)];
+  assert.deepEqual(evaluatePricingActuals(calendar, day).blockers, ['month_1_term_evidence_mismatch']);
+  const inflated = structuredClone(input);
+  inflated.months[0].revenueByCadence.monthly.grossCents++;
+  inflated.months[0].grossCents++;
+  assert.deepEqual(evaluatePricingActuals(inflated, day).blockers, ['month_1_term_evidence_mismatch']);
+
+  const overlap = structuredClone(input);
+  overlap.months[0].termEvidence.groups[0].terms.push(annual);
+  assert.throws(() => evaluatePricingActuals(overlap, day), /anonymous paid-term evidence/);
+  const extended = structuredClone(input);
+  extended.months[0].termEvidence.groups[0].terms[0].endsAt = '2026-12-04T00:00:00.126Z';
+  assert.throws(() => evaluatePricingActuals(extended, day), /anonymous paid-term evidence/);
+  const unpaidGrace = structuredClone(input);
+  unpaidGrace.months[1].termEvidence.groups[0].terms[0].service = [{
+    startsAt: first.startsAt, endsAt: '2026-12-05T00:00:00Z',
+  }];
+  assert.throws(() => evaluatePricingActuals(unpaidGrace, day), /anonymous paid-term evidence/);
+  const malformed = structuredClone(input);
+  malformed.months[0].termEvidence.groups[0].terms[0].source = 'PRIVATE_RECORD';
+  const rejected = cli('--report', JSON.stringify(malformed));
+  assert.equal(rejected.status, 2);
+  assert.equal(rejected.stdout, '');
+  assert.doesNotMatch(rejected.stderr, /PRIVATE_RECORD|2026-11-01T00:00:00\.125Z/);
+});
+
+test('paid-term coverage distinguishes midnight starts, contiguous renewals, expiries and reactivation', () => {
+  const previous = paidTerm('monthly', '2026-10-01T00:00:00Z', '2026-11-01T00:00:00Z');
+  const current = paidTerm('monthly', '2026-11-01T00:00:00Z', '2026-12-01T00:00:00Z', 'apple');
+  const next = paidTerm('monthly', '2026-12-01T00:00:00Z', '2027-01-01T00:00:00Z');
+  const resumed = { ...current, service: [
+    { startsAt: current.startsAt, endsAt: '2026-11-15T12:00:00Z' },
+    { startsAt: '2026-11-15T12:00:00.001Z', endsAt: '2026-11-20T12:00:00Z' },
+    { startsAt: '2026-11-20T12:00:00.001Z', endsAt: current.endsAt },
+  ] };
+  const evidence = { version: 2, groups: [
+    { households: 10, terms: [current] },
+    { households: 20, terms: [previous, current] },
+    { households: 30, terms: [previous] },
+    { households: 40, terms: [previous, resumed] },
+  ] };
+  const prices = { monthly: 499n, annual: 4999n };
+  const proof = reconcilePaidTerms(evidence, '2026-11', prices);
+  assert.deepEqual(proof.paidCoverage, { openingHouseholds: 90, closingHouseholds: 70, starts: 50 });
+  assert.equal(proof.payingHouseholds, 70);
+  assert.equal(proof.cadences.monthly.households, 70);
+  assert.equal(proof.cadences.monthly.grossCents, 70 * 499);
+  // An earlier cutoff cannot prove service immediately before opening.
+  const expired = { ...previous, service: [{ startsAt: previous.startsAt, endsAt: '2026-10-31T23:59:59.999Z' }] };
+  for (const irrelevant of [expired, next]) {
+    assert.throws(() => reconcilePaidTerms({ version: 2, groups: [{ households: 1, terms: [irrelevant] }] },
+      '2026-11', prices), /anonymous paid-term evidence/);
+  }
 });
 
 test('reconciles cadence cents to total gross and bounds combined service for plan switches', () => {
@@ -1151,8 +1238,87 @@ test('the delivered-check cohort needs the opening reserve and two billed attemp
   assert.ok(check().blockers.includes('forecast_opening_assumptions_unverified'));
   proposed.opening = { minimumPaidServiceDays: 28, otherUnsettledItems: 0 };
   proposed.evidence.reviewedScenario = scenarioId(proposed.scenario, proposed.opening);
+  assert.deepEqual(check().blockers, ['actuals_month_1_term_evidence_required', 'actuals_month_2_term_evidence_required']);
+  for (const month of actuals.months) {
+    const start = new Date(month.period + '-01T00:00:00Z');
+    const end = new Date(start);
+    end.setUTCMonth(end.getUTCMonth() + 1);
+    month.termEvidence = { version: 1, groups: [{
+      households: month.payingHouseholds, terms: [paidTerm('monthly', start.toISOString(), end.toISOString())],
+    }] };
+  }
+  assert.deepEqual(check().blockers, ['actuals_month_1_paid_coverage_required', 'actuals_month_2_paid_coverage_required']);
+  for (const month of actuals.months) {
+    const [group] = month.termEvidence.groups;
+    const previousStart = new Date(group.terms[0].startsAt);
+    previousStart.setUTCMonth(previousStart.getUTCMonth() - 1);
+    group.terms.unshift(paidTerm('monthly', previousStart.toISOString(), group.terms[0].startsAt));
+    month.termEvidence.version = 2;
+  }
+  assert.deepEqual(check().blockers, ['actuals_prior_closing_paying_required']);
+  actuals.priorClosingPayingHouseholds = actuals.months[0].payingHouseholds;
   assert.deepEqual(check(), { rolloutPass: true, blockers: [] });
+  actuals.priorClosingPayingHouseholds--;
+  assert.deepEqual(check().blockers, ['actuals_month_1_opening_paying_mismatch']);
+  actuals.priorClosingPayingHouseholds++;
+  actuals.months[1].paidStarts = 1;
+  assert.deepEqual(check().blockers, ['actuals_month_2_paid_starts_mismatch']);
+  actuals.months[1].termEvidence.groups[0].terms.shift();
+  actuals.months[1].paidStarts = actuals.months[1].payingHouseholds;
+  assert.deepEqual(check().blockers, ['actuals_month_2_opening_paying_mismatch']);
+  actuals.months[1].termEvidence.groups[0].terms.unshift(actuals.months[0].termEvidence.groups[0].terms[1]);
+  actuals.months[1].paidStarts = 0;
   proposed.scenario.monthlyBillableCallsCap = 1;
   proposed.evidence.reviewedScenario = scenarioId(proposed.scenario, proposed.opening);
   assert.ok(check().blockers.includes('forecast_plan_mismatch'));
+});
+
+test('an intramonth replacement cohort increases observed Connect acquisition reserve', () => {
+  const oct1 = '2026-10-01T00:00:00Z';
+  const oct16 = '2026-10-16T00:00:00Z';
+  const nov1 = '2026-11-01T00:00:00Z';
+  const nov16 = '2026-11-16T00:00:00Z';
+  const dec1 = '2026-12-01T00:00:00Z';
+  const dec16 = '2026-12-16T00:00:00Z';
+  const jan1 = '2027-01-01T00:00:00Z';
+  const jan16 = '2027-01-16T00:00:00Z';
+  const group = (households, dates) => ({ households,
+    terms: dates.slice(1).map((end, index) => paidTerm('monthly', dates[index], end)) });
+  const month = (period, reconciledOn, groups, paidStarts) => {
+    const termEvidence = { version: 2, groups };
+    const proof = reconcilePaidTerms(termEvidence, period, { monthly: 499n, annual: 4999n });
+    const { payingHouseholds } = proof;
+    const grossCents = proof.cadences.monthly.grossCents;
+    return { period, plan: connectPilotCode, reconciledOn, households: 10000, payingHouseholds, paidStarts,
+      grossCents, storeFeesCents: Math.round(grossCents / 10), lossesCents: 0, providerCents: payingHouseholds * 9,
+      acquisitionCents: paidStarts * 250, serviceCents: payingHouseholds * 10, overheadCents: 5000,
+      providerUsage: { billedLogins: payingHouseholds, billedCalls: 0, bankCents: payingHouseholds * 9 },
+      serviceByCohort: { freeCents: 0, paidCents: payingHouseholds * 10 },
+      cash: { receivedCents: grossCents, paidCents: payingHouseholds * 19 + 5000 + paidStarts * 250 },
+      termEvidence, revenueByCadence: proof.cadences };
+  };
+  const older = month('2026-11', '2026-12-03', [group(600, [oct1, nov1, dec1]), group(200, [oct16, nov16, dec16])], 0);
+  const newer = month('2026-12', '2027-01-03', [group(600, [nov1, dec1, jan1]), group(200, [nov16, dec16]),
+    group(200, [dec16, jan16])], 200);
+  const actuals = { source: 'reconciled', plan: connectPilotCode, priorClosingPayingHouseholds: 800, months: [newer, older] };
+  const observations = evaluatePricingActuals(actuals, day);
+  assert.deepEqual(observations.months.map(month => [month.payingHouseholds, month.paidCoverage]), [
+    [800, { openingHouseholds: 800, closingHouseholds: 800, starts: 0 }],
+    [1000, { openingHouseholds: 800, closingHouseholds: 800, starts: 200 }],
+  ]);
+  const opening = { minimumPaidServiceDays: 28, otherUnsettledItems: 0 };
+  const review = (reserveBudgetUsd, input = actuals) => {
+    const proposed = forecast({ ...example, ...connectPilot, annualPct: 0, iosFeePct: 15, unsettledItemCap: 2000,
+      itemUsd: 0.09, fixedUsd: 100, acquisitionUsd: 2.5, reserveBudgetUsd }, day);
+    proposed.opening = opening;
+    proposed.evidence.reviewedScenario = scenarioId(proposed.scenario, opening);
+    return checkPricingRollout({ forecast: proposed, actuals: input }, day);
+  };
+  assert.deepEqual(review(5890).blockers, ['observed_month_2_acquisition_reserve']);
+  assert.deepEqual(review(7139.99).blockers, ['observed_month_2_acquisition_reserve']);
+  assert.deepEqual(review(7140), { rolloutPass: true, blockers: [] });
+
+  const growth = month('2026-12', '2027-01-03', [group(600, [nov1, dec1, jan1]), group(200, [nov16, dec16, jan16]),
+    group(200, [dec16, jan16])], 200);
+  assert.deepEqual(review(5890, { ...actuals, months: [older, growth] }), { rolloutPass: true, blockers: [] });
 });

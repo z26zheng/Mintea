@@ -102,6 +102,16 @@ verify_jwt = true
 [functions.simplefin-connect]
 verify_jwt = true
 
+[functions.connect-billing]
+verify_jwt = true
+
+[functions.connect-balance]
+verify_jwt = true
+
+# Stripe and RevenueCat authenticate against the worker without a Mintea JWT.
+[functions.connect-billing-webhook]
+verify_jwt = false
+
 [functions.property-value]
 verify_jwt = true
 

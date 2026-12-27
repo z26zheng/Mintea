@@ -479,7 +479,8 @@ test('offline releases keep the native chart and sample without personal account
     demo.actions.get('Explore a sample household').onPress();
     demo.actions.get('Help').onPress();
     demo.actions.get('Privacy policy').onPress();
-    assert.deepEqual(demo.calls, [['push', '/preview'], ['push', '/help'], ['push', '/privacy']]);
+    demo.actions.get('Connect terms').onPress();
+    assert.deepEqual(demo.calls, [['push', '/preview'], ['push', '/help'], ['push', '/privacy'], ['push', '/terms']]);
   }
 });
 

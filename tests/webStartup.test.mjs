@@ -164,19 +164,22 @@ test('production public URLs get independent metadata and readable content witho
   execFileSync(process.execPath, ['--experimental-strip-types', metadataInjector], { cwd, env });
 
   const { rewrites } = JSON.parse(read('vercel.json'));
-  assert.deepEqual(rewrites[3], { source: '/', destination: '/static/resources/home.html' });
-  assert.equal(rewrites[4].destination, '/index.html');
-  const homePath = join(dist, rewrites[3].destination);
+  const homeRoute = rewrites.find(({ source }) => source === '/');
+  assert.deepEqual(homeRoute, { source: '/', destination: '/static/resources/home.html' });
+  assert.equal(rewrites.at(-1).destination, '/index.html');
+  assert.equal(rewrites.at(-2), homeRoute);
+  const homePath = join(dist, homeRoute.destination);
   const home = readFileSync(homePath, 'utf8');
   assert.match(home, /<link rel="canonical" href="https:\/\/mintea-ai\.app\/"/);
   assert.match(home, /<meta property="og:url" content="https:\/\/mintea-ai\.app\/"/);
   assert.doesNotMatch(home, /id="about"|Mintea is operated by|mailto:/);
   assert.match(home, /<main class="mintea-resource">[\s\S]+<h1>Mintea<\/h1>/);
   assert.match(home, /Enable JavaScript to sign in or try the demo/);
-  for (const page of ['help', 'privacy', 'delete-account']) assert.ok(home.includes(`href="/${page}"`));
+  for (const page of ['help', 'privacy', 'terms', 'delete-account']) assert.ok(home.includes(`href="/${page}"`));
   for (const [index, [slug, title, heading, expected]] of [
     ['help', 'Help', 'Mintea support', /Forgot your password.*Known issues.*public issues/s],
     ['privacy', 'Privacy policy', 'Privacy policy', /private Supabase storage.*eligible for removal in a cleanup run 30 days after provider cleanup.*No real funds move/s],
+    ['terms', 'Connect terms', 'Mintea Connect terms', /Public enrollment is closed.*\$4\.99 per month.*\$49\.99 per year.*Apple Standard End User License Agreement/s],
     ['delete-account', 'Delete your Mintea account', 'Delete your Mintea account', /href="\/security\/delete-account".*type DELETE.*keeps its shared history.*Previously used Google\? on the web or Used Google on the web\? in the iOS or Android app.*Send reset link.*Check account deletion status/s],
   ].entries()) {
     const { source, destination } = rewrites[index];
@@ -227,7 +230,8 @@ test('static public pages use escaped build-time publisher details and a blank s
     EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'help+mintea@publisher.example.test',
   };
   const pages = [
-    ['help', 'Account support'], ['privacy', 'Privacy contact'], ['delete-account', 'Request account deletion by email'],
+    ['help', 'Account support'], ['privacy', 'Privacy contact'], ['terms', 'Connect support'],
+    ['delete-account', 'Request account deletion by email'],
   ];
   const decorate = (env) => execFileSync(process.execPath, ['--experimental-strip-types', metadataInjector], { cwd, env });
   const resource = (slug) => readFileSync(join(cwd, 'dist', 'static', 'resources', `${slug}.html`), 'utf8');
@@ -242,7 +246,7 @@ test('static public pages use escaped build-time publisher details and a blank s
   assert.match(home, /<noscript>[\s\S]*<section id="about" tabindex="-1" aria-labelledby="about-title">[\s\S]*<h1 id="about-title">About Mintea<\/h1>/);
   assert.match(home, /Mintea is operated by Société d&#39;Essai &amp; Fils &quot;Test&quot;\./);
   assert.match(home, /You can enter balances and transactions yourself\. Connecting a bank is optional\./);
-  assert.match(home, /href="\/help">Help center<\/a><a href="\/privacy">Privacy policy<\/a><a href="\/delete-account">Delete your Mintea account<\/a>/);
+  assert.match(home, /href="\/help">Help center<\/a><a href="\/privacy">Privacy policy<\/a><a href="\/terms">Connect terms<\/a><a href="\/delete-account">Delete your Mintea account<\/a>/);
   const shell = readFileSync(join(cwd, 'dist/index.html'), 'utf8');
   assert.doesNotMatch(shell, /rel="canonical"|og:url|id="about"/);
   assert.ok(shell.includes(warning));
@@ -253,7 +257,7 @@ test('static public pages use escaped build-time publisher details and a blank s
     assert.match(resource(slug), /html, body \{ height: auto; min-height: 100%; overflow: visible;/);
   }
   assert.match(shell, /<meta property="og:image" content="https:\/\/mintea\.example\.com\/og\.png"/);
-  for (const [slug, route] of [['home', '/'], ['help', '/help'], ['privacy', '/privacy'], ['delete-account', '/delete-account']]) {
+  for (const [slug, route] of [['home', '/'], ['help', '/help'], ['privacy', '/privacy'], ['terms', '/terms'], ['delete-account', '/delete-account']]) {
     const html = resource(slug);
     assert.ok(html.includes(`<link rel="canonical" href="https://mintea.example.com${route}" />`));
     assert.ok(html.includes(`<meta property="og:url" content="https://mintea.example.com${route}" />`));
@@ -270,6 +274,15 @@ test('static public pages use escaped build-time publisher details and a blank s
     assert.doesNotMatch(html, /id="about"/);
   }
   assert.match(resource('delete-account'), /email this address to request deletion of your Mintea account/);
+  const terms = resource('terms');
+  assert.match(terms, /<title>Connect terms · Mintea<\/title>/);
+  assert.match(terms, /<h1>Mintea Connect terms<\/h1><p>Public enrollment is closed/);
+  assert.match(terms, /\$4\.99 per month.*\$49\.99 per year/s);
+  assert.match(terms, /one completed current balance check.*up to two attempts/);
+  assert.match(terms, /deleting your Mintea account does not cancel an App Store or Google Play subscription/);
+  assert.match(terms, /href="https:\/\/www\.apple\.com\/legal\/internet-services\/itunes\/dev\/stdeula\/">Apple Standard End User License Agreement/);
+  assert.match(resource('help'), /Mintea Connect is a proposed U\.S\. paid plan.*Public enrollment is closed/);
+  assert.match(resource('privacy'), /Stripe’s hosted checkout.*RevenueCat uses a pseudonymous billing identifier.*does not send bank sign-in credentials/s);
   assert.match(resource('privacy'), /search Activity or Account activity while signed in.*sends your search text to Supabase/);
 
   for (const overrides of [
@@ -343,7 +356,7 @@ test('store web proof checks the publisher and blank email link on each final pu
   }
   writeEntry(webValues);
   const resource = (route) => join(dist, 'static/resources', `${route}.html`);
-  for (const route of ['home', 'help', 'privacy', 'delete-account']) {
+  for (const route of ['home', 'help', 'privacy', 'terms', 'delete-account']) {
     const path = route === 'home' ? '/' : '/' + route;
     const file = resource(route);
     const original = readFileSync(file, 'utf8');

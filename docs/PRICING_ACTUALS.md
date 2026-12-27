@@ -71,8 +71,8 @@ node scripts/pricing-actuals.mjs --check < "$ACTUALS_DIR/input.json"
 `--check` returns only
 the decision and fixed blocker codes. Each exits 0 on pass, 1 on hold and 2
 for invalid input. Blocker positions count from the older supplied month.
-The script runs offline. Keep names, account or provider identifiers,
-transaction-level records, credentials and contract text out of its input.
+The script runs offline. Keep original transaction exports, names, account
+or provider identifiers, credentials and contract text out of its input.
 
 ## Match the forecast before expansion
 
@@ -99,6 +99,9 @@ login limits, and included and billed call limits to the closed-month offer.
 `comparison_offer_analysis_only` holds the illustrative $4.49 offer even
 when its terms and closed months match. The prefixes
 `forecast_` and `actuals_` identify the individual review that failed.
+For the Connect launch offer, both months also need [version 2 reconciled
+paid-term evidence](#reconcile-provider-paid-terms) and the independently
+reconciled closing count from the month preceding the pair.
 
 Once those checks pass, the combined review tests the proposed population
 at **each month's observed demand and cost**. Expansion must fund at least
@@ -151,7 +154,7 @@ The first month is the older one. Each code below has the prefix
 |---|---|
 | `capacity_exceeded` | Increase the funded household or subscriber count. Resolve past obligations before relying on a smaller cohort. |
 | `missing_paid_starts`, `acquisition_cost` | Reconcile acquisition spending to first or returning paid starts in the same cohort. Budget for the observed acquisition cost before expanding. |
-| `missing_prior_paying`, `starts_below_growth` | Provide the previous paid headcount if the older month includes starts. Verify that recorded starts cover every net increase in the number served. |
+| `missing_prior_paying`, `starts_below_growth` | For earlier research offers, provide the previous distinct paid headcount if the older month includes starts. Verify that recorded starts cover the net increase. |
 | `acquisition_reserve` | Fund that month's replacement pace at full paid capacity over the remaining reserve period. |
 | `missing_provider_usage` | Supply both billed quantities and the bank subtotal. Earlier records without these totals can still produce a standalone margin report. |
 | `provider_cost` | Reconcile actual login, call and minimum charges at observed quantities and the remaining nonbank provider charges. Allow one rounding up to cents per subtotal. |
@@ -162,18 +165,28 @@ The first month is the older one. Each code below has the prefix
 | `missing_free_service_cohort` | A month with only paying households cannot verify the cost of an expanded free population. Include a free cohort under the same cost assumptions before expanding. |
 | `base_margin`, `stress_margin` | Revisit adoption, paid time, recognized prices, commissions, refunds, service and provider limits. |
 
-Set `priorPayingHouseholds` at the top level of the actuals file to the
-distinct households served on that offer in the month immediately before
-the two closed months. Enter zero only for a confirmed empty cohort. Leave
-it null during reconciliation. The older month needs the count for expansion
-if it includes paid starts. The newer month uses the older month's headcount.
+For the Connect launch offer, set `priorClosingPayingHouseholds` at the top
+level of the actuals file. Use the number of households with paid service
+immediately before the older month begins, reconciled from the previous
+month's closing records. Enter zero for a confirmed empty cohort or leave it
+null while reconciling. Expansion compares that count with the older month's
+opening and compares the older month's calculated closing with the newer
+month's opening. The terms determine each boundary count and the month's
+distinct starting or returning households.
 
-For **each** month, count starts up to the increase in distinct paying households
-as growth. The rest replace customers who left. Divide replacements by
-earned paid household-months across monthly and annual terms. For example,
-1,000 households served and 100 starts represent 100 replacements with an
-unchanged headcount, or 40 after growth from 940 to 1,000. Check renewal,
-lapses and retention separately against the underlying records.
+For each month, treat starts up to the increase in the closing paid population
+as growth. The remaining starts replace customers who left. For example, if
+800 households were active just before opening and closing and 200 households
+started midmonth when 200 others left, all 200 starts are replacements even
+though 1,000 distinct households received paid service during the month.
+Divide replacements by earned paid household-months across monthly and annual
+terms. Verify renewals, lapses and retention against the private records.
+
+Earlier research offers still use `priorPayingHouseholds`, the distinct
+households served during the month preceding the pair, when the older month
+includes starts. Their newer month uses the older month's distinct household
+count. Set that field to zero for a confirmed empty month and leave it null
+during reconciliation.
 
 For each month's margin checks, price those replacements at the reviewed
 acquisition cost per start and scale them with the projected paid service.
@@ -257,6 +270,7 @@ separate from the underlying expense.
 | `grossCents` | Gross recognized Connect subscription revenue from the closed books before store commissions and refunds. Allocate every charge to its service period, including annual and partial months. Exclude tax collected on behalf of governments. |
 | `revenueByCadence.monthly`, `revenueByCadence.annual` | For each cadence, enter `households` served, `grossCents` recognized, and a `terms` array with one row per distinct paid term duration. Enter zero households, zero cents and `[]` for a verified unused cadence. Use `null` when a total or the term breakdown is still being reconciled. |
 | Each row in `terms` | `termSeconds` is the full duration from start to end of a store charge's paid term. `serviceSeconds` is the sum of the seconds of service in the closed UTC month from charges with that duration. Both are positive whole seconds. |
+| `termEvidence` | Anonymous locally reconciled provider terms. Version 2 is required for both closed months before expanding the Connect launch offer. The report includes the derived coverage and revenue totals. |
 | `storeFeesCents`, `lossesCents` | Recognized store and billing fees, plus refunds, chargebacks and other reconciled revenue deductions outside those fees. Record each deduction once. Enter expenses before credits. |
 | `providerCents` | Provider charges attributable to the month, including invoice minimums, calls, retained or replaced connections, legacy items and other charges. Reconcile recurring obligations to the period and enter expenses before credits. |
 | `providerUsage` | For expansion, include whole `billedLogins` and `billedCalls` from the invoices within the same reporting period and `bankCents` for those products including applicable minimums. Count every billed login-month and call, including charges for prior commitments. Use `null` for each missing value. The bank subtotal is included in `providerCents` and is never deducted twice. Enter additional commitments in the remainder. |
@@ -296,7 +310,8 @@ independently reconciled month gross. The check also holds when the reported
 household counts or service seconds do not fit.
 
 `invalid_cadence_term` indicates that a duration or the claimed service time
-cannot fit a calendar term intersecting the reporting month. The calendar
+in an aggregate-only report cannot fit a calendar term intersecting the
+reporting month. The calendar
 check allows month-end billing anchors, leap years and up to one hour for
 daylight changes. Each local billing date can extend into its adjacent UTC
 dates within the UTC+14 and UTC−12 offset limits. For example, a 28-day
@@ -313,6 +328,93 @@ Keep charge-level records private and reconcile actual service windows,
 rounding and any atypical store extension or nonstandard offer against those
 records. Leave that month unverified if you cannot prepare a supported
 breakdown.
+
+### Reconcile provider paid terms
+
+For the Connect launch offer, reconcile each charge to the provider invoice or
+transaction and the household's paid coverage in your local closed records.
+Use the original charge boundaries for the full term and the verified paid
+access intervals for earned service. An early cutoff reduces the earned
+interval and preserves the original charge duration. Exclude unpaid grace and
+assign each paid second to one term across providers and cadence changes.
+Keep the provider records and household mapping in your private reconciliation
+workspace.
+
+In the month, supply `termEvidence` with `version` set to `2` and a `groups`
+array. A group contains a positive `households` count and the `terms` for
+one anonymous household's paid service. Combine households only when their
+entire term and service histories for this reconciliation are identical. Use a
+count of one for a distinct history. Include terms with paid service in the
+closed UTC month and any term covering the instant immediately before it.
+Include a term that ends at opening midnight even when it earns nothing in the
+new month. Put an expiring term and its midnight renewal in the same household
+history to show continuous service. The groups contain no household, customer,
+subscription, invoice, transaction or account identifiers.
+
+Each term contains the provider `source` (`stripe`, `apple` or `google`),
+`cadence` (`monthly` or `annual`), `chargeCents` for the actual charge before
+tax, and the nominal `startsAt` and `endsAt` in UTC with optional millisecond
+precision. A term may include `service`, an array of chronological
+`startsAt` and `endsAt` pairs within the nominal term. Include relevant
+paid intervals before the month as well as service within it. Omit `service`
+when the full nominal interval is covered. The checker accepts verified
+monthly durations from 27 through 33 elapsed days and annual durations
+from 364 through 368 elapsed days.
+
+```json
+{
+  "version": 2,
+  "groups": [
+    {
+      "households": 1,
+      "terms": [
+        {
+          "source": "google",
+          "cadence": "monthly",
+          "chargeCents": 499,
+          "startsAt": "2026-11-01T00:00:00Z",
+          "endsAt": "2026-12-04T00:00:00Z"
+        }
+      ]
+    }
+  ]
+}
+```
+
+The checker clips the verified paid intervals to the month and rejects
+overlapping intervals within any household history. Coverage is half-open
+and opening and closing count households active immediately before each UTC
+boundary. A first purchase starting at opening midnight counts as a start.
+Adjacent windows continue the same service, including a renewal or a change
+of cadence or provider at midnight. A household with a positive gap before
+resuming service counts once in `paidStarts`, including when it lapses more
+than once in the month. Coverage ending at opening midnight contributes to the
+opening count alone when the household receives no paid service in the month.
+
+The checker allocates each charge
+using its full duration. For whole cents, it rounds the cumulative earned
+amount at each UTC month boundary to the nearest cent, with half cents
+rounded up, then takes the difference. This allocates the exact original
+charge over a fully delivered term across any number of months. Reconcile
+rounding to the closed records before submitting the gross amounts.
+
+Report each cadence's household count and earned gross and the month's
+paying household count and gross. Set each cadence's aggregate `terms` to
+`null` to use the computed breakdown, or provide durations and service
+totals that match it exactly. A month receives `term_evidence_mismatch` when
+its reported totals or supplied term breakdown differ. A reported `paidStarts`
+count must match the coverage-derived starts or the month receives
+`paid_starts_mismatch`. Expansion requires an entered `paidStarts` value for
+the acquisition check. Version 1 evidence remains readable for revenue reports.
+
+Expansion receives `term_evidence_required` for a missing proof month and
+`paid_coverage_required` for a version 1 proof. `prior_closing_paying_required`
+means the independently reconciled prior closing count is missing.
+`opening_paying_mismatch` means the opening differs from the preceding
+closing. The checker prints aggregate results and fixed diagnostics, with an
+8 MiB private input limit. Matching boundary totals verify the headcount.
+Reconcile household continuity, charge identity and complete service histories
+in the private records before removing identifiers and submitting the proof.
 
 Operating result subtracts the six cost totals from recognized gross revenue
 and adds documented credits. Operating margin divides that result by gross.

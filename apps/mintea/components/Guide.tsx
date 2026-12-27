@@ -247,6 +247,7 @@ function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, 
               <View className="flex-row flex-wrap gap-x-2">
                 {!privacy && initial?.id !== 'sign-in' ? <PublicResourceLink href={{ pathname: '/help', params: { topic: 'sign-in' } }} label="Sign-in help" /> : null}
                 <PublicResourceLink href={privacy ? '/help' : '/privacy'} label={privacy ? 'Mintea support' : 'Privacy policy'} />
+                <PublicResourceLink href="/terms" label="Connect terms" />
                 <PublicResourceLink href="/delete-account" label="Delete account" />
               </View>
               <View className="mt-1 min-h-14 flex-row items-center gap-2 rounded-2xl border border-ink-200 bg-white pl-4 pr-1 dark:border-ink-700 dark:bg-ink-900">

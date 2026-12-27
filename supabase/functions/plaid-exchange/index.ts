@@ -1,6 +1,7 @@
 /** Exchange a single-use Plaid token and keep partial account setup recoverable. */
 import { handler, json, readJson, HttpError } from '../_shared/http.ts';
-import { permitsNewPlaidEnrollment, PlaidEnrollmentPaused, plaidEnrollmentPausedResponse } from '../_shared/plaidEnrollment.ts';
+import { permitsNewPlaidEnrollment, permitsPaidPlaidEnrollment, PlaidEnrollmentPaused, plaidEnrollmentPausedResponse } from '../_shared/plaidEnrollment.ts';
+import { plaidAutomationSignal } from '../_shared/plaidAutomation.ts';
 import { householdPlaidEnvironment, loadItemForCaller, requireCaller, requireCallerSession } from '../_shared/supabase.ts';
 import { finishPlaidSetup } from '../_shared/plaidSetup.ts';
 import { beginOrResumeExchange, PlaidLinkConfirmationPending, PlaidLinkExchangeBusy } from './exchange.ts';
@@ -29,10 +30,12 @@ Deno.serve(handler(async (req) => {
   }
   if (availabilityRequest) {
     const environment = await householdPlaidEnvironment(caller);
+    const allowPilot = permitsNewPlaidEnrollment(environment, caller.userId);
+    const allowPaid = permitsPaidPlaidEnrollment(environment);
     const result = environment === 'sandbox'
       ? { availability: 'available', periodEndsAt: null }
-      : permitsNewPlaidEnrollment(environment, caller.userId)
-        ? await readLinkAvailability(caller, session)
+      : allowPilot || allowPaid
+        ? await readLinkAvailability(caller, session, allowPaid, allowPilot)
         : { availability: 'unavailable', periodEndsAt: null };
     const response = json(result);
     response.headers.set('Cache-Control', 'private, no-store');
@@ -96,10 +99,12 @@ Deno.serve(handler(async (req) => {
   }
   const item = await loadItemForCaller(caller, itemId);
   try {
+    const signal = await plaidAutomationSignal(caller.admin, caller.householdId, item);
+    if (signal === null) return json({ ...saved, setupPending: true });
     const result = await finishPlaidSetup(caller.admin, {
       id: item.id, ownerId: item.ownerUserId, householdId: caller.householdId,
       accessToken: item.accessToken, plaidEnvironment: item.plaidEnvironment,
-    });
+    }, signal);
     return json({ itemId, institutionName: result.institution_name, accountsLinked: result.accounts_linked, setupPending: result.setup_pending });
   } catch (failure) {
     if (failure instanceof HttpError && failure.status === 409) throw failure;

@@ -78,6 +78,7 @@ export function LandingPage({ configured = true }: {
       <View className="flex-row flex-wrap justify-center gap-x-3">
         <AuthTextButton label="Help" onPress={() => router.push('/help')} />
         <AuthTextButton label="Privacy policy" onPress={() => router.push('/privacy')} />
+        <AuthTextButton label="Connect terms" onPress={() => router.push('/terms')} />
       </View>
     </View>
   );

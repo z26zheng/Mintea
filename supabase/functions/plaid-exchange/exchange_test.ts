@@ -14,10 +14,12 @@ const providerError = (status: number, code: string, requestId: string | undefin
   new PlaidApiError(status, { error_type: 'INVALID_INPUT', error_code: code, request_id: requestId });
 
 function fixture({ prepareError, dispatchError, cancelAfterClaim = false, cancelBeforeClaim = false, phase,
-  checkOnce = false, pendingReplies = 0, stageFailures = 0, exchangeScope = scope, permitsEnrollment, closeResult = true, pilotPhase = 'exchange', lostPilotClaim = false, pilotBudget = 60_000, claimDelay = 0 }: {
+  checkOnce = false, pendingReplies = 0, stageFailures = 0, exchangeScope = scope, permitsEnrollment, permitsPaidEnrollment = () => false,
+  closeResult = true, pilotPhase = 'exchange', lostPilotClaim = false, pilotBudget = 60_000, claimDelay = 0 }: {
   prepareError?: Error; dispatchError?: Error; cancelAfterClaim?: boolean; cancelBeforeClaim?: boolean;
   phase?: string; checkOnce?: boolean; pendingReplies?: number; stageFailures?: number; exchangeScope?: ExchangeScope;
   permitsEnrollment?: (environment: ExchangeScope['p_environment'], ownerId: string) => boolean;
+  permitsPaidEnrollment?: (environment: ExchangeScope['p_environment']) => boolean;
   closeResult?: boolean; pilotPhase?: string; lostPilotClaim?: boolean; pilotBudget?: unknown; claimDelay?: number;
 } = {}) {
   const calls: Array<[string, unknown]> = [];
@@ -35,6 +37,7 @@ function fixture({ prepareError, dispatchError, cancelAfterClaim = false, cancel
           return Promise.resolve(Response.json({ phase: closed ? 'review' : phase ?? (exchangeScope.p_environment === 'sandbox' ? 'exchange' : 'fresh'),
             claim_id: 'synthetic-exchange' }));
         case 'claim_plaid_pilot_exchange_v2':
+        case 'claim_plaid_live_exchange_v3':
           if (cancelAfterClaim) controller.abort();
           if (pendingReplies-- > 0) return Promise.resolve(Response.json({
             phase: 'pending', claim_id: null, dispatch_budget_ms: null,
@@ -53,7 +56,7 @@ function fixture({ prepareError, dispatchError, cancelAfterClaim = false, cancel
     } },
   });
   return { calls, run: () => beginOrResumeExchange(admin, exchangeScope, 'synthetic-public-token', controller.signal,
-    { checkOnce, permitsEnrollment, prepare(path, body, environment) {
+    { checkOnce, permitsEnrollment, permitsPaidEnrollment, prepare(path, body, environment) {
       calls.push(['prepare', { path, body, environment }]);
       if (prepareError) throw prepareError;
       return (signal) => {
@@ -171,6 +174,19 @@ Deno.test('live saved receipts resume while paused and busy or uncertain receipt
     await assert.rejects(worker.run(), isStatus(409));
     assert.deepEqual(names(worker.calls), ['begin_plaid_exchange']);
   }
+});
+
+Deno.test('paid exchange uses its dedicated claim and never retries a denied claim through the pilot', async () => {
+  const live = { ...scope, p_environment: 'production' } as const;
+  const policy = { exchangeScope: live, permitsEnrollment: () => false, permitsPaidEnrollment: () => true };
+  const funded = fixture(policy);
+  assert.equal((await funded.run()).stagedNewGrant, true);
+  assert.deepEqual(names(funded.calls), ['begin_plaid_exchange', 'claim_plaid_live_exchange_v3', 'prepare', 'dispatch', 'stage_plaid_exchange']);
+  assert.equal((funded.calls[1][1] as { p_allow_pilot: boolean }).p_allow_pilot, false);
+
+  const rejected = fixture({ ...policy, permitsEnrollment: () => true, pilotPhase: 'paused' });
+  await assert.rejects(rejected.run(), PlaidEnrollmentPaused);
+  assert.deepEqual(names(rejected.calls), ['begin_plaid_exchange', 'claim_plaid_live_exchange_v3']);
 });
 
 Deno.test('an admitted live exchange dispatches once and preserves an in-flight grant', async () => {

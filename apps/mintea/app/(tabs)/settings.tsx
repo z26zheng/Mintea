@@ -151,8 +151,9 @@ function SettingsWorkspace() {
       return;
     }
     const node = destination as unknown as HTMLElement;
-    const control = node.querySelector<HTMLElement>('input, [aria-pressed="true"]')
-      ?? node.querySelector<HTMLElement>('[aria-expanded="true"]');
+    const disclosure = () => node.querySelector<HTMLElement>('[aria-expanded="true"]');
+    const control = currentTopic === 'household-plan' ? disclosure()
+      : node.querySelector<HTMLElement>('input, [aria-pressed="true"]') ?? disclosure();
     const visibleControl = control ?? node;
     visibleControl.focus({ preventScroll: true });
     if (currentTopic === 'identity') {
@@ -161,7 +162,7 @@ function SettingsWorkspace() {
       return;
     }
     const reveal = currentTopic === 'session' || currentTopic === 'other-sessions' ? node : visibleControl;
-    reveal.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    reveal.scrollIntoView({ block: currentTopic === 'household-plan' ? 'start' : 'nearest', inline: 'nearest' });
   }, [current.key, currentTopic, focused, isWeb, mountedTarget, requestedFocus, searching]);
 
   function navigate(key: SettingsSection, next: SettingsTopic | null = null) {
