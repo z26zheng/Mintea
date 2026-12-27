@@ -1141,3 +1141,18 @@ test('CLI refuses its example and limits check output to a decision and blocker 
     assert.doesNotMatch(result.stderr + result.stdout, /PRIVATE/);
   }
 });
+
+test('the delivered-check cohort needs the opening reserve and two billed attempts even if no one retries', () => {
+  const selected = 'connect-us-499-4999-2-logins-1-check-v1';
+  const actuals = actualPair({ selected, loginCents: 9 });
+  const proposed = forecast({ ...pilotScenario, itemUsd: 0.09, monthlyBillableCallsCap: 2,
+    reserveBudgetUsd: 20000, unsettledItemCap: 2000 });
+  const check = () => checkPricingRollout({ forecast: proposed, actuals }, day);
+  assert.ok(check().blockers.includes('forecast_opening_assumptions_unverified'));
+  proposed.opening = { minimumPaidServiceDays: 28, otherUnsettledItems: 0 };
+  proposed.evidence.reviewedScenario = scenarioId(proposed.scenario, proposed.opening);
+  assert.deepEqual(check(), { rolloutPass: true, blockers: [] });
+  proposed.scenario.monthlyBillableCallsCap = 1;
+  proposed.evidence.reviewedScenario = scenarioId(proposed.scenario, proposed.opening);
+  assert.ok(check().blockers.includes('forecast_plan_mismatch'));
+});

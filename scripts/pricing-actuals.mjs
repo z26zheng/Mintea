@@ -2,7 +2,7 @@
 import { fileURLToPath } from 'node:url';
 import { checkEconomics } from './pricing/decision.mjs';
 import {
-  connectOffers, monthlyComparisonOffer, coversObservedAcquisitionReserve, matchesOffer, observedCostIssues, observedMarginIssues,
+  connectOffers, connectPilot, connectPilotCode, matchesConnectPilot, monthlyComparisonOffer, coversObservedAcquisitionReserve, matchesOffer, observedCostIssues, observedMarginIssues,
 } from './pricing/households.mjs';
 
 const minimumMarginPct = 20n;
@@ -20,6 +20,7 @@ const termFields = ['termSeconds', 'serviceSeconds'];
 const plans = new Map(connectOffers.map(({ code, terms }) => [code, terms]));
 const comparisonPlan = monthlyComparisonOffer.code;
 plans.set(comparisonPlan, monthlyComparisonOffer.terms);
+plans.set(connectPilotCode, connectPilot);
 const costs = [
   'storeFeesCents', 'lossesCents', 'providerCents', 'acquisitionCents', 'serviceCents', 'overheadCents',
 ];
@@ -436,15 +437,20 @@ function observedCashIssues(scenario, { months, peakCashDrawCents }) {
 // Re-evaluate the original inputs together. Neither two passing reports nor
 // a plan name supplied alongside a forecast establishes matching terms.
 export function checkPricingRollout(input, now = new Date()) {
-  if (!hasFields(input, ['forecast', 'actuals']) || !hasFields(input.forecast, ['scenario', 'evidence'])) {
+  if (!hasFields(input, ['forecast', 'actuals']) || !hasFields(input.forecast, ['scenario', 'evidence'], ['opening'])) {
     throw new Error('Provide the original forecast and actuals inputs together.');
   }
-  const { scenario, evidence } = input.forecast;
-  const forecast = checkEconomics(scenario, evidence, now);
+  const { scenario, evidence, opening } = input.forecast;
+  const forecast = checkEconomics(scenario, evidence, now, opening);
   const actuals = evaluatePricingActuals(input.actuals, now);
   const blockers = [...forecast.blockers.map(code => 'forecast_' + code), ...actuals.blockers.map(code => 'actuals_' + code)];
   const terms = plans.get(actuals.plan);
-  if (terms && !matchesOffer(scenario, terms)) {
+  if (actuals.plan === connectPilotCode) {
+    for (const code of forecast.openingBlockers) {
+      if (!forecast.blockers.includes(code)) blockers.push('forecast_' + code);
+    }
+    if (!matchesConnectPilot(scenario)) blockers.push('forecast_plan_mismatch');
+  } else if (terms && !matchesOffer(scenario, terms)) {
     blockers.push('forecast_plan_mismatch');
   }
   if (actuals.plan === comparisonPlan) blockers.push('comparison_offer_analysis_only');

@@ -22,10 +22,10 @@ Record the billing owner, purchase source, store product and offer
 version, verified status, renewal terms, and paid or grace period end.
 Bind the exact purchased allowance to the verified product and preserve
 those terms through renewal, restore and approved household changes.
-The US proposals cost $4.99 monthly or $49.99 annually. They vary in
-logins and live balance requests. Keep them distinct in the server record
-and financial reporting. Test two logins and one live request first under
-P14's example costs. Select one offer using current rates and demand.
+The [US launch candidate](../CONNECT_STRATEGY.md) costs $4.99 monthly
+or $49.99 annually. Use `connect-us-499-4999-2-logins-1-check-v1`
+for two logins and one completed check with up to two provider attempts
+per UTC month. Keep comparison offers outside the production catalog.
 
 Resolve household entitlement and remaining allowances on the server
 before billable work. Map each verified store purchase to one authorized

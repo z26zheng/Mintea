@@ -49,18 +49,21 @@ export const freeExample = Object.freeze({
 });
 
 export const freeBankLimitsExample = Object.freeze({ remainingItemCapacity: null, dispatchUnitsCap: null });
+export const openingExample = Object.freeze({ minimumPaidServiceDays: null, otherUnsettledItems: null });
 
 const integerRanges = {
+  minimumPaidServiceDays: [0, 28],
   households: [1, 100000000], paying: [0, 100000000], legacyItems: [0, 1000000000], extraCalls: [0, 1000000000],
   includedItems: [1, 100], monthlyBillableItemsCap: [1, 1000], includedCalls: [0, 1000], retainedMonths: [1, 240],
   monthlyBillableCallsCap: [0, 100000], payoutLagMonths: [0, 24], extraBankInvoices: [0, 1000],
   additionalPaidStarts: [0, 1000000000],
+  checksPerPack: [1, 1000], extraAttemptsPerPack: [0, 100000], outstandingPacks: [0, 1000000000],
   unsettledItemCap: [0, 100000000000],
   pendingItems: [0, 1000000000], newItemsCap: [0, 1000000000], monthlyCallCap: [0, 1000000000],
 };
 const percentFields = ['annualPct', 'iosMonthlyPct', 'iosAnnualPct', 'iosFeePct', 'androidFeePct',
-  'lossesPct', 'worstLossesPct', 'minimumMarginPct', 'monthlyReplacementPct', 'monthlyWebPct', 'annualWebPct'];
-const ticketFields = ['monthlyUsd', 'annualUsd', 'webMonthlyUsd', 'webAnnualUsd'];
+  'lossesPct', 'worstLossesPct', 'minimumMarginPct', 'monthlyReplacementPct', 'monthlyWebPct', 'annualWebPct', 'packFeePct'];
+const ticketFields = ['monthlyUsd', 'annualUsd', 'webMonthlyUsd', 'webAnnualUsd', 'packUsd'];
 const inputError = (message, fields) => Object.assign(new Error(message), { fields });
 
 // Keep the controls and command-line validation on the same bounds.
@@ -138,6 +141,17 @@ export function validateScenario(input) {
 
 export function validateFreeScenario(input) {
   validateFields(input, freeExample, 'free-launch');
+  return input;
+}
+
+export function validateOpening(input = openingExample) {
+  const fields = Object.keys(openingExample);
+  if (!input || typeof input !== 'object' || Array.isArray(input) ||
+      Object.keys(input).length !== fields.length || !fields.every(key => Object.hasOwn(input, key))) {
+    throw new Error('Use the two fields in the opening example.');
+  }
+  if (input.minimumPaidServiceDays !== null) validateField('minimumPaidServiceDays', input.minimumPaidServiceDays);
+  if (input.otherUnsettledItems !== null) validateField('otherUnsettledItems', input.otherUnsettledItems, 'unsettledItemCap');
   return input;
 }
 
@@ -320,7 +334,7 @@ function blendedBilling(input, web, { fullUse, cadence, annual, monthlyTicket, a
   });
 }
 
-function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = false, replacementStartRate,
+function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = false, earnedDays = 28, replacementStartRate,
   web, webCadence } = {}) {
   const n = BigInt(input.households);
   const paid = BigInt(input.paying);
@@ -328,19 +342,22 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
   const profile = web?.profile;
   const webLife = profile ? BigInt(fullUse ?
     Math.min(profile.webRetainedMonths, stressPolicy.retainedMonths) : profile.webRetainedMonths) : 1n;
-  // The downside case earns only 28 UTC days against a full bill. Include
-  // the longest supported calendar terms and a clock change in each bound.
-  const hours = 28n * 24n;
+  // An opening can earn less service against the same provider bill.
+  // Expected earnings use a share of a normal month. The downside
+  // uses the longest supported terms, including a clock change.
+  const days = BigInt(earnedDays);
+  const hours = days * 24n;
   const monthHours = 31n * 24n + 1n;
   const yearHours = 366n * 24n + 1n;
   // Exact across term length, commissions, payer mix, unit quantities and
   // acquisition amortization. Convert only for display.
-  const scale = 12n * basis ** (web?.mix ? 5n : 4n) * life * webLife * (shortMonth ? monthHours * yearHours : 1n);
+  const serviceScale = shortMonth ? monthHours * yearHours : earnedDays === 28 ? 1n : 28n;
+  const scale = 12n * basis ** (web?.mix ? 5n : 4n) * life * webLife * serviceScale;
   const dollars = value => units(value) * (scale / basis);
   const display = scaled => Number(scaled / scale) + Number(scaled % scale) / Number(scale);
   const annual = pct(input.annualPct);
-  const earnAnnual = amount => shortMonth ? amount * hours / yearHours : amount / 12n;
-  const earnMonthly = amount => shortMonth ? amount * hours / monthHours : amount;
+  const earnAnnual = amount => shortMonth ? amount * hours / yearHours : amount * days / (28n * 12n);
+  const earnMonthly = amount => shortMonth ? amount * hours / monthHours : amount * days / 28n;
   const annualTicket = earnAnnual(dollars(input.annualUsd));
   const monthlyTicket = earnMonthly(dollars(input.monthlyUsd));
   const blend = (monthlyAmount, annualAmount) =>
@@ -546,11 +563,11 @@ export function costIssues(input) {
   return Object.keys(required).filter(code => required[code].some(key => !input[key]));
 }
 
-function stressModel(input, web, webCadence) {
+function stressModel(input, web, webCadence, earnedDays) {
   return scenarioModel({
     ...input, retainedMonths: Math.min(input.retainedMonths, stressPolicy.retainedMonths),
     minimumMarginPct: stressPolicy.marginPct,
-  }, { fullUse: true, shortMonth: true, web, webCadence });
+  }, { fullUse: true, shortMonth: true, earnedDays, web, webCadence });
 }
 
 function stressScenario(input) {
@@ -654,10 +671,10 @@ export function coversObservedAcquisitionReserve(input, { replacementStarts, mon
 // The two limits are independent negotiations. Raise one unit price at
 // a time, keeping the other fixed. Rounding up a quoted rate could turn
 // a failing offer into an apparent pass, so search units of $0.0001.
-function bankRateCeiling(plan, key) {
+function bankRateCeiling(plan, key, meets = test => scenario(test).meetsTarget && stressScenario(test).meetsTarget) {
   const feasible = units => {
     const test = { ...plan, [key]: units / 10000 };
-    return scenario(test).meetsTarget && stressScenario(test).meetsTarget;
+    return meets(test);
   };
   if (!feasible(1)) return null;
   let low = 1;
@@ -717,8 +734,9 @@ export function replacementCapacity(input) {
 // charges until reliable evidence says otherwise. Measure the most extra
 // exposure affordable across the entire service. This is a cost bound,
 // not an entitlement, a reservation or a claim about actual Plaid billing.
-export function connectionCapacity(input) {
+export function connectionCapacity(input, openingInputs) {
   validateScenario(input);
+  const openingAssumptions = validateOpening(openingInputs);
   if (costIssues(input).length) return { reason: 'missing_costs' };
   if (!input.paying) return { reason: 'no_subscribers' };
   const plan = withMarginFloor(input);
@@ -742,28 +760,35 @@ export function connectionCapacity(input) {
   }
   const marginLimit = highest(fieldSpec('unsettledItemCap').max, false);
   const fundedLimit = highest(marginLimit, true);
-  // Start with an empty contingency pool and one extra possible charge
-  // per paid login. Keep a larger entered ceiling. Prior unsettled holds,
-  // retries and abandoned flows can require a still larger ceiling.
+  // Everyone can use the full billed login allowance. Each fresh login
+  // can add one more charge on top of earlier holds and other attempts.
+  // Keep a higher reviewed service-wide ceiling when it applies.
+  const earnedDays = openingAssumptions.minimumPaidServiceDays ?? 28;
+  const otherUnsettledItems = openingAssumptions.otherUnsettledItems ?? 0;
+  const requiredOpeningCap = paying => otherUnsettledItems + paying * input.monthlyBillableItemsCap;
   const opening = paying => ({
-    ...plan, paying,
-    unsettledItemCap: Math.max(input.unsettledItemCap, paying * input.monthlyBillableItemsCap),
+    ...plan, paying, avgItems: input.monthlyBillableItemsCap,
+    unsettledItemCap: Math.max(input.unsettledItemCap, requiredOpeningCap(paying)),
   });
+  const openingBase = current => scenario(current, { earnedDays });
+  const openingStress = current => stressModel(current, undefined, undefined, earnedDays).result;
+  const openingMeets = current => openingBase(current).meetsTarget && openingStress(current).meetsTarget;
   const allNew = opening(input.paying);
   const allNewCap = allNew.unsettledItemCap;
-  const stress = stressScenario(allNew);
+  const base = openingBase(allNew);
+  const stress = openingStress(allNew);
   // An ordinary threshold holds the number of unresolved charges fixed.
   // An opening has one more possible charge for EACH new billed login.
   // The provider floors and the entered cap are maxima of linear costs.
   // Every margin constraint must pay for positive overhead at zero sales,
   // so a feasible payer count remains feasible at all higher counts.
   let minimum = null;
-  if (meets(opening(input.households), false)) {
+  if (openingMeets(opening(input.households))) {
     let low = 1;
     let high = input.households;
     while (low < high) {
       const middle = Math.floor((low + high) / 2);
-      if (meets(opening(middle), false)) high = middle;
+      if (openingMeets(opening(middle))) high = middle;
       else low = middle + 1;
     }
     const planAtMinimum = opening(low);
@@ -773,10 +798,12 @@ export function connectionCapacity(input) {
   }
   return {
     unsettledItemCap: input.unsettledItemCap, marginLimit, fundedLimit, allNewCap,
-    allNewMinimum: minimum, allNewStressProfitUsd: stress.profitUsd, allNewStressMarginPct: stress.marginPct,
-    allNewReserveUsd: stress.launchReserveUsd, allNewMeetsMargins: meets(allNew, false),
+    openingAssumptions, earnedDays, openingRequiredItemCap: requiredOpeningCap(input.paying),
+    allNewMinimum: minimum, allNewBaseProfitUsd: base.profitUsd, allNewBaseMarginPct: base.marginPct,
+    allNewStressProfitUsd: stress.profitUsd, allNewStressMarginPct: stress.marginPct,
+    allNewReserveUsd: stress.launchReserveUsd, allNewMeetsMargins: base.meetsTarget && stress.meetsTarget,
     allNewStressMeetsTarget: stress.meetsTarget,
-    allNewReserveCovered: stress.reserveCovered, allNewRateCeilingUsd: bankRateCeiling(allNew, 'itemUsd'),
+    allNewReserveCovered: stress.reserveCovered, allNewRateCeilingUsd: bankRateCeiling(allNew, 'itemUsd', openingMeets),
   };
 }
 
@@ -807,11 +834,22 @@ export function affordableLoginLimit(input) {
 // This models one Link and one exchange per new login from an empty
 // opening pool. Earlier unresolved charges and extra attempts still need
 // an explicit allowance on top of that floor.
+// The live offer funds up to two provider attempts for one delivered
+// check. The earlier one-call and two-check comparisons remain research.
+export const connectPilotCode = 'connect-us-499-4999-2-logins-1-check-v1';
+export const connectPilot = Object.freeze({ ...proposal, monthlyBillableCallsCap: 2 });
+export function matchesConnectPilot(input) {
+  const { minimumMarginPct, monthlyBillableCallsCap, ...terms } = connectPilot;
+  return matchesOffer(input, terms) && input.minimumMarginPct >= minimumMarginPct &&
+    input.monthlyBillableCallsCap >= monthlyBillableCallsCap;
+}
+
 export function openingCostIssues(input, capacity) {
   if (capacity.reason) return [capacity.reason];
   const issues = [];
-  if (!connectOffers.some(({ terms }) => matchesOffer(input, terms))) issues.push('unreviewed_offer');
-  if (input.unsettledItemCap < capacity.allNewCap) issues.push('opening_exceeds_reviewed_cap');
+  if (!matchesConnectPilot(input) && !connectOffers.some(({ terms }) => matchesOffer(input, terms))) issues.push('unreviewed_offer');
+  if (Object.values(capacity.openingAssumptions).includes(null)) issues.push('opening_assumptions_unverified');
+  if (input.unsettledItemCap < capacity.openingRequiredItemCap) issues.push('opening_exceeds_reviewed_cap');
   if (!capacity.allNewMeetsMargins) issues.push('opening_margin');
   if (!capacity.allNewReserveCovered) issues.push('opening_reserve');
   return issues;
@@ -897,6 +935,62 @@ export function compareMonthlyPrice(input, monthlyUsd = monthlyComparisonOffer.t
     ...comparison, monthlyUsd, annualUsd: input.annualUsd,
     parityReserveUsd: parity?.launchReserveUsd ?? null, parityReserveCovered: parity?.reserveCovered ?? null,
     parityShortfallUsd: parity?.shortfallUsd ?? null,
+  };
+}
+
+// A completed balance check and a billed provider attempt are different
+// units. Budget every promised check even when none have been redeemed yet.
+// This research never adds revenue to a subscription or grants a purchase.
+export const refreshPackExample = Object.freeze({
+  packUsd: 0.99, checksPerPack: 5, extraAttemptsPerPack: 1,
+  supportPerPackUsd: 0.25, packFeePct: 30, outstandingPacks: 100,
+});
+
+export function compareRefreshPack(input, pack = refreshPackExample) {
+  validateScenario(input);
+  validateFields(pack, refreshPackExample, 'refresh pack');
+  if (costIssues(input).length || !input.callUsd || !pack.packFeePct) return { reason: 'missing_costs' };
+  // Stores can price consumables differently from subscriptions. Never
+  // assume the most favorable channel, refunds, or unredeemed balances.
+  const commission = Math.max(input.iosFeePct, input.androidFeePct, pack.packFeePct);
+  const losses = Math.max(input.lossesPct, input.worstLossesPct);
+  const netRate = basis - pct(commission) - pct(losses);
+  if (netRate <= 0n) throw inputError('Keep store fees and losses below 100% in total.', ['packFeePct']);
+  const targetPct = Math.max(input.minimumMarginPct, proposal.minimumMarginPct);
+  const target = pct(targetPct);
+  const scale = basis * basis;
+  const dollars = amount => Number(amount) / Number(scale);
+  const gross = units(pack.packUsd) * basis;
+  const net = units(pack.packUsd) * netRate;
+  const support = units(pack.supportPerPackUsd) * basis;
+  const unit = units(input.callUsd) * basis;
+  const recurring = BigInt(input.includedItems) * units(input.itemUsd) * basis;
+  // The price has to clear the floor before display rounding. One cent
+  // is 100 units of the price input. A target above net proceeds cannot fit.
+  const floorUsd = (cost, rate) => {
+    if (rate <= 0n) return null;
+    const cents = ceil(cost, rate * 100n);
+    return cents <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(cents) / 100 : null;
+  };
+  function quoteFor(banks) {
+    const successful = BigInt(pack.checksPerPack * banks);
+    const billed = successful + BigInt(pack.extraAttemptsPerPack);
+    const costs = billed * unit + support;
+    const contribution = net - costs;
+    const packs = contribution > 0n ? ceil(recurring, contribution) : null;
+    return {
+      banks, billedAttempts: Number(billed), bankUsd: dollars(billed * unit),
+      beforeRetriesAndSupportUsd: dollars(net - successful * unit),
+      contributionUsd: dollars(contribution), marginPct: 100 * Number(contribution) / Number(gross),
+      meetsTarget: contribution * basis >= gross * target,
+      breakEvenUsd: floorUsd(costs, netRate), targetPriceUsd: floorUsd(costs, netRate - target),
+      packsToCoverLogins: packs !== null && packs <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(packs) : null,
+      redemptionCostUsd: dollars(costs * BigInt(pack.outstandingPacks)),
+    };
+  }
+  return {
+    commissionPct: commission, lossesPct: losses, targetPct, netUsd: dollars(net), loginsUsd: dollars(recurring),
+    selected: quoteFor(1), all: quoteFor(input.includedItems),
   };
 }
 

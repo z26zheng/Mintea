@@ -123,26 +123,24 @@ test('the first funded month has to cover every new bank even as the paying shar
   ]) {
     const input = { ...funded, ...patch };
     const minimum = connectionCapacity(input).allNewMinimum;
-    const at = paying => evaluate({ ...input, paying,
-      unsettledItemCap: Math.max(input.unsettledItemCap, paying * input.monthlyBillableItemsCap) });
-    const passes = result => result.base.meetsTarget && result.stress.meetsTarget;
+    const at = paying => connectionCapacity({ ...input, paying });
     if (!minimum) {
-      assert.equal(passes(at(input.households)), false);
+      assert.equal(at(input.households).allNewMeetsMargins, false);
       continue;
     }
     const checked = at(minimum.paying);
-    assert.equal(passes(checked), true);
-    assert.equal(passes(at(minimum.paying - 1)), false);
-    assert.equal(minimum.launchReserveUsd, checked.base.launchReserveUsd);
-    assert.equal(minimum.reserveCovered, checked.base.reserveCovered);
+    assert.equal(checked.allNewMeetsMargins, true);
+    assert.notEqual(at(minimum.paying - 1).allNewMeetsMargins, true);
+    assert.equal(minimum.launchReserveUsd, checked.allNewReserveUsd);
+    assert.equal(minimum.reserveCovered, checked.allNewReserveCovered);
     assert.equal(minimum.unsettledItemCap, Math.max(input.unsettledItemCap, minimum.paying * input.monthlyBillableItemsCap));
   }
 });
 
 test('an ordinary pass cannot clear a simultaneous opening with underfunded or unreviewed charges', () => {
   const day = new Date().toISOString().slice(0, 10);
-  const input = scenario => ({ scenario, evidence: {
-    ...Object.fromEntries(Object.keys(reviewExample).map(key => [key, day])), reviewedScenario: scenarioId(scenario),
+  const input = (scenario, opening = { minimumPaidServiceDays: 28, otherUnsettledItems: 0 }) => ({ scenario, opening, evidence: {
+    ...Object.fromEntries(Object.keys(reviewExample).map(key => [key, day])), reviewedScenario: scenarioId(scenario, opening),
   } });
   const check = (review, expected, status = 1) => {
     const result = spawnSync(process.execPath, ['scripts/pricing.mjs', '--check-opening'], {
@@ -152,7 +150,7 @@ test('an ordinary pass cannot clear a simultaneous opening with underfunded or u
     assert.deepEqual(JSON.parse(result.stdout), { openingCostPass: status === 0, blockers: expected });
   };
   const reviewed = input(funded);
-  assert.equal(checkEconomics(funded, reviewed.evidence).economicsPass, true);
+  assert.equal(checkEconomics(funded, reviewed.evidence, new Date(), reviewed.opening).economicsPass, true);
   check(reviewed, ['opening_exceeds_reviewed_cap', 'opening_margin', 'opening_reserve']);
   check(input({ ...funded, reserveBudgetUsd: 12370 }), ['opening_exceeds_reviewed_cap', 'opening_margin']);
   const negotiated = { ...funded, itemUsd: 0.2118 };
@@ -165,4 +163,69 @@ test('an ordinary pass cannot clear a simultaneous opening with underfunded or u
   const missing = input(covered);
   missing.evidence.connectionExposureReviewedOn = null;
   check(missing, ['connectionExposureReviewedOn']);
+});
+
+test('a late annual opening earns less without losing any Item, call or cash obligation', () => {
+  const plan = { ...funded, annualPct: 100, itemUsd: 0.20, unsettledItemCap: 2000, reserveBudgetUsd: 20000 };
+  const at = minimumPaidServiceDays => connectionCapacity(plan, { minimumPaidServiceDays, otherUnsettledItems: 0 });
+  const full = at(28);
+  const late = at(14);
+  assert.equal(full.allNewMeetsMargins, true);
+  assert.equal(full.allNewStressProfitUsd.toFixed(2), '238.70');
+  assert.equal(late.allNewMeetsMargins, false);
+  assert.equal(late.allNewStressProfitUsd.toFixed(2), '-1042.31');
+  assert.equal(late.allNewBaseProfitUsd.toFixed(2), '-629.47');
+  assert.equal(late.allNewReserveUsd, full.allNewReserveUsd);
+  assert.equal(late.allNewRateCeilingUsd, null);
+  assert.equal(at(0).allNewStressMarginPct, null);
+  assert.equal(at(0).allNewMeetsMargins, false);
+  assert.equal(at(0).allNewMinimum, null);
+  // Everyone starts by the billed cap even if ordinary paid use averages a single login.
+  const lightUse = { ...plan, avgItems: 1 };
+  assert.equal(connectionCapacity(lightUse, { minimumPaidServiceDays: 14, otherUnsettledItems: 0 }).allNewBaseProfitUsd,
+    late.allNewBaseProfitUsd);
+});
+
+test('the opening CLI requires both inputs, combines earlier holds and binds the evidence', () => {
+  const day = new Date().toISOString().slice(0, 10);
+  const scenario = { ...funded, annualPct: 100, itemUsd: 0.16, unsettledItemCap: 3000, reserveBudgetUsd: 10000 };
+  const input = opening => ({ scenario, opening, evidence: {
+    ...Object.fromEntries(Object.keys(reviewExample).map(key => [key, day])), reviewedScenario: scenarioId(scenario, opening),
+  } });
+  const run = (review, mode = '--check-opening') =>
+    spawnSync(process.execPath, ['scripts/pricing.mjs', mode], { input: JSON.stringify(review), encoding: 'utf8' });
+  const decide = (review, blockers) => {
+    const result = run(review);
+    assert.equal(result.status, blockers.length ? 1 : 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { openingCostPass: blockers.length === 0, blockers });
+  };
+  assert.equal(run(input(undefined), '--check').status, 0);
+  decide(input(undefined), ['opening_assumptions_unverified']);
+  decide(input({ minimumPaidServiceDays: 28, otherUnsettledItems: null }), ['opening_assumptions_unverified']);
+  const full = { minimumPaidServiceDays: 28, otherUnsettledItems: 0 };
+  const verified = input(full);
+  decide(verified, []);
+  assert.equal(run(verified, '--id').stdout.trim(), verified.evidence.reviewedScenario);
+  assert.ok(run(verified, '--html-input').stdout.includes('const initialOpening = ' + JSON.stringify(full) + ';'));
+  decide(input({ ...full, minimumPaidServiceDays: 14 }), ['opening_margin']);
+  decide(input({ ...full, minimumPaidServiceDays: 0 }), ['opening_margin']);
+
+  const carry = { ...full, otherUnsettledItems: 3000 };
+  const result = connectionCapacity(scenario, carry);
+  assert.equal(result.openingRequiredItemCap, 5000);
+  assert.equal(result.allNewCap, 5000);
+  assert.equal(result.allNewStressProfitUsd.toFixed(2), '-81.30');
+  assert.equal(result.allNewReserveUsd, 10930);
+  decide(input(carry), ['opening_exceeds_reviewed_cap', 'opening_margin', 'opening_reserve']);
+  decide({ ...verified, opening: carry },
+    ['reviewedScenario', 'opening_exceeds_reviewed_cap', 'opening_margin', 'opening_reserve']);
+  for (const opening of [null, { minimumPaidServiceDays: 28 },
+    { ...full, minimumPaidServiceDays: 29 }, { ...full, minimumPaidServiceDays: 1.5 },
+    { ...full, otherUnsettledItems: -1 }, { ...full, otherUnsettledItems: 0.5 },
+    { ...full, otherUnsettledItems: 'PRIVATE' }, { ...full, PRIVATE: 'account' }]) {
+    const result = run({ ...verified, opening });
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout, '');
+    assert.doesNotMatch(result.stderr, /PRIVATE/);
+  }
 });

@@ -3,12 +3,15 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import {
   blendedChannelExample, channelDownsideExample, compareBlendedChannels, compareChannelDownside, compareWebChannel, evaluateFreeBankCapacity,
-  example, freeBankLimitsExample, freeExample, validateScenario, validateFreeScenario, webCostExample, webRates,
+  compareRefreshPack, refreshPackExample, connectPilot,
+  example, freeBankLimitsExample, freeExample, openingExample, validateOpening, validateScenario, validateFreeScenario,
+  webCostExample, webRates,
 } from './pricing/households.mjs';
-import { checkEconomics, checkFreeLaunch, reviewExample, freeReviewExample, scenarioId, freeScenarioId } from './pricing/decision.mjs';
+import { providerComparisonExample, compareProviderCosts } from './pricing/provider-comparison.mjs';
+import { checkConnectPilot, checkEconomics, checkFreeLaunch, reviewExample, freeReviewExample, scenarioId, freeScenarioId } from './pricing/decision.mjs';
 
-const usage = 'Use --example, --example-free, --example-web or --html. For web pricing research, pipe the private web scenario to --report-web. To combine Apple, Play and web, use --example-mix and --report-mix. To test separate channel assumptions, use --example-channel-downside and --report-channel-downside. With a private scenario on standard input, use --check, --check-opening, --report, --id, --html-input, --check-free, --report-free, or --id-free. To size free bank linking, use --example-free-bank-capacity and --report-free-bank-capacity. For a deployed free rollout, use --example-provider-budget, --example-enrollment, --example-receipt-budget, --sql-free-rollout, --id-free-rollout, --check-free-rollout or --report-free-rollout.';
-const sample = { scenario: example, evidence: reviewExample };
+const usage = 'Use --example-connect and --check-connect to check the launch bundle. Use --example, --example-free, --example-web or --html. To compare bank feeds, use --example-providers and --report-providers. For optional live balance packs, use --example-refresh-pack and --report-refresh-pack. For web pricing research, pipe the private web scenario to --report-web. To combine Apple, Play and web, use --example-mix and --report-mix. To test separate channel assumptions, use --example-channel-downside and --report-channel-downside. With a private scenario on standard input, use --check, --check-opening, --report, --id, --html-input, --check-free, --report-free, or --id-free. To size free bank linking, use --example-free-bank-capacity and --report-free-bank-capacity. For a deployed free rollout, use --example-provider-budget, --example-enrollment, --example-receipt-budget, --sql-free-rollout, --id-free-rollout, --check-free-rollout or --report-free-rollout.';
+const sample = { scenario: example, opening: openingExample, evidence: reviewExample };
 
 async function readPrivateJson() {
   if (process.stdin.isTTY) throw new Error('Provide the private scenario through standard input.');
@@ -28,15 +31,18 @@ async function readPrivateJson() {
 
 async function privateInput(validate = validateScenario) {
   const data = await readPrivateJson();
-  if (!data || Object.keys(data).sort().join(',') !== 'evidence,scenario' ||
+  const paid = validate === validateScenario;
+  const allowed = paid ? ['scenario', 'opening', 'evidence'] : ['scenario', 'evidence'];
+  if (!data || Object.keys(data).some(key => !allowed.includes(key)) ||
       !Object.hasOwn(data, 'scenario') || !Object.hasOwn(data, 'evidence')) {
-    throw new Error('Provide a scenario and evidence dates only.');
+    throw new Error('Provide the scenario, evidence dates and any opening assumptions from the example.');
   }
   validate(data.scenario);
+  if (paid) validateOpening(data.opening);
   return data;
 }
 
-function html(scenario, custom) {
+function html(scenario, custom, opening = openingExample) {
   // The browser normalizes CRLF and lone CR when parsing inline scripts.
   // Hash the exact text it executes, including on Windows checkouts.
   const source = name => readFileSync(new URL('./pricing/' + name, import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
@@ -44,7 +50,9 @@ function html(scenario, custom) {
   // dates cannot be set here and the output cannot grant any entitlement.
   const code = [
     source('households.mjs'),
+    source('provider-comparison.mjs'),
     'const initial = ' + JSON.stringify(scenario) + ';',
+    'const initialOpening = ' + JSON.stringify(opening) + ';',
     'const isCustom = ' + String(custom) + ';',
     source('calculator.js'),
   ].join('\n');
@@ -59,6 +67,44 @@ async function main() {
     case '--example':
       console.log(JSON.stringify(sample, null, 2));
       return;
+    case '--example-connect':
+      console.log(JSON.stringify({ ...sample, scenario: {
+        ...example, ...connectPilot, lossesPct: 4, worstLossesPct: 4, extraSupportUsd: 0.25,
+      } }, null, 2));
+      return;
+    case '--check-connect': {
+      const { scenario, evidence, opening } = await privateInput();
+      const decision = checkConnectPilot(scenario, evidence, new Date(), opening);
+      console.log(JSON.stringify(decision, null, 2));
+      process.exitCode = decision.connectCostPass ? 0 : 1;
+      return;
+    }
+    case '--example-providers':
+      console.log(JSON.stringify({ scenario: example, providers: providerComparisonExample }, null, 2));
+      return;
+    case '--report-providers': {
+      const input = await readPrivateJson();
+      if (!input || Object.keys(input).sort().join(',') !== 'providers,scenario') {
+        throw new Error('Use the provider example with just the paid scenario and the second provider assumptions.');
+      }
+      const comparison = compareProviderCosts(validateScenario(input.scenario), input.providers);
+      console.log(JSON.stringify({ researchOnly: true, ...comparison }, null, 2));
+      if (comparison.reason) process.exitCode = 1;
+      return;
+    }
+    case '--example-refresh-pack':
+      console.log(JSON.stringify({ scenario: example, pack: refreshPackExample }, null, 2));
+      return;
+    case '--report-refresh-pack': {
+      const input = await readPrivateJson();
+      if (!input || Object.keys(input).sort().join(',') !== 'pack,scenario') {
+        throw new Error('Use the refresh pack example with just a paid scenario and a pack.');
+      }
+      const comparison = compareRefreshPack(input.scenario, input.pack);
+      console.log(JSON.stringify({ researchOnly: true, ...comparison }, null, 2));
+      if (comparison.reason) process.exitCode = 1;
+      return;
+    }
     case '--example-web':
       console.log(JSON.stringify({ scenario: example, webCosts: webCostExample }, null, 2));
       return;
@@ -160,14 +206,16 @@ async function main() {
       process.exitCode = result.freeRolloutPass ? 0 : 1;
       return;
     }
-    case '--id':
-      console.log(scenarioId((await privateInput()).scenario));
+    case '--id': {
+      const { scenario, opening } = await privateInput();
+      console.log(scenarioId(scenario, opening));
       return;
+    }
     case '--report':
     case '--check-opening':
     case '--check': {
-      const { scenario, evidence } = await privateInput();
-      const result = checkEconomics(scenario, evidence);
+      const { scenario, evidence, opening } = await privateInput();
+      const result = checkEconomics(scenario, evidence, new Date(), opening);
       if (mode === '--check-opening') {
         const { openingCostPass, openingBlockers } = result;
         console.log(JSON.stringify({ openingCostPass, blockers: openingBlockers }, null, 2));
@@ -180,9 +228,13 @@ async function main() {
       return;
     }
     case '--html':
-    case '--html-input':
-      console.log(html(mode === '--html' ? example : (await privateInput()).scenario, mode === '--html-input'));
+      console.log(html(example, false));
       return;
+    case '--html-input': {
+      const { scenario, opening } = await privateInput();
+      console.log(html(scenario, true, opening));
+      return;
+    }
     default: throw new Error(usage);
   }
 }

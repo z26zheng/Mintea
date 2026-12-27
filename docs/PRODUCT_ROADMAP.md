@@ -8,16 +8,32 @@ Updated December 27, 2026. [Product and design review](PRODUCT_REVIEW.md) · [Co
 
 The weekly check-in is the test. Can I tell what changed, whether I have room in my plan and what needs attention before the next payday? Can I open the rows behind each answer, correct a mistake and see all affected totals update? Does the answer stay correct for a partner with different account access?
 
+## Before release · Verify pricing on web, iOS, Android and server
+
+Use the [household strategy and cost scenarios](CONNECT_STRATEGY.md) to
+decide whether the optional plan can launch. Keep sales off while evidence
+is missing. The release candidate must demonstrate these outcomes.
+
+- Free households can import, budget, share and export without a card or bank login.
+- One purchase covers one household. All clients show the same verified
+  coverage. Each billing source supports cancellation and recovery.
+- Automatic updates use cached balances. One completed check on a chosen
+  bank counts each UTC month. Fund up to two provider attempts per household,
+  including failures, and enforce a service-wide limit. No paid refresh packs.
+- Run `--check-connect` with actual commitments, first-month exposure,
+  measured demand and an approved cash reserve, then verify the agreed
+  offer against [two closed months](PRICING_ACTUALS.md) before expansion.
+
 ## Release priority · Fund the free tier
 
 Keep manual accounts, imports, rules, splits, custom budgets, goals, net
 worth, Family sharing and exports free. Preserve earlier connections during
-review. There is no checkout, paid gate or trial.
+review. Public checkout, paid gates and trials remain off.
 
 Test **Connect at $4.99 monthly or $49.99 annually per household**. With the
 fictional costs in [P14](roadmap/P14-pricing.md), start by testing two bank
-logins with automatic transaction updates, cached balances and one on-demand
-balance request per month. Compare demand for a second request and a third
+logins with automatic transaction updates, cached balances and one completed
+balance check per UTC month. Compare demand for a second request and a third
 login before choosing an allowance. Keep existing purchases on their
 verified terms if a future offer changes.
 
