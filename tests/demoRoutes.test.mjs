@@ -1671,6 +1671,58 @@ test('a direct Help topic brings its answer into view once without overriding a 
   }
 });
 
+test('compact Help and Privacy put matches before the contact and keep one way to get support', () => {
+  for (const [kind, query, answer] of [
+    ['help', 'unsubscribe from Mintea emails', 'How do I turn off alert emails?'],
+    ['privacy', 'alert emails', 'How do alerts reach me?'],
+  ]) {
+    const state = [];
+    let slot, input, clear, dimensions;
+    const { Guide } = loadRoute('components/Guide.tsx', {
+      react: { ...require('react'), useState(initial) {
+        const index = slot++;
+        if (!(index in state)) state[index] = initial;
+        return [state[index], (value) => { state[index] = value; }];
+      } },
+      'expo-router': { useFocusEffect: empty, Link: pass, useLocalSearchParams: () => ({}) },
+      'react-native': { Platform: { OS: 'web' }, ScrollView: pass, View: pass, KeyboardAvoidingView: pass, Text: pass,
+        useWindowDimensions: () => dimensions, TextInput: (props) => { input = props; return null; },
+        Pressable: ({ accessibilityLabel, onPress, children }) => {
+          if (accessibilityLabel === 'Clear search') clear = onPress;
+          return children;
+        } },
+      'react-native-safe-area-context': { SafeAreaView: pass },
+      '../lib/auth': { useAuth: unexpected }, '../lib/guideTopics': guideTopics, '../lib/publicResources': publicResources,
+      '../lib/formKeyboard': formKeyboard, '../lib/routeModal': { useRememberRouteModal: () => empty },
+      '../lib/supabase': { isSupabaseConfigured: false }, '../lib/theme': theme, '../lib/useDismiss': { useDismiss: () => empty },
+      '../lib/workspaceCommands': { workspaceCommands }, './ui': { DecorativeIcon: empty }, ...billGuideComponents,
+      './PublicResources': { PublicResourceHeader: empty, PublicResourceLink: empty, PublicSupportContact: () => '[contact]' },
+    });
+    function checkOrder(label, answerFirst) {
+      slot = 0;
+      clear = null;
+      const html = renderToStaticMarkup(createElement(Guide, { kind }));
+      const [before, after, duplicate] = html.split('[contact]');
+      assert.ok(after !== undefined && duplicate === undefined);
+      assert.ok((answerFirst ? before : after).includes(label), label);
+      if (kind === 'help') assert.ok(after.includes('Known issues'));
+    }
+    dimensions = { width: 320, fontScale: 1 };
+    checkOrder(answer, false);
+    input.onChangeText(query);
+    checkOrder(answer, true);
+    dimensions = { width: 1200, fontScale: 1 };
+    checkOrder(answer, false);
+    dimensions = { width: 1200, fontScale: 2 };
+    checkOrder(answer, true);
+    input.onChangeText('unknown-query-7813');
+    checkOrder('No matching answers', false);
+    clear();
+    checkOrder(answer, false);
+    assert.equal(input.value, '');
+  }
+});
+
 test('Escape inside the web guide search closes an answer, clears the query, then dismisses', () => {
   for (const kind of ['help', 'privacy']) {
     const events = [];

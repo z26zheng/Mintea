@@ -83,6 +83,7 @@ function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, 
     return initial && !query.trim() ? [initial, ...results.filter((item) => item !== initial)] : results;
   }, [initial, kind, query, simplefinActivityAllowed]);
   const groups = [...new Set(entries.map((item) => item.group))];
+  const resultsFirst = !desktop && query.trim().length > 0 && entries.length > 0;
 
   function update(value: string) {
     setQuery(value);
@@ -276,7 +277,7 @@ function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, 
               <Text accessibilityLiveRegion="polite" aria-live="polite" className={`text-sm leading-5 ${muted}`}>
                 {query.trim() ? entries.length + (entries.length === 1 ? ' answer' : ' answers') : 'Searches stay on this device.'}
               </Text>
-              <PublicSupportContact kind={kind} />
+              {!resultsFirst ? <PublicSupportContact kind={kind} /> : null}
             </View>
             <View className={`gap-7 ${desktop ? 'min-w-0 flex-1' : ''}`}>
               {!entries.length ? (
@@ -296,6 +297,7 @@ function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, 
                   </View>
                 </View>
               ))}
+              {resultsFirst ? <PublicSupportContact kind={kind} /> : null}
               {!privacy ? (
                 <View className="gap-2">
                   <Text accessibilityRole="header" aria-level={2} className="text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">Known issues</Text>
