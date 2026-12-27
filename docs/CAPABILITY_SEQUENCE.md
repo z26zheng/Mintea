@@ -17,6 +17,7 @@ A Sandbox test qualifies only the tested flow.
 
 | Outcome | Prerequisites |
 |---|---|
+| Sustainable free access | Check actual provider costs, free service funding and adoption against the [household economics model](roadmap/P14-pricing.md). Verify free access after a lapse before turning on billing. |
 | Daily access | Keep sign-out and switching visible on Profile and on the native lock screen. Recover a password, return from a link and switch households without carrying over a previous reader’s work. [Session checks](roadmap/P0-data-trust.md#sign-in-and-recovery) |
 | Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Verify contract `20261227080000` and the matching Edge revision before publishing a client. Expect 289 migrations or 292 records with the [Family preview history](RELEASE.md#family-preview-history). |
 | Recover from an interruption | Distinguish Retry from a read-only confirmation. Require the original session, current account access and a live receipt. [Recording checks](roadmap/P1-smart-transactions.md#check-an-interrupted-save) |

@@ -2,9 +2,10 @@
 
 # P12 — Subscription infrastructure
 
-**Deferred for the free release, December 2026.** The following proposal is
-retained for future planning. No purchase, subscription, entitlement or paid
-feature gate is part of the current product direction.
+**Billing remains off, December 2026.** [P14](P14-pricing.md) now defines
+the proposed household price, free features and financial checks. Keep
+the following infrastructure design behind that review. No checkout or
+paid feature gate ships in the current free release.
 
 This package is the plumbing: entitlement, store purchases, receipts and
 webhooks. The first release charges through in-app purchase on both platforms
@@ -164,10 +165,10 @@ The cost of IAP-only is therefore narrower than it first looks: the integration
 can be finished and tested while the store submission is still outstanding, and
 only the first real charge waits.
 
-**Decisions this slice needs that the roadmap does not supply:** the price,
-whether monthly, annual or both, trial length if any, and the product
-identifiers. None are engineering questions and all of them block store
-configuration.
+The [current proposal](P14-pricing.md) is $4.99 monthly or $44.99 annually
+for a household, with permanent free access and no introductory trial.
+Verify provider economics, store price points, product identifiers and
+regional terms before configuring products.
 
 ## P12.3 — Web billing, deferred
 
@@ -307,9 +308,10 @@ from the other side; whichever package ships second implements it.
 
 ## Sequencing
 
-P12 sits behind finishing P11 and P6, and behind the product being worth paying
-for — at 27 of 67 compared capabilities, with no scheduler and family joining
-still refused for existing users, charging would be premature.
+Verify the free household, notification and account recovery flows before
+charging. Apply the [release criteria](P14-pricing.md#release-criteria)
+to current usage and cost evidence. Use the current [capability review](../CAPABILITY_SEQUENCE.md)
+when deciding whether to advance.
 
 Choosing IAP-only makes the store submission in *Parity finishers* a
 prerequisite for **revenue**, though not for the work — see P12.2. If that
