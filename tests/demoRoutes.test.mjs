@@ -2461,7 +2461,7 @@ test('narrow Welcome balances text scaling with reachable account and demo contr
   const welcome = renderToStaticMarkup(createElement(loadLanding()));
   assert.match(welcome, /<header[^>]*>.*?href="\/sign-in"[^>]*>Sign in.*?href="\/sign-in\?mode=sign-up"[^>]*class="mt-pill"[^>]*>Create account/);
   assert.match(welcome, /<h1 id="headline"[^>]*>.*?<\/h1>.*?href="\/preview"[^>]*>Try the demo/);
-  assert.match(welcome, /<main[^>]*>.*?href="\/sign-in\?mode=sign-up"[^>]*>Create account/);
+  assert.match(welcome, /<main[^>]*>.*?href="\/sign-in\?mode=sign-up"[^>]*>Create free account/);
 });
 
 test('Welcome describes the demo separately from signup and uses the resolved theme for chart inspection', () => {
@@ -2474,10 +2474,10 @@ test('Welcome describes the demo separately from signup and uses the resolved th
     assert.match(page, /fill="var\(--spark-line\)" stroke="var\(--surface\)"/);
     if (configured) {
       assert.match(hero, /Bank linking is optional\./);
-      assert.match(hero, /data-entry-actions="".*Try the demo.*href="\/sign-in\?mode=sign-up"[^>]*class="mt-pill mt-hero-secondary"[^>]*>Create account/);
+      assert.match(hero, /data-entry-actions="".*Try the demo.*href="\/sign-in\?mode=sign-up"[^>]*class="mt-pill mt-hero-secondary"[^>]*>Create free account/);
       assert.match(hero, /id="demo-note"[^>]*>Explore a fictional household\. No sign-in needed\./);
     } else {
-      assert.doesNotMatch(hero, /data-entry-actions|Create account|Bank linking/);
+      assert.doesNotMatch(hero, /data-entry-actions|Create (?:free )?account|Bank linking/);
       assert.match(hero, /id="demo-note"[^>]*>No account needed to try the demo\./);
     }
   }
@@ -2813,7 +2813,7 @@ test('Welcome keeps public links stable and reserves inert account space for eit
   const footer = /<footer[\s\S]*?<\/footer>/;
   const placeholders = (page) => Array.from(page.matchAll(/<span class="[^"]*mt-account-placeholder" aria-hidden="true">([^<]+)<\/span>/g), ([, label]) => label);
   const reserved = ['Sign in', 'Profile', 'Create account', 'Open app', 'Create account', 'Open app', 'Sign in', 'Overview'];
-  const reservedWithSignup = [...reserved.slice(0, 4), 'Create account', ...reserved.slice(4)];
+  const reservedWithSignup = [...reserved.slice(0, 4), 'Create free account', ...reserved.slice(4)];
 
   assert.deepEqual(placeholders(pending), reservedWithSignup);
   assert.doesNotMatch(matches(pending, header), /href="\/(?:help|preview|sign-in|dashboard|settings)/);

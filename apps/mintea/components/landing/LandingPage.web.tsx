@@ -551,8 +551,8 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
                 </LandingLink>
               )}
               {signedIn ? null : configured ? (
-                <AccountActionSlot labels={['Create account']} className="mt-pill mt-hero-secondary">
-                  {showAccountActions ? <LandingLink href={primary} className="mt-pill mt-hero-secondary">Create account</LandingLink> : null}
+                <AccountActionSlot labels={['Create free account']} className="mt-pill mt-hero-secondary">
+                  {showAccountActions ? <LandingLink href={primary} className="mt-pill mt-hero-secondary">Create free account</LandingLink> : null}
                 </AccountActionSlot>
               ) : <a className="mt-plain" href="#purchase">Plan a purchase<Arrow /></a>}
             </div>

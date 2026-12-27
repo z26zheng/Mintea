@@ -39,6 +39,7 @@ test('pricing searches open the free-use answer in Help on web and mobile', () =
   for (const query of ['pricing', 'Mintea pricing', 'what is free', 'What’s free in Mintea?',
     'Is Mintea free to use?', topic.title, 'do I need to pay to use Mintea', 'Can I use Mintea without paying?',
     'free tier', 'free features', 'What’s included for free?', "What's included for free?", 'is there a free version',
+    'How much is Mintea?', 'Is Mintea free or paid?', 'Does Mintea have a free plan?', 'Does Mintea charge?',
     'Do I need a credit card?', 'Can I sign up without a payment card?', 'Mintea subscription']) {
     assert.equal(guideResults('help', query)[0], topic, query);
     assert.equal(guideResults('help', query, false)[0], topic, query);
@@ -60,9 +61,10 @@ test('pricing searches open the free-use answer in Help on web and mobile', () =
 test('no-bank and manual rule questions open the relevant Help on web and mobile', () => {
   for (const [topicId, queries] of [
     ['manual', ['no bank connection', 'Can I use Mintea without a bank?', 'How do I start without connecting a bank?',
-      'Do I have to connect my bank?', 'Do I have to link my bank account?', 'Is a bank connection required?']],
+      'Do I have to connect my bank?', 'Do I have to link my bank account?', 'Is a bank connection required?',
+      'Is bank sync required?', 'Use without a bank account', 'Start without linking a bank account']],
     ['manual-rules', ['manual rules', 'free rules', 'Can I use rules without connecting my bank?',
-      'Do manual rules work with statement imports?']],
+      'Do manual rules work with statement imports?', 'free manual transaction rules', 'private manual account rules']],
   ]) {
     const topic = guideTopic('help', topicId);
     const href = { pathname: '/help', params: { topic: topicId } };
@@ -87,6 +89,19 @@ test('no-bank and manual rule questions open the relevant Help on web and mobile
   assert.equal(guideResults('help', 'transaction rules')[0], rules);
   for (const native of [false, true]) {
     assert.equal(searchWorkspaceCommands('transaction rules', native)[0]?.href, '/rules');
+  }
+});
+
+test('requests to import a file or edit a saved rule lead to the action and its matching Help topic', () => {
+  for (const [topicId, route, queries] of [
+    ['import', '/import', ['Can I import without linking my bank?', 'Upload a CSV without a bank connection',
+      'Import statements without connecting a bank account', 'import transactions without bank sync']],
+    ['manual-rules', '/rules', ['edit manual rules', 'Manage saved rule', 'Pause manual account rule', 'edit manual transaction rules']],
+  ]) {
+    for (const query of queries) {
+      for (const available of [false, true]) assert.equal(guideResults('help', query, available)[0]?.id, topicId, query);
+      for (const native of [false, true]) assert.equal(searchWorkspaceCommands(query, native)[0]?.href, route, query);
+    }
   }
 });
 
