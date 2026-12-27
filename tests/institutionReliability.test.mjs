@@ -89,14 +89,14 @@ test('operator report bands saved production health, reconnect eligibility, fres
   assert.doesNotMatch(JSON.stringify(report), /reader@example\.com|Private |ITEM_NOT_SUPPORTED|INSTITUTION_NO_LONGER_SUPPORTED|ITEM_LOGIN_REQUIRED/);
 });
 
-test('a fresh transaction sync cannot hide a balance denial in the operator report', async (t) => {
+test('Production coverage in the operator report reflects cached denials even after fresh transactions', async (t) => {
   const db = await fixture(t);
   await db.exec(`
     insert into public.plaid_items (plaid_institution_id, owner_user_id, household_id,
       realtime_balance_error_code, cached_balance_error_code, last_synced_at)
     select 'ins_312', md5('owner-' || n)::uuid, md5('home-' || n)::uuid,
-      case when n <= 6 then 'ITEM_NOT_SUPPORTED' end,
-      case when n between 7 and 12 then 'INSTITUTION_NO_LONGER_SUPPORTED' end, now()
+      case when n <= 12 then 'ITEM_NOT_SUPPORTED' end,
+      case when n > 12 then 'INSTITUTION_NO_LONGER_SUPPORTED' end, now()
     from generate_series(1, 24) n;
   `);
   const report = await snapshot(db);

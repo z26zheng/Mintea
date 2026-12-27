@@ -41,6 +41,36 @@ test('cached-only balance feedback distinguishes saved amounts from a real-time 
   });
 });
 
+test('verified cached coverage clears only the recovered Item and keeps current-balance guidance', () => {
+  const base = { connectionsAttempted: 2, transactionsSynced: 2, cachedBalanceFallback: true };
+  const failed = plaidAccountRefreshFeedback({ ...base, unsupportedBalanceConnections: 1, balanceObservations: [
+    { itemId: 'blocked', outcome: 'unsupported' }, { itemId: 'other', outcome: 'unchanged' },
+  ] });
+  const unrelated = plaidAccountRefreshFeedback({ ...base, balanceObservations: [
+    { itemId: 'blocked', outcome: 'unchanged' }, { itemId: 'other', outcome: 'complete' },
+  ] }, failed);
+  assert.equal(unrelated.unsupportedBalancesUnresolved, true);
+  const mixed = plaidAccountRefreshFeedback({ ...base, balanceRefreshesPartial: 1, balanceObservations: [
+    { itemId: 'blocked', outcome: 'complete' }, { itemId: 'other', outcome: 'incomplete' },
+  ] }, unrelated);
+  assert.deepEqual(mixed.balanceIssues, { other: 'incomplete' });
+  assert.equal(mixed.unsupportedBalancesUnresolved, undefined);
+  assert.equal(mixed.notice.severity, 'warning');
+
+  const recovered = plaidAccountRefreshFeedback({ ...base, balanceRefreshesSkipped: 1, balanceObservations: [
+    { itemId: 'blocked', outcome: 'unchanged' }, { itemId: 'other', outcome: 'complete' },
+  ] }, mixed);
+  assert.equal(recovered.balancesUnresolved, false);
+  assert.equal(recovered.notice.severity, 'info');
+  assert.match(recovered.notice.message, /last available balances/);
+
+  const differentScope = plaidAccountRefreshFeedback({ ...base, balanceObservations: [
+    { itemId: 'new', outcome: 'unchanged' }, { itemId: 'other', outcome: 'unchanged' },
+  ] }, failed);
+  assert.equal(differentScope.balancesUnresolved, false);
+  assert.deepEqual(differentScope.balanceIssues, {});
+});
+
 test('mixed cached-only refreshes keep setup, history, and actionable connection health visible', () => {
   const cached = { cachedBalanceFallback: true, transactionsSynced: 1, connectionsAttempted: 2 };
   for (const [flag, kind] of [['pendingSetup', 'setup'], ['pendingHistory', 'history']]) {

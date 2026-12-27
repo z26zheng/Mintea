@@ -25,9 +25,9 @@ against a verified provider catalog when comparing coverage.
   warnings or consent due to expire within 14 days.
 - `unsupported` includes saved Items with `ITEM_NOT_SUPPORTED` or
   `INSTITUTION_NO_LONGER_SUPPORTED` in their current error state. It also
-  includes an unresolved setup rejection and a cached or real-time balance
-  rejection when the rest of the connection is healthy. A successful
-  transaction refresh can coexist with either balance rejection. The owner
+  includes an unresolved setup rejection and a cached balance rejection
+  when the rest of the Production connection is healthy. A successful
+  transaction refresh can coexist with a cached balance rejection. The owner
   can import statements for an unsupported connection. A balance-only
   warning directs them to their bank for the current amount. Temporary
   provider unavailability and product-specific errors do not qualify.

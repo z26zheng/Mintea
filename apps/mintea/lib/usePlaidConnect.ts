@@ -262,6 +262,8 @@ async function refreshConnection(
     return {
       afterReconnect,
       balancesUnresolved: previous?.balancesUnresolved ?? false,
+      unsupportedBalancesUnresolved: previous?.unsupportedBalancesUnresolved,
+      balanceIssues: previous?.balanceIssues,
       connectionsAttempted: previous?.connectionsAttempted,
       notice: {
         kind: 'transactions', severity: 'warning', action: 'refresh',
@@ -551,8 +553,8 @@ export function usePlaidConnect() {
         return null;
       }
     }
-    // Link setup already obtained cached amounts. Reserve billable, real-time
-    // balances for an explicit refresh instead of pulling them a second time.
+    // Link setup already obtained cached amounts. This sync finishes bringing
+    // in transactions; reconnects also verify renewed consent.
     const queryKey = feedbackKey(userId, householdId);
     const prior = options.itemId ? queryClient.getQueryData<ConnectionFeedback | null>(queryKey) : null;
     const previous = prior?.sessionScope === sessionScope && prior.itemId === result.itemId ? prior : undefined;

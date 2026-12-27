@@ -18,6 +18,9 @@ const itemId = 'fixture-item';
 
 async function refreshFixture(body: unknown, {
   environment = 'production', itemCount = 1, recentLiveBalance = false,
+  cachedReceipt = { applied: true, accounts_updated: 1, accounts_expected: 1, cached_unsupported: false } as {
+    applied: boolean; accounts_updated: number; accounts_expected: number | null; cached_unsupported: boolean | null;
+  },
 } = {}) {
   assert.ok(route);
   const originalFetch = globalThis.fetch;
@@ -52,7 +55,9 @@ async function refreshFixture(body: unknown, {
           }));
         }
         assert.ok(path === '/accounts/get' || path === '/accounts/balance/get');
-        return Promise.resolve(Response.json({ accounts: [] }));
+        const accounts = path === '/accounts/get' && !cachedReceipt.accounts_updated ? [] : [{ account_id: 'checking',
+          balances: { current: 1.23, available: null, limit: null, iso_currency_code: 'USD' } }];
+        return Promise.resolve(Response.json({ accounts }));
       }
 
       if (path === '/auth/v1/user') return Promise.resolve(Response.json({ id: owner }));
@@ -76,7 +81,9 @@ async function refreshFixture(body: unknown, {
         case 'begin_plaid_balance_observation':
           balanceCalls.push([rpc, JSON.parse(String(init?.body)).p_realtime]);
           return Promise.resolve(Response.json(observedAt));
-        case 'apply_plaid_balance_observation':
+        case 'apply_plaid_cached_balance_observation':
+          balanceCalls.push([rpc, JSON.parse(String(init?.body)).p_realtime]);
+          return Promise.resolve(Response.json(cachedReceipt));
         case 'apply_plaid_realtime_balance_observation':
           balanceCalls.push([rpc, JSON.parse(String(init?.body)).p_realtime]);
           return Promise.resolve(Response.json({ applied: true, accounts_updated: 1, accounts_expected: 1 }));
@@ -100,12 +107,15 @@ Deno.test('bulk, individual, and unrecognized Production refresh requests use ca
     const { result, providerPaths, balanceCalls } = await refreshFixture(body, { itemCount });
     assert.deepEqual(providerPaths, Array.from({ length: expected }, () => ['/transactions/sync', '/accounts/get']).flat());
     assert.deepEqual(balanceCalls, Array.from({ length: expected }, () => [
-      ['begin_plaid_balance_observation', false], ['apply_plaid_balance_observation', false],
+      ['begin_plaid_balance_observation', false], ['apply_plaid_cached_balance_observation', undefined],
     ]).flat());
     assert.equal(result.transactionsSynced, expected);
     assert.equal(result.accountsUpdated, expected);
     assert.equal(result.balanceRefreshes, 0);
     assert.equal(result.cachedBalanceFallback, true);
+    assert.deepEqual(result.balanceObservations, Array.from({ length: expected }, (_, index) => ({
+      itemId: index === 0 ? itemId : `${itemId}-${index}`, outcome: 'complete',
+    })));
     assert.match(plaidAccountRefreshFeedback(result).notice?.message ?? '', /last available balances/);
   }
 });
@@ -117,6 +127,25 @@ Deno.test('an ordinary Production refresh preserves a recent live balance and re
   assert.equal(result.accountsUpdated, 0);
   assert.equal(result.balanceRefreshes, 0);
   assert.equal(result.cachedBalanceFallback, true);
+  assert.deepEqual(result.balanceObservations, [{ itemId, outcome: 'unchanged' }]);
+});
+
+Deno.test('a cached observation reports partial, missing or retained unsupported coverage without a live request', async () => {
+  for (const [accounts_updated, accounts_expected, cached_unsupported, outcome, partial, missing] of [
+    [1, 2, false, 'incomplete', 1, 0],
+    [0, 2, false, 'incomplete', 0, 1],
+    [1, 1, true, 'unsupported', 0, 0],
+    [0, null, null, 'unchanged', 0, 0],
+  ] as const) {
+    const { result, providerPaths } = await refreshFixture({}, {
+      cachedReceipt: { applied: accounts_expected !== null, accounts_updated, accounts_expected, cached_unsupported },
+    });
+    assert.deepEqual(providerPaths, ['/transactions/sync', '/accounts/get']);
+    assert.deepEqual(result.balanceObservations, [{ itemId, outcome }]);
+    assert.equal(result.balanceRefreshesPartial, partial);
+    assert.equal(result.balanceRefreshesWithoutData, missing);
+    assert.equal(result.unsupportedBalanceConnections, cached_unsupported ? 1 : undefined);
+  }
 });
 
 Deno.test('reconnect verifies consent and syncs without a live balance even with no transaction-only flag', async () => {
@@ -128,6 +157,7 @@ Deno.test('reconnect verifies consent and syncs without a live balance even with
       assert.equal(result.reconnectVerified, true);
       assert.equal(result.transactionsSynced, 1);
       assert.equal(result.balanceRefreshes, 0);
+      assert.deepEqual(result.balanceObservations, [{ itemId, outcome: 'unchanged' }]);
     }
   }
 });
@@ -139,4 +169,5 @@ Deno.test('ordinary Sandbox refresh still requests and applies a due live balanc
   assert.equal(result.transactionsSynced, 1);
   assert.equal(result.balanceRefreshes, 1);
   assert.equal(result.cachedBalanceFallback, false);
+  assert.deepEqual(result.balanceObservations, [{ itemId, outcome: 'complete' }]);
 });

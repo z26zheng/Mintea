@@ -19,7 +19,7 @@ with settings as (
       )) then 'sign_in_required'
       when item.status = 'error' and not health.setup_only then 'other_item_error'
       when item.status = 'pending_expiration' or health.consent_due then 'consent_expiring'
-      when not health.setup_only and coalesce(item.realtime_balance_error_code, item.cached_balance_error_code) is not null then 'unsupported'
+      when not health.setup_only and item.cached_balance_error_code is not null then 'unsupported'
       else 'no_recorded_issue'
     end as current_issue,
     case

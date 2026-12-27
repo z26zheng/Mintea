@@ -15,7 +15,7 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261227100000` and the exact build
+The current candidate requires contract `20261227110000` and the exact build
 revision on the schema and Edge Functions. A clean database has 291 migration
 records. A project with the [Family preview](#family-preview-history) has 294.
 
@@ -714,7 +714,10 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    simultaneous requests for the final household and service units, a lost
    response, session expiry under lock, a retry after a provider error and
    manual editing after exhaustion.
-   Require `20261227100000` and a cleared deployment revision before
+   Apply the [cached balance coverage receipts](../supabase/migrations/20261227110000_record_cached_plaid_balance_coverage.sql).
+   Verify that earlier workers can still write cached observations and
+   installed clients can still read connection health.
+   Require `20261227110000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -929,7 +932,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    all 17 Edge preflights. The push scheduler and email feedback handler
    return the release header on an empty response without reading credentials,
    processing an event or sending anything. Each result must equal
-   `20261227100000@<full commit SHA>` for the exact build.
+   `20261227110000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -1136,6 +1139,12 @@ Verify a phone and desktop layout before promotion.
   the restriction remains. A later complete cached response can clear
   it. Verify a simultaneous paid response can still settle, the cooldown
   remains intact and an upgrade preserves a valid in-flight claim.
+- Start with a Production connection that has only a saved real-time
+  denial. Check that both connection readers and the operator report use
+  cached coverage. Record a cached denial and retry with missing or
+  mismatched amounts. A complete cached retry for another connection
+  leaves the warning visible. A complete retry for the affected connection
+  clears its warning and keeps the cached freshness notice.
 - Change the account list and replay the same service request. Require
   the original counts. Verify an older receipt still returns an unknown
   expected count and a cached webhook keeps its previous response.

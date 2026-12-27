@@ -2,6 +2,8 @@
 
 Ordinary Production refreshes sync transactions and can read Plaid’s cached balances through `/accounts/get`. These balances may reflect an earlier bank update. The app uses its existing cached-balance notice. Reconnecting verifies consent and runs a transaction-only sync. Sandbox refreshes can request live balances when due.
 
+A complete cached observation resolves a saved balance warning for that Production connection. A partial, empty, skipped or superseded observation can leave the warning in place. The freshness notice still advises checking the bank for current balances.
+
 ## Production balance policy
 
 Migration `20261227070000` creates a disabled policy in `mintea_plaid_balance.policy`. Keep it disabled for the free release, including during deployment while earlier workers may still serve requests. The current `plaid-sync` worker serves cached Production balances regardless of the policy setting.

@@ -23,6 +23,7 @@ export function useAccountRefresh(hasConnections: boolean, householdId: string |
         return {
           balancesUnresolved: previous?.balancesUnresolved ?? false,
           unsupportedBalancesUnresolved: previous?.unsupportedBalancesUnresolved,
+          balanceIssues: previous?.balanceIssues,
           connectionsAttempted: previous?.connectionsAttempted,
           notice: { kind: 'connections', severity: 'warning', message: 'Couldn’t refresh bank activity. Saved balances may be out of date.', action: 'refresh' },
         };

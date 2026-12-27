@@ -7,6 +7,7 @@ export type PlaidSyncProgress = {
   balanceRefreshesWithoutData?: number;
   balanceRefreshesPartial?: number;
   cachedBalanceFallback?: boolean;
+  balanceObservations?: { itemId: string; outcome: 'unchanged' | 'complete' | BalanceIssue }[];
   pendingSetup?: number;
   pendingHistory?: number;
   supersededSyncs?: number;
@@ -31,15 +32,19 @@ type BalanceRefreshProgress = PlaidSyncProgress & {
   balanceRefreshCooldownSeconds?: number;
 };
 
+type BalanceIssue = 'incomplete' | 'unsupported';
+
 export type PlaidBalanceRefreshState = {
   balancesUnresolved: boolean;
   unsupportedBalancesUnresolved?: boolean;
   connectionsAttempted?: number;
+  balanceIssues?: Record<string, BalanceIssue>;
 };
 
 function incompleteBalances(result: PlaidSyncProgress): boolean {
   return Boolean(result.unsupportedBalanceConnections || result.balanceRefreshesFailed ||
-    result.balanceRefreshesPartial || result.balanceRefreshesWithoutData || result.cachedBalanceFallback);
+    result.balanceRefreshesPartial || result.balanceRefreshesWithoutData ||
+    (result.cachedBalanceFallback && !result.balanceObservations));
 }
 
 function hasUnsupportedBank(result: PlaidSyncProgress): boolean {
@@ -184,18 +189,29 @@ export function syncIssueNotice(result: PlaidSyncProgress): PlaidSyncNotice | nu
 function refreshFeedback(
   result: BalanceRefreshProgress, previous: PlaidBalanceRefreshState | undefined, reportSkipped: boolean,
 ): PlaidBalanceRefreshState & { notice: PlaidSyncNotice | null } {
-  const { connectionsAttempted } = result;
+  const { connectionsAttempted, balanceObservations } = result;
   const refreshed = result.balanceRefreshes ?? 0;
   const skipped = Boolean(result.balanceRefreshesSkipped);
-  const refreshedAll = refreshed > 0 && !skipped && !result.transactionsFailed && !result.cachedBalanceFallback &&
-    (connectionsAttempted === undefined || refreshed === connectionsAttempted);
   const incomplete = incompleteBalances(result);
+  const refreshedAll = balanceObservations
+    ? balanceObservations.length > 0 && balanceObservations.every(({ outcome }) => outcome === 'complete')
+    : refreshed > 0 && !skipped && !result.transactionsFailed && !result.cachedBalanceFallback &&
+      (connectionsAttempted === undefined || refreshed === connectionsAttempted);
+  const balanceIssues: Record<string, BalanceIssue> = {};
+  for (const { itemId, outcome } of balanceObservations ?? []) {
+    if (outcome === 'complete') continue;
+    const priorIssue = previous?.balanceIssues?.[itemId];
+    if (outcome === 'unsupported' || priorIssue === 'unsupported') balanceIssues[itemId] = 'unsupported';
+    else if (outcome === 'incomplete' || priorIssue) balanceIssues[itemId] = 'incomplete';
+  }
+  const issues = Object.values(balanceIssues);
   const sameScope = previous?.connectionsAttempted === connectionsAttempted;
-  const unsupportedBalancesUnresolved = Boolean(result.unsupportedBalanceConnections ||
-    (previous?.unsupportedBalancesUnresolved && sameScope && (!refreshedAll || incomplete)));
-  // A notice about transactions or connection health can temporarily take
-  // priority. An incomplete balance result still belongs to the same retry.
-  const balancesUnresolved = incomplete || Boolean(previous?.balancesUnresolved && sameScope && !refreshedAll);
+  // Earlier workers reported aggregates without identifying affected Items.
+  const carryUnscopedIssue = previous?.balancesUnresolved && sameScope &&
+    (!balanceObservations || !previous.balanceIssues) && (!refreshedAll || incomplete);
+  const unsupportedBalancesUnresolved = Boolean(result.unsupportedBalanceConnections || issues.includes('unsupported') ||
+    (carryUnscopedIssue && previous?.unsupportedBalancesUnresolved));
+  const balancesUnresolved = Boolean(incomplete || issues.length || carryUnscopedIssue);
 
   let notice = syncIssueNotice(result);
   const refreshLater = skipped && result.balanceRefreshCooldownSeconds === 3600
@@ -204,13 +220,15 @@ function refreshFeedback(
       (!notice || notice.kind === 'balances' || notice.kind === 'superseded')) {
     notice = { kind: 'balances', severity: 'warning', action: null,
       message: 'Some balances may still show their last recorded amounts. Check your bank for current balances.' };
-  } else if (balancesUnresolved && (!notice || notice.kind === 'superseded')) {
+  } else if (balancesUnresolved && (!notice || notice.kind === 'superseded' ||
+      (balanceObservations && result.cachedBalanceFallback && notice.kind === 'balances' && notice.severity === 'info'))) {
     notice = { kind: 'balances', severity: 'warning', action: skipped ? null : 'refresh',
       message: `Some balances may still show their last recorded amounts. ${refreshLater}` };
   } else if (!notice && reportSkipped && skipped) {
     notice = { kind: 'balances', severity: 'info', action: null, message: `Some balance requests were skipped. ${refreshLater}` };
   }
   return { notice, balancesUnresolved, connectionsAttempted,
+    ...(balanceObservations && !carryUnscopedIssue ? { balanceIssues } : {}),
     ...(unsupportedBalancesUnresolved ? { unsupportedBalancesUnresolved } : {}) };
 }
 
