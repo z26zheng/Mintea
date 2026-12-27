@@ -14,10 +14,9 @@ const monthMs = 30 * 86_400_000;
 const worker = new URL('../scripts/local-connect-billing-workers.mjs', import.meta.url);
 
 const fixtureSql = `
-  -- Billing action fixtures isolate provider work. The separate operator
-  -- rehearsal verifies queue monitoring and its default closed state.
-  create or replace function mintea_billing.closure_sales_ready() returns boolean
-    language sql set search_path = '' as $$ select true $$;
+  -- A real empty-queue sweep and review are prerequisites to the offer.
+  select public.connect_closure_work('acknowledge',null);
+  select public.confirm_connect_plaid_retirement_monitor(public.sweep_connect_plaid_retirement());
   update public.households set plaid_environment = 'production';
   update mintea_billing.budget set checkout_limit = 3, reviewed_at = clock_timestamp(), reviewed_model = repeat('a',64)
     where singleton;
