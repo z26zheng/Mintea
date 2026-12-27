@@ -1,5 +1,6 @@
 import { HttpError } from '../_shared/http.ts';
 import { PlaidApiError, preparePlaidRequest } from '../_shared/plaid.ts';
+import { permitsNewPlaidEnrollment, PlaidEnrollmentPaused } from '../_shared/plaidEnrollment.ts';
 import type { PlaidEnvironment } from '../_shared/plaidEnvironment.ts';
 import type { SupabaseClient } from '../_shared/supabase.ts';
 import { persistExchangedGrant, type ProviderGrant } from './persist.ts';
@@ -28,12 +29,18 @@ function providerRejectedBeforeExchange(error: unknown): boolean {
 export async function beginOrResumeExchange(
   admin: SupabaseClient, scope: ExchangeScope, publicToken: string, signal: AbortSignal,
   prepare = preparePlaidRequest<ProviderGrant>,
+  permitsEnrollment = permitsNewPlaidEnrollment,
 ) {
-  let dispatch: ReturnType<typeof prepare>;
-  try {
-    dispatch = prepare('/item/public_token/exchange', { public_token: publicToken }, scope.p_environment);
-  } catch {
-    throw new HttpError(503, 'The bank service is unavailable. Try again later.');
+  const prepareDispatch = () => prepare('/item/public_token/exchange', { public_token: publicToken }, scope.p_environment);
+  let dispatch: ReturnType<typeof prepare> | undefined;
+  // Keep the Sandbox preflight. For production, resolve the exact receipt
+  // before checking new enrollment access or reading provider credentials.
+  if (scope.p_environment === 'sandbox') {
+    try {
+      dispatch = prepareDispatch();
+    } catch {
+      throw new HttpError(503, 'The bank service is unavailable. Try again later.');
+    }
   }
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(publicToken));
   const fingerprint = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -60,6 +67,20 @@ export async function beginOrResumeExchange(
   if (signal.aborted) {
     await close('not_dispatched');
     throw stopped();
+  }
+  if (!permitsEnrollment(scope.p_environment, scope.p_owner_id)) {
+    // The database only returns 'exchange' for a fresh lease. With no call
+    // sent, this lease can close without changing any prior authorization.
+    await close('not_dispatched');
+    throw new PlaidEnrollmentPaused();
+  }
+  if (!dispatch) {
+    try {
+      dispatch = prepareDispatch();
+    } catch {
+      await close('not_dispatched');
+      throw new HttpError(503, 'The bank service is unavailable. Check Bank connections before trying again.');
+    }
   }
 
   let exchanged: ProviderGrant;

@@ -3,6 +3,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2.120.1';
 import { beginOrResumeExchange, type ExchangeScope } from './exchange.ts';
 import { HttpError } from '../_shared/http.ts';
 import { PlaidApiError, removePlaidAuthorization } from '../_shared/plaid.ts';
+import { PlaidEnrollmentPaused } from '../_shared/plaidEnrollment.ts';
 
 const scope: ExchangeScope = {
   p_owner_id: 'synthetic-owner', p_household_id: 'synthetic-household', p_environment: 'sandbox',
@@ -12,9 +13,12 @@ const grant = { item_id: 'synthetic-item', access_token: 'synthetic-grant' };
 const providerError = (status: number, code: string, requestId: string | undefined = 'provider-fixture') =>
   new PlaidApiError(status, { error_type: 'INVALID_INPUT', error_code: code, request_id: requestId });
 
-function fixture({ prepareError, dispatchError, cancelAfterClaim = false, cancelBeforeClaim = false, phase = 'exchange', stageFailures = 0 }: {
+function fixture({ prepareError, dispatchError, cancelAfterClaim = false, cancelBeforeClaim = false, phase = 'exchange',
+  stageFailures = 0, exchangeScope = scope, permitsEnrollment, closeResult = true }: {
   prepareError?: Error; dispatchError?: Error; cancelAfterClaim?: boolean; cancelBeforeClaim?: boolean;
-  phase?: string; stageFailures?: number;
+  phase?: string; stageFailures?: number; exchangeScope?: ExchangeScope;
+  permitsEnrollment?: (environment: ExchangeScope['p_environment'], ownerId: string) => boolean;
+  closeResult?: boolean;
 } = {}) {
   const calls: Array<[string, unknown]> = [];
   const controller = new AbortController();
@@ -31,13 +35,13 @@ function fixture({ prepareError, dispatchError, cancelAfterClaim = false, cancel
         case 'stage_plaid_exchange':
           return Promise.resolve(stageFailures-- > 0 ? Response.json({ code: '57014' }, { status: 503 }) : Response.json(true));
         case 'close_plaid_exchange_without_grant':
-          return Promise.resolve(Response.json(true));
+          return Promise.resolve(Response.json(closeResult));
         default:
           throw new Error('Unexpected database operation');
       }
     } },
   });
-  return { calls, run: () => beginOrResumeExchange(admin, scope, 'synthetic-public-token', controller.signal,
+  return { calls, run: () => beginOrResumeExchange(admin, exchangeScope, 'synthetic-public-token', controller.signal,
     (path, body, environment) => {
       calls.push(['prepare', { path, body, environment }]);
       if (prepareError) throw prepareError;
@@ -46,7 +50,7 @@ function fixture({ prepareError, dispatchError, cancelAfterClaim = false, cancel
         calls.push(['dispatch', path]);
         return dispatchError ? Promise.reject(dispatchError) : Promise.resolve(grant);
       };
-    }) };
+    }, permitsEnrollment) };
 }
 const names = (calls: Array<[string, unknown]>) => calls.map(([name]) => name);
 const isStatus = (status: number) => (error: unknown) => error instanceof HttpError && error.status === status;
@@ -100,6 +104,51 @@ Deno.test('a lost stage response retries just the database write and does not re
   const existing = fixture({ phase: 'resume' });
   await existing.run();
   assert.deepEqual(names(existing.calls), ['prepare', 'begin_plaid_exchange']);
+});
+
+Deno.test('paused live exchange closes only the fresh claim and never loads provider credentials', async () => {
+  const live = { ...scope, p_environment: 'production' } as const;
+  const paused = fixture({ exchangeScope: live, permitsEnrollment: () => false, prepareError: new Error('missing key') });
+  await assert.rejects(paused.run(), PlaidEnrollmentPaused);
+  assert.deepEqual(names(paused.calls), ['begin_plaid_exchange', 'close_plaid_exchange_without_grant']);
+  assert.deepEqual(paused.calls[1][1], {
+    p_owner_id: live.p_owner_id, p_attempt_id: 'synthetic-exchange', p_reason: 'not_dispatched',
+    p_fingerprint: (paused.calls[0][1] as { p_fingerprint: string }).p_fingerprint,
+  });
+  const unconfirmed = fixture({ exchangeScope: live, permitsEnrollment: () => false, closeResult: false });
+  await assert.rejects(unconfirmed.run(), (error: unknown) => isStatus(503)(error) && !(error instanceof PlaidEnrollmentPaused));
+  assert.deepEqual(names(unconfirmed.calls), ['begin_plaid_exchange', 'close_plaid_exchange_without_grant']);
+});
+
+Deno.test('live saved receipts resume while paused and busy or uncertain receipts stay under review', async () => {
+  const live = { ...scope, p_environment: 'production' } as const;
+  const permitsEnrollment = () => assert.fail('Recovery must not consult the new enrollment policy');
+  const saved = fixture({ exchangeScope: live, permitsEnrollment, phase: 'resume', prepareError: new Error('missing key') });
+  assert.equal((await saved.run()).p_attempt_id, 'synthetic-exchange');
+  assert.deepEqual(names(saved.calls), ['begin_plaid_exchange']);
+  for (const phase of ['busy', 'review']) {
+    const worker = fixture({ exchangeScope: live, permitsEnrollment, phase });
+    await assert.rejects(worker.run(), isStatus(409));
+    assert.deepEqual(names(worker.calls), ['begin_plaid_exchange']);
+  }
+});
+
+Deno.test('an admitted live exchange dispatches once and preserves an in-flight grant', async () => {
+  const live = { ...scope, p_environment: 'production' } as const;
+  let admissions = 0;
+  function permitsEnrollment(environment: string, readerId: string) {
+    assert.equal(environment, live.p_environment);
+    assert.equal(readerId, live.p_owner_id);
+    return ++admissions === 1;
+  }
+  const worker = fixture({ exchangeScope: live, permitsEnrollment });
+  await worker.run();
+  assert.deepEqual(names(worker.calls), ['begin_plaid_exchange', 'prepare', 'dispatch', 'stage_plaid_exchange']);
+  assert.equal(admissions, 1);
+
+  const failed = fixture({ exchangeScope: live, permitsEnrollment: () => true, prepareError: new Error('missing key') });
+  await assert.rejects(failed.run(), isStatus(503));
+  assert.deepEqual(names(failed.calls), ['begin_plaid_exchange', 'prepare', 'close_plaid_exchange_without_grant']);
 });
 
 Deno.test('a bank disconnection needs explicit provider confirmation', async () => {

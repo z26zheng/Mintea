@@ -1,5 +1,6 @@
 /** Exchange a single-use Plaid token and keep partial account setup recoverable. */
 import { handler, json, readJson, HttpError } from '../_shared/http.ts';
+import { PlaidEnrollmentPaused, plaidEnrollmentPausedResponse } from '../_shared/plaidEnrollment.ts';
 import { householdPlaidEnvironment, loadItemForCaller, requireCaller } from '../_shared/supabase.ts';
 import { finishPlaidSetup } from '../_shared/plaidSetup.ts';
 import { beginOrResumeExchange } from './exchange.ts';
@@ -49,7 +50,13 @@ Deno.serve(handler(async (req) => {
     p_owner_id: caller.userId, p_household_id: caller.householdId, p_environment: environment,
     p_session_id: claims.session_id, p_aal: claims.aal,
   };
-  const attempt = await beginOrResumeExchange(caller.admin, scope, publicToken, req.signal);
+  let attempt;
+  try {
+    attempt = await beginOrResumeExchange(caller.admin, scope, publicToken, req.signal);
+  } catch (error) {
+    if (error instanceof PlaidEnrollmentPaused) return plaidEnrollmentPausedResponse();
+    throw error;
+  }
 
   const { data: attached, error: attachError } = await caller.admin.rpc('attach_plaid_exchange', {
     ...scope, ...attempt, p_phone: phoneNumber ?? null,

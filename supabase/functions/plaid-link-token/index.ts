@@ -10,6 +10,7 @@
  */
 import { handler, HttpError, json, readJson } from '../_shared/http.ts';
 import { plaid, requireEnv } from '../_shared/plaid.ts';
+import { permitsNewPlaidEnrollment, plaidEnrollmentPausedResponse } from '../_shared/plaidEnrollment.ts';
 import {
   minteaAndroidPackageName,
   plaidCallbackReleaseHeaders,
@@ -54,6 +55,9 @@ Deno.serve(
     // Server-side, from the household. Anything the client sent about an
     // environment is ignored — there is no request field for it by design.
     const environment = await householdPlaidEnvironment(caller);
+    if (!body.itemId && !permitsNewPlaidEnrollment(environment, caller.userId)) {
+      return plaidEnrollmentPausedResponse();
+    }
 
     const countryCodes = (Deno.env.get('PLAID_COUNTRY_CODES') ?? 'US')
       .split(',')
