@@ -19,7 +19,7 @@ Preserve existing connections during review. No price or purchase is live.
 | Milestone | Evidence needed |
 |---|---|
 | [Competitive value](roadmap/P14-pricing.md#competitive-check) | Recheck US list prices and offers. Demonstrate the free workflows on web, iOS and Android. Spell out differences in bank connectivity. |
-| [Fund the free service](roadmap/P14-pricing.md#where-money-goes) | Reconcile active provider subscriptions, billable calls, store deductions, support, hosting and acquisition. Cover a launch reserve and set spending limits before expanding access. |
+| [Fund the free service](roadmap/P14-pricing.md#fund-the-free-launch) | Reconcile active and pending connections, billable calls, support and hosting. Cover three months of service at enforced limits plus unpaid costs before expanding access. |
 | [Verify profitability](roadmap/P14-pricing.md#release-criteria) | Run the [offline calculator](roadmap/P14-pricing.md#run-the-model-privately) on private evidence. Target at least 20% operating margin, no loss at full paid use and a funded downside plan. Check actual performance for two billing cycles before broad rollout. |
 
 ## Release priority · Verify every production integration

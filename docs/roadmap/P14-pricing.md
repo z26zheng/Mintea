@@ -186,18 +186,19 @@ actual provider inventory, available cash and server caps separately.
 | Free-launch input | Meaning |
 |---|---|
 | `households`, `freeServiceUsd`, `fixedUsd` | Upper planned household count, monthly service cost per free household and fixed monthly overhead. Include inactive households with ongoing costs. Both costs are required. |
-| `legacyItems`, `pendingItems`, `newItemsCap` | Already billable connections, unresolved connections that can still become billable and the hard upper bound on additional billable connections open at once during the runway. Count each possible billed Item once. A monthly connection cap can accumulate Items across months. |
+| `legacyItems`, `pendingItems`, `newItemsCap` | Already billable connections, unresolved connections that can still become billable and the largest number of additional Items that could be billed in any month of the runway. Include replacements charged in the same month even if an earlier Item was disconnected. A monthly creation cap can accumulate Items across months. |
 | `monthlyCallCap` | Maximum monthly billable calls across legacy activity, unresolved attempts, retry behavior and extra calls the launch enables. Count upstream attempts, including a lost response that may still be billed. |
 | `itemUsd`, `callUsd`, `minimumUsd`, `otherProviderUsd` | Confirm rates for any counted Items and calls. Use the minimum only if both usage charges count toward it. Budget separate commitments and other provider costs in addition. |
 | `pendingCostsUsd`, `reserveBudgetUsd` | Unpaid invoices, setup and other one-time cash expenses outside the monthly model, and cash committed for free launch. Count every liability once. |
 
 Spend at the entered limits must fit within three months of funded service
 plus unpaid one-time expenses. Funded months deduct those unpaid expenses
-first and remain unknown while operating costs or applicable rates are missing. Choose zero usage only after reconciling dormant, broken, pending and
+first and remain unknown while operating costs or applicable rates are missing.
+Choose zero usage only after reconciling dormant, broken, pending and
 legacy connections and disabling any uncapped billable action. Any extra
 paid provider operation available to free households needs an enforced cap
 and a place in this budget. For new bank connections, budget the maximum
-open Items over the full runway. For uncertain provider fees or quotas, keep
+number of billable Items over the full runway. For uncertain provider fees or quotas, keep
 the corresponding paid operations closed until reviewed.
 
 ## Release criteria

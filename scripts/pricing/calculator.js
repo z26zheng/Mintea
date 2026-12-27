@@ -42,9 +42,9 @@ const groups = [
     ['fixedUsd', 'Fixed monthly costs ($)'], ['reserveBudgetUsd', 'Funded launch reserve ($)'],
   ], 'Count hosting, payroll, compliance, support and overhead once. Acquisition spend is spread over the expected paid lifetime. The reserve is a separate funding check.'],
   ['Free launch costs and limits', [
-    ['pendingItems', 'Pending bank logins'], ['newItemsCap', 'Maximum new logins open at once'],
+    ['pendingItems', 'Pending bank logins'], ['newItemsCap', 'Most extra logins billed in a month'],
     ['monthlyCallCap', 'Total monthly billable calls'], ['pendingCostsUsd', 'Unpaid one-time costs ($)'],
-  ], 'Include pending and new logins separately from legacy logins. Count all possible billable calls on the free service, including retries. Enter unpaid invoices, setup and other one-time cash costs once.'],
+  ], 'Include pending and new logins separately from legacy logins. Count all additional logins that could be billed in the busiest month, including replacements. Include retries in the free service call cap. Count unpaid invoices and setup once.'],
 ];
 const controls = new Map();
 const fieldLabels = new Map(groups.flatMap(([, entries]) => entries));
@@ -222,7 +222,7 @@ function render() {
   const scenarios = get('scenarios');
   scenarios.replaceChildren();
   for (const [label, scenarioData, detail] of [
-    ['Everyone stays free', data.noSales, 'Current free business model. Keep existing provider commitments.'],
+    ['Zero subscribers', data.noSales, 'Paid plan with no sales. Includes extra logins and calls. See Fund the free launch for the separate free service limits.'],
     ['Expected paid use', main, 'Typical month with the selected plan and store mix.'],
     ['Half the subscribers at full use', data.slow, count(Math.floor(input.paying / 2)) + ' paying households. Others use the free tier.'],
     ['Full paid allowance', data.full, 'Each paying household uses ' + input.includedItems +
