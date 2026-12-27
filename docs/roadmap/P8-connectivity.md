@@ -244,6 +244,13 @@ purchase. A pending match must wait. Cancel and choose a smaller export to
 leave out a new transaction. Importing adds activity and leaves balances as
 recorded.
 
+The receipt offers **Update balance** for a confirmed import into an
+eligible manual account you own. Check the current amount with the bank
+or card issuer, then review and save it separately. The shortcut opens
+the account you imported into. Closing it returns to the receipt and
+preserves any other accounts still to import. Linked bank accounts and
+SimpleFIN reviews keep their own balance workflows.
+
 After an eligible single-account bank or card file import completes,
 **Plan next import** offers a date one month ahead, using the last day
 when that month is shorter. Choose a date, review the event and save the
