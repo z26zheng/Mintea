@@ -41,7 +41,8 @@ async function withDatabase(run, { beforeLoginBinding = false } = {}) {
       alter default privileges in schema public grant all on sequences to anon, authenticated;
     `);
     for (const file of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) {
-      if (file === loginBindingMigration && beforeLoginBinding) continue;
+      // The upgrade fixture must stop at the prior contract. Later migrations depend on this one.
+      if (file === loginBindingMigration && beforeLoginBinding) break;
       const sql = await readFile(new URL(file, migrations), 'utf8');
       await db.exec(file === '20260727000100_initial_schema.sql' ? sql
         .replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
