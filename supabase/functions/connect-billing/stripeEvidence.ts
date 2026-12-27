@@ -176,6 +176,31 @@ async function digestHex(value: string) {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+async function hasConfirmedRefund(client: Stripe, charge: Stripe.Charge) {
+  // A charge aggregate does not prove that a Refund succeeded. Re-read the
+  // exact charge's refunds even when a webhook reports a different state.
+  const refunds = await client.refunds.list({ charge: charge.id, limit: 100 });
+  const invalid = () => new Error('Could not verify Stripe refunds for the paid term.');
+  if (refunds.has_more !== false) throw invalid();
+  const ids = new Set<string>();
+  let succeeded = 0;
+  for (const refund of refunds.data) {
+    const id = stripeId(refund.id, 're_');
+    if (
+      !id || ids.has(id) || refund.object !== 'refund' || stripeId(refund.charge, 'ch_') !== charge.id ||
+      (refund.payment_intent != null && stripeId(refund.payment_intent, 'pi_') !== stripeId(charge.payment_intent, 'pi_')) ||
+      (refund.customer != null && stripeId(refund.customer, 'cus_') !== stripeId(charge.customer, 'cus_')) ||
+      refund.currency !== charge.currency || !Number.isSafeInteger(refund.amount) ||
+      refund.amount <= 0 || refund.amount > charge.amount_captured
+    ) throw invalid();
+    ids.add(id);
+    if (refund.status === 'succeeded') succeeded += refund.amount;
+    else if (!['pending', 'requires_action', 'failed', 'canceled'].includes(refund.status ?? '')) throw invalid();
+  }
+  if (succeeded > charge.amount_captured) throw invalid();
+  return succeeded > 0;
+}
+
 async function disputeState(client: Stripe, charge: Stripe.Charge) {
   // The charge flag describes whether it has been disputed. Require the
   // exact Stripe dispute's current disposition to restore the same payment.
@@ -227,7 +252,7 @@ async function currentCoverage(
   const charge = await verifiedCharge(client, invoice);
   if (!charge) return withoutCoverage('lapsed');
   const stripeTerm: StripePaymentTerm = { ...term, charge: await digestHex(charge.id), disputeWon: false };
-  if (charge.refunded || charge.amount_refunded > 0) return { ...withoutCoverage('refunded'), stripeTerm };
+  if (await hasConfirmedRefund(client, charge)) return { ...withoutCoverage('refunded'), stripeTerm };
   const dispute = await disputeState(client, charge);
   if (dispute === 'unresolved') return { ...withoutCoverage('revoked'), stripeTerm };
   if (cancelled) return withoutCoverage('lapsed');

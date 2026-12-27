@@ -10,6 +10,7 @@ import { stripeAdapter } from '../supabase/functions/connect-billing/stripe.ts';
 
 const signingSecret = 'whsec_local_fixture';
 const portalConfig = 'bpc_local_fixture';
+const paymentConfig = 'pmc_local_fixture';
 const env = {
   MINTEA_CONNECT_COST_MODEL: 'a'.repeat(64),
   MINTEA_CONNECT_STRIPE_SALES: 'true',
@@ -36,6 +37,7 @@ const sessions = new Map();
 const terms = new Map();
 const idempotency = new Map();
 let loseNextCreate = false;
+let allowPortalBankDebit = false;
 let eventSequence = 0;
 const tax = { enabled: true, status: 'complete' };
 const taxCents = 42;
@@ -44,15 +46,21 @@ const foreignBilling = { address: { country: 'CA' } };
 const fake = {
   webhooks: Stripe.webhooks,
   prices: { retrieve: id => prices.get(id) },
+  paymentMethodConfigurations: { retrieve: id => ({
+    id, object: 'payment_method_configuration', livemode: true, active: true, application: null, parent: null,
+    card: { available: true, display_preference: { value: 'on' } },
+    us_bank_account: { available: allowPortalBankDebit, display_preference: { value: allowPortalBankDebit ? 'on' : 'off' } },
+  }) },
   billingPortal: {
     configurations: { retrieve: id => ({
       id, livemode: true, active: true, login_page: { enabled: false },
-      features: { subscription_update: { enabled: false },
+      features: { subscription_update: { enabled: false }, invoice_history: { enabled: true },
+        payment_method_update: { enabled: true, payment_method_configuration: paymentConfig },
         subscription_cancel: { enabled: true, mode: 'at_period_end', proration_behavior: 'none' } },
     }) },
     sessions: { create: input => {
       portalRequests.push(input);
-      return { customer: input.customer, configuration: input.configuration, livemode: true,
+      return { customer: input.customer, configuration: input.configuration, livemode: true, flow: input.flow_data,
         return_url: input.return_url, url: 'https://billing.stripe.com/p/session/local_fixture' };
     } },
   },
@@ -98,6 +106,12 @@ const fake = {
       .map(term => term.payment), has_more: false,
   }) },
   paymentIntents: { retrieve: id => [...terms.values()].find(term => term.intent.id === id).intent },
+  refunds: {
+    list: ({ charge }) => ({
+      data: [...terms.values()].find(term => term.charge.id === charge)?.refunds ?? [], has_more: false,
+    }),
+    retrieve: id => [...terms.values()].flatMap(term => term.refunds).find(refund => refund.id === id),
+  },
   disputes: { list: () => ({ data: [], has_more: false }) },
   charges: { retrieve: id => [...terms.values()].find(term => term.charge.id === id).charge },
 };
@@ -145,7 +159,18 @@ function completeCheckout(session) {
     charge: { id: chargeId, livemode: true, status: 'succeeded', currency: 'usd', paid: true, captured: true,
       amount_captured: total, refunded: false, amount_refunded: 0, disputed: false,
       payment_intent: intentId, customer, payment_method_details: { type: 'card' } },
+    refunds: [],
   });
+}
+
+function recordRefund(term, amount, status) {
+  const { charge } = term;
+  const refund = { id: 're_local_' + charge.id + '_' + (term.refunds.length + 1), object: 'refund', charge: charge.id,
+    payment_intent: charge.payment_intent, customer: charge.customer, currency: 'usd', amount, status };
+  term.refunds.push(refund);
+  charge.amount_refunded = amount;
+  charge.refunded = amount === charge.amount_captured;
+  return refund;
 }
 
 async function notice(type, id) {
@@ -166,6 +191,7 @@ const serve = handler(async req => {
     const { kind, enabled, sessionId, taxBehavior } = await req.json();
     if (kind === 'lose_next') { loseNextCreate = true; return json({ ok: true }); }
     if (kind === 'sales') { env.MINTEA_CONNECT_STRIPE_SALES = String(enabled); return json({ ok: true }); }
+    if (kind === 'portal_bank_debit') { allowPortalBankDebit = enabled === true; return json({ ok: true }); }
     if (kind === 'price_tax' && ['exclusive', 'inclusive'].includes(taxBehavior)) {
       prices.get(env.MINTEA_STRIPE_MONTHLY_PRICE).tax_behavior = taxBehavior;
       return json({ ok: true });
@@ -182,9 +208,18 @@ const serve = handler(async req => {
       return json(await notice('checkout.session.completed', session.id));
     }
     const term = terms.get(session.subscription);
+    if (kind === 'refund_pending') {
+      const refund = recordRefund(term, 100, 'pending');
+      return json(await notice('refund.created', refund.id));
+    }
+    if (kind === 'refund_failed') {
+      const refund = term.refunds.find(refund => refund.status === 'pending');
+      if (!refund) throw new HttpError(409, 'The fictional refund is not pending');
+      refund.status = 'failed';
+      return json(await notice('refund.failed', refund.id));
+    }
     if (kind === 'refund') {
-      term.charge.amount_refunded = term.charge.amount_captured;
-      term.charge.refunded = true;
+      recordRefund(term, term.charge.amount_captured, 'succeeded');
       return json(await notice('charge.refunded', term.charge.id));
     }
     if (kind === 'lapse') {

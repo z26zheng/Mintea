@@ -53,12 +53,13 @@ function hostedUrl(value: string | null, origin: string, path: string, exact = f
   return url.href;
 }
 
-function activePortal(config: Stripe.BillingPortal.Configuration, expected: string) {
+function activePortal(config: Stripe.BillingPortal.Configuration, expected: string, forSale = false) {
   const cancellation = config.features?.subscription_cancel;
   return config.id === expected && config.livemode === true && config.active === true &&
-    config.login_page?.enabled === false &&
-    config.features?.subscription_update?.enabled === false && cancellation?.enabled === true &&
-    cancellation.mode === 'at_period_end' && cancellation.proration_behavior === 'none';
+    config.login_page?.enabled === false && cancellation?.enabled === true &&
+    cancellation.mode === 'at_period_end' && cancellation.proration_behavior === 'none' &&
+    (!forSale || (config.features.subscription_update?.enabled === false && config.features.invoice_history?.enabled === true &&
+      config.features.payment_method_update?.enabled === true));
 }
 
 export function stripeAdapter(get: (name: string) => string | undefined, deps: {
@@ -86,6 +87,25 @@ export function stripeAdapter(get: (name: string) => string | undefined, deps: {
   const now = deps.now ?? (() => new Date());
   const provider = Stripe.createSubtleCryptoProvider();
 
+  async function cardOnlyPortal(config: Stripe.BillingPortal.Configuration) {
+    // Omission falls back to the account's default, whose payment methods can
+    // change independently of this reviewed portal.
+    const id = stripeId(config.features.payment_method_update?.payment_method_configuration, 'pmc_');
+    if (!id) return false;
+    try {
+      const methods = await client.paymentMethodConfigurations.retrieve(id);
+      return methods.id === id && methods.object === 'payment_method_configuration' &&
+        methods.livemode === true && methods.active === true && methods.application === null && methods.parent === null &&
+        methods.card?.available === true && methods.card.display_preference?.value === 'on' &&
+        Object.entries(methods).every(([name, settings]) =>
+          name === 'card' || !settings || typeof settings !== 'object' ||
+          (!('available' in settings) && !('display_preference' in settings)) ||
+          (settings.available === false && settings.display_preference?.value === 'off'));
+    } catch {
+      return false;
+    }
+  }
+
   async function verifyPrices() {
     try {
       const [month, year, portal] = await Promise.all([
@@ -94,7 +114,7 @@ export function stripeAdapter(get: (name: string) => string | undefined, deps: {
         client.billingPortal.configurations.retrieve(portalId!),
       ]);
       return priceMatches(month, offers.monthly, true) && priceMatches(year, offers.annual, true) &&
-        activePortal(portal, portalId!);
+        activePortal(portal, portalId!, true) && await cardOnlyPortal(portal);
     } catch {
       return false;
     }
@@ -256,15 +276,29 @@ export function stripeAdapter(get: (name: string) => string | undefined, deps: {
         subscription.start_date >= original.expires_at ||
         !activePortal(config, portalId)
       ) throw new Error('Stripe billing management is unavailable.');
+      // Keep the payer's exact cancellation available during configuration
+      // drift without opening a portal that offers an unapproved plan or payment.
+      const cancellationOnly = config.features.subscription_update?.enabled !== false ||
+        (config.features.payment_method_update?.enabled !== false && !await cardOnlyPortal(config));
+      const flow = cancellationOnly ? {
+        type: 'subscription_cancel',
+        subscription_cancel: { subscription: subscriptionId },
+        after_completion: { type: 'redirect', redirect: { return_url: returnUrl } },
+      } as const : undefined;
       const portal = await client.billingPortal.sessions.create({
         customer,
         configuration: portalId,
         return_url: returnUrl,
+        ...(flow ? { flow_data: flow } : {}),
       });
       if (
         portal.livemode !== true || portal.customer !== customer ||
         stripeId(portal.configuration, 'bpc_') !== portalId ||
-        portal.return_url !== returnUrl
+        portal.return_url !== returnUrl ||
+        (cancellationOnly && (portal.flow?.type !== 'subscription_cancel' ||
+          portal.flow.subscription_cancel?.subscription !== subscriptionId ||
+          portal.flow.after_completion?.type !== 'redirect' ||
+          portal.flow.after_completion.redirect?.return_url !== returnUrl))
       ) throw new Error('Stripe did not confirm the billing portal.');
       return hostedUrl(portal.url, 'https://billing.stripe.com', '/p/session/');
     },
@@ -362,15 +396,18 @@ export function stripeAdapter(get: (name: string) => string | undefined, deps: {
         }
         case 'refund.created':
         case 'refund.updated':
+        case 'refund.failed':
         case 'charge.refund.updated': {
           const id = stripeId(source, 're_');
           if (!id) return ignored;
           const refund = await client.refunds.retrieve(id);
-          const chargeId = refund.id === id ? stripeId(refund.charge, 'ch_') : null;
+          const chargeId = refund.id === id && refund.object === 'refund' ? stripeId(refund.charge, 'ch_') : null;
           if (!chargeId) return ignored;
           const charge = await client.charges.retrieve(chargeId);
-          return charge.id === chargeId && charge.livemode === true
-            ? paymentOutcome(stripeId(charge.payment_intent, 'pi_'), verifiedAt)
+          const intentId = stripeId(charge.payment_intent, 'pi_');
+          return charge.id === chargeId && charge.livemode === true && intentId &&
+              (refund.payment_intent == null || stripeId(refund.payment_intent, 'pi_') === intentId)
+            ? paymentOutcome(intentId, verifiedAt)
             : ignored;
         }
         case 'charge.dispute.created':

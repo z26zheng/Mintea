@@ -15,6 +15,7 @@ const itemId = 'si_fixture';
 const chargeId = 'ch_fixture';
 const paymentId = 'pi_fixture';
 const portalId = 'bpc_fixture';
+const paymentConfigId = 'pmc_fixture';
 const invoiceId = 'in_fixture';
 const settings: Record<string, string> = {
   MINTEA_STRIPE_SECRET_KEY: 'sk_live_offline_fixture',
@@ -62,9 +63,16 @@ function fixture(cadence: 'monthly' | 'annual' = 'monthly', { taxAmount = 0, bil
     active: true,
     login_page: { enabled: false },
     features: {
+      invoice_history: { enabled: true },
+      payment_method_update: { enabled: true, payment_method_configuration: paymentConfigId as string | null },
       subscription_update: { enabled: false },
       subscription_cancel: { enabled: true, mode: 'at_period_end', proration_behavior: 'none' },
     },
+  };
+  const paymentConfig = {
+    id: paymentConfigId, object: 'payment_method_configuration', livemode: true, active: true, application: null, parent: null,
+    card: { available: true, display_preference: { value: 'on' } },
+    us_bank_account: { available: false, display_preference: { value: 'off' } },
   };
   const checkout = {
     id: sessionId,
@@ -187,9 +195,14 @@ function fixture(cadence: 'monthly' | 'annual' = 'monthly', { taxAmount = 0, bil
     customer: customerId,
     payment_method_details: { type: 'card' },
   };
+  const refund = { id: 're_fixture', object: 'refund', charge: chargeId, payment_intent: paymentId,
+    customer: customerId, currency: 'usd', amount: 100, status: 'pending' };
+  let refundRows: typeof refund[] = [];
+  let moreRefunds = false;
   const dispute = { id: 'dp_fixture', charge: chargeId, payment_intent: paymentId, livemode: true, status: 'needs_response' };
   let disputeRows: typeof dispute[] = [];
   let moreDisputes = false;
+  let wrongPortalFlow = false;
   const calls: Array<readonly unknown[]> = [];
   let time = now * 1000;
   let lastInvoice = invoice;
@@ -200,6 +213,12 @@ function fixture(cadence: 'monthly' | 'annual' = 'monthly', { taxAmount = 0, bil
       retrieve: (id: string) => {
         calls.push(['price', id]);
         return Promise.resolve(prices[id]);
+      },
+    },
+    paymentMethodConfigurations: {
+      retrieve: (id: string) => {
+        calls.push(['portal payment config', id]);
+        return Promise.resolve(paymentConfig);
       },
     },
     billingPortal: {
@@ -218,6 +237,7 @@ function fixture(cadence: 'monthly' | 'annual' = 'monthly', { taxAmount = 0, bil
             customer: input.customer,
             configuration: input.configuration,
             return_url: input.return_url,
+            flow: wrongPortalFlow ? null : input.flow_data,
             url: 'https://billing.stripe.com/p/session/live_fixture',
           });
         },
@@ -279,7 +299,16 @@ function fixture(cadence: 'monthly' | 'annual' = 'monthly', { taxAmount = 0, bil
         return Promise.resolve(charge);
       },
     },
-    refunds: { retrieve: (id: string) => Promise.resolve({ id, charge: chargeId }) },
+    refunds: {
+      list: (query: Stripe.RefundListParams) => {
+        calls.push(['refund list', query]);
+        return Promise.resolve({ data: refundRows, has_more: moreRefunds });
+      },
+      retrieve: (id: string) => {
+        calls.push(['refund read', id]);
+        return Promise.resolve(refundRows.find(row => row.id === id));
+      },
+    },
     disputes: {
       list: (query: Stripe.DisputeListParams) => {
         calls.push(['dispute list', query]);
@@ -297,12 +326,19 @@ function fixture(cadence: 'monthly' | 'annual' = 'monthly', { taxAmount = 0, bil
     adapter,
     prices,
     portal,
+    paymentConfig,
+    omitPortalFlow: () => { wrongPortalFlow = true; },
     checkout,
     subscription,
     invoice,
     payment,
     intent,
     charge,
+    refund,
+    refunds: (rows: typeof refund[], hasMore = false) => {
+      refundRows = rows;
+      moreRefunds = hasMore;
+    },
     dispute,
     disputes: (rows: typeof dispute[], hasMore = false) => {
       disputeRows = rows;
@@ -405,6 +441,12 @@ Deno.test('mismatched Stripe SKUs, unsafe portal settings, expiration, and URL o
       (v: ReturnType<typeof fixture>) => {
         v.portal.features.subscription_update.enabled = true;
       },
+      (v: ReturnType<typeof fixture>) => {
+        v.portal.features.invoice_history.enabled = false;
+      },
+      (v: ReturnType<typeof fixture>) => {
+        v.portal.features.payment_method_update.enabled = false;
+      },
     ]
   ) {
     const view = fixture();
@@ -431,6 +473,8 @@ Deno.test('mismatched Stripe SKUs, unsafe portal settings, expiration, and URL o
 Deno.test('portal requires the bound customer and safe config and keeps archived subscriptions manageable', async () => {
   const view = fixture();
   view.prices.price_monthly_fixture.active = false;
+  view.portal.features.invoice_history.enabled = false;
+  view.portal.features.payment_method_update.enabled = false;
   assert.equal(await view.adapter.verifyPrices(), false);
   assert.equal(
     await view.adapter.manage({ subject, subscriptionId }),
@@ -445,6 +489,49 @@ Deno.test('portal requires the bound customer and safe config and keeps archived
   view.portal.features.subscription_cancel.mode = 'immediately';
   await assert.rejects(view.adapter.manage({ subject, subscriptionId }), /management is unavailable/);
   assert.equal(view.calls.filter(([name]) => name === 'portal create').length, 1);
+});
+
+Deno.test('new sales require an explicit live card-only portal configuration', async () => {
+  for (const mutate of [
+    (v: ReturnType<typeof fixture>) => { v.portal.features.payment_method_update.payment_method_configuration = null; },
+    (v: ReturnType<typeof fixture>) => { v.paymentConfig.id = 'pmc_other'; },
+    (v: ReturnType<typeof fixture>) => { v.paymentConfig.livemode = false; },
+    (v: ReturnType<typeof fixture>) => { v.paymentConfig.active = false; },
+    (v: ReturnType<typeof fixture>) => { v.paymentConfig.card.available = false; },
+    (v: ReturnType<typeof fixture>) => { v.paymentConfig.us_bank_account.display_preference.value = 'on'; },
+  ]) {
+    const view = fixture();
+    mutate(view);
+    assert.equal(await view.adapter.verifyPrices(), false);
+    await assert.rejects(view.adapter.checkout({ subject, checkoutId, expiresAt: expiration, cadence: 'monthly' }),
+      /not available/);
+    assert.ok(!view.calls.some(([name]) => name === 'checkout create'));
+  }
+});
+
+Deno.test('an unsafe portal payment configuration preserves the exact cancellation flow', async () => {
+  const view = fixture();
+  view.paymentConfig.us_bank_account.available = true;
+  view.paymentConfig.us_bank_account.display_preference.value = 'on';
+  assert.equal(await view.adapter.manage({ subject, subscriptionId }), 'https://billing.stripe.com/p/session/live_fixture');
+  assert.deepEqual(view.calls.find(([name]) => name === 'portal payment config'), ['portal payment config', paymentConfigId]);
+  assert.deepEqual(view.calls.find(([name]) => name === 'portal create'), ['portal create', {
+    customer: customerId,
+    configuration: portalId,
+    return_url: returnUrl,
+    flow_data: {
+      type: 'subscription_cancel',
+      subscription_cancel: { subscription: subscriptionId },
+      after_completion: { type: 'redirect', redirect: { return_url: returnUrl } },
+    },
+  }]);
+  view.portal.features.payment_method_update.enabled = false;
+  view.portal.features.subscription_update.enabled = true;
+  await view.adapter.manage({ subject, subscriptionId });
+  const [, lastPortal] = view.calls.filter(([name]) => name === 'portal create').at(-1)!;
+  assert.equal((lastPortal as Stripe.BillingPortal.SessionCreateParams).flow_data?.type, 'subscription_cancel');
+  view.omitPortalFlow();
+  await assert.rejects(view.adapter.manage({ subject, subscriptionId }), /did not confirm the billing portal/);
 });
 
 Deno.test('renewal price drift cannot extend paid coverage or prevent the bound payer from managing cancellation', async () => {
@@ -603,6 +690,7 @@ Deno.test('only cancellation or an expired incomplete subscription proves Stripe
     view.subscription.status = status;
     // A successful refund by itself does not close an active subscription.
     view.charge.amount_refunded = 100;
+    view.refunds([{ ...view.refund, status: 'succeeded' }]);
     const result = event(await view.reconcile());
     assert.equal(result.providerClosed, closed);
   }
@@ -700,20 +788,76 @@ Deno.test('SDK raw-body signature validation rejects tampering, stale timestamps
   assert.equal(event(await view.adapter.webhook(input.raw, input.signature)).status, 'active');
 });
 
-Deno.test('an older signed paid event verifies current refund or dispute facts without granting stale access', async () => {
-  for (const [kind, expected] of [['refund.updated', 'refunded'], ['charge.dispute.created', 'revoked']]) {
+Deno.test('pending and failed Stripe refunds keep coverage and late events reconcile the exact current charge', async () => {
+  const view = fixture();
+  const original = event(await view.reconcile());
+  const received = await signed('refund.created', { id: view.refund.id, status: 'pending' });
+  for (const status of ['pending', 'requires_action', 'failed', 'canceled']) {
+    // The aggregate can differ from the successful Refund records.
+    view.charge.amount_refunded = view.charge.amount_captured;
+    view.charge.refunded = true;
+    view.refunds([{ ...view.refund, status }]);
+    const latest = await signed(status === 'failed' ? 'refund.failed' : 'refund.updated', { id: view.refund.id, status });
+    for (const notice of [latest, received]) {
+      assert.deepEqual(event(await view.adapter.webhook(notice.raw, notice.signature)), original);
+    }
+  }
+  assert.ok(view.calls.some(([name, id]) => name === 'refund read' && id === view.refund.id));
+  assert.deepEqual(view.calls.find(([name]) => name === 'refund list'), ['refund list', { charge: chargeId, limit: 100 }]);
+});
+
+Deno.test('a confirmed partial or full refund cuts off its paid term despite older provider events', async () => {
+  for (const full of [false, true]) {
     const view = fixture();
+    const original = event(await view.reconcile());
     const earlier = await signed('invoice.paid', { id: invoiceId }, true, now, { created: start });
-    if (expected === 'refunded') view.charge.amount_refunded = 100;
-    else view.charge.disputed = true;
-    const later = await signed(kind, { id: expected === 'refunded' ? 're_fixture' : 'dp_fixture' });
-    const current = event(await view.adapter.webhook(later.raw, later.signature));
-    assert.equal(current.status, expected);
-    assert.equal(current.paidThrough, null);
-    assert.deepEqual(event(await view.adapter.webhook(earlier.raw, earlier.signature)), current);
+    const pending = await signed('refund.created', { id: view.refund.id, status: 'pending' });
+    const amount = full ? view.charge.amount_captured : view.refund.amount;
+    view.refunds([{ ...view.refund, amount, status: 'succeeded' }]);
+    const update = await signed('refund.updated', { id: view.refund.id, status: 'succeeded' });
+    const charge = await signed('charge.refunded', { id: chargeId });
+    const refunded = event(await view.adapter.webhook(update.raw, update.signature));
+    assert.equal(refunded.status, 'refunded');
+    assert.equal(refunded.paidThrough, null);
+    assert.equal(refunded.providerClosed, undefined);
+    assert.deepEqual(refunded.stripeTerm, original.stripeTerm);
+    for (const notice of [pending, earlier, update, charge]) {
+      assert.deepEqual(event(await view.adapter.webhook(notice.raw, notice.signature)), refunded);
+    }
   }
 });
 
+Deno.test('incomplete or mismatched refund reads need a retry and cannot supply terminal evidence', async () => {
+  const view = fixture();
+  const succeeded = { ...view.refund, status: 'succeeded' };
+  for (const refund of [
+    { ...succeeded, charge: 'ch_other' },
+    { ...succeeded, payment_intent: 'pi_other' },
+    { ...succeeded, customer: 'cus_other' },
+    { ...succeeded, currency: 'eur' },
+    { ...succeeded, amount: 0 },
+    { ...succeeded, amount: view.charge.amount_captured + 1 },
+    { ...succeeded, status: 'unknown' },
+  ]) {
+    view.refunds([refund]);
+    await assert.rejects(view.reconcile(), /Could not verify Stripe refunds/);
+  }
+  view.refunds([succeeded, succeeded]);
+  await assert.rejects(view.reconcile(), /Could not verify Stripe refunds/);
+  view.refunds([succeeded], true);
+  await assert.rejects(view.reconcile(), /Could not verify Stripe refunds/);
+});
+
+Deno.test('an older paid event rechecks a current dispute without granting stale access', async () => {
+  const view = fixture();
+  const earlier = await signed('invoice.paid', { id: invoiceId }, true, now, { created: start });
+  const later = await signed('charge.dispute.created', { id: 'dp_fixture' });
+  view.charge.disputed = true;
+  const current = event(await view.adapter.webhook(later.raw, later.signature));
+  assert.equal(current.status, 'revoked');
+  assert.equal(current.paidThrough, null);
+  assert.deepEqual(event(await view.adapter.webhook(earlier.raw, earlier.signature)), current);
+});
 
 Deno.test('only an exact won dispute restores the captured Stripe term', async () => {
   const view = fixture();
@@ -741,7 +885,7 @@ Deno.test('only an exact won dispute restores the captured Stripe term', async (
 
   view.charge.disputed = false;
   assert.deepEqual(event(await view.reconcile()).stripeTerm, restored.stripeTerm);
-  view.charge.refunded = true;
+  view.refunds([{ ...view.refund, status: 'succeeded' }]);
   const refunded = event(await view.reconcile());
   assert.equal(refunded.status, 'refunded');
   assert.deepEqual(refunded.stripeTerm, original.stripeTerm);

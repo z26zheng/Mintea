@@ -99,6 +99,9 @@ test('Stripe checkout, recovery, coverage and management round-trip through the 
         assert.equal((await buy(readers.newcomer, secondHome)).status, 409);
         assert.equal((await control({ kind: 'stats' })).checkoutAttempts.length, 0);
         await control({ kind: 'price_tax', taxBehavior: 'exclusive' });
+        await control({ kind: 'portal_bank_debit', enabled: true });
+        assert.equal((await status()).available, false);
+        await control({ kind: 'portal_bank_debit', enabled: false });
 
         const free = await status();
         assert.equal(free.status, 'free');
@@ -171,14 +174,32 @@ test('Stripe checkout, recovery, coverage and management round-trip through the 
         assert.equal(covered.subject, undefined);
 
         await control({ kind: 'sales', enabled: false });
+        await control({ kind: 'portal_bank_debit', enabled: true });
         assert.equal((await status()).canManage, true);
         assert.equal((await status(readers.newcomer, secondHome)).available, false);
         assert.equal((await send(readers.member, firstHome, 'manage')).status, 429);
         const portal = success(await send(readers.owner, firstHome, 'manage'));
         assert.equal(portal.url, 'https://billing.stripe.com/p/session/local_fixture');
+        const portalRequest = (await control({ kind: 'stats' })).portalRequests.at(-1);
+        assert.deepEqual(portalRequest.flow_data, {
+          type: 'subscription_cancel',
+          subscription_cancel: { subscription: 'sub_' + paidId.slice('cs_live_'.length) },
+          after_completion: { type: 'redirect', redirect: { return_url: portalRequest.return_url } },
+        });
+        await control({ kind: 'portal_bank_debit', enabled: false });
+
+        const pendingRefund = await control({ kind: 'refund_pending', sessionId: paidId });
+        await deliver(pendingRefund);
+        assert.equal((await status()).endsAt, active.endsAt);
+        const failedRefund = await control({ kind: 'refund_failed', sessionId: paidId });
+        await deliver(failedRefund);
+        await deliver(pendingRefund);
+        assert.equal((await status()).status, 'active');
+        assert.equal((await status()).endsAt, active.endsAt);
 
         const refund = await control({ kind: 'refund', sessionId: paidId });
         await deliver(refund);
+        await deliver(failedRefund);
         await deliver(paid);
         const refunded = await status();
         assert.equal(refunded.status, 'refunded');
