@@ -548,6 +548,21 @@ test('the outer Vercel verification uses only allowlisted production settings an
   writePulled(supported);
   const verified = check();
   assert.equal(verified.status, 0, verified.stderr);
+  const deletionPage = join(artifact, 'static/resources/delete-account.html');
+  const deletionHtml = readFileSync(deletionPage, 'utf8');
+  const reviewLink = /<a href="\/security\/delete-account">[^<]+<\/a>/;
+  assert.match(deletionHtml, reviewLink);
+  for (const link of ['', '<a hidden href="/security/delete-account">Review</a>',
+    '<a download href="/security/delete-account">Review</a>',
+    '<a href="/security/delete-account#help">Review</a>',
+    '<a href="/security/delete-account?resume=1">Review</a>',
+    '<a href="https://elsewhere.example/security/delete-account">Review</a>']) {
+    writeFileSync(deletionPage, deletionHtml.replace(reviewLink, link));
+    assert.match(check().stderr, /\/delete-account.*browser deletion review/);
+  }
+  writeFileSync(deletionPage, deletionHtml.replace('</head>', '<base href="https://elsewhere.example/">$&'));
+  assert.match(check().stderr, /\/delete-account.*browser deletion review/);
+  writeFileSync(deletionPage, deletionHtml);
   const privacyPage = join(artifact, 'static/resources/privacy.html');
   const exportedPrivacy = readFileSync(privacyPage, 'utf8');
   for (const [tag, replacement, field] of [
@@ -614,6 +629,10 @@ test('the outer Vercel verification uses only allowlisted production settings an
   const verifiedPersonal = check(deployed);
   assert.equal(verifiedPersonal.status, 0, verifiedPersonal.stderr);
   assert.match(verifiedPersonal.stdout, /Personal site only/);
+  const personalDeletion = readFileSync(deletionPage, 'utf8');
+  writeFileSync(deletionPage, personalDeletion.replace(reviewLink, ''));
+  assert.equal(check(deployed).status, 0);
+  writeFileSync(deletionPage, personalDeletion);
   const staleContact = join(artifact, 'static/resources/privacy.html');
   const personalHtml = readFileSync(staleContact, 'utf8');
   for (const stale of [
@@ -649,6 +668,10 @@ test('the outer Vercel verification uses only allowlisted production settings an
   writePulled(approved);
   const verifiedStore = check(deployed);
   assert.equal(verifiedStore.status, 0, verifiedStore.stderr);
+  const storeDeletion = readFileSync(deletionPage, 'utf8');
+  writeFileSync(deletionPage, storeDeletion.replace(reviewLink, ''));
+  assert.match(check(deployed).stderr, /\/delete-account.*browser deletion review/);
+  writeFileSync(deletionPage, storeDeletion);
   const publisherEntry = readFileSync(liveBundle, 'utf8');
   // A route split from the executing app may also be left over from an old export.
   writeFileSync(join(dirname(liveBundle), 'unreferenced.js'), publisherEntry);
@@ -771,8 +794,10 @@ test('Vercel checks production and builds previews offline even with production 
             '<p data-mintea-publisher-contact>Mintea is operated by Mintea Fixtüré Company.</p>';
           const resource = '<main class="mintea-resource" data-mintea-resource="' + route +
             '"><section data-mintea-publisher-contact><p>Published by Mintea Fixtüré Company</p>';
+          const deletionReview = route === 'delete-account'
+            ? '<a href="/security/delete-account">Open the signed-in deletion review</a>' : '';
           writeFileSync(dir + '/' + route + '.html', header + '<noscript>' + (home ? about : resource) +
-            '<a href="mailto:support@example.test">support@example.test</a></section></main></noscript>' + script);
+            '<a href="mailto:support@example.test">support@example.test</a></section>' + deletionReview + '</main></noscript>' + script);
         }
       }
     `);
