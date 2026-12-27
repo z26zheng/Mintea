@@ -29,6 +29,22 @@ const fixtureSql = `
   end;
   $$;
 
+  create function public.qa_web_funding_review(p_expire boolean)
+  returns void language plpgsql security definer set search_path = '' as $$
+  begin
+    if p_expire then
+      -- Age the review without changing its scope or any other sales gate.
+      update mintea_billing.monitor set renewal_as_of = renewal_as_of - interval '24 hours',
+        renewal_expires_at = renewal_expires_at - interval '24 hours' where singleton;
+    else
+      -- Record a fresh fictional operator approval for the current scope.
+      update mintea_billing.monitor set renewal_review = repeat('c',64),
+        renewal_scope = mintea_billing.renewal_review_scope(), renewal_as_of = clock_timestamp(),
+        renewal_expires_at = clock_timestamp() + interval '2 hours' where singleton;
+    end if;
+  end;
+  $$;
+
   create function public.qa_web_billing_ledger()
   returns jsonb language sql stable security definer set search_path = '' as $$
     select jsonb_build_object(
@@ -40,9 +56,10 @@ const fixtureSql = `
   $$;
 
   revoke all on function public.qa_fund_web_connect(uuid,uuid,uuid,uuid),
-    public.qa_web_billing_ledger() from public, anon, authenticated, service_role;
+    public.qa_web_funding_review(boolean), public.qa_web_billing_ledger()
+    from public, anon, authenticated, service_role;
   grant execute on function public.qa_fund_web_connect(uuid,uuid,uuid,uuid),
-    public.qa_web_billing_ledger() to service_role;
+    public.qa_web_funding_review(boolean), public.qa_web_billing_ledger() to service_role;
 `;
 
 // Use MINTEA_LOCAL_CONNECT_STRIPE_SOURCE to verify a separate integration worktree.
@@ -173,10 +190,44 @@ test('Stripe checkout, recovery, coverage and management round-trip through the 
         assert.equal(covered.renewalAmountCents, undefined);
         assert.equal(covered.subject, undefined);
 
+        // With all other sales gates open, expiry alone blocks a new sale.
+        assert.equal((await status(readers.newcomer, secondHome)).available, true);
+        const issuedBeforeExpiry = await tally();
+        const attemptsBeforeExpiry = (await control({ kind: 'stats' })).checkoutAttempts;
+        checked(await service.rpc('qa_web_funding_review', { p_expire: true }));
+
+        const stale = await status(readers.newcomer, secondHome);
+        assert.equal(stale.status, 'free');
+        assert.equal(stale.available, false);
+        assert.equal(stale.prices, undefined);
+        assert.equal((await buy(readers.newcomer, secondHome)).status, 409);
+        assert.deepEqual((await control({ kind: 'stats' })).checkoutAttempts, attemptsBeforeExpiry);
+        assert.deepEqual(await tally(), issuedBeforeExpiry);
+
+        assert.deepEqual(await status(), active);
+        assert.deepEqual(await status(readers.member), covered);
+        assert.deepEqual(success(await send(readers.owner, firstHome, 'confirm')), active);
+        const existingPortal = success(await send(readers.owner, firstHome, 'manage'));
+        assert.equal(existingPortal.url, 'https://billing.stripe.com/p/session/local_fixture');
+        assert.equal((await control({ kind: 'stats' })).portalRequests.at(-1).flow_data, undefined);
+
+        checked(await service.rpc('qa_web_funding_review', { p_expire: false }));
+        assert.equal((await status(readers.newcomer, secondHome)).available, true);
+        // The refused checkout and the payer's successful portal request consumed
+        // their respective five-second request windows.
+        await sleep(5_050, undefined, { signal });
+        const next = success(await buy(readers.newcomer, secondHome));
+        const nextId = checkoutSession(next.url);
+        assert.equal((await status(readers.newcomer, secondHome)).canResume, true);
+        assert.equal((await control({ kind: 'stats' })).checkoutAttempts.length, attemptsBeforeExpiry.length + 1);
+        assert.equal((await tally()).issued, issuedBeforeExpiry.issued + 1);
+        assert.deepEqual(await status(), active);
+
         await control({ kind: 'sales', enabled: false });
         await control({ kind: 'portal_bank_debit', enabled: true });
         assert.equal((await status()).canManage, true);
         assert.equal((await status(readers.newcomer, secondHome)).available, false);
+        assert.equal((await status(readers.newcomer, secondHome)).canResume, false);
         assert.equal((await send(readers.member, firstHome, 'manage')).status, 429);
         const portal = success(await send(readers.owner, firstHome, 'manage'));
         assert.equal(portal.url, 'https://billing.stripe.com/p/session/local_fixture');
@@ -208,8 +259,7 @@ test('Stripe checkout, recovery, coverage and management round-trip through the 
         assert.equal((await status(readers.member)).endsAt, null);
 
         await control({ kind: 'sales', enabled: true });
-        const next = success(await buy(readers.newcomer, secondHome));
-        const nextId = checkoutSession(next.url);
+        assert.equal((await status(readers.newcomer, secondHome)).canResume, true);
         await deliver(await control({ kind: 'paid', sessionId: nextId }));
         assert.equal((await status(readers.newcomer, secondHome)).status, 'active');
         await deliver(await control({ kind: 'lapse', sessionId: nextId }));
