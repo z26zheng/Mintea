@@ -15,6 +15,8 @@ const sharingChanged = { code: 'MT409' };
 // Hold the reviewed visibility write after it updates the account and before
 // it commits, so competing ledger writes must wait for the real lock.
 const fixtureSql = `
+  select mintea_bridge.set_activity_enabled(true);
+
   -- This fixture seeds fictional bank rows directly after the real release
   -- permission check. Unlike the bank sync RPC, these inserts maintain the
   -- transaction match index as service_role, including on a fresh connection.
