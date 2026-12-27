@@ -2471,15 +2471,25 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       `delete from supabase_migrations.schema_migrations where version = '${mailRelease}'`,
       'grant usage on schema mintea_mail to anon',
       'grant select (token_digest) on mintea_mail.handoffs to service_role',
-      'alter table public.notification_preferences disable trigger notification_preferences_date_consent',
+      'alter table public.notification_preferences disable trigger notification_preferences_assign_consent',
+      'alter table public.notification_deliveries disable trigger notification_deliveries_bind_consent',
+      'alter table public.notification_preferences disable trigger notification_preferences_cancel_email',
+      'alter table mintea_mail.handoffs drop constraint mail_window',
+      'alter table mintea_mail.handoffs drop constraint mail_payload',
+      'alter table mintea_mail.handoffs drop constraint handoffs_provider_id_key',
+      'grant execute on function mintea_mail.reserve(uuid,uuid,uuid,integer,integer,text,text,text) to service_role',
+      'grant execute on function public.notification_email_page(uuid,uuid) to authenticated',
+      'revoke execute on function public.accept_notification_email_handoff(uuid,uuid,integer,integer,uuid) from service_role',
+      'grant execute on function public.record_notification_email_feedback(uuid,text,text) to authenticated',
       'alter table mintea_mail.handoffs disable row level security',
       'grant execute on function public.unsubscribe_notification_email(text) to authenticated',
       'grant execute on function public.notification_dispatch_status(uuid,uuid,integer,integer,text) to service_role',
       'grant execute on function public.begin_weekly_review_email_handoff(uuid,uuid,integer,integer,text) to service_role',
-      'revoke execute on function public.begin_notification_email_handoff(uuid,uuid,integer,integer,text,text) from service_role',
+      'revoke execute on function public.begin_notification_email_handoff(uuid,uuid,uuid,integer,integer,text,text,text) from service_role',
       "create function public.unsubscribe_notification_email(uuid) returns boolean language sql as 'select true'",
       `create or replace function public.begin_notification_email_handoff(
-        p_delivery_id uuid,p_recipient_user_id uuid,p_version integer,p_attempt integer,p_email text,p_token_digest text
+        p_delivery_id uuid,p_recipient_user_id uuid,p_household_id uuid,p_version integer,p_attempt integer,
+        p_email text,p_token_digest text,p_payload_digest text
       ) returns text language plpgsql security definer set search_path = '' as $$ begin return 'ready'; end; $$`,
     ]) {
       await db.exec('begin');

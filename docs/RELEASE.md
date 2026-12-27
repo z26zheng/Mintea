@@ -838,8 +838,9 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    outstanding approval for each store. Keep the hold when a predecessor,
    billing subject, app or lineage does not match the verified handoff.
    Apply the [optional email limits](../supabase/migrations/20261228063000_limit_optional_notification_email.sql).
-   Verify the private handoff history, opt-in timestamps and worker-only
-   access. The previous status and weekly handoff calls now deny the old
+   Verify the private handoff history, consent IDs, claim order, feedback
+   matching and worker-only access. This upgrade retires pending email
+   created before consent tracking. The previous status and weekly handoff calls now deny the old
    dispatcher. Keep product mail paused until the replacement worker
    and unsubscribe route are verified together.
    Require `20261228063000` and a cleared deployment revision before

@@ -23,10 +23,13 @@ retention rules require separate work.
 The December 27 audit found six Auth templates, one welcome message, one
 general alert and one weekly reminder. The previous dispatcher deduplicated
 each event but could process 25 different emails for one person in a batch.
-The candidate now shares the limit across topics. Two dispatchers running
-against the same 25-alert queue produced one request to a simulated
-provider. A second member had a separate allowance. The test used local
-PostgreSQL and PostgREST. Custom Auth SMTP, product scheduling and
+The candidate has ten Auth templates and four optional email topics.
+Two dispatchers running against the same 25-alert queue produced one
+request to a simulated provider. A second member had a separate allowance.
+In a separate test a new critical connection issue took priority over 26
+routine alerts. Local PostgreSQL and PostgREST also verified overlapping
+consent changes, exact retries, a lost response and a delayed complaint
+after a change of address. Custom Auth SMTP, product scheduling and
 delivery to real inboxes remain unverified. The [release sequence](../PRODUCT_ROADMAP.md#before-release--customer-email)
 makes each channel prove its own readiness.
 
@@ -36,7 +39,8 @@ makes each channel prove its own readiness.
 |---|---|---|
 | Confirm signup, reset a password, accept an Auth invite or change a sign-in address | Supabase Auth sends the requested action promptly. Secure email changes need both confirmations. Respect request rate limits, expiry and intentional resends. | Four action templates cover these requests. Verify secure links and both confirmation orders on the approved site and signed apps. |
 | Password or email changed, authenticator added or removed, sign-in provider linked or unlinked | Supabase Auth sends one security notice to each required address after a verified change. Keep recovery and support easy to find. | Verify all six notice switches, the old inbox after email changes and the removal wording for both verified and discarded factors before Free. |
-| Family invitation, sensitive access change, account deletion requested or completed | Confirm the actual state to the affected person. A request and a completed deletion are distinct events. An optional Family activity reminder cannot substitute for a necessary access notice. | Before Free, map what is confirmed in app, what requires email and the approved recipient and retention period. Never retain a deleted profile just to send a follow-up. Check revoked and expired invitations. |
+| Family invitation | The owner sends the private link directly. Mintea explains this at creation and confirms a verified join in the app. The Supabase Auth invite is a separate flow. | Check lost replies, expired and revoked links, session changes and the joined Family name. Never send another invitation from the alert queue. |
+| Sensitive access change, account deletion requested or completed | Confirm the actual state to the affected person. A request and a completed deletion are distinct events. An optional Family activity reminder cannot substitute for a necessary access notice. | Before Free, map what is confirmed in app, what requires email and the approved recipient and retention period. Never retain a deleted profile just to send a follow-up. |
 | Purchase, renewal, payment failure, trial or price change if offered, cancellation, refund | Use the verified seller's receipt or notice from Stripe, Apple or Google. Add a Mintea notice only for a required event the seller does not cover. Send to the payer. | Before sales, verify delivery, amounts, tax, effective dates and remedy against each enabled provider. One failure notice per unresolved episode except required reminders. Test recovery, delayed approval, grace and charge reversals. |
 | Transfer consent, scheduled debit or change, completion, failure, cancellation or return | The designated provider or Mintea confirms each required state transition to the authorized person. A submitted transfer has not settled. | Before transfers, verify required lead times, reversals and delivery evidence with the provider. Include mandated disclosures. |
 | Credit consent, report readiness, assistance authorization and service outcome | Use provider-required notices and one private status change when action is needed. Open the signed-in record for reports, terms and supporting evidence. | Before each service, test refusal, withdrawal, revocation, disputes and support. No score or financial details in a preview. |
@@ -72,14 +76,17 @@ from a bank is different from a transfer Mintea initiated.
   a GET. Never put unsubscribe controls on a password reset.
 
 Migration [20261228063000](../../supabase/migrations/20261228063000_limit_optional_notification_email.sql)
-stores a private receipt per delivery version, bound to a recipient and
-an address digest. The dispatcher prioritizes an outstanding retry, a
-critical connection, the weekly review, other connections, Family and
-budget within each page. It skips an initial send for an event at least
-24 hours old. A retry uses the same key for less than 23 hours after the
-first handoff. It extends the quiet period from the latest attempt.
-Changing the unsubscribe secret can block a pending retry. Reconcile any
-ambiguous handoff before rotating that secret.
+stores a private receipt per delivery version. Each one records the choices
+in effect when the provider request started, a binding to the destination,
+and a fingerprint of the exact request body. Ranking happens before the
+25-row limit. A recipient lock keeps the claim and final eligibility check
+together. The priority order is an outstanding provider retry, a critical
+connection, the weekly review, other connections, Family and budget.
+The first handoff must be less than 24 hours after the event. A retry
+must reuse the same key and identical content within 23 hours of that
+handoff. The latest attempt counts against both rolling limits. A new
+template, origin, sender or unsubscribe secret can block a pending retry.
+Reconcile any ambiguous handoff before changing these settings.
 
 The optional alert headers use [RFC 8058](https://www.rfc-editor.org/rfc/rfc8058).
 A POST to `/functions/v1/notification-email-feedback/unsubscribe` must carry
@@ -308,7 +315,9 @@ needs somewhere to appear.
   app.
 - **Implemented locally** — Resend feedback can suppress future product
   notification email for a permanent bounce or complaint. The signed event
-  must match a sent notification and its recipient's current email. Temporary
+  must match the saved provider ID and the address at the time of sending.
+  Acceptances survive opt-out and outbox changes. Pre-upgrade receipts
+  without a destination binding also require the current address. Temporary
   bounces and unrecognized messages are ignored. Supabase Auth email and
   welcome mail use their existing sending paths.
 - **Implemented locally** — one alert email budget across all topics,
@@ -323,7 +332,7 @@ needs somewhere to appear.
   delivery identifiers. Keep server credentials out of every client.
   Recheck the recipient's address, current alert, notification preferences,
   suppression list and quiet hours immediately before delivery.
-- **Pending** — install `20261221011500` before the updated client and
+- **Pending** — install through `20261228063000` before the updated client and
   dispatch function. Verify that a staging schedule in log-only mode gets
   a retryable pause and keeps its queued rows. Enable
   `MINTEA_NOTIFICATION_EMAIL_ENABLED=true` and `EMAIL_DELIVERY_MODE=send`
@@ -341,7 +350,7 @@ needs somewhere to appear.
 
 ## Resend feedback setup
 
-1. Apply migration `20261221013700` and deploy `notification-email-feedback`
+1. Apply through migration `20261228063000` and deploy `notification-email-feedback`
    in the same Supabase project as the product email dispatcher.
 2. Add a staging Resend webhook for `email.bounced` and `email.complained`
    at `/functions/v1/notification-email-feedback`. Set its endpoint signing
@@ -354,7 +363,8 @@ needs somewhere to appear.
    changing that user's preferences.
 4. Configure production separately after staging passes. A signed event for an
    unknown provider ID receives a retry response only while a recent send for
-   that address is in flight. Events without a matching stored product delivery
+   that address is unresolved. Reconcile missing provider IDs before the
+   23-hour retry window ends. Events without a matching stored product delivery
    do not create a suppression. Removing the Edge signing secret disables intake.
 
 [Resend webhook verification](https://resend.com/docs/webhooks/verify-webhooks-requests).

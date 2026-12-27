@@ -27,10 +27,11 @@ async function asWorker(db, operation) {
   try { return await operation(); } finally { await db.exec('reset role'); }
 }
 
-const call = async (db, id, token, user = owner, attempt = 1, email = addresses[user]) =>
-  (await rows(db, 'select public.begin_notification_email_handoff($1,$2,1,$3,$4,$5) as status',
-    [id, user, attempt, email, token]))[0].status;
-const reserve = (db, ...args) => asWorker(db, () => call(db, ...args));
+// Inspect the private decision independently of the public queue's claim
+// and terminal state changes. The real worker is exercised via PostgREST.
+const reserve = async (db, id, token, user = owner, attempt = 1, email = addresses[user], payload = digest(99)) =>
+  (await rows(db, 'select mintea_mail.reserve($1,$2,$3,1,$4,$5,$6,$7) as status',
+    [id, user, home, attempt, email, token, payload]))[0].status;
 const unsubscribe = async (db, token) =>
   (await rows(db, 'select public.unsubscribe_notification_email($1) as ok', [token]))[0].ok;
 const stop = (db, token) => asWorker(db, () => unsubscribe(db, token));
@@ -97,6 +98,7 @@ test('quiet hours, handling, version, address, provider suppression and bounded 
     await db.query('update public.notification_deliveries set attempts = 2 where id = $1', [id]);
     assert.equal(await reserve(db, id, digest(1)), 'suppressed');
     assert.equal(await reserve(db, id, digest(2), owner, 2), 'suppressed');
+    assert.equal(await reserve(db, id, digest(1), owner, 2, addresses[owner], digest(100)), 'suppressed');
     assert.equal(await reserve(db, id, digest(1), owner, 2), 'ready');
     assert.equal(await reserve(db, id, digest(1), owner, 2), 'suppressed');
     assert.deepEqual(await rows(db, 'select attempt from mintea_mail.handoffs'), [{ attempt: 2 }]);
@@ -117,9 +119,12 @@ test('one-click unsubscribe is private, bound to the address, preserves later ch
       await db.exec('set role ' + role);
       try {
         await assert.rejects(rows(db, 'select * from mintea_mail.handoffs'), { code: '42501' });
+        await assert.rejects(reserve(db, first, digest(1)), { code: '42501' });
         await assert.rejects(rows(db, 'select public.begin_weekly_review_email_handoff(null,null,1,1,null)'), { code: '42501' });
         if (role !== 'service_role') {
-          await assert.rejects(call(db, first, digest(1)), { code: '42501' });
+          await assert.rejects(rows(db, 'select public.begin_notification_email_handoff(null,null,null,1,1,null,null,null)'), { code: '42501' });
+          await assert.rejects(rows(db, 'select public.accept_notification_email_handoff(null,null,1,1,null)'), { code: '42501' });
+          await assert.rejects(rows(db, 'select public.notification_email_page(null,null)'), { code: '42501' });
           await assert.rejects(unsubscribe(db, digest(1)), { code: '42501' });
         }
       } finally { await db.exec('reset role'); }
@@ -132,9 +137,9 @@ test('one-click unsubscribe is private, bound to the address, preserves later ch
     await db.query('update auth.users set email = $2 where id = $1', [owner, addresses[owner]]);
     await asUser(db, owner, async () => {
       await db.query(`update public.notification_preferences set in_app_enabled = false,
-        email_enabled_since = 'infinity' where user_id = $1 and notification_kind = 'family-membership'`, [owner]);
+        email_consent_id = gen_random_uuid() where user_id = $1 and notification_kind = 'family-membership'`, [owner]);
       for (const enabled of [false,true]) await db.query(`update public.notification_preferences set email_enabled = $2,
-        email_enabled_since = '-infinity' where user_id = $1 and notification_kind = 'budget'`, [owner, enabled]);
+        email_consent_id = null where user_id = $1 and notification_kind = 'budget'`, [owner, enabled]);
     });
     assert.equal(await stop(db, digest(1)), true);
     const enabled = user => rows(db, 'select notification_kind from public.notification_preferences where user_id = $1 and email_enabled', [user]);
@@ -164,3 +169,55 @@ test('the mail upgrade counts pre-existing uncertain attempts and never reuses t
     assert.equal(await reserve(db, await prepare(db, member), digest(3), member), 'ready');
     assert.equal(await stop(db, digest(3)), true);
   }, { deferFrom: migration }));
+
+test('a transaction that began before quiet hours waits without spending an attempt or a slot', () =>
+  scenario(async db => {
+    await optIn(db);
+    const id = await prepare(db);
+    await db.query("update public.notification_deliveries set status = 'pending', attempts = 0 where id = $1", [id]);
+    await db.exec('begin');
+    try {
+      // Keep the original transaction time outside the interval while the
+      // wall clock advances into quiet hours, as it can during a lock wait.
+      await db.query(`update public.notification_preferences set timezone = 'UTC',
+        quiet_hours_start = ((now() at time zone 'UTC') + interval '25 milliseconds')::time,
+        quiet_hours_end = ((now() at time zone 'UTC') + interval '1 hour')::time where user_id = $1`, [owner]);
+      await new Promise(resolve => setTimeout(resolve, 60));
+      const result = await asWorker(db, () => rows(db,
+        'select public.begin_notification_email_handoff($1,$2,$3,1,1,$4,$5,$6) as status',
+        [id, owner, home, addresses[owner], digest(1), digest(2)]));
+      assert.deepEqual(result, [{ status: 'skipped' }]);
+      assert.deepEqual(await rows(db, 'select attempts, status, last_error from public.notification_deliveries where id = $1', [id]),
+        [{ attempts: 0, status: 'pending', last_error: 'Held for quiet hours' }]);
+      assert.deepEqual(await rows(db, 'select * from mintea_mail.handoffs'), []);
+    } finally { await db.exec('rollback'); }
+  }));
+
+test('a delayed provider reply for an old version cannot mark the new connection as sent or lose a complaint', () =>
+  scenario(async db => {
+    await optIn(db);
+    await db.query(`insert into public.plaid_items
+      (household_id,owner_user_id,plaid_item_id,status,plaid_environment)
+      select id,$2,'test-item','login_required',plaid_environment from public.households where id = $1`, [home, owner]);
+    const [notice] = await rows(db, `insert into public.notifications
+      (household_id,recipient_user_id,notification_key,notification_class,notification_kind,severity,icon,title,message,action_label,href)
+      values ($1,$2,'condition:connection-reconnect','condition','connection-health','critical','link','Fixture','Fixture','Open','/settings')
+      returning id`, [home, owner]);
+    const [delivery] = await rows(db, 'select id from public.notification_deliveries where notification_id = $1', [notice.id]);
+    const providerId = randomUUID();
+    const call = async (sql, params) => (await asWorker(db, () => rows(db, sql, params)))[0].value;
+    assert.equal(await call('select public.begin_notification_email_handoff($1,$2,$3,1,1,$4,$5,$6) as value',
+      [delivery.id, owner, home, addresses[owner], digest(1), digest(2)]), 'ready');
+    await db.query('update public.notifications set resolved_at = now() where id = $1', [notice.id]);
+    await db.query('update public.notifications set resolved_at = null where id = $1', [notice.id]);
+    const accept = provider => call('select public.accept_notification_email_handoff($1,$2,1,1,$3) as value',
+      [delivery.id, owner, provider]);
+    assert.equal(await accept(providerId), true);
+    assert.equal(await accept(providerId), true);
+    assert.equal(await accept(randomUUID()), false);
+    assert.deepEqual(await rows(db, `select notification_version, status, provider_id from public.notification_deliveries
+      where id = $1`, [delivery.id]), [{ notification_version: 2, status: 'pending', provider_id: null }]);
+    assert.equal(await call("select public.record_notification_email_feedback($1,$2,'complaint') as value",
+      [providerId, addresses[owner]]), 'acknowledged');
+    assert.deepEqual(await rows(db, 'select email from public.notification_email_suppressions'), [{ email: addresses[owner] }]);
+  }));

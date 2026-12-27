@@ -40,10 +40,12 @@ async function initialize(db) {
   await db.query("insert into public.notification_preferences (user_id, notification_kind, email_enabled) values ($1,'family-membership',true),($2,'family-membership',true)", [user, otherUser]);
 }
 
-test('product email feedback is private, correlated and replay-safe', async () => {
+test('pre-upgrade product email feedback is private, correlated and replay-safe', async () => {
   const db = new PGlite();
   try {
     await initialize(db);
+    // Legacy sends have no per-version address binding or consent ID.
+    await db.exec('alter table public.notification_deliveries disable trigger notification_deliveries_bind_consent');
     const rows = async (sql, args = []) => (await db.query(sql, args)).rows;
     async function asRole(role, action) {
       await db.exec(`set role ${role}`);

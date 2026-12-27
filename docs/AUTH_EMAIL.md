@@ -13,6 +13,20 @@ node --experimental-strip-types scripts/preview-email.mjs --output /tmp/mintea-e
 Follow the [customer email release plan](roadmap/P11-notifications.md#customer-email-release-plan)
 for the delivery schedule, limits and required financial notices.
 
+### Local rehearsal
+
+The December 27 candidate rendered all 17 examples in WebKit at desktop,
+390-pixel and 320-pixel widths. A loopback GoTrue v2.200.0 and PostgreSQL
+17 rehearsal loaded the candidate templates and captured 35 messages at a
+local SMTP sink. Five runs covered password recovery, authenticator enrollment
+and discard, both email-change confirmation orders, confirmation resend and
+the iOS and Android return handlers. Both address changes produced a single
+notice to the previous inbox. This exercise used fictional recipients.
+Hosted domain authentication, inbox placement, invitations, provider linking
+and actual signed-device behavior require separate evidence.
+
+### Production configuration
+
 Use the pinned production Supabase project from `scripts/production-supabase.json`.
 In a private operator process, set `SUPABASE_PROJECT_REF`,
 `SUPABASE_ACCESS_TOKEN`, `EXPO_PUBLIC_SUPABASE_URL`, and

@@ -37,6 +37,12 @@ export type EmailConfig = {
   replyTo?: string;
 };
 
+type DeliveryOptions = {
+  config?: EmailConfig;
+  fetcher?: typeof fetch;
+  env?: Environment;
+};
+
 export class EmailDeliveryError extends Error {
   readonly status: number;
 
@@ -122,12 +128,15 @@ async function requestProvider(url: string, init: RequestInit, fetcher: typeof f
  */
 export async function sendEmail(
   message: EmailMessage,
-  options: {
-    config?: EmailConfig;
-    fetcher?: typeof fetch;
-    env?: Environment;
-  } = {},
+  options: DeliveryOptions = {},
 ): Promise<EmailDelivery> {
+  const prepared = await prepareEmail(message, options);
+  return await prepared.send();
+}
+
+/** Fingerprint the exact immutable bytes before reserving an alert delivery.
+ * The database receives neither the rendered message nor the one-click URL. */
+export async function prepareEmail(message: EmailMessage, options: DeliveryOptions = {}) {
   if (!message.idempotencyKey.trim() || message.idempotencyKey.length > 256) {
     throw new Error('Email idempotencyKey must contain 1 to 256 characters');
   }
@@ -139,8 +148,10 @@ export async function sendEmail(
     // Keep local and fixture E2E runs useful without logging message contents or
     // making a provider request. The fixture identity is intentionally not
     // deliverable; this mode is not a bounce or suppression mechanism.
-    console.info('[email:log-only]');
-    return { id: 'log-only' };
+    return { payloadDigest: null, send: () => {
+      console.info('[email:log-only]');
+      return Promise.resolve({ id: 'log-only' });
+    } };
   }
 
   const apiKey = config.apiKey?.trim();
@@ -151,33 +162,40 @@ export async function sendEmail(
     ? undefined
     : alertUnsubscribeHeader(message.unsubscribeUrl, options.env);
 
-  const payload = await requestProvider(RESEND_EMAILS_URL, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-      'Idempotency-Key': message.idempotencyKey,
-      'User-Agent': 'Mintea/transactional-email',
+  const idempotencyKey = message.idempotencyKey;
+  const body = JSON.stringify({
+    from,
+    to: message.to,
+    subject: message.subject,
+    html: message.html,
+    text: message.text,
+    ...(unsubscribe ? { headers: {
+      'List-Unsubscribe': unsubscribe,
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    } } : {}),
+    ...(message.replyTo ?? config.replyTo
+      ? { reply_to: message.replyTo ?? config.replyTo }
+      : {}),
+  });
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body));
+  const payloadDigest = Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
+  return {
+    payloadDigest,
+    async send() {
+      const payload = await requestProvider(RESEND_EMAILS_URL, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          'Idempotency-Key': idempotencyKey,
+          'User-Agent': 'Mintea/transactional-email',
+        },
+        body,
+      }, options.fetcher ?? fetch, 8_000);
+      console.info('[email:provider-accepted]');
+      return { id: payload.id };
     },
-    body: JSON.stringify({
-      from,
-      to: message.to,
-      subject: message.subject,
-      html: message.html,
-      text: message.text,
-      ...(unsubscribe ? { headers: {
-        'List-Unsubscribe': unsubscribe,
-        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-      } } : {}),
-      ...(message.replyTo ?? config.replyTo
-        ? { reply_to: message.replyTo ?? config.replyTo }
-        : {}),
-    }),
-  }, options.fetcher ?? fetch, 8_000);
-
-  console.info('[email:provider-accepted]');
-
-  return { id: payload.id };
+  };
 }
 
 /**

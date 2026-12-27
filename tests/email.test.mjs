@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 import {
   EmailDeliveryError,
   getEmailProviderStatus,
+  prepareEmail,
   sendEmail,
 } from '../supabase/functions/_shared/email.ts';
 import {
@@ -74,6 +76,26 @@ test('sendEmail keeps secrets server-side and sends HTML plus plaintext', async 
     text: 'Welcome',
     reply_to: 'support@example.com',
   });
+});
+
+test('a delivery fingerprint covers the exact provider body even if the caller changes its inputs', async () => {
+  const config = { apiKey: 'local-only', from: 'Mintea <alert@example.test>', replyTo: 'help@example.test' };
+  const message = { to: 'reader@example.test', subject: 'Title', html: '<p>Original</p>', text: 'Original', idempotencyKey: 'first' };
+  let request;
+  const prepared = await prepareEmail(message, { config, fetcher: async (_url, init) => {
+    request = init;
+    return Response.json({ id: 'accepted' });
+  } });
+  assert.equal(request, undefined);
+  message.text = 'Changed';
+  message.idempotencyKey = 'different';
+  config.replyTo = 'another@example.test';
+  assert.notEqual((await prepareEmail(message, { config })).payloadDigest, prepared.payloadDigest);
+  await prepared.send();
+  assert.equal(prepared.payloadDigest, createHash('sha256').update(request.body).digest('hex'));
+  assert.equal(request.headers['Idempotency-Key'], 'first');
+  assert.equal(JSON.parse(request.body).reply_to, 'help@example.test');
+  assert.equal(JSON.parse(request.body).text, 'Original');
 });
 
 test('getEmailProviderStatus reads the provider lifecycle event without exposing message data', async () => {

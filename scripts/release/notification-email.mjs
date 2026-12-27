@@ -4,11 +4,21 @@ const release = '20261228063000';
 const migration = `${release}_limit_optional_notification_email.sql`;
 const applied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${release}')`;
 const oldStatus = '20261221011500_recheck_notification_dispatch.sql';
+const oldCancel = '20261221001600_private_alert_controls.sql';
+const handoffArgs = 'uuid,uuid,uuid,integer,integer,text,text,text';
+const handoffNames = 'p_delivery_id,p_recipient_user_id,p_household_id,p_version,p_attempt,p_email,p_token_digest,p_payload_digest';
 const functions = [
-  ['public', 'begin_notification_email_handoff', 'uuid,uuid,integer,integer,text,text',
-    'p_delivery_id,p_recipient_user_id,p_version,p_attempt,p_email,p_token_digest', 'text', true],
+  ['public', 'notification_email_page', 'uuid,uuid', 'p_recipient_user_id,p_household_id', 'jsonb', true],
+  ['public', 'begin_notification_email_handoff', handoffArgs, handoffNames, 'text', true],
+  ['public', 'accept_notification_email_handoff', 'uuid,uuid,integer,integer,uuid',
+    'p_delivery_id,p_recipient_user_id,p_version,p_attempt,p_provider_id', 'boolean', true],
   ['public', 'unsubscribe_notification_email', 'text', 'p_token_digest', 'boolean', true],
-  ['mintea_mail', 'date_consent', '', '', 'trigger', false],
+  ['public', 'record_notification_email_feedback', 'uuid,text,text', 'p_provider_id,p_email,p_reason', 'text', true],
+  ['mintea_mail', 'assign_consent', '', '', 'trigger', false],
+  ['mintea_mail', 'bind_consent', '', '', 'trigger', false],
+  ['mintea_mail', 'due', 'uuid,uuid,timestamptz', 'p_recipient_user_id,p_household_id,p_at', 'jsonb', false],
+  ['mintea_mail', 'reserve', handoffArgs, handoffNames, 'text', false],
+  ['public', 'cancel_disabled_alert_email', '', '', 'trigger', false, oldCancel],
   ['public', 'notification_dispatch_status', 'uuid,uuid,integer,integer,text',
     'p_delivery_id,p_recipient_user_id,p_version,p_attempt,p_email', 'text', false, oldStatus],
 ];
@@ -16,7 +26,7 @@ const functions = [
 export function notificationEmailGuard(migrationDigest) {
   const expected = functions.map(([schema, name, args, names, result, worker, file = migration]) =>
     `('${schema}.${name}(${args})','${names}','${result}'::regtype,${worker},${schema === 'public'},
-      '${file === oldStatus ? 'sql' : 'plpgsql'}','${file === oldStatus ? 's' : 'v'}','${migrationDigest(file, name, schema)}')`
+      ${file === oldStatus || name === 'due' ? "'sql','s'" : "'plpgsql','v'"},'${migrationDigest(file, name, schema)}')`
   ).join(',\n        ');
   return `
     (split_part(public.mintea_release_version(), '@', 1) < '${release}' or ${applied})
@@ -34,27 +44,43 @@ export function notificationEmailGuard(migrationDigest) {
           and exists (select 1 from pg_catalog.pg_constraint c
             where c.conrelid = t.oid and c.contype = 'p' and c.convalidated
               and pg_get_constraintdef(c.oid) = 'PRIMARY KEY (recipient_id, delivery_id, version)')
-          and exists (select 1 from pg_catalog.pg_constraint c
-            where c.conrelid = t.oid and c.contype = 'u' and c.convalidated
-              and pg_get_constraintdef(c.oid) = 'UNIQUE (token_digest)')
+          and not exists (select 1 from (values
+            ('UNIQUE (token_digest)'), ('UNIQUE (provider_id)'),
+            ('CHECK ((version > 0))'), ('CHECK ((attempt >= 0))'), ('CHECK ((last_at >= first_at))'),
+            ('CHECK ((octet_length(address_binding) = 32))'),
+            ('CHECK ((payload_digest ~ ''^[a-f0-9]{64}$''::text))'),
+            ('CHECK ((token_digest ~ ''^[a-f0-9]{64}$''::text))'),
+            ('CHECK (((token_digest IS NULL) = (consents IS NULL)))'),
+            ('CHECK ((((address_binding IS NULL) = (payload_digest IS NULL)) AND ((address_binding IS NOT NULL) OR ((token_digest IS NULL) AND (provider_id IS NULL)))))')
+          ) expected(definition) where not exists (
+            select 1 from pg_catalog.pg_constraint c where c.conrelid = t.oid and c.contype in ('c','u')
+              and c.convalidated and not c.condeferrable and pg_get_constraintdef(c.oid) = expected.definition))
           and exists (select 1 from pg_catalog.pg_constraint c
             where c.conrelid = t.oid and c.contype = 'f' and c.convalidated
               and c.confrelid = to_regclass('auth.users') and c.confdeltype = 'c' and c.conkey = array[1]::smallint[])
           and not exists (select 1 from (values ('recipient_id','uuid',true), ('delivery_id','uuid',true),
               ('version','integer',true), ('attempt','integer',true), ('first_at','timestamptz',true),
-              ('last_at','timestamptz',true), ('token_digest','text',false), ('address_binding','bytea',false))
+              ('last_at','timestamptz',true), ('token_digest','text',false), ('address_binding','bytea',false),
+              ('payload_digest','text',false), ('consents','jsonb',false), ('provider_id','uuid',false),
+              ('bounced_at','timestamptz',false), ('complained_at','timestamptz',false))
             field(name,type,required) where not exists (
               select 1 from pg_catalog.pg_attribute a where a.attrelid = t.oid and a.attname = field.name
                 and a.atttypid = to_regtype(field.type) and not a.attisdropped and a.attnotnull = field.required
                 and not a.atthasdef and a.attnum > 0))
       )
-      and exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = to_regclass('public.notification_preferences')
-        and a.attname = 'email_enabled_since' and a.atttypid = 'timestamptz'::regtype and not a.attisdropped
-        and not a.attnotnull and not a.atthasdef)
-      and exists (select 1 from pg_catalog.pg_trigger t where t.tgrelid = to_regclass('public.notification_preferences')
-        and t.tgname = 'notification_preferences_date_consent' and t.tgtype = 23 and t.tgenabled in ('O','A')
-        and t.tgfoid = to_regprocedure('mintea_mail.date_consent()') and not t.tgisinternal
-        and t.tgqual is null and t.tgnargs = 0 and t.tgattr = ''::int2vector)
+      and not exists (select 1 from (values ('public.notification_preferences'), ('public.notification_deliveries'))
+        expected(relation) where not exists (select 1 from pg_catalog.pg_attribute a
+          where a.attrelid = to_regclass(expected.relation) and a.attname = 'email_consent_id'
+            and a.atttypid = 'uuid'::regtype and not a.attisdropped and not a.attnotnull and not a.atthasdef))
+      and not exists (select 1 from (values
+        ('public.notification_preferences','notification_preferences_assign_consent',23,'mintea_mail.assign_consent()',''),
+        ('public.notification_deliveries','notification_deliveries_bind_consent',23,'mintea_mail.bind_consent()',''),
+        ('public.notification_preferences','notification_preferences_cancel_email',25,'public.cancel_disabled_alert_email()','3 2 1')
+      ) expected(relation,name,kind,fn,columns) where not exists (
+        select 1 from pg_catalog.pg_trigger t where t.tgrelid = to_regclass(expected.relation)
+          and t.tgname = expected.name and t.tgtype = expected.kind and t.tgenabled in ('O','A')
+          and t.tgfoid = to_regprocedure(expected.fn) and not t.tgisinternal
+          and t.tgqual is null and t.tgnargs = 0 and t.tgattr::text = expected.columns))
       and not exists (select 1 from pg_catalog.pg_proc p where p.oid =
         to_regprocedure('public.begin_weekly_review_email_handoff(uuid,uuid,integer,integer,text)')
         and has_function_privilege('service_role', p.oid, 'EXECUTE'))

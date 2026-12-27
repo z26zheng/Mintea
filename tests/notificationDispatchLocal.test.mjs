@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
 import { dispatchRecipient } from '../supabase/functions/notification-dispatch/delivery.ts';
 
@@ -16,6 +17,13 @@ const data = result => {
   return result.data;
 };
 const enabled = process.env.MINTEA_LOCAL_LEDGER_QA === '1';
+const digest = value => createHash('sha256').update(value).digest('hex');
+const unsubscribeDigest = body => {
+  const url = new URL(body.headers['List-Unsubscribe'].slice(1, -1));
+  const token = url.searchParams.get('token');
+  assert.match(token, /^[0-9a-f]{64}$/);
+  return digest(token);
+};
 
 async function fixture(service, reader, count) {
   const alertSources = ['family-membership','connection-health','budget','weekly-review'];
@@ -134,5 +142,190 @@ test('a lost provider reply retries the same message and cannot open another slo
     const queue = await owner.deliveries();
     assert.equal(queue.filter(item => item.provider_id === providerId).length, 1);
     assert.equal(queue.filter(item => item.status === 'suppressed').length, 1);
+
+    // A release can change the body during the provider's idempotency window.
+    // Retire the conflicting retry without ever submitting the altered bytes.
+    const member = await fixture(service, readers.member, 1);
+    const lost = async () => { throw new Error('Uncertain response'); };
+    assert.equal((await dispatchRecipient(member.scope, config, { env, fetcher: lost })).failed, 1);
+    data(await service.from('notification_deliveries').update({ available_at: new Date(0).toISOString() })
+      .eq('recipient_user_id', readers.member.id).eq('status', 'failed'));
+    let calls = 0;
+    const changed = await dispatchRecipient(member.scope, config, {
+      env: key => key === 'MINTEA_APP_URL' ? 'https://changed.example.com' : env(key),
+      fetcher: () => { calls++; return Response.json({ id: randomUUID() }); },
+    });
+    assert.equal(changed.suppressed, 1);
+    assert.equal(calls, 0);
   }, signal, { serviceAccess: true });
+});
+
+test('a later critical connection beats a full page of routine alerts and stale callers cannot consume a new household queue', {
+  skip: !enabled, timeout: 120000,
+}, async ({ signal }) => {
+  await withLedgerFixture(async ({ client, readers, service }) => {
+    const { owner } = readers;
+    const view = await fixture(service, owner, 26);
+    const request = { p_recipient_user_id: owner.id, p_household_id: view.scope.householdId };
+    const page = async args => data(await service.rpc('notification_email_page', args));
+    const anotherHome = { ...request, p_household_id: randomUUID() };
+    assert.deepEqual(await page(anotherHome), []);
+    const [first] = await page(request);
+    const staleClaim = {
+      ...request, p_delivery_id: first.id, p_attempt: 1, p_version: first.notification_version,
+      p_email: owner.email, p_token_digest: digest('receipt'), p_payload_digest: digest('message'),
+    };
+    assert.equal(data(await service.rpc('begin_notification_email_handoff', { ...staleClaim, ...anotherHome })), 'skipped');
+    assert.equal((await client(owner).rpc('begin_notification_email_handoff', staleClaim)).error?.code, '42501');
+    assert.ok((await view.deliveries()).every(row => row.status === 'pending' && row.attempts === 0));
+
+    data(await service.from('notification_preferences').update({ email_enabled: true })
+      .eq('user_id', owner.id).eq('notification_kind', 'connection-health'));
+    data(await service.from('plaid_items').insert({
+      household_id: view.scope.householdId, owner_user_id: owner.id, plaid_item_id: randomUUID(),
+      plaid_environment: 'sandbox', status: 'login_required',
+    }));
+    const sent = [];
+    const dispatch = () => dispatchRecipient(view.scope, config, { env, fetcher: async (_url, init) => {
+      sent.push(JSON.parse(init.body));
+      return Response.json({ id: randomUUID() });
+    } });
+    // Both workers see the proposed winner. Deliberately try the stale
+    // lower-priority claim before the first winner reaches the database.
+    const rpc = view.scope.admin.rpc;
+    let challenged = false;
+    view.scope.admin.rpc = (name, args) => {
+      if (name !== 'begin_notification_email_handoff' || challenged) return rpc(name, args);
+      challenged = true;
+      return (async () => {
+        assert.equal((await page(request))[0].notification_kind, 'connection-health');
+        assert.equal(data(await rpc(name, staleClaim)), 'skipped');
+        return rpc(name, args);
+      })();
+    };
+    await dispatch();
+    await dispatch();
+    assert.equal(challenged, true);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].text, /\/settings\?section=banks&task=connections/);
+    assert.equal((await view.deliveries()).filter(row => row.status === 'suppressed').length, 26);
+  }, signal, { serviceAccess: true });
+});
+
+test('provider acceptance and delayed feedback survive unsubscribe during the send, outbox retirement and address change', {
+  skip: !enabled, timeout: 120000,
+}, async ({ signal }) => {
+  await withLedgerFixture(async ({ readers, service }) => {
+    const { owner } = readers;
+    const view = await fixture(service, owner, 1);
+    const provider = randomUUID();
+    const feedback = (email = owner.email, reason = 'complaint') => service.rpc('record_notification_email_feedback', {
+      p_provider_id: provider, p_email: email, p_reason: reason,
+    }).then(data);
+    const suppressions = () => service.from('notification_email_suppressions').select('email,reason').then(data);
+    const outcome = await dispatchRecipient(view.scope, config, { env, fetcher: async (_url, init) => {
+      const p_token_digest = unsubscribeDigest(JSON.parse(init.body));
+      assert.equal(data(await service.rpc('unsubscribe_notification_email', { p_token_digest })), true);
+      assert.equal((await view.deliveries())[0].status, 'suppressed');
+      assert.equal(await feedback(), 'retry');
+      return Response.json({ id: provider });
+    } });
+    assert.equal(outcome.sent, 1);
+    const [delivery] = await view.deliveries();
+    assert.equal(delivery.status, 'suppressed');
+    data(await service.from('notification_deliveries').delete().eq('id', delivery.id));
+    data(await service.rpc('fixture_mail_change', { p_user: owner.id }));
+    assert.equal(await feedback('another@example.test'), 'acknowledged');
+    assert.deepEqual(await suppressions(), []);
+    assert.equal(await feedback(), 'acknowledged');
+    assert.deepEqual(await suppressions(), [{ email: owner.email, reason: 'complaint' }]);
+    data(await service.from('notification_email_suppressions').delete().eq('email', owner.email));
+    assert.equal(await feedback(), 'acknowledged');
+    assert.deepEqual(await suppressions(), [], 'replay cannot undo manual clearance');
+    assert.equal(await feedback(owner.email, 'hard-bounce'), 'acknowledged');
+    assert.deepEqual(await suppressions(), [{ email: owner.email, reason: 'hard-bounce' }]);
+  }, signal, { serviceAccess: true, fixtureSql: `
+    create function public.fixture_mail_change(p_user uuid) returns void
+    language sql security definer set search_path = '' as $$
+      update auth.users set email = 'another@example.test' where id = p_user;
+    $$;
+    revoke all on function public.fixture_mail_change(uuid) from public;
+    grant execute on function public.fixture_mail_change(uuid) to service_role;` });
+});
+
+// Test-only transaction barriers. The second connection waits for an
+// explicit database signal before issuing an overlapping preference change.
+const barriers = `
+  create table public.fixture_release (phase text primary key);
+  revoke all on public.fixture_release from public, anon, authenticated;
+  create function public.fixture_waiting() returns boolean language sql volatile security definer set search_path = '' as $$
+    select not pg_try_advisory_xact_lock(4111, 803);
+  $$;
+  create function public.fixture_hold(p_reader uuid, p_phase text) returns boolean
+  language plpgsql security definer set search_path = '' as $$
+  declare until_at timestamptz := clock_timestamp() + interval '20 seconds';
+  begin
+    if p_phase = 'join' then
+      insert into public.notifications (household_id,recipient_user_id,notification_key,notification_kind,notification_class,
+        severity, icon, title, message, action_label, href)
+      select household_id, id, gen_random_uuid()::text, 'family-membership','event','info','people','Fixture','Fixture','Open','/family'
+      from public.profiles where id = p_reader;
+    elsif p_phase = 'consent' then
+      update public.notification_preferences set email_enabled = true
+        where user_id = p_reader and notification_kind = 'budget';
+    else raise exception 'Unknown phase'; end if;
+    perform pg_advisory_xact_lock(4111, 803);
+    while not exists (select 1 from public.fixture_release where phase = p_phase) loop
+      if clock_timestamp() > until_at then raise exception 'Fixture deadline'; end if;
+      perform pg_sleep(0.025);
+    end loop;
+    return true;
+  end;
+  $$;
+  revoke all on function public.fixture_waiting(), public.fixture_hold(uuid,text) from public;
+  grant execute on function public.fixture_waiting(), public.fixture_hold(uuid,text) to service_role;
+`;
+
+test('only the committed opt-ins at issue can be stopped, and re-enabling never revives a concurrently queued alert', {
+  skip: !enabled, timeout: 120000,
+}, async ({ signal }) => {
+  await withLedgerFixture(async ({ client, readers, service }) => {
+    const { owner } = readers;
+    const view = await fixture(service, owner, 1);
+    async function overlap(phase, operation) {
+      const pending = service.rpc('fixture_hold', { p_reader: owner.id, p_phase: phase }).then(result => result);
+      try {
+        for (let index = 0; index < 160; index++) {
+          if (data(await service.rpc('fixture_waiting'))) return await operation();
+          await delay(25, undefined, { signal });
+        }
+        assert.fail('The database did not reach its transaction barrier');
+      } finally {
+        data(await service.from('fixture_release').insert({ phase }));
+        assert.equal(data(await pending), true);
+      }
+    }
+    let token;
+    let calls = 0;
+    const dispatch = () => dispatchRecipient(view.scope, config, { env, fetcher: async (_url, init) => {
+      calls++;
+      token = unsubscribeDigest(JSON.parse(init.body));
+      return Response.json({ id: randomUUID() });
+    } });
+    await overlap('consent', async () => assert.equal((await dispatch()).sent, 1));
+    await overlap('join', async () => {
+      assert.equal(data(await service.rpc('unsubscribe_notification_email', { p_token_digest: token })), true);
+    });
+    const api = client(owner);
+    const selected = data(await api.from('notification_preferences').select('notification_kind')
+      .eq('user_id', owner.id).eq('email_enabled', true));
+    assert.deepEqual(selected, [{ notification_kind: 'budget' }]);
+    data(await api.from('notification_preferences').update({ email_enabled: true })
+      .eq('user_id', owner.id).eq('notification_kind', 'family-membership'));
+    assert.equal((await view.deliveries()).filter(item => item.status === 'pending').length, 1);
+    assert.equal((await dispatch()).suppressed, 1);
+    assert.equal(calls, 1);
+    assert.equal((await view.deliveries()).find(row => row.status === 'suppressed')?.last_error,
+      'Notification no longer current or eligible', 'blocked by the changed consent, independent of the rolling cap');
+  }, signal, { serviceAccess: true, fixtureSql: barriers });
 });
