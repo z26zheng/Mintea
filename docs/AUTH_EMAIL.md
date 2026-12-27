@@ -1,0 +1,44 @@
+# Verify production Auth email
+
+Use the pinned production Supabase project from `scripts/production-supabase.json`.
+In a private operator process, set `SUPABASE_PROJECT_REF`,
+`SUPABASE_ACCESS_TOKEN`, `EXPO_PUBLIC_SUPABASE_URL`, and
+`EXPO_PUBLIC_SUPABASE_ANON_KEY`. Use the production client's public key
+and the approved published HTTPS origin for `EXPO_PUBLIC_MINTEA_SITE_URL`.
+Keep the Management API token out of shell history and deployment logs.
+
+```sh
+node scripts/sync-auth-email-templates.mjs --check-production
+```
+
+The command makes two GET requests. It reads the pinned project's Auth
+configuration from the Supabase Management API and its public Auth settings
+from the pinned Auth endpoint. The output compares the six subjects and
+HTML bodies and reports both security notice flags, the planned Resend SMTP
+host, port and username, the Mintea sender identity, the canonical Site URL,
+and the signup and recovery return rules for web and signed apps. When
+`EXPO_PUBLIC_MINTEA_VERIFIED_EMAIL_CHANGE=true`, it also requires the web and
+native email change rules. Secure Email Change is required even with the
+client switch off, since confirmation links may still be in use. Signup may
+remain paused while these checks pass. Review any additional redirect entries
+separately.
+
+Exit 0 means the observed configuration matches these checks. Exit 1 means a
+setting differs, required data is missing, or the check was unconfirmed.
+Requests reject redirects and have a 10-second deadline and bounded replies.
+The command prints only comparison results and fixed errors. SMTP credential
+validity, DNS, provider tracking, email links, and inbox delivery require the
+separate rehearsal below.
+
+Before opening public signup, complete a controlled delivery rehearsal with
+an external test mailbox outside the Supabase project team. Verify the
+sender, exact link origin, browser or signed-app return, and inbox delivery
+for signup, password recovery, invitation, both security notices, and email
+change if enabled. Keep Resend click and open tracking off for Auth messages.
+
+The existing sync remains `npm run email:templates:push`. It accepts valid
+custom Supabase project references and uses the selected public site origin.
+Append `-- --dry-run` to validate the local templates without credentials or
+network access. Sync writes the template fields and two notice flags. If a
+sync response is unconfirmed, recheck the current templates before repeating
+the write. [Auth return rules](RELEASE.md#auth-return-allowlist) · [Supabase Auth configuration API](https://supabase.com/docs/reference/api/v1-get-auth-config)
