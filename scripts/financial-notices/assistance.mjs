@@ -57,7 +57,7 @@ function verifyEvent(state, revision) {
   if (!state || typeof state !== 'object' || Array.isArray(state) || state.revision !== revision) invalid();
   const { action, actor } = state;
   if (ownerActions.includes(action) ? actor !== 'owner'
-    : !staffActions.includes(action) || !Number.isSafeInteger(actor) || actor <= 0) invalid();
+    : !staffActions.includes(action) || !Number.isSafeInteger(actor) || actor <= 0 || actor > 1_000_000_000) invalid();
   const fields = ['revision', 'action', 'actor', ...(detailFields[action] ?? [])];
   if (Object.keys(state).length !== fields.length || !fields.every((name) => Object.hasOwn(state, name))) invalid();
 }

@@ -67,7 +67,7 @@ test('a new date requires a current confirmed schedule and retains the first sup
   assert.deepEqual(derive([consent, schedule, paused, resumed, changed, { ...revoked, revision: 4 }]), [
     { index: 0, kind: 'transfer_consent_confirmed' },
     { index: 1, kind: 'transfer_debit_scheduled', untilIndex: 2 },
-    { index: 2, kind: 'transfer_schedule_paused' },
+    { index: 2, kind: 'transfer_schedule_paused', untilIndex: 3 },
     { index: 4, kind: 'transfer_schedule_changed', untilIndex: 5 },
     { index: 5, kind: 'transfer_schedule_cancelled' },
   ]);

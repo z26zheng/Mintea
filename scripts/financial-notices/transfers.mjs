@@ -108,7 +108,7 @@ function invalid() {
 }
 
 function alias(value) {
-  return Number.isSafeInteger(value) && value > 0;
+  return Number.isSafeInteger(value) && value > 0 && value <= 1_000_000_000;
 }
 
 function verifyShape(state) {
@@ -180,6 +180,7 @@ export function derive(states) {
     if (!rule) invalid();
     const canSchedule = rule.status === 'active' && !rule.withdrawn;
     if (state.type === 'withdrawal' || state.type === 'rule') {
+      if (rule.pause) rule.pause.untilIndex ??= index;
       if (state.type === 'withdrawal') {
         if (rule.withdrawn || (rule.status !== 'active' && rule.status !== 'paused')) invalid();
         rule.withdrawn = true;
@@ -192,7 +193,7 @@ export function derive(states) {
         rule.status = change.to;
         rule.resumed = state.action === 'resumed';
         if (state.action === 'revoked') emit(index, 'transfer_schedule_cancelled');
-        if (state.action === 'paused' && !rule.withdrawn) emit(index, 'transfer_schedule_paused');
+        if (state.action === 'paused' && !rule.withdrawn) rule.pause = emit(index, 'transfer_schedule_paused');
       }
       if (rule.withdrawn || rule.status !== 'active') {
         for (const item of rule.items) endSchedule(item, index);
@@ -230,9 +231,10 @@ export function derive(states) {
     verifyOccurrence(state, item, canSchedule && item.notice?.untilIndex === undefined && Boolean(item.notice));
     if (state.authorized || state.status === 'skipped') endSchedule(item, index);
     if (state.status !== item.state?.status) {
+      // Do not send an old completion while a contradiction is under review.
+      if (state.status === 'unknown' && item.settled) item.settled.untilIndex ??= index;
       if (state.status === 'settled' && !item.settled) {
-        emit(index, 'transfer_settled');
-        item.settled = true;
+        item.settled = emit(index, 'transfer_settled');
       } else if (state.status === 'skipped' && ['reserve', 'unverified-balance', 'another-transfer'].includes(state.reason)) {
         emit(index, 'transfer_skipped');
       } else if (state.status === 'failed') {
@@ -266,4 +268,8 @@ export const examples = [
   [consent, schedule, { ...submitted, status: 'skipped', authorized: false, reason: 'reserve' }],
   [consent, schedule, submitted, { ...submitted, status: 'failed', reason: 'provider' }],
   [consent, schedule, submitted, { ...submitted, status: 'returned', reason: 'provider', verifiedDebit: true }],
-];
+].map((history, i) => history.map(row => ({
+  ...row, rule: row.rule + 10 * i,
+  ...(row.occurrence ? { occurrence: row.occurrence + 10 * i } : {}),
+  ...(row.replaces ? { replaces: row.replaces + 10 * i } : {}),
+})));
