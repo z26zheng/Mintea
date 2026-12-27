@@ -12,10 +12,10 @@ prepare a bill request in the development build.
 
 **Mastercard Open Finance US cannot fetch real customer data for Mintea.**
 The project showed **Sandbox ready** and **Production not requested**.
-Mastercard accepted the company details. Its compliance and due diligence
-application is in progress. The project’s production request was disabled
-at the last check. Company verification and permission to use an individual
-customer’s bank data are separate decisions.
+Mastercard accepted the company details. The submitted compliance and due
+diligence application shows **Pending Mastercard review**. The project’s
+production request was disabled at the last project check. Company approval,
+product access and each customer’s consent are three separate decisions.
 
 ## Order of work
 
@@ -48,7 +48,7 @@ customer’s bank data are separate decisions.
 
 | Integration | Evidence on December 27 | What unlocks production |
 |---|---|---|
-| **Plaid** | Existing automatic feed. The code chooses an environment per household for new links and per saved Item thereafter. [Transport checks](PLAID_TRANSPORT.md) use fictional responses. | Reconfirm approved Transactions and balance products, webhook and redirect registrations, entitlement and pricing in the actual account. Verify explicit secrets for each environment before retiring the legacy fallback. Exercise a signed web and mobile return, reconnect, correction, removal and account deletion. Preserve the original Item environment for cleanup. |
+| **Plaid** | The existing workspace has an individual [Trial](https://plaid.com/docs/account/billing/#trial-plans) that can access real banks. Removing an Item does not restore the trial slot. [Transport checks](PLAID_TRANSPORT.md) use fictional responses. | Verify business eligibility, branding, product approval, cost of existing Items, redirects, Android package and webhooks before expanding access. Verify explicit secrets per environment. Exercise a signed web and mobile return, reconnect, correction, removal and account deletion. Preserve the original Item environment for cleanup. |
 | **Mastercard Open Finance US / Finicity** | [One fictional FinBank checking account](INSTITUTION_COVERAGE.md#verify-mastercard-testing-access) returned seven posted credits in 30 days. [Selected-row rehearsal](FINBANK_REVIEW.md) uses a disposable ledger. | Finish due diligence, request the exact production products and obtain approval for the planned data use. Follow the [bank checks below](#mastercard-and-other-bank-connections). |
 | **MX** | A developer inquiry was sent. Access to an approved Integration tenant remains unconfirmed. [The reader](MX_INTEGRATION.md) has simulated coverage. | Obtain Integration access and any IP allowlisting. Verify catalog entries against actual test account types, consent, freshness and price. Obtain separate production product approval before a pilot. |
 | **SimpleFIN Bridge** | [Reviewed imports](roadmap/P8-connectivity.md#preview-through-simplefin-bridge) are gated. Bridge has its own paid subscription. Local fixtures cover preview, overlap, posting receipts and a [pause during review](SIMPLEFIN_ACTIVITY.md). | Verify an authorized Bridge account, setup code exchange, retention, cooldown, disconnect and provider-side revocation. Rehearse the database and worker pause together. A pilot user or a beta hostname can still reach real data. Keep free file imports available. |
@@ -59,10 +59,10 @@ customer’s bank data are separate decisions.
 
 ### Mastercard and other bank connections
 
-1. Finish [company verification](https://developer.mastercard.com/platform/documentation/account-management/company-verification/).
-   Use the existing project. Complete ownership, leadership, business activity
-   and compliance review with current records and accurate answers. Resolve
-   any additional information request before applying for production.
+1. Check the existing [company verification](https://developer.mastercard.com/platform/documentation/account-management/company-verification/)
+   request for a decision or an information request. The Open Banking
+   Recipient application has been submitted. Resolve any outstanding questions
+   on that request before applying for production on the existing project.
 2. Capture approval for the exact US Connect, account and transaction products
    needed. Verify the distinction between testing and active customers against
    the [Open Finance US guide](https://developer.mastercard.com/open-finance-us/documentation/quick-start-guide/).

@@ -995,8 +995,9 @@ refresh, the previous 30 completed UTC days contained seven posted credits
 and no debits. No entries were imported. We still need a known debit, a
 page boundary and evidence for each real institution and account type.
 
-Mastercard accepted the company details for onboarding. Due diligence and
-production approval remain outstanding. Keep the testing reader separate
+Mastercard accepted the company details for onboarding. The submitted due
+diligence application awaits Mastercard review. Production product access
+has yet to be requested. Keep the testing reader separate
 from the [production plan](../PRODUCTION_INTEGRATIONS.md#mastercard-and-other-bank-connections).
 The [selected-row rehearsal](../FINBANK_REVIEW.md) verifies one-time review,
 atomic saving and recovery after a missing reply in a disposable ledger.
