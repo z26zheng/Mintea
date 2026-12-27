@@ -236,7 +236,7 @@ returns boolean language sql set search_path = '' as $$
     join mintea_connect.provider_windows actual on actual.household_id = approved.household_id
       and actual.starts_at = approved.starts_at and actual.ends_at = approved.ends_at
     where budget.singleton and approved.household_id = p_household_id
-      and budget.reviewed_checkout_through >= clock_timestamp() + interval '60 minutes'
+      and budget.reviewed_checkout_through > clock_timestamp()
       and actual.starts_at <= clock_timestamp() and actual.ends_at > clock_timestamp() and actual.reviewed_carry is null
       and actual.ends_at >= budget.reviewed_checkout_through + budget.reviewed_opening_service_days * interval '24 hours'
       and billing.funded_through >=
@@ -251,6 +251,7 @@ returns boolean language sql set search_path = '' as $$
     join public.households h on h.id = p_household_id and h.plaid_environment = 'production'
     where p.household_id = p_household_id and p.checkout_enabled and p.funded_through > clock_timestamp()
       and b.singleton and b.issued < b.checkout_limit
+      and b.reviewed_checkout_through >= clock_timestamp() + interval '60 minutes'
       and mintea_billing.opening_is_funded(p_household_id)
       and not exists (select 1 from mintea_billing.checkouts c where c.household_id = p_household_id
         and c.resolved_at is null and c.released_at is null)

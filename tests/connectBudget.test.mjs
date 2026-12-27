@@ -226,6 +226,8 @@ test('the owner review transaction runs on the schema and rejects changed commit
     const beginCheckout = () => rows(db, "select * from public.begin_connect_checkout($1, $2, $3, 'aal1', 'apple', 'annual')",
       [owner, home, session]);
     await db.exec(`update mintea_billing.budget set reviewed_checkout_through = clock_timestamp() + interval '59 minutes'`);
+    assert.deepEqual(await rows(db, 'select mintea_billing.opening_is_funded($1) as resume_funded', [home]),
+      [{ resume_funded: true }]);
     assert.deepEqual(await beginCheckout(), []);
     await db.query('update mintea_billing.budget set reviewed_checkout_through = $1::timestamptz', [input.plan.salesThrough]);
     await db.query("update mintea_billing.opening_windows set ends_at = ends_at + interval '1 second' where household_id = $1", [home]);
