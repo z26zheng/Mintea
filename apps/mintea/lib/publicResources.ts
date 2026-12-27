@@ -77,6 +77,7 @@ export const connectTermsSections = [
     paragraphs: [
       'Use the same billing provider you purchased through. For a web purchase, use Mintea’s billing management link to open Stripe. For iPhone or iPad purchases, use App Store subscriptions. For Android purchases, use Google Play subscriptions. Send refund requests through the original purchase channel.',
       'After cancellation, paid features continue through the verified end of your paid term. A refund or revoked purchase can end that access earlier. After paid access ends, you can still use the free tools and access or export your saved records.',
+      'If the purchaser leaves the household or deletes their account, household access ends. Mintea requests cancellation of their web subscription. Check your receipt or contact support to confirm that billing stopped.',
       'Uninstalling Mintea or deleting your Mintea account does not cancel an App Store or Google Play subscription. Cancel through the provider before deleting your account if you want to stop future charges.',
     ],
   },
@@ -94,6 +95,7 @@ export const deletionSections = [
     paragraphs: [
       'Save any exports and receipt files you want to keep. Review your accounts and bank connections, type DELETE, then choose Delete permanently. This can’t be undone.',
       'In the app, you can also open Settings → Access → Review account deletion. Uninstalling Mintea leaves your account in place.',
+      'Deleting a purchaser’s account ends household access. Mintea requests cancellation of web subscriptions and may retain a payment reference until the provider confirms cancellation.',
       'If you purchase Connect when it is offered, cancel through your original billing provider. Uninstalling Mintea or deleting your account does not cancel an App Store or Google Play subscription.',
     ],
   },

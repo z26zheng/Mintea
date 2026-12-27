@@ -116,6 +116,10 @@ create table mintea_billing.subscriptions (
   verified_at timestamptz not null,
   paid_through timestamptz,
   grace_through timestamptz,
+  -- Expiry, refunds and failed collections alone do not prove that a
+  -- subscription stopped billing. Keep one possible charge per household.
+  provider_closed boolean not null default false,
+  check (not provider_closed or status in ('lapsed','refunded','revoked')),
   primary key (source, environment, lineage_digest)
 );
 create index connect_subscriptions_subject on mintea_billing.subscriptions(subject_id);
@@ -217,6 +221,9 @@ returns boolean language sql set search_path = '' as $$
       and b.singleton and b.issued < b.checkout_limit
       and not exists (select 1 from mintea_billing.checkouts c where c.household_id = p_household_id
         and c.resolved_at is null and c.released_at is null)
+      and not exists (select 1 from mintea_billing.subscriptions s
+        join mintea_billing.checkouts c on c.id = s.checkout_id
+        where c.household_id = p_household_id and s.environment = 'production' and not s.provider_closed)
       and mintea_billing.coverage_ends_at(p_household_id) is null
       and mintea_billing.bank_checkout_ready(p_household_id)
   );
@@ -224,14 +231,14 @@ $$;
 
 create function public.read_connect_billing(p_user_id uuid, p_household_id uuid, p_session_id uuid, p_aal text)
 returns table (status text, checkout_available boolean, is_billing_owner boolean, purchase_source text,
-  cadence text, coverage_ends_at timestamptz)
+  cadence text, coverage_ends_at timestamptz, provider_open boolean)
 language plpgsql security definer set search_path = '' as $$
 declare member public.household_members%rowtype;
 begin
   member := mintea_billing.current_membership(p_user_id, p_household_id, p_session_id, p_aal);
   coverage_ends_at := mintea_billing.coverage_ends_at(p_household_id);
-  select s.status, s.source, s.cadence, subject.payer_id = p_user_id
-    into status, purchase_source, cadence, is_billing_owner
+  select s.status, s.source, s.cadence, subject.payer_id = p_user_id, not s.provider_closed
+    into status, purchase_source, cadence, is_billing_owner, provider_open
     from mintea_billing.subscriptions s join mintea_billing.subjects subject on subject.id = s.subject_id
     join mintea_billing.checkouts c on c.id = s.checkout_id
     join public.household_members payer on payer.user_id = subject.payer_id and payer.household_id = subject.household_id
@@ -239,7 +246,7 @@ begin
     where subject.household_id = p_household_id and s.environment = 'production'
     order by (coverage_ends_at is not null and
       mintea_billing.subscription_end(s.status, s.paid_through, s.grace_through) is not distinct from coverage_ends_at) desc,
-      s.verified_at desc limit 1;
+      s.provider_closed, s.verified_at desc limit 1;
   if exists (select 1 from mintea_billing.checkouts c where c.household_id = p_household_id
       and c.released_at is null and c.resolved_at is null) then
     status := 'checkout_pending';
@@ -248,6 +255,7 @@ begin
   end if;
   status := coalesce(status, 'free');
   is_billing_owner := coalesce(is_billing_owner, false);
+  provider_open := coalesce(provider_open, false);
   checkout_available := member.role = 'owner' and mintea_billing.checkout_available(p_household_id);
   return next;
 end;
@@ -317,7 +325,7 @@ begin
       select p.source_reference, p.checkout_id from mintea_billing.subscriptions p
       join mintea_billing.checkouts c on c.id = p.checkout_id and c.membership_token = member.membership_token
       where p.subject_id = s.id and p.source = p_source and p.environment = 'production'
-      order by p.verified_at desc limit 1
+      order by p.provider_closed, p.verified_at desc limit 1
     ) subscription on true
     where s.payer_id = p_user_id and s.household_id = p_household_id
       and (member.role = 'owner' or subscription.checkout_id is not null);
@@ -444,7 +452,7 @@ $$;
 create function public.apply_verified_connect_event(
   p_source text, p_environment text, p_event_id text, p_lineage text, p_billing_subject uuid,
   p_checkout_id uuid, p_restore_id uuid, p_cadence text, p_status text, p_purchased_at timestamptz,
-  p_verified_at timestamptz, p_paid_through timestamptz, p_grace_through timestamptz
+  p_verified_at timestamptz, p_paid_through timestamptz, p_grace_through timestamptz, p_provider_closed boolean
 ) returns boolean language plpgsql security definer set search_path = '' as $$
 declare
   subject mintea_billing.subjects%rowtype;
@@ -465,6 +473,7 @@ begin
     or p_lineage is null or length(p_lineage) > 512 or p_lineage !~ '^[A-Za-z0-9._:=+/-]+$'
     or p_cadence is null or p_cadence not in ('monthly','annual')
     or p_status is null or p_status not in ('pending','active','cancelling','past_due','lapsed','refunded','revoked')
+    or p_provider_closed is null or (p_provider_closed and p_status not in ('lapsed','refunded','revoked'))
     or p_verified_at is null or not isfinite(p_verified_at) or p_verified_at > clock_timestamp() + interval '5 minutes'
     or p_purchased_at is null or not isfinite(p_purchased_at) or p_purchased_at > p_verified_at
     or (p_status in ('active','cancelling') and p_paid_through is null)
@@ -475,7 +484,7 @@ begin
 
   lineage := sha256(convert_to(p_lineage, 'UTF8'));
   event_key := sha256(convert_to(jsonb_build_array(p_source, p_environment, p_event_id)::text, 'UTF8'));
-  snapshot := sha256(convert_to(jsonb_build_array(p_lineage, p_billing_subject, p_cadence, p_status,
+  snapshot := sha256(convert_to(jsonb_build_array(p_lineage, p_billing_subject, p_cadence, p_status, p_provider_closed,
     extract(epoch from p_purchased_at), extract(epoch from p_verified_at), extract(epoch from p_paid_through),
     extract(epoch from p_grace_through))::text, 'UTF8'));
   select * into subject from mintea_billing.subjects s where s.id = p_billing_subject;
@@ -506,7 +515,7 @@ begin
     ) then return false; end if;
     select e.snapshot_digest into previous from mintea_billing.events e where e.event_digest = event_key;
     if found then return previous = snapshot; end if;
-    if p_verified_at <= subscription.verified_at or
+    if p_verified_at <= subscription.verified_at or (subscription.provider_closed and not p_provider_closed) or
       (subscription.status in ('refunded','revoked') and p_status in ('pending','active','cancelling','past_due')) then return false; end if;
     select * into strict checkout from mintea_billing.checkouts c where c.id = subscription.checkout_id;
   else
@@ -541,14 +550,16 @@ begin
 
   insert into mintea_billing.events values (event_key, snapshot);
   if existing then
-    update mintea_billing.subscriptions s set status = p_status, verified_at = p_verified_at,
+    update mintea_billing.subscriptions s set status =
+      case when subscription.status in ('refunded','revoked') then subscription.status else p_status end,
+      provider_closed = p_provider_closed, verified_at = p_verified_at,
       paid_through = p_paid_through, grace_through = p_grace_through
       where s.source = p_source and s.environment = p_environment and s.lineage_digest = lineage;
   else
     insert into mintea_billing.subscriptions
-      (source, environment, lineage_digest, subject_id, checkout_id, source_reference, cadence, status, verified_at, paid_through, grace_through)
+      (source, environment, lineage_digest, subject_id, checkout_id, source_reference, cadence, status, verified_at, paid_through, grace_through, provider_closed)
       values (p_source, p_environment, lineage, subject.id, checkout.id, case when p_source = 'stripe' then p_lineage end,
-        p_cadence, p_status, p_verified_at, p_paid_through, p_grace_through);
+        p_cadence, p_status, p_verified_at, p_paid_through, p_grace_through, p_provider_closed);
   end if;
   if p_status <> 'pending' then
     update mintea_billing.checkouts c set stripe_session = null, resolved_at = coalesce(c.resolved_at, clock_timestamp()) where c.id = checkout.id;
@@ -569,7 +580,7 @@ revoke all on function public.read_connect_billing(uuid,uuid,uuid,text),
   public.reserve_connect_billing_request(uuid,uuid,uuid,text,text),
   public.connect_sales_funded(uuid,uuid,uuid,text,text),
   public.begin_connect_restore(uuid,uuid,uuid,text,text),
-  public.apply_verified_connect_event(text,text,text,text,uuid,uuid,uuid,text,text,timestamptz,timestamptz,timestamptz,timestamptz)
+  public.apply_verified_connect_event(text,text,text,text,uuid,uuid,uuid,text,text,timestamptz,timestamptz,timestamptz,timestamptz,boolean)
   from public, anon, authenticated, service_role;
 grant execute on function public.read_connect_billing(uuid,uuid,uuid,text),
   public.begin_connect_checkout(uuid,uuid,uuid,text,text,text),
@@ -580,7 +591,7 @@ grant execute on function public.read_connect_billing(uuid,uuid,uuid,text),
   public.reserve_connect_billing_request(uuid,uuid,uuid,text,text),
   public.connect_sales_funded(uuid,uuid,uuid,text,text),
   public.begin_connect_restore(uuid,uuid,uuid,text,text),
-  public.apply_verified_connect_event(text,text,text,text,uuid,uuid,uuid,text,text,timestamptz,timestamptz,timestamptz,timestamptz)
+  public.apply_verified_connect_event(text,text,text,text,uuid,uuid,uuid,text,text,timestamptz,timestamptz,timestamptz,timestamptz,boolean)
   to service_role;
 
 do $release$

@@ -211,7 +211,7 @@ Deno.test('replayed and stale notices trigger independent live production reads 
     p_source: 'apple', p_environment: 'production', p_event_id: first.eventId,
     p_lineage: subscriptionId, p_billing_subject: subject, p_checkout_id: null, p_restore_id: 'fixture-restore',
     p_cadence: 'monthly', p_status: 'active', p_purchased_at: iso(start), p_verified_at: iso(checkedAt),
-    p_paid_through: iso(end), p_grace_through: null,
+    p_paid_through: iso(end), p_grace_through: null, p_provider_closed: false,
   });
 
   worker.setSubscriptions(list([subscription('apple', 'monthly', { status: 'expired', gives_access: false })]), end + DAY);
@@ -337,6 +337,23 @@ Deno.test('expired and pending states carry no paid term and only a matching ver
   const cancelling = await cancelAtEnd.verifier.verify(subject, 'apple');
   assert.equal(cancelling?.status, 'cancelling');
   assert.equal(cancelling?.paidThrough, iso(end));
+});
+
+Deno.test('losing access alone cannot permit a second store purchase', async () => {
+  for (const [status, auto_renewal_status, pending_payment, closed] of [
+    ['expired', 'will_not_renew', false, true],
+    ['in_billing_retry', 'will_not_renew', false, false],
+    ['paused', 'will_not_renew', false, false],
+    ['expired', 'will_renew', false, false],
+    ['expired', 'will_not_renew', true, false],
+  ] as const) {
+    const worker = fixture({ subscriptions: list([subscription('apple', 'monthly', {
+      status, gives_access: false, auto_renewal_status, pending_payment,
+    })]), now: end + DAY });
+    const evidence = await worker.verifier.verify(subject, 'apple');
+    assert.ok(evidence);
+    assert.equal(evidenceArguments(evidence).p_provider_closed, closed);
+  }
 });
 
 Deno.test('renewal uses the stable RevenueCat subscription ID while verifying the latest changed store transaction', async () => {

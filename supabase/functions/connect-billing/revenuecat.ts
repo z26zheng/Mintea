@@ -115,9 +115,14 @@ export function storeVerifier(get: Env, transport: typeof fetch = fetch, now: ()
       });
       const refunded = notice?.refund && notice.transactionId === transactionId;
       if (row.gives_access === false) {
-        if (refunded && row.status === 'expired') return snapshot('refunded', null);
+        if (row.status === 'expired') {
+          // Paused and billing-retry subscriptions can still renew, even
+          // when they currently provide no access. Avoid a second charge.
+          return { ...snapshot(refunded ? 'refunded' : 'lapsed', null),
+            providerClosed: !row.pending_payment && row.auto_renewal_status === 'will_not_renew' };
+        }
         if (row.status === 'incomplete' && row.pending_payment) return snapshot('pending', null);
-        if (row.status === 'expired' || row.status === 'paused' || row.status === 'in_billing_retry' ||
+        if (row.status === 'paused' || row.status === 'in_billing_retry' ||
           row.status === 'incomplete') return snapshot('lapsed', null);
         throw invalid();
       }

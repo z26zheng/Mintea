@@ -29,7 +29,7 @@ function fixture(platform) {
     'react-native': { Platform: { OS: platform }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
     'expo-router': { useIsFocused: () => focused },
     '../../lib/connectBilling': { useConnectBilling: () => { reads++; return { state: { kind: 'off' } }; } },
-    '../PublicResources': { PublicResourceLink: 'Link' },
+    '../PublicResources': { PublicResourceLink: 'Link', PublicSupportContact: 'Support' },
     '../ui': { Button: 'Button', Card: 'Card' },
     './SettingsLinks': { SettingsDisclosure: 'SettingsDisclosure' },
     './settingsCatalog': { settingsTopics },
@@ -119,7 +119,7 @@ for (const platform of ['web', 'ios', 'android']) {
     assert.match(initial.text, /cached data from Plaid/);
     assert.match(initial.text, /Choose one bank for a current balance check per household each UTC month\. No overage fees/);
     assert.match(initial.text, /import statements for the rest/);
-    assert.match(initial.text, /\$4\.99 \/ month.*\$49\.99 \/ year.*Save \$9\.89 a year/);
+    assert.match(initial.text, /\$4\.99 \/ month.*\$49\.99 \/ year.*About \$4\.17 \/ month.*Save \$9\.89 a year/);
     assert.match(initial.text, /\$4\.99 USD per household per month, plus applicable taxes\. Renews automatically until canceled/);
     assert.match(initial.choice('Monthly').accessibilityLabel, /\$4\.99 USD per household per month/);
     assert.equal(initial.choice('Monthly').accessibilityState.selected, true);
@@ -131,7 +131,7 @@ for (const platform of ['web', 'ios', 'android']) {
     assert.equal(annual.choice('Annual').accessibilityState.selected, true);
     assert.equal(annual.button('Continue to checkout').describedBy, 'plan-renewal');
     assert.match(annual.text, /\$49\.99 USD per household per year, plus applicable taxes\. Renews automatically until canceled/);
-    assert.match(annual.text, /disconnected login still counts toward your billed bank seats until the provider resets them/);
+    assert.match(annual.text, /Disconnecting a bank won’t free up that login until the provider’s next billing period/);
     assert.match(annual.text, /two attempts to deliver one current balance check.*both attempts fail.*unavailable until the next UTC month/i);
     assert.match(annual.text, /paid access ends, Connect’s automatic bank updates stop.*saved history.*available on Free/i);
     assert.deepEqual(annual.controls.filter(({ type }) => type === 'Link').map(({ props }) => props.href).slice(-3),
@@ -155,7 +155,7 @@ for (const platform of ['web', 'ios', 'android']) {
     };
     const payer = view.plan(billing);
     assert.match(payer.text, /Active for your household.*Annual · Renews Jan 4, 2027/);
-    assert.match(payer.text, /Next renewal is \$49\.99 USD/);
+    assert.match(payer.text, /Plan price is \$49\.99 USD before tax/);
     assert.match(payer.text, /No current balance checks available.*Resets Jan 1, 2027 \(UTC\)/);
     assert.ok(payer.text.includes(`through ${providerName[platform]}`));
     assert.doesNotMatch(payer.text, /Current household plan/);
@@ -172,6 +172,22 @@ for (const platform of ['web', 'ios', 'android']) {
       state: { kind: 'grace', term: 'annual', accessEndsAt: '2027-01-05T00:00:00Z' } });
     assert.match(grace.text, /Grace period ends Jan 5, 2027/);
     assert.match(grace.text, /1 current balance check available/);
+  });
+
+  test(`${platform}: the original payer can check and manage a renewal after access has ended`, () => {
+    const view = fixture(platform);
+    const actions = [];
+    const status = {
+      state: { kind: 'ended', reason: 'lapsed' }, source: sourceFor[platform], isBillingOwner: true,
+      manage: () => actions.push('manage'), refresh: () => actions.push('refresh'),
+    };
+    const ended = view.plan(status);
+    assert.match(ended.text, /pending renewal/);
+    ended.button('Check plan status').onPress();
+    ended.button('Manage Connect').onPress();
+    assert.deepEqual(actions, ['refresh', 'manage']);
+    assert.equal(ended.button('Continue to checkout'), undefined);
+    assert.equal(view.plan({ ...status, isBillingOwner: false }).button('Manage Connect'), undefined);
   });
 
   test(`${platform}: pending and stale states offer a status check and free actions without checkout`, () => {

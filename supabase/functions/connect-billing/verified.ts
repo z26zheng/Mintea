@@ -13,6 +13,8 @@ export type VerifiedEvent = {
   verifiedAt: string;
   paidThrough: string | null;
   graceThrough: string | null;
+  /** Explicit evidence the provider cannot renew this subscription. */
+  providerClosed?: boolean;
 };
 
 export type Env = (name: string) => string | undefined;
@@ -34,6 +36,6 @@ export function evidenceArguments(event: VerifiedEvent, restoreId: string | null
     p_source: event.source, p_environment: 'production', p_event_id: event.eventId,
     p_lineage: event.lineage, p_billing_subject: event.subject, p_checkout_id: event.checkoutId, p_restore_id: restoreId,
     p_cadence: event.cadence, p_status: event.status, p_purchased_at: event.purchasedAt, p_verified_at: event.verifiedAt,
-    p_paid_through: event.paidThrough, p_grace_through: event.graceThrough,
+    p_paid_through: event.paidThrough, p_grace_through: event.graceThrough, p_provider_closed: event.providerClosed === true,
   };
 }

@@ -137,7 +137,7 @@ for (const source of ['apple', 'google']) {
   test(source + ' restore and management recheck identity, and the SDK alone cannot reinstate access', async t => {
     const f = await setup(t, source, [{ ...paid(source), status: 'lapsed', endsAt: null },
       { subject, expiresAt: future, restoreId: other }, { ...paid(source), status: 'cancelling' },
-      { source }, { ...paid(source), status: 'refunded' }]);
+      { source }, { ...paid(source), status: 'refunded', canManage: false, endsAt: null }]);
     assert.equal(f.read().state.kind, 'ended');
     f.read().restore();
     await tick();
@@ -192,4 +192,47 @@ test('stale scope and a lost reply cannot open Stripe, retry checkout, reveal an
   await tick();
   assert.deepEqual(lost.requests.map(x => x.action), ['status', 'checkout', 'status', 'confirm']);
   assert.equal(lost.actions.length, 0);
+});
+
+for (const source of ['stripe', 'apple', 'google']) {
+  test(source + ' lets the original payer recheck a missed cancellation and manage even after access lapses', async t => {
+    const plan = paid(source);
+    const ended = { ...plan, status: 'lapsed', endsAt: null };
+    const f = await setup(t, source, [plan, plan, plan, { ...plan, status: 'cancelling' }, ended, ended]);
+    f.refresh();
+    await tick();
+    assert.deepEqual(f.requests.map(input => input.action), ['status', 'status']);
+    f.read().refresh();
+    await tick();
+    assert.equal(f.read().state.kind, 'cancelled');
+    assert.equal(f.requests.at(-1).action, 'confirm');
+    f.read().refresh();
+    await tick();
+    assert.equal(f.read().state.kind, 'ended');
+    assert.equal(typeof f.read().manage, 'function');
+    assert.equal(f.read().checkout, undefined);
+  });
+
+  test(source + ' keeps management available when provider evidence is incomplete and hides unverified amounts', async t => {
+    const f = await setup(t, source, [paid(source), paid(source), () => Promise.reject(new Error('internal'))]);
+    f.read().refresh();
+    await tick();
+    assert.equal(f.read().feedback.kind, 'error');
+    assert.equal(f.read().renewalAmountCents, undefined);
+    assert.equal(typeof f.read().manage, 'function');
+    assert.equal(f.read().checkout, undefined);
+    assert.doesNotMatch(JSON.stringify(f.read()), /internal/);
+  });
+}
+
+test('household members can see the plan without learning the purchase term', async t => {
+  const plan = { ...paid('apple'), source: null, term: null, isBillingOwner: false };
+  const f = await setup(t, 'google', [plan, plan]);
+  f.read().refresh();
+  await tick();
+  assert.equal(f.read().state.kind, 'active');
+  assert.equal(f.read().state.term, undefined);
+  assert.equal(f.read().source, undefined);
+  assert.equal(f.read().manage, undefined);
+  assert.deepEqual(f.requests.map(input => input.action), ['status', 'status']);
 });

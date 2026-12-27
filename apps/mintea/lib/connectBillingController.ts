@@ -46,12 +46,12 @@ export function hostedDestination(value: unknown, action: BrowserAction): string
   return url.href;
 }
 
-function paidView(data: Data, owner: boolean, term: ConnectTerm): ConnectBillingView {
+function paidView(data: Data, owner: boolean, term?: ConnectTerm): ConnectBillingView {
   if (!future(data.endsAt)) throw new Error('Verify the end of coverage.');
   const state = data.status === 'past_due' ? { kind: 'grace' as const, term, accessEndsAt: data.endsAt }
     : { kind: data.status === 'active' ? 'active' as const : 'cancelled' as const, term, periodEndsAt: data.endsAt };
   const view: ConnectBillingView = { state, isBillingOwner: owner, source: owner ? billingSource(data.source) : undefined };
-  if (owner && data.renewalAmountCents === amounts[term]) view.renewalAmountCents = data.renewalAmountCents;
+  if (owner && term && data.renewalAmountCents === amounts[term]) view.renewalAmountCents = data.renewalAmountCents;
   if (future(data.balanceResetAt)) {
     view.balanceResetAt = data.balanceResetAt;
     if (data.balanceStatus === 'used') view.remainingBalanceChecks = 0;
@@ -111,8 +111,8 @@ export function connectBillingController(session: ConnectSession, platform: Bill
       next = { state: { kind: 'pending', term }, source: origin, isBillingOwner: owner };
       if (web && origin === source && data.canResume === true) next.resume = () => act('resume');
     } else if (data.status === 'active' || data.status === 'cancelling' || data.status === 'past_due') {
-      if (!term) throw new Error('Missing plan term.');
-      next = paidView(data, owner, term);
+      if (owner && !term) throw new Error('Missing plan term.');
+      next = paidView(data, owner, owner ? term : undefined);
       if (origin === source && data.canManage === true) next.manage = () => act('manage');
     } else if (data.status === 'free' || data.status === 'lapsed' || data.status === 'refunded' || data.status === 'revoked') {
       if (data.available === true) {
@@ -132,7 +132,8 @@ export function connectBillingController(session: ConnectSession, platform: Bill
       } else if (data.status === 'free') {
         next = { state: { kind: !web && data.canRestore === true ? 'unavailable' : 'off' }, source };
       } else {
-        next = { state: { kind: 'ended', reason: data.status }, source: origin ?? source };
+        next = { state: { kind: 'ended', reason: data.status }, isBillingOwner: owner, source: origin ?? source };
+        if (origin === source && data.canManage === true) next.manage = () => act('manage');
       }
     } else throw new Error('Unknown plan.');
     if (!live()) return;
@@ -140,12 +141,14 @@ export function connectBillingController(session: ConnectSession, platform: Bill
         (owner || data.status === 'free' || next.state.kind === 'available')) {
       next.restore = () => act('restore');
     }
-    next.refresh = () => act('refresh');
+    next.refresh = () => {
+      if (view === next && !running && session.visible()) void perform('refresh', undefined, undefined, true);
+    };
     if (feedback) next.feedback = feedback;
     publish(next);
   }
 
-  async function perform(action: Action, term?: ConnectTerm, expectedSubject?: string) {
+  async function perform(action: Action, term?: ConnectTerm, expectedSubject?: string, explicit = false) {
     if (running || !active || !session.current()) return;
     const operation = ++version;
     const live = () => active && operation === version && session.current();
@@ -193,9 +196,15 @@ export function connectBillingController(session: ConnectSession, platform: Bill
         data = await request('status');
       } else {
         data = await request('status');
-        if (data.status === 'checkout_pending' && data.isBillingOwner === true && data.source === source && live()) {
-          // Returning from a store or Stripe is never proof of payment.
-          try { data = await request('confirm'); } catch { /* Retain the pending state. */ }
+        const pending = data.status === 'checkout_pending' || data.status === 'pending';
+        if ((pending || explicit) && data.isBillingOwner === true && data.source === source && live() && session.visible()) {
+          // A missing notification may leave a renewal or cancellation stale.
+          // Passive refreshes of paid plans stay local to Mintea.
+          try { data = await request('confirm', {}, consent); }
+          catch {
+            note = { kind: 'error', message: 'Couldn’t reach your billing provider. Check again in a moment or review your subscription with the provider.' };
+            data = { ...data, renewalAmountCents: undefined };
+          }
         }
       }
       if (live()) await renderStatus(data, live, note);

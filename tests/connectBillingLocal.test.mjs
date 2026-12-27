@@ -218,7 +218,7 @@ for (const store of stores) test(`${store.label} Connect billing scopes and veri
         p_source: source, p_environment: 'production', p_event_id: 'fixture-direct-grant',
         p_lineage: subscription, p_billing_subject: grant.subject, p_checkout_id: null, p_restore_id: null,
         p_cadence: 'monthly', p_status: 'active', p_purchased_at: new Date(purchasedAt).toISOString(),
-        p_verified_at: new Date().toISOString(), p_paid_through: new Date(endsAt).toISOString(), p_grace_through: null,
+        p_verified_at: new Date().toISOString(), p_paid_through: new Date(endsAt).toISOString(), p_grace_through: null, p_provider_closed: false,
       });
       assert.ok(['42501', 'PGRST202'].includes(directGrant.error?.code));
       assert.equal((await send(owner, { action: 'status' })).status, 'checkout_pending');
@@ -257,6 +257,7 @@ for (const store of stores) test(`${store.label} Connect billing scopes and veri
       assert.equal(shared.available, false);
       assert.equal(shared.isBillingOwner, false);
       assert.equal(shared.source, null);
+      assert.equal(shared.term, null);
       assert.equal(shared.canManage, false);
       assert.equal(shared.canRestore, false);
       for (const opaque of [grant.subject, owner.id, owner.email, subscription, transactionId]) {

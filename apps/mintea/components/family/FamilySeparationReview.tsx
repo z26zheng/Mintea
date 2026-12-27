@@ -226,6 +226,9 @@ export function FamilySeparationReview({ client, readerId, householdId, checking
       {confirmation ? (
         <LedgerActionDialog title="Leave Family and keep Mintea" headingLevel={2} onClose={() => { if (!submitting.current) setConfirmation(null); }}>
           <Text className={detail}>Your personal workspace starts with Mintea’s default categories, {confirmation.currency}, and the {confirmation.timezone} reporting time zone.</Text>
+          {process.env.EXPO_PUBLIC_MINTEA_CONNECT === 'true' ? <Text className={detail}>
+            If you pay for Connect, leaving ends this Family’s access. Mintea requests cancellation for web purchases. Manage App Store and Google Play subscriptions in the original store to stop future charges.
+          </Text> : null}
           <Text className={detail}>You lose access to this Family’s shared records. Its remaining members receive a notice that a member left.</Text>
           <Text className={detail}>Mintea stops old Family alerts queued for you and revokes this Family’s device registrations. Earlier deliveries and saved copies stay with their recipients.</Text>
           {confirmation.pending_alerts || confirmation.device_registrations ? (

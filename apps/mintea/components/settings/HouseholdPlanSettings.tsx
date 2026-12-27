@@ -4,7 +4,7 @@ import { useIsFocused } from 'expo-router';
 
 import { useConnectBilling } from '../../lib/connectBilling';
 import type { ConnectBillingState, ConnectBillingView, ConnectOffer, ConnectTerm } from '../../lib/connectBillingView';
-import { PublicResourceLink } from '../PublicResources';
+import { PublicResourceLink, PublicSupportContact } from '../PublicResources';
 import { Button, Card } from '../ui';
 import { SettingsDisclosure, type SettingsPanelProps } from './SettingsLinks';
 import { settingsTopics } from './settingsCatalog';
@@ -104,14 +104,17 @@ function CheckoutOptions({ offer, checkout, busy, opening }: {
                 : 'border-ink-200 bg-white hover:border-mint-600 dark:border-ink-700 dark:bg-ink-900 dark:hover:border-mint-400'}`}>
               <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{terms[choice]}</Text>
               <Text className={body}><Text className="font-semibold">{price}</Text> / {periods[choice]}</Text>
-              {savings ? <Text className="text-sm font-medium text-mint-800 dark:text-mint-200">{savings} vs. monthly</Text> : null}
+              {savings ? <>
+                <Text className={body}>About {amount(Math.round(offer.annual.amountCents / 12))} / month</Text>
+                <Text className="text-sm font-medium text-mint-800 dark:text-mint-200">{savings} vs. monthly</Text>
+              </> : null}
             </Pressable>
           );
         })}
       </View>
       <Text nativeID={renewalId} className={body}>{renewal}</Text>
       <View className="gap-1.5">
-        <Text className={body}>A disconnected login still counts toward your billed bank seats until the provider resets them.</Text>
+        <Text className={body}>Disconnecting a bank won’t free up that login until the provider’s next billing period.</Text>
         <Text className={body}>Each UTC month allows up to two attempts to deliver one current balance check. If both attempts fail, checks are temporarily unavailable until the next UTC month.</Text>
         <Text className={body}>{afterPaidAccess}</Text>
       </View>
@@ -125,7 +128,7 @@ function CheckoutOptions({ offer, checkout, busy, opening }: {
 
 function paidStatus(state: ConnectBillingState, stale: boolean, billingOwner: boolean) {
   if (state.kind !== 'active' && state.kind !== 'cancelled' && state.kind !== 'grace') return null;
-  const term = billingOwner ? terms[state.term] : null;
+  const term = billingOwner && state.term ? terms[state.term] : null;
   if (stale) return { label: 'Last known plan', detail: term };
   if (state.kind === 'grace') {
     const end = dateLabel(state.accessEndsAt);
@@ -169,10 +172,11 @@ export function HouseholdPlanView({ billing }: { billing: ConnectBillingView }) 
   const showPlan = Boolean(paid || offer);
   const currentFree = !stale && (state.kind === 'off' || state.kind === 'available' || state.kind === 'pending' ||
     state.kind === 'ended' || state.kind === 'coveredElsewhere');
-  const canManage = Boolean(paid && manage && !stale && purchaser && matchesPlatform);
+  const canManage = Boolean((paid || state.kind === 'ended') && manage && !stale && purchaser && matchesPlatform);
   const canResume = Boolean(state.kind === 'pending' && resume && !stale && purchaser && source === 'stripe' && matchesPlatform);
   const canRestore = Boolean(restore && !stale && matchesPlatform && state.kind !== 'off' && state.kind !== 'loading' && billing.isBillingOwner !== false);
-  const canRefresh = Boolean(refresh && state.kind !== 'off' && (stale || state.kind === 'pending' || state.kind === 'unavailable'));
+  const canRefresh = Boolean(refresh && state.kind !== 'off' && (stale || state.kind === 'pending' || state.kind === 'unavailable' ||
+    ((paid || state.kind === 'ended') && purchaser && matchesPlatform)));
   const statusMessage = state.kind === 'off' ? 'Connect is not for sale.'
     : stale ? 'Refresh to confirm your current household plan.'
     : state.kind === 'unavailable' ? 'Connect status is temporarily unavailable.'
@@ -203,7 +207,7 @@ export function HouseholdPlanView({ billing }: { billing: ConnectBillingView }) 
               <Text accessibilityRole="header" aria-level={3} className={heading}>Mintea Connect</Text>
               {paid ? <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">{paid.label}</Text> : null}
               {paid?.detail ? <Text className={body}>{paid.detail}</Text> : null}
-              {showRenewal ? <Text className={body}>Next renewal is {amount(renewalCents)} USD, plus applicable taxes.</Text> : null}
+              {showRenewal ? <Text className={body}>Plan price is {amount(renewalCents)} USD before tax. Check your billing provider for the next charge.</Text> : null}
             </View>
             <ConnectBenefits />
             {showQuota ? <BalanceAllowance remaining={quota} resetAt={billing.balanceResetAt} status={billing.balanceStatus} /> : null}
@@ -220,10 +224,18 @@ export function HouseholdPlanView({ billing }: { billing: ConnectBillingView }) 
         {state.kind === 'pending' && !stale ? <Text className={body}>{canResume
           ? 'Resume your checkout if you haven’t paid. After you return, check plan status.'
           : 'If you already paid, check plan status before trying another purchase.'}</Text> : null}
+        {state.kind === 'pending' && purchaser && !stale ? <Text className={body}>
+          If the store closed or a payment is still pending, check your receipt and contact Mintea support. We’ll verify the original payment before another purchase.
+        </Text> : null}
+        {state.kind === 'ended' && canManage ? <Text className={body}>
+          Check your billing provider for any pending renewal. You can still manage this subscription here.
+        </Text> : null}
         {feedback && state.kind !== 'off' ? <Text className={feedback.kind === 'error' ? 'text-sm leading-5 text-negative' : body}>{feedback.message}</Text> : null}
       </View>
-      {canResume || canRestore || canRefresh ? (
+      {canResume || canRestore || canRefresh || (state.kind === 'ended' && canManage) ? (
         <View className="flex-row flex-wrap gap-2">
+          {state.kind === 'ended' && canManage ? <Button label="Manage Connect" variant="secondary" disabled={busy && action !== 'manage'}
+            loading={action === 'manage'} onPress={() => { if (!busy) manage?.(); }} /> : null}
           {canResume ? <Button label="Resume Stripe checkout" variant="secondary" disabled={busy && action !== 'resume' && action !== 'checkout'}
             loading={action === 'resume' || action === 'checkout'} onPress={() => { if (!busy) resume?.(); }} /> : null}
           {canRefresh ? <Button label="Check plan status" variant="secondary" disabled={busy && action !== 'refresh'} loading={action === 'refresh'}
@@ -232,7 +244,8 @@ export function HouseholdPlanView({ billing }: { billing: ConnectBillingView }) 
             onPress={() => { if (!busy) restore?.(); }} /> : null}
         </View>
       ) : null}
-      {paid || state.kind === 'pending' ? <PlanResources /> : null}
+      {paid || state.kind === 'pending' || state.kind === 'ended' ? <PlanResources /> : null}
+      {state.kind === 'pending' && purchaser ? <PublicSupportContact kind="terms" /> : null}
       <Text className={body}>SimpleFIN Bridge has its own subscription, billed separately by SimpleFIN.</Text>
     </View>
   );

@@ -14,6 +14,7 @@ type Plan = {
   purchase_source: Source | null;
   cadence: Cadence | null;
   coverage_ends_at: string | null;
+  provider_open: boolean;
 };
 type Owner = { billing_subject: string; source_reference: string | null };
 type Checkout = { billing_subject: string; checkout_id: string; expires_at: string };
@@ -29,6 +30,17 @@ function privateReply(body: Record<string, unknown>) {
 const conflict = () => new HttpError(409, 'Check the current plan before continuing.');
 const canonicalTime = (value: string) => new Date(value).toISOString();
 const pendingStatus = (plan: Plan) => plan.status === 'checkout_pending' || plan.status === 'pending';
+
+// Coalesce storefront reads across households in one worker. Never use
+// this short display cache as approval to start or resume a purchase.
+const storefronts = new WeakMap<StripeAdapter, { until: number; valid: Promise<boolean> }>();
+function verifiedDisplayPrice(stripe: StripeAdapter) {
+  const cached = storefronts.get(stripe);
+  if (cached && cached.until > Date.now()) return cached.valid;
+  const valid = stripe.verifyPrices().catch(() => false);
+  storefronts.set(stripe, { until: Date.now() + 60_000, valid });
+  return valid;
+}
 
 export async function billingAction(req: Request, service: Service): Promise<Response> {
   if (req.method !== 'POST') throw new HttpError(405, 'Use POST.');
@@ -77,22 +89,23 @@ export async function billingAction(req: Request, service: Service): Promise<Res
     const account = providerReady && (eligible || (same && !open) ||
       (native && !waiting && !plan.coverage_ends_at)) ? await owner() : null;
     const canRestore = native && Boolean(account) && (!plan.coverage_ends_at || same);
-    const canManage = Boolean(plan.coverage_ends_at && same && account &&
+    const canManage = Boolean(!waiting && plan.provider_open && same && account &&
       (native || account.source_reference));
-    const available = Boolean(eligible && account);
+    const available = Boolean(eligible && account && (native || (stripe && await verifiedDisplayPrice(stripe))));
     const quota = plan.coverage_ends_at ? await db.one<Quota>('read_connect_balance_quota', scope) : null;
     // Never disclose a payment customer, checkout ID, bank, payer identity
     // or store source to other household members.
     return privateReply({
       status: plan.status, available, isBillingOwner: payer, source: origin,
-      term: open?.cadence ?? (waiting ? null : plan.cadence),
+      term: payer ? (open?.cadence ?? (waiting ? null : plan.cadence)) : null,
       endsAt: plan.coverage_ends_at && canonicalTime(plan.coverage_ends_at),
       canRestore, canManage,
       canResume: Boolean(source === 'stripe' && same && open?.can_resume && await sales() &&
         (open.stripe_session || Date.parse(open.expires_at) > Date.now() + 31 * 60_000)),
       ...(available && native && account ? { subject: account.billing_subject } : {}),
       ...(available ? { prices: { ...prices, currency: 'USD' } } : {}),
-      ...(payer && plan.coverage_ends_at && plan.cadence ? { renewalAmountCents: prices[plan.cadence] } : {}),
+      ...(payer && plan.status === 'active' && plan.coverage_ends_at && plan.cadence
+        ? { renewalAmountCents: prices[plan.cadence] } : {}),
       ...(quota ? { balanceStatus: quota.status === 'available' || quota.status === 'used' || quota.status === 'in_progress'
         ? quota.status : 'unavailable', balanceResetAt: canonicalTime(quota.resets_at) } : {}),
     });
@@ -143,7 +156,7 @@ export async function billingAction(req: Request, service: Service): Promise<Res
   if (!account || !isUuid(account.billing_subject)) throw conflict();
   const subject = account.billing_subject;
   if (action === 'manage') {
-    if (!plan.is_billing_owner || plan.purchase_source !== source) throw conflict();
+    if (!plan.is_billing_owner || !plan.provider_open || pendingStatus(plan) || plan.purchase_source !== source) throw conflict();
     if (source !== 'stripe') return privateReply({ source });
     if (!stripe || !account.source_reference) throw conflict();
     const url = await stripe.manage({ subject, subscriptionId: account.source_reference });
@@ -165,11 +178,25 @@ export async function billingAction(req: Request, service: Service): Promise<Res
     if (!stripe) throw conflict();
     if (open?.stripe_session) {
       await settleStripe(db, await stripe.inspect({ subject, checkoutId: open.checkout_id, sessionId: open.stripe_session }));
-    } else if (!open && account.source_reference) {
-      await settleStripe(db, await stripe.reconcile({ subject, subscriptionId: account.source_reference }));
+    } else if (open) {
+      const recovered = await stripe.recover({
+        subject, checkoutId: open.checkout_id, cadence: open.cadence, expiresAt: open.expires_at,
+      });
+      if (recovered) {
+        if (recovered.outcome.kind === 'ignored') {
+          if (!await db.check('record_connect_stripe_session', {
+            p_billing_subject: subject, p_checkout_id: open.checkout_id, p_stripe_session: recovered.sessionId, p_expired: false,
+          })) throw unavailable();
+        } else await settleStripe(db, recovered.outcome);
+      }
+    } else if (account.source_reference) {
+      const outcome = await stripe.reconcile({ subject, subscriptionId: account.source_reference });
+      if (outcome.kind === 'ignored') throw unavailable();
+      await settleStripe(db, outcome);
     }
   } else {
     const event = await stores.verify(subject, source);
+    if (!event && plan.provider_open && !open && plan.purchase_source === source) throw unavailable();
     if (event) {
       if (event.subject !== subject || event.source !== source) throw conflict();
       await persistEvent(db, event, isUuid(input.restoreId) ? input.restoreId : undefined);

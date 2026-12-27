@@ -62,7 +62,7 @@ async function rehearse({ service, client, readers }) {
 
   assert.deepEqual(await status(owner), {
     status: 'free', checkout_available: false, is_billing_owner: false,
-    purchase_source: null, cadence: null, coverage_ends_at: null,
+    purchase_source: null, cadence: null, coverage_ends_at: null, provider_open: false,
   });
   assert.deepEqual(checked(await begin(owner, 'stripe')), []);
   assert.ok((await client(readers.owner).rpc('read_connect_billing', owner)).error);
@@ -95,7 +95,7 @@ async function rehearse({ service, client, readers }) {
     p_lineage: 'fictional-store-lineage', p_billing_subject: purchase.billing_subject,
     p_checkout_id: purchase.source === 'stripe' ? purchase.checkout_id : null, p_restore_id: null,
     p_cadence: 'annual', p_status: 'pending', p_purchased_at: stamp(clock - 90 * 60_000),
-    p_verified_at: stamp(clock), p_paid_through: null, p_grace_through: null,
+    p_verified_at: stamp(clock), p_paid_through: null, p_grace_through: null, p_provider_closed: false,
   };
   assert.equal(await apply({ ...event, p_environment: 'sandbox' }), false);
   const [restore] = checked(await service.rpc('begin_connect_restore', { ...purchase.payer, p_source: purchase.source }));

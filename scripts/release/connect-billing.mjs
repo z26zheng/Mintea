@@ -6,7 +6,7 @@ const source = ['p_source', 'text'];
 const functions = [
   ['read_connect_billing', scope, [
     ['status', 'text'], ['checkout_available', 'boolean'], ['is_billing_owner', 'boolean'],
-    ['purchase_source', 'text'], ['cadence', 'text'], ['coverage_ends_at', 'timestamptz'],
+    ['purchase_source', 'text'], ['cadence', 'text'], ['coverage_ends_at', 'timestamptz'], ['provider_open', 'boolean'],
   ]],
   ['begin_connect_checkout', [...scope, source, ['p_cadence', 'text']], [
     ['billing_subject', 'uuid'], ['checkout_id', 'uuid'], ['expires_at', 'timestamptz'],
@@ -23,7 +23,7 @@ const functions = [
   ['apply_verified_connect_event', [source, ['p_environment', 'text'], ['p_event_id', 'text'], ['p_lineage', 'text'],
     ['p_billing_subject', 'uuid'], ['p_checkout_id', 'uuid'], ['p_restore_id', 'uuid'], ['p_cadence', 'text'],
     ['p_status', 'text'], ['p_purchased_at', 'timestamptz'], ['p_verified_at', 'timestamptz'],
-    ['p_paid_through', 'timestamptz'], ['p_grace_through', 'timestamptz']], 'boolean'],
+    ['p_paid_through', 'timestamptz'], ['p_grace_through', 'timestamptz'], ['p_provider_closed', 'boolean']], 'boolean'],
   ['coverage_ends_at', [['p_household_id', 'uuid']], 'timestamptz', 'mintea_billing'],
   ['is_managed', [['p_household_id', 'uuid']], 'boolean', 'mintea_billing', 's'],
   ['checkout_available', [['p_household_id', 'uuid']], 'boolean', 'mintea_billing'],

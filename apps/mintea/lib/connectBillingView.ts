@@ -14,8 +14,8 @@ export type ConnectBillingState =
   | { kind: 'unavailable' }
   | { kind: 'available'; offer: ConnectOffer }
   | { kind: 'pending'; term?: ConnectTerm }
-  | { kind: 'active' | 'cancelled'; term: ConnectTerm; periodEndsAt: string }
-  | { kind: 'grace'; term: ConnectTerm; accessEndsAt: string }
+  | { kind: 'active' | 'cancelled'; term?: ConnectTerm; periodEndsAt: string }
+  | { kind: 'grace'; term?: ConnectTerm; accessEndsAt: string }
   | { kind: 'ended'; reason: 'lapsed' | 'refunded' | 'revoked' }
   | { kind: 'coveredElsewhere' };
 
@@ -25,7 +25,7 @@ export type ConnectBillingView = {
   stale?: boolean;
   source?: 'stripe' | 'apple' | 'google';
   isBillingOwner?: boolean;
-  /** Verified USD base renewal amount for the original purchaser. */
+  /** USD base price for the verified term. The provider confirms the next charge. */
   renewalAmountCents?: number;
   remainingBalanceChecks?: number;
   balanceStatus?: 'unavailable' | 'in_progress';

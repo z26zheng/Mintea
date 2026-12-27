@@ -97,7 +97,7 @@ test('funded Connect admits two shared seats, preserves exact recovery, and paus
       p_lineage: 'fixture_lineage', p_billing_subject: purchase.billing_subject,
       p_checkout_id: purchase.checkout_id, p_restore_id: null, p_cadence: 'monthly',
       p_status: 'active', p_purchased_at: plus(0), p_verified_at: plus(1000),
-      p_paid_through: plus(14 * 86_400_000), p_grace_through: null,
+      p_paid_through: plus(14 * 86_400_000), p_grace_through: null, p_provider_closed: false,
     };
     assert.equal(await rpc('apply_verified_connect_event', payment).then(data), true);
     assert.equal((await availability(sibling)).availability, 'available');
