@@ -922,7 +922,11 @@ test('free bank capacity funds the fixed cohort at an exact cash boundary', () =
   assert.equal(result.baseline.launchReserveUsd, 91.1234);
   assert.deepEqual(result.financial, { newItemsCap: 6, monthlyCostUsd: 20.4, launchReserveUsd: 92.7234 });
   assert.deepEqual(result.withinEnteredLimits,
-    { newItemsCap: 4, monthlyCostUsd: 20, launchReserveUsd: 91.1234, dispatchUnitsAboveCap: 1 });
+    { newItemsCap: 4, monthlyCostUsd: 20, launchReserveUsd: 91.1234, dispatchUnitsAboveCap: 1, maxFreshPairs: 2 });
+  for (const [dispatchUnitsCap, pairs] of [[0, 0], [1, 0], [2, 1], [3, 1], [5, 2], [8, 3]]) {
+    assert.equal(evaluateFreeBankCapacity(plan, { remainingItemCapacity: 9, dispatchUnitsCap })
+      .withinEnteredLimits.maxFreshPairs, pairs);
+  }
   assert.equal(evaluateFreeLaunch(plan).reserveCovered, false);
   assert.equal(evaluateFreeLaunch({ ...plan, newItemsCap: 7 }).reserveCovered, false);
   assert.equal(evaluateFreeBankCapacity({ ...plan, reserveBudgetUsd: 92.7233 }).financial.newItemsCap, 5);
@@ -1256,6 +1260,7 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   setWebCost('freeRemainingItemCapacity', 20);
   setWebCost('freeDispatchUnitsCap', 25);
   assert.match(get('freeBankWithinLimits').textContent, /20 extra possible billed logins.*\$1,008.00 per month.*\$3,024.00/);
+  assert.match(get('freeBankWithinLimits').textContent, /at most 10 new connections/);
   assert.match(get('freeBankWithinLimits').textContent, /dispatch allowance exceeds that cap by 5/);
   setWebCost('freeDispatchUnitsCap', 0);
   assert.match(get('freeBankWithinLimits').textContent, /0 extra possible billed logins/);

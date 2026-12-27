@@ -55,6 +55,10 @@ from three months of cash before counting any subscription sales. At the
 example costs with no bank charges, $2,100 funds 2,500 free households.
 Count existing households, possible Family separations and outstanding
 commitments before opening new places. Recheck support, storage and hosting.
+For a fixed number of free households, [estimate how many additional bank
+charges fit](roadmap/P14-pricing.md#how-many-extra-bank-logins-can-a-fixed-free-cohort-fund).
+A new connection can take two requests. Apply the provider and request
+limits before promising any free connections.
 
 Size the first paid group from [available funding](roadmap/P14-pricing.md#start-with-a-funded-group).
 With the illustrative $600 monthly overhead, the 100-household case loses

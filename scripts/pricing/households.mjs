@@ -246,7 +246,10 @@ export function evaluateFreeBankCapacity(input, limits = freeBankLimitsExample) 
   const { remainingItemCapacity, dispatchUnitsCap } = limits;
   if (remainingItemCapacity !== null && dispatchUnitsCap !== null) {
     const cap = Math.min(funded, remainingItemCapacity, dispatchUnitsCap);
-    result.withinEnteredLimits = { ...estimate(cap), dispatchUnitsAboveCap: dispatchUnitsCap - cap };
+    // A fresh Link and its exchange use separate lifetime units. Existing
+    // pending work, interruptions and household caps can leave fewer pairs.
+    result.withinEnteredLimits = { ...estimate(cap), dispatchUnitsAboveCap: dispatchUnitsCap - cap,
+      maxFreshPairs: Math.floor(cap / 2) };
   }
   return result;
 }

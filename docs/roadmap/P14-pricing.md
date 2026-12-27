@@ -802,6 +802,11 @@ as the higher of the planned and enabled remaining lifetime dispatch units.
 two limits. `dispatchUnitsAboveCap` shows how many entered dispatch units
 exceed that bound. Leave unverified values as `null`. Each dispatch can
 create billable exposure, and all enabled units must fit the reviewed budget.
+`maxFreshPairs` counts how many new two-request setups would fit at most.
+For example, funding 50 potential charges with room for 50 provider Items
+and 50 dispatches covers up to 25 new Link-and-exchange pairs. Pending
+starts, cancellations, household limits and failed attempts can reduce
+the number of successful connections.
 Use the [deployed exposure check](../BANK_COST_RECONCILIATION.md#compare-the-deployed-limits)
 to verify actual limits before enabling links. Keep live Balance off.
 

@@ -328,8 +328,10 @@ function renderFreeBankCapacity(input) {
     return;
   }
   const cap = withinEnteredLimits.newItemsCap;
-  constrained.textContent = 'All three limits allow ' + possibleLogins(cap) +
-    (cap === financial.newItemsCap ? '.' : ' at ' + costText(withinEnteredLimits));
+  const pairs = withinEnteredLimits.maxFreshPairs;
+  constrained.textContent = 'Together the entered limits cover ' + possibleLogins(cap) +
+    (cap === financial.newItemsCap ? '.' : ' at ' + costText(withinEnteredLimits)) +
+    ' At two requests per setup, that funds at most ' + count(pairs) + (pairs === 1 ? ' new connection.' : ' new connections.');
   if (withinEnteredLimits.dispatchUnitsAboveCap > 0) {
     constrained.textContent += ' The entered dispatch allowance exceeds that cap by ' + count(withinEnteredLimits.dispatchUnitsAboveCap) + '.';
   }

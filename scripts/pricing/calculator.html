@@ -462,10 +462,10 @@ footer p+p { margin-top:9px }
 <p id="freeSpend" class="muted" style="margin-top:10px"></p>
 <details>
 <summary>How many extra bank logins can this cohort fund?</summary>
-<p class="muted" style="margin-top:8px">Holds the household count and call limit fixed. Costs include legacy and pending logins. Enter limits for future Items and dispatches to compare against the cash budget.</p>
-<label for="freeRemainingItemCapacity">Remaining provider Item capacity
+<p class="muted" style="margin-top:8px">Hold the household count and call limit fixed. Include earlier and pending logins. Budget for one possible charge per request. A new bank connection normally uses two requests. Interruptions and outstanding work can reduce capacity.</p>
+<label for="freeRemainingItemCapacity">Remaining provider capacity for billed logins
 <input id="freeRemainingItemCapacity" type="number" min="0" max="1000000000" step="1" autocomplete="off"></label>
-<label for="freeDispatchUnitsCap">Remaining lifetime dispatch allowance
+<label for="freeDispatchUnitsCap">Remaining lifetime requests
 <input id="freeDispatchUnitsCap" type="number" min="0" max="1000000000" step="1" autocomplete="off"></label>
 <p id="freeBankCapacityError" role="alert"></p>
 <div id="freeBankCapacityResults" class="note" aria-live="polite">
