@@ -947,14 +947,15 @@ The following thresholds apply to introducing or expanding paid services.
    forecast margins to hold at each month's observed adoption and earned
    service time, with full connection costs for partial subscribers. Fund
    existing obligations. Match acquisition expense to observed paid starts.
+   Check replacements against the prior paid headcount for each month.
    Compare invoices, service costs, cadence mix,
    realized revenue and gross deductions to the forecast. Compare household
    retention, conversion, support time, store proceeds,
    API costs and cash spending to the model. Reconcile operating cash for both
-   months. Fund at least the [largest observed cash draw](../PRICING_ACTUALS.md#compare-reconciled-cash-draw)
-   for either month or both together, in addition to meeting the modeled
-   reserve threshold. Use the higher requirement and check payment dates
-   within each month. Match monthly and annual revenue
+   months. Fund the higher of the modeled reserve and the
+   [largest draw between payouts](../PRICING_ACTUALS.md#compare-reconciled-cash-draw).
+   Use dated daily totals to distinguish early bills from later payouts.
+   Match monthly and annual revenue
    to the service delivered in each month. Keep cash from annual prepayments
    separate from earned revenue. Check annual renewals separately
    when due. Recheck after any provider, price, feature

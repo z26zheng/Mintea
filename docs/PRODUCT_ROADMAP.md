@@ -47,6 +47,8 @@ Check [which households switch to web](roadmap/P14-pricing.md#which-subscribers-
 At $100 in example monthly web costs, a 50% web share could gain $75.86
 or lose $56.53 per month depending on the store mix left behind. Measure
 refunds, acquisition costs and turnover separately before offering a discount.
+Fund the costlier whole-household split, and check that the reserve also
+covers a full cohort that stays in the stores.
 
 Before selling Connect, [fund uncertain bank charges](roadmap/P14-pricing.md#fund-new-bank-connections).
 Verify both logins can be completed and confirm the cost of starting and
