@@ -3,20 +3,20 @@ import { Platform, ScrollView, Text, View } from 'react-native';
 import { useIsFocused, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAuthSessionMissingError } from '@supabase/supabase-js';
-import { deleteAccount, previewAccountDeletion, queryKeys, type DeleteAccountPreview, type ProfileRow } from '@mintea/core';
+import { deleteAccount, previewAccountDeletion, queryKeys, recoverDevicePlanSaving, type DeleteAccountPreview, type ProfileRow } from '@mintea/core';
 
 import { RequireAuth } from '../../components/RequireAuth';
 import { Switch } from '../../components/Switch';
 import { settingsAccountDeletionKey } from '../../components/settings/settingsMutations';
 import { Button, Card, ErrorNotice, Field, ModalHeader, Screen } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
-import { canConfirmDeletion, deletionBlocked, deletionScopeMatches } from '../../lib/deletionReview';
+import { canConfirmDeletion, deletionBlocked, deletionScopeMatches, isDeletionStatus } from '../../lib/deletionReview';
 import { withRequestDeadline } from '../../lib/requestDeadline';
 import { useRouteModal } from '../../lib/routeModal';
 import { useDismiss } from '../../lib/useDismiss';
 import {
-  beginDevicePlanRemoval, clearUnconfirmedDeviceRemoval, getUnconfirmedDeviceRemovalGeneration,
-  hasUnconfirmedDeviceRemoval, readDevicePlanCleanup, rememberDevicePlanCleanup, removeDevicePlans,
+  beginDevicePlanRemoval, clearUnconfirmedDeviceRemoval, finishDevicePlanRemoval, getUnconfirmedDeviceRemovalGeneration,
+  hasUnconfirmedDeviceRemoval, readDevicePlanCleanup, rememberDevicePlanCleanup, removeDevicePlans, restoreDevicePlanPause,
 } from '../../lib/usePlanningWorkspace';
 
 type DeletionStatus = 'preparing' | 'not-sent' | 'pending' | 'unconfirmed' | 'deleted';
@@ -80,7 +80,7 @@ export default function DeleteAccountRoute() {
     clearDeviceDeletion={() => setDeviceDeletion(null)} /></RequireAuth>;
 }
 
-type DeletionReviewResult = { preview: DeleteAccountPreview };
+type DeletionReviewResult = { preview: DeleteAccountPreview; pauseUnreadable: boolean };
 type CleanupChoice = 'after' | 'before' | 'unverified';
 type Confirmation = { review: DeletionReviewResult; text: string; cleanup: CleanupChoice };
 type CompletedDeletion = {
@@ -121,6 +121,7 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
   const reviewKey = ['deletion-review', user, useId()] as const;
   const active = useRef(false);
   const submitting = useRef(false);
+  const checkingStatus = useRef(false);
   const refreshAfterPlan = useRef(false);
   const cleanupStarted = useRef(false);
   const plansCleared = useRef(false);
@@ -130,6 +131,8 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
   const [confirmation, setRenderedConfirmation] = useState<Confirmation | null>(null);
   const [completed, setCompleted] = useState<CompletedDeletion | null>(null);
   const [removedDeviceCopies, setRemovedDeviceCopies] = useState(false);
+  const [statusError, setStatusError] = useState(false);
+  const [statusPending, setStatusPending] = useState(false);
   const [finishError, setFinishError] = useState<'plans' | 'session' | null>(null);
   const [finishing, setFinishing] = useState(false);
 
@@ -159,7 +162,11 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
 
   const review = useQuery({
     queryKey: reviewKey,
-    queryFn: async (): Promise<DeletionReviewResult> => ({ preview: await readPreview(await deletionCredential()) }),
+    queryFn: async (): Promise<DeletionReviewResult> => {
+      const pauseUnreadable = Platform.OS !== 'web' && !!user &&
+        await restoreDevicePlanPause(user).then(() => false, () => true);
+      return { preview: await readPreview(await deletionCredential()), pauseUnreadable };
+    },
     enabled: Boolean(user && !completed),
     // A refetch creates a new review even when its server revision is unchanged.
     structuralSharing: false,
@@ -205,7 +212,8 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
   }
 
   async function finish(deletion: CompletedDeletion, clearPlans = true) {
-    if (cleanupStarted.current || (!sameSessionScope() && currentAuth.current.signedIn)) return;
+    // The owner of a pause marker is fixed before dispatch, even if a new reader signs in.
+    if (cleanupStarted.current || (!deletion.deviceCopiesRemoved && !sameSessionScope() && currentAuth.current.signedIn)) return;
     cleanupStarted.current = true;
     if (sameSessionScope()) {
       setFinishing(true);
@@ -214,9 +222,11 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
     try {
       // The deletion response identifies the owner of these keys. An SDK
       // refresh can sign out the deleted account before the screen can retry.
-      if (clearPlans && !plansCleared.current && !deletion.deviceCopiesRemoved) {
+      if (clearPlans && !plansCleared.current) {
         try {
-          await withRequestDeadline(() => removeDevicePlans(deletion.userId, deletion.householdId, queries),
+          await withRequestDeadline(() => deletion.deviceCopiesRemoved
+            ? finishDevicePlanRemoval(deletion.userId)
+            : removeDevicePlans(deletion.userId, deletion.householdId, queries),
             'Saved plan cleanup could not be confirmed.', 10_000);
           plansCleared.current = true;
           deletion.report?.('deleted', true);
@@ -288,6 +298,7 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
           await withRequestDeadline(() => rememberDevicePlanCleanup(user, householdId),
             'Could not save the cleanup details for this device.', 3_000).catch(() => {});
         }
+        if (deviceRemoval) await deviceRemoval.prepareDispatch(() => requireCurrentReview(reviewed));
         await deletionCredential();
         requireCurrentReview(reviewed);
 
@@ -334,7 +345,7 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
   const cleanupUnconfirmed = Platform.OS !== 'web' && !!user && hasUnconfirmedDeviceRemoval(user);
 
   function editConfirmation(text: string, cleanup: CleanupChoice, choiceChanged = false) {
-    if (!active.current || !sameSessionScope() || submitting.current || busy || !review.data ||
+    if (!active.current || !sameSessionScope() || submitting.current || checkingStatus.current || busy || !review.data ||
         !review.isSuccess || review.isFetching || inputVersion.current !== renderedInputVersion ||
         queries.getQueryData(reviewKey) !== review.data || (cleanup === 'unverified' && !needsCleanupDecision)) return;
     // Accept successive native keystrokes in one render. Changing the choice
@@ -344,7 +355,7 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
   }
 
   function confirmDeletion() {
-    if (!active.current || !sameSessionScope() || submitting.current || !confirmation || currentConfirmation.current !== confirmation ||
+    if (!active.current || !sameSessionScope() || submitting.current || checkingStatus.current || !confirmation || currentConfirmation.current !== confirmation ||
         confirmation.review !== review.data ||
         review.isFetching || !review.isSuccess || !canConfirmDeletion(preview, confirmationText, resumeOnly) ||
         confirmation.cleanup !== choice || (choice === 'unverified' && !needsCleanupDecision)) return;
@@ -354,23 +365,50 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
   }
 
   async function checkDeletionStatus() {
-    if (!user || !active.current || !sameSessionScope() || busy || submitting.current || review.isFetching) return;
+    if (!user || !active.current || !sameSessionScope() || busy || submitting.current || checkingStatus.current || review.isFetching) return;
+    checkingStatus.current = true;
+    setStatusPending(true);
     const generation = getUnconfirmedDeviceRemovalGeneration(user);
     const previous = review.data;
+    const before = queries.getQueryState<DeletionReviewResult>(reviewKey);
+    const stillCurrent = (state: typeof before) => sameSessionScope() && active.current && !submitting.current &&
+      queries.getQueryState(reviewKey) === state;
     setConfirmation(null);
-    await review.refetch();
-    const state = queries.getQueryState<DeletionReviewResult>(reviewKey);
-    if (!sameSessionScope() || !active.current || submitting.current || state?.fetchStatus !== 'idle' ||
-        state.status !== 'success' || state.isInvalidated || !state.data || state.data === previous ||
-        state.data.preview.inProgress !== false || !canConfirmDeletion(state.data.preview, 'DELETE')) return;
-    // Only a deliberate new server check can resume device saving. A refetch
-    // on error, tab change or sign-out is insufficient.
-    if (generation) {
-      clearUnconfirmedDeviceRemoval(user, generation);
-      if (hasUnconfirmedDeviceRemoval(user)) return;
+    setStatusError(false);
+    try {
+      if (generation) {
+        const recoveryCurrent = () => stillCurrent(before) && getUnconfirmedDeviceRemovalGeneration(user) === generation;
+        const credential = await deletionCredential();
+        if (!recoveryCurrent()) return;
+        const recovery = await withRequestDeadline((signal) => recoverDevicePlanSaving(client, credential, signal), reviewTimeout);
+        await deletionCredential();
+        if (!recoveryCurrent()) return;
+        if (!recovery || !isDeletionStatus(recovery.preview) ||
+            recovery.canResumeDevicePlanSaving !== !recovery.preview.inProgress) {
+          setStatusError(true);
+          return;
+        }
+        queries.setQueryData<DeletionReviewResult>(reviewKey, { preview: recovery.preview, pauseUnreadable: false });
+        if (!recovery.canResumeDevicePlanSaving) return;
+      } else {
+        await review.refetch();
+      }
+      const state = queries.getQueryState<DeletionReviewResult>(reviewKey);
+      if (!stillCurrent(state) || state?.fetchStatus !== 'idle' || state.status !== 'success' || state.isInvalidated ||
+          !state.data || state.data === previous || state.data.pauseUnreadable ||
+          !isDeletionStatus(state.data.preview) || state.data.preview.inProgress) return;
+      if (generation) {
+        await clearUnconfirmedDeviceRemoval(user, generation, () => stillCurrent(state));
+        if (!stillCurrent(state) || hasUnconfirmedDeviceRemoval(user)) return;
+      }
+      remove.reset();
+      clearDeviceDeletion();
+    } catch {
+      if (sameSessionScope() && active.current) setStatusError(true);
+    } finally {
+      checkingStatus.current = false;
+      if (sameSessionScope()) setStatusPending(false);
     }
-    remove.reset();
-    clearDeviceDeletion();
   }
 
   function refreshReview() {
@@ -430,11 +468,15 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
                 <View className="gap-2">
                   <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-700 dark:text-ink-200">
                     {preview?.inProgress ? 'Account deletion is in progress.' : unconfirmedDeletion}
-                    {cleanupUnconfirmed ? ' Saving plans on this device is paused until Mintea can verify the result.' : ''}
+                    {cleanupUnconfirmed ? ' Device plan saving is paused. If deletion hasn’t started, checking status stops earlier requests and lets you save again.' : ''}
                   </Text>
-                  <Button label="Check deletion status" variant="secondary" disabled={busy || review.isFetching}
+                  <Button label="Check deletion status" variant="secondary" disabled={busy || statusPending || review.isFetching}
                     onPress={() => { void checkDeletionStatus(); }} />
                 </View>
+              ) : null}
+              {statusError ? <ErrorNotice message="Device plan saving is still paused. Check deletion status again." /> : null}
+              {review.data?.pauseUnreadable && !review.isFetching ? (
+                <ErrorNotice message="Couldn’t check device plan saving. Unlock your device and try again." onRetry={refreshReview} />
               ) : null}
               {remove.isError ? <ErrorNotice message={remove.error.message} /> : null}
               {review.isFetching ? (
@@ -536,7 +578,7 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
                 <Button label="Cancel" variant="secondary" disabled={busy} onPress={dismiss} />
                 {!review.isError && canConfirmDeletion(preview, 'DELETE', resumeOnly) ? (
                   <Button label={deletionAction} variant="danger" loading={busy}
-                    disabled={busy || review.isFetching || !canConfirmDeletion(preview, confirmationText, resumeOnly)}
+                    disabled={busy || statusPending || review.isFetching || !canConfirmDeletion(preview, confirmationText, resumeOnly)}
                     onPress={confirmDeletion} />
                 ) : null}
               </View>

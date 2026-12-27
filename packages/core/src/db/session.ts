@@ -30,6 +30,11 @@ export const previewAccountDeletion = (client: MinteaClient, accessToken: string
     Authorization: `Bearer ${accessToken}`,
   }, signal);
 
+export const recoverDevicePlanSaving = (client: MinteaClient, accessToken: string, signal?: RequestSignal) =>
+  invokeFunction<{ preview: DeleteAccountPreview; canResumeDevicePlanSaving: boolean }>(
+    client, 'delete-account', { recoverDevicePlanSaving: true }, { Authorization: `Bearer ${accessToken}` }, signal,
+  );
+
 /**
  * Deletes the signed-in user's account after explicit confirmation.
  *

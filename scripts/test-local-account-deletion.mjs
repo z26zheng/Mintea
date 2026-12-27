@@ -41,9 +41,9 @@ const fixtureSql = `
       jsonb_build_object('held', false, 'waiters', 0))
   $$;
 
-  -- Pause the real role edit after its member lock and before the production
-  -- deletion guard locks the household. The trigger itself changes no data.
-  create function public.qa_pause_family_role_change()
+  -- Pause the real role edit after its member lock or deletion preparation
+  -- before it records the request. The trigger itself changes no data.
+  create function public.qa_pause_deletion_write()
   returns trigger language plpgsql security definer set search_path = '' as $$
   begin
     if not (select finished from public.qa_deletion_gate) then
@@ -53,9 +53,11 @@ const fixtureSql = `
   end;
   $$;
   create trigger aaa_qa_pause_family_role_change before update of role on public.household_members
-    for each row when (old.role is distinct from new.role) execute function public.qa_pause_family_role_change();
+    for each row when (old.role is distinct from new.role) execute function public.qa_pause_deletion_write();
+  create trigger aaa_qa_pause_deletion_prepare before insert on public.account_deletion_requests
+    for each row execute function public.qa_pause_deletion_write();
   revoke all on function public.qa_hold_deletion_lock(text, uuid), public.qa_deletion_lock_state(),
-    public.qa_pause_family_role_change(), public.qa_wait_deletion_gate() from public, anon, authenticated;
+    public.qa_pause_deletion_write(), public.qa_wait_deletion_gate() from public, anon, authenticated;
   grant execute on function public.qa_hold_deletion_lock(text, uuid), public.qa_deletion_lock_state(),
     public.qa_wait_deletion_gate() to service_role;
 `;
@@ -65,7 +67,7 @@ function data(result) {
   return result.data;
 }
 
-async function runDeletion({ service, client, readers }, signal) {
+async function runDeletion({ service, client, readers, memberAgain }, signal) {
   const rpc = async (name, args = {}) => data(await service.rpc(name, args));
   const owner = client(readers.owner);
   const member = client(readers.member);
@@ -73,6 +75,7 @@ async function runDeletion({ service, client, readers }, signal) {
   const args = { p_user_id: userId };
   const stale = { blockedReason: 'scope-changed' };
   const review = () => rpc('review_account_deletion', args);
+  const recover = () => rpc('recover_native_account_deletion', args);
   const prepare = (revision) => rpc('prepare_reviewed_account_deletion', { ...args, p_review_revision: revision });
   const finish = () => service.rpc('finish_account_deletion', args);
   const requests = () => service.from('account_deletion_requests').select('*').eq('user_id', userId).then(data);
@@ -149,6 +152,27 @@ async function runDeletion({ service, client, readers }, signal) {
   assert.deepEqual(await requests(), []);
   console.log('Passed stale membership and equal-count account replacement, service-only review and retained Family scope.');
 
+  const otherReader = { p_user_id: readers.outsider.id };
+  for (const signedReader of [member, client(memberAgain), client(readers.outsider), client(null)]) {
+    assert.ok((await signedReader.rpc('recover_native_account_deletion', args)).error);
+  }
+  const otherReview = await rpc('review_account_deletion', otherReader);
+  const delayed = Promise.withResolvers();
+  const delayedPrepare = delayed.promise.then(() => prepare(afterAccount.reviewRevision));
+  const resumed = await recover();
+  delayed.resolve();
+  assert.equal(resumed.canResumeDevicePlanSaving, true);
+  assert.deepEqual(resumed.preview, { ...afterAccount, reviewRevision: resumed.preview.reviewRevision });
+  assert.notEqual(resumed.preview.reviewRevision, afterAccount.reviewRevision);
+  assert.deepEqual(await delayedPrepare, stale);
+  assert.deepEqual(await requests(), []);
+  assert.deepEqual(await rpc('review_account_deletion', otherReader), otherReview);
+  const fresh = (await recover()).preview;
+  assert.notEqual(fresh.reviewRevision, resumed.preview.reviewRevision);
+  assert.deepEqual(await prepare(resumed.preview.reviewRevision), stale);
+  assert.deepEqual(fresh, await review());
+  console.log('Passed fenced recovery before preparation, delayed stale confirmations and isolation across signed readers.');
+
   const lockState = () => rpc('qa_deletion_lock_state');
   async function waitForLock(condition, message) {
     const deadline = Date.now() + 1800;
@@ -180,20 +204,21 @@ async function runDeletion({ service, client, readers }, signal) {
   for (const [kind, id] of competingRows) {
     const { holder } = await holdRow(kind, id, async () => {
       const start = performance.now();
-      assert.deepEqual(await prepare(afterAccount.reviewRevision), stale);
+      assert.deepEqual(await prepare(fresh.reviewRevision), stale);
       assert.ok(performance.now() - start < 1500, `Preparation waited on the ${kind} lock instead of returning promptly`);
       assert.ok((await lockState()).held, `Preparation returned while the ${kind} lock was held`);
       assert.deepEqual(await requests(), []);
     });
     data(holder);
   }
-  const concurrent = await Promise.all([prepare(afterAccount.reviewRevision), prepare(afterAccount.reviewRevision)]);
+  const concurrent = await Promise.all([prepare(fresh.reviewRevision), prepare(fresh.reviewRevision)]);
   assert.equal(concurrent.filter(({ blockedReason }) => blockedReason === 'scope-changed').length, 1);
   assert.deepEqual(concurrent.find(({ blockedReason }) => blockedReason === null), { blockedReason: null, itemIds: connections });
   assert.equal((await requests()).length, 1);
   console.log('Passed four live row-lock conflicts and simultaneous confirmation with one request committed.');
 
   const pending = await review();
+  assert.deepEqual(await recover(), { canResumeDevicePlanSaving: false, preview: pending });
   const acknowledge = (id) => rpc('record_account_deletion_disconnect', { ...args, p_item_id: id });
   await Promise.all([acknowledge(connections[0]), acknowledge(connections[0])]);
   assert.equal((await finish()).error?.code, '55000');
@@ -251,7 +276,10 @@ async function runDeletion({ service, client, readers }, signal) {
   console.log('Passed retryable finish contention against the real Family role edit and four held rows without partial changes.');
   const expected = { outcome: 'left-household', connectionsRemoved: 2 };
   for (const result of await Promise.all([finish(), finish()])) assert.deepEqual(data(result), expected);
-  assert.deepEqual(await prepare((await review()).reviewRevision), { blockedReason: null, itemIds: [] });
+  const authOnly = await review();
+  assert.equal(authOnly.inProgress, true);
+  assert.deepEqual(await recover(), { canResumeDevicePlanSaving: false, preview: authOnly });
+  assert.deepEqual(await prepare(authOnly.reviewRevision), { blockedReason: null, itemIds: [] });
   assert.deepEqual(data(await finish()), expected);
   assert.ok((await requests())[0].database_completed_at);
   assert.deepEqual(data(await service.from('profiles').select('id').eq('id', userId)), []);
@@ -270,12 +298,21 @@ async function runDeletion({ service, client, readers }, signal) {
   assert.equal(data(await owner.from('recurring_bill_plans').select('name').eq('id', trackedBill.id).single()).name, subscription.name);
   console.log('Passed interrupted cleanup, duplicate acknowledgement, concurrent finish and Auth-only retry with surviving household records.');
 
-  const solo = { p_user_id: readers.outsider.id };
+  const solo = otherReader;
   const soloHome = (await profile(client(readers.outsider), readers.outsider.id)).household_id;
   const soloReview = await rpc('review_account_deletion', solo);
   assert.equal(soloReview.outcome, 'household-deleted');
-  assert.deepEqual(await rpc('prepare_reviewed_account_deletion', { ...solo, p_review_revision: soloReview.reviewRevision }),
-    { blockedReason: null, itemIds: [] });
+  assert.deepEqual(soloReview, otherReview);
+  const preparing = await withHeldLock('account deletion preparation',
+    () => service.rpc('prepare_reviewed_account_deletion', { ...solo, p_review_revision: soloReview.reviewRevision }),
+    async () => {
+      assert.equal((await rpc('review_account_deletion', solo)).inProgress, false);
+      assert.equal((await service.rpc('recover_native_account_deletion', solo)).error?.code, '55P03');
+    });
+  assert.deepEqual(data(preparing.holder), { blockedReason: null, itemIds: [] });
+  const soloPending = await rpc('review_account_deletion', solo);
+  assert.equal(soloPending.inProgress, true);
+  assert.deepEqual(await rpc('recover_native_account_deletion', solo), { canResumeDevicePlanSaving: false, preview: soloPending });
   assert.deepEqual(await rpc('finish_account_deletion', solo), { outcome: 'household-deleted', connectionsRemoved: 0 });
   assert.deepEqual(data(await service.from('households').select('id').eq('id', soloHome)), []);
   assert.equal((await profile(owner, readers.owner.id)).household_id, home);

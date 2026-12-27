@@ -562,6 +562,10 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const bankStatement = source?.bankStatement;
   const fileStatement = bankStatement?.format === 'simplefin' ? undefined : bankStatement;
   const appleCard = bankStatement?.format === 'apple-card' ? bankStatement : undefined;
+  const transferProblems = useMemo(() => source?.transferLines?.map((line) => ({
+    line, reason: 'The bank marked this row as a transfer. It stays out of the import.',
+  })) ?? [], [source?.transferLines]);
+  const transfersOnly = transferProblems.length > 0 && source?.grid.length === 1;
   const statementAccountType = fileStatement?.accountType === 'credit-card' ? 'credit' : 'depository';
   const bankAccountLabel = bridge ? 'manual bank account or card' : bankStatement?.accountType === 'credit-card' ? 'credit card' : 'bank account';
   const importable = bridge ? bridgeDestinations.filter(({ currency }) => currency === bridge.account.currency) : destinations.eligible;
@@ -699,12 +703,14 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const statement = useMemo(() => {
     if (!source || columnError || (!sourceConfirmed && !appleSelectionKey)) return null;
     const parsed = buildImportRows(source.grid, columns, parseOptions);
+    if (transferProblems.length) return { ...parsed,
+      problems: [...parsed.problems, ...transferProblems].sort((a, b) => a.line - b.line) };
     if (!appleCard) return parsed;
     return { ...parsed, rows: parsed.rows.map((row) => ({
       ...row, transactionDate: appleCard.transactionDates.get(row.line),
       ...(appleCard.paymentLines.has(row.line) ? { transferCandidate: true } : {}),
     })) };
-  }, [source, columnError, sourceConfirmed, columns, parseOptions, appleCard, appleSelectionKey]);
+  }, [source, columnError, sourceConfirmed, columns, parseOptions, appleCard, appleSelectionKey, transferProblems]);
   const limitExceeded = (statement?.rows.length ?? 0) > CSV_IMPORT_ROW_LIMIT;
   const selectedStatement = useMemo(() => {
     if (!statement || !appleExcluded?.size) return statement;
@@ -783,7 +789,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     : descriptionChoice === 'skip-rows' && !parsed?.rows.length ? 'No rows left to preview. Choose another file or review the descriptions.'
     : null;
   let statementNextStep: string | undefined;
-  if (source && !bridge && !plan && !profileUnavailable) {
+  if (source && !bridge && !plan && !profileUnavailable && !transfersOnly) {
     if (multiSource && !sourceConfirmed) {
       statementNextStep = 'Choose a source account from this file to continue.';
     } else if (!selected && canChooseDestination) {
@@ -1450,9 +1456,12 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       let headerLine: number | undefined;
       if (picked.format) {
         const parseStatement = picked.format === 'camt' ? parseCamtStatement : parseOfxStatement;
-        const { grid, lines, currency, accountType } = parseStatement(picked.text, CSV_IMPORT_ROW_LIMIT);
+        const statement = parseStatement(picked.text, CSV_IMPORT_ROW_LIMIT);
+        const { grid, lines, currency, accountType } = statement;
         if (!isManualAccountCurrency(currency)) throw new Error('This statement uses an unsupported currency. Import requires two decimal places.');
-        file = { grid, lines, delimiter: ',', bankStatement: { format: picked.format, currency, accountType } };
+        const transferLines = 'transferLines' in statement ? statement.transferLines : undefined;
+        file = { grid, lines, delimiter: ',', bankStatement: { format: picked.format, currency, accountType },
+          ...(transferLines?.length ? { transferLines } : {}) };
       } else {
         const csv = parseTransactionCsvForReview(picked.text);
         headerLine = csv.headerLine;
@@ -1472,7 +1481,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
           };
         } else file = csv;
       }
-      if (file.grid.length < 2) throw new Error('The file needs a header and at least one transaction.');
+      if (file.grid.length < 2 && !file.transferLines?.length) throw new Error('The file needs a header and at least one transaction.');
       const name = file.bankStatement?.format === 'apple-card' ? 'Apple Card' : picked.name;
       if (headerLine) {
         // The candidate retains the normalized table only. Do not replace a
@@ -1587,6 +1596,29 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         exit.confirmReset(() => { if (liveBridge.current === bridge.snapshot) clearBridge(false); });
       }} />
   ) : null;
+  const excludedTransfers = transferProblems.length;
+  const transferNotice = excludedTransfers ? (
+    <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-950" accessibilityLiveRegion="polite" aria-live="polite">
+      <Text className={detailText}>
+        {`${excludedTransfers.toLocaleString()} ${excludedTransfers === 1 ? 'bank-marked transfer is' : 'bank-marked transfers are'} excluded.${transfersOnly ? ' This file has no other transactions to preview.' : ''}`}
+      </Text>
+      <Text className={detailText}>
+        Check both accounts in Activity. If neither entry is already recorded and both are manual accounts you own in the same currency,
+        use Add activity and choose Transfer.
+      </Text>
+      <Button label="Review activity" variant="secondary" className="self-start" disabled={exitBusy || profileUnavailable} onPress={() => {
+        const current = () => {
+          const access = monitor.getSnapshot();
+          return !profileUnavailable && currentReview.current === reviewAttempt && navigation.isFocused() && isCurrentSession() &&
+            access.status === 'ready' && access.revision === revision;
+        };
+        if (!exitBusy && !activeRequest.current && current()) exit.confirmExit(() => {
+          if (current()) router.dismissTo({ pathname: '/(tabs)/transactions', params: { resetFilters: '1' } });
+        });
+      }} />
+    </View>
+  ) : null;
+  const otherSkipped = Math.max(0, (done?.outcome.skipped ?? 0) - excludedTransfers);
 
   if (headerReview) {
     const { line, file } = headerReview;
@@ -1691,10 +1723,11 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   until the bank activity posts or the waiting period shown in the preview has passed.
                 </Text>
               ) : null}
-              {done.outcome.possible || done.outcome.skipped ? <Text className={detailText}>
+              {done.outcome.possible || otherSkipped ? <Text className={detailText}>
                 {done.outcome.possible ? `${done.outcome.possible.toLocaleString()} possible ${done.outcome.possible === 1 ? 'match' : 'matches'} still excluded. ` : ''}
-                {done.outcome.skipped ? `${done.outcome.skipped.toLocaleString()} unreadable or ineligible ${done.outcome.skipped === 1 ? 'row' : 'rows'} skipped.` : ''}
+                {otherSkipped ? `${otherSkipped.toLocaleString()} unreadable or ineligible ${otherSkipped === 1 ? 'row' : 'rows'} skipped.` : ''}
               </Text> : null}
+              {transferNotice}
               {done.scope.appleSkipped ? <Text className={detailText}>
                 {`${done.scope.appleSkipped.toLocaleString()} ${done.scope.appleSkipped === 1 ? 'row' : 'rows'} skipped before matching.`}
               </Text> : null}
@@ -1730,6 +1763,10 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   {statementNextStep ? (
                     <Text role="status" accessibilityLiveRegion="polite" className={detailText}>{statementNextStep}</Text>
                   ) : null}
+                  {transferNotice}
+                  {transfersOnly ? <ImportPreview key={source?.revision} rows={[]} skipped={transferProblems} plan={null}
+                    approvedRows={[]} overrides={[]} currency={fileStatement?.currency} bankStatement simplefin={false}
+                    busy={busy} /> : null}
                   {bridgeActions ?? <Button ref={pickerFocus} label={source ? 'Choose another file' : 'Choose statement file'} variant={source ? 'secondary' : 'primary'} onPress={chooseFile} loading={choosingFile} disabled={run.isPending || bridgeBusy} />}
                   {!source ? <SimplefinConnection disabled={!!bridgeEditor || exitBusy || profileUnavailable || !!exit.confirmation}
                     headingRef={simplefinHeading} openOnArrival={openSimplefinOnArrival}
@@ -1739,7 +1776,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                       bridgeAccessIsCurrent() && addManualAccount(opener, preview)}
                     onBusyChange={setBridgeBusy} onChoose={chooseBridgeAccount} /> : null}
                 </Card>
-                <Card className="min-w-0 gap-4 p-5 lg:flex-1">
+                {!transfersOnly ? <Card className="min-w-0 gap-4 p-5 lg:flex-1">
                   <View className="flex-row items-start gap-3">
                     <IconBadge name="wallet-outline" size={38} />
                     <View className="min-w-0 flex-1">
@@ -1751,6 +1788,12 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   </View>
                   {bridge && selected?.visibility === 'family' ? (
                     <Text className={detailText}>Family members with account access will see the transactions you import.</Text>
+                  ) : null}
+                  {source && !bridge && !appleCard && selected && !selected.is_manual &&
+                    !accounts.isError && !accounts.isPaused && !destinations.scopeChanged ? (
+                    <Text className={detailText}>{selected.owner_user_id === readerId
+                      ? 'Refresh this linked account before importing. If the bank adds a second copy later, open Import transactions and choose Review overlaps.'
+                      : 'This account syncs with a bank. Ask the owner to refresh it before importing and check for duplicates after the next sync.'}</Text>
                   ) : null}
                   {accounts.isPaused ? (
                     <Text className={detailText}>Connect to verify the destination account before previewing.</Text>
@@ -1803,7 +1846,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                       </Text>
                     </Pressable>
                   ) : null}
-                </Card>
+                </Card> : null}
               </View>
 
               {Platform.OS === 'ios' && walletZone && !source && !headerReview && !postingId && !bridgeEditor &&
@@ -1812,7 +1855,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   timeZone={walletZone} isAccessCurrent={bridgeAccessIsCurrent}
                   disabled={busy || exitBusy || !!exit.confirmation} />
               ) : null}
-              {source && !multiSource ? (
+              {source && !multiSource && !transfersOnly ? (
                 <Card className="gap-3 p-5">
                   <SectionHeading title={appleCard ? 'Apple Card statement' : 'Source account'} detail={appleCard
                     ? 'Check the totals for the whole file. Mintea posts on the clearing date, checks both dates for matches, and leaves out the Purchased By column.'
@@ -2385,7 +2428,7 @@ function ImportPreview({
   simplefin: boolean;
   appleCard?: AppleCardReview | undefined;
   rows: ParsedRow[]; skipped: RowProblem[]; unassigned?: RowProblem[]; plan: ImportPlan | null; approvedRows: ParsedRow[];
-  overrides: number[]; currency: string | undefined; busy: boolean; onOverride: (line: number) => void;
+  overrides: number[]; currency: string | undefined; busy: boolean; onOverride?: (line: number) => void;
   categories?: ReadonlyMap<number, string> | undefined;
   sourceNumber?: string;
 }) {
@@ -2497,7 +2540,7 @@ function ImportPreview({
                       accessibilityState={{ checked: selected.has(row.line), disabled: busy }} disabled={busy}
                       accessibilityLabel={`Include possible match on line ${row.line}`}
                       className="min-h-11 w-full justify-center rounded-lg px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500"
-                      onPress={() => onOverride(row.line)}>
+                      onPress={() => onOverride?.(row.line)}>
                       <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">
                         {selected.has(row.line) ? '✓ Included · Undo' : 'Include as a separate transaction'}
                       </Text>

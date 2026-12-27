@@ -19,7 +19,7 @@ import {
 
 export { checkProductionClientTarget };
 
-const vercelPublicSettings = [
+export const vercelPublicSettings = [
   'EXPO_PUBLIC_SUPABASE_URL',
   'EXPO_PUBLIC_SUPABASE_ANON_KEY',
   'EXPO_PUBLIC_MINTEA_SITE_URL',
@@ -166,6 +166,13 @@ function productionWebConfig(env, storeWeb) {
     throw new Error('Set EXPO_PUBLIC_MINTEA_PUBLISHER_NAME and EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL together to a valid public publisher name and support email.');
   }
   return { origin: store?.origin ?? publishedMinteaOrigin(env.EXPO_PUBLIC_MINTEA_SITE_URL ?? ''), webOrigin, contact };
+}
+
+export function checkProductionWebSettings(env) {
+  const storeWeb = isStoreBuild(env);
+  checkProductionClientTarget(env);
+  if (!storeWeb) checkProductionWebsite(env, env);
+  productionWebConfig(env, storeWeb);
 }
 
 function baselineStylesheet(attributes) {

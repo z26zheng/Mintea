@@ -187,7 +187,8 @@ const unpostedTypes = new Set(['PENDING', 'AUTHORIZED', 'AUTHORISED', 'HOLD', 'P
   'CANCELED', 'CANCELLED', 'DECLINED', 'FAILED', 'UNPOSTED', 'PREAUTHORIZED', 'PREAUTHORISED', 'REVERSED', 'REVERSAL']);
 
 function verifyPosted(transaction: Element) {
-  if (unpostedTypes.has(field(transaction, 'TRNTYPE').toUpperCase())) throw unsupported();
+  const type = field(transaction, 'TRNTYPE').toUpperCase();
+  if (unpostedTypes.has(type)) throw unsupported();
   for (const name of ['TRNSTATUS', 'TXNSTATUS', 'TRANSACTIONSTATUS']) {
     if (child(transaction, name) && !postedStatuses.has(field(transaction, name).toUpperCase())) throw unsupported();
   }
@@ -196,6 +197,7 @@ function verifyPosted(transaction: Element) {
   }
   const status = child(transaction, 'STATUS');
   if (status && !postedStatuses.has(status.value.toUpperCase())) throw unsupported();
+  return type;
 }
 
 function postedDate(value: string) {
@@ -262,6 +264,8 @@ export function parseOfxStatement(text: string, rowLimit: number) {
   const ids = new Set<string>();
   const grid = [['Date', 'Description', 'Amount', 'Currency', 'Original description']];
   const lines = [1];
+  const transferLines: number[] = [];
+  let lastLine = 1;
   for (const transaction of list.children) {
     if (transaction.name === 'DTSTART' || transaction.name === 'DTEND') {
       if (transaction.children.length) throw malformed();
@@ -269,24 +273,32 @@ export function parseOfxStatement(text: string, rowLimit: number) {
       continue;
     }
     if (transaction.name !== 'STMTTRN') throw malformed();
-    verifyPosted(transaction);
+    const type = verifyPosted(transaction);
     if (transaction.children.some(({ name }) => ['CORRECTFITID', 'CORRECTACTION', 'REVERSALFITID', 'CURRENCY'].includes(name))) throw unsupported();
     const id = field(transaction, 'FITID');
     const payee = child(transaction, 'PAYEE');
     const name = field(transaction, 'NAME') || (payee && field(payee, 'NAME')) || '';
     const memo = field(transaction, 'MEMO');
-    if (!id || id.length > 255 || ids.has(id) || (!name && !memo) || name.length > 1024 || memo.length > 4096) throw malformed();
+    if (!id || id.length > 255 || ids.has(id) || name.length > 1024 || memo.length > 4096) throw malformed();
     ids.add(id);
     const date = postedDate(field(transaction, 'DTPOSTED'));
     const amount = signedAmount(field(transaction, 'TRNAMT'));
+    lastLine = Math.max(transaction.line, lastLine + 1);
+    // A statement describes this account's side of the transfer. It cannot
+    // establish the other Mintea account or whether its entry already exists.
+    if (type === 'XFER' || child(transaction, 'BANKACCTTO') || child(transaction, 'CCACCTTO')) {
+      transferLines.push(lastLine);
+      continue;
+    }
+    if (!name && !memo) throw malformed();
     const description = redact(name || memo);
     const memoText = name && memo ? redact(memo) : '';
     // The matcher prefers the original description. A generic bank memo
     // must not erase the payee when comparing equal amounts on the same day.
     const original = memoText && memoText !== description ? `${description} · ${memoText}` : '';
     grid.push([date, description, amount, currency, original]);
-    lines.push(Math.max(transaction.line, lines.at(-1)! + 1));
+    lines.push(lastLine);
   }
-  if (grid.length === 1) throw new Error('There are no posted transactions in this statement. Export a date range with activity.');
-  return { grid, lines, currency, accountType } as const;
+  if (!ids.size) throw new Error('There are no posted transactions in this statement. Export a date range with activity.');
+  return { grid, lines, currency, accountType, transferLines } as const;
 }

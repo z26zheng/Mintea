@@ -13,6 +13,62 @@ The baseline passed both workspace typechecks and 297 tests. A local staging ins
 Unless stated otherwise, these results came from synthetic fixtures in a local
 development environment. Hosted release checks remain separate.
 
+### Switching accounts and recovering a budget
+
+In a 320-pixel browser, saving the first monthly cap during an outage in
+the spending query hid the cap and showed a technical error. After the
+fix, the saved $1,750 limit remained visible at 320, 390 and 667 pixels.
+Reopening the editor showed $1,750.00. Closing it returned keyboard
+focus to **Edit monthly cap**. Spending stayed unavailable until retry.
+
+The public walkthrough reduced the budget amount from $868.32 to
+$781.90 and bills from $1,935.98 to $1,920.99. Undo restored each
+starting value. At 390 pixels and twice the usual text size, the
+recovery and confirmation links stayed separate. Opening recovery
+focused the heading.
+
+On a phone, Overview now spells out **Add transaction** instead of
+**Add**. In Chrome at 320 and 390 pixels, it remained readable at
+default and doubled text size. More kept **Profile & sign out**,
+**Alerts** and Search above Bills and Plan. Signing out in a narrow
+window cleared the previous reader at all three widths. The second
+reader could sign in and out independently.
+
+In **Add manual account** at 320 pixels and double-size text, the
+balance picker split “Overdrawn” across two lines. After the fix, the
+two choices stacked at 320 and 390 pixels. They fit side by side at
+667 pixels. Tab went from **Overdrawn balance** to the amount, then
+to **Only me**. Signing out in one view closed both open forms in the
+other views and returned all three to sign-in. These checks used a
+fictional account in Chrome. No account was added.
+
+In Weekly review, expanding the bill list focused the first newly
+visible bill. On the month picker, Left Arrow moved from December
+to November without changing the selected month. In Settings, the
+tag color changed from Slate through Mint to Blue, and closing the
+editor restored focus to Tags.
+
+### Statement files and credit Help
+
+Before the fix, a file with a $500 transfer and a $25 purchase offered
+both for import. The importer now lists explicit OFX, QFX and QBO
+transfers under **Skipped**. The focused checks cover files containing
+only transfers, a mix of credits and debits, and switching between
+manual, owned and shared linked destinations. The duplicate review
+leaves the bank posting visible.
+
+One bank deposit posted on December 20 with a December 14 authorization.
+With a matching statement entry on each date, the original review
+suggested hiding the December 20 entry. The database test now requires
+no suggestion for either entry and rejects an outdated hide request.
+Nine generic memos also stopped producing suggestions, including
+**MOBILE CHECK DEPOSIT**. Named deposits and refunds still qualified.
+
+Searching for the exact Help title **Where can I get a free U.S. credit
+report?** previously returned no result. That title and **Get a free US
+credit report** now find the report guide first. These checks concern
+navigation to a public resource. They do not pull a report or a score.
+
 ### First-account and bill review
 
 In Chrome at 320 pixels, two checked consent boxes and a selected charge
@@ -81,11 +137,30 @@ Google sign-in, restoring focus and ignoring a delayed attempt after
 another login. The native deletion tests changed the cleanup choice,
 interrupted the final review after removing local copies and dropped a
 server reply. Only the affected reader's local plan saves pause after an
-unconfirmed device-first attempt. The pause lasts for the current app
-process. A fresh **Check deletion status** result can release that pause
+unconfirmed device-first attempt. That version kept the pause only until
+the app closed. A fresh **Check deletion status** result can release that pause
 when it verifies deletion is no longer in progress. A stale response
 cannot clear a newer attempt. These tests used simulated providers and
 device storage.
+
+The later native client saves a per-reader flag in secure storage before
+sending the request. The flag contains no plan or financial information.
+Versions without the flag cannot recover an earlier interrupted attempt
+after a restart. Simulated cold starts covered an unreadable store,
+a different reader and a stale status result. A regression also showed
+that a last Family owner could stay paused indefinitely. A fresh status
+check now lets that owner save plans again when no deletion is in progress.
+The ownership restriction still prevents account deletion. With the new
+backend, the check also expires an earlier confirmation that has yet
+to start. Once the server has started the request, device saving remains
+paused. Earlier clients only read the status and cannot stop a delayed
+request from starting later.
+
+In statement tests, a credit with a destination account could affect
+income when the file omitted the transfer code. Automatic duplicate
+suggestions could also include a masked memo or a transfer with underscores
+in the description. The updated checks reject these cases. A competing
+pending credit now invalidates an earlier confirmation.
 
 At `074ba64f`, a Release build on an iPhone 17e simulator read $3.49,
 $4.75 and $2.25 from a fictional receipt and again from its saved photo.

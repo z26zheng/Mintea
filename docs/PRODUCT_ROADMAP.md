@@ -39,7 +39,12 @@ account deletion. If the reply is lost, those copies can remain. Turn on
 **Remove device copies first** to clear them before sending the request.
 They stay removed even if account deletion fails. Changing this choice
 clears the typed confirmation. After a lost reply, use **Check deletion
-status**. Signing out alone does not prove deletion.
+status**. If you chose to remove device copies first, the updated app
+remembers that it needs to check even after you restart the phone.
+If deletion has not started, the check stops the old request from
+starting later and lets you save plans again. If it has started, follow
+the recovery steps before saving. Other people who use the phone can still save their plans.
+Signing out alone does not prove deletion.
 
 **Did my scheduled deposit go through?** If the answer to Record or Skip
 didn’t arrive, choose **Check current plan** before leaving the goal.
@@ -59,7 +64,9 @@ go back and add it. [Receipt example](roadmap/P1-smart-transactions.md#categoriz
 narrow phone in the development build, transaction types stack, the full
 date stays beside the calendar control and **Record** and **Save** remain
 reachable. In a narrow account editor, **Save** moves below the title so
-the form still fits. In **More**, Search, Settings and Help use the available width.
+the form still fits. When adding an account, the opening balance and
+privacy choices stack as needed. **Only me** stays selected by default.
+In **More**, Search, Settings and Help use the available width.
 On a wide display, Overview cards follow the height of the card above
 them in each column. The selected control keeps focus as the cards reflow.
 [Browser checks](PRODUCT_REVIEW.md#daily-use-on-small-screens-december-25)
@@ -121,8 +128,16 @@ on the device. It keeps credits and debits separate. The picker stays off
 in ordinary builds pending signed device checks. Automatic Wallet sync
 and a second live bank feed remain open.
 
-**Do I have to connect a bank?** You can use **Skip for now** at the
-top of the setup card on a phone. **Show account setup** stays above
+**What if a deposit appears twice?** First compare the transactions in
+Activity. If the bank posted a second copy, the account owner can use
+[Review overlaps](roadmap/P8-connectivity.md#review-late-bank-postings) to
+compare eligible entries and hide the extra one. Undo restores it.
+If a matching deposit is still pending, wait for the bank to finish
+posting it before you decide which copy to keep.
+
+**Do I have to connect a bank?** Choose **Skip for now** in account
+setup. On phones with larger text, look below the setup card.
+**Show account setup** stays above
 Budget so you can come back. Manual balances and file imports remain available. With a linked
 account and no activity, Home offers **Import transactions**. Check the
 last sync before importing the same dates. When the only account was
@@ -470,7 +485,7 @@ before importing again.
 The [Teller rehearsal](roadmap/P8-connectivity.md) now separates preview,
 confirmation and read-only recovery. It uses fictional responses.
 
-The release contains 275 migrations plus three earlier records on a Family
+The release contains 278 migrations plus three earlier records on a Family
 preview installation. In an earlier rehearsal, a local database restored an encrypted
 22-record Family fixture and upgraded it to 272 records. The local checks
 passed 35 ledger and six account-deletion scenarios. Both preview and

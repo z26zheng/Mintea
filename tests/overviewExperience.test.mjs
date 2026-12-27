@@ -621,7 +621,7 @@ test('Overview and Accounts include file import on first use and remember each o
   let outsideEdges;
   const platform = { OS: 'web' };
   const { Welcome } = loadOverview('Welcome.tsx', {
-    react: { useRef: () => [manual, property, csv][refIndex++], useState: (initial) => initial === 0
+    react: { useId, useRef: () => [manual, property, csv][refIndex++], useState: (initial) => initial === 0
       ? [width, (value) => { width = value; }] : [webTextScale, (value) => { webTextScale = value; }] },
     'expo-router': { useRouter: () => ({ navigate: (route) => routes.push(route) }),
       useNavigation: () => ({ navigate: (route) => routes.push(route) }) },
@@ -712,6 +712,11 @@ test('first-account setup keeps manual and budget actions available while bank a
   const routes = [];
   let retries = 0;
   let windowWidth = 320;
+  let fontScale = 1;
+  const platform = { OS: 'web' };
+  const controls = new Map();
+  const details = new Map();
+  let setupTitle;
   let bankRead = {};
   let bankQuery;
   const requests = [];
@@ -725,7 +730,11 @@ test('first-account setup keeps manual and budget actions available while bank a
   let continued;
   const router = { navigate: (route) => routes.push(route) };
   const bankConnectionsHref = { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } };
-  const ui = { Button: ({ label, onPress }) => { actions.set(label, onPress); return label; },
+  const ui = { Button: (props) => {
+    controls.set(props.label, props);
+    actions.set(props.label, props.onPress);
+    return props.label;
+  },
     Card: pass, Screen: pass, IconBadge: empty };
   const Saving = () => createElement('p', { 'aria-live': 'polite' }, 'Saving your bank connection…');
   const usePlaidExchangeReview = () => ({ review: exchangeReview });
@@ -780,7 +789,12 @@ test('first-account setup keeps manual and budget actions available while bank a
   });
   const { Welcome, AccountSetupCard } = loadOverview('Welcome.tsx', {
     'expo-router': { useRouter: () => router, useNavigation: () => router }, 'react-native': {
-      Platform: { OS: 'web' }, Text: pass, View: pass, useWindowDimensions: () => ({ width: windowWidth, fontScale: 1 }),
+      Platform: platform, View: pass, useWindowDimensions: () => ({ width: windowWidth, fontScale }),
+      Text: ({ children, nativeID, className, 'aria-level': level }) => {
+        if (nativeID) details.set(nativeID, children);
+        if (level === 2) setupTitle = className;
+        return children;
+      },
     },
     'react-native-safe-area-context': { SafeAreaView: pass },
     '../../lib/routeModal': { useRouteModal: () => (route) => routes.push(route) },
@@ -872,25 +886,48 @@ test('first-account setup keeps manual and budget actions available while bank a
   const renderSetup = (read, recoveryAction) => {
     bankRead = read;
     draftSlot = 0;
+    controls.clear();
+    details.clear();
     return renderToStaticMarkup(createElement(AccountSetupCard, {
       householdId: 'home', onSkip: () => { skipped++; },
       firstAccount: !recoveryAction, recoveryAction,
     }));
   };
-  for (const width of [320, 390]) {
+  for (const [width, scale] of [[320, 1], [390, 1], [320, 2], [390, 2]]) {
     windowWidth = width;
-    const phone = renderSetup({ data: [], isSuccess: true });
-    assert.match(phone, /Add your first account.*Skip for now.*Add manual account.*Import statements.*Optional.*Connect a bank with Plaid.*Add real estate/);
+    fontScale = scale;
+    const phone = renderSetup(ready);
+    assert.match(phone, /Account setup.*Add manual accountStart with a balance\..*Import statementsBring in transactions from a file\..*Optional.*Connect a bank with Plaid/);
+    assert.match(setupTitle, /text-lg leading-6/);
+    assert.equal(phone.indexOf('Skip for now') < phone.indexOf('Add manual account'), scale === 1);
+    for (const [label, description] of [['Add manual account', 'Start with a balance.'], ['Import statements', 'Bring in transactions from a file.']]) {
+      const control = controls.get(label);
+      assert.equal(details.get(control.describedBy), description);
+      assert.match(control.className, /!px-\[12px\]/);
+    }
     for (const action of [/Skip for now/g, /Add manual account/g, /Import statements/g, /Connect a bank with Plaid/g, /Use a different Plaid profile/g]) {
       assert.equal(phone.match(action)?.length, 1);
     }
   }
+  platform.OS = 'ios';
+  renderSetup(ready);
+  assert.equal(controls.get('Add manual account').accessibilityHint, 'Start with a balance.');
+  assert.equal(controls.get('Import statements').accessibilityHint, 'Bring in transactions from a file.');
   actions.get('Skip for now')();
   assert.equal(skipped, 1);
+  platform.OS = 'web';
+  fontScale = 1;
   const recovery = renderSetup({ data: [{ household_id: 'home', owner_user_id: 'self' }], isSuccess: true }, 'Review removed accounts');
-  assert.match(recovery, /Add an account.*Skip for now.*Review removed accounts.*Add manual account.*Import statements.*Review bank connections/);
+  assert.match(recovery, /Account setup.*Skip for now.*Review removed accounts.*Add manual account.*Import statements.*Review bank connections/);
   const retry = renderSetup({ isError: true });
   assert.match(retry, /Skip for now.*Add manual account.*Import statements.*Couldn’t check bank connections.*Retry bank connections/);
+  fontScale = 2;
+  exchangeReview = { phase: 'unconfirmed' };
+  const interrupted = renderSetup(ready);
+  assert.match(interrupted, /Review the interrupted link.*Skip for now/);
+  assert.doesNotMatch(interrupted, /Add manual account|Import statements/);
+  fontScale = 1;
+  exchangeReview = null;
   windowWidth = 1260;
   assert.match(renderSetup({ data: [], isSuccess: true }), /Add manual account.*Import statements.*Connect a bank with Plaid.*Add real estate.*Skip for now/);
 
@@ -1753,8 +1790,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   recurringBills = { data: { accounts: [], tracked: [], upcoming: [], today: reportingDate },
     verifiedScope: { userId: 'reader', householdId: 'home' }, historyStatus: 'ready', hasSavedBillSchedules: true };
   const first = render();
-  assert.match(first, /Overview.*<button data-placement="overview">Search<\/button>.*data-source="dashboard">Profile<\/a>.*Add your first account/);
-  assert.match(first, /Add your first account.*Add manual account.*December budget.*Set your first monthly cap/);
+  assert.match(first, /Overview.*<button data-placement="overview">Search<\/button>.*data-source="dashboard">Profile<\/a>.*Account setup/);
+  assert.match(first, /Account setup.*Add manual account.*December budget.*Set your first monthly cap/);
   actions.get('Set your first monthly cap for December')();
   assert.deepEqual(routes.pop(), { pathname: '/(tabs)/budget', params: { fromOverview: 'starter' } });
   assert.doesNotMatch(first, /Balance chart|Recent activity|December cash flow|Review removed accounts|Open Budget|Weekly review/);
@@ -1850,7 +1887,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const returning = successful({ pages: [{ removals: [{ name: 'Private recovered checking' }] }] });
   reads['recent-manual-account-removals'] = returning;
   const recovery = render();
-  assert.match(recovery, /Add an account.*Review removed accounts.*Add manual account/);
+  assert.match(recovery, /Account setup.*Review removed accounts.*Add manual account/);
   assert.doesNotMatch(recovery, /Private recovered checking|Add your first account/);
   actions.get('Review removed accounts')();
   const reviewRoute = routes.pop();
@@ -1859,7 +1896,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   for (const unconfirmed of [{ isPending: true }, { ...returning, isPaused: true }, { ...returning, isPlaceholderData: true }]) {
     reads['recent-manual-account-removals'] = unconfirmed;
     const pending = render();
-    assert.match(pending, /Add an account.*Add manual account/);
+    assert.match(pending, /Account setup.*Add manual account/);
     assert.doesNotMatch(pending, /Review removed accounts|Private recovered checking/);
   }
   reads['recent-manual-account-removals'] = emptyRemovals;
@@ -1870,27 +1907,27 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.deepEqual(routes.pop(), { pathname: '/(tabs)/budget', params: { fromOverview: '1' } });
   reads.cap = completeCap;
   width = 320;
-  assert.match(render(), /Add your first account.*Skip for now.*Add manual account.*Import statements/);
+  assert.match(render(), /Account setup.*Skip for now.*Add manual account.*Import statements/);
   reads.cap = successful({ cap_cents: 15_000 });
   actions.get('Skip for now')();
   const skipped = render();
-  assert.doesNotMatch(skipped, /Add your first account|Add manual account|Review removed accounts|Set your first monthly cap/);
+  assert.doesNotMatch(skipped, /Account setup|Add manual account|Review removed accounts|Set your first monthly cap/);
   assert.equal(calls.get('recent-manual-account-removals'), false);
   assert.match(skipped, /Show account setup.*December budget.*\$150\.00.*Left under the cap/);
   assert.doesNotMatch(skipped, /Open Budget|Weekly review/);
   assert.equal(focused.at(-1), 'Show account setup');
   actions.get('Show account setup')();
-  assert.match(render(), /Add your first account.*December budget.*\$150\.00/);
-  assert.equal(focused.at(-1), 'Add your first account');
+  assert.match(render(), /Account setup.*December budget.*\$150\.00/);
+  assert.equal(focused.at(-1), 'Account setup');
   width = 390;
   actions.get('Add manual account')();
   assert.deepEqual(routes.pop(), { pathname: '/account/new', params: { recordActivity: '1' } });
   hideDetails = true;
-  assert.doesNotMatch(render(), /\$150\.00|Weekly review/);
+  assert.doesNotMatch(render(), /Account setup|Add manual account|Import statements|\$150\.00|Weekly review/);
   hideDetails = false;
   reads.accounts = { ...successful([]), isPaused: true };
   const paused = render();
-  assert.doesNotMatch(paused, /Add your first account|Review removed accounts|December budget/);
+  assert.doesNotMatch(paused, /Account setup|Review removed accounts|December budget/);
   assert.match(paused, /Search<\/button>.*Reconnect to load your overview/);
 
   const hiddenLedger = account('hidden-cash', { household_id: 'home', owner_user_id: 'reader',

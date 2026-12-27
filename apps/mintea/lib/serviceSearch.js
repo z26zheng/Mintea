@@ -50,7 +50,7 @@ function serviceSearch(text) {
   if (wantsCurrentScore || (subject !== phrase && /^(?:credit scores?|fico score|vantage ?score)$/.test(subject))) return score;
   const reportSubject = lookup.replace(/^(?:where )?(?:review|request|download) /, '')
     .replace(/^(?:free )?copy /, '').replace(/^free | for free$/g, '');
-  if (reportSubject !== phrase && /^credit reports?$/.test(reportSubject)) return report;
+  if (reportSubject !== phrase && /^(?:(?:us|u s) )?credit reports?$/.test(reportSubject)) return report;
   return undefined;
 }
 

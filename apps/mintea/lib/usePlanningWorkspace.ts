@@ -51,6 +51,11 @@ const deviceStorage: PlanStorage = {
   remove: (key) => SecureStore.deleteItemAsync(key, KEYCHAIN_OPTIONS),
 };
 
+// The AbortSignal supplied by React Native may only expose aborted.
+function checkPlanRequest(signal?: AbortSignal) {
+  if (signal?.aborted) throw signal.reason ?? Object.assign(new Error('Plan request cancelled.'), { name: 'AbortError' });
+}
+
 function guardDevicePlanWrites(requireCurrent: () => void): PlanStorage {
   return {
     ...deviceStorage,
@@ -79,6 +84,9 @@ const planningKey = (userId?: string) => ['personal-plans', userId] as const;
 const personalStorageKey = (userId: string) => `mintea.plans.v2.${userId}`;
 const oldStorageKey = (userId: string, householdId: string) => `mintea.plans.v1.${userId}.${householdId}`;
 const pendingCleanupKey = (userId: string) => `mintea.plans.cleanup.${userId}`;
+const devicePauseKey = (userId: string) => `mintea.plans.paused.${userId}`;
+const restoredDevicePauses = new Set<string>();
+const preparedDevicePauses = new Set<string>();
 const householdIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const deviceOperations = new Map<string, Promise<void>>();
 const cleanupMarkerWrites = new Map<string, Promise<void>>();
@@ -88,6 +96,7 @@ const planRemovals = new Map<string, PlanRemoval>();
 const removalListeners = new Set<() => void>();
 const CLEANUP_STORAGE_TIMEOUT_MS = 2_000;
 const CLEANUP_STORAGE_ERROR = 'Saved plan cleanup could not be confirmed.';
+const PAUSE_STORAGE_ERROR = 'Could not check device plan saving. Try again.';
 const PLAN_REMOVAL_ERROR = 'Device plan saving changed. Review your plans again.';
 const SESSION_CHANGED_ERROR = 'Your sign-in changed. Reopen Plan before saving.';
 
@@ -134,6 +143,39 @@ function inDevicePlanOrder<T>(userId: string, operation: () => Promise<T>): Prom
   return result;
 }
 
+async function restoreDevicePauseInOrder(userId: string, signal?: AbortSignal) {
+  checkPlanRequest(signal);
+  if (Platform.OS === 'web' || restoredDevicePauses.has(userId)) return;
+  const stored = await withRequestDeadline(() => deviceStorage.read(devicePauseKey(userId)),
+    PAUSE_STORAGE_ERROR, CLEANUP_STORAGE_TIMEOUT_MS);
+  checkPlanRequest(signal);
+  const removal = planRemovals.get(userId) ?? NO_PLAN_REMOVAL;
+  if (stored !== null && !removal.deleted && !removal.unconfirmed) {
+    setPlanRemoval(userId, { ...removal, unconfirmed: Symbol() });
+  }
+  restoredDevicePauses.add(userId);
+}
+
+export async function restoreDevicePlanPause(userId: string) {
+  if (Platform.OS === 'web' || restoredDevicePauses.has(userId)) return;
+  await withRequestDeadline((signal) => inDevicePlanOrder(userId, () => restoreDevicePauseInOrder(userId, signal)),
+    PAUSE_STORAGE_ERROR, CLEANUP_STORAGE_TIMEOUT_MS);
+}
+
+async function removeDevicePauseInOrder(userId: string, signal?: AbortSignal) {
+  await deviceStorage.remove(devicePauseKey(userId));
+  checkPlanRequest(signal);
+  preparedDevicePauses.delete(userId);
+}
+
+export function finishDevicePlanRemoval(userId: string) {
+  return withRequestDeadline((signal) => inDevicePlanOrder(userId, () => {
+    checkPlanRequest(signal);
+    if (!planRemovals.get(userId)?.deleted) throw new Error(PLAN_REMOVAL_ERROR);
+    return removeDevicePauseInOrder(userId, signal);
+  }), CLEANUP_STORAGE_ERROR, CLEANUP_STORAGE_TIMEOUT_MS);
+}
+
 export async function rememberDevicePlanCleanup(userId: string, householdId: string) {
   if (Platform.OS === 'web' || !householdIdPattern.test(householdId)) return;
   const removal = planRemovals.get(userId);
@@ -142,7 +184,7 @@ export async function rememberDevicePlanCleanup(userId: string, householdId: str
     await withRequestDeadline((signal) => {
       const previous = cleanupMarkerWrites.get(userId) ?? Promise.resolve();
       const write = previous.catch(() => {}).then(() => {
-        signal.throwIfAborted();
+        checkPlanRequest(signal);
         if (removal !== planRemovals.get(userId)) return;
         return deviceStorage.write(pendingCleanupKey(userId), householdId);
       });
@@ -187,7 +229,11 @@ export async function removeDevicePlans(userId: string, householdId?: string, qu
   if (Platform.OS === 'web') return;
   const remove = (key: string) => withRequestDeadline(() => deviceStorage.remove(key),
     CLEANUP_STORAGE_ERROR, CLEANUP_STORAGE_TIMEOUT_MS);
-  await inDevicePlanOrder(userId, () => clearDevicePlanStorage(userId, householdId, remove));
+  await inDevicePlanOrder(userId, async () => {
+    await clearDevicePlanStorage(userId, householdId, remove);
+    await remove(devicePauseKey(userId));
+    preparedDevicePauses.delete(userId);
+  });
 }
 
 export function hasUnconfirmedDeviceRemoval(userId: string) {
@@ -200,9 +246,13 @@ export function getUnconfirmedDeviceRemovalGeneration(userId: string) {
 }
 
 /** Pass the generation captured before starting an asynchronous status check. */
-export function clearUnconfirmedDeviceRemoval(userId: string, ...verification: [] | [symbol | undefined]) {
-  const current = getUnconfirmedDeviceRemovalGeneration(userId);
-  if (current && (verification.length === 0 || verification[0] === current)) setPlanRemoval(userId, { ...NO_PLAN_REMOVAL });
+export function clearUnconfirmedDeviceRemoval(userId: string, generation: symbol, isCurrent: () => boolean) {
+  return withRequestDeadline((signal) => inDevicePlanOrder(userId, async () => {
+    checkPlanRequest(signal);
+    if (!generation || !isCurrent() || getUnconfirmedDeviceRemovalGeneration(userId) !== generation) return;
+    await removeDevicePauseInOrder(userId, signal);
+    if (getUnconfirmedDeviceRemovalGeneration(userId) === generation) setPlanRemoval(userId, { ...NO_PLAN_REMOVAL });
+  }), PAUSE_STORAGE_ERROR, CLEANUP_STORAGE_TIMEOUT_MS);
 }
 
 export function beginDevicePlanRemoval(
@@ -217,9 +267,11 @@ export function beginDevicePlanRemoval(
   cancelPlanReads(queries, userId);
   const cleared = withRequestDeadline((signal) => inDevicePlanOrder(userId, async () => {
     const requireRemoval = () => {
-      signal.throwIfAborted();
+      checkPlanRequest(signal);
       if (!planRemovals.get(userId)?.active.has(attempt)) throw new Error(PLAN_REMOVAL_ERROR);
     };
+    requireRemoval();
+    await restoreDevicePauseInOrder(userId, signal);
     requireRemoval();
     const markerWrite = cleanupMarkerWrites.get(userId);
     if (markerWrite) await withQueryDeadline(signal, () => markerWrite.catch(() => {}), CLEANUP_STORAGE_ERROR);
@@ -238,16 +290,40 @@ export function beginDevicePlanRemoval(
 
   return {
     cleared,
+    prepareDispatch(verifyCurrent: () => void) {
+      return withRequestDeadline((signal) => inDevicePlanOrder(userId, async () => {
+        const requireAttempt = () => {
+          checkPlanRequest(signal);
+          if (!planRemovals.get(userId)?.active.has(attempt)) throw new Error(PLAN_REMOVAL_ERROR);
+          verifyCurrent();
+        };
+        requireAttempt();
+        // Store only that a status check is needed. The server request can
+        // outlive the app, including when termination happens before the reply.
+        preparedDevicePauses.add(userId);
+        await deviceStorage.write(devicePauseKey(userId), '1');
+        requireAttempt();
+      }), 'Could not save the deletion status on this device. Try again.', CLEANUP_STORAGE_TIMEOUT_MS);
+    },
     release(outcome: boolean | 'unconfirmed') {
       const current = planRemovals.get(userId);
       if (!current?.active.has(attempt)) return;
-      if (outcome === true) markDevicePlanOwnerDeleted(userId, queries);
-      else {
-        const active = new Set(current.active);
-        active.delete(attempt);
-        // A status check started before this attempt ended cannot release its fence.
-        setPlanRemoval(userId, { active, unconfirmed: outcome === 'unconfirmed' || current.unconfirmed ? Symbol() : undefined });
-      }
+      if (outcome === true) { markDevicePlanOwnerDeleted(userId, queries); return; }
+      const active = new Set(current.active);
+      active.delete(attempt);
+      // A status check started before this attempt ended cannot release its fence.
+      const next = { active, unconfirmed: outcome === 'unconfirmed' || current.unconfirmed ? Symbol() : undefined };
+      setPlanRemoval(userId, next);
+      if (active.size || next.unconfirmed || !preparedDevicePauses.has(userId)) return;
+      // A newer attempt will check the old fence and write its own marker
+      // before dispatch. Serialize with any native write still settling.
+      void withRequestDeadline((signal) => inDevicePlanOrder(userId, async () => {
+        checkPlanRequest(signal);
+        if (planRemovals.get(userId) !== next) return;
+        await removeDevicePauseInOrder(userId, signal);
+      }), PAUSE_STORAGE_ERROR, CLEANUP_STORAGE_TIMEOUT_MS).catch(() => {
+        if (planRemovals.get(userId) === next) setPlanRemoval(userId, { ...next, unconfirmed: Symbol() });
+      });
     },
   };
 }
@@ -258,10 +334,11 @@ async function loadWorkspace(userId: string, householdId: string, options: {
   if (Platform.OS === 'web') return EMPTY_WORKSPACE;
   const removal = planRemovals.get(userId);
   const canRead = () => {
-    options.signal?.throwIfAborted();
+    checkPlanRequest(options.signal);
     return (options.isCurrentSession?.() ?? true) && removal === planRemovals.get(userId) && !planSavingBlocked(removal);
   };
   return inDevicePlanOrder(userId, async () => {
+    await restoreDevicePauseInOrder(userId, options.signal);
     if (!canRead()) return EMPTY_WORKSPACE;
     const storageKey = personalStorageKey(userId);
     const previousKey = oldStorageKey(userId, householdId);
@@ -385,6 +462,11 @@ export function usePlanningWorkspace({ reviewContributions = false } = {}) {
       const apply = async () => {
         requireSession();
         requireCalendar();
+        if (Platform.OS !== 'web') {
+          await restoreDevicePauseInOrder(owner);
+          requireSession();
+          requireCalendar();
+        }
         const current = planRemovals.get(owner);
         if (current?.deleted) throw new Error('This account was deleted.');
         if (removal !== current || planSavingBlocked(current)) throw new Error(PLAN_REMOVAL_ERROR);

@@ -13,6 +13,7 @@ async function service(db, expression, ...parameters) {
 }
 
 const review = (db, user) => service(db, 'review_account_deletion($1)', user);
+const recover = (db, user) => service(db, 'recover_native_account_deletion($1)', user);
 const confirm = (db, user, revision) =>
   service(db, 'prepare_reviewed_account_deletion($1,$2)', user, revision);
 const finish = (db, user) => service(db, 'finish_account_deletion($1)', user);
@@ -107,6 +108,37 @@ test('a busy household during preparation requires review before recording a req
     assert.deepEqual(await confirm(db, member, refreshed.reviewRevision), ready);
   }));
 
+test('device recovery fences an earlier confirmation while preserving other readers and new consent', () =>
+  scenario(async (db, install) => {
+    const earlier = await review(db, outsider);
+    const other = await review(db, owner);
+    await install();
+    assert.deepEqual(await review(db, outsider), earlier);
+
+    const recovered = await recover(db, outsider);
+    assert.equal(recovered.canResumeDevicePlanSaving, true);
+    assert.equal(recovered.preview.inProgress, false);
+    assert.notEqual(recovered.preview.reviewRevision, earlier.reviewRevision);
+    assert.deepEqual(await confirm(db, outsider, earlier.reviewRevision), changed);
+    assert.deepEqual(await rows(db, 'select user_id from account_deletion_requests'), []);
+    assert.deepEqual(await review(db, owner), other);
+
+    const blocked = await recover(db, owner);
+    assert.equal(blocked.canResumeDevicePlanSaving, true);
+    assert.equal(blocked.preview.blockedReason, 'last-owner');
+    assert.deepEqual(await confirm(db, owner, blocked.preview.reviewRevision), { blockedReason: 'last-owner' });
+
+    assert.deepEqual(await confirm(db, outsider, recovered.preview.reviewRevision), ready);
+    const pending = await review(db, outsider);
+    assert.equal(pending.inProgress, true);
+    assert.deepEqual(await recover(db, outsider), { canResumeDevicePlanSaving: false, preview: pending });
+    await finish(db, outsider);
+    const authOnly = await review(db, outsider);
+    assert.equal(authOnly.inProgress, true);
+    assert.deepEqual(await recover(db, outsider), { canResumeDevicePlanSaving: false, preview: authOnly });
+    assert.deepEqual(await confirm(db, outsider, authOnly.reviewRevision), ready);
+  }, { deferFrom: '20261226231500' }));
+
 test('only the service can review or prepare, and legacy preparation is private', () =>
   scenario(async (db) => {
     await assert.rejects(service(db, 'prepare_account_deletion($1)', member), { code: '42501' });
@@ -115,14 +147,17 @@ test('only the service can review or prepare, and legacy preparation is private'
       await assert.rejects(db.query('select public.review_account_deletion($1)', [member]), { code: '42501' });
       await assert.rejects(db.query('select public.prepare_reviewed_account_deletion($1, $2)',
         [member, current.reviewRevision]), { code: '42501' });
+      await assert.rejects(db.query('select public.recover_native_account_deletion($1)', [outsider]), { code: '42501' });
     });
     const grants = await rows(db, `select r, p, has_function_privilege(r, p, 'execute') as allowed
       from unnest(array['anon', 'authenticated', 'service_role']) r
       cross join unnest(array['public.review_account_deletion(uuid)', 'public.prepare_reviewed_account_deletion(uuid,text)',
+        'public.recover_native_account_deletion(uuid)',
         'public.preview_account_deletion(uuid)', 'public.prepare_account_deletion(uuid)', 'public.prepare_household_deletion(uuid)']) p`);
     for (const { r, p, allowed } of grants) {
       const publicWorker = p === 'public.review_account_deletion(uuid)'
-        || p === 'public.prepare_reviewed_account_deletion(uuid,text)';
+        || p === 'public.prepare_reviewed_account_deletion(uuid,text)'
+        || p === 'public.recover_native_account_deletion(uuid)';
       assert.equal(allowed, r === 'service_role' && publicWorker, r + ' ' + p);
     }
     const blocked = await review(db, owner);
