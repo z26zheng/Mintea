@@ -88,6 +88,14 @@ const fixtureSql = `
   revoke all on function public.qa_expire_simplefin_refresh(uuid) from public, anon, authenticated, service_role;
   grant execute on function public.qa_expire_simplefin_refresh(uuid) to service_role;
 
+  -- Only the disposable local fixture exposes an operator switch over HTTP.
+  create function public.qa_simplefin_activity(p_enabled boolean) returns void
+  language sql security definer set search_path = '' as $$
+    select mintea_bridge.set_activity_enabled(p_enabled);
+  $$;
+  revoke all on function public.qa_simplefin_activity(boolean) from public, anon, authenticated, service_role;
+  grant execute on function public.qa_simplefin_activity(boolean) to service_role;
+
   create function public.qa_capture_visibility_lock_state() returns jsonb language sql as $$
     select coalesce((select jsonb_build_object('held', true, 'blocked', exists (
       select 1 from pg_stat_activity as activity where holder.pid = any(pg_blocking_pids(activity.pid))
@@ -1682,6 +1690,46 @@ async function checkSimplefinPostingReceipts({ client, readers, service, househo
   const added = (await entries(owner, overlapDestination.id)).filter(({ id }) => !originalIds.has(id));
   assert.deepEqual(added.map(({ date, description, amount_cents }) => [date, description, amount_cents]).sort(),
     [[earlierDay, coffee, -850], [earlierDay, coffee, -850], [laterDay, renamedCoffee, -850]]);
+
+  // Hold the receipt insert after the service check. A separate operator
+  // must wait for that import, then invalidate the other outstanding review.
+  const activity = (enabled) => service.rpc('qa_simplefin_activity', { p_enabled: enabled }).abortSignal(signal);
+  const stopDestination = await account(owner, householdId, 'SimpleFIN pause fixture', 'private');
+  const beforePause = source('before-pause', posting('first', 'Fictional stationer', -8759));
+  const afterPause = source('after-pause', posting('second', 'Fictional tailor', -7245));
+  const [started, outstanding] = (await stage(beforePause, afterPause)).map((review) => statement(stopDestination, review));
+  for (const request of [started, outstanding]) {
+    assert.deepEqual((await check(request)).plan.toImport.map(({ line }) => line), [2]);
+  }
+  await setGate(true);
+  const saving = prepareCsvImport(owner, started, approval(2), signal)
+    .then((value) => ({ value }), (error) => ({ error }));
+  let stopping;
+  try {
+    await waitForLock('held', 'The SimpleFIN save did not hold its receipt before pause');
+    stopping = activity(false).then((result) => result);
+    await waitForLock('rowBlocked', 'The SimpleFIN pause did not wait for the in-flight save');
+  } finally {
+    if (!signal.aborted) await setGate(false);
+  }
+  const committed = await saving;
+  assert.ifError(committed.error);
+  assert.equal(committed.value.imported, 1);
+  resultData(await stopping);
+  assert.equal((await connectionAction('status')).eligible, false);
+  assert.equal(await checkReceipt(owner, started), 1);
+  assert.equal((await prepareCsvImport(owner, started, approval(2), signal)).imported, 1);
+  await assert.rejects(prepareCsvImport(owner, outstanding, approval(2), signal), /SimpleFIN imports are paused/);
+  assert.equal(await checkReceipt(owner, outstanding), null);
+  assert.equal((await entries(owner, stopDestination.id)).length, 1);
+  resultData(await activity(true));
+  await assert.rejects(prepareCsvImport(owner, outstanding, approval(2), signal), /SimpleFIN preview or destination changed/);
+  const [fresh] = await stage(afterPause);
+  assert.equal((await prepareCsvImport(owner, statement(stopDestination, fresh), approval(2), signal)).imported, 1);
+  assert.deepEqual((await entries(owner, stopDestination.id)).map((row) => row.description).sort(),
+    ['Fictional stationer', 'Fictional tailor']);
+  console.log('Passed a SimpleFIN pause waiting for a committed import, saved replay, stale review rejection and fresh review.');
+
   await connectionAction('forget', connectionId);
   assert.equal(await checkReceipt(owner, selected), 1);
   assert.equal(await checkReceipt(owner, overlap), 3);

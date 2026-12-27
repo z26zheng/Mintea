@@ -63,6 +63,18 @@ test('a SimpleFIN receipt check sends only the household and opaque request ID, 
     args: { p_household_id: house, p_request_id: requestId } });
 });
 
+test('a paused SimpleFIN review explains how to check earlier saves without exposing provider errors', async () => {
+  const review = { ...input, bankStatement: { ...input.bankStatement, simplefinReviewId: id(31) } };
+  const client = { rpc: () => ({ single: async () => ({
+    data: null, error: { code: 'PT503', message: 'Private diagnostic' },
+  }) }) };
+  for (const approval of [undefined, { approved: [2], reviewedPossible: [], overrides: [], reviewedPending: [] }]) {
+    await assert.rejects(prepareCsvImport(client, review, approval), {
+      message: 'SimpleFIN imports are paused. Check Activity for earlier saves. When access resumes, refresh your preview.',
+    });
+  }
+});
+
 test('a SimpleFIN import requires a private review and separates previously imported and changed postings', async () => {
   const rows = [2, 3, 4, 5, 6].map((line) => ({ line, date, description: postingText, amountCents: -4317 }));
   const simplefin = { ...input, rows, bankStatement: { ...input.bankStatement, simplefinReviewId: id(31) } };
