@@ -2398,7 +2398,7 @@ test('account activity withholds names, results and filters until the current re
   assertWithheld();
 });
 
-test('account activity skips the unavailable account detail on close even when it is in history', () => {
+test('account activity returns to an open file review and skips an unavailable account detail', () => {
   const load = (file, modules) => {
     const read = readFileSync(new URL(`../apps/mintea/${file}`, import.meta.url), 'utf8');
     const { outputText } = ts.transpileModule(read, {
@@ -2410,6 +2410,7 @@ test('account activity skips the unavailable account detail on close even when i
   };
   const calls = [];
   let history = true;
+  let previous = 'account/[id]';
   const router = {
     canGoBack: () => history,
     back: () => calls.push(['back']),
@@ -2420,7 +2421,11 @@ test('account activity skips the unavailable account detail on close even when i
     react: { useCallback: (fn) => fn, useState: (initial) => [initial], useRef: current => ({ current }), useLayoutEffect() {} },
     './auth': { useOptionalAuth: () => null },
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
-    'expo-router': { useRouter: () => router, useLocalSearchParams: () => ({ id: accountId }), useNavigation: () => ({ isFocused: () => true }) },
+    'expo-router': { useRouter: () => router, useRoute: () => ({ key: 'ledger' }),
+      useLocalSearchParams: () => ({ id: accountId }), useNavigation: () => ({ isFocused: () => true }) },
+    'expo-router/react-navigation': { useNavigationState: (select) => select({ routes: [
+      { name: previous, key: 'parent' }, { name: 'account/activity/[id]', key: 'ledger' },
+    ] }) },
     '../../../components/RequireAuth': { RequireAuth: 'RequireAuth' },
     '../../../components/AccountActivityContent': { __esModule: true, default: 'TransactionsRoute' },
   };
@@ -2448,6 +2453,24 @@ test('account activity skips the unavailable account detail on close even when i
   assert.equal(screen.find(({ type }) => type === 'ErrorNotice').props.message, 'This account is no longer available.');
   header().onClose();
   assert.deepEqual(calls, [['dismissTo', '/(tabs)/accounts']]);
+
+  previous = 'import/index';
+  const fromImport = route.default().props.children.props.accountActivity;
+  const review = activityScreen({ accountActivity: fromImport, effects: true });
+  const returnButton = () => review.find(({ type }) => type === 'ModalHeader').props;
+  for (const checked of [false, true]) {
+    review.accountCatalog.isFetchedAfterMount = checked;
+    review.profile.isFetchedAfterMount = checked;
+    review.render();
+    assert.equal(returnButton().backLabel, 'Back to import');
+    returnButton().onClose();
+    assert.deepEqual(calls.pop(), ['back']);
+  }
+  review.accountCatalog.data = [];
+  review.render();
+  assert.equal(returnButton().backLabel, 'Back to import');
+  returnButton().onClose();
+  assert.deepEqual(calls.pop(), ['back']);
 });
 
 test('a short empty ledger offers one visible filter reset when the toolbar is collapsed', () => {

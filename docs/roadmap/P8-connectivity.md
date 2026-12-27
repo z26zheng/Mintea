@@ -798,6 +798,22 @@ statement source when the description differs. Include the CSV line only
 after checking that it is another purchase. Exact matches still count
 occurrences so a file can contain legitimate repeated purchases.
 
+For a CSV going into a manual account you own, Mintea also [checks the
+previous and next day](../../supabase/migrations/20261227160000_review_adjacent_csv_postings.sql).
+For example, if you entered a $24 purchase on Friday and the CSV shows
+the same payee and amount on Saturday, that line waits under **Possible
+matches**. The amount and direction must agree, along with the memo or
+payee. An existing posting can explain only one line. Same-day matches
+take priority. Linked accounts and structured bank statements keep
+their own checks.
+
+In a file preview, choose **Check account activity** under **Possible
+matches**. Compare dates, descriptions and amounts, then use **Back to
+import** to return to the file, mapping and row choices. Opening Activity
+does not import anything. Only include a second charge after confirming
+it is separate. Keep the app open because the file stays in memory.
+This shortcut is unavailable during a live SimpleFIN preview.
+
 With the [purchase date check](../../supabase/migrations/20261224040000_match_posted_csv_authorizations.sql),
 a posted bank charge can also appear in **Possible matches** when the
 statement uses the bank’s authorization date. The original description

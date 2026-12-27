@@ -141,7 +141,7 @@ type LinkedFilters = {
   resetFilters?: string;
   focusSearch?: string;
 };
-type AccountActivity = { id: string; close: () => void; back: () => void };
+type AccountActivity = { id: string; close: () => void; back: () => void; fromImport?: boolean };
 type Selection = { scope: ActivityScope; key: string; pages: TransactionPage[]; ids: Set<string> };
 type ResultFocusRequest = { key: string; scope: ActivityScope };
 type PagingControl = 'summary' | 'footer';
@@ -1956,8 +1956,8 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
     sessionScope, showFilters, updatingLedger, workspace]);
 
   const accountHeader = accountActivity ? <ModalHeader title="Account activity" titleRef={heading}
-    subtitle={accountActivityLabel} backLabel={accountActivityReady ? 'Back to account' : undefined}
-    onClose={accountActivityReady ? accountActivity.back : accountActivity.close} /> : null;
+    subtitle={accountActivityLabel} backLabel={accountActivity.fromImport ? 'Back to import' : accountActivityReady ? 'Back to account' : undefined}
+    onClose={accountActivityReady || accountActivity.fromImport ? accountActivity.back : accountActivity.close} /> : null;
   if (accountActivity && !accountActivityReady) {
     const retry = () => { void Promise.all([accounts.refetch(), profile.refetch()]); };
     return (

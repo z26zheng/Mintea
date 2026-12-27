@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Ref, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref, type RefObject } from 'react';
 import { AccessibilityInfo, AppState, Keyboard, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { useIsFocused, useLocalSearchParams, useNavigation, useRoute, useRouter } from 'expo-router';
 import type { NavigationProp, ParamListBase } from 'expo-router/react-navigation';
@@ -418,7 +418,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const filePicker = useRef<View>(null);
   const receiptHeading = useRef<Text>(null);
   const balanceTrigger = useRef<View>(null);
-  const balanceVisit = useRef<'opening' | 'away' | null>(null);
+  const reviewHeading = useRef<Text>(null);
+  const activityTrigger = useRef<View>(null);
+  const accountVisit = useRef<{ action: 'balance' | 'activity'; away: boolean } | null>(null);
   const verifiedAccess = useSyncExternalStore(monitor.subscribe, () => {
     const snapshot = monitor.getSnapshot();
     return snapshot.status === 'ready' && snapshot.revision === revision;
@@ -1675,25 +1677,40 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   }
 
   const balanceDestination = canChooseDestination ? receiptBalanceDestination(accounts.data) : undefined;
-  const balanceActionDisabled = !focused || !scope || !verifiedAccess || busy || exitBusy || confirmingDiscard || accounts.isFetching;
-  function openImportedBalance(opener: unknown) {
-    if (!balanceDestination || balanceActionDisabled || balanceVisit.current || activeRequest.current ||
+  // SimpleFIN retires its live preview when the route blurs. Only a file
+  // review can safely keep its mapping and row choices under Activity.
+  const activityDestination = !bridge && !done && canChooseDestination && selected && plan?.possibleMatches.length &&
+    activeReview?.input.accountId === selected.id ? selected : undefined;
+  const accountActionDisabled = !focused || !scope || !verifiedAccess || busy || exitBusy || confirmingDiscard || accounts.isFetching;
+  function openImportAccount(action: 'balance' | 'activity', opener: unknown) {
+    const destination = action === 'balance' ? balanceDestination : activityDestination;
+    if (!destination || accountActionDisabled || accountVisit.current || activeRequest.current ||
         currentReview.current !== reviewAttempt || !navigation.isFocused() || !isCurrentSession()) return;
     const access = monitor.getSnapshot();
     if (access.status !== 'ready' || access.revision !== revision) return;
     const current = queryClient.getQueryState<AccountRow[]>(accountQuery.queryKey);
-    const latest = current?.status === 'success' && current.fetchStatus === 'idle' ? receiptBalanceDestination(current.data) : undefined;
-    if (!latest) return;
-    balanceVisit.current = 'opening';
-    openModal({ pathname: '/account/[id]', params: { id: latest.id, focus: 'balance' } },
-      opener, () => receiptHeading.current);
+    if (current?.status !== 'success' || current.fetchStatus !== 'idle') return;
+    if (action === 'balance') {
+      const latest = receiptBalanceDestination(current.data);
+      if (!latest) return;
+      accountVisit.current = { action, away: false };
+      openModal({ pathname: '/account/[id]', params: { id: latest.id, focus: 'balance' } },
+        opener, () => receiptHeading.current);
+    } else {
+      const latest = manualActivityAccounts(current.data ?? [], householdId, readerId).eligible
+        .find((account) => sameStatementDestination(account, destination));
+      if (!latest) return;
+      accountVisit.current = { action, away: false };
+      openModal({ pathname: '/account/activity/[id]', params: { id: latest.id } },
+        opener, () => reviewHeading.current);
+    }
   }
 
   useLayoutEffect(() => {
     // Account verification can hide this route until after the user goes
     // back, so we might never render with focused=false.
     const markAway = () => {
-      if (balanceVisit.current) balanceVisit.current = 'away';
+      if (accountVisit.current) accountVisit.current.away = true;
     };
     const stop = navigation.addListener('blur', markAway);
     return () => {
@@ -1703,22 +1720,25 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   }, [navigation]);
 
   useEffect(() => {
-    if (!balanceVisit.current) return;
+    const visit = accountVisit.current;
+    if (!visit) return;
     if (!focused) {
-      balanceVisit.current = 'away';
+      visit.away = true;
       return;
     }
-    if (balanceVisit.current !== 'away' || accounts.isFetching || !scope || !verifiedAccess ||
+    if (!visit.away || accounts.isFetching || !scope || !verifiedAccess ||
         !isCurrentSession() || !navigation.isFocused()) return;
     // A check can start after render and before this effect. Keep the
     // return pending until the live scope agrees with the rendered one.
     const access = monitor.getSnapshot();
     if (access.status !== 'ready' || access.revision !== revision) return;
-    balanceVisit.current = null;
+    accountVisit.current = null;
     if (Platform.OS === 'web') return;
-    const target = balanceDestination ? balanceTrigger.current : receiptHeading.current;
+    const target = visit.action === 'balance'
+      ? (balanceDestination && balanceTrigger.current) ?? receiptHeading.current
+      : (activityDestination && activityTrigger.current) ?? reviewHeading.current;
     if (target) AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
-  }, [accounts.isFetching, balanceDestination, focused, isCurrentSession, monitor, navigation, revision, scope, verifiedAccess]);
+  }, [accounts.isFetching, activityDestination, balanceDestination, focused, isCurrentSession, monitor, navigation, revision, scope, verifiedAccess]);
 
   if (headerReview) {
     const { line, file } = headerReview;
@@ -1838,9 +1858,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
               <View className="flex-row flex-wrap gap-2">
                 <Button label="Done" onPress={exit.close} disabled={exitBusy} />
                 {balanceDestination ? (
-                  <Button ref={balanceTrigger} label="Update balance" variant="secondary" disabled={balanceActionDisabled}
+                  <Button ref={balanceTrigger} label="Update balance" variant="secondary" disabled={accountActionDisabled}
                     accessibilityLabel={`Update balance for ${accountChoiceLabel(balanceDestination, accountQualifiers)}`}
-                    onPress={(event) => openImportedBalance(event.currentTarget)} />
+                    onPress={(event) => openImportAccount('balance', event.currentTarget)} />
                 ) : null}
                 {done.count > 0 ? (
                   <Button label="Review account in Activity" variant="secondary" disabled={exitBusy} onPress={() => exit.confirmExit(() => router.dismissTo({
@@ -2120,7 +2140,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
               ) : null}
               {parsed && !parsed.fileProblem ? (
                 <Card className={`gap-4 ${panelPadding}`}>
-                  <SectionHeading title="Review the import" headingRef={plan && !error && !busy ? focus.target('response') : undefined}
+                  <SectionHeading title="Review the import" headingRef={plan && !error && !busy ? focus.target('response', reviewHeading, 'heading') : undefined}
                     detail={plan && selected
                     ? `${reviewSourceName ? `${reviewSourceName} → ` : 'Destination: '}${selectedLabel} · ${selected.currency}.`
                     : 'Preview checks your selected account for existing matches before you import.'} />
@@ -2215,6 +2235,14 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   {formatConfirmed || (parsed.rows.length === 0 && parsed.problems.length > 0) ? (
                     <ImportPreview key={`preview-${reviewRevision}`} rows={parsed.rows} skipped={parsed.problems}
                       unassigned={parsed.unassignedProblems} plan={plan} sourceNumber={sourceNumber} bankStatement={!!bankStatement} simplefin={!!bridge} appleCard={appleCard}
+                      nearbyCsv={!!selected && !bankStatement && selected.is_manual && selected.owner_user_id === readerId &&
+                        !selected.plaid_item_id && !selected.plaid_account_id}
+                      activityAction={activityDestination ? (
+                        <Button ref={activityTrigger} label="Check account activity" variant="secondary"
+                          accessibilityLabel={`Check activity in ${selectedLabel}`}
+                          accessibilityHint="Go back to keep reviewing this file."
+                          disabled={accountActionDisabled} onPress={(event) => openImportAccount('activity', event.currentTarget)} />
+                      ) : null}
                       approvedRows={approvedRows} overrides={overrides} currency={currency} busy={busy} categories={kept?.byLine}
                       onOverride={(line) => {
                         if (appleSelectionKey && (activeRequest.current || currentReview.current !== reviewAttempt ||
@@ -2613,10 +2641,13 @@ function SimplefinMatchDetails({ accounts, rows, currency, sourceNumber }: {
 }
 
 function ImportPreview({
-  rows, skipped, unassigned = [], plan, approvedRows, overrides, currency, busy, onOverride, categories, sourceNumber, bankStatement, simplefin, appleCard,
+  rows, skipped, unassigned = [], plan, approvedRows, overrides, currency, busy, onOverride, categories, sourceNumber, bankStatement,
+  simplefin, appleCard, nearbyCsv, activityAction,
 }: {
   bankStatement: boolean;
   simplefin: boolean;
+  nearbyCsv?: boolean;
+  activityAction?: ReactNode;
   appleCard?: AppleCardReview | undefined;
   rows: ParsedRow[]; skipped: RowProblem[]; unassigned?: RowProblem[]; plan: ImportPlan | null; approvedRows: ParsedRow[];
   overrides: number[]; currency: string | undefined; busy: boolean; onOverride?: (line: number) => void;
@@ -2689,9 +2720,14 @@ function ImportPreview({
           : 'These rows may match pending bank activity. Preview again after the bank posts the hold or after the retry date shown for a removed hold.'}</Text>
       ) : null}
       {current === 'possible' && possible.length ? (
-        <Text className={detailText}>{bankStatement
-          ? 'The same amount appears on this date, a nearby posting date or the bank’s purchase date. Even identical purchases can be separate. Include a row only after checking Activity.'
-          : 'A posted entry matches the amount and either the posting date or the bank’s purchase date. Include a row only if you’ve checked that it represents a separate transaction.'}</Text>
+        <View className="gap-2">
+          <Text className={detailText}>{bankStatement
+            ? 'The same amount appears on this date, a nearby posting date or the bank’s purchase date. Even identical purchases can be separate. Include a row only after checking Activity.'
+            : nearbyCsv
+              ? 'The same amount appears on the posting date or the bank’s purchase date, or one day earlier or later with a matching memo or payee. Include a row only if it’s a separate transaction.'
+              : 'A posted entry matches the amount and either the posting date or the bank’s purchase date. Include a row only if you’ve checked that it represents a separate transaction.'}</Text>
+          {activityAction}
+        </View>
       ) : null}
       {list.length ? (
         <View>
