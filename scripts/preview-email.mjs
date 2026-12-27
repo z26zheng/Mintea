@@ -1,0 +1,142 @@
+import { writeFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
+import { notificationEmail, welcomeEmail } from '../supabase/functions/_shared/emailTemplates.ts';
+import { weeklyReviewEmail } from '../supabase/functions/_shared/weeklyReviewEmail.ts';
+import { authEmailTemplatePatch } from './sync-auth-email-templates.mjs';
+
+// The renderers require an HTTPS DNS origin. Strip buttons' destinations and
+// replace this reserved example.com host in any visible message text.
+const fixtureOrigin = 'https://mintea.example.com';
+const previewOrigin = 'https://mintea.example';
+const emailPolicy = "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'";
+const usage = 'Usage: node --experimental-strip-types scripts/preview-email.mjs [--output NEW_HTML_FILE]';
+
+const authMessages = [
+  ['confirmation', 'Signup confirmation'],
+  ['recovery', 'Password reset'],
+  ['invite', 'Invitation'],
+  ['email_change', 'Email change · Current address'],
+  ['email_change', 'Email change · New address'],
+  ['password_changed_notification', 'Password changed notice'],
+  ['email_changed_notification', 'Email changed notice'],
+];
+
+function escapeHtml(value) {
+  const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  return value.replace(/[&<>"']/g, (character) => entities[character]);
+}
+
+export function fillAuthPreview(template) {
+  // The existing Auth patch already resolves the trusted support links.
+  const html = template.replaceAll('{{ .ConfirmationURL }}', '#preview-action');
+  if (html.includes('{{')) throw new Error('An Auth template contains a field the offline preview cannot render.');
+  return html;
+}
+
+function framePreview(source) {
+  const html = source.replaceAll(fixtureOrigin, previewOrigin)
+    .replace(/<a\b[^>]*>/gi, (tag) => `<span${tag.match(/\sstyle="[^"]*"/i)?.[0] ?? ''}>`)
+    .replace(/<\/a\s*>/gi, '</span>');
+  const preheader = /<div\b[^>]*\baria-hidden="true"[^>]*>([^<]+)<\/div>/i.exec(html)?.[1];
+  if (!preheader || !/<head>/i.test(html)) throw new Error('An email is missing its preview text or document head.');
+  if (/<(?:base|embed|form|iframe|img|link|object|script|source|video|audio)\b|\b(?:href|src|srcset|http-equiv)\s*=|\burl\s*\(|@import\b/i.test(html)) {
+    throw new Error('An email contains content the offline preview cannot display without external resources.');
+  }
+  return {
+    preheader,
+    html: html.replace(/<head>/i, `<head><meta http-equiv="Content-Security-Policy" content="${emailPolicy}">`),
+  };
+}
+
+export async function renderEmailGallery() {
+  const patch = await authEmailTemplatePatch(fixtureOrigin);
+  const messages = authMessages.map(([name, label]) => ({
+    label,
+    subject: patch[`mailer_subjects_${name}`],
+    html: fillAuthPreview(patch[`mailer_templates_${name}_content`]),
+  }));
+  messages.push(
+    { label: 'Welcome', ...welcomeEmail(fixtureOrigin) },
+    { label: 'Product alert', ...notificationEmail(fixtureOrigin) },
+    { label: 'Weekly review', ...weeklyReviewEmail(fixtureOrigin) },
+  );
+
+  const navigation = messages.map(({ label }, index) => `<a href="#email-${index + 1}">${escapeHtml(label)}</a>`).join('\n');
+  const previews = messages.map(({ label, subject, html, text }, index) => {
+    const frame = framePreview(html);
+    const id = `email-${index + 1}`;
+    const plainText = text === undefined ? '' : `
+      <details><summary>Plain text</summary><pre>${escapeHtml(text.replaceAll(fixtureOrigin, previewOrigin))}</pre></details>`;
+    return `
+    <article id="${id}" aria-labelledby="${id}-title">
+      <h2 id="${id}-title">${escapeHtml(label)}</h2>
+      <dl><dt>Subject</dt><dd>${escapeHtml(subject)}</dd><dt>Preview text</dt><dd>${frame.preheader}</dd></dl>
+      <iframe class="message" title="${escapeHtml(label)} email" sandbox loading="lazy" srcdoc="${escapeHtml(frame.html)}"></iframe>${plainText}
+    </article>`;
+  }).join('\n');
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="${emailPolicy}; frame-src about:">
+<title>Mintea email previews</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f5f7f6; color: #17221e; font: 16px/1.5 system-ui, sans-serif; }
+  main { width: min(100% - 2rem, 64rem); margin: 2rem auto; }
+  h1, h2, p { margin: 0 0 .75rem; }
+  a { color: #006342; }
+  a:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid #006342; outline-offset: 3px; }
+  nav { display: flex; flex-wrap: wrap; gap: .4rem 1rem; margin: 1rem 0; }
+  fieldset { width: fit-content; margin: 0 0 1.25rem; border: 1px solid #abb9b2; border-radius: .5rem; }
+  label { padding-right: .75rem; }
+  article { background: #fff; border: 1px solid #dfe6e2; border-radius: .75rem; padding: clamp(.75rem, 2vw, 1.5rem); margin-bottom: 1.25rem; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: .25rem .75rem; margin: 0 0 1rem; }
+  dt { font-weight: 600; }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  .message { display: block; width: 100%; height: 35rem; margin: 0 auto; border: 1px solid #dfe6e2; border-radius: .5rem; background: #f5f7f6; }
+  main:has(#phone:checked) .message { max-width: 390px; height: 38rem; }
+  details { margin-top: 1rem; }
+  summary { cursor: pointer; color: #006342; }
+  pre { padding: .75rem; background: #f5f7f6; white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Mintea email previews</h1>
+  <p>These messages use fictional data. Email links are inactive.</p>
+  <nav aria-label="Email previews">${navigation}</nav>
+  <fieldset>
+    <legend>Preview width</legend>
+    <label><input type="radio" name="width" value="desktop" checked> Desktop</label>
+    <label><input type="radio" name="width" value="phone" id="phone"> Phone</label>
+  </fieldset>${previews}
+</main>
+</body>
+</html>
+`;
+}
+
+async function main(args) {
+  if (args.length === 1 && args[0] === '--help') return process.stdout.write(`${usage}\n`);
+  const [option, output] = args;
+  if (args.length && (args.length !== 2 || option !== '--output' || !output || output.startsWith('--'))) {
+    throw new Error(usage);
+  }
+  const html = await renderEmailGallery();
+  if (args.length === 0) return process.stdout.write(html);
+  try {
+    await writeFile(output, html, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+  } catch {
+    throw new Error('Could not create the output file. Choose a new local path.');
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main(process.argv.slice(2)).catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}
