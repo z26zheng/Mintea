@@ -1,5 +1,5 @@
-import { Guide } from '../components/Guide';
+import { PublicGuide } from '../components/PublicGuide';
 
 export default function Privacy() {
-  return <Guide kind="privacy" />;
+  return <PublicGuide kind="privacy" />;
 }

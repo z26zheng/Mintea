@@ -2422,11 +2422,13 @@ test('account activity skips the unavailable account detail on close even when i
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
     'expo-router': { useRouter: () => router, useLocalSearchParams: () => ({ id: accountId }), useNavigation: () => ({ isFocused: () => true }) },
     '../../../components/RequireAuth': { RequireAuth: 'RequireAuth' },
-    '../../(tabs)/transactions': { __esModule: true, default: 'TransactionsRoute' },
+    '../../../components/AccountActivityContent': { __esModule: true, default: 'TransactionsRoute' },
   };
   modules['../../../lib/useDismiss'] = load('lib/useDismiss.ts', modules);
   const route = load('app/account/activity/[id].tsx', modules);
-  const { accountActivity } = route.default().props.children.props;
+  const guarded = route.default();
+  assert.equal(guarded.type, 'RequireAuth');
+  const { accountActivity } = guarded.props.children.props;
   const screen = activityScreen({ accountActivity, effects: true });
   screen.accountCatalog.isFetchedAfterMount = true;
   screen.profile.isFetchedAfterMount = true;
