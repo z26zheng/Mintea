@@ -19,8 +19,8 @@ create table mintea_mail.handoffs (
   complained_at timestamptz,
   primary key (recipient_id, delivery_id, version),
   constraint mail_consent check ((token_digest is null) = (consents is null)),
-  constraint mail_evidence check ((address_binding is null) = (payload_digest is null)
-    and (address_binding is not null or (token_digest is null and provider_id is null)))
+  constraint mail_evidence check ((address_binding is null) = (payload_digest is null and provider_id is null)
+    and (token_digest is null or payload_digest is not null))
 );
 alter table mintea_mail.handoffs enable row level security;
 revoke all on mintea_mail.handoffs from public, anon, authenticated, service_role;
@@ -222,9 +222,25 @@ begin
   insert into mintea_mail.handoffs
     (recipient_id, delivery_id, version, attempt, first_at, last_at, token_digest, address_binding, payload_digest, consents)
   values (p_recipient_user_id, p_delivery_id, p_version, p_attempt, moment, moment, p_token_digest, binding, p_payload_digest, choices);
+  -- Expire unsubscribe evidence separately from feedback correlation. Keep
+  -- accepted receipts while the exact sent version exists, and for at least
+  -- 90 days from handoff if the outbox row is deleted or reused.
+  update mintea_mail.handoffs h set token_digest = null, consents = null, payload_digest = null
+    where (h.recipient_id,h.delivery_id,h.version) in (
+      select expired.recipient_id,expired.delivery_id,expired.version from mintea_mail.handoffs expired
+      where expired.last_at <= moment - interval '45 days' and expired.provider_id is not null
+        and expired.payload_digest is not null
+      order by expired.last_at limit 50 for update skip locked
+    );
   delete from mintea_mail.handoffs h where (h.recipient_id,h.delivery_id,h.version) in (
-    select recipient_id,delivery_id,version from mintea_mail.handoffs
-    where last_at <= moment - interval '45 days' order by last_at limit 50 for update skip locked
+    select expired.recipient_id,expired.delivery_id,expired.version from mintea_mail.handoffs expired
+    where expired.last_at <= moment - case when expired.provider_id is null then interval '45 days' else interval '90 days' end
+      and (expired.provider_id is null or not exists (
+        select 1 from public.notification_deliveries sent where sent.id = expired.delivery_id
+          and sent.recipient_user_id = expired.recipient_id and sent.notification_version = expired.version
+          and sent.channel = 'email' and sent.status = 'sent' and sent.provider_id = expired.provider_id::text
+      ))
+    order by expired.last_at limit 50 for update skip locked
   );
   return 'ready';
 end;
@@ -293,7 +309,7 @@ begin
   perform pg_advisory_xact_lock(hashtextextended('mintea-mail:' || p_recipient_user_id::text, 0));
   update mintea_mail.handoffs set provider_id = p_provider_id
     where recipient_id = p_recipient_user_id and delivery_id = p_delivery_id and version = p_version
-      and attempt = p_attempt and payload_digest is not null and (provider_id is null or provider_id = p_provider_id);
+      and attempt = p_attempt and (provider_id = p_provider_id or (provider_id is null and payload_digest is not null));
   if not found then return false; end if;
   update public.notification_deliveries
     set status = 'sent', provider_id = p_provider_id::text, sent_at = clock_timestamp(), last_error = null
@@ -339,39 +355,42 @@ returns text language plpgsql security definer set search_path = '' as $$
 declare
   matched_id uuid;
   matched_version integer;
+  known_provider boolean;
+  pending_provider boolean;
 begin
   if p_provider_id is null or p_email is null or length(p_email) not between 3 and 254
     or p_email <> lower(p_email) or p_reason is null or p_reason not in ('hard-bounce','complaint')
   then return 'acknowledged'; end if;
 
-  update mintea_mail.handoffs h
-    set bounced_at = case when p_reason = 'hard-bounce' then clock_timestamp() else h.bounced_at end,
-        complained_at = case when p_reason = 'complaint' then clock_timestamp() else h.complained_at end
-    where h.provider_id = p_provider_id
-      and h.address_binding = sha256(convert_to(h.delivery_id::text || ':' || h.version::text || ':' || p_email, 'UTF8'))
-      and case when p_reason = 'hard-bounce' then h.bounced_at is null else h.complained_at is null end;
-  if not found then
-    if exists (select 1 from mintea_mail.handoffs where provider_id = p_provider_id) then return 'acknowledged'; end if;
+  -- Check published and pending receipts in the same snapshot. Acceptance
+  -- may publish the provider ID concurrently with this callback.
+  select exists (select 1 from mintea_mail.handoffs where provider_id = p_provider_id),
+    exists (
+      select 1 from mintea_mail.handoffs h where h.provider_id is null
+        and h.last_at > clock_timestamp() - interval '23 hours'
+        and h.address_binding = sha256(convert_to(h.delivery_id::text || ':' || h.version::text || ':' || p_email, 'UTF8'))
+    ) or exists (
+      select 1 from public.notification_deliveries d join auth.users u on u.id = d.recipient_user_id
+      where d.channel = 'email' and d.status = 'sending' and d.provider_id is null and d.email_consent_id is null
+        and d.updated_at > clock_timestamp() - interval '2 minutes' and lower(u.email) = p_email
+    ) into known_provider, pending_provider;
+
+  if known_provider then
+    update mintea_mail.handoffs h
+      set bounced_at = case when p_reason = 'hard-bounce' then clock_timestamp() else h.bounced_at end,
+          complained_at = case when p_reason = 'complaint' then clock_timestamp() else h.complained_at end
+      where h.provider_id = p_provider_id
+        and h.address_binding = sha256(convert_to(h.delivery_id::text || ':' || h.version::text || ':' || p_email, 'UTF8'))
+        and case when p_reason = 'hard-bounce' then h.bounced_at is null else h.complained_at is null end;
+    if not found then return 'acknowledged'; end if;
+  else
     select d.id, d.notification_version into matched_id, matched_version
     from public.notification_deliveries d join auth.users u on u.id = d.recipient_user_id
     where d.channel = 'email' and d.status = 'sent' and d.email_consent_id is null
       and d.provider_id = p_provider_id::text and lower(u.email) = p_email
     order by d.id limit 1 for share of d, u;
 
-    if matched_id is null then
-      -- A signed webhook can beat the provider response. The reservation
-      -- survives even if the visible queue row was already suppressed.
-      if exists (
-        select 1 from mintea_mail.handoffs h where h.provider_id is null
-          and h.last_at > clock_timestamp() - interval '23 hours'
-          and h.address_binding = sha256(convert_to(h.delivery_id::text || ':' || h.version::text || ':' || p_email, 'UTF8'))
-      ) or exists (
-        select 1 from public.notification_deliveries d join auth.users u on u.id = d.recipient_user_id
-        where d.channel = 'email' and d.status = 'sending' and d.provider_id is null and d.email_consent_id is null
-          and d.updated_at > clock_timestamp() - interval '2 minutes' and lower(u.email) = p_email
-      ) then return 'retry'; end if;
-      return 'acknowledged';
-    end if;
+    if matched_id is null then return case when pending_provider then 'retry' else 'acknowledged' end; end if;
     insert into public.notification_email_feedback_receipts (delivery_id, notification_version, reason)
       values (matched_id, matched_version, p_reason) on conflict do nothing;
     if not found then return 'acknowledged'; end if;

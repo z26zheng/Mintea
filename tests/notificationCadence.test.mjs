@@ -221,3 +221,86 @@ test('a delayed provider reply for an old version cannot mark the new connection
       [providerId, addresses[owner]]), 'acknowledged');
     assert.deepEqual(await rows(db, 'select email from public.notification_email_suppressions'), [{ email: addresses[owner] }]);
   }));
+
+test('feedback requests a retry when the provider ID has not been published yet', () =>
+  scenario(async db => {
+    await optIn(db);
+    const delivery = await prepare(db);
+    const provider = randomUUID();
+    assert.equal(await reserve(db, delivery, digest(1)), 'ready');
+    await db.query(`select set_config('fixture.feedback_delivery', $1, false),
+      set_config('fixture.feedback_provider', $2, false)`, [delivery, provider]);
+    // The old function ran a zero-row UPDATE and then checked whether the
+    // provider ID existed. Publish the receipt in that exact gap.
+    // The callback UPDATE fires this statement trigger even with zero rows.
+    // Clear the settings before publishing to avoid a recursive trigger call.
+    await db.exec(`create function public.fixture_publish_feedback_receipt()
+      returns trigger language plpgsql as $$
+      declare provider uuid := nullif(current_setting('fixture.feedback_provider', true), '')::uuid;
+      begin
+        if provider is not null then
+          perform set_config('fixture.feedback_provider', '', false);
+          update mintea_mail.handoffs set provider_id = provider
+            where delivery_id = current_setting('fixture.feedback_delivery')::uuid and provider_id is null;
+        end if;
+        return null;
+      end
+      $$;
+      create trigger fixture_publish_feedback after update on mintea_mail.handoffs
+        for each statement execute function public.fixture_publish_feedback_receipt();`);
+
+    const feedback = () => asWorker(db, () => rows(db,
+      "select public.record_notification_email_feedback($1,$2,'complaint') as status", [provider, addresses[owner]]));
+    assert.deepEqual(await feedback(), [{ status: 'retry' }]);
+    assert.deepEqual(await rows(db, 'select * from public.notification_email_suppressions'), []);
+    await db.exec('drop trigger fixture_publish_feedback on mintea_mail.handoffs');
+    assert.deepEqual(await asWorker(db, () => rows(db,
+      'select public.accept_notification_email_handoff($1,$2,1,1,$3) as accepted', [delivery, owner, provider])), [{ accepted: true }]);
+    assert.deepEqual(await feedback(), [{ status: 'acknowledged' }]);
+    assert.deepEqual(await rows(db, 'select email,reason from public.notification_email_suppressions'),
+      [{ email: addresses[owner], reason: 'complaint' }]);
+  }));
+
+test('unsubscribe evidence expires while sent versions and recent deleted deliveries retain feedback evidence', () =>
+  scenario(async db => {
+    await optIn(db);
+    const accept = (deliveryId, recipient, provider) => asWorker(db, () => rows(db,
+      'select public.accept_notification_email_handoff($1,$2,1,1,$3) as accepted', [deliveryId, recipient, provider]));
+    async function send(recipient, token) {
+      const id = await prepare(db, recipient);
+      const provider = randomUUID();
+      assert.equal(await reserve(db, id, token, recipient), 'ready');
+      assert.deepEqual(await accept(id, recipient, provider), [{ accepted: true }]);
+      return { id, provider };
+    }
+    const age = (id, days) => db.query(`update mintea_mail.handoffs
+      set first_at = clock_timestamp() - $2 * interval '1 day', last_at = clock_timestamp() - $2 * interval '1 day'
+      where delivery_id = $1`, [id, days]);
+    const sent = await send(owner, digest(1));
+    const deleted = await send(member, digest(2));
+    await age(sent.id, 100);
+    await age(deleted.id, 89);
+    await db.query('delete from public.notification_deliveries where id = $1', [deleted.id]);
+    assert.equal(await reserve(db, await prepare(db), digest(3)), 'ready');
+
+    for (const item of [sent, deleted]) {
+      assert.deepEqual(await rows(db, `select provider_id, token_digest, consents, payload_digest,
+        address_binding is not null as destination_bound from mintea_mail.handoffs where delivery_id = $1`, [item.id]),
+      [{ provider_id: item.provider, token_digest: null, consents: null, payload_digest: null, destination_bound: true }]);
+    }
+    assert.equal(await stop(db, digest(1)), false);
+    assert.equal(await stop(db, digest(2)), false);
+    assert.deepEqual(await accept(sent.id, owner, sent.provider), [{ accepted: true }]);
+    const feedback = (provider, recipient) => asWorker(db, () => rows(db,
+      "select public.record_notification_email_feedback($1,$2,'complaint') as status", [provider, addresses[recipient]]));
+    assert.deepEqual(await feedback(sent.provider, owner), [{ status: 'acknowledged' }]);
+    assert.deepEqual(await feedback(deleted.provider, member), [{ status: 'acknowledged' }]);
+    assert.deepEqual(await rows(db, 'select email from public.notification_email_suppressions order by email'),
+      [{ email: addresses[member] }, { email: addresses[owner] }]);
+
+    await db.query('delete from public.notification_email_suppressions where email = $1', [addresses[member]]);
+    await age(deleted.id, 91);
+    assert.equal(await reserve(db, await prepare(db, member), digest(4), member), 'ready');
+    assert.deepEqual(await rows(db, 'select delivery_id from mintea_mail.handoffs where delivery_id in ($1,$2)',
+      [sent.id, deleted.id]), [{ delivery_id: sent.id }]);
+  }));

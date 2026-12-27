@@ -51,7 +51,7 @@ export function notificationEmailGuard(migrationDigest) {
             ('CHECK ((payload_digest ~ ''^[a-f0-9]{64}$''::text))'),
             ('CHECK ((token_digest ~ ''^[a-f0-9]{64}$''::text))'),
             ('CHECK (((token_digest IS NULL) = (consents IS NULL)))'),
-            ('CHECK ((((address_binding IS NULL) = (payload_digest IS NULL)) AND ((address_binding IS NOT NULL) OR ((token_digest IS NULL) AND (provider_id IS NULL)))))')
+            ('CHECK ((((address_binding IS NULL) = ((payload_digest IS NULL) AND (provider_id IS NULL))) AND ((token_digest IS NULL) OR (payload_digest IS NOT NULL))))')
           ) expected(definition) where not exists (
             select 1 from pg_catalog.pg_constraint c where c.conrelid = t.oid and c.contype in ('c','u')
               and c.convalidated and not c.condeferrable and pg_get_constraintdef(c.oid) = expected.definition))
