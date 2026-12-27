@@ -345,7 +345,8 @@ The following thresholds apply to introducing or expanding paid services.
    Verify free use, consent, receipt validation, restore, refund, downgrade,
    revocation and deletion on web and signed store clients. Block enrollment
    first during a cost incident. Preserve cleanup, recovery and free work.
-5. Before wider release, review [two closed billing months](../PRICING_ACTUALS.md).
+5. Before wider release, run the [combined forecast and closed-month check](../PRICING_ACTUALS.md#match-the-forecast-before-expansion)
+   with `node scripts/pricing-actuals.mjs --check-rollout`.
    Match the price, concurrent and monthly login limits, replacement
    policy and live request limits to the offer being expanded. Start a
    new two-month window if any term changes. Keep distinct cohorts separate.

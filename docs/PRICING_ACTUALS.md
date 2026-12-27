@@ -56,6 +56,32 @@ for invalid input. Blocker positions count from the older supplied month.
 The script runs offline. Keep names, account or provider identifiers,
 transaction-level records, credentials and contract text out of its input.
 
+## Match the forecast before expansion
+
+Two separate green checks can describe different plans. A budget for two
+bank logins could pass while serving three would lose money. Before expanding
+the pilot, run the combined check on both original inputs. Use `PLAN` from
+the [private pricing review](roadmap/P14-pricing.md) and the closed-month
+file above. Keep the command piped directly into the checker.
+
+```sh
+{
+  printf '{"forecast":'
+  cat "$PLAN"
+  printf ',"actuals":'
+  cat "$ACTUALS_DIR/input.json"
+  printf '}'
+} | node scripts/pricing-actuals.mjs --check-rollout
+```
+
+The combined check reruns both reviews on the same UTC date. It matches
+the forecast's monthly and annual prices, simultaneous and monthly billed
+login limits, and included and billed call limits to the closed-month offer.
+`forecast_plan_mismatch` holds expansion when any term differs. Other codes
+start with `forecast_` or `actuals_` and identify the failing review. Only
+the decision and blocker codes are printed. This checks the economics.
+It grants no entitlement and cannot turn on purchases or bank access.
+
 ## Prepare the monthly totals
 
 Use nonnegative integer USD cents, up to 1,000,000,000,000 cents per field.

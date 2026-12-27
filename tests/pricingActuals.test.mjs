@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { evaluatePricingActuals } from '../scripts/pricing-actuals.mjs';
+import { checkPricingRollout, evaluatePricingActuals } from '../scripts/pricing-actuals.mjs';
+import { checkEconomics, reviewExample, scenarioId } from '../scripts/pricing/decision.mjs';
+import { example } from '../scripts/pricing/households.mjs';
 
 const day = new Date('2027-01-07T01:00:00Z');
 const twoLoginPlan = 'connect-us-499-4999-2-logins-2-calls';
@@ -141,6 +143,61 @@ test('bounds US Connect revenue per payer while allowing 31-day and partial mont
 
 const script = fileURLToPath(new URL('../scripts/pricing-actuals.mjs', import.meta.url));
 const cli = (mode, input) => spawnSync(process.execPath, [script, mode], { input, encoding: 'utf8' });
+
+function forecast(changes = {}, now = day) {
+  const scenario = { ...example, paying: 2300, reserveBudgetUsd: 30000, ...changes };
+  const evidence = Object.fromEntries(Object.keys(reviewExample).map(key => [key, now.toISOString().slice(0, 10)]));
+  evidence.reviewedScenario = scenarioId(scenario);
+  return { scenario, evidence };
+}
+
+test('expansion checks every reviewed price and allowance against the reconciled cohort', () => {
+  const actuals = { source: 'reconciled', plan, months: [november, december] };
+  const two = forecast({ paying: 1000, includedItems: 2, monthlyBillableItemsCap: 2, reserveBudgetUsd: 10210 });
+  assert.equal(checkEconomics(two.scenario, two.evidence, day).economicsPass, true);
+  assert.equal(evaluatePricingActuals(actuals, day).actualsPass, true);
+  assert.deepEqual(checkPricingRollout({ forecast: two, actuals }, day),
+    { rolloutPass: false, blockers: ['forecast_plan_mismatch'] });
+  assert.deepEqual(checkPricingRollout({ forecast: two, actuals: {
+    ...actuals, plan: twoLoginPlan, months: actuals.months.map(month => ({ ...month, plan: twoLoginPlan })),
+  } }, day), { rolloutPass: true, blockers: [] });
+  assert.deepEqual(checkPricingRollout({ forecast: forecast(), actuals }, day), { rolloutPass: true, blockers: [] });
+  for (const change of [
+    { monthlyUsd: 5 }, { annualUsd: 50 }, { includedItems: 2 }, { monthlyBillableItemsCap: 4 },
+    { includedCalls: 1 }, { monthlyBillableCallsCap: 3 },
+  ]) {
+    const decision = checkPricingRollout({ forecast: forecast(change), actuals }, day);
+    assert.equal(decision.rolloutPass, false);
+    assert.ok(decision.blockers.includes('forecast_plan_mismatch'));
+  }
+  const edited = forecast();
+  edited.scenario.reserveBudgetUsd = 0;
+  const stale = checkPricingRollout({ forecast: edited, actuals: { ...actuals, months: [november] } }, day);
+  assert.equal(stale.rolloutPass, false);
+  assert.deepEqual(stale.blockers, ['forecast_reviewedScenario', 'forecast_launch_reserve', 'actuals_two_months_required']);
+});
+
+test('the combined CLI requires original private inputs and only prints the decision and fixed codes', () => {
+  const today = new Date();
+  const actuals = JSON.parse(cli('--example').stdout);
+  actuals.plan = plan;
+  actuals.source = 'reconciled';
+  actuals.months = actuals.months.map(({ period }) => ({ ...december, period, reconciledOn: today.toISOString().slice(0, 10) }));
+  const input = { forecast: forecast({}, today), actuals };
+  const result = cli('--check-rollout', JSON.stringify(input));
+  assert.equal(result.status, 0);
+  assert.deepEqual(JSON.parse(result.stdout), { rolloutPass: true, blockers: [] });
+  actuals.months[0].plan = twoLoginPlan;
+  const mismatch = cli('--check-rollout', JSON.stringify(input));
+  assert.equal(mismatch.status, 1);
+  assert.deepEqual(JSON.parse(mismatch.stdout), { rolloutPass: false, blockers: ['actuals_month_1_plan_mismatch'] });
+  for (const invalid of [{ ...input, forecast: { economicsPass: true } }, { ...input, PRIVATE: true },
+    { ...input, actuals: { actualsPass: true } }, { ...input, forecast: { ...input.forecast, PRIVATE: true } }]) {
+    const rejected = cli('--check-rollout', JSON.stringify(invalid));
+    assert.equal(rejected.status, 2);
+    assert.doesNotMatch(rejected.stdout + rejected.stderr, /PRIVATE/);
+  }
+});
 
 test('CLI refuses its example and limits check output to a decision and blocker codes', () => {
   const printed = cli('--example');

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { fileURLToPath } from 'node:url';
+import { checkEconomics } from './pricing/decision.mjs';
 
 const minimumMarginPct = 20n;
 const maxCents = 1_000_000_000_000;
@@ -7,9 +8,11 @@ const maxCents = 1_000_000_000_000;
 // must not change the meaning of previously collected evidence.
 const monthlyPriceCents = 499n;
 const annualPriceCents = 4999;
-const plans = new Set([2, 3].map(logins => (
-  'connect-us-' + monthlyPriceCents + '-' + annualPriceCents + '-' + logins + '-logins-2-calls'
-)));
+const plans = new Map([2, 3].map(logins => [
+  'connect-us-' + monthlyPriceCents + '-' + annualPriceCents + '-' + logins + '-logins-2-calls',
+  { monthlyUsd: Number(monthlyPriceCents) / 100, annualUsd: annualPriceCents / 100,
+    includedItems: logins, monthlyBillableItemsCap: logins, includedCalls: 2, monthlyBillableCallsCap: 2 },
+]));
 const costs = [
   'storeFeesCents', 'lossesCents', 'providerCents', 'acquisitionCents', 'serviceCents', 'overheadCents',
 ];
@@ -17,7 +20,7 @@ const coreCosts = ['storeFeesCents', 'providerCents', 'serviceCents', 'overheadC
 const totals = ['households', 'payingHouseholds', 'grossCents', ...costs];
 const required = ['period', 'plan', 'reconciledOn', ...totals];
 const cashFields = ['receivedCents', 'paidCents'];
-const usage = 'Use --example or provide private JSON on standard input with --report or --check.';
+const usage = 'Use --example or provide private JSON on standard input with --report, --check or --check-rollout.';
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const hasFields = (value, keys, optional = []) => record(value) &&
   keys.every(key => Object.hasOwn(value, key)) && Object.keys(value).every(key => keys.includes(key) || optional.includes(key));
@@ -142,6 +145,23 @@ export function evaluatePricingActuals(input, now = new Date()) {
     minimumMarginPct: Number(minimumMarginPct), expectedPeriods, months };
 }
 
+// Re-evaluate the original inputs together. Neither two passing reports nor
+// a plan name supplied alongside a forecast establishes matching terms.
+export function checkPricingRollout(input, now = new Date()) {
+  if (!hasFields(input, ['forecast', 'actuals']) || !hasFields(input.forecast, ['scenario', 'evidence'])) {
+    throw new Error('Provide the original forecast and actuals inputs together.');
+  }
+  const { scenario, evidence } = input.forecast;
+  const forecast = checkEconomics(scenario, evidence, now);
+  const actuals = evaluatePricingActuals(input.actuals, now);
+  const blockers = [...forecast.blockers.map(code => 'forecast_' + code), ...actuals.blockers.map(code => 'actuals_' + code)];
+  const terms = plans.get(actuals.plan);
+  if (terms && !Object.entries(terms).every(([key, value]) => scenario[key] === value)) {
+    blockers.push('forecast_plan_mismatch');
+  }
+  return { rolloutPass: blockers.length === 0, blockers };
+}
+
 function example(now = new Date()) {
   return {
     source: 'illustration',
@@ -171,12 +191,19 @@ async function privateInput() {
 
 async function main() {
   const [mode] = process.argv.slice(2);
-  if (process.argv.length !== 3 || !['--example', '--report', '--check'].includes(mode)) throw new Error(usage);
+  if (process.argv.length !== 3 || !['--example', '--report', '--check', '--check-rollout'].includes(mode)) throw new Error(usage);
   if (mode === '--example') {
     console.log(JSON.stringify(example(), null, 2));
     return;
   }
-  const result = evaluatePricingActuals(await privateInput());
+  const input = await privateInput();
+  if (mode === '--check-rollout') {
+    const review = checkPricingRollout(input);
+    console.log(JSON.stringify(review, null, 2));
+    process.exitCode = review.rolloutPass ? 0 : 1;
+    return;
+  }
+  const result = evaluatePricingActuals(input);
   const { actualsPass, blockers } = result;
   console.log(JSON.stringify(mode === '--check' ? { actualsPass, blockers } : result, null, 2));
   process.exitCode = actualsPass ? 0 : 1;
