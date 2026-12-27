@@ -40,6 +40,7 @@ function fixture(endpoint, { environment = 'production', readerId = owner, setti
   exchangeClaim = { data: { phase: 'paused', claim_id: null } }, linkFailure } = {}) {
   let route;
   const calls = [];
+  const setupCalls = [];
   const settingsRead = [];
   const deno = {
     serve(handler) { route = handler; },
@@ -85,12 +86,16 @@ function fixture(endpoint, { environment = 'production', readerId = owner, setti
     '../_shared/plaid.ts': plaid,
     '../_shared/plaidEnrollment.ts': admission,
     '../_shared/plaidLinkCallback.ts': callbacks,
-    '../_shared/plaidSetup.ts': { finishPlaidSetup: async () => { throw new Error('Missing synthetic provider keys'); } },
+    '../_shared/plaidSetup.ts': { finishPlaidSetup: async () => {
+      setupCalls.push('setup');
+      throw new Error('Missing synthetic provider keys');
+    } },
     '../_shared/supabase.ts': {
       requireCaller: async () => ({ admin, userId: readerId, householdId: 'current-household' }),
       requireCallerSession: async () => ({ p_session_id: 'current-session', p_aal: 'aal1' }),
       householdPlaidEnvironment: async () => environment,
       loadItemForCaller: async (_caller, requestedId) => {
+        setupCalls.push('load-item');
         if (requestedId !== itemId || readerId !== owner) throw new http.HttpError(404, 'Connection not found');
         return { id: itemId, ownerUserId: owner, plaidEnvironment: 'production', accessToken: 'synthetic-item-credential' };
       },
@@ -105,7 +110,7 @@ function fixture(endpoint, { environment = 'production', readerId = owner, setti
   const send = (body) => route(new Request('https://fixture.example.test/bank', {
     method: 'POST', headers: { Authorization: 'Bearer synthetic-session' }, body: JSON.stringify(body),
   }));
-  return { send, calls, settingsRead };
+  return { send, calls, settingsRead, setupCalls };
 }
 
 test('new production Link stays paused unless the verified caller matches the configured pilot', async () => {
@@ -330,5 +335,40 @@ test('only explicit no-lease confirmation exhaustion offers an exact client retr
     assert.deepEqual(worker.calls.map(({ name }) => name),
       ['begin_plaid_exchange', ...Array(retryable ? 6 : 1).fill('claim_plaid_pilot_exchange_v2')]);
     assert.equal(JSON.stringify(worker.calls).includes(publicToken), false);
+  }
+});
+
+test('explicit Link retry completes an already saved grant locally even when funding is paused', async () => {
+  const worker = fixture('exchange', { phase: 'resume' });
+  const response = await worker.send({ action: 'continue-link', publicToken: 'fictional-saved-token' });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+  assert.deepEqual(await response.json(), { itemId, institutionName: null, accountsLinked: 0 });
+  assert.deepEqual(worker.calls.map(({ name }) => name), ['begin_plaid_exchange', 'attach_plaid_exchange']);
+  assert.deepEqual(worker.setupCalls, []);
+  assert.equal(worker.settingsRead.some((name) => name.startsWith('MINTEA_PLAID_PRODUCTION_')), false);
+});
+
+test('explicit Link retry rechecks the policy, makes one pending check and cannot use Sandbox', async () => {
+  const retry = { action: 'continue-link', publicToken: 'fictional-token' };
+  const paused = fixture('exchange');
+  assert.deepEqual(await (await paused.send(retry)).json(), pause);
+  assert.deepEqual(paused.calls.map(({ name }) => name), ['begin_plaid_exchange']);
+
+  const pending = fixture('exchange', { settings: pilot, exchangeClaim: {
+    data: { phase: 'pending', claim_id: null, dispatch_budget_ms: null },
+  } });
+  const response = await pending.send(retry);
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).code, 'PLAID_LINK_CONFIRMATION_PENDING');
+  assert.deepEqual(pending.calls.map(({ name }) => name), ['begin_plaid_exchange', 'claim_plaid_pilot_exchange_v2']);
+  assert.deepEqual(pending.setupCalls, []);
+
+  for (const [worker, body] of [
+    [fixture('exchange', { environment: 'sandbox' }), retry],
+    [fixture('exchange'), { ...retry, ownerId: owner }],
+  ]) {
+    assert.equal((await worker.send(body)).status, 400);
+    assert.deepEqual(worker.calls, []);
   }
 });

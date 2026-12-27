@@ -139,14 +139,21 @@ Another public token cannot complete the login. When the database reports that c
 was granted, the worker waits a total of up to 6.75 seconds between
 checks. It never repeats a claim after an ambiguous database response.
 
-Only the explicit pending reply offers **Retry this bank connection**
-under **Bank connections**. Mintea keeps the same public token and optional
-phone label in memory for up to two minutes from bank sign-in completion.
-A user can choose at most two retries. The original login, household and
-access must still match. A retry checks current authorization before sending
-anything. A pause, an expired retry, a lost reply or conflicting evidence
-requires **Check bank connections** and, where available, **Finish saved
-authorization**. Inspect unresolved cases before starting another Link.
+After bank sign-in, a pending, busy, paused or lost exchange reply can offer
+**Retry this bank connection** under **Bank connections**. Mintea keeps
+the same public token and optional phone label in memory for at most two
+minutes from bank sign-in completion. The user can choose at most two
+retries, one at a time. The original login, household and access must still
+match. Each retry checks the exact receipt first. If there is no receipt,
+only matching signed proof, an active window and available funding can
+authorize the first exchange. A pause still blocks new exchanges.
+
+A successful retry saves the authorization locally. Use **Refresh banks**
+to import available accounts and activity. If the retry expires or the
+outcome needs review, use **Check bank connections** and, where available,
+**Finish saved authorization**. If the Link token reply was lost before
+bank sign-in, there is no public token to retry. Inspect unresolved attempts
+before starting another Link.
 
 A fresh exchange marks its own start used, spends another dispatch
 unit and records a recovery lease in the same transaction. Exact retries

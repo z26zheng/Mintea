@@ -453,7 +453,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
     setCheckedExchange(null);
     setExchangeCheckError(null);
     if (await retryConfirmation(exchangeReview, maySend) && maySend()) {
-      setConfirmation('Your bank connection was saved. Find it in Connections above.');
+      setConfirmation('Your bank connection was saved. Use Refresh banks to import available accounts and activity.');
     }
   }
 
@@ -610,15 +610,17 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
           {exchangeReview?.phase !== 'recovering' ? <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-600 dark:text-ink-300">
             {exchangeReview?.phase === 'exchanging' ? 'Mintea is checking the result with your bank.'
               : exchangeReview?.phase === 'saved' ? 'The bank connection was saved. Find it above, then use Refresh banks to import available accounts and activity.'
+                : awaitingConfirmation ? enrollmentPaused
+                  ? 'New live bank connections are paused. You can retry this same connection here. Mintea will check whether it can finish.'
+                  : 'This connection is unconfirmed. Keep Mintea open and retry here to check or finish the same setup.'
                 : pausedReview ? 'New live bank connections are paused. This setup may still count toward a household connection limit. Check your saved connections before adding or importing the same account.'
-                : awaitingConfirmation ? 'Plaid has not confirmed this connection yet. Keep Mintea open and retry here to finish the same setup.'
                   : exchangeReview ? 'Setup may still finish after this check. An unfinished setup may count toward a household connection limit. Review your saved connections before reconnecting or importing the same account.'
                     : checked?.status === 'none' ? 'This check found no evidence of an unfinished attempt. Look for the bank in your saved connections above.'
                       : 'If a bank connection was interrupted, check its latest status and review your saved connections.'}
           </Text> : null}
           {exchangeCheckError && exchangeCheckError.store === exchange ? <ErrorNotice message={exchangeCheckError.message} /> : null}
           {awaitingConfirmation && topic === 'connections' ? <Button label="Retry this bank connection" variant="primary"
-            disabled={busy || !settled || enrollmentPaused || checkingExchange === exchange} onPress={() => void retryBankConfirmation()} /> : null}
+            disabled={busy || !settled || checkingExchange === exchange} onPress={() => void retryBankConfirmation()} /> : null}
           {!exchangeBusy ? <Button label="Check bank connections" variant="secondary"
             disabled={busy || items.isFetching || !householdId} loading={!!exchange && checkingExchange === exchange} onPress={() => void checkExchange()} /> : null}
           <SavedBankAuthorization check={checked?.saved ?? null}

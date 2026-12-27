@@ -7,8 +7,18 @@ import { persistExchangedGrant, type ProviderGrant } from './persist.ts';
 
 type Claim = { phase: string; claim_id: string | null };
 export class PlaidLinkConfirmationPending extends HttpError {
+  readonly code = 'PLAID_LINK_CONFIRMATION_PENDING';
+
   constructor() {
     super(409, 'Still waiting for Plaid to confirm this connection. Retry from Bank connections.');
+  }
+}
+
+export class PlaidLinkExchangeBusy extends HttpError {
+  readonly code = 'PLAID_LINK_EXCHANGE_BUSY';
+
+  constructor() {
+    super(409, 'This bank is already being linked. Check Bank connections before retrying.');
   }
 }
 
@@ -34,9 +44,12 @@ function providerRejectedBeforeExchange(error: unknown): boolean {
 
 export async function beginOrResumeExchange(
   admin: SupabaseClient, scope: ExchangeScope, publicToken: string, signal: AbortSignal,
-  prepare = preparePlaidRequest<ProviderGrant>,
-  permitsEnrollment = permitsNewPlaidEnrollment,
-  waitForConfirmation = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)),
+  {
+    checkOnce = false,
+    prepare = preparePlaidRequest<ProviderGrant>,
+    permitsEnrollment = permitsNewPlaidEnrollment,
+    waitForConfirmation = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)),
+  } = {},
 ) {
   const prepareDispatch = () => prepare('/item/public_token/exchange', { public_token: publicToken }, scope.p_environment);
   let dispatch: ReturnType<typeof prepare> | undefined;
@@ -76,7 +89,7 @@ export async function beginOrResumeExchange(
         if (reserved.claim_id !== null || reserved.dispatch_budget_ms !== null) {
           throw new HttpError(409, 'Could not verify this bank connection. Review Bank connections.');
         }
-        if (index >= delays.length) throw new PlaidLinkConfirmationPending();
+        if (checkOnce || index >= delays.length) throw new PlaidLinkConfirmationPending();
         await waitForConfirmation(delays[index]);
         continue;
       }
@@ -89,7 +102,7 @@ export async function beginOrResumeExchange(
       break;
     }
   }
-  if (claim.phase === 'busy') throw new HttpError(409, 'This bank is already being linked. Try again shortly.');
+  if (claim.phase === 'busy') throw new PlaidLinkExchangeBusy();
   if (!claim.claim_id || (claim.phase !== 'exchange' && claim.phase !== 'resume')) {
     throw new HttpError(409, 'Review Bank connections before trying to link this bank again.');
   }
