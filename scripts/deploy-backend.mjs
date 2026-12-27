@@ -13,6 +13,7 @@ import { categorySuggestionGuard } from './release/category-suggestion.mjs';
 import { connectBalanceGuard } from './release/connect-balance.mjs';
 import { connectPlaidRetirementGuard } from './release/connect-plaid-retirement.mjs';
 import { connectBillingGuard } from './release/connect-billing.mjs';
+import { creditConsentGuard } from './release/credit-consent.mjs';
 import { manualCaptureSkipApplied, manualRuleGuard, manualRulesApplied, withManualRules } from './release/manual-account-rules.mjs';
 import { migrationDigest } from './release/migration-digest.mjs';
 import { checkMigrationHistory, pushMigrations } from './release/migration-history.mjs';
@@ -1442,7 +1443,7 @@ export const releasedSchemaSql = `
             and not exists (select 1 from pg_catalog.pg_proc other
               where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid)
         ))
-    ) as credit_review_guard,
+    ) and (${creditConsentGuard(migrationDigest)}) as credit_review_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261224120000'
     ) and exists (
@@ -2085,7 +2086,7 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
     throw new DeploymentError('Could not verify the SimpleFIN review and posting receipts. Keep the current workers in place.');
   }
   if (schema[0].credit_review_guard !== true) {
-    throw new DeploymentError('Could not verify the private credit review dates and RPCs. Keep the current workers in place.');
+    throw new DeploymentError('Could not verify the private credit review dates and RPCs. Check credit consent and keep the current workers in place.');
   }
   if (schema[0].statement_import_guard !== true) {
     throw new DeploymentError('Could not verify the reviewed bank statement RPC and receipts. Keep the current workers in place.');

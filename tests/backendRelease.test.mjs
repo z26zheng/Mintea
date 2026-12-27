@@ -139,6 +139,8 @@ const connectBalanceRelease = '20261228030000';
 const connectBalanceMigration = 'supabase/migrations/20261228030000_connect_current_balance.sql';
 const automationRelease = '20261228060000';
 const automationMigration = 'supabase/migrations/20261228060000_fence_paid_plaid_automation.sql';
+const creditConsentRelease = '20261228061000';
+const creditConsentMigration = 'supabase/migrations/20261228061000_bind_credit_consent_to_login.sql';
 const retirementRelease = '20261228050000';
 const retirementMigration = 'supabase/migrations/20261228050000_reconcile_lapsed_connect_plaid.sql';
 const closureRelease = '20261228040000';
@@ -1251,7 +1253,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         propertyEstimateRelease, cachedCoverageRelease, pilotAdmissionRelease, skipCaptureRelease, registrationRelease,
         receiptBudgetRelease, adjacentCsvRelease, connectSeatsRelease, csvOverrideRelease, linkPreviewRelease, incompleteCoverageRelease,
         csvPostingLockRelease, privatePlaidItemsRelease, manualRefreshRelease, connectBillingRelease, connectBalanceRelease,
-        initialHistoryRelease, closureRelease, retirementRelease, automationRelease]) {
+        initialHistoryRelease, closureRelease, retirementRelease, automationRelease, creditConsentRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1851,7 +1853,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= automationRelease ? automationRelease
+        const expected = step >= creditConsentRelease ? creditConsentRelease
+          : step >= automationRelease ? automationRelease
           : step >= retirementRelease ? retirementRelease
           : step >= closureRelease ? closureRelease
           : step >= initialHistoryRelease ? initialHistoryRelease
@@ -2087,6 +2090,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [initialHistoryRelease, closureMigration, connectBalanceRelease],
           [closureRelease, retirementMigration, initialHistoryRelease],
           [retirementRelease, automationMigration, closureRelease],
+          [automationRelease, creditConsentMigration, retirementRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -2119,6 +2123,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.equal(previous.plaid_merge_environment_guard, step >= environmentMergeRelease);
           assert.equal(previous.activity_search_guard, step >= literalSearchRelease);
           assert.equal(previous.receipt_upload_guard, step >= receiptUploadRelease);
+          if (step === automationRelease) assert.equal(previous.credit_review_guard, true);
           await db.exec('begin');
           try {
             await db.query('update mintea_deploy.backend set contract = $1',
@@ -3246,6 +3251,23 @@ $$;
       'grant update (reviewed_on) on mintea_credit.reviews to authenticated',
       'alter table mintea_credit.entries disable row level security',
       `delete from supabase_migrations.schema_migrations where version = '${creditSandboxRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${creditConsentRelease}'`,
+      'alter table mintea_credit.consents drop column login_session_id',
+      'alter table mintea_credit.consents alter column login_session_id set default gen_random_uuid()',
+      'grant select (login_session_id) on mintea_credit.consents to authenticated',
+      'alter table mintea_credit.consents disable row level security',
+      'create policy unreviewed on mintea_credit.consents for select using (true)',
+      'grant execute on function mintea_credit.allowed_mode(uuid,uuid) to service_role',
+      'grant execute on function public.claim_credit_report_action_v1(uuid,uuid,text,text,uuid,text,text) to service_role',
+      'grant execute on function public.claim_credit_report_action(uuid,uuid,text,text,uuid,text,text) to authenticated',
+      'revoke execute on function public.credit_report_status(uuid,uuid) from service_role',
+      'alter function public.credit_report_status(uuid,uuid) reset search_path',
+      'alter function public.finish_credit_report_action(uuid,uuid,uuid,uuid,boolean,uuid,uuid,timestamptz) security invoker',
+      'create function public.credit_report_status(uuid) returns jsonb language sql as $$ select null::jsonb $$',
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('public.finish_credit_report_action(uuid,uuid,uuid,uuid,boolean,uuid,uuid,timestamptz,text,text,boolean)'::regprocedure),
+          'c.login_session_id = p_session', 'true');
+      end; $drift$`,
       'grant execute on function public.inspect_credit_sandbox(uuid) to authenticated',
       'grant execute on function public.inspect_credit_sandbox(uuid) to anon',
       'revoke execute on function public.inspect_credit_sandbox(uuid) from service_role',
