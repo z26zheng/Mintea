@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { accessNoticeEmail, type AccessNoticeKind } from '../_shared/emailTemplates.ts';
+import type { SupabaseClient } from '../_shared/supabase.ts';
+import { dispatchAccessNotices } from './access.ts';
+
+const id = (number: number) => `70ac0000-0310-4000-a000-${String(number).padStart(12, '0')}`;
+const row = (number: number, kind: AccessNoticeKind = 'role', attempts = 0) =>
+  ({ id: id(number), recipient_id: id(number + 10), household_id: id(20), kind, attempts });
+const config = { deliveryMode: 'send', apiKey: 'fixture-key', from: 'dispatch@example.test' } as const;
+const verifiedUser = (userId: string) => ({
+  id: userId, email: 'Recipient@Example.Test', email_confirmed_at: '2026-12-25T00:00:00Z',
+});
+const providerId = id(30);
+const env = () => 'https://mintea-ai.app';
+const accepted = (receipt = providerId) => Response.json({ id: receipt });
+
+type Call = { name: string; args: Record<string, unknown> | undefined };
+
+function worker(
+  page: unknown,
+  {
+    claim = (_args: Record<string, unknown> | undefined) => 'ready',
+    finish = (_args: Record<string, unknown> | undefined): boolean => true,
+    getUser = verifiedUser,
+    fetcher = () => Promise.resolve(accepted()),
+  }: {
+    claim?: (args: Record<string, unknown> | undefined) => string;
+    finish?: (args: Record<string, unknown> | undefined) => boolean;
+    getUser?: (userId: string) => unknown;
+    fetcher?: typeof fetch;
+  } = {},
+) {
+  const calls: Call[] = [];
+  const admin = {
+    rpc: (name: string, args?: Record<string, unknown>) => {
+      calls.push({ name, args });
+      if (name === 'access_notice_page') return Promise.resolve({ data: page });
+      if (name === 'begin_access_notice_handoff') return Promise.resolve({ data: claim(args) });
+      assert.equal(name, 'finish_access_notice_handoff');
+      return Promise.resolve({ data: finish(args) });
+    },
+    auth: { admin: { getUserById: async (userId: string) => ({ data: { user: getUser(userId) } }) } },
+  } as unknown as SupabaseClient;
+  return { calls, run: () => dispatchAccessNotices(admin, config, { env, fetcher }) };
+}
+
+Deno.test('access notices prepare the exact immutable message and send only after authorization', async () => {
+  const notice = row(1, 'shared-reader', 2);
+  const statuses = new Map([[id(2), 'skipped'], [id(3), 'held'], [id(4), 'failed']]);
+  let providerRequests = 0;
+  let digest: string | undefined;
+  const { calls, run } = worker([notice, row(2), row(3), row(4)], {
+    claim: (args) => {
+      if (args?.p_id === notice.id) {
+        digest = args.p_payload_digest as string;
+        return 'ready';
+      }
+      return statuses.get(String(args?.p_id)) ?? '';
+    },
+    fetcher: (_url, init) => {
+      providerRequests++;
+      assert.equal(new Headers(init?.headers).get('Idempotency-Key'), 'access/' + notice.id);
+      assert.equal(typeof init?.body, 'string');
+      const body = String(init?.body);
+      assert.equal(digest, createHash('sha256').update(body).digest('hex'));
+      const { to, subject, html, text, headers } = JSON.parse(body);
+      assert.equal(to, 'recipient@example.test');
+      assert.equal(subject, 'Mintea security notice');
+      assert.equal(headers, undefined);
+      for (const content of [html, text]) {
+        assert.match(content, /Mintea/);
+        assert.match(content, /https:\/\/mintea-ai\.app\/family/);
+        assert.match(content, /https:\/\/mintea-ai\.app\/help/);
+        assert.doesNotMatch(content, /unsubscribe|preferences|recipient@example|70ac0000/i);
+      }
+      return Promise.resolve(accepted());
+    },
+  });
+
+  assert.deepEqual(await run(), { attempted: 1, sent: 1, skipped: 1, held: 1, failed: 1, uncertain: 0 });
+  assert.equal(providerRequests, 1);
+  assert.deepEqual(calls[0], { name: 'access_notice_page', args: undefined });
+  assert.deepEqual(calls[1], {
+    name: 'begin_access_notice_handoff',
+    args: {
+      p_id: notice.id, p_recipient_id: notice.recipient_id, p_household_id: notice.household_id,
+      p_kind: notice.kind, p_attempt: 3, p_email: 'recipient@example.test', p_payload_digest: digest,
+    },
+  });
+  assert.deepEqual(calls[2], {
+    name: 'finish_access_notice_handoff',
+    args: { p_id: notice.id, p_recipient_id: notice.recipient_id, p_attempt: 3, p_provider_id: providerId },
+  });
+  const role = accessNoticeEmail(undefined, 'role');
+  assert.equal(role.subject, accessNoticeEmail(undefined, 'shared-reader').subject);
+  assert.match(role.text, /Your role in Family changed/);
+  assert.doesNotMatch(role.html, /shared account|preferences|unsubscribe/i);
+});
+
+Deno.test('missing, mismatched, unconfirmed or inactive users authorize only an address-free retry', async () => {
+  const { calls, run } = worker([row(1), row(2), row(3), row(4), row(5, 'role', 4)], {
+    getUser: recipient => {
+      const user = verifiedUser(recipient);
+      switch (recipient) {
+        case id(11): return null;
+        case id(12): return { ...user, id: id(13) };
+        case id(13): return { ...user, email_confirmed_at: undefined };
+        case id(14): return { ...user, banned_until: '2999-01-01T00:00:00Z' };
+        case id(15): return { ...user, deleted_at: '2026-12-26T00:00:00Z' };
+      }
+    },
+    claim: () => 'failed',
+    fetcher: () => assert.fail('Unavailable users cannot reach the provider'),
+  });
+  assert.deepEqual(await run(), { attempted: 0, sent: 0, skipped: 0, held: 0, failed: 5, uncertain: 0 });
+  for (const call of calls.slice(1)) {
+    assert.equal(call.name, 'begin_access_notice_handoff');
+    assert.equal(call.args?.p_email, null);
+    assert.equal(call.args?.p_payload_digest, null);
+  }
+  assert.equal(calls.at(-1)?.args?.p_attempt, 5);
+});
+
+Deno.test('provider failures are finalized once and a lost acceptance response does not trigger a retry', async () => {
+  const { calls, run } = worker([row(1), row(2), row(3)], {
+    fetcher: (_url, init) => {
+      const key = new Headers(init?.headers).get('Idempotency-Key');
+      if (key === 'access/' + id(2)) return Promise.resolve(accepted('not-a-uuid'));
+      if (key === 'access/' + id(3)) return Promise.resolve(new Response('provider details', { status: 503 }));
+      assert.equal(key, 'access/' + id(1));
+      return Promise.resolve(accepted());
+    },
+    finish: args => {
+      if (args?.p_id === id(1)) throw new Error('lost reply');
+      return true;
+    },
+  });
+  assert.deepEqual(await run(), { attempted: 3, sent: 0, skipped: 0, held: 0, failed: 2, uncertain: 1 });
+  assert.deepEqual(calls.map(({ name }) => name), ['access_notice_page', ...Array(3).fill([
+    'begin_access_notice_handoff', 'finish_access_notice_handoff',
+  ]).flat()]);
+  assert.deepEqual(calls.filter(({ name }) => name === 'finish_access_notice_handoff')
+    .map(({ args }) => args?.p_provider_id), [providerId, null, null]);
+});
+
+Deno.test('an invalid or duplicate access notice page fails before authorization', async () => {
+  for (const page of [null, [row(1), row(1)], [row(1, 'role', 5)], Array.from({ length: 6 }, (_, index) => row(index))]) {
+    const { calls, run } = worker(page);
+    await assert.rejects(run(), /Could not load pending access notices/);
+    assert.deepEqual(calls, [{ name: 'access_notice_page', args: undefined }]);
+  }
+});

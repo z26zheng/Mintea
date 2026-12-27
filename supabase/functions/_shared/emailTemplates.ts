@@ -20,7 +20,7 @@ type BrandedEmailInput = {
   title: string;
   body: string;
   action?: EmailLink;
-  footer?: { reason: string; preferencesUrl: string };
+  footer?: { reason: string } & ({ preferencesUrl: string } | { help: EmailLink });
 };
 
 const preferencesLabel = 'Manage email preferences';
@@ -40,10 +40,13 @@ export function brandedEmail(input: BrandedEmailInput): {
 <td bgcolor="#006342" style="border-radius:12px;mso-padding-alt:14px 22px"><a href="${escapeHtml(input.action.url)}" style="display:inline-block;padding:14px 22px;color:#FFFFFF;font-size:16px;font-weight:700;line-height:20px;text-decoration:none">${escapeHtml(input.action.label)}</a></td>
 </tr></table>`
     : '';
-  const footer = input.footer
+  const footerLink = input.footer && ('preferencesUrl' in input.footer
+    ? { label: preferencesLabel, url: input.footer.preferencesUrl, detail: preferencesInstruction }
+    : { ...input.footer.help, detail: '' });
+  const footer = input.footer && footerLink
     ? `<tr><td class="email-footer" style="padding:20px 28px;border-top:1px solid #DFE6E2;color:#495851;font-size:14px;line-height:22px">
 <p style="margin:0 0 8px">${escapeHtml(input.footer.reason)}</p>
-<p style="margin:0"><a href="${escapeHtml(input.footer.preferencesUrl)}" style="display:inline-block;padding:3px 0;color:#006342;font-weight:700;line-height:22px;text-decoration:underline">${preferencesLabel}</a><br>${preferencesInstruction}</p>
+<p style="margin:0"><a href="${escapeHtml(footerLink.url)}" style="display:inline-block;padding:3px 0;color:#006342;font-weight:700;line-height:22px;text-decoration:underline">${escapeHtml(footerLink.label)}</a>${footerLink.detail ? '<br>' + footerLink.detail : ''}</p>
 </td></tr>`
     : '';
 
@@ -75,7 +78,9 @@ ${footer}
     '',
     input.body,
     ...(input.action ? ['', `${input.action.label}: ${input.action.url}`] : []),
-    ...(input.footer ? ['', input.footer.reason, `${preferencesLabel}: ${input.footer.preferencesUrl}`, preferencesInstruction] : []),
+    ...(input.footer && footerLink
+      ? ['', input.footer.reason, `${footerLink.label}: ${footerLink.url}`, ...(footerLink.detail ? [footerLink.detail] : [])]
+      : []),
   ].join('\n');
 
   return { html, text };
@@ -140,4 +145,26 @@ export function notificationEmail(appUrl?: string, destination?: string) {
     action: { label: copy.label, path },
     reason: alertEmailReason,
   });
+}
+
+export type AccessNoticeKind = 'role' | 'shared-reader';
+
+const accessNoticeCopy: Record<AccessNoticeKind, string> = {
+  role: 'Your role in Family changed. Open Family to review what you can manage.',
+  'shared-reader': 'Access to records you share in Family changed. Open Family to review who can see them.',
+};
+
+export function accessNoticeEmail(appUrl: string | undefined, kind: AccessNoticeKind) {
+  const origin = emailOrigin(appUrl);
+  const subject = 'Mintea security notice';
+  return { subject, ...brandedEmail({
+    preheader: 'Sign in to Mintea to review an access change.',
+    title: subject,
+    body: accessNoticeCopy[kind],
+    action: { label: 'Review Family access', url: origin + '/family' },
+    footer: {
+      reason: 'If this change was unexpected, contact Mintea support.',
+      help: { label: 'Get help', url: origin + '/help' },
+    },
+  }) };
 }

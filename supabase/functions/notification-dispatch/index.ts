@@ -1,21 +1,11 @@
-import { timingSafeEqual } from 'node:crypto';
 import { HttpError, json, readJson } from '../_shared/http.ts';
 import { requireCaller, serviceClient } from '../_shared/supabase.ts';
-import { createNotificationDispatchHandler } from './handler.ts';
+import { dispatchAccessNotices } from './access.ts';
+import { createNotificationDispatchHandler, isScheduler } from './handler.ts';
 import { dispatchRecipient } from './delivery.ts';
 
 const SCHEDULE_PAGE_SIZE = 5;
 const USER_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-const encoder = new TextEncoder();
-
-function isScheduler(req: Request): boolean {
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-  const authorization = req.headers.get('Authorization');
-  if (!serviceKey || !authorization) return false;
-  const expected = encoder.encode(`Bearer ${serviceKey}`);
-  const provided = encoder.encode(authorization);
-  return expected.length === provided.length && timingSafeEqual(expected, provided);
-}
 
 Deno.serve(createNotificationDispatchHandler(async (req, config) => {
   if (!isScheduler(req)) return json(await dispatchRecipient(await requireCaller(req), config));
@@ -51,4 +41,6 @@ Deno.serve(createNotificationDispatchHandler(async (req, config) => {
     ...result,
     nextCursor: scopes.length > SCHEDULE_PAGE_SIZE ? page.at(-1)?.user_id : null,
   });
+}, {
+  dispatchAccess: async (_req, config) => json(await dispatchAccessNotices(serviceClient(), config)),
 }));

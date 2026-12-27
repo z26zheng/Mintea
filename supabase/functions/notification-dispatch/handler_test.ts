@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { sendEmail, type EmailConfig } from '../_shared/email.ts';
-import { createNotificationDispatchHandler } from './handler.ts';
+import { createNotificationDispatchHandler, isScheduler } from './handler.ts';
 
 const request = (method = 'POST') => new Request('https://example.test/notification-dispatch', { method });
 
@@ -59,4 +59,49 @@ Deno.test('preflights still identify the release, and missing provider configura
   assert.equal(preflight.headers.get('X-Mintea-Release'), 'local');
   assert.equal((await dispatch(request('GET'))).status, 405);
   assert.equal((await dispatch(request())).status, 500);
+});
+
+Deno.test('the exact access routes require the scheduler bearer and a separate send switch', async () => {
+  let accessEnabled = false;
+  let optionalEnabled = true;
+  let config: EmailConfig = { deliveryMode: 'send', apiKey: 'fixture-key', from: 'dispatch@example.test' };
+  let accessRuns = 0;
+  let optionalRuns = 0;
+  const dispatch = createNotificationDispatchHandler(() => {
+    optionalRuns++;
+    return Promise.resolve(Response.json({ sent: 0 }));
+  }, {
+    enabled: () => optionalEnabled,
+    accessEnabled: () => accessEnabled,
+    authorizeAccess: req => isScheduler(req, 'service-key'),
+    readConfig: () => config,
+    dispatchAccess: () => {
+      accessRuns++;
+      return Promise.resolve(Response.json({ sent: 0 }));
+    },
+  });
+  const call = (path: string, authorization = 'Bearer service-key', method = 'POST') =>
+    dispatch(new Request('https://example.test' + path, { method, headers: { authorization } }));
+
+  assert.equal((await call('/notification-dispatch/access')).status, 503);
+  assert.equal((await call('/functions/v1/notification-dispatch')).status, 200);
+  optionalEnabled = false;
+  accessEnabled = true;
+  for (const bearer of ['', 'Bearer ordinary-user', 'Bearer service-kex', 'bearer service-key']) {
+    assert.equal((await call('/notification-dispatch/access', bearer)).status, 401);
+  }
+  for (const path of ['/notification-dispatch/access/', '/notification-dispatch/Access',
+    '/notification-dispatch/other', '/functions/v1/notification-dispatch/access/extra']) {
+    assert.equal((await call(path)).status, 404);
+  }
+  assert.equal((await call('/notification-dispatch/access', 'Bearer service-key', 'GET')).status, 405);
+  config = { deliveryMode: 'log' };
+  assert.equal((await call('/functions/v1/notification-dispatch/access')).status, 503);
+  assert.equal(accessRuns, 0);
+  config = { deliveryMode: 'send' };
+  assert.equal((await call('/notification-dispatch/access')).status, 200);
+  assert.equal((await call('/functions/v1/notification-dispatch/access')).status, 200);
+  assert.equal((await call('/notification-dispatch')).status, 503);
+  assert.equal(optionalRuns, 1);
+  assert.equal(accessRuns, 2);
 });
