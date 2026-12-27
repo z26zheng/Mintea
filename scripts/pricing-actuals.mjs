@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { fileURLToPath } from 'node:url';
+import { reconcilePaidTerms, serviceMilliseconds } from './pricing/actuals-terms.mjs';
 import { checkEconomics } from './pricing/decision.mjs';
 import {
   connectOffers, connectPilot, connectPilotCode, matchesConnectPilot, monthlyComparisonOffer, coversObservedAcquisitionReserve, matchesOffer, observedCostIssues, observedMarginIssues,
@@ -57,9 +58,12 @@ function calendarDate(value) {
   return Number.isFinite(stamp) && new Date(stamp).toISOString().slice(0, 10) === value;
 }
 
-function validTerms(terms) {
+function validTerms(terms, providerEvidence) {
+  const positiveTime = value => positiveCount(value) ||
+    (providerEvidence && typeof value === 'number' && value > 0 &&
+      Number.isSafeInteger(Math.round(value * 1000)) && Math.round(value * 1000) / 1000 === value);
   return Array.isArray(terms) && terms.every(term => hasFields(term, termFields) &&
-    positiveCount(term.termSeconds) && positiveCount(term.serviceSeconds)) &&
+    positiveTime(term.termSeconds) && positiveTime(term.serviceSeconds)) &&
     new Set(terms.map(term => term.termSeconds)).size === terms.length;
 }
 
@@ -81,7 +85,7 @@ function validCash(cash, period) {
 }
 
 function checkMonthShape(month) {
-  if (!hasFields(month, required, ['creditsCents', 'cash', 'providerUsage', 'paidStarts', 'serviceByCohort'])) {
+  if (!hasFields(month, required, ['creditsCents', 'cash', 'providerUsage', 'paidStarts', 'serviceByCohort', 'termEvidence'])) {
     throw new Error('Use the monthly fields in the example.');
   }
   if (!validPlan(month.plan)) throw new Error('Use a supported US Connect plan code or null for each month.');
@@ -123,7 +127,7 @@ function checkMonthShape(month) {
     return !hasFields(cadence, cadenceFields) ||
       (cadence.households !== null && !count(cadence.households)) ||
       (cadence.grossCents !== null && !cents(cadence.grossCents)) ||
-      (cadence.terms !== null && !validTerms(cadence.terms));
+      (cadence.terms !== null && !validTerms(cadence.terms, month.termEvidence != null));
   })) {
     throw new Error('Provide monthly and annual household counts, recognized cents and distinct term durations with service seconds, or null totals while preparing.');
   }
@@ -233,8 +237,8 @@ function catalogEarnings(terms, priceCents) {
   let numerator = 0n;
   let denominator = 1n;
   for (const term of terms) {
-    const duration = BigInt(term.termSeconds);
-    numerator = numerator * duration + BigInt(term.serviceSeconds) * denominator;
+    const duration = serviceMilliseconds(term.termSeconds);
+    numerator = numerator * duration + serviceMilliseconds(term.serviceSeconds) * denominator;
     denominator *= duration;
   }
   return { numerator: priceCents * numerator, denominator };
@@ -268,33 +272,36 @@ function secondsInMonth(period) {
   return BigInt(lastDay.getUTCDate() * secondsPerDay);
 }
 
-function paidSeconds(month) {
+function paidMilliseconds(month) {
   return cadenceNames.reduce((total, name) => month.revenueByCadence[name].terms
-    .reduce((sum, term) => sum + BigInt(term.serviceSeconds), total), 0n);
+    .reduce((sum, term) => sum + serviceMilliseconds(term.serviceSeconds), total), 0n);
 }
 
-function checkRecognizedRevenue(month, offer, prefix, blockers) {
+function checkRecognizedRevenue(month, offer, prefix, blockers, providerEvidence) {
   const monthSeconds = secondsInMonth(month.period);
+  const monthMilliseconds = monthSeconds * 1000n;
+  const minimumService = providerEvidence ? 1n : 1000n;
   const paying = BigInt(month.payingHouseholds);
   const cadences = cadenceNames.map(name => {
     const { households, terms, grossCents } = month.revenueByCadence[name];
     return {
       termMonths: cadenceMonths[name], priceCents: offer && cadencePriceCents(offer, name),
       terms, households: BigInt(households), grossCents: BigInt(grossCents),
-      serviceSeconds: terms.reduce((sum, term) => sum + BigInt(term.serviceSeconds), 0n),
+      serviceMilliseconds: terms.reduce((sum, term) => sum + serviceMilliseconds(term.serviceSeconds), 0n),
     };
   });
   const [monthly, annual] = cadences;
-  if (monthly.grossCents + annual.grossCents !== BigInt(month.grossCents)) {
+  if (!providerEvidence && monthly.grossCents + annual.grossCents !== BigInt(month.grossCents)) {
     blockers.push(prefix + '_gross_cadence_mismatch');
   }
   const sharedHouseholds = monthly.households + annual.households - paying;
-  if (sharedHouseholds < 0n || monthly.serviceSeconds + annual.serviceSeconds > paying * monthSeconds ||
-      cadences.some(({ households, serviceSeconds }) => households > paying ||
-        serviceSeconds < households || serviceSeconds > households * monthSeconds - sharedHouseholds)) {
+  if (sharedHouseholds < 0n || monthly.serviceMilliseconds + annual.serviceMilliseconds > paying * monthMilliseconds ||
+      cadences.some(({ households, serviceMilliseconds: paid }) => households > paying ||
+        paid < households * minimumService || paid > households * monthMilliseconds - sharedHouseholds * minimumService)) {
     blockers.push(prefix + '_inconsistent_cadence_service');
     return;
   }
+  if (providerEvidence) return;
   if (cadences.some(cadence => !fitsCadenceWindows(month.period, cadence))) {
     blockers.push(prefix + '_invalid_cadence_term');
     return;
@@ -304,8 +311,30 @@ function checkRecognizedRevenue(month, offer, prefix, blockers) {
   }
 }
 
-function summarizeMonth(month, position, rolloutPlan, today, blockers) {
+function applyTermEvidence(month, termEvidence, prefix, blockers) {
+  const offer = plans.get(month.plan);
+  if (!offer) throw new Error('Select a confirmed offer before supplying paid-term evidence.');
+  const proof = reconcilePaidTerms(termEvidence, month.period, Object.fromEntries(cadenceNames.map(name =>
+    [name, cadencePriceCents(offer, name)])));
+  let matches = month.payingHouseholds === proof.payingHouseholds;
+  for (const name of cadenceNames) {
+    const supplied = month.revenueByCadence[name];
+    const verified = proof.cadences[name];
+    const byDuration = new Map(verified.terms.map(term => [term.termSeconds, term.serviceSeconds]));
+    matches &&= supplied.households === verified.households && supplied.grossCents === verified.grossCents &&
+      (supplied.terms === null || (supplied.terms.length === byDuration.size &&
+        supplied.terms.every(term => byDuration.get(term.termSeconds) === term.serviceSeconds)));
+  }
+  if (month.grossCents !== proof.cadences.monthly.grossCents + proof.cadences.annual.grossCents || !matches) {
+    blockers.push(prefix + '_term_evidence_mismatch');
+  }
+  // Only the reconciled aggregates are part of the report.
+  return { ...month, revenueByCadence: proof.cadences };
+}
+
+function summarizeMonth({ termEvidence, ...month }, position, rolloutPlan, today, blockers) {
   const prefix = 'month_' + position;
+  if (termEvidence != null) month = applyTermEvidence(month, termEvidence, prefix, blockers);
   if (!month.reconciledOn || month.reconciledOn.slice(0, 7) <= month.period || month.reconciledOn > today) {
     blockers.push(prefix + '_unreconciled');
   }
@@ -323,7 +352,7 @@ function summarizeMonth(month, position, rolloutPlan, today, blockers) {
   }
   if (month.payingHouseholds === 0) blockers.push(prefix + '_zero_paying_households');
   if (coreCosts.some(key => month[key] === 0)) blockers.push(prefix + '_missing_core_cost');
-  checkRecognizedRevenue(month, plans.get(month.plan), prefix, blockers);
+  checkRecognizedRevenue(month, plans.get(month.plan), prefix, blockers, termEvidence != null);
   const costBeforeCredits = costs.reduce((sum, key) => sum + BigInt(month[key]), 0n);
   const totalCosts = costBeforeCredits - BigInt(month.creditsCents ?? 0);
   const gross = BigInt(month.grossCents);
@@ -334,7 +363,7 @@ function summarizeMonth(month, position, rolloutPlan, today, blockers) {
   return {
     ...month,
     adoptionPct: percent(BigInt(month.payingHouseholds), BigInt(month.households)),
-    paidServicePct: percent(paidSeconds(month), BigInt(month.households) * secondsInMonth(month.period)),
+    paidServicePct: percent(paidMilliseconds(month), BigInt(month.households) * secondsInMonth(month.period) * 1000n),
     totalCostCents: Number(totalCosts),
     operatingResultCents: Number(operatingResult),
     operatingMarginPct: percent(operatingResult, gross),
@@ -381,11 +410,13 @@ function checkObservedDemand(scenario, month, priorPaying, offer) {
   const projected = BigInt(scenario.households) * subscribers;
   const limited = projected > capacity * population;
   const served = limited ? capacity : (projected + population - 1n) / population;
-  const seconds = name => month.revenueByCadence[name].terms
-    .reduce((sum, term) => sum + BigInt(term.serviceSeconds), 0n);
-  const monthlySeconds = seconds('monthly');
-  const annualSeconds = seconds('annual');
-  const monthSeconds = secondsInMonth(month.period);
+  // The forecast uses ratios of these values. A shared millisecond unit
+  // preserves the exact provider-paid fraction, including subsecond terms.
+  const elapsed = name => month.revenueByCadence[name].terms
+    .reduce((sum, term) => sum + serviceMilliseconds(term.serviceSeconds), 0n);
+  const monthlySeconds = elapsed('monthly');
+  const annualSeconds = elapsed('annual');
+  const monthSeconds = secondsInMonth(month.period) * 1000n;
   const costs = observedCostIssues(scenario, month);
   // The first closed month can already be replacing an established cohort.
   // Give credit for growth only against a reconciled preceding headcount.
@@ -450,6 +481,10 @@ export function checkPricingRollout(input, now = new Date()) {
       if (!forecast.blockers.includes(code)) blockers.push('forecast_' + code);
     }
     if (!matchesConnectPilot(scenario)) blockers.push('forecast_plan_mismatch');
+    const months = [...input.actuals.months].sort((a, b) => a.period.localeCompare(b.period));
+    for (const [index, month] of months.entries()) {
+      if (month.termEvidence == null) blockers.push('actuals_month_' + (index + 1) + '_term_evidence_required');
+    }
   } else if (terms && !matchesOffer(scenario, terms)) {
     blockers.push('forecast_plan_mismatch');
   }
@@ -472,6 +507,7 @@ function example(now = new Date()) {
     priorPayingHouseholds: null,
     months: [2, 1].map(prior => ({
       period: utcMonth(now, prior), plan: null, reconciledOn: null, paidStarts: null,
+      termEvidence: null,
       ...Object.fromEntries(totals.map(key => [key, null])),
       serviceByCohort: { freeCents: null, paidCents: null },
       cash: { receivedCents: null, paidCents: null, daily: null },
@@ -489,7 +525,7 @@ async function privateInput() {
   let size = 0;
   for await (const chunk of process.stdin) {
     size += chunk.byteLength;
-    if (size > 16384) throw new Error('The input exceeds the 16 KiB limit.');
+    if (size > 8 * 1024 * 1024) throw new Error('The input exceeds the 8 MiB limit.');
     chunks.push(chunk);
   }
   try {
