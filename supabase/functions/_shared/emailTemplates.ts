@@ -60,7 +60,7 @@ export function brandedEmail(input: BrandedEmailInput): {
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#FFFFFF" style="max-width:560px;table-layout:fixed;background:#FFFFFF;border:1px solid #DFE6E2;border-top:4px solid #006342;border-radius:16px;font-family:Arial,sans-serif">
 <tr><td class="email-content" style="padding:28px">
 <p style="margin:0 0 24px;color:#006342;font-size:22px;font-weight:700;line-height:26px">Mintea</p>
-<h1 style="margin:0 0 12px;color:#17221E;font-size:28px;line-height:34px">${title}</h1>
+<h1 style="margin:0 0 12px;color:#17221E;font-size:28px;line-height:34px;overflow-wrap:anywhere">${title}</h1>
 <p style="margin:0;color:#495851;font-size:16px;line-height:25px;overflow-wrap:anywhere">${body}</p>
 ${action}
 </td></tr>

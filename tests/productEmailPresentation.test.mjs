@@ -53,6 +53,7 @@ test('product mail has fixed notification previews and equivalent actions and co
     if (path === '/family') assert.match(email.text, /Membership in your Family changed/);
     assert.deepEqual(find('title').map(text), [title]);
     assert.deepEqual(find('h1').map(text), [title]);
+    assert.equal(style(find('h1')[0])['overflow-wrap'], 'anywhere');
     const [preheader] = nodes.filter(node => attr(node, 'aria-hidden') === 'true');
     assert.equal(text(preheader), preview);
     assert.equal(style(preheader).display, 'none');

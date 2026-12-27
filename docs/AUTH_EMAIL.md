@@ -19,8 +19,12 @@ for the delivery schedule, limits and required financial notices.
 
 ### Local rehearsal
 
-The December 27 candidate rendered all 19 examples in WebKit at desktop,
-390-pixel and 320-pixel widths. A loopback GoTrue v2.200.0 and PostgreSQL
+The December 27 candidate rendered all 19 examples in WebKit. The 133
+layout checks included 280-pixel inboxes with doubled text and embedded
+stylesheets removed. All 27 message links were reachable in keyboard
+order. Check actual mail clients separately.
+
+A loopback GoTrue v2.200.0 and PostgreSQL
 17 rehearsal validated 42 messages at a local SMTP sink. Seven runs covered
 password recovery, authenticator enrollment, verified removal and discard,
 both email-change confirmation orders, confirmation resend, iOS and Android

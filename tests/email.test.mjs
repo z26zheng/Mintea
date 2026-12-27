@@ -235,6 +235,18 @@ test('hosted Auth template patch contains every branded lifecycle email', async 
   assert.equal(patch.mailer_notifications_email_changed_enabled, true);
 });
 
+test('Auth email cards keep their width and text wrapping in inline styles', async () => {
+  const patch = await authEmailTemplatePatch();
+  for (const [key, html] of Object.entries(patch)) {
+    if (!key.startsWith('mailer_templates_')) continue;
+    const card = html.match(/<table\b[^>]*\bstyle="([^"]*max-width:560px[^"]*)"/)?.[1];
+    assert.ok(card, key);
+    assert.match(card, /(?:^|;)width:100%(?:;|$)/, key);
+    assert.match(card, /(?:^|;)table-layout:fixed(?:;|$)/, key);
+    assert.match(card, /(?:^|;)overflow-wrap:anywhere(?:;|$)/, key);
+  }
+});
+
 test('Auth security notices show a trusted support URL and warn against sharing secrets', async () => {
   const official = await authEmailTemplatePatch();
   const selfHosted = await authEmailTemplatePatch('HTTPS://Budget.Example.com/');
