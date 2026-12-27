@@ -3,19 +3,20 @@ clock as (
     mintea_connect_balance.month_start(statement_timestamp()) as utc_month
 ), terms as (
   select s.checkout_id, coalesce(c.household_id, b.household_id) as household_id, s.source,
-    s.provider_closed,
+    billing_closed,
     greatest(s.paid_through, s.grace_through) as sold_through,
-    case when not s.provider_closed then greatest(as_of, s.paid_through) end as next_charge,
-    s.source <> 'stripe' and not s.provider_closed and (s.status = 'pending' or verified_through is null) as late_native,
+    case when not billing_closed then greatest(as_of, charge_boundary) end as next_charge,
+    s.source <> 'stripe' and not billing_closed and (s.status = 'pending' or verified_through is null) as late_native,
     case
-      when s.provider_closed then greatest(s.paid_through, s.grace_through)
+      when billing_closed then greatest(s.paid_through, s.grace_through)
       when verified_through is null then greatest(as_of, c.expires_at)
         + interval '24 hours' * (first_term_days + renewal_days)
       else greatest(as_of, verified_through) + interval '24 hours' * renewal_days
     end as service_through,
     s.verified_at > statement_timestamp()
       or coalesce(not isfinite(s.paid_through), false) or coalesce(not isfinite(s.grace_through), false)
-      or (not s.provider_closed and (
+      or (not billing_closed and (
+        (s.store_next_cadence is not null and (s.store_period_end is null or s.store_period_end <= as_of)) or
         (s.status = 'pending' and (c.expires_at <= as_of or not isfinite(c.expires_at)))
         or (s.status <> 'pending' and (s.paid_through is null
           or greatest(s.paid_through, s.grace_through) <= as_of
@@ -25,12 +26,16 @@ clock as (
   join mintea_billing.subjects b on b.id = s.subject_id
   cross join clock
   cross join lateral (
-    select greatest(s.paid_through, s.grace_through, s.store_period_end) as verified_through,
+    -- A closed predecessor can still be followed by a scheduled charge.
+    -- Retain the last paid/service boundaries across expiry or refund.
+    select s.provider_closed and s.store_next_cadence is null as billing_closed,
+      case when s.store_next_cadence is not null then s.store_period_end else s.paid_through end as charge_boundary,
+      greatest(s.paid_through, s.grace_through, s.store_period_end, s.store_service_end) as verified_through,
       case c.cadence when 'annual' then 368 else 33 end as first_term_days,
       -- An Apple or Play subscriber can renew at the annual cadence.
       case when s.source <> 'stripe' or s.cadence = 'annual' then 368 else 33 end as renewal_days
   ) exposure
-  where s.environment = 'production' and (not s.provider_closed or greatest(s.paid_through, s.grace_through) > as_of)
+  where s.environment = 'production' and (not billing_closed or greatest(s.paid_through, s.grace_through) > as_of)
 ), unresolved_checkouts as (
   select c.household_id, c.source, c.expires_at,
     greatest(as_of, c.expires_at) + interval '24 hours' * (
@@ -146,8 +151,8 @@ clock as (
 ), billing_counts as (
   select
     count(*) as terms,
-    count(*) filter (where not provider_closed) as open_subscriptions,
-    count(*) filter (where source = 'stripe' and not provider_closed) as stripe_open,
+    count(*) filter (where not billing_closed) as open_subscriptions,
+    count(*) filter (where source = 'stripe' and not billing_closed) as stripe_open,
     count(*) filter (where late_native) as native_pending,
     count(*) filter (where review_required) as missing_provider_evidence,
     max(sold_through) filter (where sold_through > as_of) as sold_through,

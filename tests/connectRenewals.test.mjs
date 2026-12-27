@@ -233,6 +233,36 @@ test('the database snapshot keeps paused active terms, grace, and uncertain nati
     assert.equal(settledRefund.uncertainProviderCommitments, 0);
     assert.equal(Date.parse(settledRefund.serviceThrough) - Date.parse(settledRefund.soldThrough), 33 * day);
 
+    // A store can close the old lineage before it reports the scheduled replacement.
+    // Remove the Stripe term from this snapshot to see the exact native charge boundary.
+    await db.exec(`update mintea_billing.subscriptions set status = 'lapsed', provider_closed = true,
+      paid_through = null, grace_through = null where source = 'stripe';
+      update mintea_billing.subscriptions set status = 'lapsed', store_next_cadence = 'annual',
+        store_service_end = store_period_end + interval '2 days' where source = 'apple';`);
+    const held = await snapshotFromDb();
+    assert.equal(held.commitments, 1);
+    assert.equal(held.openSubscriptions, 1);
+    assert.equal(held.uncertainProviderCommitments, 1);
+    assert.equal(held.lateNativeExposure, 0);
+    assert.equal(held.soldThrough, null);
+    assert.ok(Math.abs(Date.parse(held.nextPossibleCharge) - Date.parse(approvedMonthly.soldThrough)) <= 1000);
+    assert.equal(Date.parse(held.serviceThrough) - Date.parse(approvedMonthly.soldThrough), 370 * day);
+
+    await db.exec(`update mintea_billing.subscriptions set store_period_end = statement_timestamp() - interval '2 days',
+      store_service_end = statement_timestamp() - interval '2 days' where source = 'apple';`);
+    const expiredChange = await snapshotFromDb();
+    assert.equal(expiredChange.commitments, 1);
+    assert.equal(expiredChange.openSubscriptions, 1);
+    assert.equal(expiredChange.nextPossibleCharge, expiredChange.snapshotUtc);
+    assert.equal(expiredChange.uncertainProviderCommitments, 1);
+    assert.equal(Date.parse(expiredChange.serviceThrough) - Date.parse(expiredChange.snapshotUtc), 368 * day);
+    await db.exec(`select mintea_billing.resolve_reviewed_store_transition(checkout_id, 'annual',
+        store_period_end, repeat('f', 64)) from mintea_billing.subscriptions where source = 'apple';`);
+    assert.equal((await snapshotFromDb()).commitments, 0);
+    await db.exec(`update mintea_billing.subscriptions set status = 'past_due', provider_closed = false,
+      paid_through = statement_timestamp() - interval '1 day',
+      grace_through = statement_timestamp() + interval '3 days' where source = 'stripe';`);
+
     await db.exec(`update mintea_billing.budget set checkout_limit = 3, issued = 2, reviewed_model = repeat('a', 64),
       reviewed_at = statement_timestamp(), reviewed_checkout_through = statement_timestamp() + interval '5 days',
       reviewed_opening_service_days = 4 where singleton;

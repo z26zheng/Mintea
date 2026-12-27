@@ -303,7 +303,7 @@ begin
     where subject.household_id = p_household_id and s.environment = 'production'
     order by (coverage_ends_at is not null and
       mintea_billing.subscription_end(s.status, s.paid_through, s.grace_through) is not distinct from coverage_ends_at) desc,
-      s.provider_closed, s.verified_at desc limit 1;
+      (s.provider_closed and s.store_next_cadence is null), s.verified_at desc limit 1;
   if exists (select 1 from mintea_billing.checkouts c where c.household_id = p_household_id
       and c.released_at is null and c.resolved_at is null) then
     status := 'checkout_pending';
@@ -413,7 +413,7 @@ begin
       select p.source_reference, p.checkout_id from mintea_billing.subscriptions p
       join mintea_billing.checkouts c on c.id = p.checkout_id and c.membership_token = member.membership_token
       where p.subject_id = s.id and p.source = p_source and p.environment = 'production'
-      order by p.provider_closed, p.verified_at desc limit 1
+      order by (p.provider_closed and p.store_next_cadence is null), p.verified_at desc limit 1
     ) subscription on true
     where s.payer_id = p_user_id and s.household_id = p_household_id
       and (member.role = 'owner' or subscription.checkout_id is not null);
@@ -718,7 +718,8 @@ begin
       and not exists (select 1 from mintea_billing.checkouts other
         left join mintea_billing.subscriptions s on s.checkout_id = other.id and s.environment = 'production'
         where other.household_id = subject.household_id and other.id <> subscription.checkout_id
-          and other.released_at is null and (other.resolved_at is null or s.provider_closed is not true));
+          and other.released_at is null and (other.resolved_at is null or s.provider_closed is not true
+            or s.store_next_cadence is not null));
     if (native_signal = 'reversal' and store_reversal is not true)
       or (subscription.provider_closed and not p_provider_closed and store_reversal is not true) then return false; end if;
     -- A store may change cadence at renewal without a second in-app
@@ -782,7 +783,8 @@ begin
       if not found or exists (select 1 from mintea_billing.checkouts other
         left join mintea_billing.subscriptions s on s.checkout_id = other.id and s.environment = 'production'
         where other.household_id = subject.household_id and other.id <> subscription.checkout_id
-          and other.released_at is null and (other.resolved_at is null or s.provider_closed is not true)) then return false; end if;
+          and other.released_at is null and (other.resolved_at is null or s.provider_closed is not true
+            or s.store_next_cadence is not null)) then return false; end if;
       store_transition := true;
       existing := true;
     elsif native_signal = 'reversal' then return false;

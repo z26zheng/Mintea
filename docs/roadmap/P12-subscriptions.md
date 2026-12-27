@@ -72,7 +72,12 @@ the intended Stripe configuration before accepting payment.
 Cancellation preserves verified paid time. Past-due coverage lasts through
 verified grace. Refund or revocation can end coverage earlier. When coverage
 ends, Connect automation stops and the household retains its Free tools and
-saved history. Tracked paid Plaid Items can still incur charges. Retire them
+saved history. A [scheduled store change](../CONNECT_BILLING.md#scheduled-store-changes)
+keeps the original payer and checkout. Include that obligation in renewal
+funding until the new term or closure is verified. Rehearse both storefronts,
+including a switch after the old subscription ID closes, a missed callback,
+a mismatched predecessor and a reversed Apple refund.
+Tracked paid Plaid Items can still incur charges. Retire them
 after confirmed provider closure and scope checks. Verified removal converts
 kept accounts to manual records. Review earlier pilot and legacy Items
 separately. [Paid Plaid Item retirement](../CONNECT_PLAID_RETIREMENT.md)

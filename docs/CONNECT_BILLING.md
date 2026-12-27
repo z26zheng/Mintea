@@ -101,11 +101,12 @@ and subscription management on signed test installs.
   printable non-space ASCII characters. Confirm delivery and freshness.
 - Keep purchase ownership with the original pseudonymous Mintea purchaser.
   Disable receipt transfers, store family sharing, trials and discounted
-  offers. Verify that a switch to a different cadence preserves the same
-  subscription identity and takes effect at a non-overlapping term boundary.
+  offers. Test both monthly-to-annual and annual-to-monthly changes,
+  including [scheduled store changes](#scheduled-store-changes).
   If the store can issue overlapping, prorated or unrelated replacement
   subscriptions, hold that channel until supported. Test a late approval,
-  account switch, restore, grace, pending payment, cancellation and refund.
+  account switch, restore, grace, pending payment, cancellation, refund and
+  Apple refund reversal.
 - Verify the actual store, product, environment, term, country, ownership
   and USD transaction amount from the provider. RevenueCat's billing country
   can be missing. Reject an explicit non-US country. Require independently
@@ -113,6 +114,32 @@ and subscription management on signed test installs.
   A webhook or SDK reply is
   a signal to check. An alias, test transaction or store transfer cannot be
   used to claim another household's subscription.
+
+### Scheduled store changes
+
+A new period on the same store subscription must be full price and
+non-overlapping. A different RevenueCat subscription ID requires a previously
+verified schedule, the same storefront, app, purchaser and membership,
+the exact change of cadence at the old period boundary and one unambiguous
+predecessor. Verify both periods and check for any overlap with grace.
+Mintea keeps the original checkout, retires the old subscription identifier
+and waits for the store before allowing another purchase or retiring a bank.
+
+Check plan status to retry a missed successor notification. Escalate
+unobserved, same-cadence replacement, prorated or ambiguous changes for
+provider reconciliation. A closed predecessor alone leaves the funding hold
+in place. Once the boundary has passed, the billing owner may clear an
+attached hold with
+`mintea_billing.resolve_reviewed_store_transition(p_checkout, p_cadence, p_boundary, p_review_digest)`
+only after confirming that the scheduled replacement cannot charge or renew.
+Use the exact prior checkout, scheduled cadence, prior period end and private
+evidence digest. Verify the result and repeat the renewal review. Detached
+purchases use the [departure queue](#approve-the-first-cohort).
+
+For an Apple `REFUND_REVERSED` notice, verify a later authenticated event
+for the identical refunded transaction and a fresh, current paid term.
+Reconcile missing original evidence or any competing purchase before
+changing coverage. Preserve the original refund on stale or ambiguous signals.
 
 ## Approve the first cohort
 

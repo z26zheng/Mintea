@@ -81,7 +81,13 @@ subscriptions and pending approvals in the review.
   may switch from monthly to annual at renewal, so allow up to 368 days for
   either native cadence. Begin the renewal forecast after the latest current
   paid or grace period. When a native provider remains open after expiry or
-  refund evidence, keep the last verified term end as a funding anchor.
+  refund evidence, retain the latest verified term and service ends for
+  funding. A scheduled switch still counts as an open subscription after
+  the store closes its old subscription. The next charge can be due at
+  the original paid boundary. A missing or overdue boundary, or a lapsed
+  predecessor still awaiting the next purchase, blocks approval. Keep
+  funding the longer native term until the [replacement or closure is
+  verified](CONNECT_BILLING.md#scheduled-store-changes).
   Renewals may be due immediately when a verified renewal date is missing or
   overdue.
 - An unresolved checkout may still require a first paid term plus a renewal
