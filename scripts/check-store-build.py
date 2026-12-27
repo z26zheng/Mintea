@@ -400,12 +400,27 @@ def check_ios_localized_names(app):
                     f"The localized iOS app name must match Mintea ({source}, {key}).")
 
 
-def check_ios_privacy_manifests(app):
+def expected_ios_store_privacy(push):
+    source = ROOT / "apps/mintea/plugins/iosStorePrivacy.cjs"
+    script = """
+const manifest = require(process.argv[1])({ EXPO_PUBLIC_MINTEA_NATIVE_PUSH: process.argv[2] });
+process.stdout.write(JSON.stringify(manifest));
+"""
+    result = run(["node", "-e", script, str(source), "true" if push else "false"],
+                 "Could not read Mintea's expected iOS privacy declarations from the source checkout.")
+    return json.loads(result.stdout)
+
+
+def check_ios_privacy_manifests(app, *, push):
     def nonblank_string(value):
         return isinstance(value, str) and bool(value) and value == value.strip()
 
+    main_manifest = app / IOS_PRIVACY_MANIFEST
+    require(main_manifest.is_file() and not main_manifest.is_symlink(),
+            "The main iOS app bundle must contain its own PrivacyInfo.xcprivacy manifest.")
+    expected = expected_ios_store_privacy(push)
+    type_key = "NSPrivacyCollectedDataType"
     manifests = sorted(app.rglob(IOS_PRIVACY_MANIFEST))
-    require(manifests, "The iOS app must contain a PrivacyInfo.xcprivacy manifest.")
     has_required_reasons = False
     for path in manifests:
         source = path.relative_to(app)
@@ -424,13 +439,22 @@ def check_ios_privacy_manifests(app):
         data_types = manifest.get("NSPrivacyCollectedDataTypes", [])
         require(isinstance(data_types, list), f"NSPrivacyCollectedDataTypes must be an array in {source}.")
         for entry in data_types:
-            require(isinstance(entry, dict) and nonblank_string(entry.get("NSPrivacyCollectedDataType"))
+            require(isinstance(entry, dict) and nonblank_string(entry.get(type_key))
                     and isinstance(entry.get("NSPrivacyCollectedDataTypeLinked"), bool)
                     and isinstance(entry.get("NSPrivacyCollectedDataTypeTracking"), bool),
                     f"Malformed collected data declaration in {source}.")
             purposes = entry.get("NSPrivacyCollectedDataTypePurposes")
             require(isinstance(purposes, list) and purposes and all(nonblank_string(purpose) for purpose in purposes),
                     f"A collected data declaration is missing valid purposes in {source}.")
+
+        if path == main_manifest:
+            require(manifest.get("NSPrivacyTracking") is expected["NSPrivacyTracking"]
+                    and domains == expected.get("NSPrivacyTrackingDomains", []),
+                    "The main iOS privacy manifest tracking declarations do not match the Mintea store configuration.")
+            expected_types = expected["NSPrivacyCollectedDataTypes"]
+            require(sorted(data_types, key=lambda entry: entry[type_key]) ==
+                    sorted(expected_types, key=lambda entry: entry[type_key]),
+                    "The main iOS privacy manifest collected data declarations do not match the Mintea store configuration.")
 
         apis = manifest.get("NSPrivacyAccessedAPITypes", [])
         require(isinstance(apis, list), f"NSPrivacyAccessedAPITypes must be an array in {source}.")
@@ -565,12 +589,12 @@ def check_ios_app(app, build_number, url, key):
     extensions = list((app / "PlugIns").glob("*.appex"))
     require(len(extensions) == 1, "Expected one iOS app extension.")
     check_ios_product(extensions[0], f"{identifier}.widgets", build_number, team, widget=True)
-    check_ios_privacy_manifests(app)
     config = json.loads((app / "EXConstants.bundle" / "app.config").read_bytes())
     check_ios_plaid_config(config, plaid_link)
     check_native_sign_in(config, "ios", os.environ)
     check_native_simplefin(config, os.environ)
-    check_native_push_config(config, os.environ)
+    push = check_native_push_config(config, os.environ)
+    check_ios_privacy_manifests(app, push=push)
     check_bundle((app / "main.jsbundle").read_bytes(), url, key, "ios")
 
 
