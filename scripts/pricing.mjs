@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { example, freeExample, validateScenario, validateFreeScenario } from './pricing/households.mjs';
+import { compareWebChannel, example, freeExample, validateScenario, validateFreeScenario, webCostExample, webRates } from './pricing/households.mjs';
 import { checkEconomics, checkFreeLaunch, reviewExample, freeReviewExample, scenarioId, freeScenarioId } from './pricing/decision.mjs';
 
-const usage = 'Use --example, --example-free, or --html. With a private scenario on standard input, use --check, --report, --id, --html-input, --check-free, --report-free, or --id-free. For a deployed free rollout, use --example-provider-budget, --example-enrollment, --example-receipt-budget, --sql-free-rollout, --id-free-rollout, --check-free-rollout or --report-free-rollout.';
+const usage = 'Use --example, --example-free, --example-web or --html. For web pricing research, pipe the private web scenario to --report-web. With a private scenario on standard input, use --check, --report, --id, --html-input, --check-free, --report-free, or --id-free. For a deployed free rollout, use --example-provider-budget, --example-enrollment, --example-receipt-budget, --sql-free-rollout, --id-free-rollout, --check-free-rollout or --report-free-rollout.';
 const sample = { scenario: example, evidence: reviewExample };
 
 async function readPrivateJson() {
@@ -56,6 +56,19 @@ async function main() {
     case '--example':
       console.log(JSON.stringify(sample, null, 2));
       return;
+    case '--example-web':
+      console.log(JSON.stringify({ scenario: example, webCosts: webCostExample }, null, 2));
+      return;
+    case '--report-web': {
+      const input = await readPrivateJson();
+      if (!input || Object.keys(input).sort().join(',') !== 'scenario,webCosts') {
+        throw new Error('Use the web example with just a paid scenario and extra web costs.');
+      }
+      const comparison = compareWebChannel(input.scenario, input.webCosts);
+      console.log(JSON.stringify({ researchOnly: true, assumedRates: webRates, ...comparison }, null, 2));
+      if (comparison.reason) process.exitCode = 1;
+      return;
+    }
     case '--example-free':
       console.log(JSON.stringify({ scenario: freeExample, evidence: freeReviewExample }, null, 2));
       return;

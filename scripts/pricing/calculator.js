@@ -415,6 +415,115 @@ function comparePrices(input) {
     'Test demand before offering a discount. Verify the share paying annually, acquisition costs and ability to connect at this volume. No prices have changed.';
 }
 
+const webCostControls = [
+  ['monthlyOverheadUsd', get('webMonthlyOverhead')],
+  ['perPayerUsd', get('webPerPayer')],
+  ['setupUsd', get('webSetupCost')],
+  ['salesTaxPct', get('webSalesTax')],
+];
+for (const [, field] of webCostControls) {
+  field.value = '0';
+  field.addEventListener('input', render);
+}
+
+function compareWebPrices(input) {
+  const results = get('webComparisonResults');
+  const metrics = get('webOffers');
+  const titles = get('webTitles');
+  const decision = get('webDecision');
+  const error = get('webComparisonError');
+  const status = get('webComparisonStatus');
+  const costs = {};
+  let valid = true;
+  for (const [name, field] of webCostControls) {
+    const amount = field.valueAsNumber;
+    const limit = name === 'salesTaxPct' ? 100 : 1e9;
+    if (Number.isFinite(amount) && amount >= 0 && amount <= limit && Number(amount.toFixed(2)) === amount) {
+      field.removeAttribute('aria-invalid');
+      field.removeAttribute('aria-describedby');
+    } else {
+      field.setAttribute('aria-invalid', 'true');
+      field.setAttribute('aria-describedby', 'webComparisonError');
+      valid = false;
+    }
+    costs[name] = amount;
+  }
+
+  results.hidden = true;
+  metrics.replaceChildren();
+  titles.replaceChildren();
+  decision.textContent = '';
+  status.textContent = '';
+  error.textContent = valid ? '' : 'Enter costs from $0 to $1,000,000,000 in whole cents and a tax rate of 0–100% with up to two decimals.';
+  if (!valid) return;
+  const comparison = compareWebChannel(input, costs);
+  const unavailable = {
+    missing_costs: 'Complete the paid plan costs to compare web billing.',
+    no_subscribers: 'Enter a paying household count to compare web billing.',
+    unsupported_price: 'Use at least $0.50 per charge, below $7 monthly and $60 annually, with an annual saving.',
+  };
+  if (comparison.reason) {
+    status.textContent = unavailable[comparison.reason];
+    return;
+  }
+
+  const { rows, lowestDiscountMatchingProfit: discount } = comparison;
+  const target = rows.find(row => row.monthlyUsd === discount?.monthlyUsd && row.annualUsd === discount?.annualUsd);
+  decision.className = target ? 'note' : 'note hold';
+  decision.textContent = target ?
+    money(target.monthlyUsd) + ' monthly or ' + money(target.annualUsd) +
+      ' yearly is the lowest pair tested that cuts both prices, meets both margins and matches or beats app profit at this volume.' :
+    'None of the lower price pairs tested meets both margins and keeps app profit at the current volume.';
+  get('webBaseline').textContent = 'At ' + count(input.paying) +
+    (input.paying === 1 ? ' paying household' : ' paying households') + ', the app forecast shows ' + money(comparison.currentProfitUsd) +
+    ' in monthly profit and ' + money(comparison.currentFeesUsd) + ' in monthly store fees.';
+  const cell = (text, scope, match) => {
+    const node = element(scope ? 'th' : 'td', text);
+    if (scope) node.setAttribute('scope', scope);
+    node.setAttribute('role', scope === 'col' ? 'columnheader' : scope === 'row' ? 'rowheader' : 'cell');
+    if (match) node.className = 'match';
+    return node;
+  };
+  get('webComparisonTable').setAttribute('data-offers', String(rows.length));
+  titles.append(cell('Web price', 'col'));
+  for (const row of rows) {
+    const price = cell(money(row.monthlyUsd) + '/mo', 'col', row === target);
+    price.append(element('small', money(row.annualUsd) + '/yr'));
+    titles.append(price);
+  }
+  const funding = amount => amount === null ? '' : amount === 0 ?
+    'Covered by entered cash' : fundingAmount(amount) + ' still to fund';
+  const metric = (label, read) => {
+    const line = element('tr');
+    line.setAttribute('role', 'row');
+    line.append(cell(label, 'row'));
+    for (const row of rows) {
+      const [value, detail] = read(row);
+      const amount = cell(value, null, row === target);
+      if (detail) amount.append(element('small', detail));
+      line.append(amount);
+    }
+    metrics.append(line);
+  };
+  metric('Expected monthly profit', row => [money(row.profitUsd)]);
+  metric('Change from app profit', row => [(row.profitChangeUsd > 0 ? '+' : '') + money(row.profitChangeUsd)]);
+  metric('Worst 28-day profit', row => [money(row.stressProfitUsd)]);
+  metric('Monthly web fees', row => [money(row.feesUsd)]);
+  metric('Fee per charge', row => [money(row.monthlyFeeUsd) + ' monthly', money(row.annualFeeUsd) + ' yearly']);
+  metric('Payers for both margins', row => [count(row.marginPaying)]);
+  metric('Payers to also match app profit', row => [count(row.parityPaying)]);
+  metric('Cash at that payer count', row =>
+    [row.parityCashUsd === null ? 'Unavailable' : fundingAmount(row.parityCashUsd),
+      input.reserveBudgetUsd ? funding(row.parityShortfallUsd) : '']);
+  // At the entered volume, all web prices have the same cash requirement.
+  // Payouts are excluded until received. A lower hypothetical floor cannot
+  // reduce the obligations at the original subscriber count.
+  get('webCash').textContent = 'Cash needed for ' + count(input.paying) +
+    (input.paying === 1 ? ' web subscription' : ' web subscriptions') + ' at any tested price is ' +
+    fundingAmount(rows[0].launchReserveUsd) + '. ' + (input.reserveBudgetUsd ? funding(rows[0].shortfallUsd) : 'No funding entered') + '.';
+  results.hidden = false;
+}
+
 function compareConnections(input) {
   const result = connectionCapacity(input);
   const unavailable = get('connectionUnavailable');
@@ -578,8 +687,9 @@ function ratesAndAlternatives(input, data) {
 
 function showPaidResults(visible) {
   get('noResult').hidden = visible;
-  for (const id of ['results', 'offersLink', 'connectionLink', 'priceLink', 'scaleLink', 'demandLink', 'ratesLink', 'costsLink']) get(id).hidden = !visible;
+  for (const id of ['results', 'offersLink', 'connectionLink', 'priceLink', 'webChannelLink', 'scaleLink', 'demandLink', 'ratesLink', 'costsLink']) get(id).hidden = !visible;
   if (!visible) {
+    get('webComparisonResults').hidden = true;
     const action = get('modelConnectionCap');
     action.hidden = true;
     action.onclick = null;
@@ -630,6 +740,7 @@ function render() {
     'Review the plan separately. This calculator does not verify contracts, enrollment, evidence dates or customer demand.';
   get('price').textContent = money(input.monthlyUsd) + ' monthly · ' + money(input.annualUsd) + ' yearly';
   comparePrices(input);
+  compareWebPrices(input);
   compareOffers(input);
   compareConnections(input);
   compareCohorts(input);
@@ -720,6 +831,7 @@ if (isCustom) {
 get('reset').addEventListener('click', () => {
   changedAlternative.clear();
   for (const [key, field] of controls) field.value = initial[key] ?? freeExample[key];
+  for (const [, field] of webCostControls) field.value = '0';
   render();
 });
 window.addEventListener('resize', render);
