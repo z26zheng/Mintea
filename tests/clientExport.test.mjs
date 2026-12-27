@@ -740,7 +740,10 @@ test('Vercel checks production and builds previews offline even with production 
     const scripts = join(cwd, 'scripts');
     const bin = join(cwd, 'bin');
     copyPublicVerifier(cwd, storePublicConfig);
-    for (const filename of ['apps/mintea/app.config.js', 'scripts/android-firebase.cjs', 'vercel.json']) {
+    mkdirSync(join(cwd, 'apps/mintea/plugins'));
+    for (const filename of [
+      'apps/mintea/app.config.js', 'apps/mintea/plugins/iosStorePrivacy.cjs', 'scripts/android-firebase.cjs', 'vercel.json',
+    ]) {
       copyFileSync(new URL(`../${filename}`, import.meta.url), join(cwd, filename));
     }
     mkdirSync(bin);
