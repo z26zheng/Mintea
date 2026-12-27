@@ -77,7 +77,7 @@ function LinkedBankAccounts({ item, fallback }: { item: BankConnection; fallback
         const type = accountTypeLabels[account.type];
         const detail = account.lastFour ? `${type} ending in ${account.lastFour}` : type;
         return (
-          <Pressable key={account.id} accessibilityRole="link" accessibilityLabel={`Open ${account.name}, ${detail}`}
+          <Pressable key={account.id} accessibilityRole="button" accessibilityLabel={`Open ${account.name}, ${detail}`}
             className="min-h-11 max-w-full self-start justify-center rounded-md px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600"
             onPress={(event) => {
               const latest = cache.getQueryState(key);

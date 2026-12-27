@@ -2307,7 +2307,8 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
         ) : null}
 
         {state.scope === 'review' && !selectionMode && !invalidLink ? (
-          <Pressable accessibilityRole="link" onPress={(event) => openModal('/review', event.currentTarget, () => heading.current)}
+          <Pressable accessibilityRole="button" accessibilityLabel="Open Weekly review"
+            onPress={(event) => openModal('/review', event.currentTarget, () => heading.current)}
             className={`mx-4 mb-1 min-h-11 self-start justify-center rounded-lg px-2 ${FOCUS}`}>
             <Text className="text-sm font-medium text-mint-800 dark:text-mint-200">Open Weekly review</Text>
           </Pressable>

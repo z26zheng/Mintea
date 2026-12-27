@@ -2146,14 +2146,16 @@ test('an invalid Activity link cannot load a broader ledger until the reader cle
   assert.equal(core.readActivitySearchSettings({ ...saved, startDate: '0001-01-01' }).startDate, '0001-01-01');
 });
 
-test('the Weekly review link leaves the selected Activity account and review filter intact at either width', () => {
+test('the Weekly review button leaves the selected Activity account and review filter intact at either width', () => {
   for (const width of [344, 1200]) {
     const screen = activityScreen({ params: { accountId, review: '1' } });
     screen.render();
     screen.measure(width);
     screen.render();
     const sectionListKey = screen.list().key;
-    screen.find(({ props }) => props.accessibilityRole === 'link').props.onPress({ currentTarget: {} });
+    const { props } = screen.action('Open Weekly review');
+    assert.equal(props.accessibilityRole, 'button');
+    props.onPress({ currentTarget: {} });
     assert.deepEqual(screen.opened, ['/review']);
     screen.render();
     assert.equal(screen.list().key, sectionListKey);

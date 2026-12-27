@@ -770,9 +770,9 @@ test('unnamed bank details identify only the accounts verified for that specific
     bank.reads.set('accounts', { isSuccess: true, data: snapshot });
     assert.equal(bank.find(props, 'Pressable'), undefined);
     bank.reads.set('accounts', { isSuccess: true, isFetchedAfterMount: true, data: snapshot });
-    const link = bank.find(props, 'Pressable', label);
-    assert.equal(link.accessibilityRole, 'link');
-    link.onPress({ currentTarget: 'linked-account' });
+    const button = bank.find(props, 'Pressable', label);
+    assert.equal(button.accessibilityRole, 'button');
+    button.onPress({ currentTarget: 'linked-account' });
     assert.deepEqual(bank.routes.pop().slice(0, 2), [{ pathname: '/account/[id]', params: { id: account.id } }, 'linked-account']);
   }
   bank.queryClient.clear();
