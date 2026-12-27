@@ -590,13 +590,14 @@ test('scheduled delivery uses only opted-in members and rechecks address, quiet 
       { user_id: alice, household_id: household },
     ]);
     assert.deepEqual(await rows(db, `select * from public.notification_dispatch_recipients('${alice}', 10)`), []);
-    assert.equal(await status(), 'ready');
-    assert.equal(await status('previous@example.test'), 'suppressed');
+    await assert.rejects(status(), /permission denied/, 'legacy workers cannot skip the shared mail limit');
     assert.equal(await welcomeBlocked(), false);
     assert.equal(await welcomeBlocked('bob@example.test'), true);
     assert.equal(await welcomeBlocked(''), true);
     assert.equal(await welcomeBlocked(null), true);
     await db.exec('reset role');
+    assert.equal(await status(), 'ready');
+    assert.equal(await status('previous@example.test'), 'suppressed');
 
     await db.exec(`update public.notification_preferences
       set timezone = 'Pacific/Auckland',

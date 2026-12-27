@@ -144,6 +144,8 @@ const creditConsentMigration = 'supabase/migrations/20261228061000_bind_credit_c
 const storeRetirementsRelease = '20261228062000';
 const storeRetirementsMigration = 'supabase/migrations/20261228062000_confirm_connect_store_retirements.sql';
 const storeRetirementsRpc = 'public.connect_store_retirements_confirmed(uuid,text,text,text,text[])';
+const mailRelease = '20261228063000';
+const mailMigration = 'supabase/migrations/20261228063000_limit_optional_notification_email.sql';
 const retirementRelease = '20261228050000';
 const retirementMigration = 'supabase/migrations/20261228050000_reconcile_lapsed_connect_plaid.sql';
 const closureRelease = '20261228040000';
@@ -1256,7 +1258,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         propertyEstimateRelease, cachedCoverageRelease, pilotAdmissionRelease, skipCaptureRelease, registrationRelease,
         receiptBudgetRelease, adjacentCsvRelease, connectSeatsRelease, csvOverrideRelease, linkPreviewRelease, incompleteCoverageRelease,
         csvPostingLockRelease, privatePlaidItemsRelease, manualRefreshRelease, connectBillingRelease, connectBalanceRelease,
-        initialHistoryRelease, closureRelease, retirementRelease, automationRelease, creditConsentRelease, storeRetirementsRelease]) {
+        initialHistoryRelease, closureRelease, retirementRelease, automationRelease, creditConsentRelease, storeRetirementsRelease, mailRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1265,6 +1267,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         registration_budget_guard: fail === 'missing-registration-result' ? undefined : fail !== 'missing-registration-guard',
         receipt_budget_guard: fail === 'missing-receipt-budget-result' ? undefined : fail !== 'missing-receipt-budget-guard',
         connect_balance_guard: fail === 'missing-connect-balance-result' ? undefined : fail !== 'missing-connect-balance-guard',
+        notification_email_guard: fail === 'missing-email-result' ? undefined : fail !== 'missing-email-guard',
         connect_billing_guard: fail === 'missing-connect-billing-result' ? undefined : fail !== 'missing-connect-billing-guard',
         deletion_recovery_guard: fail !== 'missing-deletion-recovery-guard',
         capture_guard: fail !== 'missing-capture-guard',
@@ -1715,6 +1718,11 @@ test('failures and unclear remote state stop before the next deployment step', a
     await assert.rejects(interrupted.run(), /Could not verify the receipt storage allowance and reservation guards/);
     assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
+  for (const fail of ['missing-email-guard', 'missing-email-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify alert email limits and unsubscribe permissions/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
   for (const fail of ['missing-connect-billing-guard', 'missing-connect-billing-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /The Connect billing contract is not installed or has changed/);
@@ -1856,7 +1864,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= storeRetirementsRelease ? storeRetirementsRelease
+        const expected = step >= mailRelease ? mailRelease
+          : step >= storeRetirementsRelease ? storeRetirementsRelease
           : step >= creditConsentRelease ? creditConsentRelease
           : step >= automationRelease ? automationRelease
           : step >= retirementRelease ? retirementRelease
@@ -1971,7 +1980,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         if (step === '20261224040000') {
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, deletion_recovery_guard: false, capture_guard: true,
-            registration_budget_guard: false, receipt_budget_guard: false, connect_balance_guard: true, connect_billing_guard: true, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
+            registration_budget_guard: false, receipt_budget_guard: false, connect_balance_guard: true, notification_email_guard: true, connect_billing_guard: true, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
             csv_guard: false, manual_account_rule_guard: false, property_estimate_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, simplefin_posting_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false, plaid_pilot_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false, plaid_balance_cost_guard: false, transaction_move_check_guard: false, service_consent_guard: false, subscription_rate_review_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_return_check_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
@@ -1991,7 +2000,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, deletion_recovery_guard: false, capture_guard: true,
-            registration_budget_guard: false, receipt_budget_guard: false, connect_balance_guard: true, connect_billing_guard: true, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
+            registration_budget_guard: false, receipt_budget_guard: false, connect_balance_guard: true, notification_email_guard: true, connect_billing_guard: true, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
             csv_guard: false, manual_account_rule_guard: false, property_estimate_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, simplefin_posting_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false, plaid_pilot_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false, plaid_balance_cost_guard: false, transaction_move_check_guard: false, service_consent_guard: false, subscription_rate_review_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_return_check_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
@@ -2010,7 +2019,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, deletion_recovery_guard: false, capture_guard: true,
-            registration_budget_guard: false, receipt_budget_guard: false, connect_balance_guard: true, connect_billing_guard: true, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
+            registration_budget_guard: false, receipt_budget_guard: false, connect_balance_guard: true, notification_email_guard: true, connect_billing_guard: true, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
             csv_guard: false, manual_account_rule_guard: false, property_estimate_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, simplefin_posting_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false, plaid_pilot_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false, plaid_balance_cost_guard: false, transaction_move_check_guard: false, service_consent_guard: false, subscription_rate_review_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_return_check_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
@@ -2096,6 +2105,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [retirementRelease, automationMigration, closureRelease],
           [automationRelease, creditConsentMigration, retirementRelease],
           [creditConsentRelease, storeRetirementsMigration, automationRelease],
+          [storeRetirementsRelease, mailMigration, creditConsentRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -2130,6 +2140,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.equal(previous.receipt_upload_guard, step >= receiptUploadRelease);
           if (step >= automationRelease) assert.equal(previous.credit_review_guard, true);
           if (step >= creditConsentRelease) assert.equal(previous.connect_billing_guard, true);
+          if (step === storeRetirementsRelease) assert.equal(previous.notification_email_guard, true);
           await db.exec('begin');
           try {
             await db.query('update mintea_deploy.backend set contract = $1',
@@ -2306,7 +2317,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, deletion_recovery_guard: false, capture_guard: true,
-            registration_budget_guard: false, receipt_budget_guard: false, connect_balance_guard: true, connect_billing_guard: true, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
+            registration_budget_guard: false, receipt_budget_guard: false, connect_balance_guard: true, notification_email_guard: true, connect_billing_guard: true, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
             csv_guard: false, manual_account_rule_guard: false, property_estimate_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, simplefin_posting_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false, plaid_pilot_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false, plaid_balance_cost_guard: false, transaction_move_check_guard: false, service_consent_guard: false, subscription_rate_review_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_return_check_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
@@ -2400,7 +2411,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       registration_budget_guard: true,
       receipt_budget_guard: true,
       connect_balance_guard: true,
-      connect_billing_guard: true,
+      notification_email_guard: true, connect_billing_guard: true,
       subscription_rate_review_guard: true,
       contract: release, released: true, bill_guard: true, deletion_guard: true, deletion_recovery_guard: true, capture_guard: true,
       savings_guard: true, savings_plan_guard: true, savings_goal_scope_guard: true,
@@ -2451,6 +2462,30 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       try {
         await db.exec(drift);
         assert.equal((await rows(db, releasedSchemaSql))[0].plaid_pilot_guard, false, drift);
+        assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '${mailRelease}'`,
+      'grant usage on schema mintea_mail to anon',
+      'grant select (token_digest) on mintea_mail.handoffs to service_role',
+      'alter table public.notification_preferences disable trigger notification_preferences_date_consent',
+      'alter table mintea_mail.handoffs disable row level security',
+      'grant execute on function public.unsubscribe_notification_email(text) to authenticated',
+      'grant execute on function public.notification_dispatch_status(uuid,uuid,integer,integer,text) to service_role',
+      'grant execute on function public.begin_weekly_review_email_handoff(uuid,uuid,integer,integer,text) to service_role',
+      'revoke execute on function public.begin_notification_email_handoff(uuid,uuid,integer,integer,text,text) from service_role',
+      "create function public.unsubscribe_notification_email(uuid) returns boolean language sql as 'select true'",
+      `create or replace function public.begin_notification_email_handoff(
+        p_delivery_id uuid,p_recipient_user_id uuid,p_version integer,p_attempt integer,p_email text,p_token_digest text
+      ) returns text language plpgsql security definer set search_path = '' as $$ begin return 'ready'; end; $$`,
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.equal((await rows(db, releasedSchemaSql))[0].notification_email_guard, false, drift);
         assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
       } finally {
         await db.exec('rollback');

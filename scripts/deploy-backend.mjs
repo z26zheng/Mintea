@@ -18,6 +18,7 @@ import { manualCaptureSkipApplied, manualRuleGuard, manualRulesApplied, withManu
 import { migrationDigest } from './release/migration-digest.mjs';
 import { checkMigrationHistory, pushMigrations } from './release/migration-history.mjs';
 import { plaidExchangeGuard, plaidPilotGuard } from './release/plaid-exchange.mjs';
+import { notificationEmailGuard } from './release/notification-email.mjs';
 import { receiptBudgetGuard } from './release/receipt-budget.mjs';
 import { registrationBudgetGuard } from './release/registration-budget.mjs';
 import { serviceConsentGuard } from './release/service-consent.mjs';
@@ -457,6 +458,7 @@ export const releasedSchemaSql = `
     (${registrationBudgetGuard(migrationDigest)}) as registration_budget_guard,
     (${receiptBudgetGuard(migrationDigest)}) as receipt_budget_guard,
     (${connectBalanceGuard(migrationDigest)}) as connect_balance_guard,
+    (${notificationEmailGuard(migrationDigest)}) as notification_email_guard,
     (${connectBillingGuard(migrationDigest)}) as connect_billing_guard,
     exists (
       select 1 from pg_catalog.pg_trigger
@@ -2108,6 +2110,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].balance_coverage_guard !== true) {
     throw new DeploymentError('Could not verify the Plaid balance coverage migration and observation receipts. Keep the current workers in place.');
+  }
+  if (schema[0].notification_email_guard !== true) {
+    throw new DeploymentError('Could not verify alert email limits and unsubscribe permissions. Keep dispatch paused.');
   }
   if (schema[0].connect_billing_guard !== true) {
     throw new DeploymentError('The Connect billing contract is not installed or has changed.');

@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import { asUser, home, member, owner, rows, scenario } from './support/household.mjs';
+
+const digest = n => n.toString(16).padStart(64, '0');
+const addresses = { [owner]: 'owner@example.test', [member]: 'member@example.test' };
+const migration = '20261228063000';
+
+async function optIn(db) {
+  await db.query(`insert into public.notification_preferences (user_id, notification_kind, email_enabled)
+    select u, topic, true from unnest(array[$1,$2]::uuid[]) u
+      cross join unnest(array['family-membership','budget','weekly-review','connection-health']) topic`, [owner, member]);
+}
+
+async function prepare(db, recipient = owner, age = 0) {
+  const [{ id }] = await rows(db, `insert into public.notifications
+    (household_id,recipient_user_id,notification_key,notification_class,notification_kind,severity,icon,title,message,action_label,href,occurred_at)
+    values ($1,$2,$3,'event','family-membership','info','people','Fixture','Fixture','Open','/family',
+      clock_timestamp() - $4 * interval '1 hour') returning id`, [home, recipient, randomUUID(), age]);
+  return (await rows(db, `update public.notification_deliveries set status = 'sending', attempts = 1
+    where notification_id = $1 returning id`, [id]))[0].id;
+}
+
+async function asWorker(db, operation) {
+  await db.exec('set role service_role');
+  try { return await operation(); } finally { await db.exec('reset role'); }
+}
+
+const call = async (db, id, token, user = owner, attempt = 1, email = addresses[user]) =>
+  (await rows(db, 'select public.begin_notification_email_handoff($1,$2,1,$3,$4,$5) as status',
+    [id, user, attempt, email, token]))[0].status;
+const reserve = (db, ...args) => asWorker(db, () => call(db, ...args));
+const unsubscribe = async (db, token) =>
+  (await rows(db, 'select public.unsubscribe_notification_email($1) as ok', [token]))[0].ok;
+const stop = (db, token) => asWorker(db, () => unsubscribe(db, token));
+
+test('all alert topics share rolling ceilings per person, never per household or replaceable outbox row', () =>
+  scenario(async db => {
+    await optIn(db);
+    const first = await prepare(db);
+    assert.equal(await reserve(db, first, digest(1), member), 'suppressed');
+    assert.equal(await reserve(db, first, 'invalid'), 'suppressed');
+    assert.equal(await reserve(db, first, digest(1), owner, 1, 'previous@example.test'), 'suppressed');
+    assert.equal(await reserve(db, await prepare(db, owner, 25), digest(0)), 'expired');
+    assert.equal(await reserve(db, first, digest(1)), 'ready');
+    assert.equal(await reserve(db, first, digest(1)), 'suppressed');
+    for (let index = 2; index <= 25; index++) {
+      assert.equal(await reserve(db, await prepare(db), digest(index)), 'limited');
+    }
+    assert.equal(await reserve(db, await prepare(db, member), digest(26), member), 'ready');
+    await db.query('delete from public.notification_deliveries where id = $1', [first]);
+    const next = await prepare(db);
+    assert.equal(await reserve(db, next, digest(27)), 'limited');
+    const advance = hours => db.query(`update mintea_mail.handoffs set first_at = first_at - $2 * interval '1 hour',
+      last_at = last_at - $2 * interval '1 hour' where recipient_id = $1`, [owner, hours]);
+    await advance(23);
+    assert.equal(await reserve(db, next, digest(27)), 'limited');
+    await advance(1);
+    assert.equal(await reserve(db, next, digest(27)), 'ready');
+    await advance(24);
+    assert.equal(await reserve(db, await prepare(db), digest(28)), 'ready');
+    await advance(119);
+    const fourth = await prepare(db);
+    assert.equal(await reserve(db, fourth, digest(29)), 'limited');
+    await advance(1);
+    assert.equal(await reserve(db, fourth, digest(29)), 'ready');
+    // Weekly reminder generation uses the household's local Monday window.
+    await db.query(`update public.households set timezone = case
+      when extract(isodow from now() at time zone 'UTC') = 1 and (now() at time zone 'UTC')::time < '09:00'
+      then 'Pacific/Kiritimati' else 'UTC' end where id = $1`, [home]);
+    await db.query('select public.refresh_weekly_review_notification($1,$2)', [home, owner]);
+    const [weekly] = await rows(db, `update public.notification_deliveries d set status = 'sending', attempts = 1
+      from public.notifications n where d.notification_id = n.id and n.notification_kind = 'weekly-review' returning d.id`);
+    assert.equal(await reserve(db, weekly.id, digest(30)), 'limited');
+  }));
+
+test('quiet hours, handling, version, address, provider suppression and bounded retries precede email delivery', () =>
+  scenario(async db => {
+    await optIn(db);
+    const id = await prepare(db);
+    await db.query(`update public.notification_preferences set timezone = 'UTC',
+      quiet_hours_start = ((now() at time zone 'UTC') - interval '1 hour')::time,
+      quiet_hours_end = ((now() at time zone 'UTC') + interval '1 hour')::time where user_id = $1`, [owner]);
+    assert.equal(await reserve(db, id, digest(1)), 'quiet');
+    assert.deepEqual(await rows(db, 'select * from mintea_mail.handoffs'), []);
+    await db.exec('update public.notification_preferences set quiet_hours_start = null, quiet_hours_end = null');
+    await db.query('insert into public.notification_email_suppressions (email,reason) values ($1,$2)', [addresses[owner], 'test']);
+    assert.equal(await reserve(db, id, digest(1)), 'suppressed');
+    await db.exec('delete from public.notification_email_suppressions');
+    await db.query(`insert into public.notification_states (user_id, household_id, notification_key, read_at)
+      select n.recipient_user_id, n.household_id, n.notification_key, now() from public.notifications n
+      join public.notification_deliveries d on d.notification_id = n.id where d.id = $1`, [id]);
+    assert.equal(await reserve(db, id, digest(1)), 'suppressed');
+    await db.exec('delete from public.notification_states');
+    assert.equal(await reserve(db, id, digest(1)), 'ready');
+    await db.query('update public.notification_deliveries set attempts = 2 where id = $1', [id]);
+    assert.equal(await reserve(db, id, digest(1)), 'suppressed');
+    assert.equal(await reserve(db, id, digest(2), owner, 2), 'suppressed');
+    assert.equal(await reserve(db, id, digest(1), owner, 2), 'ready');
+    assert.equal(await reserve(db, id, digest(1), owner, 2), 'suppressed');
+    assert.deepEqual(await rows(db, 'select attempt from mintea_mail.handoffs'), [{ attempt: 2 }]);
+    await db.query('update public.notification_deliveries set attempts = 3 where id = $1', [id]);
+    await db.exec("update mintea_mail.handoffs set first_at = clock_timestamp() - interval '23 hours'");
+    assert.equal(await reserve(db, id, digest(1), owner, 3), 'suppressed');
+    await db.exec('begin isolation level repeatable read');
+    try {
+      assert.equal(await reserve(db, await prepare(db, member), digest(3), member), 'suppressed');
+    } finally { await db.exec('rollback'); }
+  }));
+
+test('one-click unsubscribe is private, bound to the address, preserves later choices and cancels pending alerts', () =>
+  scenario(async db => {
+    await optIn(db);
+    const first = await prepare(db);
+    for (const role of ['anon','authenticated','service_role']) {
+      await db.exec('set role ' + role);
+      try {
+        await assert.rejects(rows(db, 'select * from mintea_mail.handoffs'), { code: '42501' });
+        await assert.rejects(rows(db, 'select public.begin_weekly_review_email_handoff(null,null,1,1,null)'), { code: '42501' });
+        if (role !== 'service_role') {
+          await assert.rejects(call(db, first, digest(1)), { code: '42501' });
+          await assert.rejects(unsubscribe(db, digest(1)), { code: '42501' });
+        }
+      } finally { await db.exec('reset role'); }
+    }
+    assert.equal(await reserve(db, first, digest(1)), 'ready');
+    const pending = await prepare(db);
+    assert.equal(await stop(db, digest(2)), false);
+    await db.query("update auth.users set email = 'new@example.test' where id = $1", [owner]);
+    assert.equal(await stop(db, digest(1)), false);
+    await db.query('update auth.users set email = $2 where id = $1', [owner, addresses[owner]]);
+    await asUser(db, owner, async () => {
+      await db.query(`update public.notification_preferences set in_app_enabled = false,
+        email_enabled_since = 'infinity' where user_id = $1 and notification_kind = 'family-membership'`, [owner]);
+      for (const enabled of [false,true]) await db.query(`update public.notification_preferences set email_enabled = $2,
+        email_enabled_since = '-infinity' where user_id = $1 and notification_kind = 'budget'`, [owner, enabled]);
+    });
+    assert.equal(await stop(db, digest(1)), true);
+    const enabled = user => rows(db, 'select notification_kind from public.notification_preferences where user_id = $1 and email_enabled', [user]);
+    assert.deepEqual(await enabled(owner), [{ notification_kind: 'budget' }]);
+    assert.equal((await enabled(member)).length, 4);
+    assert.deepEqual(await rows(db, 'select status from public.notification_deliveries where id = $1', [pending]), [{ status: 'suppressed' }]);
+    assert.deepEqual(await rows(db, `select in_app_enabled from public.notification_preferences
+      where user_id = $1 and notification_kind = 'family-membership'`, [owner]), [{ in_app_enabled: false }]);
+    await db.query('update public.notification_preferences set email_enabled = true where user_id = $1', [owner]);
+    assert.equal(await stop(db, digest(1)), false);
+    assert.equal((await enabled(owner)).length, 4);
+    assert.equal(await reserve(db, await prepare(db), digest(3)), 'limited');
+    assert.equal(await reserve(db, await prepare(db, member), digest(4), member), 'ready');
+    await db.exec("update mintea_mail.handoffs set first_at = now() - interval '46 days', last_at = now() - interval '46 days'");
+    assert.equal(await stop(db, digest(4)), false);
+    assert.equal(await reserve(db, await prepare(db), digest(5)), 'ready');
+    assert.equal((await rows(db, 'select * from mintea_mail.handoffs')).length, 1);
+  }));
+
+test('the mail upgrade counts pre-existing uncertain attempts and never reuses them with the new payload', () =>
+  scenario(async (db, install) => {
+    await optIn(db);
+    const old = await prepare(db);
+    await install();
+    assert.equal(await reserve(db, old, digest(1)), 'suppressed');
+    assert.equal(await reserve(db, await prepare(db), digest(2)), 'limited');
+    assert.equal(await reserve(db, await prepare(db, member), digest(3), member), 'ready');
+    assert.equal(await stop(db, digest(3)), true);
+  }, { deferFrom: migration }));
