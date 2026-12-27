@@ -40,18 +40,15 @@ export async function fetchTagsWithUsage(
 export async function createTag(
   client: MinteaClient,
   input: { householdId: string; name: string; color?: string },
+  signal?: RequestSignal,
 ): Promise<TagRow> {
-  return unwrap(
-    await client
-      .from('tags')
-      .insert({
-        household_id: input.householdId,
-        name: input.name,
-        ...(input.color ? { color: input.color } : {}),
-      })
-      .select()
-      .single(),
-  );
+  let request = client.from('tags').insert({
+    household_id: input.householdId,
+    name: input.name,
+    ...(input.color ? { color: input.color } : {}),
+  }).select().single();
+  if (signal) request = request.abortSignal(signal);
+  return unwrap(await request);
 }
 
 export async function updateTag(

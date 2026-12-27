@@ -1093,7 +1093,7 @@ function NewTransaction() {
           setCategory(choice);
           setCategoryNotice(null);
         }} returnFocusRef={categoryTrigger} />
-      <TagPicker visible={picker === 'tags'} selected={tagIds}
+      <TagPicker visible={focused && picker === 'tags'} selected={tagIds}
         onChange={setTagIds} onClose={() => setPicker(null)} />
     </>
   );
