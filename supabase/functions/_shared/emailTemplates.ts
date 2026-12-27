@@ -13,14 +13,18 @@ const escapeHtml = (value: string): string =>
       })[character] ?? character,
   );
 
-export type BrandedEmailInput = {
+type EmailLink = { label: string; url: string };
+
+type BrandedEmailInput = {
   preheader: string;
-  eyebrow?: string;
   title: string;
   body: string;
-  action?: { label: string; url: string };
-  footer?: string;
+  action?: EmailLink;
+  footer?: { reason: string; preferencesUrl: string };
 };
+
+const preferencesLabel = 'Manage email preferences';
+const preferencesInstruction = 'Sign in, then choose Preferences in Alerts.';
 
 /** Produces inbox-safe table markup with inline styles and a plaintext peer. */
 export function brandedEmail(input: BrandedEmailInput): {
@@ -28,33 +32,37 @@ export function brandedEmail(input: BrandedEmailInput): {
   text: string;
 } {
   const preheader = escapeHtml(input.preheader);
-  const eyebrow = input.eyebrow ? escapeHtml(input.eyebrow) : '';
   const title = escapeHtml(input.title);
   const body = escapeHtml(input.body);
-  const footer = escapeHtml(
-    input.footer ??
-      'You received this transactional message because you have a Mintea account.',
-  );
   const action = input.action
-    ? `<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:28px 0 8px"><tr><td style="border-radius:999px;background:#148a68"><a href="${escapeHtml(input.action.url)}" style="display:inline-block;padding:14px 22px;color:#ffffff;font-size:15px;font-weight:700;text-decoration:none">${escapeHtml(input.action.label)}</a></td></tr></table>`
+    ? `<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin-top:24px"><tr>
+<td bgcolor="#006342" style="border-radius:12px;mso-padding-alt:14px 22px"><a href="${escapeHtml(input.action.url)}" style="display:inline-block;padding:14px 22px;color:#FFFFFF;font-size:16px;font-weight:700;line-height:20px;text-decoration:none">${escapeHtml(input.action.label)}</a></td>
+</tr></table>`
+    : '';
+  const footer = input.footer
+    ? `<tr><td class="email-footer" style="padding:20px 28px;border-top:1px solid #DFE6E2;color:#495851;font-size:14px;line-height:22px">
+<p style="margin:0 0 8px">${escapeHtml(input.footer.reason)}</p>
+<p style="margin:0"><a href="${escapeHtml(input.footer.preferencesUrl)}" style="display:inline-block;padding:3px 0;color:#006342;font-weight:700;line-height:22px;text-decoration:underline">${preferencesLabel}</a><br>${preferencesInstruction}</p>
+</td></tr>`
     : '';
 
   const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title></head>
-<body style="margin:0;background:#f3f7f4;color:#14211d;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0">${preheader}</div>
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><td align="center" style="padding:36px 16px">
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;background:#ffffff;border:1px solid #dbe8e1;border-radius:24px;overflow:hidden">
-<tr><td style="height:7px;background:#20a77d"></td></tr>
-<tr><td style="padding:34px 36px 38px">
-<div style="font-size:22px;font-weight:800;letter-spacing:-0.5px;color:#102b22">Mintea <span style="color:#20a77d">🍃</span></div>
-${eyebrow ? `<div style="margin-top:32px;color:#148a68;font-size:12px;font-weight:800;letter-spacing:1.4px;text-transform:uppercase">${eyebrow}</div>` : ''}
-<h1 style="margin:12px 0 14px;font-size:30px;line-height:1.18;letter-spacing:-0.8px;color:#14211d">${title}</h1>
-<p style="margin:0;color:#53645e;font-size:16px;line-height:1.65">${body}</p>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
+<style>@media screen and (max-width:480px){.email-outer{padding:16px 8px!important}.email-content{padding:24px 20px!important}.email-footer{padding:16px 20px!important}}</style>
+</head><body style="margin:0;background:#F5F7F6;color:#17221E;font-family:Arial,sans-serif">
+<div aria-hidden="true" style="display:none;mso-hide:all;max-width:0;max-height:0;overflow:hidden;opacity:0">${preheader}</div>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#F5F7F6"><tr><td class="email-outer" align="center" style="padding:28px 16px">
+<!--[if mso]><table role="presentation" width="560" cellspacing="0" cellpadding="0" border="0"><tr><td><![endif]-->
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#FFFFFF" style="max-width:560px;table-layout:fixed;background:#FFFFFF;border:1px solid #DFE6E2;border-top:4px solid #006342;border-radius:16px;font-family:Arial,sans-serif">
+<tr><td class="email-content" style="padding:28px">
+<p style="margin:0 0 24px;color:#006342;font-size:22px;font-weight:700;line-height:26px">Mintea</p>
+<h1 style="margin:0 0 12px;color:#17221E;font-size:28px;line-height:34px">${title}</h1>
+<p style="margin:0;color:#495851;font-size:16px;line-height:25px;overflow-wrap:anywhere">${body}</p>
 ${action}
 </td></tr>
-<tr><td style="padding:22px 36px;background:#f8faf9;border-top:1px solid #e5eee9;color:#788781;font-size:12px;line-height:1.55">${footer}</td></tr>
+${footer}
 </table>
+<!--[if mso]></td></tr></table><![endif]-->
 </td></tr></table></body></html>`;
 
   const text = [
@@ -64,39 +72,46 @@ ${action}
     '',
     input.body,
     ...(input.action ? ['', `${input.action.label}: ${input.action.url}`] : []),
-    '',
-    input.footer ??
-      'You received this transactional message because you have a Mintea account.',
+    ...(input.footer ? ['', input.footer.reason, `${preferencesLabel}: ${input.footer.preferencesUrl}`, preferencesInstruction] : []),
   ].join('\n');
 
   return { html, text };
 }
 
-export function welcomeEmail(appUrl?: string): { html: string; text: string } {
-  return brandedEmail({
-    preheader: 'Your calmer view of money starts here.',
-    eyebrow: 'Welcome to Mintea',
-    title: 'Take a sip of your wealth.',
-    body:
-      'Mintea brings your accounts, spending, cash flow, and net worth into one clear view. Connect an account when you’re ready to begin.',
-    action: {
-      label: 'Open Mintea',
-      url: emailOrigin(appUrl) + '/',
-    },
+const alertDestinations = ['/settings', '/budget', '/family', '/notifications'] as const;
+type ProductEmailPath = '/' | '/review' | typeof alertDestinations[number];
+
+export function productEmail(appUrl: string | undefined, input: Omit<BrandedEmailInput, 'action' | 'footer'> & {
+  action: { label: string; path: ProductEmailPath };
+  reason: string;
+}) {
+  const origin = emailOrigin(appUrl);
+  const { preheader, title, body, action, reason } = input;
+  return { subject: title, ...brandedEmail({
+    preheader, title, body,
+    action: { label: action.label, url: origin + action.path },
+    footer: { reason, preferencesUrl: origin + '/notifications?pane=preferences' },
+  }) };
+}
+
+export function welcomeEmail(appUrl?: string) {
+  return productEmail(appUrl, {
+    preheader: 'A simple way to get started.',
+    title: 'Welcome to Mintea',
+    body: 'Start with one account. Add it manually, then enter a transaction or import a statement when you’re ready.',
+    action: { label: 'Open Mintea', path: '/' },
+    reason: 'You’re receiving this welcome email because you created a Mintea account.',
   });
 }
 
-/** One template for every P11 record; the in-app source supplies the copy. */
-export function notificationEmail(input: {
-  title: string;
-  message: string;
-  action?: { label: string; url: string };
-}): { html: string; text: string } {
-  return brandedEmail({
-    preheader: input.title,
-    eyebrow: 'Mintea notification',
-    title: input.title,
-    body: input.message,
-    action: input.action,
+/** Render a reminder without passing the in-app alert or its details to email. */
+export function notificationEmail(appUrl?: string, destination?: string) {
+  const path = alertDestinations.find(allowed => allowed === destination) ?? '/notifications';
+  return productEmail(appUrl, {
+    preheader: 'Sign in to Mintea to see the details.',
+    title: 'You have a Mintea alert',
+    body: 'Sign in to Mintea to review the latest details.',
+    action: { label: 'Open Mintea', path },
+    reason: 'You’re receiving this email because email is enabled for this alert.',
   });
 }

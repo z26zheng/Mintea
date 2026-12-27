@@ -2,7 +2,6 @@ import { timingSafeEqual } from 'node:crypto';
 import { HttpError, json, readJson } from '../_shared/http.ts';
 import { getEmailProviderStatus, sendEmail, type EmailConfig } from '../_shared/email.ts';
 import { notificationEmail } from '../_shared/emailTemplates.ts';
-import { emailOrigin } from '../_shared/emailOrigin.ts';
 import { weeklyReviewEmail } from '../_shared/weeklyReviewEmail.ts';
 import { requireCaller, serviceClient, type Caller } from '../_shared/supabase.ts';
 import { refreshNotificationConditions } from '../_shared/notificationEvaluation.ts';
@@ -127,19 +126,13 @@ async function dispatchOne(
   // handoff. Email copy keeps account, institution, amount, and member
   // details behind authenticated in-app reads.
   try {
-    const site = emailOrigin(Deno.env.get('MINTEA_APP_URL'));
-    const template = row.notification_kind === 'weekly-review' ? weeklyReviewEmail(site) : {
-      title: 'You have a Mintea alert',
-      message: 'Open Mintea to review the current details.',
-      action: {
-        label: 'Open Mintea',
-        url: site + (EMAIL_DESTINATIONS[row.notification_kind] ?? '/notifications'),
-      },
-    };
-    const content = notificationEmail(template);
+    const site = Deno.env.get('MINTEA_APP_URL');
+    const content = row.notification_kind === 'weekly-review'
+      ? weeklyReviewEmail(site)
+      : notificationEmail(site, EMAIL_DESTINATIONS[row.notification_kind]);
     const sent = await sendEmail({
       to: email,
-      subject: `Mintea: ${template.title}`,
+      subject: content.subject,
       html: content.html,
       text: content.text,
       idempotencyKey: delivery.idempotency_key,

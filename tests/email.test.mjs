@@ -247,10 +247,11 @@ test('Auth confirmation and recovery use readable branded actions and explain wh
 test('welcome email includes Mintea branding, CTA, HTML, and plaintext', () => {
   const email = welcomeEmail();
 
-  assert.match(email.html, /Take a sip of your wealth\./);
+  assert.equal(email.subject, 'Welcome to Mintea');
+  assert.match(email.html, /Welcome to Mintea/);
   assert.match(email.html, /https:\/\/mintea-ai\.app\//);
   assert.match(email.text, /Open Mintea: https:\/\/mintea-ai\.app\//);
-  assert.match(email.text, /cash flow, and net worth/);
+  assert.match(email.text, /then enter a transaction or import a statement/);
 });
 
 test('welcome links normalize the configured public origin without carrying a private route', () => {
@@ -285,27 +286,28 @@ test('Edge email and the client accept the same canonical public site origins', 
   }
 });
 
-test('notification email uses the shared branded template and escapes alert copy', () => {
-  const email = notificationEmail({
-    title: 'Dining out is over budget',
-    message: '$87.50 over your plan <now>',
-    action: { label: 'Review budget', url: 'https://mintea.example/budget?a=1&b=2' },
-  });
-
-  assert.match(email.html, /Mintea notification/);
-  assert.match(email.html, /\$87\.50 over your plan &lt;now&gt;/);
-  assert.match(email.html, /Review budget/);
-  assert.match(email.text, /\$87\.50 over your plan <now>/);
+test('notification email uses fixed copy and only known authenticated destinations', () => {
+  const site = 'https://mintea.example.com';
+  const fallback = notificationEmail(site);
+  for (const destination of ['/budget', '/family', '/settings', '/notifications']) {
+    const email = notificationEmail(site, destination);
+    assert.equal(email.subject, 'You have a Mintea alert');
+    assert.ok(email.html.includes(`href="${site}${destination}"`));
+    assert.ok(email.text.includes(`Open Mintea: ${site}${destination}`));
+  }
+  for (const destination of ['/budget?account=private', '/family#private', '//elsewhere.example.com/notifications',
+    'https://elsewhere.example.com/notifications', 'javascript:alert(1)', '/private/$87.50']) {
+    assert.deepEqual(notificationEmail(site, destination), fallback);
+  }
 });
 
 test('weekly review email uses a fixed authenticated path and carries no financial data', async () => {
   const { weeklyReviewEmail } = await import('../supabase/functions/_shared/weeklyReviewEmail.ts');
-  assert.deepEqual(weeklyReviewEmail('HTTPS://MINTEA.example.com/'), {
-    title: 'Your Mintea weekly review is ready',
-    message: 'Sign in to Mintea to open your current Weekly Review.',
-    action: { label: 'Open Weekly Review', url: 'https://mintea.example.com/review' },
-  });
-  assert.equal(weeklyReviewEmail('').action.url, 'https://mintea-ai.app/review');
+  const email = weeklyReviewEmail('HTTPS://MINTEA.example.com/');
+  assert.equal(email.subject, 'Your Mintea weekly review is ready');
+  assert.ok(email.html.includes('href="https://mintea.example.com/review"'));
+  assert.match(email.text, /Open weekly review: https:\/\/mintea\.example\.com\/review/);
+  assert.match(weeklyReviewEmail('').text, /Open weekly review: https:\/\/mintea-ai\.app\/review/);
   for (const unsafe of ['javascript:alert(1)', 'https://account:secret@mintea.example.com', 'http://mintea.example.com',
     'https://mintea.example.com/private/?token=secret#fragment']) {
     assert.throws(() => weeklyReviewEmail(unsafe), /^Error: Set MINTEA_APP_URL /);

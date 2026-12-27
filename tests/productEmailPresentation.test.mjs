@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { parse } from 'parse5';
+import { notificationEmail, welcomeEmail } from '../supabase/functions/_shared/emailTemplates.ts';
+import { weeklyReviewEmail } from '../supabase/functions/_shared/weeklyReviewEmail.ts';
+
+const site = 'https://accounts.example.com';
+const messages = [
+  { email: welcomeEmail(site), title: 'Welcome to Mintea', preview: 'A simple way to get started.', action: 'Open Mintea', path: '/' },
+  { email: notificationEmail(site, '/budget'), title: 'You have a Mintea alert', preview: 'Sign in to Mintea to see the details.',
+    action: 'Open Mintea', path: '/budget' },
+  { email: weeklyReviewEmail(site), title: 'Your Mintea weekly review is ready', preview: 'Open Mintea to see your latest review.',
+    action: 'Open weekly review', path: '/review' },
+];
+
+function* elements(node) {
+  if (node.tagName) yield node;
+  for (const child of node.childNodes ?? []) yield* elements(child);
+}
+
+const attr = (node, name) => node.attrs.find(attribute => attribute.name === name)?.value;
+const text = node => node.value ?? (node.childNodes ?? []).map(text).join('');
+const style = node => Object.fromEntries(attr(node, 'style').split(';').map(rule => rule.split(':')));
+
+function luminance(hex) {
+  const [red, green, blue] = hex.slice(1).match(/../g).map(pair => {
+    const channel = Number.parseInt(pair, 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+}
+
+function contrast(first, second) {
+  const lights = [luminance(first), luminance(second)];
+  return (Math.max(...lights) + 0.05) / (Math.min(...lights) + 0.05);
+}
+
+test('product mail has fixed notification previews and equivalent actions and copy in plain text', () => {
+  for (const { email, title, preview, action, path } of messages) {
+    const nodes = [...elements(parse(email.html))];
+    const find = tag => nodes.filter(node => node.tagName === tag);
+    assert.equal(email.subject, title);
+    assert.deepEqual(find('title').map(text), [title]);
+    assert.deepEqual(find('h1').map(text), [title]);
+    const [preheader] = nodes.filter(node => attr(node, 'aria-hidden') === 'true');
+    assert.equal(text(preheader), preview);
+    assert.equal(style(preheader).display, 'none');
+    assert.equal(style(preheader)['mso-hide'], 'all');
+
+    const links = find('a');
+    assert.deepEqual(links.map(link => [text(link), attr(link, 'href')]), [
+      [action, site + path], ['Manage email preferences', site + '/notifications?pane=preferences'],
+    ]);
+    for (const link of links) assert.ok(email.text.includes(`${text(link)}: ${attr(link, 'href')}`));
+    for (const node of find('p')) {
+      for (const child of node.childNodes) {
+        if (child.nodeName === '#text') assert.ok(email.text.includes(text(child)));
+      }
+    }
+    assert.equal(find('img').length + find('script').length + find('link').length, 0);
+  }
+});
+
+test('product mail uses fluid presentation tables, readable type, strong contrast and a large main action', () => {
+  for (const { email } of messages) {
+    const nodes = [...elements(parse(email.html))];
+    const [root] = nodes.filter(node => node.tagName === 'html');
+    assert.equal(attr(root, 'lang'), 'en');
+    assert.ok(nodes.some(node => node.tagName === 'meta' && attr(node, 'name') === 'viewport' &&
+      attr(node, 'content').includes('width=device-width')));
+    const tables = nodes.filter(node => node.tagName === 'table');
+    assert.ok(tables.every(table => attr(table, 'role') === 'presentation'));
+    const panel = tables.find(table => attr(table, 'style')?.includes('max-width:560px'));
+    assert.equal(attr(panel, 'width'), '100%');
+    assert.ok(email.html.includes('@media screen and (max-width:480px)'));
+    assert.ok(email.html.includes('<!--[if mso]><table'));
+
+    const panelColor = attr(panel, 'bgcolor');
+    const [action, preferences] = nodes.filter(node => node.tagName === 'a');
+    const actionStyle = style(action);
+    const actionHeight = Number.parseInt(actionStyle.padding, 10) * 2 + Number.parseInt(actionStyle['line-height'], 10);
+    assert.ok(actionHeight >= 44);
+    assert.equal(actionStyle['font-size'], '16px');
+    assert.ok(contrast(actionStyle.color, attr(action.parentNode, 'bgcolor')) >= 4.5);
+    const footer = nodes.find(node => attr(node, 'class') === 'email-footer');
+    assert.equal(style(footer)['font-size'], '14px');
+    assert.equal(style(preferences)['text-decoration'], 'underline');
+    for (const node of [footer, preferences, ...nodes.filter(node => node.tagName === 'p' && attr(node, 'style').includes('color:'))]) {
+      assert.ok(contrast(style(node).color, panelColor) >= 4.5);
+    }
+  }
+});
