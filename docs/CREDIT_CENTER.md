@@ -40,8 +40,18 @@ appear only when the server confirms access.
 **Add a score** starts with an empty date, bureau and model. Once you have a
 history, **Add another score** starts with the bureau and model shown above
 the chart. Both are editable, and the score and date start blank. Choose
-**Add from another source** to start with a blank form. Use the date on the
-source, even when you received it later. Choose **Today** only for a score
+**Add for another bureau or model** for a blank form. Scores from different
+lenders share a history when the bureau and scoring model match.
+
+Check the exact name and range before entering a score. The FICO choices
+are base scores on the 300–850 scale. For a Bankcard or Auto score, FICO
+Score 10 T, a different range or an unclear model, choose **Other or
+unknown**. Mintea keeps the other fields in the open form and pauses saving.
+Check the issuer’s score details before selecting a supported model. A
+number in range alone cannot identify the model.
+
+Use the score date printed by the source, even when you received it later.
+Choose **Today** only for a score
 dated today. Editing starts with that entry’s saved source and date. On iOS
 and Android, gather the score, bureau, model and date first. Switching apps
 clears unsaved score entries.

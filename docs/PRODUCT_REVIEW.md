@@ -33,9 +33,16 @@ and preserved the selection and **Only me** privacy setting.
 In a fictional credit history, entering 713 on December 24 and 729 on
 December 25 for the same bureau and model showed a 16-point increase.
 **Add another score** kept that source and started with no score or date.
-**Add from another source** cleared the source as well. Signing out closed
+The separate blank form cleared the source as well. Signing out closed
 an unfinished third entry in all three views. The test used manual entries
 and did not request a credit report.
+
+The blank form action is now **Add for another bureau or model**.
+Component tests cover **Other or unknown**, which prevents saving until a
+supported model is selected, preserves the remaining draft fields and keeps
+unlike score models out of the selected history. A test also moved the
+reporting day past midnight while saving. A manually entered date stays
+fixed, while **Today** requires the current reporting date.
 
 In Search, pressing Enter for “alternative to Plaid” focused the bank
 coverage guide. **Check SimpleFIN** opened the correct section in Import.

@@ -1570,9 +1570,12 @@ pending attempt and PKCE verifier.
 
 On December 26, the hosted project kept the first three native rules above
 after reload, alongside the six existing web entries. The optional native
-provider and email-change rules were left out. The local GoTrue checks
-used synthetic mail and PKCE. Hosted mail delivery, operating system
-dispatch and the signed application still require separate verification.
+provider and email-change rules were left out. With a local GoTrue server and captured synthetic mail, an Android API 36
+emulator opened a signup link in a stopped Release app. The app exchanged
+the code, signed out through Profile and opened the password reset screen
+from a second link while running. The test stopped with both new-password
+fields empty. Repeat with the store-signed apps and hosted mail. For the
+scope and remaining checks see the [native test record](IOS_ANDROID_PLAN.md#current-state).
 
 Keep the applicable web rules on the former published origin while it serves
 supported clients or unexpired links. Earlier clients also used these forms.

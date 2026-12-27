@@ -182,8 +182,10 @@ switch tabs briefly and come back within two minutes. Mintea checks
 your access and history before showing unfinished fields again. Each
 score with a prior entry shows the point change and the earlier score
 and date for that bureau and model. **Add another score** keeps that
-source and clears the score and date. **Add from another source** starts
-with all fields blank. Choose **Compare scores** for the
+bureau and model and clears the score and date. **Add for another bureau
+or model** starts with all fields blank. **Other or unknown** prevents
+saving a score under an incompatible model and keeps the open draft.
+Choose **Compare scores** for the
 latest pair or select any two dates in that history. Reloading
 or switching accounts clears unfinished fields. **Today** updates with the reporting
 time zone while the editor keeps your chosen date. [Credit center](CREDIT_CENTER.md)

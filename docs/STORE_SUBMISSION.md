@@ -29,6 +29,12 @@ and emulator with fictional data and test services.
 
 ## Verify the upload file
 
+The [mobile test record](IOS_ANDROID_PLAN.md#current-state) separates
+local email-link checks from store verification. Test a cold signup return,
+sign out from Profile, then test a warm password-reset return on each
+signed candidate. Confirm that returning to an earlier email link cannot
+replace a newer login. Record outcomes without email contents or codes.
+
 Confirm the release owner's EAS project UUID and set `MINTEA_EAS_PROJECT_ID`
 in the shell that starts the EAS build and in its production environment.
 Use the same approved UUID when checking the download. Expo embeds it in

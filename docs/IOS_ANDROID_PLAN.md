@@ -1,8 +1,17 @@
 # Mintea on iOS and Android
 
-Updated December 26, 2026 · [Product roadmap](PRODUCT_ROADMAP.md) · [Verification record](PRODUCT_REVIEW.md) · [August build notes](https://github.com/z26zheng/Mintea/blob/f19c439/docs/IOS_ANDROID_PLAN.md)
+Updated December 27, 2026 · [Product roadmap](PRODUCT_ROADMAP.md) · [Verification record](PRODUCT_REVIEW.md) · [August build notes](https://github.com/z26zheng/Mintea/blob/f19c439/docs/IOS_ANDROID_PLAN.md)
 
 ## Current state
+
+A local Android 16 Release test exercised both native email returns against
+a disposable GoTrue and PostgREST installation. With the app stopped, the
+OS opened the signup link and the app exchanged the one-time code with
+PKCE. Profile signed out through the local auth service. With Mintea open,
+a reset link reached the new-password form with both fields blank. The
+test used a local mail capture and finished before changing a password.
+Verify hosted email and the exact store-signed builds separately.
+[Return rules](RELEASE.md#auth-return-allowlist)
 
 The optional [Wallet selection review](roadmap/P8-connectivity.md#review-a-wallet-selection-on-iphone)
 is limited to eligible iPhones running iOS 18 or later. The picker is
