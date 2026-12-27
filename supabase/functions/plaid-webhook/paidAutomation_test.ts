@@ -28,6 +28,8 @@ Deno.test('signed transaction notifications respect paid coverage while signed I
   };
   let budget = 0;
   let pauseFollowingPage = false;
+  let stallProvider = false;
+  let delaySecretRead = false;
   try {
     Deno.env.get = (name) => name === 'SUPABASE_URL' ? database : 'synthetic';
     globalThis.fetch = (input, init) => {
@@ -45,9 +47,16 @@ Deno.test('signed transaction notifications respect paid coverage while signed I
           assert.deepEqual(JSON.parse(String(init?.body)), { p_item_id: row.id, p_household_id: row.household_id });
           return Promise.resolve(Response.json(budget));
         case 'plaid_item_secrets':
-          return Promise.resolve(Response.json([{ access_token: 'fixture-provider-secret' }]));
+          return new Promise((resolve) => {
+            const respond = () => resolve(Response.json([{ access_token: 'fixture-provider-secret' }]));
+            if (delaySecretRead) setTimeout(respond, 150);
+            else respond();
+          });
         case 'sync':
           assert.equal(url.pathname, '/transactions/sync');
+          if (stallProvider) return new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
+          });
           if (pauseFollowingPage) budget = 0;
           return Promise.resolve(Response.json({ added: [], modified: [], removed: [], next_cursor: 'later-cursor',
             has_more: pauseFollowingPage }));
@@ -87,8 +96,24 @@ Deno.test('signed transaction notifications respect paid coverage while signed I
     const interrupted = await send(transactions);
     assert.equal(interrupted.status, 200);
     assert.deepEqual(await interrupted.json(), { handled: transactions.webhook_code, refreshPaused: true });
-    assert.deepEqual(paths, ['plaid_items', 'read_plaid_automation_budget_v1', 'plaid_item_secrets', 'plaid_items',
+    assert.deepEqual(paths.splice(0), ['plaid_items', 'read_plaid_automation_budget_v1', 'plaid_item_secrets', 'plaid_items',
       'read_plaid_automation_budget_v1', 'sync', 'read_plaid_automation_budget_v1']);
+
+    budget = 100;
+    pauseFollowingPage = false;
+    stallProvider = true;
+    const inFlightExpiry = await send(transactions);
+    assert.equal(inFlightExpiry.status, 200);
+    assert.deepEqual(await inFlightExpiry.json(), { handled: transactions.webhook_code, refreshPaused: true });
+    assert.deepEqual(paths.splice(0), ['plaid_items', 'read_plaid_automation_budget_v1', 'plaid_item_secrets', 'plaid_items',
+      'read_plaid_automation_budget_v1', 'sync']);
+
+    stallProvider = false;
+    delaySecretRead = true;
+    const beforeDispatchExpiry = await send(transactions);
+    assert.equal(beforeDispatchExpiry.status, 200);
+    assert.deepEqual(await beforeDispatchExpiry.json(), { handled: transactions.webhook_code, refreshPaused: true });
+    assert.deepEqual(paths, ['plaid_items', 'read_plaid_automation_budget_v1', 'plaid_item_secrets', 'plaid_items']);
   } finally {
     globalThis.fetch = originalFetch;
     Deno.env.get = originalEnv;
