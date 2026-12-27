@@ -99,8 +99,8 @@ function checkMonthShape(month) {
     }
   }
   if (Object.hasOwn(month, 'cash') && (!hasFields(month.cash, cashFields) ||
-      !cashFields.every(key => cents(month.cash[key])))) {
-    throw new Error('Supply both cash fields in nonnegative whole USD cents, or omit cash.');
+      !cashFields.every(key => month.cash[key] === null || cents(month.cash[key])))) {
+    throw new Error('Use nonnegative whole USD cents or null for each cash total. Omit cash for a standalone margin report.');
   }
 }
 
@@ -253,7 +253,8 @@ function summarizeMonth(month, position, rolloutPlan, today, blockers) {
   }
   if (month.plan === null) blockers.push(prefix + '_plan_unconfirmed');
   else if (rolloutPlan !== null && month.plan !== rolloutPlan) blockers.push(prefix + '_plan_mismatch');
-  const netCashMovementCents = month.cash ? month.cash.receivedCents - month.cash.paidCents : null;
+  const netCashMovementCents = month.cash && cashFields.every(key => month.cash[key] !== null) ?
+    month.cash.receivedCents - month.cash.paidCents : null;
   if (totals.some(key => month[key] === null) ||
       cadenceNames.some(name => cadenceFields.some(key => month.revenueByCadence[name][key] === null))) {
     blockers.push(prefix + '_missing_totals');
@@ -341,6 +342,19 @@ function checkObservedDemand(scenario, month, precedingMonth) {
   return [...costs, ...margins];
 }
 
+function observedCashIssues(scenario, months) {
+  const missing = months.flatMap(({ netCashMovementCents }, i) =>
+    netCashMovementCents === null ? ['observed_month_' + (i + 1) + '_missing_cash_totals'] : []);
+  if (missing.length) return missing;
+
+  // For two consecutive months the possible draws are either month alone
+  // and the pair together. Whole cents remain exact at the input bounds.
+  const [earlier, later] = months.map(({ netCashMovementCents }) => -netCashMovementCents);
+  const drawCents = Math.max(0, earlier, later, earlier + later);
+  const fundedUnits = BigInt(Math.round(scenario.reserveBudgetUsd * 10000));
+  return BigInt(drawCents) * 100n > fundedUnits ? ['observed_cash_draw_exceeds_reserve'] : [];
+}
+
 // Re-evaluate the original inputs together. Neither two passing reports nor
 // a plan name supplied alongside a forecast establishes matching terms.
 export function checkPricingRollout(input, now = new Date()) {
@@ -360,6 +374,7 @@ export function checkPricingRollout(input, now = new Date()) {
       blockers.push(...checkObservedDemand(scenario, month, actuals.months[i - 1])
         .map(code => 'observed_month_' + (i + 1) + '_' + code));
     }
+    blockers.push(...observedCashIssues(scenario, actuals.months));
   }
   return { rolloutPass: blockers.length === 0, blockers };
 }
@@ -371,6 +386,7 @@ function example(now = new Date()) {
     months: [2, 1].map(prior => ({
       period: utcMonth(now, prior), plan: null, reconciledOn: null, paidStarts: null,
       ...Object.fromEntries(totals.map(key => [key, null])),
+      cash: Object.fromEntries(cashFields.map(key => [key, null])),
       providerUsage: Object.fromEntries(providerFields.map(key => [key, null])),
       revenueByCadence: Object.fromEntries(cadenceNames.map(name => [name,
         Object.fromEntries(cadenceFields.map(key => [key, null])),

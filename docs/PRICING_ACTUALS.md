@@ -29,7 +29,7 @@ offers, collect new evidence for the selected offer before expanding.
 From the repository root, use Node 22. Create a private directory outside Git,
 shared folders and CI. The starter leaves all financial totals and counts blank.
 Generate a fresh template for the combined review. It includes billed bank
-quantities and groups service time by the duration of the paid term.
+quantities, operating cash totals and service time grouped by paid term duration.
 
 ```sh
 umask 077
@@ -150,6 +150,27 @@ evidence current. These checks cannot establish demand beyond the pilot.
 The command prints only the decision and blocker codes. It grants no
 entitlement and cannot turn on purchases or bank access.
 
+### Compare reconciled cash draw
+
+For expansion, reconcile operating cash receipts and payments for both closed
+months. `observed_month_1_missing_cash_totals` and
+`observed_month_2_missing_cash_totals` identify missing or unverified amounts
+in date order. Standalone margin checks can still run without cash totals.
+
+The rollout compares the largest net cash draw across either month alone and
+the two months together with the committed `reserveBudgetUsd`. Two $4,000
+outflows without payouts require at least $8,000. A payout in one month leaves
+the other month’s standalone draw in the comparison. If the observed draw
+exceeds the reserve, the rollout holds with `observed_cash_draw_exceeds_reserve`.
+
+Use operating cash from the same cohort and scope as the reconciled periods.
+Exclude financing and internal transfers. Count refund payments when cash
+leaves and credits when they affect cash. If store receipts are net payouts,
+include separate debits in outflows and count withheld amounts once. Keep
+annual collections, delayed payouts and credits separate from earned margin.
+Month-end totals can miss an earlier cash shortfall within a month. Review the
+payment schedule, current obligations and the full modeled runway separately.
+
 ## Prepare the monthly totals
 
 Use nonnegative integer USD cents, up to 1,000,000,000,000 cents per field.
@@ -173,7 +194,7 @@ separate from the underlying expense.
 | `paidStarts` | For expansion, count distinct households that began paid service or returned after a lapse during the month. Exclude simple renewals. Match the acquisition spend to those starts. Count each household once and include any repeated acquisition expense. Keep the field null until timing differences and campaign costs are reconciled. |
 | `serviceCents`, `overheadCents` | Direct costs of serving both free and paying households, and business overhead. Include support, infrastructure and labor. Exclude the amounts already entered in other fields. |
 | Optional `creditsCents` | Documented credits against expenses in the closed records. Enter the aggregate once. The reported operating result includes these credits. The expansion threshold uses the margin before credits. |
-| Optional `cash` | `receivedCents` and `paidCents` are nonnegative operating cash totals for the month. Enter both or omit the object. If receipts reflect net payouts, record only additional cash payments in the outflow. |
+| `cash` | `receivedCents` and `paidCents` are nonnegative whole cents of operating cash for the month. Both are required for expansion. Use `null` while a value is unverified. For standalone margin reporting, the object can be omitted. |
 
 Use the store charge's service start and end timestamps to compute the full
 term duration. Clip the same interval to the closed UTC month to compute the

@@ -303,11 +303,14 @@ function closedMonth({ period, reconciledOn }, { selected = pilotPlan, paying = 
   const billedLogins = 2 * paying;
   const billedCalls = Math.floor(paying / 2);
   const bankCents = loginCents * billedLogins + 8 * billedCalls;
+  const storeFeesCents = Math.floor(fee * grossCents / 100);
+  const lossesCents = Math.floor(losses * grossCents / 100);
+  const serviceCents = 4 * (households - paying) + 15 * paying;
   return {
     period, reconciledOn, households, payingHouseholds: paying, paidStarts: 0, plan: selected,
     providerCents: bankCents, providerUsage: { billedLogins, billedCalls, bankCents },
-    acquisitionCents: 0, serviceCents: 4 * (households - paying) + 15 * paying, overheadCents: fixedCents,
-    grossCents, storeFeesCents: Math.floor(fee * grossCents / 100), lossesCents: Math.floor(losses * grossCents / 100),
+    acquisitionCents: 0, serviceCents, overheadCents: fixedCents, grossCents, storeFeesCents, lossesCents,
+    cash: { receivedCents: grossCents - storeFeesCents - lossesCents, paidCents: bankCents + serviceCents + fixedCents },
     revenueByCadence: {
       monthly: monthly ? { households: monthly, grossCents: monthlyGross,
         terms: [term(daysInMonth(period), monthlySeconds)] } : noService,
@@ -377,6 +380,7 @@ test('overlapping term windows share one service allowance per household', () =>
     ...november, period: '2027-01', reconciledOn: '2027-02-02', households: 1, payingHouseholds: 1,
     storeFeesCents: 15, providerCents: 15, serviceCents: 20, overheadCents: 10, lossesCents: 0, acquisitionCents: 0,
     providerUsage: { billedLogins: 1, billedCalls: 0, bankCents: 15 }, paidStarts: 0,
+    cash: { receivedCents: 499, paidCents: 60 },
   };
   const february = withCadence({ ...january, period: '2027-02', reconciledOn: '2027-03-02', grossCents: 499 });
   const reviewed = forecast({ paidServiceUsd: 0.2 }, now);
@@ -626,6 +630,56 @@ test('a later month without paid time cannot support an acquisition comparison',
     ['actuals_month_2_inconsistent_cadence_service', 'actuals_month_2_zero_gross']);
 });
 
+function annualCashActuals(earlierCash, laterCash) {
+  return { source: 'reconciled', plan: pilotPlan, months: [
+    { ...acquisitionMonth(november, 0, { annual: 1000 }), cash: earlierCash },
+    { ...acquisitionMonth(december, 0, { annual: 1000 }), cash: laterCash },
+  ] };
+}
+
+test('expansion requires reconciled cash totals for both months while margin reporting accepts missing cash', () => {
+  const actuals = annualCashActuals({ receivedCents: 0, paidCents: 0 }, { receivedCents: 0, paidCents: null });
+  delete actuals.months[0].cash;
+  assert.equal(evaluatePricingActuals(actuals, day).actualsPass, true);
+  assert.deepEqual(evaluatePricingActuals(actuals, day).months.map(month => month.netCashMovementCents), [null, null]);
+  const reviewed = acquisitionForecast();
+  const run = () => checkPricingRollout({ forecast: reviewed, actuals }, day);
+  assert.deepEqual(run().blockers, ['observed_month_1_missing_cash_totals', 'observed_month_2_missing_cash_totals']);
+  actuals.months[0].cash = { receivedCents: 0, paidCents: 0 };
+  assert.deepEqual(run().blockers, ['observed_month_2_missing_cash_totals']);
+  actuals.months[1].cash.paidCents = 0;
+  assert.deepEqual(run(), { rolloutPass: true, blockers: [] });
+});
+
+test('two individually funded months can draw more than the reserve together', () => {
+  const draw = { receivedCents: 0, paidCents: 400000 };
+  const actuals = annualCashActuals(draw, draw);
+  const run = reserveBudgetUsd => checkPricingRollout({ forecast: acquisitionForecast({ reserveBudgetUsd }), actuals }, day);
+  assert.ok(evaluatePricingActuals(actuals, day).months.every(month => Number(month.operatingMarginPct) > 70));
+  for (const reserve of [6970, 7999.99, 7999.9999]) {
+    assert.deepEqual(run(reserve).blockers, ['observed_cash_draw_exceeds_reserve']);
+  }
+  assert.deepEqual(run(8000), { rolloutPass: true, blockers: [] });
+});
+
+test('a payout in either month cannot mask an unfunded draw in the other month', () => {
+  const payout = { receivedCents: 1200000, paidCents: 5000 };
+  for (const payoutMonth of [0, 1]) {
+    const actualsFor = paidCents => {
+      const draw = { receivedCents: 0, paidCents };
+      return payoutMonth === 0 ? annualCashActuals(payout, draw) : annualCashActuals(draw, payout);
+    };
+    const reviewed = acquisitionForecast({ reserveBudgetUsd: 6970 });
+    assert.deepEqual(checkPricingRollout({ forecast: reviewed, actuals: actualsFor(697000) }, day),
+      { rolloutPass: true, blockers: [] });
+    const actuals = actualsFor(697001);
+    actuals.months[1 - payoutMonth].creditsCents = 400000;
+    assert.equal(evaluatePricingActuals(actuals, day).actualsPass, true);
+    assert.deepEqual(checkPricingRollout({ forecast: reviewed, actuals }, day).blockers,
+      ['observed_cash_draw_exceeds_reserve']);
+  }
+});
+
 test('one lost second in a ten-payer pilot is not a lost household-month', () => {
   const reviewed = forecast({ ...pilotScenario, households: 100, paying: 10, fixedUsd: 6, reserveBudgetUsd: 99.70 });
   for (const missingSeconds of [0, 1, 120]) {
@@ -756,6 +810,7 @@ test('CLI refuses its example and limits check output to a decision and blocker 
   for (const month of starter.months) {
     const blank = { households: null, grossCents: null, terms: null };
     assert.deepEqual(month.revenueByCadence, { monthly: blank, annual: blank });
+    assert.deepEqual(month.cash, { receivedCents: null, paidCents: null });
   }
   starter.source = 'reconciled';
   const today = new Date().toISOString().slice(0, 10);
