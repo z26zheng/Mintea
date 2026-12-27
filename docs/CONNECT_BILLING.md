@@ -250,12 +250,16 @@ read-only check alone does not renew either timestamp.
 1. **Payer departures.** In the approved operator environment with the
    intended `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`, run
    `deno run --allow-env --allow-net scripts/connect-departures.ts --check`.
-   Exit 2 reports unresolved work and exit 1 an execution failure. Inspect
-   the queue and confirm authority for closure. With a restricted Stripe
-   operator key in `MINTEA_STRIPE_SECRET_KEY`, `--process` can expire
-   or cancel up to ten exact departed Stripe purchases and records the
-   check. Confirm the resulting counts. An interrupted claim or uncertain
-   result needs provider review. Keep account deletion available.
+   Exit 2 reports unresolved work and exit 1 an execution failure. If your
+   review finds an empty queue, run
+   `deno run --allow-env --allow-net scripts/connect-departures.ts --acknowledge`
+   to record it. The command rechecks the queue and works when Stripe is
+   unconfigured. Confirm that the reported counts are zero. If work remains,
+   inspect the queue and confirm authority for closure. With a restricted
+   Stripe operator key in `MINTEA_STRIPE_SECRET_KEY`, `--process` can expire
+   or cancel up to ten exact departed Stripe purchases and records the check.
+   An interrupted claim or uncertain result needs provider review. Keep
+   account deletion available.
 2. **Paid bank retirement.** Follow the [sweep and reconciliation procedure](CONNECT_PLAID_RETIREMENT.md).
    Confirm closure before authorizing remote removal. Verify the exact
    sweep and acknowledge its timestamp. Preserve manual history and
