@@ -169,7 +169,7 @@ function deliveryScreen() {
         isCurrentSession: () => sessionScope === captured };
     } },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
-    './Switch': named('Switch'), './ui': named('Button', 'Card', 'ErrorNotice', 'Field', 'Skeleton'),
+    './Switch': named('Switch'), './ui': named('Button', 'Card', 'ErrorNotice', 'Field', 'IconBadge', 'Skeleton'),
   });
   return {
     writes, refreshes, retries,
@@ -196,6 +196,7 @@ function deliveryScreen() {
 
 const find = (tree, type, label) => tree.find((item) => item.type === type &&
   (item.props.label ?? item.props.accessibilityLabel) === label)?.props;
+const bulkEmailLabel = 'Turn off optional alert emails';
 
 test('alert email settings show four opt-ins, their shared cadence and independent in-app controls', async () => {
   const screen = deliveryScreen();
@@ -204,12 +205,17 @@ test('alert email settings show four opt-ins, their shared cadence and independe
   assert.deepEqual(switches.filter((label) => label.endsWith('by email')), [
     'Connection health by email', 'Budget updates by email', 'Family membership by email', 'Weekly review reminder by email',
   ]);
-  assert.equal(switches.filter((label) => label.endsWith('in app')).length, 8);
+  assert.equal(switches.filter((label) => label.endsWith('in app')).length, 9);
+  assert.equal(switches.some((label) => label.startsWith('Family access')), false);
+  assert.equal(find(initial, 'Switch', 'Shared account updates in app').value, true);
   const copy = initial.filter(({ type }) => type === 'Text').map(({ props }) => [props.children].flat().join('')).join(' ');
   assert.match(copy, /Signed in as first@example\.test/);
   assert.match(copy, /one alert email per rolling 24 hours and three per rolling seven days, including weekly review reminders/);
-  assert.match(copy, /Security emails and emails you request follow their own delivery rules/);
-  const all = find(initial, 'Button', 'Turn off all alert emails');
+  assert.match(copy, /Account security emails and emails you request follow their own delivery rules/);
+  assert.match(copy, /Family access notices.*In-app notices are always on.*your Family role/);
+  assert.match(copy, /email your verified address even when optional alert emails are off/);
+  assert.match(copy, /Family access notices are outside the optional email limits/);
+  const all = find(initial, 'Button', bulkEmailLabel);
   all.onPress();
   all.onPress();
   assert.deepEqual(screen.writes.map(({ change }) => change), [{ reader: 'first', off: true }]);
@@ -219,13 +225,18 @@ test('alert email settings show four opt-ins, their shared cadence and independe
   assert.equal(saved.filter(({ type, props }) => type === 'Switch' && props.accessibilityLabel.endsWith('by email') && props.value).length, 0);
   assert.equal(find(saved, 'Switch', 'Connection health in app').value, true);
   assert.equal(find(saved, 'Switch', 'Weekly review reminder in app').value, false);
-  assert.equal(find(saved, 'Button', 'Turn off all alert emails').disabled, true);
+  assert.equal(find(saved, 'Switch', 'Shared account updates in app').value, true);
+  assert.equal(find(saved, 'Button', bulkEmailLabel).disabled, true);
   assert.deepEqual(screen.refreshes, [queryKeys.notifications]);
+  find(saved, 'Switch', 'Shared account updates in app').onValueChange(false);
+  assert.deepEqual(screen.writes[1].change, { reader: 'first', kind: 'family-sharing', change: { in_app_enabled: false } });
+  screen.writes[1].resolve();
+  await settle();
 });
 
 test('a successful retry clears the warning and confirms a lost bulk opt-out response from saved settings', async () => {
   const screen = deliveryScreen();
-  find(screen.render(), 'Button', 'Turn off all alert emails').onPress();
+  find(screen.render(), 'Button', bulkEmailLabel).onPress();
   screen.writes[0].reject(new Error('Lost confirmation'));
   await settle();
   const warning = () => screen.render().find(({ type }) => type === 'ErrorNotice');
@@ -236,19 +247,22 @@ test('a successful retry clears the warning and confirms a lost bulk opt-out res
   await settle();
   assert.match(warning().props.message, /Could not confirm the change/);
   warning().props.onRetry();
-  screen.settleRetry(1, 'success', fixtures.filter(({ user_id }) => user_id === 'first')
-    .map((row) => ({ ...row, email_enabled: false })));
+  screen.settleRetry(1, 'success', [
+    ...fixtures.filter(({ user_id }) => user_id === 'first').map((row) => ({ ...row, email_enabled: false })),
+    { user_id: 'first', notification_kind: 'family-sharing', in_app_enabled: false, email_enabled: true },
+  ]);
   await settle();
   const saved = screen.render();
   assert.equal(warning(), undefined);
-  assert.equal(find(saved, 'Button', 'Turn off all alert emails').disabled, true);
-  assert.ok(saved.some(({ props }) => props.role === 'status' && props.children === 'All alert emails are off.'));
+  assert.equal(find(saved, 'Button', bulkEmailLabel).disabled, true);
+  assert.equal(find(saved, 'Switch', 'Shared account updates in app').value, false);
+  assert.ok(saved.some(({ props }) => props.role === 'status' && props.children === 'Optional alert emails are off.'));
 });
 
 test('a changed reader retires old preference actions and an unconfirmed write asks for a fresh read', async () => {
   const screen = deliveryScreen();
   const initial = screen.render();
-  const old = find(initial, 'Button', 'Turn off all alert emails');
+  const old = find(initial, 'Button', bulkEmailLabel);
   old.onPress();
   screen.switchReader();
   const second = screen.render();
@@ -274,7 +288,7 @@ test('a stale retry cannot clear a warning in another reader, household, session
   for (const replaceScope of ['switchReader', 'moveHousehold', 'replaceSession', 'remountView']) {
     const screen = deliveryScreen();
     const warning = () => screen.render().find(({ type }) => type === 'ErrorNotice');
-    find(screen.render(), 'Button', 'Turn off all alert emails').onPress();
+    find(screen.render(), 'Button', bulkEmailLabel).onPress();
     screen.writes[0].reject(new Error('Old write lost'));
     await settle();
     const staleRetry = warning().props.onRetry;
@@ -284,7 +298,7 @@ test('a stale retry cannot clear a warning in another reader, household, session
     assert.equal(warning(), undefined);
     staleRetry();
     assert.equal(screen.retries.length, 1);
-    find(switched, 'Button', 'Turn off all alert emails').onPress();
+    find(switched, 'Button', bulkEmailLabel).onPress();
     screen.writes[1].reject(new Error('New write lost'));
     await settle();
     screen.settleRetry(0, 'success');

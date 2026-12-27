@@ -316,6 +316,28 @@ const otherAlert = notice('connection', 'connection-health', 'critical', { href:
 const billTarget = { planId: 'phone', nominalDate: '2026-12-24', date: '2026-12-24' };
 const billAlert = notice('phone', 'bill-due', 'warning', { billTarget });
 
+test('active Family events open Family and use their own read state while resolved events stay hidden', async () => {
+  const access = notice('event:family-access:change', 'family-access', 'warning', { class: 'event', href: '/family', resolvedAt: null });
+  const sharing = notice('event:family-sharing:change', 'family-sharing', 'info', { class: 'event', href: '/family', resolvedAt: null });
+  const resolved = { ...access, key: 'event:family-access:old', resolvedAt: readAt };
+  const ui = inboxScreen([sharing, access, resolved]);
+  ui.render();
+  await settle();
+
+  assert.equal(ui.render().card(resolved.key), undefined);
+  for (const event of [access, sharing]) {
+    ui.render().card(event.key).onOpen(event);
+    await settle();
+    const write = ui.writes.at(-1);
+    assert.deepEqual([write.action, write.key], ['read', event.key]);
+    write.resolve({ read_at: readAt });
+    await settle();
+    assert.equal(ui.render().card(event.key).notification.isUnread, false);
+  }
+  assert.equal(ui.writes.length, 2);
+  assert.deepEqual(ui.destinations, ['/family', '/family']);
+});
+
 test('opening an unread alert waits only for its write and disables only that card', async () => {
   const ui = inboxScreen([transactionAlert, otherAlert]);
   ui.render();

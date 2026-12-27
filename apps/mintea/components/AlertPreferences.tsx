@@ -21,7 +21,7 @@ import {
 import { useAuth, useClient } from '../lib/auth';
 import { decimalFormAmount } from '../lib/formKeyboard';
 import { useTheme } from '../lib/theme';
-import { Button, Card, ErrorNotice, Field, Skeleton } from './ui';
+import { Button, Card, ErrorNotice, Field, IconBadge, Skeleton } from './ui';
 
 type Channel = 'in_app_enabled' | 'email_enabled';
 type Scope = { userId: string; householdId: string };
@@ -29,16 +29,23 @@ type DeliveryChange = { kind: AlertPreferenceKind; channel: Channel; enabled: bo
 type DeliveryView = { scope: object };
 type DeliveryNotice = { view: DeliveryView } & ({ status: 'unconfirmed'; change: DeliveryChange } | { status: 'off' });
 
-const ALERT_TYPES: { kind: AlertPreferenceKind; label: string; email?: boolean }[] = [
+const ALERT_TYPES: { kind: AlertPreferenceKind; label: string; email?: boolean; description?: string }[] = [
   { kind: 'connection-health', label: 'Connection health', email: true },
   { kind: 'budget', label: 'Budget updates', email: true },
   { kind: 'family-membership', label: 'Family membership', email: true },
+  { kind: 'family-sharing', label: 'Shared account updates', description: 'When another member changes which accounts they share.' },
   { kind: 'duplicate-accounts', label: 'Possible duplicate accounts' },
   { kind: 'bill-due', label: 'Upcoming bills' },
   { kind: 'budget-funding-due', label: 'Savings deadlines' },
   { kind: 'budget-expense-due', label: 'Upcoming irregular expenses' },
   { kind: 'weekly-review', label: 'Weekly review reminder', email: true },
 ];
+const EMAIL_ALERT_TYPES = ALERT_TYPES.filter(({ email }) => email);
+
+function hasOptionalEmails(rows: readonly AlertPreference[]) {
+  return rows.some(({ notification_kind, email_enabled }) =>
+    email_enabled && EMAIL_ALERT_TYPES.some(({ kind }) => kind === notification_kind));
+}
 
 const MAX_THRESHOLD_CENTS = 1_000_000_000_000;
 const heading = 'text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50';
@@ -82,7 +89,7 @@ function DeliveryPreferences({ userId, householdId }: Scope) {
     },
   });
   const rows = preferences.data ?? [];
-  const hasEmails = rows.some((row) => row.email_enabled);
+  const optionalEmailsEnabled = hasOptionalEmails(rows);
   const disabled = !preferences.isSuccess || preferences.isFetching || preferences.isPaused || mutation.isPending || queryViewer !== userId;
 
   function isCurrentView(entry: DeliveryView | null): entry is DeliveryView {
@@ -100,7 +107,7 @@ function DeliveryPreferences({ userId, householdId }: Scope) {
       if (!isCurrentView(entry) || reading.current !== attempt || !result.isSuccess || result.fetchStatus !== 'idle') return;
       setNotice((pending) => {
         if (pending?.view !== entry || pending.status !== 'unconfirmed') return pending;
-        return pending.change === 'off' && !result.data.some((row) => row.email_enabled) ? { view: entry, status: 'off' } : null;
+        return pending.change === 'off' && !hasOptionalEmails(result.data) ? { view: entry, status: 'off' } : null;
       });
     } catch {
       // Keep the existing notice until a current read verifies the saved settings.
@@ -114,7 +121,7 @@ function DeliveryPreferences({ userId, householdId }: Scope) {
     const current = () => isCurrentView(entry);
     const read = queryClient.getQueryState<AlertPreference[]>(key);
     if (disabled || active.current || reading.current || !isCurrentView(entry) || read?.status !== 'success' || read.fetchStatus !== 'idle' ||
-        read.isInvalidated || read.data !== preferences.data || (change === 'off' && !hasEmails)) return;
+        read.isInvalidated || read.data !== preferences.data || (change === 'off' && !optionalEmailsEnabled)) return;
     const controller = new AbortController();
     active.current = controller;
     setNotice(null);
@@ -135,10 +142,14 @@ function DeliveryPreferences({ userId, householdId }: Scope) {
     }
   }
 
-  function preferenceSwitch({ kind, label }: typeof ALERT_TYPES[number], channel: Channel) {
+  function preferenceSwitch({ kind, label, description }: typeof ALERT_TYPES[number], channel: Channel) {
     return <View key={kind} className="min-h-14 flex-row items-center gap-3 border-t border-ink-100 py-2 dark:border-ink-800">
-      <Text className="min-w-0 flex-1 text-sm font-medium text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{label}</Text>
+      <View className="min-w-0 flex-1 gap-0.5">
+        <Text className="text-sm font-medium text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{label}</Text>
+        {description ? <Text className={detail}>{description}</Text> : null}
+      </View>
       <Switch accessibilityLabel={`${label} ${channel === 'email_enabled' ? 'by email' : 'in app'}`}
+        accessibilityHint={description}
         value={channel === 'in_app_enabled' ? isAlertEnabled(kind, rows) : rows.some((row) => row.notification_kind === kind && row.email_enabled)}
         disabled={disabled} onValueChange={(enabled) => { void save({ kind, channel, enabled }); }}
         trackColor={{ true: colors.accent }} />
@@ -148,21 +159,31 @@ function DeliveryPreferences({ userId, householdId }: Scope) {
   return (
     <Card className="gap-3 p-4 sm:p-5">
       <View className="gap-1">
-        <Text accessibilityRole="header" aria-level={2} className={heading}>Alert emails</Text>
+        <Text accessibilityRole="header" aria-level={2} className={heading}>Optional alert emails</Text>
         {email ? <Text className={`${detail} web:[overflow-wrap:anywhere]`}>Signed in as {email}</Text> : null}
         <Text className={detail}>Choose the topics you want by email. The four topics share a limit of one alert email per rolling 24 hours and three per rolling seven days, including weekly review reminders.</Text>
-        <Text className={detail}>Other alerts are available in the app. Security emails and emails you request follow their own delivery rules.</Text>
+        <Text className={detail}>Account security emails and emails you request follow their own delivery rules.</Text>
       </View>
       {preferences.isPending ? <Skeleton className="h-24" /> : null}
       {visibleNotice?.status === 'unconfirmed' ? <ErrorNotice message="Could not confirm the change. Check the saved preferences before trying again."
         onRetry={() => { void retry(visibleNotice.view); }} /> : preferences.isError || preferences.isPaused ?
         <ErrorNotice message="Could not load delivery preferences." onRetry={() => { void retry(view.current); }} /> : null}
       {preferences.data ? <>
-        <View>{ALERT_TYPES.filter(({ email }) => email).map((topic) => preferenceSwitch(topic, 'email_enabled'))}</View>
-        <Button label="Turn off all alert emails" variant="secondary" className="self-start"
-          disabled={disabled || !hasEmails} loading={mutation.isPending && mutation.variables.change === 'off'}
+        <View>{EMAIL_ALERT_TYPES.map((topic) => preferenceSwitch(topic, 'email_enabled'))}</View>
+        <Button label="Turn off optional alert emails" variant="secondary" className="self-start"
+          disabled={disabled || !optionalEmailsEnabled} loading={mutation.isPending && mutation.variables.change === 'off'}
           onPress={() => { void save('off'); }} />
-        {visibleNotice?.status === 'off' && !hasEmails ? <Text role="status" accessibilityLiveRegion="polite" className={detail}>All alert emails are off.</Text> : null}
+        {visibleNotice?.status === 'off' && !optionalEmailsEnabled ? <Text role="status" accessibilityLiveRegion="polite" className={detail}>Optional alert emails are off.</Text> : null}
+      </> : null}
+      <View className="flex-row items-start gap-3 rounded-xl border border-ink-200 bg-ink-50 p-3 dark:border-ink-700 dark:bg-ink-950">
+        <IconBadge name="shield-checkmark-outline" size={36} />
+        <View className="min-w-0 flex-1 gap-1">
+          <Text accessibilityRole="header" aria-level={2} className="text-sm font-semibold text-ink-900 dark:text-ink-50">Family access notices</Text>
+          <Text className={detail}>In-app notices are always on when your Family role changes or a new member gains access to accounts you share.</Text>
+          <Text className={detail}>Mintea may also email your verified address even when optional alert emails are off. Family access notices are outside the optional email limits.</Text>
+        </View>
+      </View>
+      {preferences.data ? <>
         <View className="gap-1">
           <Text accessibilityRole="header" aria-level={2} className={heading}>In-app alerts</Text>
           <Text className={detail}>Choose what appears in Alerts. Supported phone notifications also use these choices.</Text>

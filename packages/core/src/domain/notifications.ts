@@ -10,13 +10,15 @@ export type NotificationKind =
   | 'duplicate-accounts'
   | 'budget'
   | 'family-membership'
+  | 'family-access'
+  | 'family-sharing'
   | 'bill-due'
   | BudgetReminderKind
   | 'weekly-review'
   | 'low-balance'
   | 'large-transaction';
 
-export type AlertPreferenceKind = Exclude<NotificationKind, CurrentAccountAlert['kind']>;
+export type AlertPreferenceKind = Exclude<NotificationKind, CurrentAccountAlert['kind'] | 'family-access'>;
 export type AlertPreference = Pick<NotificationPreferenceRow, 'notification_kind' | 'in_app_enabled' | 'email_enabled'>;
 
 export function isBudgetReminderKind(kind: string): kind is BudgetReminderKind {
@@ -24,6 +26,7 @@ export function isBudgetReminderKind(kind: string): kind is BudgetReminderKind {
 }
 
 export function isAlertEnabled(kind: NotificationKind, preferences: readonly AlertPreference[]) {
+  if (kind === 'family-access') return true;
   const defaultEnabled = kind !== 'bill-due' && kind !== 'weekly-review' && !isBudgetReminderKind(kind);
   return preferences.find((preference) => preference.notification_kind === kind)?.in_app_enabled ?? defaultEnabled;
 }

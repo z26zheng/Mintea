@@ -212,6 +212,16 @@ test('family events are durable-looking records with stable, distinct keys', () 
   assert.notEqual(joined.key, left.key);
 });
 
+test('Family access stays enabled and shared account updates respect their independent in-app preference', () => {
+  const preferences = ['family-membership', 'family-access', 'family-sharing'].map((kind) => ({
+    notification_kind: kind, in_app_enabled: false, email_enabled: false,
+  }));
+  assert.equal(isAlertEnabled('family-access', preferences), true);
+  assert.equal(isAlertEnabled('family-sharing', preferences.slice(0, 2)), true);
+  assert.equal(isAlertEnabled('family-sharing', preferences), false);
+  assert.equal(isAlertEnabled('family-membership', preferences), false);
+});
+
 
 test('bill reminders are opt-in and only reflect tracked expected occurrences in the due window', () => {
   assert.equal(isAlertEnabled('bill-due', []), false);
