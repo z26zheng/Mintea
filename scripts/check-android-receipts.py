@@ -9,7 +9,7 @@ import stat
 import struct
 from pathlib import Path
 from xml.etree import ElementTree
-from zipfile import ZipFile
+from zipfile import ZIP_STORED, ZipFile
 
 MODEL_HASH = "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
 LIBRARIES = {"libjpeg.so", "libleptonica.so", "libtesseract.so"}
@@ -20,6 +20,7 @@ UPSTREAM_ABIS = ELF64_MACHINES.keys() | ELF32_MACHINES.keys()
 PNG_LIBRARY = re.compile(rb"libpng[a-z0-9_-]*\.so(?:\.[0-9]+)*\x00")
 ELF64_HEADER = struct.Struct("<16sHHIQQQIHHHHHH")
 ELF64_PROGRAM_HEADER = struct.Struct("<IIQQQQQQ")
+ZIP_LOCAL_HEADER = struct.Struct("<4s22xHH")  # Signature, filename length and extra field length.
 PAGE_SIZE = 16 * 1024
 MAX_PROGRAM_TABLE_SIZE = 64 * 1024  # Android's ELF loader limit.
 
@@ -112,6 +113,22 @@ def check_receipt_libraries(archive, libraries, prefix, expected_abis):
     return ", ".join(sorted(abis))
 
 
+def check_apk_zip_alignment(package_file, entries, libraries):
+    for path in sorted(libraries):
+        entry = entries[path]
+        if entry.compress_type != ZIP_STORED:
+            continue  # These libraries are extracted before loading.
+        package_file.seek(entry.header_offset)
+        header = package_file.read(ZIP_LOCAL_HEADER.size)
+        require(len(header) == ZIP_LOCAL_HEADER.size, f"Truncated APK native library header: {path}")
+        signature, filename_length, extra_length = ZIP_LOCAL_HEADER.unpack(header)
+        require(signature == b"PK\x03\x04", f"Invalid APK native library header: {path}")
+        # zipalign pads the local extra field, which may differ from the central directory.
+        payload_offset = entry.header_offset + ZIP_LOCAL_HEADER.size + filename_length + extra_length
+        require(payload_offset % PAGE_SIZE == 0,
+                f"Unaligned APK ZIP payload for {path}. Run zipalign -c -P 16 4 on the APK.")
+
+
 def check_aar(package):
     with ZipFile(package) as archive:
         entries = archive_entries(archive)
@@ -130,7 +147,7 @@ def check_package(package):
     require(package.suffix in (".apk", ".aab"), "Use a Mintea APK or AAB.")
     is_bundle = package.suffix == ".aab"
     base = "base/" if is_bundle else ""
-    with ZipFile(package) as archive:
+    with package.open("rb") as package_file, ZipFile(package_file) as archive:
         entries = archive_entries(archive)
         assets = f"{base}assets/mintea-receipt-ocr"
         model = f"{assets}/eng.traineddata"
@@ -144,8 +161,12 @@ def check_package(package):
                     f"Missing notice: {notice}")
         libraries = check_native_libraries(archive, entries, "lib", module_prefix=is_bundle)
         abis = check_receipt_libraries(archive, libraries, f"{base}lib/", {"arm64-v8a"})
+        if not is_bundle:
+            check_apk_zip_alignment(package_file, entries, libraries)
     print(f"Verified Android receipt model, notices and OCR libraries without PNG dependencies for {abis}.")
     print("Verified 16 KiB ELF load segment alignment for all packaged 64-bit Android native libraries.")
+    if not is_bundle:
+        print("Verified 16 KiB ZIP payload alignment for all uncompressed APK native libraries.")
 
 
 if __name__ == "__main__":
