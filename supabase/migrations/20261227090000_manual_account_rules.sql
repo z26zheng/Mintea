@@ -75,6 +75,14 @@ begin
     raise exception 'This rule is unavailable.' using errcode = 'P0002';
   end if;
   if tg_op = 'DELETE' then return old; end if;
+  -- A foreign currency can be a valid condition for a linked account, but a
+  -- manual capture or statement row must use the destination's currency.
+  if old.manual_account_only and new.match_currency is not null
+    and new.match_currency is distinct from old.match_currency and not exists (
+      select 1 from public.accounts a where a.id = old.account_id and a.currency = new.match_currency
+    ) then
+    raise exception 'Use the manual account currency for this rule.' using errcode = '22023';
+  end if;
   return new;
 end;
 $$;

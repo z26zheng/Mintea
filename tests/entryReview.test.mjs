@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
 import * as splits from '../packages/core/src/domain/splits.ts';
+import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
 import * as presentation from '../apps/mintea/components/transactionPresentation.ts';
 import * as keyboard from '../apps/mintea/lib/formKeyboard.ts';
 
@@ -200,6 +201,45 @@ test('a failed split refresh leaves Cancel reachable and preserves the reviewed 
   assert.equal(button(failed, 'Cancel').props.disabled, undefined);
   button(failed, 'Cancel').props.onPress();
   assert.ok(find(render(), ({ type, props }) => type === 'ErrorNotice' && props.message === 'Could not load this split.'));
+});
+
+test('manual rule settings verify the account currency while linked rules allow other currencies', () => {
+  function settings(manual, currency, previous) {
+    const react = hooks();
+    const requests = [];
+    const { RuleSettingsPanel } = component('components/RuleReview.tsx', {
+      react: react.imports,
+      'react-native': { Text: 'Text', View: 'View' },
+      '@tanstack/react-query': { useMutation: () => ({ mutate: (values) => requests.push(values) }) },
+      '@mintea/core': manualAccounts,
+      '../lib/auth': { useClient: () => ({}) },
+      '../lib/theme': { useTheme: () => ({ colors: {} }) },
+      '../lib/formKeyboard': keyboard,
+    });
+    const rule = { manual_account_only: manual, match_currency: previous, match_min_cents: null,
+      match_max_cents: null, match_direction: 'outflow', flag_for_review: true };
+    const render = () => react.render(() => RuleSettingsPanel({ rule, currency, disabled: false, onBusyChange() {} }));
+    return { render, requests, fields: () => splitFields(render()), save: () => button(render(), 'Save settings').props };
+  }
+  const manual = settings(true, 'USD', 'USD');
+  assert.deepEqual(manual.fields().map((field) => field.label), ['Minimum (USD)', 'Maximum (USD)']);
+  assert.equal(manual.save().disabled, true);
+  manual.fields()[0].onChangeText('12.50');
+  manual.save().onPress();
+  assert.deepEqual(manual.requests, [{ direction: 'outflow', currency: 'USD', minimum: 1250, maximum: null, flagForReview: true }]);
+
+  const unknown = settings(true, undefined, 'USD');
+  assert.equal(unknown.save().disabled, true);
+  unknown.save().onPress();
+  assert.deepEqual(unknown.requests, []);
+  const repair = settings(true, 'CAD', 'USD');
+  assert.ok(find(repair.render(), ({ props }) => String(props.children).includes('converted from USD')));
+  repair.save().onPress();
+  assert.equal(repair.requests[0].currency, 'CAD');
+  const linked = settings(false, 'USD', 'USD');
+  linked.fields()[0].onChangeText('eur');
+  linked.save().onPress();
+  assert.equal(linked.requests[0].currency, 'EUR');
 });
 
 async function ruleReview({ manual = false } = {}) {

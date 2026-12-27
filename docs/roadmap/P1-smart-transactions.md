@@ -462,8 +462,10 @@ Older imports did not keep this marker. Check the original statement
 before creating rules from them. Existing entries keep their classifications,
 including after a retry.
 
-**Manage saved rule** opens its settings. Adjust conditions, change a tag,
-pause, resume or delete. If the save reply is missing, check Transaction
+**Manage saved rule** opens Transaction rules. Adjust conditions, change a tag,
+pause, resume or delete. Amount limits on manual rules always use the account
+currency. Linked accounts still support foreign-currency conditions.
+If the save reply is missing, check Transaction
 rules before retrying. If an earlier rule uses this description on the
 account, manage it there before creating a rule for manual entries and
 file imports. Sharing the account pauses matching while it is

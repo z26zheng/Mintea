@@ -181,6 +181,20 @@ test('manual rule creation checks the saved raw match, revision, private ownersh
   assert.deepEqual(review.samples, []);
 }));
 
+test('manual settings reject an impossible currency and still match entries and statements in the account currency', () => withLedger(async (db) => {
+  const rule = await createRule(db);
+  const { revision } = await one(db, 'select updated_at::text as revision from transaction_rules where id = $1', [rule]);
+  const edit = (currency) => one(db, `select match_currency, match_min_cents from
+    update_transaction_rule_settings($1,$2,'outflow',500,null,$3,true)`, [rule, revision, currency]);
+  await assert.rejects(edit('CAD'), { code: '22023', message: /manual account currency/ });
+  assert.deepEqual(await edit('USD'), { match_currency: 'USD', match_min_cents: 500 });
+  const matching = await capture(db, 'correct-unit');
+  assert.deepEqual(await getEntry(db, matching.transaction_id), entry);
+  const date = '2026-05-18';
+  await csv(db, [line(2, date)], [2]);
+  assert.deepEqual(await getPosted(db, cash, date), entry);
+}));
+
 test('rule lookup finds the exact PostgreSQL Unicode match for current private transactions', () => withLedger(async (db) => {
   await db.exec('reset role');
   await rows(db, 'update transactions set original_description = $2 where id = $1', [source, '  ΟΣ  ']);

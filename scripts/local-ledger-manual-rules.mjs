@@ -8,7 +8,8 @@ export async function checkManualAccountRules({ client, readers, householdId, ac
   const { prepareCsvImport } = await import(new URL('db/import.ts', core));
   const { createTag } = await import(new URL('db/tags.ts', core));
   const { fetchTransactionEditorSnapshot } = await import(new URL('db/transactionEditor.ts', core));
-  const { createManualAccountRule, fetchTransactionRules, setTransactionRuleEnabled } = await import(new URL('db/transactionRules.ts', core));
+  const { createManualAccountRule, fetchTransactionRules, setTransactionRuleEnabled, updateTransactionRuleSettings } =
+    await import(new URL('db/transactionRules.ts', core));
   const { buildImportRows, detectColumns, parseTransactionCsvFile } = await import(new URL('domain/csvImport.ts', core));
   const { manualAccountRuleSource } = await import(new URL('domain/manualAccountRule.ts', core));
   const { parseOfxStatement } = await import(new URL('domain/ofxStatement.ts', core));
@@ -47,6 +48,9 @@ export async function checkManualAccountRules({ client, readers, householdId, ac
   assert.equal(rule.match_currency, 'USD');
   assert.equal(rule.category_id, ruleCategory.id);
   assert.equal(rule.tag_id, tag.id);
+  const settings = { direction: 'outflow', minimum: null, maximum: null, currency: 'CAD', flagForReview: false };
+  await assert.rejects(updateTransactionRuleSettings(owner, rule, settings), /manual account currency/i);
+  assert.equal((await rules(owner))[0].updated_at, rule.updated_at);
   await assert.rejects(createManualAccountRule(owner, review, actions, signal), /rule already exists/i);
   assert.deepEqual((await rules(owner)).map(({ id }) => id), [rule.id]);
   for (const reader of [readers.member, readers.outsider]) assert.deepEqual(await rules(client(reader)), []);
