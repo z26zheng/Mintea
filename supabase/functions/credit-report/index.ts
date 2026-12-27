@@ -2,7 +2,7 @@ import { corsHeaders, handler, HttpError, json, readJson } from '../_shared/http
 import { workerRelease } from '../_shared/release.ts';
 import { requireUser, serviceClient, type SupabaseClient } from '../_shared/supabase.ts';
 import { creditCleanupCounts, creditCleanupSecretHeader, handleCreditCleanup } from './cleanup.ts';
-import { identifier, type Mode, type Provider, spinwheelSandbox } from './spinwheel.ts';
+import { creditReviewKey, identifier, type Mode, type Provider, spinwheelSandbox } from './spinwheel.ts';
 import { type Access, type CreditAction, executeCreditRequest, parseAction, simulatedReport } from './run.ts';
 
 function store(admin: SupabaseClient, owner: string, session: string | null): Access {
@@ -41,7 +41,7 @@ function store(admin: SupabaseClient, owner: string, session: string | null): Ac
       }),
   };
 }
-function load(owner: string, mode: Mode, action: CreditAction['action']): Provider | null {
+function load(owner: string, mode: Mode, action: CreditAction['action'], session: string | null): Provider | null {
   if (mode === 'simulator') {
     const url = new URL(Deno.env.get('SUPABASE_URL') ?? 'http://invalid');
     return workerRelease === 'local' && url.protocol === 'http:' &&
@@ -59,7 +59,14 @@ function load(owner: string, mode: Mode, action: CreditAction['action']): Provid
     Deno.env.get('MINTEA_SPINWHEEL_SANDBOX_ENABLED') !== 'true' ||
     Deno.env.get('MINTEA_SPINWHEEL_TESTER_ID') !== owner || !phone || !/^\+1[2-9]\d{9}$/.test(phone)
   ) return null;
-  return spinwheelSandbox({ apiKey, phone });
+  const reviewKey = creditReviewKey(
+    Deno.env.get('MINTEA_CREDIT_REVIEW_SECRET'),
+    apiKey,
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'),
+    Deno.env.get('SUPABASE_ANON_KEY'),
+    Deno.env.get('MINTEA_CREDIT_CLEANUP_SECRET'),
+  );
+  return spinwheelSandbox({ apiKey, phone, reviewKey, reviewSession: session });
 }
 
 async function cleanupPass() {
@@ -75,7 +82,7 @@ async function cleanupPass() {
       const response = await executeCreditRequest(store(admin, row.owner_id, null), {
         action: 'revoke',
         id: row.consent_id,
-      }, (mode, action) => load(row.owner_id, mode, action));
+      }, (mode, action) => load(row.owner_id, mode, action, null));
       if (response.done) completed++;
     } catch {
       // Failed cases remain eligible. Never include user or case details in logs.
@@ -109,7 +116,7 @@ const route = handler(async (req) => {
   const result = await executeCreditRequest(
     store(admin, userId, session),
     input,
-    (mode, action) => load(userId, mode, action),
+    (mode, action) => load(userId, mode, action, session),
   );
   if (result.pdf) {
     return new Response(new Uint8Array(result.pdf), {
