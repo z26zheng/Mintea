@@ -204,15 +204,19 @@ test('hosted Auth template patch contains every branded lifecycle email', async 
 test('Auth security notices show a trusted support URL and warn against sharing secrets', async () => {
   const official = await authEmailTemplatePatch();
   const selfHosted = await authEmailTemplatePatch('HTTPS://Budget.Example.com/');
+  const links = (html) => Array.from(html.matchAll(/<a href="([^"]+)"[^>]*>([^<]+)<\/a>/g), ([, href, label]) => [href, label]);
+  const officialHelp = 'https://mintea-ai.app/help';
+  const selfHostedHelp = 'https://budget.example.com/help';
   for (const name of ['password_changed_notification', 'email_changed_notification']) {
     const key = `mailer_templates_${name}_content`;
-    assert.ok(official[key].includes('<a href="https://mintea-ai.app/help">https://mintea-ai.app/help</a>'));
-    assert.ok(selfHosted[key].includes('<a href="https://budget.example.com/help">https://budget.example.com/help</a>'));
-    assert.match(official[key], /Never share your password, verification codes or sign-in links/);
+    assert.deepEqual(links(official[key]), [[officialHelp, officialHelp]]);
+    assert.deepEqual(links(selfHosted[key]), [[selfHostedHelp, selfHostedHelp]]);
+    assert.match(official[key], /Never share your password, verification codes, or sign-in links/);
     assert.doesNotMatch(official[key], /{{|mailto:/);
 
     const template = await readFile(new URL(`../supabase/templates/${name}.html`, import.meta.url), 'utf8');
-    assert.ok(template.includes('<a href="{{ .SiteURL }}/help">{{ .SiteURL }}/help</a>'));
+    const localHelp = '{{ .SiteURL }}/help';
+    assert.deepEqual(links(template), [[localHelp, localHelp]]);
   }
   assert.match(official.mailer_templates_confirmation_content, /{{ \.ConfirmationURL }}/);
   for (const origin of ['http://budget.example.com', 'https://budget.example.com/private?code=example']) {
