@@ -2,7 +2,8 @@ import { corsHeaders, handler, HttpError, json, readJson } from '../_shared/http
 import { workerRelease } from '../_shared/release.ts';
 import { requireUser, serviceClient, type SupabaseClient } from '../_shared/supabase.ts';
 import { creditCleanupCounts, creditCleanupSecretHeader, handleCreditCleanup } from './cleanup.ts';
-import { creditReviewKey, identifier, type Mode, type Provider, spinwheelSandbox } from './spinwheel.ts';
+import { identifier, type Mode, type Provider, spinwheelSandbox } from './spinwheel.ts';
+import { inspectSpinwheel, spinwheelConfiguration } from './configuration.ts';
 import { type Access, type CreditAction, executeCreditRequest, parseAction, simulatedReport } from './run.ts';
 
 function store(admin: SupabaseClient, owner: string, session: string | null): Access {
@@ -51,21 +52,10 @@ function load(owner: string, mode: Mode, action: CreditAction['action'], session
       : null;
   }
   if (mode !== 'spinwheel-sandbox') return null;
-  const apiKey = Deno.env.get('MINTEA_SPINWHEEL_SANDBOX_KEY');
-  if (!apiKey || /\s/.test(apiKey)) return null;
+  const { enabled, apiKey, phone, tester, reviewKey } = spinwheelConfiguration((name) => Deno.env.get(name));
+  if (!apiKey) return null;
   if (action === 'revoke') return spinwheelSandbox({ apiKey });
-  const phone = Deno.env.get('MINTEA_SPINWHEEL_TEST_PHONE');
-  if (
-    Deno.env.get('MINTEA_SPINWHEEL_SANDBOX_ENABLED') !== 'true' ||
-    Deno.env.get('MINTEA_SPINWHEEL_TESTER_ID') !== owner || !phone || !/^\+1[2-9]\d{9}$/.test(phone)
-  ) return null;
-  const reviewKey = creditReviewKey(
-    Deno.env.get('MINTEA_CREDIT_REVIEW_SECRET'),
-    apiKey,
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'),
-    Deno.env.get('SUPABASE_ANON_KEY'),
-    Deno.env.get('MINTEA_CREDIT_CLEANUP_SECRET'),
-  );
+  if (!enabled || tester !== owner || !phone) return null;
   return spinwheelSandbox({ apiKey, phone, reviewKey, reviewSession: session });
 }
 
@@ -103,6 +93,8 @@ const route = handler(async (req) => {
       secret: Deno.env.get('MINTEA_CREDIT_CLEANUP_SECRET'),
     }, {
       readSummary: async () => await serviceClient().rpc('credit_report_cleanup_summary'),
+      readSpinwheel: () => inspectSpinwheel((name) => Deno.env.get(name),
+        async (tester) => await serviceClient().rpc('inspect_credit_sandbox', { p_tester: tester })),
       runPass: cleanupPass,
     });
   }

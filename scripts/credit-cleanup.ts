@@ -1,5 +1,7 @@
-/** Read cleanup counts or run one bounded pass. Only numeric aggregates are returned. */
-import { creditCleanupCounts, creditCleanupSecretHeader } from '../supabase/functions/credit-report/cleanup.ts';
+/** Inspect aggregate recovery or Sandbox settings, or run one bounded cleanup pass. */
+import {
+  creditCleanupCounts, creditCleanupSecretHeader, creditSandboxChecks, spinwheelCheckQuery,
+} from '../supabase/functions/credit-report/cleanup.ts';
 
 type Env = (name: string) => string | undefined;
 
@@ -16,7 +18,9 @@ function aggregate(value: unknown) {
   return value;
 }
 
-async function requestCleanup(env: Env, method: 'GET' | 'POST', send: typeof fetch) {
+async function requestCleanup(env: Env, action: 'check' | 'check-spinwheel' | 'run', send: typeof fetch) {
+  const method = action === 'run' ? 'POST' : 'GET';
+  const query = action === 'check-spinwheel' ? spinwheelCheckQuery : '';
   const target = new URL(credential(env, 'SUPABASE_URL'));
   const local = target.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(target.hostname);
   const hosted = target.protocol === 'https:' && !target.port && /^[a-z0-9-]+\.supabase\.co$/.test(target.hostname);
@@ -26,7 +30,7 @@ async function requestCleanup(env: Env, method: 'GET' | 'POST', send: typeof fet
   const service = credential(env, 'SUPABASE_SERVICE_ROLE_KEY');
   const secret = credential(env, 'MINTEA_CREDIT_CLEANUP_SECRET');
   if (service === secret) throw new Error('Use separate service credentials.');
-  const response = await send(target.origin + '/functions/v1/credit-report', {
+  const response = await send(target.origin + '/functions/v1/credit-report' + query, {
     method, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(method === 'GET' ? 15_000 : 55_000),
     headers: {
       apikey: service, Authorization: 'Bearer ' + service,
@@ -43,7 +47,7 @@ async function requestCleanup(env: Env, method: 'GET' | 'POST', send: typeof fet
 }
 
 export async function cleanupCreditReports(env: Env, send: typeof fetch = fetch) {
-  const { body, counts } = await requestCleanup(env, 'POST', send);
+  const { body, counts } = await requestCleanup(env, 'run', send);
   return {
     completed: aggregate(body?.completed),
     pendingInBatch: aggregate(body?.pendingInBatch),
@@ -54,11 +58,23 @@ export async function cleanupCreditReports(env: Env, send: typeof fetch = fetch)
 }
 
 export async function runCreditCleanupCommand(args: readonly string[], env: Env, send: typeof fetch = fetch) {
-  const check = args.length === 1 && args[0] === '--check';
-  if (args.length && !check) throw new Error('Expected --check or no arguments.');
-  const summary = check ? (await requestCleanup(env, 'GET', send)).counts : await cleanupCreditReports(env, send);
-  const exitCode = summary.awaitingProviderEvidence ? 2 : check && summary.open ? 3 : 0;
-  return { summary, exitCode };
+  if (!args.length) {
+    const summary = await cleanupCreditReports(env, send);
+    return { summary, exitCode: summary.awaitingProviderEvidence ? 2 : 0 };
+  }
+  if (args.length !== 1 || !['--check', '--check-spinwheel'].includes(args[0])) {
+    throw new Error('Expected --check, --check-spinwheel or no arguments.');
+  }
+  const inspect = args[0] === '--check-spinwheel';
+  const { body, counts } = await requestCleanup(env, inspect ? 'check-spinwheel' : 'check', send);
+  const queueExit = counts.awaitingProviderEvidence ? 2 : counts.open ? 3 : 0;
+  if (!inspect) return { summary: counts, exitCode: queueExit };
+  const spinwheel = creditSandboxChecks(body?.spinwheel);
+  if (!spinwheel) throw new Error('Sandbox check is incomplete.');
+  // A missing PDF key disables file export only. Summary checks still work.
+  const configured = spinwheel.enabled && spinwheel.vendorKeyConfigured && spinwheel.phoneConfigured &&
+    spinwheel.testerConfigured && spinwheel.enrolled && spinwheel.eligibleHousehold && spinwheel.verifiedFactor;
+  return { summary: { ...counts, spinwheel }, exitCode: queueExit || (configured ? 0 : 4) };
 }
 
 if (import.meta.main && typeof Deno !== 'undefined') {

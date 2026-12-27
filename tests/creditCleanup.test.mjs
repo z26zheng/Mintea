@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { cleanupCreditReports, runCreditCleanupCommand } from '../scripts/credit-cleanup.ts';
 import { handleCreditCleanup } from '../supabase/functions/credit-report/cleanup.ts';
+import { inspectSpinwheel, spinwheelConfiguration } from '../supabase/functions/credit-report/configuration.ts';
 
 const local = 'http://127.0.0.1:54351';
 const env = (overrides={}) => key => ({
@@ -131,4 +132,107 @@ test('The Edge operator hides invalid inventory and database diagnostics when ch
       runPass: async () => assert.fail('Unexpected mutating pass'),
     }), { message: 'Could not verify cleanup counts.', status: 503 });
   }
+});
+
+const configuredTester = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
+const testConfig = {
+  MINTEA_SPINWHEEL_SANDBOX_ENABLED: 'true',
+  MINTEA_SPINWHEEL_SANDBOX_KEY: 'fixture-vendor',
+  MINTEA_SPINWHEEL_TEST_PHONE: '+12025550123',
+  MINTEA_SPINWHEEL_TESTER_ID: configuredTester,
+  SUPABASE_ANON_KEY: 'fixture-anon',
+};
+const enrolled = { enrolled: true, eligibleHousehold: true, verifiedFactor: true };
+const settings = {
+  enabled: true, vendorKeyConfigured: true, phoneConfigured: true, testerConfigured: true,
+  pdfKeyConfigured: false, ...enrolled,
+};
+const emptyQueue = { open: 0, retryScheduled: 0, awaitingProviderEvidence: 0 };
+
+test('Spinwheel checks read the configured tester and aggregate counts without starting a provider or cleanup action', async () => {
+  let calls = 0;
+  const inspect = () => inspectSpinwheel(env(testConfig), async tester => {
+    calls++;
+    assert.equal(tester, configuredTester);
+    return { data: { ...enrolled, raw: 'private' }, error: null };
+  });
+  const result = await runCreditCleanupCommand(['--check-spinwheel'], env(), async (url, request) => {
+    assert.equal(url, local + '/functions/v1/credit-report?check=spinwheel');
+    assert.equal(request.method, 'GET');
+    assert.equal(request.body, undefined);
+    assert.equal(request.cache, 'no-store');
+    assert.equal(request.redirect, 'error');
+    const response = await handleCreditCleanup(new Request(url, request),
+      { serviceKey: 'fixture-server', secret: 'fixture-credit' }, {
+        readSummary: async () => ({ data: { ...emptyQueue, cases: ['private'] }, error: null }),
+        readSpinwheel: inspect,
+        runPass: async () => assert.fail('Unexpected cleanup'),
+      });
+    const body = await response.json();
+    assert.deepEqual(body, { recovery: emptyQueue, spinwheel: settings });
+    return Response.json({ ...body, spinwheel: { ...body.spinwheel, raw: 'private' }, raw: 'private' });
+  });
+  assert.equal(calls, 1);
+  assert.deepEqual(result, { summary: { ...emptyQueue, spinwheel: settings }, exitCode: 0 });
+});
+
+test('Spinwheel inspection cannot be downgraded to cleanup and rejects missing, contradictory or untyped flags', async () => {
+  const path = local + '/?check=spinwheel';
+  const headers = { Authorization: 'Bearer fixture-server', 'x-mintea-credit-cleanup-secret': 'fixture-credit' };
+  const credentials = { serviceKey: 'fixture-server', secret: 'fixture-credit' };
+  const noAccess = () => assert.fail('No work should run');
+  for (const request of [
+    new Request(path, { method: 'POST', headers }),
+    new Request(path + '&check=other', { headers }),
+    new Request(path, { headers: { ...headers, Authorization: 'Bearer other' } }),
+    new Request(path, { headers: { ...headers, 'x-mintea-credit-cleanup-secret': 'other' } }),
+  ]) {
+    await assert.rejects(handleCreditCleanup(request, credentials,
+      { readSummary: noAccess, runPass: noAccess, readSpinwheel: noAccess }),
+      e => e.status === 400 || e.status === 401);
+  }
+  for (const spinwheel of [undefined, null, {}, { ...settings, vendorKeyConfigured: 'private' },
+    { ...settings, enrolled: false }, { ...settings, testerConfigured: false }, { ...settings, eligibleHousehold: false }]) {
+    await assert.rejects(handleCreditCleanup(new Request(path, { headers }), credentials, {
+      readSummary: async () => ({ data: emptyQueue, error: null }),
+      readSpinwheel: async () => spinwheel, runPass: noAccess,
+    }), { status: 503 });
+    const methods = [];
+    await assert.rejects(runCreditCleanupCommand(['--check-spinwheel'], env(), async (_, request) => {
+      methods.push(request.method);
+      return Response.json({ recovery: emptyQueue, spinwheel });
+    }), /incomplete/);
+    assert.deepEqual(methods, ['GET']);
+  }
+  await assert.rejects(runCreditCleanupCommand(['--check-spinwheel', configuredTester], env(), noAccess), /Expected/);
+});
+
+test('Spinwheel diagnostics distinguish incomplete configuration from queued cleanup and optional PDF access', async () => {
+  for (const [check, recovery, exitCode] of [
+    [{ ...settings, enabled: false }, emptyQueue, 4],
+    [{ ...settings, phoneConfigured: false }, emptyQueue, 4],
+    [{ ...settings, vendorKeyConfigured: false }, emptyQueue, 4],
+    [{ ...settings, verifiedFactor: false }, emptyQueue, 4],
+    [{ ...settings, verifiedFactor: false }, { ...emptyQueue, open: 1 }, 3],
+    [{ ...settings, enabled: false }, { ...emptyQueue, open: 1, awaitingProviderEvidence: 1 }, 2],
+    [{ ...settings, pdfKeyConfigured: true }, emptyQueue, 0],
+  ]) {
+    const result = await runCreditCleanupCommand(['--check-spinwheel'], env(),
+      async () => Response.json({ recovery, spinwheel: check }));
+    assert.equal(result.exitCode, exitCode);
+  }
+  const invalid = env({ ...testConfig, MINTEA_SPINWHEEL_TESTER_ID: 'bad', MINTEA_SPINWHEEL_TEST_PHONE: '+11025550123' });
+  const diagnostic = await inspectSpinwheel(invalid, async tester => {
+    assert.equal(tester, null);
+    return { data: { enrolled: false, eligibleHousehold: false, verifiedFactor: false }, error: null };
+  });
+  assert.deepEqual(diagnostic, { ...settings, testerConfigured: false, phoneConfigured: false,
+    enrolled: false, eligibleHousehold: false, verifiedFactor: false });
+  assert.equal(await inspectSpinwheel(env(testConfig), async () => ({ data: enrolled, error: new Error('private') })), null);
+  for (const value of ['fixture-server', 'fixture-credit', 'fixture-anon', 'has space', '']) {
+    assert.equal(spinwheelConfiguration(env({ ...testConfig, MINTEA_SPINWHEEL_SANDBOX_KEY: value })).apiKey, undefined);
+  }
+  const revoke = spinwheelConfiguration(env({ ...testConfig, MINTEA_SPINWHEEL_SANDBOX_ENABLED: 'false' }));
+  assert.equal(revoke.enabled, false);
+  assert.equal(revoke.apiKey, 'fixture-vendor', 'the configured key stays available for withdrawal');
 });
