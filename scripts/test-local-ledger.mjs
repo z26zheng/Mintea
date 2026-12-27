@@ -8,6 +8,7 @@ import { categorySuggestionFixtureSql, checkReviewedCategorySuggestions } from '
 import { checkCsvOverrides, csvOverrideFixtureSql } from './local-ledger-csv-overrides.mjs';
 import { checkManualAccountRules } from './local-ledger-manual-rules.mjs';
 import { checkPlaidPilotBudget, plaidPilotFixtureSql } from './local-ledger-plaid-pilot.mjs';
+import { checkManualPlaidRefresh, plaidRefreshFixtureSql } from './local-ledger-plaid-refresh.mjs';
 import { propertyBudgetFixtureSql, checkPropertyBudget } from './local-ledger-property-budget.mjs';
 import { checkReceiptBudget, receiptBudgetFixtureSql } from './local-ledger-receipt-budget.mjs';
 import { checkRegistrationBudget, registrationBudgetFixtureSql } from './local-ledger-registration-budget.mjs';
@@ -178,6 +179,7 @@ const fixtureSql = `
   ${categorySuggestionFixtureSql}
   ${csvOverrideFixtureSql}
   ${plaidPilotFixtureSql}
+  ${plaidRefreshFixtureSql}
   ${propertyBudgetFixtureSql}
   ${receiptBudgetFixtureSql}
   ${registrationBudgetFixtureSql}
@@ -2414,6 +2416,7 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
     setGate: setVisibilityGate, waitForLock: waitForVisibilityLock, signal });
   await checkPlaidBalanceCosts({ client, readers, service, householdId, outsiderHome,
     setGate: setVisibilityGate, waitForLock: waitForVisibilityLock, signal });
+  await checkManualPlaidRefresh({ service, client, readers, signal });
   await checkPlaidPilotBudget({ client, readers, service, householdId, outsiderHome,
     setGate: setVisibilityGate, waitForLock: waitForVisibilityLock, loseReply, signal });
   await checkPropertyBudget({ client, readers, service, householdId, outsiderHome, signal, loseReply });

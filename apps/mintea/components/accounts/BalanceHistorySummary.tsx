@@ -27,7 +27,7 @@ export function BalanceHistorySummary({ account, snapshots }: Props) {
   const combine = matchesCurrent && safe;
   const verified = account.is_manual || matchesCurrent;
   const excluded = snapshots.some((row) => row.currency !== currency);
-  const headline = latest ? (combine ? 'Current · ' : 'Recorded ') + formatFullDate(latest.date) : '';
+  const headline = latest ? (combine && account.is_manual ? 'Current · ' : 'Recorded ') + formatFullDate(latest.date) : '';
 
   return (
     <>
@@ -44,7 +44,7 @@ export function BalanceHistorySummary({ account, snapshots }: Props) {
         </View>
       ) : null}
       {!verified ? (
-        <Text className={muted}>Current {label.toLowerCase()} unavailable. The latest reading could not be verified in {currency}.</Text>
+        <Text className={muted}>The latest saved {label.toLowerCase()} could not be verified in {currency}.</Text>
       ) : null}
       {!safe ? (
         <Text className={muted}>A recorded balance is too large to chart accurately. Check the dated snapshots.</Text>
@@ -65,6 +65,7 @@ export function BalanceHistorySummary({ account, snapshots }: Props) {
       {latest && excluded ? <Text className={muted}>
         Only verified {currency} balances are included. Other readings are listed below with their original dates.
       </Text> : null}
+      {!account.is_manual && latest ? <Text className={muted}>Dates show when Mintea recorded the amounts. Check your bank for its current balance.</Text> : null}
     </>
   );
 }

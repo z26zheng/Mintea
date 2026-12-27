@@ -217,23 +217,41 @@ export function assessConnection(
     };
   }
 
-  if (!item.last_synced_at) {
-    return {
-      severity: 'info',
-      label: 'Not synced yet',
-      detail: 'Waiting for the first sync from your bank.',
-      action: null,
-    };
-  }
-
-  const age = daysBetween(new Date(item.last_synced_at), now);
-  if (age >= STALE_AFTER_DAYS) {
+  const age = item.last_synced_at ? daysBetween(new Date(item.last_synced_at), now) : null;
+  if (age !== null && age >= STALE_AFTER_DAYS) {
     return {
       severity: 'warning',
       label: 'Out of date',
       // No reconnect offered: the connection reports healthy, so re-auth is
       // unlikely to be the fix and would send the user through Link for nothing.
       detail: `No new data for ${age} days. Balances and totals may be behind.`,
+      action: null,
+    };
+  }
+
+  if (item.error_code === 'BALANCE_REFRESH_INCOMPLETE' && canManage) {
+    return {
+      severity: 'warning',
+      label: 'Some balances may be out of date',
+      detail: `Plaid’s last balance update was incomplete. Transactions may still update. ${CHECK_CURRENT_BALANCES}`,
+      action: null,
+    };
+  }
+
+  if (item.error_code === 'BALANCE_REFRESH_INCOMPLETE' || item.error_code === 'BANK_UPDATES_INCOMPLETE') {
+    return {
+      severity: 'warning',
+      label: 'Needs attention',
+      detail: 'Some updates from this bank may be incomplete.',
+      action: null,
+    };
+  }
+
+  if (age === null) {
+    return {
+      severity: 'info',
+      label: 'Not synced yet',
+      detail: 'Waiting for the first sync from your bank.',
       action: null,
     };
   }

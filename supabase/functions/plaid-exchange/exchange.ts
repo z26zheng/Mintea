@@ -108,7 +108,7 @@ export async function beginOrResumeExchange(
   }
 
   const attempt = { p_fingerprint: fingerprint, p_attempt_id: claim.claim_id };
-  if (claim.phase === 'resume') return attempt;
+  if (claim.phase === 'resume') return { attempt, stagedNewGrant: false };
   const close = async (reason: 'not_dispatched' | 'provider_rejected') => {
     const { data, error } = await admin.rpc('close_plaid_exchange_without_grant', {
       p_owner_id: scope.p_owner_id, ...attempt, p_reason: reason,
@@ -157,5 +157,5 @@ export async function beginOrResumeExchange(
       !await persistExchangedGrant(admin, scope.p_owner_id, attempt, exchanged)) {
     throw new HttpError(503, 'Could not save the bank authorization. Review Bank connections.');
   }
-  return attempt;
+  return { attempt, stagedNewGrant: true };
 }

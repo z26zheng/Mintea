@@ -8,6 +8,7 @@ export type PlaidSyncProgress = {
   balanceRefreshesPartial?: number;
   cachedBalanceFallback?: boolean;
   balanceObservations?: { itemId: string; outcome: 'unchanged' | 'complete' | BalanceIssue }[];
+  refreshDeferrals?: { itemId: string; reason: 'in_progress' | 'recent' | 'retry_later'; retryAfterSeconds: number }[];
   pendingSetup?: number;
   pendingHistory?: number;
   supersededSyncs?: number;
@@ -20,7 +21,7 @@ export type PlaidSyncProgress = {
 };
 
 export type PlaidSyncNotice = {
-  kind: 'connections' | 'transactions' | 'balances' | 'setup' | 'history' | 'superseded' | 'unsupported';
+  kind: 'connections' | 'transactions' | 'balances' | 'setup' | 'history' | 'superseded' | 'unsupported' | 'deferred';
   severity: 'info' | 'warning';
   message: string;
   action: 'refresh' | 'connections' | null;
@@ -190,14 +191,23 @@ function refreshFeedback(
   result: BalanceRefreshProgress, previous: PlaidBalanceRefreshState | undefined, reportSkipped: boolean,
 ): PlaidBalanceRefreshState & { notice: PlaidSyncNotice | null } {
   const { connectionsAttempted, balanceObservations } = result;
+  const deferrals = reportSkipped && Array.isArray(result.refreshDeferrals) ? result.refreshDeferrals.filter((item) =>
+    item && typeof item.itemId === 'string' && item.itemId &&
+    (item.reason === 'in_progress' || item.reason === 'recent' || item.reason === 'retry_later') &&
+    Number.isSafeInteger(item.retryAfterSeconds) && item.retryAfterSeconds > 0) : [];
+  const scopedConnections = connectionsAttempted === undefined ? undefined : connectionsAttempted + deferrals.length;
   const refreshed = result.balanceRefreshes ?? 0;
   const skipped = Boolean(result.balanceRefreshesSkipped);
   const incomplete = incompleteBalances(result);
-  const refreshedAll = balanceObservations
+  const refreshedAll = !deferrals.length && (balanceObservations
     ? balanceObservations.length > 0 && balanceObservations.every(({ outcome }) => outcome === 'complete')
     : refreshed > 0 && !skipped && !result.transactionsFailed && !result.cachedBalanceFallback &&
-      (connectionsAttempted === undefined || refreshed === connectionsAttempted);
+      (connectionsAttempted === undefined || refreshed === connectionsAttempted));
   const balanceIssues: Record<string, BalanceIssue> = {};
+  for (const { itemId } of deferrals) {
+    const priorIssue = previous?.balanceIssues?.[itemId];
+    if (priorIssue) balanceIssues[itemId] = priorIssue;
+  }
   for (const { itemId, outcome } of balanceObservations ?? []) {
     if (outcome === 'complete') continue;
     const priorIssue = previous?.balanceIssues?.[itemId];
@@ -205,15 +215,16 @@ function refreshFeedback(
     else if (outcome === 'incomplete' || priorIssue) balanceIssues[itemId] = 'incomplete';
   }
   const issues = Object.values(balanceIssues);
-  const sameScope = previous?.connectionsAttempted === connectionsAttempted;
+  const sameScope = previous?.connectionsAttempted === scopedConnections ||
+    (deferrals.length > 0 && connectionsAttempted === 0);
   // Earlier workers reported aggregates without identifying affected Items.
   const carryUnscopedIssue = previous?.balancesUnresolved && sameScope &&
-    (!balanceObservations || !previous.balanceIssues) && (!refreshedAll || incomplete);
+    (!previous.balanceIssues || (!balanceObservations && !deferrals.length)) && (!refreshedAll || incomplete);
   const unsupportedBalancesUnresolved = Boolean(result.unsupportedBalanceConnections || issues.includes('unsupported') ||
     (carryUnscopedIssue && previous?.unsupportedBalancesUnresolved));
   const balancesUnresolved = Boolean(incomplete || issues.length || carryUnscopedIssue);
 
-  let notice = syncIssueNotice(result);
+  let notice = syncIssueNotice(deferrals.length && connectionsAttempted === 0 ? { ...result, errors: [] } : result);
   const refreshLater = skipped && result.balanceRefreshCooldownSeconds === 3600
     ? 'Mintea can refresh each bank’s balances once per hour.' : 'Try refreshing later.';
   if (unsupportedBalancesUnresolved && !result.unsupportedBalanceConnections &&
@@ -227,8 +238,25 @@ function refreshFeedback(
   } else if (!notice && reportSkipped && skipped) {
     notice = { kind: 'balances', severity: 'info', action: null, message: `Some balance requests were skipped. ${refreshLater}` };
   }
-  return { notice, balancesUnresolved, connectionsAttempted,
-    ...(balanceObservations && !carryUnscopedIssue ? { balanceIssues } : {}),
+  if (deferrals.length) {
+    const summary = connectionsAttempted === 0 ? 'This request started no bank updates.'
+      : deferrals.length === 1 ? 'One bank was skipped.' : `${deferrals.length} banks were skipped.`;
+    const inProgress = deferrals.some(({ reason }) => reason === 'in_progress');
+    const retrySeconds = Math.max(...deferrals.map(({ retryAfterSeconds }) => retryAfterSeconds));
+    const wait = retrySeconds < 60 ? `${retrySeconds} ${retrySeconds === 1 ? 'second' : 'seconds'}`
+      : `${Math.ceil(retrySeconds / 60)} ${retrySeconds === 60 ? 'minute' : 'minutes'}`;
+    const next = inProgress ? 'Another bank refresh is already running. You can keep using Mintea.'
+      : deferrals.every(({ reason }) => reason === 'recent')
+        ? `An earlier refresh finished recently. Wait about ${wait} before refreshing again.`
+        : `Wait about ${wait} before refreshing again.`;
+    notice = {
+      kind: 'deferred', severity: notice?.severity ?? 'info',
+      message: notice ? `${summary} ${next} ${notice.message}` : `${summary} ${next}`,
+      action: notice?.action === 'connections' ? 'connections' : null,
+    };
+  }
+  return { notice, balancesUnresolved, connectionsAttempted: scopedConnections,
+    ...((balanceObservations || deferrals.length) && !carryUnscopedIssue ? { balanceIssues } : {}),
     ...(unsupportedBalancesUnresolved ? { unsupportedBalancesUnresolved } : {}) };
 }
 

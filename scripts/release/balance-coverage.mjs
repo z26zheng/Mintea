@@ -6,6 +6,14 @@ const costApplied = `exists (select 1 from supabase_migrations.schema_migrations
 const cachedCoverageRelease = '20261227110000';
 const cachedCoverageMigration = `${cachedCoverageRelease}_record_cached_plaid_balance_coverage.sql`;
 const cachedCoverageApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${cachedCoverageRelease}')`;
+const incompleteCoverageRelease = '20261227200000';
+const incompleteCoverageMigration = `${incompleteCoverageRelease}_warn_incomplete_cached_plaid_balances.sql`;
+const incompleteCoverageApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${incompleteCoverageRelease}')`;
+const privatePlaidItemsRelease = '20261227220000';
+const privatePlaidItemsApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${privatePlaidItemsRelease}')`;
+const manualRefreshRelease = '20261227230000';
+const manualRefreshMigration = `${manualRefreshRelease}_limit_manual_plaid_refreshes.sql`;
+const manualRefreshApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${manualRefreshRelease}')`;
 const costSchema = 'mintea_plaid_balance';
 export const propertyEstimateRelease = '20261227100000';
 const itemScope = [['p_item_id', 'uuid'], ['p_household_id', 'uuid']];
@@ -37,6 +45,13 @@ const productionFunctions = [
 const cachedReceiptFunction = ['apply_plaid_cached_balance_observation', cachedCoverageMigration, [...itemArgs, accountsArg],
   [...savedResult, ['accounts_expected', 'integer'], ['cached_unsupported', 'boolean']]];
 
+const manualRefreshFunctions = [
+  ['claim_manual_plaid_refresh', manualRefreshMigration, [...itemScope, ['p_owner_id', 'uuid'],
+    ['p_lease_id', 'uuid'], ['p_reconnect', 'boolean']], [['outcome', 'text'], ['retry_after_seconds', 'integer']]],
+  ['finish_manual_plaid_refresh', manualRefreshMigration,
+    [['p_item_id', 'uuid'], ['p_lease_id', 'uuid'], ['p_succeeded', 'boolean']], 'boolean'],
+];
+
 const array = (values) => `array[${values.map((value) => `'${value}'`).join(', ')}]`;
 
 function verifyFunctions(functions, migrationDigest) {
@@ -53,7 +68,8 @@ function verifyFunctions(functions, migrationDigest) {
     if (name === 'begin_plaid_balance_observation' && schema === 'public') {
       digest = `case when ${costApplied} then '${migrationDigest(costMigration, name)}' else ${originalDigest} end`;
     } else if (name === 'apply_plaid_balance_observation' || name === 'get_visible_bank_connections') {
-      digest = `case when ${cachedCoverageApplied} then '${migrationDigest(cachedCoverageMigration, name)}' else ${originalDigest} end`;
+      digest = `case when ${incompleteCoverageApplied} then '${migrationDigest(incompleteCoverageMigration, name)}'
+        when ${cachedCoverageApplied} then '${migrationDigest(cachedCoverageMigration, name)}' else ${originalDigest} end`;
     }
     return `('${signature}', ${names}, ${types}::regtype[], ${modes}::pg_catalog."char"[],
         '${returnType}'::regtype, ${returnsTable}, ${digest}, ${access === 'reader'}, ${access === 'worker'})`;
@@ -99,6 +115,12 @@ export function balanceCoverageGuard(migrationDigest) {
   and exists (select 1 from supabase_migrations.schema_migrations where version = '20261225134000')
   and (split_part(public.mintea_release_version(), '@', 1) < '${costRelease}' or ${costApplied})
   and (split_part(public.mintea_release_version(), '@', 1) < '${cachedCoverageRelease}' or ${cachedCoverageApplied})
+  and (split_part(public.mintea_release_version(), '@', 1) < '${incompleteCoverageRelease}' or ${incompleteCoverageApplied})
+  and (split_part(public.mintea_release_version(), '@', 1) < '${privatePlaidItemsRelease}' or ${privatePlaidItemsApplied})
+  and (split_part(public.mintea_release_version(), '@', 1) < '${manualRefreshRelease}' or ${manualRefreshApplied})
+  and (not ${manualRefreshApplied} or (
+    ${verifyFunctions(manualRefreshFunctions, migrationDigest)} and ${manualRefreshTableGuard}
+  ))
   and ${verifyFunctions(observationFunctions, migrationDigest)}
   and (not ${cachedCoverageApplied} or ${verifyFunctions([cachedReceiptFunction], migrationDigest)})
   and exists (
@@ -106,9 +128,21 @@ export function balanceCoverageGuard(migrationDigest) {
     join pg_catalog.pg_attribute coverage on coverage.attrelid = item.oid
     where item.oid = to_regclass('public.plaid_items')
       and item.relkind = 'r' and item.relpersistence = 'p' and item.relrowsecurity and not item.relforcerowsecurity
+      and (not ${privatePlaidItemsApplied} or not has_any_column_privilege('anon', item.oid, 'SELECT'))
       and coverage.attname = 'last_balance_observation_expected_count' and coverage.atttypid = 'integer'::regtype
       and coverage.attnum > 0 and not coverage.attisdropped and not coverage.attnotnull and not coverage.atthasdef
       and coverage.attidentity = '' and coverage.attgenerated = ''
+      and (not ${incompleteCoverageApplied} or exists (
+        select 1 from pg_catalog.pg_attribute advisory
+        join pg_catalog.pg_attrdef initial on initial.adrelid = advisory.attrelid and initial.adnum = advisory.attnum
+        where advisory.attrelid = item.oid and advisory.attname = 'cached_balance_incomplete'
+          and advisory.atttypid = 'boolean'::regtype and advisory.attnum > 0
+          and not advisory.attisdropped and advisory.attnotnull
+          and advisory.attidentity = '' and advisory.attgenerated = ''
+          and pg_get_expr(initial.adbin, initial.adrelid) = 'false'
+          and not has_column_privilege('anon', item.oid, advisory.attnum, 'SELECT, INSERT, UPDATE')
+          and not has_column_privilege('authenticated', item.oid, advisory.attnum, 'INSERT, UPDATE')
+      ))
       and not has_column_privilege('anon', item.oid, coverage.attnum, 'INSERT, UPDATE')
       and not has_column_privilege('authenticated', item.oid, coverage.attnum, 'INSERT, UPDATE')
       and exists (
@@ -149,6 +183,48 @@ export function balanceCoverageGuard(migrationDigest) {
       )
   )`;
 }
+
+const manualRefreshTableGuard = `exists (
+  select 1 from pg_catalog.pg_class requests
+  join pg_catalog.pg_attribute item on item.attrelid = requests.oid and item.attname = 'item_id'
+  where requests.oid = to_regclass('mintea_plaid_refresh.requests')
+    and requests.relkind = 'r' and requests.relpersistence = 'p' and requests.relrowsecurity and not requests.relforcerowsecurity
+    and not exists (select 1 from pg_catalog.pg_policy policy where policy.polrelid = requests.oid)
+    and not exists (select 1 from pg_catalog.pg_trigger trigger where trigger.tgrelid = requests.oid and not trigger.tgisinternal)
+    and not exists (
+      select 1 from (values ('anon'), ('authenticated'), ('service_role')) as api(role)
+      where has_schema_privilege(api.role, requests.relnamespace, 'USAGE, CREATE')
+        or has_table_privilege(api.role, requests.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+        or has_any_column_privilege(api.role, requests.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
+    )
+    and exists (
+      select 1 from pg_catalog.pg_constraint key where key.conrelid = requests.oid and key.contype = 'p'
+        and key.convalidated and not key.condeferrable and key.conkey = array[item.attnum]
+    )
+    and exists (
+      select 1 from pg_catalog.pg_constraint reference
+      join pg_catalog.pg_attribute target on target.attrelid = reference.confrelid and target.attname = 'id'
+      where reference.conrelid = requests.oid and reference.confrelid = 'public.plaid_items'::regclass
+        and reference.contype = 'f' and reference.convalidated and not reference.condeferrable and reference.confdeltype = 'c'
+        and reference.conkey = array[item.attnum] and reference.confkey = array[target.attnum]
+    )
+    and not exists (
+      select 1 from (values ('item_id', 'uuid'::regtype, true), ('lease_id', 'uuid'::regtype, false),
+        ('expires_at', 'timestamptz'::regtype, true), ('reconnect', 'boolean'::regtype, true),
+        ('succeeded', 'boolean'::regtype, false)) as expected(name, type, required)
+      where not exists (
+        select 1 from pg_catalog.pg_attribute field where field.attrelid = requests.oid and field.attname = expected.name
+          and field.atttypid = expected.type and field.attnum > 0 and not field.attisdropped
+          and field.attnotnull = expected.required and not field.atthasdef and field.attidentity = '' and field.attgenerated = ''
+      )
+    )
+    and exists (
+      select 1 from pg_catalog.pg_constraint invariant
+      where invariant.conrelid = requests.oid and invariant.contype = 'c' and invariant.convalidated
+        and regexp_replace(pg_get_expr(invariant.conbin, invariant.conrelid), '[()[:space:]]', '', 'g')
+          = 'lease_idISNULL=succeededISNOTNULL'
+    )
+)`;
 
 /** Keep operators' policy and counters private; verify the paid reservation path without using it. */
 export function plaidBalanceCostGuard(migrationDigest) {
