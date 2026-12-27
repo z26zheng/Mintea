@@ -12,7 +12,7 @@ import project from './production-supabase.json' with { type: 'json' };
 import { balanceCoverageGuard, plaidBalanceCostGuard } from './release/balance-coverage.mjs';
 import { categorySuggestionGuard } from './release/category-suggestion.mjs';
 import { checkMigrationHistory, pushMigrations } from './release/migration-history.mjs';
-import { plaidExchangeGuard } from './release/plaid-exchange.mjs';
+import { plaidExchangeGuard, plaidPilotGuard } from './release/plaid-exchange.mjs';
 import { serviceConsentGuard } from './release/service-consent.mjs';
 import { subscriptionRateReviewGuard } from './release/subscription-rate-review.mjs';
 import { transactionMoveGuard } from './release/transaction-move.mjs';
@@ -1579,7 +1579,8 @@ export const releasedSchemaSql = `
         and not has_function_privilege('service_role', fn.oid, 'EXECUTE')
         and encode(sha256(convert_to(replace(fn.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
     ) as final_bill_charge_guard,
-    (${plaidExchangeGuard}) as plaid_exchange_guard,
+    (${plaidExchangeGuard(migrationDigest)}) as plaid_exchange_guard,
+    (${plaidPilotGuard(migrationDigest)}) as plaid_pilot_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261225081500'
     ) and exists (
@@ -1959,6 +1960,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].plaid_exchange_guard !== true) {
     throw new DeploymentError('Could not verify the bank authorization migration, worker access and cleanup controls. Keep maintenance in place.');
+  }
+  if (schema[0].plaid_pilot_guard !== true) {
+    throw new DeploymentError('Could not verify the production Plaid connection limits and private receipts. Keep the current workers in place.');
   }
   if (schema[0].balance_history_export_guard !== true) {
     throw new DeploymentError('Could not verify the balance history export migration and its reader scope. Keep the current workers in place.');
