@@ -13,8 +13,10 @@ developer account can do and what must happen before customers get access.
 
 We checked routes, query functions, migrations and a local synthetic household.
 [Monarch](https://www.monarch.com/) and [Rocket Money](https://www.rocketmoney.com/)
-were checked for their current feature claims. Older tier and pricing details
-below come from August research. Tier names do not imply that we tested a paid
+were checked for their current feature claims. The [December 27 pricing review](roadmap/P14-pricing.md#competitive-check)
+supersedes earlier prices and lists the specific Rocket Money free and paid
+features checked again. Other tier details below come from August research.
+Tier names do not imply that we tested a paid
 plan. A missing competitor feature here means it was absent from the reviewed
 evidence. The [product review](PRODUCT_REVIEW.md) lists concrete test cases.
 
@@ -67,9 +69,11 @@ found one fictional USD checking account and seven posted credits in
   separate authorization and verification. [Release roadmap](PRODUCT_ROADMAP.md)
 - **The current Mintea product is free.** The [December pricing review](roadmap/P14-pricing.md#competitive-check)
   compares Monarch Core at $99.99 annually and Rocket Money Premium typically
-  at $7–$14 monthly with a proposed $44.99 annual or $4.99 monthly household
-  plan. Preserve rules, splits, custom budgets, net worth, Family and exports
-  for free. Rocket Money also offers free bank linking. Verify each claim
+  at $7–$14 monthly with a proposed $49.99 annual or $4.99 monthly household
+  plan. Monarch's direct 50% introductory offer brings the first year close
+  to Mintea's proposed annual renewal. Preserve manual entry, rules, tags,
+  notes, splits, custom budgets, net worth, Family and exports for free.
+  Rocket Money also offers free bank linking. Verify each claim
   separately and keep the proposed prices out of purchase flows.
 
 ## The matrix

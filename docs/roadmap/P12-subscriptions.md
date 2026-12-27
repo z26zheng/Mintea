@@ -165,7 +165,7 @@ The cost of IAP-only is therefore narrower than it first looks: the integration
 can be finished and tested while the store submission is still outstanding, and
 only the first real charge waits.
 
-The [current proposal](P14-pricing.md) is $4.99 monthly or $44.99 annually
+The [current proposal](P14-pricing.md) is $4.99 monthly or $49.99 annually
 for a household, with permanent free access and no introductory trial.
 Verify provider economics, store price points, product identifiers and
 regional terms before configuring products.

@@ -1,0 +1,147 @@
+#!/usr/bin/env node
+import { fileURLToPath } from 'node:url';
+
+const minimumMarginPct = 20n;
+const maxCents = 1_000_000_000_000;
+const costs = [
+  'storeFeesCents', 'lossesCents', 'providerCents', 'acquisitionCents', 'serviceCents', 'overheadCents',
+];
+const required = ['period', 'reconciledOn', 'households', 'payingHouseholds', 'grossCents', ...costs];
+const cashFields = ['receivedCents', 'paidCents'];
+const usage = 'Use --example or provide private JSON on standard input with --report or --check.';
+const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const hasFields = (value, keys, optional = []) => record(value) &&
+  keys.every(key => Object.hasOwn(value, key)) && Object.keys(value).every(key => keys.includes(key) || optional.includes(key));
+const cents = value => Number.isSafeInteger(value) && Math.abs(value) <= maxCents;
+const count = value => Number.isSafeInteger(value) && value >= 0;
+
+function utcMonth(now, prior) {
+  const start = new Date(now);
+  start.setUTCDate(1);
+  start.setUTCMonth(start.getUTCMonth() - prior);
+  return start.toISOString().slice(0, 7);
+}
+
+function calendarDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const stamp = Date.parse(value + 'T00:00:00Z');
+  return Number.isFinite(stamp) && new Date(stamp).toISOString().slice(0, 10) === value;
+}
+
+function checkMonthShape(month) {
+  if (!hasFields(month, required, ['cash'])) throw new Error('Use the monthly fields in the example.');
+  if (typeof month.period !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month.period)) {
+    throw new Error('Use YYYY-MM for each UTC month.');
+  }
+  if (month.reconciledOn !== null && !calendarDate(month.reconciledOn)) {
+    throw new Error('Use a valid UTC reconciliation date or null.');
+  }
+  if (!count(month.households) || month.households === 0 ||
+      !count(month.payingHouseholds) || month.payingHouseholds > month.households) {
+    throw new Error('Use a positive total household count and a paying count within that total.');
+  }
+  if (!cents(month.grossCents) || month.grossCents < 0 || !costs.every(key => cents(month[key]))) {
+    throw new Error('Use whole USD cents for revenue and each cost, within the documented range.');
+  }
+  if (Object.hasOwn(month, 'cash') && (!hasFields(month.cash, cashFields) ||
+      !cashFields.every(key => cents(month.cash[key]) && month.cash[key] >= 0))) {
+    throw new Error('Supply both cash fields in nonnegative whole USD cents, or omit cash.');
+  }
+}
+
+// Display percentages rounded down to 0.01 percentage points. Test the
+// margin using the integer amounts so display precision cannot pass a month.
+function percent(numerator, denominator) {
+  if (denominator === 0n) return null;
+  const scaled = numerator * 10000n;
+  const rounded = scaled / denominator - (scaled < 0n && scaled % denominator !== 0n ? 1n : 0n);
+  const absolute = rounded < 0n ? -rounded : rounded;
+  return (rounded < 0n ? '-' : '') + absolute / 100n + '.' + String(absolute % 100n).padStart(2, '0');
+}
+
+function summarizeMonth(month, position, today, blockers) {
+  const prefix = 'month_' + position;
+  if (!month.reconciledOn || month.reconciledOn.slice(0, 7) <= month.period || month.reconciledOn > today) {
+    blockers.push(prefix + '_unreconciled');
+  }
+  if (!month.payingHouseholds) blockers.push(prefix + '_zero_paying_households');
+  const totalCosts = costs.reduce((sum, key) => sum + BigInt(month[key]), 0n);
+  const gross = BigInt(month.grossCents);
+  const operatingResult = gross - totalCosts;
+  if (gross === 0n) blockers.push(prefix + '_zero_gross');
+  else if (operatingResult * 100n < gross * minimumMarginPct) blockers.push(prefix + '_below_margin');
+  return {
+    ...month,
+    adoptionPct: percent(BigInt(month.payingHouseholds), BigInt(month.households)),
+    totalCostCents: Number(totalCosts),
+    operatingResultCents: Number(operatingResult),
+    operatingMarginPct: percent(operatingResult, gross),
+    netCashMovementCents: month.cash ? month.cash.receivedCents - month.cash.paidCents : null,
+  };
+}
+
+export function evaluatePricingActuals(input, now = new Date()) {
+  if (!hasFields(input, ['source', 'months']) || !['illustration', 'reconciled'].includes(input.source) ||
+      !Array.isArray(input.months) || input.months.length > 2) {
+    throw new Error('Use the example format with up to two months.');
+  }
+  const expectedPeriods = [utcMonth(now, 2), utcMonth(now, 1)];
+  const today = now.toISOString().slice(0, 10);
+  for (const month of input.months) checkMonthShape(month);
+  const ordered = [...input.months].sort((a, b) => a.period.localeCompare(b.period));
+  const blockers = [];
+  if (input.source === 'illustration') blockers.push('illustrative_data');
+  if (ordered.length !== 2) blockers.push('two_months_required');
+  else if (ordered[0].period === ordered[1].period) blockers.push('duplicate_periods');
+  else if (ordered.some((month, index) => month.period !== expectedPeriods[index])) blockers.push('latest_closed_periods_required');
+  const months = ordered.map((month, index) => summarizeMonth(month, index + 1, today, blockers));
+  return { actualsPass: blockers.length === 0, blockers, minimumMarginPct: Number(minimumMarginPct), expectedPeriods, months };
+}
+
+function example(now = new Date()) {
+  return {
+    source: 'illustration',
+    months: [2, 1].map(prior => ({
+      period: utcMonth(now, prior), reconciledOn: null, households: 10000, payingHouseholds: prior === 2 ? 1150 : 1200,
+      grossCents: 500000, storeFeesCents: 125000, lossesCents: 7500, providerCents: 100000,
+      acquisitionCents: 12500, serviceCents: 25000, overheadCents: 100000,
+      cash: { receivedCents: 390000, paidCents: 310000 },
+    })),
+  };
+}
+
+async function privateInput() {
+  if (process.stdin.isTTY) throw new Error(usage);
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of process.stdin) {
+    size += chunk.byteLength;
+    if (size > 16384) throw new Error('The input exceeds the 16 KiB limit.');
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw new Error('Use valid JSON in the example format.');
+  }
+}
+
+async function main() {
+  const [mode] = process.argv.slice(2);
+  if (process.argv.length !== 3 || !['--example', '--report', '--check'].includes(mode)) throw new Error(usage);
+  if (mode === '--example') {
+    console.log(JSON.stringify(example(), null, 2));
+    return;
+  }
+  const result = evaluatePricingActuals(await privateInput());
+  const { actualsPass, blockers } = result;
+  console.log(JSON.stringify(mode === '--check' ? { actualsPass, blockers } : result, null, 2));
+  process.exitCode = actualsPass ? 0 : 1;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main().catch(error => {
+    console.error(error.message);
+    process.exitCode = 2;
+  });
+}

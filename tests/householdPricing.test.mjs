@@ -7,11 +7,11 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { checkEconomics, checkFreeLaunch, freeReviewExample, freeScenarioId, reviewExample, scenarioId } from '../scripts/pricing/decision.mjs';
-import { evaluate, evaluateFreeLaunch, example, freeExample, proposal } from '../scripts/pricing/households.mjs';
+import { annualPriceWindow, bankRateCeilings, evaluate, evaluateFreeLaunch, example, freeExample, proposal, stressPolicy } from '../scripts/pricing/households.mjs';
 
 const day = new Date('2026-12-27T16:52:51Z');
 const reviews = Object.fromEntries(Object.keys(reviewExample).map(k => [k, '2026-12-27']));
-const viable = { ...example, paying: 2000, reserveBudgetUsd: 11000 };
+const viable = { ...example, paying: 2300, reserveBudgetUsd: 12200 };
 function cli(mode, input) {
   return spawnSync(process.execPath, ['scripts/pricing.mjs', mode], {
     input: typeof input === 'string' ? input : JSON.stringify(input), encoding: 'utf8',
@@ -19,31 +19,65 @@ function cli(mode, input) {
 }
 
 test('the proposal discounts annual billing, covers the household and conserves the monthly ledger', () => {
-  const { base, full, freeBank, noSales, annualSavingUsd, conversionPct } = evaluate(example);
-  assert.equal(annualSavingUsd, 14.89);
+  const { base, full, stress, freeBank, noSales, annualSavingUsd, conversionPct } = evaluate(example);
+  assert.equal(annualSavingUsd, 9.89);
   assert.equal(conversionPct, 10);
-  assert.equal(base.grossUsd.toFixed(2), '4121.42');
-  assert.equal(base.storeUsd, 989.14);
-  assert.equal(base.reserveUsd.toFixed(2), '123.64');
+  assert.equal(base.grossUsd.toFixed(2), '4413.08');
+  assert.equal(base.storeUsd, 1059.14);
+  assert.equal(base.reserveUsd.toFixed(2), '132.39');
   assert.equal(base.itemUsd, 800);
   assert.equal(base.callUsd, 40);
   assert.equal(base.minimumTopUpUsd, 0);
   assert.equal(base.acquisitionUsd, 200);
-  assert.equal(base.profitUsd.toFixed(2), '858.63');
+  assert.equal(base.profitUsd.toFixed(2), '1071.55');
   assert.equal(base.meetsTarget, true);
-  assert.equal(base.breakEvenPaying, 539);
-  assert.equal(base.targetPaying, 967);
+  assert.equal(base.breakEvenPaying, 483);
+  assert.equal(base.targetPaying, 842);
   assert.equal(full.bankUsd, 1360);
-  assert.equal(full.coversCosts, false);
-  assert.equal(full.profitUsd.toFixed(2), '-158.06');
+  assert.equal(full.coversCosts, true);
+  assert.equal(full.profitUsd.toFixed(2), '121.11');
+  assert.ok(Math.abs(stress.profitUsd + 12.225) < 1e-9);
+  assert.equal(stress.meetsTarget, false);
+  assert.equal(stress.targetPaying, 1283);
+  assert.equal(evaluate({ ...example, monthlyBillableItemsCap: 4 }).full.profitUsd.toFixed(2), '-278.89');
   assert.equal(freeBank.bankUsd - base.bankUsd, 3600);
   assert.equal(noSales.profitUsd, -1000);
   assert.equal(noSales.marginPct, null);
   assert.equal(noSales.meetsTarget, false);
-  for (const s of [base, full, freeBank, noSales]) {
+  for (const s of [base, full, stress, freeBank, noSales]) {
     const costs = s.storeUsd + s.reserveUsd + s.bankUsd + s.freeServiceUsd +
       s.paidServiceUsd + s.acquisitionUsd + s.fixedUsd;
     assert.ok(Math.abs(s.profitUsd - (s.grossUsd - costs)) < 1e-9);
+  }
+});
+
+test('annual price guidance keeps a genuine discount and tests both margins at whole cents', () => {
+  assert.deepEqual(annualPriceWindow(example), { minimumUsd: 54.26, maximumUsd: 59.87, minimumMarginPct: 20, stressMarginPct: 5 });
+  assert.deepEqual(annualPriceWindow({ ...example, minimumMarginPct: 0 }), annualPriceWindow(example));
+  assert.deepEqual(checkEconomics(example, {}, day).annualPriceWindow, annualPriceWindow(example));
+  for (const [patch, reason] of [
+    [{ itemUsd: 0 }, 'missing_costs'], [{ paidServiceUsd: 0 }, 'missing_costs'],
+    [{ paying: 0 }, 'no_subscribers'], [{ monthlyUsd: 7 }, 'monthly_ceiling'],
+    [{ paying: 400 }, 'stress_margin'], [{ minimumMarginPct: 40 }, 'base_margin'],
+  ]) assert.deepEqual(annualPriceWindow({ ...example, ...patch }), { reason });
+
+  // Check every cent independently. Include a rare case where an annual
+  // subscriber's high platform fees put an upper limit on the target margin.
+  for (const patch of [
+    {}, { annualPct: 0 }, { paying: 2000, minimumUsd: 4000, monthlyUsd: 6.25 },
+    { monthlyUsd: 5.99, minimumMarginPct: 70, iosMonthlyPct: 0, iosAnnualPct: 100, iosFeePct: 65,
+      annualPct: 40, androidFeePct: 0, itemUsd: 0.001, fixedUsd: 175, acquisitionUsd: 0,
+      paidServiceUsd: 0.01, freeServiceUsd: 0.003 },
+  ]) {
+    const input = { ...example, ...patch };
+    const range = annualPriceWindow(input);
+    assert.equal(range.reason, undefined);
+    for (let cents = 1; cents <= 6000; cents++) {
+      const annualUsd = cents / 100;
+      const result = evaluate({ ...input, annualUsd });
+      const acceptable = annualUsd < 60 && result.annualSavingUsd > 0 && result.base.meetsTarget && result.stress.meetsTarget;
+      assert.equal(range.minimumUsd <= annualUsd && annualUsd <= range.maximumUsd, acceptable);
+    }
   }
 });
 
@@ -56,12 +90,32 @@ test('one bank login covers multiple accounts and monthly commitments offset usa
   assert.equal(higher.full.minimumTopUpUsd, 0);
   assert.equal(higher.noSales.bankUsd, 900);
   assert.equal(higher.noSales.profitUsd, -1950);
-  assert.equal(higher.base.additionalItemsAtTarget, null);
+  assert.equal(higher.base.additionalItemsAtTarget, 322);
   const funded = evaluate({ ...example, minimumUsd: 860 });
-  assert.equal(funded.base.additionalItemsAtTarget, 85);
-  assert.equal(funded.base.bankHeadroomUsd.toFixed(2), '14.35');
-  assert.equal(evaluate({ ...example, legacyItems: 85 }).base.meetsTarget, true);
-  assert.equal(evaluate({ ...example, legacyItems: 86 }).base.meetsTarget, false);
+  assert.equal(funded.base.additionalItemsAtTarget, 472);
+  assert.equal(funded.base.bankHeadroomUsd.toFixed(2), '168.93');
+  assert.equal(evaluate({ ...example, legacyItems: 472 }).base.meetsTarget, true);
+  assert.equal(evaluate({ ...example, legacyItems: 473 }).base.meetsTarget, false);
+});
+
+test('same-month replacements raise paid stress costs and thresholds above the simultaneous connection allowance', () => {
+  const input = { ...example, itemUsd: 0.20, monthlyBillableItemsCap: 4 };
+  const withoutReplacements = evaluate({ ...input, monthlyBillableItemsCap: input.includedItems });
+  const withReplacements = evaluate(input);
+  assert.equal(withReplacements.full.itemUsd - withoutReplacements.full.itemUsd, 200);
+  assert.equal(withReplacements.slow.itemUsd - withoutReplacements.slow.itemUsd, 100);
+  assert.equal(withReplacements.full.perPaidBankUsd, 0.96);
+  assert.equal(withReplacements.full.breakEvenPaying, 658);
+  assert.equal(withoutReplacements.full.breakEvenPaying, 582);
+  assert.equal(withReplacements.full.targetPaying, 1454);
+  assert.equal(withoutReplacements.full.targetPaying, 1127);
+  for (const mode of ['base', 'noSales', 'freeBank']) assert.deepEqual(withReplacements[mode], withoutReplacements[mode]);
+
+  const higherAverage = evaluate({ ...input, avgItems: 3.25 });
+  assert.equal(higherAverage.base.itemUsd, 650);
+  assert.equal(higherAverage.freeBank.itemUsd, 2450);
+  assert.deepEqual(higherAverage.full, withReplacements.full);
+  assert.equal(evaluate({ ...input, avgItems: input.monthlyBillableItemsCap }).base.itemUsd, withReplacements.full.itemUsd);
 });
 
 test('thresholds find the first whole payer across a minimum, zero fees, or a fully unprofitable cohort', () => {
@@ -70,12 +124,14 @@ test('thresholds find the first whole payer across a minimum, zero fees, or a fu
     { minimumUsd: 900, paidServiceUsd: 0.5555 }, { minimumUsd: 900, legacyItems: 740 },
     { itemUsd: 1000 }, { freeServiceUsd: 0, fixedUsd: 0, itemUsd: 100 },
     { minimumMarginPct: 99.99, callUsd: 0.0001 }, { freeServiceUsd: 10, minimumUsd: 14 },
+    { monthlyBillableItemsCap: 6, avgItems: 4.25, minimumUsd: 12 },
+    { itemMinimumUsd: 20, callMinimumUsd: 6 }, { itemMinimumUsd: 15 }, { callMinimumUsd: 30 },
     { minimumUsd: 0, itemUsd: 0, callUsd: 0 }, { monthlyUsd: 3, annualUsd: 49, annualPct: 0 },
   ];
   for (const patch of cases) {
     const s = { ...example, households: 50, paying: 10, fixedUsd: 10, ...patch };
     const candidates = Array.from({ length: 51 }, (_, paying) => evaluate({ ...s, paying }));
-    for (const name of ['base', 'full', 'freeBank']) {
+    for (const name of ['base', 'full', 'stress', 'freeBank']) {
       const start = candidates[10][name];
       const first = key => {
         const index = candidates.findIndex(v => v[name][key]);
@@ -85,6 +141,83 @@ test('thresholds find the first whole payer across a minimum, zero fees, or a fu
       assert.equal(start.targetPaying, first('meetsTarget'));
     }
   }
+});
+
+test('the billed call ceiling accounts for overlapping quota months and ambiguous dispatches', () => {
+  const overlap = { ...example, monthlyBillableCallsCap: 4 };
+  const expected = evaluate(example);
+  const double = evaluate(overlap);
+  assert.equal(double.full.bankUsd - expected.full.bankUsd, 160);
+  assert.equal(double.slow.bankUsd - expected.slow.bankUsd, 80);
+  assert.equal(double.stress.bankUsd, double.full.bankUsd);
+  assert.deepEqual(double.base, expected.base);
+  assert.equal(double.full.coversCosts, false);
+  assert.equal(annualPriceWindow(overlap).minimumUsd, 57.36);
+  assert.notEqual(scenarioId(example), scenarioId(overlap));
+  const { monthlyBillableCallsCap, ...old } = overlap;
+  assert.throws(() => evaluate(old), /Enter monthlyBillableCallsCap/);
+  const noCalls = { ...example, includedCalls: 0, monthlyBillableCallsCap: 0, avgCalls: 0, callUsd: 0 };
+  assert.equal(bankRateCeilings(noCalls).callUsd, null);
+  assert.equal(bankRateCeilings({ ...noCalls, monthlyBillableCallsCap: 1 }).reason, 'missing_costs');
+});
+
+test('product minimums never subsidize an unrelated billable unit', () => {
+  const shared = evaluate({ ...example, minimumUsd: 1750 });
+  const separate = evaluate({ ...example, itemMinimumUsd: 1750 });
+  assert.equal(shared.full.bankUsd, 1750);
+  assert.equal(separate.full.bankUsd, 1910);
+  assert.equal(separate.full.minimumTopUpUsd, 550);
+  assert.equal(separate.base.bankUsd, 1790);
+  const fixed = evaluate({ ...example, itemMinimumUsd: 810, callMinimumUsd: 50 });
+  assert.equal(fixed.base.bankUsd, 860);
+  assert.equal(fixed.base.additionalItemsAtTarget, 447);
+  assert.equal(fixed.noSales.bankUsd, 860);
+  assert.equal(fixed.base.launchReserveUsd, 9580);
+  const free = evaluateFreeLaunch({ ...freeExample, itemMinimumUsd: 5, callMinimumUsd: 2, monthlyCallCap: 100 });
+  assert.equal(free.bankUsd, 13);
+  assert.equal(free.minimumTopUpUsd, 5);
+  assert.throws(() => evaluateFreeLaunch({ ...freeExample, minimumUsd: 5, callMinimumUsd: 2 }), /shared provider minimum/);
+});
+
+test('bank rate limits hold the other quote fixed and round down at the first failing ten-thousandth', () => {
+  const fits = input => {
+    const result = evaluate({ ...input, minimumMarginPct: Math.max(input.minimumMarginPct, proposal.minimumMarginPct) });
+    return result.base.meetsTarget && result.stress.meetsTarget;
+  };
+  assert.deepEqual(bankRateCeilings(example), { itemUsd: 0.3264, callUsd: null, sponsoredItems: 0 });
+  assert.deepEqual(bankRateCeilings({ ...example, minimumMarginPct: 0 }), bankRateCeilings(example));
+  assert.deepEqual(bankRateCeilings({ ...example, itemUsd: 0 }), { reason: 'missing_costs' });
+  assert.deepEqual(bankRateCeilings({ ...example, paying: 0 }), { reason: 'no_subscribers' });
+  for (const patch of [{}, { iosFeePct: 15 }, { paying: 2300 }, { callMinimumUsd: 250 },
+    { itemMinimumUsd: 800, callMinimumUsd: 150 }, { minimumUsd: 5000 },
+    { paying: 2000, minimumMarginPct: 36, extraCalls: 1000, legacyItems: 10, avgItems: 2.7 }]) {
+    const input = { ...example, ...patch };
+    const limits = bankRateCeilings(input);
+    for (const key of ['itemUsd', 'callUsd']) {
+      if (limits[key] !== null) assert.equal(fits({ ...input, [key]: limits[key] }), true);
+      assert.equal(fits({ ...input, [key]: Number(((limits[key] ?? 0) + 0.0001).toFixed(4)) }), false);
+    }
+    if (limits.sponsoredItems > 0) {
+      const extended = { ...input, legacyItems: input.legacyItems + limits.sponsoredItems };
+      assert.equal(fits(extended), true);
+      assert.equal(fits({ ...extended, legacyItems: extended.legacyItems + 1 }), false);
+    }
+  }
+});
+
+test('a short paid lifetime is never extended and setup liabilities reduce the available reserve', () => {
+  for (const retainedMonths of [1, 6, 12, 24]) {
+    const plan = { ...viable, retainedMonths };
+    const expected = evaluate({ ...plan, minimumMarginPct: stressPolicy.marginPct,
+      retainedMonths: Math.min(retainedMonths, 12) }).full;
+    assert.deepEqual(evaluate(plan).stress, expected);
+  }
+  const withSetup = { ...viable, pendingCostsUsd: 0.0001 };
+  const result = checkEconomics(withSetup, { ...reviews, reviewedScenario: scenarioId(withSetup) }, day);
+  assert.deepEqual(result.blockers, ['launch_reserve']);
+  assert.equal(result.base.launchReserveUsd, 12200.0001);
+  assert.equal(result.base.profitUsd, evaluate(viable).base.profitUsd);
+  assert.deepEqual(result.bankRateCeilings, bankRateCeilings(viable));
 });
 
 test('an exact margin meets its target but a fractional fee over the boundary fails', () => {
@@ -102,7 +235,11 @@ test('invalid input never becomes a zero price, infinite margin or negative free
     { paying: example.households + 1 }, { paying: 1.2 }, { households: 0 }, { annualPct: 101 },
     { monthlyUsd: '' }, { fixedUsd: -2 }, { annualUsd: 1.011 }, { itemUsd: null },
     { itemUsd: 0.000001 }, { retainedMonths: 0 }, { lossesPct: 80 }, { callUsd: NaN },
-    { avgCalls: 2.01 }, { avgItems: 3.1 }, { legacyItems: Number.POSITIVE_INFINITY },
+    { avgCalls: 2.01 }, { avgItems: 4.0001 }, { legacyItems: Number.POSITIVE_INFINITY },
+    { monthlyBillableItemsCap: 2 }, { monthlyBillableItemsCap: 4.5 }, { monthlyBillableItemsCap: null },
+    { monthlyBillableItemsCap: 1001 }, { monthlyBillableCallsCap: 1 }, { monthlyBillableCallsCap: 5.5 },
+    { monthlyBillableCallsCap: null }, { minimumUsd: 0.01, callMinimumUsd: 0.01 },
+    { minimumUsd: 1, itemMinimumUsd: 1 }, { pendingCostsUsd: -0.1 },
     { injection: '</script>' }, { monthlyUsd: undefined }, { iosPct: 5.101 },
   ]) assert.throws(() => evaluate({ ...example, ...patch }));
   assert.throws(() => evaluate([]));
@@ -114,8 +251,9 @@ test('unit economics is an operator check requiring both cost scenarios and date
     return checkEconomics(s, { ...dates, reviewedScenario: scenarioId(s) }, day);
   };
   assert.equal(score({}).economicsPass, true);
-  assert.deepEqual(score({ paying: 1000 }).blockers, ['full_allowance_loss']);
-  assert.deepEqual(score({ reserveBudgetUsd: 10999.99 }).blockers, ['launch_reserve']);
+  assert.deepEqual(score({ paying: 1000 }).blockers, ['stress_margin']);
+  assert.deepEqual(score({ paying: 1000, monthlyBillableItemsCap: 4 }).blockers, ['full_allowance_loss']);
+  assert.deepEqual(score({ reserveBudgetUsd: 12199.99 }).blockers, ['launch_reserve']);
   assert.ok(score({ paying: 0 }).blockers.includes('base_margin'));
   assert.ok(score({ minimumMarginPct: proposal.minimumMarginPct - 0.01 }).blockers.includes('base_margin'));
   for (const prices of [{ monthlyUsd: 7 }, { annualUsd: 60 }, { monthlyUsd: 3.5 }]) {
@@ -133,11 +271,13 @@ test('unit economics is an operator check requiring both cost scenarios and date
   assert.throws(() => score({}, { ...reviews, label: 'private' }));
   const changed = checkEconomics({ ...viable, monthlyUsd: 5 }, { ...reviews, reviewedScenario: scenarioId(viable) }, day);
   assert.deepEqual(changed.blockers, ['reviewedScenario']);
+  const earlier = { ...viable, monthlyBillableItemsCap: viable.includedItems + 1 };
+  assert.deepEqual(checkEconomics(viable, { ...reviews, reviewedScenario: scenarioId(earlier) }, day).blockers, ['reviewedScenario']);
   assert.equal(scenarioId(viable), scenarioId(Object.fromEntries(Object.entries(viable).reverse())));
 });
 
 test('store mix is conditional on plan cadence and fees follow the actual revenue', () => {
-  const s = { ...viable, avgItems: 3, avgCalls: 2, fixedUsd: 628.60 };
+  const s = { ...viable, annualUsd: 44.99, paying: 2000, avgItems: 3, avgCalls: 2, fixedUsd: 628.60 };
   assert.equal(evaluate(s).base.meetsTarget, true);
   // The same share overall uses iOS, but all monthly buyers pay its higher fee.
   const split = evaluate({ ...s, iosMonthlyPct: 100, iosAnnualPct: 42.86 });
@@ -162,7 +302,12 @@ test('CLI keeps unknown keys, malformed values and private dates out of output',
   assert.equal(valid.status, 0);
   assert.ok(!valid.stdout.includes(today));
   assert.deepEqual(JSON.parse(valid.stdout), { economicsPass: true, blockers: [] });
-  assert.equal(JSON.parse(cli('--report', reviewed).stdout).base.launchReserveUsd, 11000);
+  assert.equal(JSON.parse(cli('--report', reviewed).stdout).base.launchReserveUsd, 12200);
+  const previousScenario = { ...viable };
+  delete previousScenario.monthlyBillableItemsCap;
+  const previous = cli('--check', { ...reviewed, scenario: previousScenario });
+  assert.equal(previous.status, 2);
+  assert.match(previous.stderr, /Enter monthlyBillableItemsCap.*including replacements/);
   for (const input of [
     '{"PRIVATE', 'PRIVATE'.repeat(3000),
     { ...reviewed, scenario: { ...viable, private: 'PRIVATE' } },
@@ -321,14 +466,45 @@ test('the calculator preserves exact gate meaning in its displays and highlights
     field(key).value = value;
     field(key).handlers.get('input')();
   };
+  const fullUse = () => get('scenarios').children.find(row => row.children[0].textContent === 'Full paid usage');
+  const stressPoints = () => get('curve').children.find(el => el.getAttribute('class') === 'stress').getAttribute('points');
   assert.match(get('freeFunding').textContent, /\$3,000.00 still to fund/);
-  set('fixedUsd', 634.351);
-  assert.ok(evaluate({ ...example, fixedUsd: 634.351 }).base.marginPct < 20);
+  assert.match(get('annualWindow').textContent, /\$54\.26 to \$59\.87/);
+  assert.match(get('requiredPaying').textContent, /1,283 of 10,000 households need to pay \(12.83%\)/);
+  assert.match(get('curveInfo').textContent, /breaks even at 1,013/);
+  assert.match(get('stressSummary').textContent, /12 paid months.*-\$12\.23.*5% target/);
+  assert.equal(get('itemCeiling').textContent, '$0.3264');
+  assert.equal(get('callCeiling').textContent, 'No rate fits');
+  assert.match(get('sponsorship').textContent, /No additional free bank logins/);
+  assert.equal(get('comparisons').children.length, 4);
+  set('iosFeePct', 15);
+  assert.equal(get('callCeiling').textContent, '$0.2821');
+  assert.match(get('sponsorship').textContent, /1,010 extra bank logins/);
+  assert.equal(get('comparisons').children.length, 3);
+  set('paying', 0);
+  assert.match(get('annualWindow').textContent, /Enter a paid household count/);
+  get('reset').handlers.get('click')();
+  assert.equal(field('includedItems').value, 3);
+  assert.equal(field('monthlyBillableItemsCap').value, 3);
+  assert.equal(field('monthlyBillableItemsCap').step, '1');
+  set('monthlyBillableItemsCap', 4);
+  assert.match(fullUse().children[2].textContent, /4 billed bank logins per paying household per month/);
+  const replacementCurve = stressPoints();
+  set('monthlyBillableItemsCap', 3);
+  assert.notEqual(stressPoints(), replacementCurve);
+  assert.match(fullUse().children[2].textContent, /3 billed bank logins per paying household per month/);
+  set('avgItems', 3.25);
+  assert.match(get('error').textContent, /Average billed logins cannot exceed the monthly billed login ceiling/);
+  assert.equal(field('monthlyBillableItemsCap').getAttribute('aria-invalid'), 'true');
+  assert.equal(get('freeResults').hidden, false);
+  get('reset').handlers.get('click')();
+  set('fixedUsd', 788.9342);
+  assert.ok(evaluate({ ...example, fixedUsd: 788.9342 }).base.marginPct < 20);
   assert.equal(get('margin').textContent, '<20.00%');
   assert.equal(get('result').textContent, 'Below the margin requirement');
-  set('fixedUsd', 441.942);
-  const fullUse = get('scenarios').children.find(row => row.children[0].textContent === 'Full paid allowance');
-  assert.equal(fullUse.children[1].textContent, '−<$0.01');
+  set('monthlyBillableItemsCap', 4);
+  set('fixedUsd', 321.109);
+  assert.equal(fullUse().children[1].textContent, '−<$0.01');
   assert.equal(get('result').textContent, 'A loss at full use');
   set('paying', 10001);
   assert.match(get('error').textContent, /Paying households cannot exceed all households/);
@@ -341,5 +517,5 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.match(get('freeSpend').textContent, /^1 billable bank login /);
   get('reset').handlers.get('click')();
   assert.equal(field('paying').getAttribute('aria-invalid'), null);
-  assert.equal(get('profit').textContent, '$858.63');
+  assert.equal(get('profit').textContent, '$1,071.55');
 });

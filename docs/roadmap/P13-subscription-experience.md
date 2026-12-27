@@ -50,6 +50,13 @@ work and which updates stop if the household cancels. The price covers
 everyone in the household. Show the full annual renewal next to any monthly
 equivalent. Keep free imports and manual updates available after a lapse.
 
+Before a new connection, show the household's remaining monthly logins
+and the exact reset date. Count all three billable logins even when one
+has been removed. Warn about that effect before removal, and always let
+the owner disconnect. Offer a repair for the same login when possible.
+Identify the bank and remaining live requests before a paid balance refresh.
+When the limit is reached, show the time of the last cached balance.
+
 Three constraints on whatever the list becomes:
 
 - **Export is never gated.** It is stated as a rule in

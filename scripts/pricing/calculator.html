@@ -40,6 +40,7 @@ input[type=range] { padding:4px 0; accent-color:var(--green); cursor:pointer }
 #profit { font-size:clamp(2.5rem,5vw,4.5rem); line-height:1.1; overflow-wrap:anywhere; font-weight:650; letter-spacing:-.055em }
 #result { font-size:14px; max-width:28ch; color:#b7ffcf; font-weight:600 }
 #result.warn { color:#ffdbc3 }
+.hero .flag { color:#dcf4e6; margin-top:15px; font-size:14px }
 .hero .stats { border-top:1px solid #ffffff42; padding-top:17px; margin-top:20px }
 .stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:15px }
 .stats b { display:block; font-size:22px; font-weight:600; letter-spacing:-.035em; overflow-wrap:anywhere }
@@ -65,6 +66,14 @@ input[type=range] { padding:4px 0; accent-color:var(--green); cursor:pointer }
 #waterfall>div:last-child { border-bottom:0; font-weight:700 }
 #waterfall b { text-align:right; overflow-wrap:anywhere; max-width:56% }
 .note { background:#eaf5e6; padding:13px 15px; border-radius:14px; font-size:14px; color:#215440; margin-top:10px }
+.insight { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:14px 0 }
+.insight div { padding:14px; background:#f3f7f3; border-radius:14px; min-width:0 }
+.insight b { display:block; font-size:21px; letter-spacing:-.03em; line-height:1.25; overflow-wrap:anywhere; margin:4px 0 }
+.insight b.down { font-size:17px }
+.compare { font-size:14px; padding:12px 0; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:12px; align-items:center }
+.compare:last-child { border:0; padding-bottom:0 }
+.compare b { text-align:right; overflow-wrap:anywhere }
+.compare small { display:block }
 footer { max-width:106ch }
 footer p+p { margin-top:9px }
 @media(max-width:830px) {
@@ -77,6 +86,7 @@ footer p+p { margin-top:9px }
   main { padding:16px 0 30px; width:92% }
   .panel { padding:17px; border-radius:18px }
   #fields { display:block }
+  .insight { grid-template-columns:1fr }
   #scenarios>div { display:block }
   #scenarios b,#scenarios small { display:block; margin-top:3px }
   .stats { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
@@ -111,16 +121,33 @@ footer p+p { margin-top:9px }
 <div><small>Break-even households</small><b id="breakEven"></b></div>
 <div><small>Paying share</small><b id="conversion"></b></div>
 </div>
+<p class="flag" id="stressSummary"></p>
 </div>
 <div class="panel">
 <div class="row"><h2>How many households need to pay?</h2><span class="muted" id="price"></span></div>
-<div class="legend"><span class="key">Expected use</span><span class="key alt">Full allowance</span></div>
+<div class="legend"><span class="key">Expected use</span><span class="key alt">Full use, up to 12 paid months</span></div>
 <svg id="curve" role="img" aria-label="Monthly operating result by number of paying households"></svg>
 <p id="curveInfo" class="muted"></p>
 <p id="decision" class="note"></p>
+<p id="requiredPaying" class="muted" style="margin-top:10px"></p>
 </div>
+<div class="panel">
+<h2>How much can we pay the bank provider?</h2>
+<p class="muted" style="margin-top:5px">Each limit holds the other rate fixed. Recalculate after changing either one.</p>
+<div class="insight">
+<div><small>Per billed login each month</small><b id="itemCeiling"></b><small id="itemRate"></small></div>
+<div><small>Per live balance request</small><b id="callCeiling"></b><small id="callRate"></small></div>
+</div>
+<p class="note" id="sponsorship"></p>
+</div>
+<div class="panel"><h2>How low can the annual price go?</h2>
+<p id="annualWindow" class="note"></p>
+<p class="muted" style="margin-top:10px">Holds demand, bank use and store mix fixed. Check renewal prices and available store price points separately. This estimate leaves the cash reserve and launch review open.</p></div>
+<div class="panel"><h2>Can we hold the price?</h2>
+<p class="muted" style="margin-top:6px">Monthly operating result at full use, with a shorter paid lifetime. Each row changes one assumption.</p>
+<div id="comparisons"></div></div>
 <div class="panel"><h2>What changes the result?</h2><div id="scenarios"></div>
-<p class="muted">Full allowance uses the lower monthly yield, the higher store fee and every included connection and refresh. Conversion and other inputs stay fixed.</p>
+<p class="muted">Full paid usage uses the lower monthly yield, the higher store fee and both billing ceilings. A separate test limits the paid lifetime to 12 months.</p>
 </div>
 <div class="panel"><h2>Where each month’s money goes</h2><div id="waterfall"></div>
 <p id="budget" class="note"></p></div>
