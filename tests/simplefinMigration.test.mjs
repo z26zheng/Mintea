@@ -318,6 +318,13 @@ test('SimpleFIN defers matching holds on the reader’s linked cards and recheck
       { line: 8, date, amount_cents: -9000, description: 'Dinner' },
       { line: 9, date, amount_cents: -1500, description: 'Bookshop' },
     ];
+    const legacyBatch = [
+      { line: 10, date, amount_cents: -1010, description: 'Fixture studio' },
+      { line: 11, date, amount_cents: -1110, description: 'Fixture grocer' },
+      { line: 12, date, amount_cents: -1210, description: 'Fixture cafe' },
+      { line: 13, date, amount_cents: -1310, description: 'Fixture theatre' },
+      { line: 14, date, amount_cents: -1410, description: 'Fixture clinic' },
+    ];
     const destinationFacts = { name: 'Manual card', owner_user_id: owner, household_id: home,
       visibility: 'private', type: 'credit', is_manual: true, plaid_item_id: null, plaid_account_id: null };
     await db.query(`select set_config('request.jwt.claim.sub',$1,false), set_config('request.jwt.claims',$2,false)`,
@@ -327,7 +334,7 @@ test('SimpleFIN defers matching holds on the reader’s linked cards and recheck
       try { return await work(); } finally { await db.exec('reset role'); }
     }
     const review = await asRole('service_role', async () => {
-      const postings = batch.map((row) => ({ ...row, posted: Date.parse(row.date) / 1000 + 25 * 3600,
+      const postings = [...batch, ...legacyBatch].map((row) => ({ ...row, posted: Date.parse(row.date) / 1000 + 25 * 3600,
         posting_digest: String(row.line).padStart(64, '0') }));
       const [{ status }] = await rows(db, 'select public.stage_simplefin_posting_reviews($1,$2,$3,$4,$5,$6,$7) as status',
         [owner, home, session, 'aal1', connection, 'Etc/GMT+12',
@@ -384,8 +391,32 @@ test('SimpleFIN defers matching holds on the reader’s linked cards and recheck
     assert.deepEqual(await rows(db, 'select amount_cents::int, date::text from transactions where id=$1', [cornerHold]),
       [{ amount_cents: -4318, date: '2026-12-10' }]);
 
+    // A zero authorization supersedes the old amount without changing the
+    // reader's ledger override or allowing an old replay to restore the hold.
     await db.query('select * from public.apply_plaid_transaction_sync($1,$2,$3,$4,now(),$5,$6,$7)',
-      [item, home, 'replay-cursor', 'settled-cursor', '[]', JSON.stringify([{
+      [item, home, 'replay-cursor', 'zero-cursor', '[]', JSON.stringify([{ ...pendingCorner, operation: 'modified', amount_cents: 0 }]), []]);
+    assert.deepEqual((await request()).pending_match_lines, [4, 5]);
+    assert.deepEqual(await rows(db, 'select amount_cents::int, date::text from transactions where id=$1', [cornerHold]),
+      [{ amount_cents: -4318, date: '2026-12-10' }]);
+    await db.query('select * from public.apply_plaid_transaction_sync($1,$2,$3,$4,now(),$5,$6,$7)',
+      [item, home, 'zero-cursor', 'nonzero-cursor', '[]', JSON.stringify([{ ...pendingCorner, operation: 'modified' }]), []]);
+    assert.deepEqual((await request()).pending_match_lines, [2, 4, 5]);
+
+    // Holds written before the observation migration may have an edited date
+    // and amount. Only the original authorization day is usable here.
+    await db.query(`insert into transactions (household_id,account_id,date,authorized_date,amount_cents,currency,
+      description,is_pending,plaid_transaction_id,date_overridden,amount_overridden)
+      values ($1,$2,$3,null,-1010,'CAD','Fixture studio',true,'legacy-both-no-day',true,true),
+        ($1,$2,$3,null,-1110,'CAD','Fixture grocer',true,'legacy-date-no-day',true,false),
+        ($1,$2,$3::date - 15,$3,-1199,'CAD','Fixture cafe',true,'legacy-both-known-day',true,true),
+        ($1,$2,$3::date - 15,$3::date - 1,-1310,'CAD','Fixture theatre',true,'legacy-date-known-day',true,false),
+        ($1,$2,$3,$3::date - 2,-1410,'CAD','Fixture clinic',true,'legacy-both-other-day',true,true)`, [home, linkedAccount, date]);
+    const legacy = await request(null, null, null, { display: legacyBatch });
+    assert.deepEqual(legacy.pending_match_lines, [12, 13]);
+    assert.deepEqual(legacy.new_lines, [10, 11, 14]);
+
+    await db.query('select * from public.apply_plaid_transaction_sync($1,$2,$3,$4,now(),$5,$6,$7)',
+      [item, home, 'nonzero-cursor', 'settled-cursor', '[]', JSON.stringify([{
         operation: 'added', plaid_transaction_id: 'corner-posting', pending_transaction_id: 'corner-hold',
         plaid_account_id: 'linked-card', date: '2026-12-24', authorized_date: '2026-12-20', amount_cents: -4317,
         currency: 'CAD', original_description: 'CORNER STORE 123456789', merchant_name: 'Corner Store', is_pending: false,

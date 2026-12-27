@@ -496,8 +496,11 @@ SimpleFIN defers possible matches to pending Plaid holds on compatible
 accounts you own. Mintea uses the hold amount and date received from the
 bank, so changes you make in Activity leave the overlap check intact. For
 an older edited hold with no bank amount saved, a matching bank payee and
-exact bank day can still defer the row. After the hold settles, refresh
-the preview to review the possible posted match before importing.
+exact bank day can still defer the row. For an older hold with an edited
+date, Mintea can still use its authorization date if the bank supplied one.
+A zero-amount authorization replaces the earlier hold amount. After the
+hold settles, refresh the preview to review the possible posted match
+before importing.
 
 After submitting one account, selecting another source from the same
 preview for that destination requires an extra confirmation before review.

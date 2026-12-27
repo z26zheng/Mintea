@@ -302,6 +302,7 @@ if (![bankQuery, bankEvidence, oldFacts, newFacts, holdRank, rankedHold, holdFil
   throw new Error('Could not identify the pending bank observations in the release migration.');
 }
 const pendingFactsApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${pendingFactsRelease}')`;
+const transactionRevisionDigest = migrationDigest('20261221005900_guard_split_child_revisions.sql', 'advance_transaction_revision');
 const pendingFactsWriterDigest = migrationDigest('20261222147000_preserve_plaid_transaction_observations.sql',
   'apply_plaid_transaction_delta_internal', 'public', (body) => body
     .replace('  before_revisions jsonb;', '  before_revisions jsonb;\n  before_pending_revisions jsonb;')
@@ -1101,10 +1102,32 @@ export const releasedSchemaSql = `
           and not exists (select 1 from (values ('anon'), ('authenticated'), ('service_role')) api(role)
             where has_function_privilege(api.role, rpc.oid, 'EXECUTE'))
       ) and exists (
+        select 1 from pg_catalog.pg_trigger revision_trigger
+        join pg_catalog.pg_proc revision_writer on revision_writer.oid = revision_trigger.tgfoid
+        where revision_trigger.tgrelid = 'public.transactions'::regclass
+          and revision_trigger.tgname = 'transactions_updated_at' and not revision_trigger.tgisinternal
+          and revision_trigger.tgenabled in ('O', 'A') and revision_trigger.tgtype = 19
+          and revision_trigger.tgattr = ''::int2vector and revision_trigger.tgnargs = 0 and revision_trigger.tgqual is null
+          and revision_writer.oid = to_regprocedure('public.advance_transaction_revision()')
+          and revision_writer.proconfig = array['search_path=""']
+          and encode(sha256(convert_to(replace(revision_writer.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${transactionRevisionDigest}'
+      ) and exists (
         select 1 from pg_catalog.pg_class relation
         where relation.oid = to_regclass('mintea_bank.pending_transaction_observations')
           and relation.relkind = 'r' and relation.relrowsecurity
           and not exists (select 1 from pg_catalog.pg_policy policy where policy.polrelid = relation.oid)
+          and not exists (
+            select 1 from (values ('transaction_id', 'public.transactions'::regclass), ('item_id', 'public.plaid_items'::regclass))
+              as required(column_name, parent)
+            where not exists (
+              select 1 from pg_catalog.pg_constraint fk
+              join pg_catalog.pg_attribute child_key on child_key.attrelid = relation.oid and child_key.attname = required.column_name
+              join pg_catalog.pg_attribute parent_key on parent_key.attrelid = required.parent and parent_key.attname = 'id'
+              where fk.conrelid = relation.oid and fk.confrelid = required.parent
+                and fk.conkey = array[child_key.attnum] and fk.confkey = array[parent_key.attnum]
+                and fk.contype = 'f' and fk.confdeltype = 'c' and fk.convalidated
+            )
+          )
           and not exists (select 1 from (values ('anon'), ('authenticated'), ('service_role')) api(role)
             where has_schema_privilege(api.role, relation.relnamespace, 'USAGE, CREATE')
               or has_table_privilege(api.role, relation.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')

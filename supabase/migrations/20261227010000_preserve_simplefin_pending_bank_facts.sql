@@ -62,7 +62,8 @@ $read_pending_revisions$;
     join public.transactions entry on entry.account_id = account.id and entry.household_id = account.household_id
       and entry.plaid_transaction_id = holds.plaid_transaction_id
     where entry.is_pending and entry.deleted_at is null and entry.parent_id is null
-      and holds.amount_cents <> 0 and holds.currency ~ '^[A-Z]{3}$' and isfinite(holds.bank_date)
+      -- A zero authorization supersedes an earlier nonzero observation.
+      and holds.amount_cents is not null and holds.currency ~ '^[A-Z]{3}$' and isfinite(holds.bank_date)
       and entry.updated_at is distinct from (before_pending_revisions->>entry.id::text)::timestamptz
     on conflict (transaction_id) do update set
       item_id = excluded.item_id, household_id = excluded.household_id, account_id = excluded.account_id,
@@ -83,9 +84,7 @@ $read_pending_revisions$;
 $write_pending_observations$;
   bank_query text := $bank_query$    select tx.id, facts.date, tx.authorized_date, facts.amount_cents, tx.is_pending,$bank_query$;
   bank_evidence text := $bank_evidence$    select tx.id, facts.date, tx.authorized_date, facts.amount_cents, tx.is_pending,
-      tx.amount_overridden and pending_observation.transaction_id is null
-        and (tx.authorized_date is not null or not tx.date_overridden) as legacy_amount_override,
-      case when not tx.date_overridden then tx.date end as legacy_bank_day,$bank_evidence$;
+      tx.amount_overridden and pending_observation.transaction_id is null as legacy_amount_override,$bank_evidence$;
   old_facts text := $old_facts$    cross join lateral (select coalesce(observation.posted_date, tx.date) as date,
       coalesce(observation.amount_cents, tx.amount_cents) as amount_cents,
       coalesce(observation.currency, tx.currency) as currency) facts$old_facts$;
@@ -94,7 +93,8 @@ $write_pending_observations$;
       and pending_observation.account_id = account.id and pending_observation.item_id = account.plaid_item_id
       and pending_observation.plaid_account_id = account.plaid_account_id
       and pending_observation.plaid_transaction_id = tx.plaid_transaction_id
-    cross join lateral (select coalesce(observation.posted_date, pending_observation.bank_date, tx.date) as date,
+    cross join lateral (select coalesce(observation.posted_date, pending_observation.bank_date,
+        case when not tx.date_overridden then tx.date end) as date,
       coalesce(observation.amount_cents, pending_observation.amount_cents, tx.amount_cents) as amount_cents,
       coalesce(observation.currency, pending_observation.currency, tx.currency) as currency) facts$new_facts$;
   hold_rank text := $hold_rank$      partition by bank.id order by (keys.amount_cents = bank.amount_cents) desc$hold_rank$;
@@ -103,7 +103,7 @@ $write_pending_observations$;
   verified_hold text := $verified_hold$    where bank.is_pending and (
       -- Older edited holds lack raw cents. Compare their original payee and
       -- exact bank day only. The edited amount cannot prove a better match.
-      (bank.legacy_amount_override and keys.date in (bank.legacy_bank_day, bank.authorized_date))
+      (bank.legacy_amount_override and keys.date in (bank.date, bank.authorized_date))
       or (not bank.legacy_amount_override and ($verified_hold$;
   hold_end text := $hold_end$        and (bank.date between keys.date - 1 and keys.date + 1 or bank.authorized_date between keys.date - 1 and keys.date + 1))
     )$hold_end$;

@@ -2133,6 +2133,13 @@ $$;
       'alter table mintea_bridge.linked_overlap_previews disable row level security',
       'grant select (amount_cents) on mintea_bank.pending_transaction_observations to authenticated',
       'alter table mintea_bank.pending_transaction_observations disable row level security',
+      'alter table public.transactions disable trigger transactions_updated_at',
+      `create or replace trigger transactions_updated_at before update on public.transactions
+        for each row when (false) execute function public.advance_transaction_revision()`,
+      ...[['transaction_id', 'public.transactions'], ['item_id', 'public.plaid_items']].map(([column, parent]) =>
+        `alter table mintea_bank.pending_transaction_observations
+          drop constraint pending_transaction_observations_${column}_fkey,
+          add constraint pending_transaction_observations_${column}_fkey foreign key (${column}) references ${parent}(id)`),
       `delete from supabase_migrations.schema_migrations where version = '${simplefinReceiptRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${simplefinRecheckRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${simplefinLedgerLockRelease}'`,
@@ -2145,6 +2152,10 @@ $$;
       `do $drift$ begin
         execute replace(pg_get_functiondef('${simplefinImportRpc}'::regprocedure),
           'order by tx.id for share of tx;', 'order by tx.id;');
+      end; $drift$`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${simplefinImportRpc}'::regprocedure),
+          'case when not tx.date_overridden then tx.date end', 'tx.date');
       end; $drift$`,
       `do $drift$ begin
         execute replace(pg_get_functiondef('${simplefinImportRpc}'::regprocedure),
