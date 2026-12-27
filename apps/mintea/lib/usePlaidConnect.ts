@@ -44,7 +44,7 @@ const confirmationRetryLimit = 2;
 const openConnectionCopy = 'Plaid Link could not open. Try again.';
 const verifyConnectionCopy = 'Could not verify this bank connection. Try again.';
 const checkConnectionCopy = 'Could not check the latest bank connection. Try again before connecting a bank.';
-const linkIssuanceReviewCopy = 'Could not confirm whether Plaid Link started. A live attempt may have used a household connection slot. Check Bank connections before starting again.';
+const linkIssuanceReviewCopy = 'Could not confirm this bank connection. A live attempt may have used a household connection slot. Check Bank connections before starting again.';
 const enrollmentPausedCopy = 'New live bank connections are paused.';
 const iosCallbackPath = '/link/ios';
 
@@ -101,6 +101,7 @@ type ConfirmationScope = {
   revision: number;
   expiresAt: number;
 };
+type LinkConfirmation = ConfirmationScope & { reviewRevision: number };
 type PendingConfirmation = ConfirmationScope & { publicToken: string; phoneNumber?: string; retries: number };
 type Authorize = (signal?: AbortSignal) => Promise<string>;
 type BeginOptions = Omit<LinkTokenOptions, 'iosRedirectUri' | 'webRedirectMode'> & {
@@ -490,18 +491,20 @@ export function usePlaidConnect(access?: AccountAccess | null) {
   const queryClient = useQueryClient();
   const setupRevision = useRef(0);
   const setupReview = useRef<PlaidExchangeReview | null>(null);
-  const setupConfirmation = useRef<ConfirmationScope | null>(null);
+  const setupConfirmation = useRef<LinkConfirmation | null>(null);
   const [status, setStatus] = useState<ConnectStatus>('idle');
   const [failure, setFailure] = useState<{ message: string; statementRecovery?: PlaidStatementRecovery } | null>(null);
   const [notice, setNotice] = useState<PlaidSyncNotice | null>(null);
   const readActiveToken = useActivePlaidToken(scope);
   const monitor = access?.monitor;
   const accessRevision = access?.revision;
-  const confirmationMatches = useCallback((context: ConfirmationScope) =>
+  const confirmationLoginMatches = useCallback((context: ConfirmationScope) =>
     isCurrentSession() && mfaStatus === 'ready' && context.login.userId === userId &&
       context.login.householdId === householdId && context.login.sessionId === loginId &&
-      context.monitor === monitor && monitor.getSnapshot().revision === context.revision &&
-      context.expiresAt > Date.now(), [householdId, isCurrentSession, loginId, mfaStatus, monitor, userId]);
+      context.monitor === monitor, [householdId, isCurrentSession, loginId, mfaStatus, monitor, userId]);
+  const confirmationMatches = useCallback((context: ConfirmationScope) =>
+    confirmationLoginMatches(context) && context.monitor.getSnapshot().revision === context.revision &&
+      context.expiresAt > Date.now(), [confirmationLoginMatches]);
   const confirmationIsCurrent = useCallback((context: ConfirmationScope) =>
     confirmationMatches(context) && context.monitor.getSnapshot().status === 'ready', [confirmationMatches]);
 
@@ -647,11 +650,12 @@ export function usePlaidConnect(access?: AccountAccess | null) {
         await onPrepared({ linkToken: link.linkToken, expiration: link.expiration, redirectUri }, isCurrent);
         requireCurrent();
       }
-      if (!itemId && !redirectRequested && userId && householdId && loginId && monitor && accessRevision !== undefined &&
+      if (!itemId && !redirectRequested && userId && householdId && loginId && monitor &&
+          accessRevision !== undefined && reviewRevision !== undefined &&
           typeof link.linkToken === 'string' && link.linkToken.startsWith('link-production-') &&
           typeof link.expiration === 'string') {
         const context = { login: { userId, householdId, sessionId: loginId }, monitor, revision: accessRevision,
-          expiresAt: Date.parse(link.expiration) };
+          expiresAt: Date.parse(link.expiration), reviewRevision };
         if (LINK_PLATFORM === 'web' ? confirmationIsCurrent(context) : confirmationMatches(context)) {
           setupConfirmation.current = context;
         }
@@ -719,6 +723,12 @@ export function usePlaidConnect(access?: AccountAccess | null) {
       }
     } catch (caught) {
       if (attempt) exchange?.settle(attempt, 'unconfirmed');
+      else if (verifyNativeAccess && started && setupRevision.current === revision && confirmationLoginMatches(started) &&
+          started.monitor.lastVerifiedHousehold() === started.login.householdId) {
+        // Link already used a reservation. Reviewing the original household's
+        // connections requires no public token and survives an expired retry.
+        exchange?.requireIssuanceReview(started.reviewRevision);
+      }
       setStatus('error');
       setFailure({ message: caught instanceof Error ? caught.message : 'Could not verify this bank connection.' });
       return null;
@@ -847,7 +857,8 @@ export function usePlaidConnect(access?: AccountAccess | null) {
     if (attempt) exchange?.settle(attempt);
     setStatus('done');
     return result;
-  }, [client, confirmationIsCurrent, confirmationMatches, exchange, householdId, isCurrentSession, queryClient, readActiveToken, sessionScope, userId]);
+  }, [client, confirmationIsCurrent, confirmationLoginMatches, confirmationMatches, exchange, householdId, isCurrentSession,
+    queryClient, readActiveToken, sessionScope, userId]);
 
   const isBusy = status === 'creating-token' || status === 'awaiting-user' ||
     status === 'exchanging' || status === 'syncing';
