@@ -437,8 +437,9 @@ export async function ready(env, request, callbacks) {{
     def test_backend_probe_checks_native_bank_returns_and_revision_on_the_plaid_worker(self):
         fixture = """
 import assert from 'node:assert/strict';
-import { clientFunctions, origin, release } from './scripts/verify-production-readiness.mjs';
+import { clientFunctions, connectFunctions, origin, release } from './scripts/verify-production-readiness.mjs';
 const seen = new Set();
+const probes = [];
 let releaseChecks = 0;
 globalThis.fetch = async (input, options) => {
   const url = new URL(input);
@@ -450,10 +451,22 @@ globalThis.fetch = async (input, options) => {
     releaseChecks++;
     return Response.json(expected);
   }
+  const worker = url.pathname.split('/').at(-1);
+  if (options.method === 'POST') {
+    assert.ok(connectFunctions.includes(worker));
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.body, '{}');
+    const auth = options.headers.authorization;
+    if (auth !== undefined) {
+      assert.equal(worker, 'connect-billing-webhook');
+      assert.equal(auth, 'Bearer mintea-release-probe-invalid');
+    }
+    probes.push(worker);
+    return new Response(null, { status: 401 });
+  }
   assert.equal(options.method, 'OPTIONS');
   assert.equal(options.headers, undefined);
   assert.equal(options.body, undefined);
-  const worker = url.pathname.split('/').at(-1);
   seen.add(worker);
   const revision = worker === process.env.FIXTURE_STALE_WORKER ? release : expected;
   const headers = new Headers({ 'x-mintea-release': revision });
@@ -465,6 +478,7 @@ globalThis.fetch = async (input, options) => {
 process.on('exit', () => {
   assert.equal(releaseChecks, process.env.FIXTURE_STATUS === '0' ? 2 : 1);
   assert.deepEqual(seen, new Set(clientFunctions));
+  assert.deepEqual(probes.sort(), [...connectFunctions, 'connect-billing-webhook'].sort());
 });
 """
         project = json.loads((ROOT / "scripts/production-supabase.json").read_text())["projectRef"]
