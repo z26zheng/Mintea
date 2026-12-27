@@ -103,6 +103,30 @@ again because the stored outcomes look the same. The transfer stays settled
 and the schedule stays in its prior state. The worker never resends a
 transfer for this check.
 
+## Customer notices
+
+The [financial notice rehearsal](FINANCIAL_NOTICES.md) takes an ordered history
+of verified savings transitions for one authorized owner. Use local numeric
+aliases for a mandate and each debit. Keep account details, provider
+references, amounts, identities and delivery addresses in the private evidence.
+The message directs the owner to signed-in transfer activity.
+
+| Notice | Private evidence to verify |
+|---|---|
+| Consent confirmation | The `activated` rule event, its matching mandate and terms version, and the owner's recorded acceptance. A draft preview or successful bank enrollment is insufficient. |
+| Scheduled debit or change | The active rule and exact revision, the authorized amount and funding scope, and the projected `(rule_id, due_on)` in the rule's time zone. The worker creates occurrence rows on the due date, so project the debit from the confirmed schedule before then. A resumed or replaced schedule must preserve the old cutoff and use the revised debit date. Check the required lead time against the earliest authorized execution. |
+| Pause, cancellation or withdrawal | A matching `paused` or `revoked` rule event, or recorded enrollment revocation for the exact owner and funding scope. These stop future authorization. A debit already authorized for submission can still settle or return. |
+| Settlement | An authorized occurrence with status `settled`, verified debit identity, evidence of both linked legs and no unresolved review. A submission, pending credit or inconclusive lookup leaves settlement unconfirmed. |
+| Skipped or failed | A due occurrence skipped for reserve, availability or another unresolved transfer, or a definitive authorized occurrence with status `failed`. An ambiguous response keeps reconciliation open and cannot create a failure notice. |
+| Return or reversal | A terminal `returned` record with verified debit identity. After credit evidence, require the matching operator recovery entry confirming the return, including when the transfer previously settled. A contradiction under review cannot confirm a return. |
+
+Stop an outstanding advance notice at the first superseding transition,
+including pause, revocation, replacement or authorization for submission.
+Occurrence rows retain current status rather than a complete transition
+history. Live readiness requires durable evidence of each obligation,
+approved lead times and disclosures, the designated sender and delivery proof.
+The offline rehearsal records no sends.
+
 ## Execution and recovery
 
 - A scheduler calls the `savings-transfer-worker` Edge Function with an
