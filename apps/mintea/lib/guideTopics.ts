@@ -120,10 +120,12 @@ const help: readonly GuideTopic[] = [
   {
     id: 'bank-return', group: 'Accounts and activity', title: 'What if bank sign-in was interrupted?',
     aliases: 'plaid timed out stuck stalled failed expired authorization connection lost duplicate connections returning',
-    exactAliases: ['different bank', 'check bank connections', 'lost bank connection'],
+    exactAliases: ['different bank', 'check bank connections', 'lost bank connection', 'retry this bank connection', 'waiting for plaid'],
     paragraphs: [
       'Choose Review bank connections or open Settings → Banks → Bank connections. Choose Check bank connections and look for the bank in your list. An earlier attempt can still finish after you check. If the bank appears, check its sync status before trying again.',
+      'If you see Retry this bank connection, keep Mintea open and use it to finish the same sign-in. You can retry up to twice within two minutes of finishing at the bank. If the button disappears, check your saved connections first.',
       'Use Continue to connect a different bank only for a different institution. Connecting the same bank twice can create duplicate accounts.',
+      'In a limited pilot, an unfinished sign-in can still count toward your bank limit. It can also delay leaving a Family or deleting your account. If the review stays open, contact support without sending bank details or codes.',
       'If your bank is unavailable, choose Import statements. Match the file to the existing account and review possible duplicates. Add a manual account only if you don’t have a matching account.',
     ], command: 'bank-settings',
   },
@@ -534,6 +536,8 @@ const privacy: readonly GuideTopic[] = [
     aliases: 'retention retained logs backups backup storage copies after deletion',
     paragraphs: [
       'Mintea keeps records you save for ongoing use, such as transactions and receipt files, in your account. How removal works depends on the record. The account deletion review tells you what Mintea will remove from its active systems and what the Family will keep.',
+      'If your household joins a bank connection pilot, Mintea keeps limited records of connection attempts and removals to track provider charges, even after account deletion. These can include a household ID, a reference to the connection, counts, dates and confirmation status. They contain no bank passwords, balances or transactions. In some pilots, Mintea keeps temporary references to you, your sign-in and the bank request, its expiry and any confirmation of cleanup. It uses these to verify the bank’s reply and removes them after resolving open requests and reviewing the billing period.',
+      'When Plaid confirmation is delayed, Mintea can hold a temporary bank authorization and any phone label in memory for up to two minutes so you can retry the same connection. It does not save this retry information to device storage.',
       'Service logs and backups may retain information after it is removed from your account. Copies you downloaded or shared can remain where you saved or sent them. Outside services handle their own records under their policies. Use the Privacy contact for questions about retention or your personal data.',
     ],
   },

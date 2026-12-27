@@ -11,11 +11,13 @@ import {
 import {
   createLinkToken,
   EdgeFunctionResponseError,
+  EdgeFunctionTransportError,
   exchangePublicToken,
   fetchPlaidExchangeStatus,
   finishSavedPlaidAuthorization,
   plaidConnectionRefreshFeedback,
   profileQuery,
+  queryKeys,
   reviewSavedPlaidAuthorization,
   syncPlaidItem,
   type ExchangeResponse,
@@ -30,21 +32,34 @@ import {
 import type { useAccountAccess } from './accountAccessBoundary';
 import { useAuth } from './auth';
 import { localSessionId } from './authSession';
-import { withRequestDeadline } from './requestDeadline';
+import { RequestDeadlineError, withRequestDeadline } from './requestDeadline';
 import { httpsSiteOrigin, legacyMinteaOrigin } from './siteUrl.js';
 
 const LINK_PLATFORM: PlaidLinkPlatform =
   Platform.OS === 'ios' || Platform.OS === 'android' ? Platform.OS : 'web';
 const PLAID_COMPLETION_REQUEST_MS = 45_000;
+const confirmationRetryWindowMs = 120_000;
+const confirmationRetryLimit = 2;
 const openConnectionCopy = 'Plaid Link could not open. Try again.';
 const verifyConnectionCopy = 'Could not verify this bank connection. Try again.';
 const checkConnectionCopy = 'Could not check the latest bank connection. Try again before connecting a bank.';
+const linkIssuanceReviewCopy = 'Could not confirm whether Plaid Link started. A live attempt may have used a household connection slot. Check Bank connections before starting again.';
 const enrollmentPausedCopy = 'New live bank connections are paused.';
 const iosCallbackPath = '/link/ios';
 
 function isEnrollmentPause(error: unknown) {
   return error instanceof EdgeFunctionResponseError && error.status === 503 &&
     error.code === 'PLAID_PRODUCTION_ENROLLMENT_PAUSED';
+}
+
+function isReplyUnconfirmed(error: unknown) {
+  return error instanceof EdgeFunctionTransportError || error instanceof RequestDeadlineError;
+}
+
+function permitsExactLinkRetry(error: unknown) {
+  return isReplyUnconfirmed(error) || isEnrollmentPause(error) ||
+    (error instanceof EdgeFunctionResponseError && error.status === 409 &&
+      (error.code === 'PLAID_LINK_CONFIRMATION_PENDING' || error.code === 'PLAID_LINK_EXCHANGE_BUSY'));
 }
 
 function builtInIosRedirectUri(): string | null {
@@ -63,6 +78,7 @@ export type ConnectStatus =
   | 'idle'
   | 'creating-token'
   | 'awaiting-user'
+  | 'awaiting-confirmation'
   | 'exchanging'
   | 'syncing'
   | 'done'
@@ -77,6 +93,14 @@ type ConnectionFeedback = PlaidBalanceRefreshState & {
 };
 
 type PlaidLoginScope = { userId: string; householdId: string; sessionId: string };
+type AccountAccess = NonNullable<ReturnType<typeof useAccountAccess>>;
+type ConfirmationScope = {
+  login: PlaidLoginScope;
+  monitor: AccountAccess['monitor'];
+  revision: number;
+  expiresAt: number;
+};
+type PendingConfirmation = ConfirmationScope & { publicToken: string; phoneNumber?: string; retries: number };
 type Authorize = (signal?: AbortSignal) => Promise<string>;
 type BeginOptions = Omit<LinkTokenOptions, 'iosRedirectUri' | 'webRedirectMode'> & {
   onPrepared?: (
@@ -95,7 +119,7 @@ function usePlaidScope() {
 }
 
 export type PlaidExchangeReview = Readonly<{
-  phase: 'exchanging' | 'recovering' | 'pending' | 'unconfirmed' | 'saved';
+  phase: 'exchanging' | 'recovering' | 'awaiting-confirmation' | 'link-issuance-review' | 'pending' | 'unconfirmed' | 'saved';
   differentBank?: 'pending' | 'uncertain';
 }>;
 
@@ -107,6 +131,11 @@ function createExchangeReview() {
   let current: PlaidExchangeReview | null = null;
   let prior: PlaidExchangeReview | null = null;
   let enrollmentPaused = false;
+  // The credential stays private to the in-memory store. No status read
+  // dispatches it. Each explicit retry must recheck the exact server receipt.
+  let confirmation: PendingConfirmation | null = null;
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+  let unsubscribeAccess: (() => void) | undefined;
   let revision = 0;
   const listeners = new Set<() => void>();
   function publish(next: PlaidExchangeReview | null) {
@@ -114,8 +143,24 @@ function createExchangeReview() {
     revision++;
     listeners.forEach((listener) => listener());
   }
+  function clearConfirmation() {
+    confirmation = null;
+    if (expiryTimer !== undefined) clearTimeout(expiryTimer);
+    expiryTimer = undefined;
+    unsubscribeAccess?.();
+    unsubscribeAccess = undefined;
+  }
+  function expireConfirmation() {
+    clearConfirmation();
+    prior = null;
+    publish({ phase: 'unconfirmed' });
+  }
   function observe(expected: PlaidExchangeReview | null, outcome: PlaidExchangeStatus) {
     if (current !== expected || plaidExchangeReviewBusy(current)) return undefined;
+    if (current?.phase === 'awaiting-confirmation' || current?.phase === 'link-issuance-review') {
+      // A household status cannot settle this exact attempt or reveal whether it used a slot.
+      return current;
+    }
     const phase = outcome === 'pending' ? 'pending' : outcome === 'uncertain' || current?.phase === 'pending'
       ? 'unconfirmed' : current?.phase;
     if (phase && (phase !== current?.phase || current.differentBank)) publish({ phase });
@@ -127,10 +172,15 @@ function createExchangeReview() {
     pauseEnrollment() {
       if (enrollmentPaused) return;
       enrollmentPaused = true;
-      // Retire prepared new Link attempts without changing the exchange review.
+      // Suppress new Links. The original token can still check its receipt.
       publish(current);
     },
     getRevision: () => revision,
+    requireIssuanceReview(expectedRevision: number | undefined) {
+      if (revision !== expectedRevision || plaidExchangeReviewBusy(current) || current?.phase === 'awaiting-confirmation') return false;
+      publish({ phase: 'link-issuance-review' });
+      return true;
+    },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
@@ -145,7 +195,8 @@ function createExchangeReview() {
       return { review: reviewed };
     },
     begin(expected: PlaidExchangeReview | null, phase: 'exchanging' | 'recovering' = 'exchanging') {
-      if (current !== expected || plaidExchangeReviewBusy(current)) return null;
+      if (current !== expected || plaidExchangeReviewBusy(current) ||
+        current?.phase === 'awaiting-confirmation' || current?.phase === 'link-issuance-review') return null;
       prior = current;
       const attempt = { phase } as const;
       publish(attempt);
@@ -157,8 +208,37 @@ function createExchangeReview() {
       prior = null;
       publish(phase ? { phase } : previous);
     },
+    defer(attempt: PlaidExchangeReview, pending: PendingConfirmation) {
+      if (current !== attempt || pending.retries <= 0 || pending.expiresAt <= Date.now()) return false;
+      clearConfirmation();
+      confirmation = pending;
+      unsubscribeAccess = pending.monitor.subscribe(() => {
+        if (confirmation === pending && pending.monitor.getSnapshot().revision !== pending.revision) expireConfirmation();
+      });
+      expiryTimer = setTimeout(() => {
+        if (confirmation === pending) expireConfirmation();
+      }, pending.expiresAt - Date.now());
+      publish({ phase: 'awaiting-confirmation' });
+      return true;
+    },
+    retry(expected: PlaidExchangeReview) {
+      if (current !== expected || current.phase !== 'awaiting-confirmation' || !confirmation) return null;
+      if (confirmation.expiresAt <= Date.now()) {
+        expireConfirmation();
+        return null;
+      }
+      const pending = { ...confirmation, retries: confirmation.retries - 1 };
+      clearConfirmation();
+      const attempt = { phase: 'exchanging' } as const;
+      publish(attempt);
+      return { pending, attempt };
+    },
     acknowledge(review: PlaidExchangeReview, outcome: PlaidExchangeStatus) {
-      if (current !== review || plaidExchangeReviewBusy(review)) return;
+      if (current !== review || plaidExchangeReviewBusy(review) || review.phase === 'awaiting-confirmation') return;
+      if (review.phase === 'link-issuance-review' && outcome !== 'none') {
+        publish({ phase: outcome === 'pending' ? 'pending' : 'unconfirmed', differentBank: outcome });
+        return;
+      }
       publish(outcome === 'none' ? null : { phase: review.phase, differentBank: outcome });
     },
   };
@@ -341,21 +421,32 @@ function useActivePlaidToken({ client, userId, householdId, loginId, isCurrentSe
  * Obtain a Link token, connect or re-authenticate the bank, and import what is
  * available. A failed first import leaves a successfully connected Item intact.
  */
-export function usePlaidConnect() {
+export function usePlaidConnect(access?: AccountAccess | null) {
   const scope = usePlaidScope();
-  const { client, sessionScope, userId, householdId, isCurrentSession, mfaStatus, scopeReady, loadingHousehold } = scope;
+  const { client, sessionScope, userId, householdId, loginId, isCurrentSession, mfaStatus, scopeReady, loadingHousehold } = scope;
   const { review, enrollmentPaused, store: exchange } = useExchangeReview(sessionScope, userId, householdId);
   const queryClient = useQueryClient();
   const setupRevision = useRef(0);
   const setupReview = useRef<PlaidExchangeReview | null>(null);
+  const setupConfirmation = useRef<ConfirmationScope | null>(null);
   const [status, setStatus] = useState<ConnectStatus>('idle');
   const [failure, setFailure] = useState<{ message: string; statementRecovery?: PlaidStatementRecovery } | null>(null);
   const [notice, setNotice] = useState<PlaidSyncNotice | null>(null);
   const readActiveToken = useActivePlaidToken(scope);
+  const monitor = access?.monitor;
+  const accessRevision = access?.revision;
+  const confirmationIsCurrent = useCallback((context: ConfirmationScope) => {
+    const latest = monitor?.getSnapshot();
+    return isCurrentSession() && mfaStatus === 'ready' && context.login.userId === userId &&
+      context.login.householdId === householdId && context.login.sessionId === loginId &&
+      context.monitor === monitor && latest?.status === 'ready' && latest.revision === context.revision &&
+      context.expiresAt > Date.now();
+  }, [householdId, isCurrentSession, loginId, mfaStatus, monitor, userId]);
 
   const reset = useCallback(() => {
     setupRevision.current++;
     setupReview.current = null;
+    setupConfirmation.current = null;
     setStatus('idle');
     setFailure(null);
     setNotice(null);
@@ -364,6 +455,7 @@ export function usePlaidConnect() {
   const failToOpen = useCallback((message = openConnectionCopy, statementRecovery?: PlaidStatementRecovery) => {
     setupRevision.current++;
     setupReview.current = null;
+    setupConfirmation.current = null;
     setStatus('error');
     setFailure({ message, statementRecovery });
   }, []);
@@ -374,6 +466,7 @@ export function usePlaidConnect() {
     let reviewRevision = exchange?.getRevision();
     const revision = ++setupRevision.current;
     setupReview.current = null;
+    setupConfirmation.current = null;
     setFailure(null);
     setNotice(null);
     if (!scopeReady) {
@@ -430,14 +523,41 @@ export function usePlaidConnect() {
         // Later transitions invalidate this preparation even if review settles back.
         reviewRevision = exchange?.getRevision();
       }
-      const link = await withRequestDeadline((signal) => createLinkToken(client, {
-        ...(itemId !== undefined ? { itemId } : {}),
-        ...(phoneNumber !== undefined ? { phoneNumber } : {}),
-        ...(redirectUri !== undefined ? { redirectUri } : {}),
-        platform: LINK_PLATFORM,
-        ...(iosRedirectUri !== undefined ? { iosRedirectUri } : {}),
-        ...(webRedirectMode ? { webRedirectMode } : {}),
-      }, accessToken, signal), openConnectionCopy);
+      let link;
+      try {
+        link = await withRequestDeadline((signal) => createLinkToken(client, {
+          ...(itemId !== undefined ? { itemId } : {}),
+          ...(phoneNumber !== undefined ? { phoneNumber } : {}),
+          ...(redirectUri !== undefined ? { redirectUri } : {}),
+          platform: LINK_PLATFORM,
+          ...(iosRedirectUri !== undefined ? { iosRedirectUri } : {}),
+          ...(webRedirectMode ? { webRedirectMode } : {}),
+        }, accessToken, signal), openConnectionCopy);
+      } catch (error) {
+        // Only failures from the issuance call can hide a committed reservation.
+        // The explicit web redirect is Sandbox-only. Ordinary Link may be live.
+        const sameReader = () => {
+          const access = monitor?.getSnapshot();
+          return isCurrentSession() && mfaStatus === 'ready' &&
+            (!access || (access.status === 'ready' && access.revision === accessRevision)) &&
+            reviewRevision === exchange?.getRevision();
+        };
+        if (!itemId && !redirectRequested && accessToken && householdId && exchange && isReplyUnconfirmed(error) && sameReader()) {
+          // Check the reader's household only on this error path. During an
+          // outage leave the environment uncertain and protect the possible slot.
+          const environment = await withRequestDeadline(async (signal) => {
+            const { data, error } = await client.from('households').select('plaid_environment').eq('id', householdId)
+              .setHeader('Authorization', `Bearer ${accessToken}`).abortSignal(signal).maybeSingle()
+              .overrideTypes<{ plaid_environment: string }, { merge: false }>();
+            return error ? null : data?.plaid_environment;
+          }, checkConnectionCopy, 2_000).catch(() => null);
+          if (environment !== 'sandbox' && sameReader() && exchange.requireIssuanceReview(reviewRevision)) {
+            if (revision === setupRevision.current) failToOpen(linkIssuanceReviewCopy);
+            return null;
+          }
+        }
+        throw error;
+      }
       requireCurrent();
       if (iosRedirectUri !== undefined && (
         !Object.hasOwn(link, 'iosRedirectUri') || link.iosRedirectUri !== iosRedirectUri ||
@@ -465,6 +585,13 @@ export function usePlaidConnect() {
         await onPrepared({ linkToken: link.linkToken, expiration: link.expiration, redirectUri }, isCurrent);
         requireCurrent();
       }
+      if (!itemId && !redirectRequested && userId && householdId && loginId && monitor && accessRevision !== undefined &&
+          typeof link.linkToken === 'string' && link.linkToken.startsWith('link-production-') &&
+          typeof link.expiration === 'string') {
+        const context = { login: { userId, householdId, sessionId: loginId }, monitor, revision: accessRevision,
+          expiresAt: Date.parse(link.expiration) };
+        if (confirmationIsCurrent(context)) setupConfirmation.current = context;
+      }
       setStatus('awaiting-user');
       return link.linkToken;
     } catch (error) {
@@ -483,31 +610,56 @@ export function usePlaidConnect() {
       } else if (revision === setupRevision.current) failToOpen();
       return null;
     }
-  }, [client, exchange, failToOpen, isCurrentSession, mfaStatus, readActiveToken, reset, scopeReady]);
+  }, [accessRevision, client, confirmationIsCurrent, exchange, failToOpen, householdId, isCurrentSession, loginId,
+    mfaStatus, monitor, readActiveToken, reset, scopeReady, userId]);
 
   const complete = useCallback(async (
     publicToken: string | null,
     options: { itemId?: string; phoneNumber?: string } = {},
     authorize?: Authorize,
+    retry?: { expected: PlaidExchangeReview; maySend: () => boolean },
   ) => {
+    const resumed = retry?.maySend() ? exchange?.retry(retry.expected) : null;
+    if (retry && !resumed) return null;
+    // Link must still be current at SDK success. The returned public token
+    // then has its own lifetime. Start the shorter in-memory retry deadline
+    // now, so time spent awaiting the worker counts and retries cannot extend it.
+    const started = setupConfirmation.current;
+    const prepared = resumed?.pending ?? (started && confirmationIsCurrent(started)
+      ? { ...started, expiresAt: Date.now() + confirmationRetryWindowMs }
+      : null);
+    setupConfirmation.current = null;
+    const retryReady = () => Boolean(resumed && retry?.maySend() && confirmationIsCurrent(resumed.pending));
+    let attempt: PlaidExchangeReview | null = resumed?.attempt ?? null;
+    if (resumed) {
+      publicToken = resumed.pending.publicToken;
+      options = { phoneNumber: resumed.pending.phoneNumber };
+      authorize = async (signal) => {
+        if (!retryReady()) throw new Error('This bank connection review ended. Check Bank connections.');
+        const token = await readActiveToken(true, resumed.pending.login, signal);
+        if (!retryReady()) throw new Error('This bank connection review ended. Check Bank connections.');
+        return token;
+      };
+    }
     let accessToken: string | undefined;
     try {
       if (!isCurrentSession()) throw new Error('Your sign-in changed. Start a new bank connection.');
       accessToken = authorize ? await withRequestDeadline(authorize, verifyConnectionCopy) : undefined;
       if (!isCurrentSession()) throw new Error('Your sign-in changed. Start a new bank connection.');
     } catch (caught) {
+      if (attempt) exchange?.settle(attempt, 'unconfirmed');
       setStatus('error');
       setFailure({ message: caught instanceof Error ? caught.message : 'Could not verify this bank connection.' });
       return null;
     }
     let result: ExchangeResponse;
-    let attempt: PlaidExchangeReview | null = null;
     if (options.itemId) {
       // Plaid update mode uses the existing access token. It can return null
       // instead of a public token, and no second exchange is needed.
       result = { itemId: options.itemId, institutionName: null, accountsLinked: 0 };
     } else {
-      if (exchange?.isEnrollmentPaused()) {
+      if (!resumed && !prepared && exchange?.isEnrollmentPaused()) {
+        if (attempt) exchange.settle(attempt, 'unconfirmed');
         setStatus('idle');
         return null;
       }
@@ -516,20 +668,44 @@ export function usePlaidConnect() {
         setFailure({ message: 'Plaid did not finish connecting this bank. Try again.' });
         return null;
       }
-      attempt = exchange?.begin(setupReview.current) ?? null;
+      attempt = attempt ?? exchange?.begin(setupReview.current) ?? null;
       setupReview.current = null;
       if (!attempt) {
         setStatus('idle');
         return null;
       }
+      const token = publicToken;
+      const activeAttempt = attempt;
+      const deferRetry = () => {
+        if (!prepared || !confirmationIsCurrent(prepared) || !exchange?.defer(activeAttempt, {
+          ...prepared, publicToken: token, phoneNumber: options.phoneNumber,
+          retries: resumed?.pending.retries ?? confirmationRetryLimit,
+        })) return false;
+        setStatus('awaiting-confirmation');
+        return true;
+      };
+      if (!resumed && exchange?.isEnrollmentPaused()) {
+        if (!deferRetry()) exchange.settle(activeAttempt, 'unconfirmed');
+        return null;
+      }
       setStatus('exchanging');
       try {
-        result = await withRequestDeadline((signal) => exchangePublicToken(client, {
-          publicToken,
-          ...(options.phoneNumber ? { phoneNumber: options.phoneNumber } : {}),
-        }, accessToken, signal), 'Could not confirm the Plaid exchange.', PLAID_COMPLETION_REQUEST_MS);
+        result = await withRequestDeadline((signal) => {
+          if (resumed && !retryReady()) throw new Error('This bank connection review ended. Check Bank connections.');
+          return exchangePublicToken(client, {
+            ...(resumed ? { action: 'continue-link' } : {}),
+            publicToken: token,
+            ...(options.phoneNumber ? { phoneNumber: options.phoneNumber } : {}),
+          }, accessToken, signal);
+        }, 'Could not confirm the Plaid exchange.', resumed
+          ? Math.min(PLAID_COMPLETION_REQUEST_MS, Math.max(0, resumed.pending.expiresAt - Date.now()))
+          : PLAID_COMPLETION_REQUEST_MS);
         if (typeof result?.itemId !== 'string' || !result.itemId) throw new Error('Plaid exchange returned no connection.');
       } catch (error) {
+        if (permitsExactLinkRetry(error) && prepared && confirmationIsCurrent(prepared)) {
+          if (isEnrollmentPause(error) && exchange?.read() === attempt) exchange.pauseEnrollment();
+          if (deferRetry()) return null;
+        }
         if (isEnrollmentPause(error) && isCurrentSession()) {
           try {
             await withRequestDeadline(authorize ?? ((signal) => readActiveToken(true, undefined, signal)), verifyConnectionCopy);
@@ -542,7 +718,7 @@ export function usePlaidConnect() {
       }
     }
 
-    setStatus('syncing');
+    if (!resumed) setStatus('syncing');
     if (authorize && !options.itemId) {
       try {
         accessToken = await withRequestDeadline(authorize, verifyConnectionCopy);
@@ -552,6 +728,20 @@ export function usePlaidConnect() {
         setStatus('error');
         return null;
       }
+    }
+    if (resumed) {
+      // Explicit recovery only finishes the local attachment. Loading bank
+      // data from Plaid remains a separate Refresh action in Connections.
+      await withRequestDeadline(() => queryClient.invalidateQueries({ queryKey: queryKeys.plaidItems }),
+        'Bank connections are still refreshing.').catch(() => {});
+      if (!retryReady()) {
+        if (attempt) exchange?.settle(attempt, 'saved');
+        setStatus('idle');
+        return null;
+      }
+      if (attempt) exchange?.settle(attempt);
+      setStatus('done');
+      return result;
     }
     // Link setup already obtained cached amounts. This sync finishes bringing
     // in transactions; reconnects also verify renewed consent.
@@ -583,13 +773,16 @@ export function usePlaidConnect() {
     if (attempt) exchange?.settle(attempt);
     setStatus('done');
     return result;
-  }, [client, exchange, householdId, isCurrentSession, queryClient, readActiveToken, sessionScope, userId]);
+  }, [client, confirmationIsCurrent, exchange, householdId, isCurrentSession, queryClient, readActiveToken, sessionScope, userId]);
 
   const isBusy = status === 'creating-token' || status === 'awaiting-user' ||
     status === 'exchanging' || status === 'syncing';
 
   const reviewConnections = Boolean(review && !plaidExchangeReviewBusy(review));
-  const error = review?.phase === 'pending' ? 'A bank connection may still be finishing. Check Bank connections before trying again.'
+  const error = review?.phase === 'link-issuance-review' ? linkIssuanceReviewCopy
+    : review?.phase === 'awaiting-confirmation'
+    ? 'This bank connection is unconfirmed. You can retry the same connection from Bank connections.'
+    : review?.phase === 'pending' ? 'A bank connection may still be finishing. Check Bank connections before trying again.'
     : review?.phase === 'saved' ? 'The bank connection was saved. Review Bank connections and retry sync there.'
       : enrollmentPaused ? enrollmentPausedCopy
         : review?.phase === 'unconfirmed' ? 'Could not confirm whether this bank connection was saved.'
@@ -601,5 +794,7 @@ export function usePlaidConnect() {
       const pending = exchange?.read();
       return !exchange?.isEnrollmentPaused() && (!pending || Boolean(pending.differentBank));
     }, connectionSaved: status === 'done', notice, isBusy,
-    begin, complete, reset, failToOpen, readActiveToken, householdId, loadingHousehold };
+    begin, complete, retryConfirmation: (expected: PlaidExchangeReview, maySend: () => boolean) =>
+      complete(null, {}, undefined, { expected, maySend }),
+    reset, failToOpen, readActiveToken, householdId, loadingHousehold };
 }

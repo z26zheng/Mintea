@@ -1,11 +1,27 @@
 import { HttpError } from '../_shared/http.ts';
-import { PlaidApiError, preparePlaidRequest } from '../_shared/plaid.ts';
-import { permitsNewPlaidEnrollment, PlaidEnrollmentPaused } from '../_shared/plaidEnrollment.ts';
+import { PlaidApiError, PlaidDispatchWindowClosed, preparePlaidRequest } from '../_shared/plaid.ts';
+import { permitsNewPlaidEnrollment, plaidDispatchBefore, PlaidEnrollmentPaused } from '../_shared/plaidEnrollment.ts';
 import type { PlaidEnvironment } from '../_shared/plaidEnvironment.ts';
 import type { SupabaseClient } from '../_shared/supabase.ts';
 import { persistExchangedGrant, type ProviderGrant } from './persist.ts';
 
 type Claim = { phase: string; claim_id: string | null };
+export class PlaidLinkConfirmationPending extends HttpError {
+  readonly code = 'PLAID_LINK_CONFIRMATION_PENDING';
+
+  constructor() {
+    super(409, 'Still waiting for Plaid to confirm this connection. Retry from Bank connections.');
+  }
+}
+
+export class PlaidLinkExchangeBusy extends HttpError {
+  readonly code = 'PLAID_LINK_EXCHANGE_BUSY';
+
+  constructor() {
+    super(409, 'This bank is already being linked. Check Bank connections before retrying.');
+  }
+}
+
 export type ExchangeScope = {
   p_owner_id: string;
   p_household_id: string;
@@ -28,8 +44,12 @@ function providerRejectedBeforeExchange(error: unknown): boolean {
 
 export async function beginOrResumeExchange(
   admin: SupabaseClient, scope: ExchangeScope, publicToken: string, signal: AbortSignal,
-  prepare = preparePlaidRequest<ProviderGrant>,
-  permitsEnrollment = permitsNewPlaidEnrollment,
+  {
+    checkOnce = false,
+    prepare = preparePlaidRequest<ProviderGrant>,
+    permitsEnrollment = permitsNewPlaidEnrollment,
+    waitForConfirmation = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)),
+  } = {},
 ) {
   const prepareDispatch = () => prepare('/item/public_token/exchange', { public_token: publicToken }, scope.p_environment);
   let dispatch: ReturnType<typeof prepare> | undefined;
@@ -51,14 +71,38 @@ export async function beginOrResumeExchange(
   const { data: initial, error: claimError } = await admin.rpc('begin_plaid_exchange', args).single<Claim>();
   if (claimError || !initial) throw new HttpError(409, 'Could not start linking this bank in your current household.');
   let claim = initial;
+  let dispatchBefore: number | undefined;
   if (scope.p_environment === 'production' && initial.phase === 'fresh') {
-    if (signal.aborted) throw stopped();
-    if (!permitsEnrollment(scope.p_environment, scope.p_owner_id)) throw new PlaidEnrollmentPaused();
-    const { data: reserved, error } = await admin.rpc('claim_plaid_pilot_exchange', args).single<Claim>();
-    if (error || !reserved || reserved.phase === 'paused') throw new PlaidEnrollmentPaused();
-    claim = reserved;
+    // The client and signed Link completion can arrive in either order.
+    // Only recheck an explicit pending result with no lease. A lost RPC
+    // response might already have spent the last unit and must not loop.
+    const delays = [250, 500, 1000, 2000, 3000];
+    for (let index = 0; ; index++) {
+      if (signal.aborted) throw stopped();
+      if (!permitsEnrollment(scope.p_environment, scope.p_owner_id)) throw new PlaidEnrollmentPaused();
+      const claimStartedAt = performance.now();
+      const { data: reserved, error } = await admin.rpc('claim_plaid_pilot_exchange_v2', args)
+        .single<Claim & { dispatch_budget_ms: number | null }>();
+      if (error || !reserved || reserved.phase === 'paused') throw new PlaidEnrollmentPaused();
+      if (reserved.phase === 'pending') {
+        if (signal.aborted) throw stopped();
+        if (reserved.claim_id !== null || reserved.dispatch_budget_ms !== null) {
+          throw new HttpError(409, 'Could not verify this bank connection. Review Bank connections.');
+        }
+        if (checkOnce || index >= delays.length) throw new PlaidLinkConfirmationPending();
+        await waitForConfirmation(delays[index]);
+        continue;
+      }
+      claim = reserved;
+      // Every new live attempt has a 90-second lease, even without a
+      // Connect policy. Reject stale worker/database combinations that
+      // omit the lease limit or return only a far-future provider cutoff.
+      const budget = reserved.dispatch_budget_ms;
+      dispatchBefore = budget === null || budget > 60_000 ? claimStartedAt : plaidDispatchBefore(budget, claimStartedAt);
+      break;
+    }
   }
-  if (claim.phase === 'busy') throw new HttpError(409, 'This bank is already being linked. Try again shortly.');
+  if (claim.phase === 'busy') throw new PlaidLinkExchangeBusy();
   if (!claim.claim_id || (claim.phase !== 'exchange' && claim.phase !== 'resume')) {
     throw new HttpError(409, 'Review Bank connections before trying to link this bank again.');
   }
@@ -81,6 +125,10 @@ export async function beginOrResumeExchange(
     await close('not_dispatched');
     throw new PlaidEnrollmentPaused();
   }
+  if (dispatchBefore !== undefined && performance.now() >= dispatchBefore) {
+    await close('not_dispatched');
+    throw new PlaidEnrollmentPaused();
+  }
   if (!dispatch) {
     try {
       dispatch = prepareDispatch();
@@ -92,8 +140,12 @@ export async function beginOrResumeExchange(
 
   let exchanged: ProviderGrant;
   try {
-    exchanged = await dispatch(AbortSignal.timeout(25_000));
+    exchanged = await dispatch(AbortSignal.timeout(25_000), dispatchBefore);
   } catch (error) {
+    if (dispatchBefore !== undefined && error instanceof PlaidDispatchWindowClosed) {
+      await close('not_dispatched');
+      throw new PlaidEnrollmentPaused();
+    }
     if (providerRejectedBeforeExchange(error)) {
       await close('provider_rejected');
       throw new HttpError(409, 'Plaid could not link the bank. Restart Plaid Link.');

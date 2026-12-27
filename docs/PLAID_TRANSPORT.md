@@ -38,7 +38,9 @@ Sandbox, existing transaction sync and repairs, disconnection and account
 deletion continue independently. [Paid balance requests](PLAID_BALANCE_COSTS.md)
 have a separate policy. A pending exchange stays available for
 status and recovery. A saved result can be recovered by its original token or
-through the existing saved-authorization review when eligible.
+through the existing saved-authorization review when eligible. Verify the
+[private Link review procedure](PLAID_PILOT_BUDGET.md#resolve-an-interrupted-link)
+for a pilot household when the exchange has no saved grant.
 
 Already-issued Link tokens retain Plaid's own expiration, and previously
 dispatched exchanges can finish. An earlier Link session may already have
@@ -54,6 +56,7 @@ responses and require no bank access.
 deno test --cached-only --no-lock --node-modules-dir=none \
   supabase/functions/_shared/plaid_test.ts \
   supabase/functions/plaid-exchange/exchange_test.ts \
+  supabase/functions/plaid-webhook/ \
   supabase/functions/plaid-sync/health_test.ts
 ```
 

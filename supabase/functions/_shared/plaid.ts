@@ -118,6 +118,12 @@ class PlaidTransportError extends Error {
   }
 }
 
+export class PlaidDispatchWindowClosed extends Error {
+  constructor() {
+    super('The Plaid request window closed before dispatch.');
+  }
+}
+
 async function readPlaidResponse(response: Response, signal: AbortSignal) {
   const limit = response.status === 200 ? maximumResponseBytes : maximumErrorBytes;
   if (Number(response.headers.get('content-length')) > limit) {
@@ -165,8 +171,9 @@ export async function plaid<T>(
   body: Record<string, unknown>,
   environment: PlaidEnvironment,
   signal?: AbortSignal,
+  dispatchBefore?: number,
 ): Promise<T> {
-  return preparePlaidRequest<T>(path, body, environment)(signal);
+  return preparePlaidRequest<T>(path, body, environment)(signal, dispatchBefore);
 }
 
 /** Prepare credentials, destination, and request body before claiming work. */
@@ -175,7 +182,7 @@ export function preparePlaidRequest<T>(
   body: Record<string, unknown>,
   environment: PlaidEnvironment,
   { request = fetch, timeoutMs = requestTimeoutMs }: { request?: typeof fetch; timeoutMs?: number } = {},
-): (signal?: AbortSignal) => Promise<T> {
+): (signal?: AbortSignal, dispatchBefore?: number) => Promise<T> {
   if (!plaidPaths.has(path) || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > requestTimeoutMs) {
     throw new HttpError(500, 'Invalid Plaid request configuration.');
   }
@@ -191,12 +198,13 @@ export function preparePlaidRequest<T>(
     throw new HttpError(500, 'Plaid request exceeded the size limit.');
   }
 
-  return async (callerSignal) => {
+  return async (callerSignal, dispatchBefore) => {
     if (callerSignal?.aborted) throw new PlaidTransportError('cancelled');
     const deadline = new AbortController();
     const signal = callerSignal ? AbortSignal.any([deadline.signal, callerSignal]) : deadline.signal;
     const timer = setTimeout(() => deadline.abort(), timeoutMs);
     try {
+      if (dispatchBefore !== undefined && performance.now() >= dispatchBefore) throw new PlaidDispatchWindowClosed();
       const response = await request(url, {
         method: 'POST', signal, redirect: 'error', cache: 'no-store', credentials: 'omit',
         referrerPolicy: 'no-referrer', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: payload,
@@ -214,6 +222,7 @@ export function preparePlaidRequest<T>(
       }
       return result as T;
     } catch (error) {
+      if (error instanceof PlaidDispatchWindowClosed) throw error;
       if (callerSignal?.aborted) throw new PlaidTransportError('cancelled');
       if (deadline.signal.aborted) throw new PlaidTransportError('timeout');
       if (error instanceof PlaidApiError || error instanceof PlaidTransportError) throw error;

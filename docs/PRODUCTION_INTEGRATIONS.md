@@ -69,9 +69,16 @@ cost of current connections and a worst-case month before expanding access.
 1. Compare the [inventory snapshot](BANK_COST_RECONCILIATION.md) to the
    provider records. Include setup, error and disconnect cases. Subscription
    charges can continue while sync is idle or broken.
-2. Deploy both updated enrollment workers with the [pilot budget](PLAID_PILOT_BUDGET.md)
+2. Deploy Link, exchange and webhook workers with the [pilot budget](PLAID_PILOT_BUDGET.md)
    disabled. Rehearse resume, cleanup, expired sessions and concurrent
-   reservation attempts first. Older workers can bypass new controls.
+   reservation attempts first. Before private Connect opt-in, verify that
+   Plaid has enabled [signed session results](https://plaid.com/docs/api/link/#session_finished)
+   for standard Link. Check a single result, late and repeated delivery,
+   a missing callback, billing reconciliation and disposal after settlement.
+   Verify account-wide key verification limits, rotation and costs across
+   workers. Rehearse [an unfinished authorization](PLAID_PILOT_BUDGET.md#resolve-an-interrupted-link)
+   through provider confirmation, removal and a second deletion review.
+   Older workers can bypass new controls.
 3. Keep [paid balances](PLAID_BALANCE_COSTS.md) disabled. Verify ordinary
    refreshes and repairs spend no Production allowance even when a test
    policy would authorize a request. A future live action needs per-bank

@@ -3,18 +3,19 @@ import { handler, json, readJson, HttpError } from '../_shared/http.ts';
 import { PlaidEnrollmentPaused, plaidEnrollmentPausedResponse } from '../_shared/plaidEnrollment.ts';
 import { householdPlaidEnvironment, loadItemForCaller, requireCaller, requireCallerSession } from '../_shared/supabase.ts';
 import { finishPlaidSetup } from '../_shared/plaidSetup.ts';
-import { beginOrResumeExchange } from './exchange.ts';
+import { beginOrResumeExchange, PlaidLinkConfirmationPending, PlaidLinkExchangeBusy } from './exchange.ts';
 import { recoverSavedAuthorization, recoveryAction } from './recovery.ts';
 import { isExchangeStatusRequest, readExchangeStatus } from './status.ts';
 
-type Body = { publicToken?: unknown; phoneNumber?: unknown };
+type Body = { action?: unknown; publicToken?: unknown; phoneNumber?: unknown };
 type Attached = { phase: string; saved_item_id: string | null };
 
 Deno.serve(handler(async (req) => {
   const caller = await requireCaller(req);
   const body = await readJson<Body | null>(req);
   const recovery = recoveryAction(body);
-  const statusRequest = !recovery && isExchangeStatusRequest(body);
+  const continuing = body?.action === 'continue-link';
+  const statusRequest = !recovery && !continuing && isExchangeStatusRequest(body);
   if (req.method !== 'POST') throw new HttpError(405, 'Use POST.');
 
   const session = await requireCallerSession(req, caller);
@@ -41,15 +42,24 @@ Deno.serve(handler(async (req) => {
   }
 
   const environment = await householdPlaidEnvironment(caller);
+  if (continuing && (environment !== 'production' ||
+    Object.keys(body ?? {}).some(key => key !== 'action' && key !== 'publicToken' && key !== 'phoneNumber'))) {
+    throw new HttpError(400, 'This retry must use the original live bank connection.');
+  }
   const scope = {
     p_owner_id: caller.userId, p_household_id: caller.householdId, p_environment: environment,
     ...session,
   };
   let attempt;
   try {
-    attempt = await beginOrResumeExchange(caller.admin, scope, publicToken, req.signal);
+    attempt = await beginOrResumeExchange(caller.admin, scope, publicToken, req.signal, { checkOnce: continuing });
   } catch (error) {
     if (error instanceof PlaidEnrollmentPaused) return plaidEnrollmentPausedResponse();
+    if (error instanceof PlaidLinkConfirmationPending || error instanceof PlaidLinkExchangeBusy) {
+      const response = json({ code: error.code, error: error.message }, error.status);
+      response.headers.set('Cache-Control', 'private, no-store');
+      return response;
+    }
     throw error;
   }
 
@@ -60,6 +70,11 @@ Deno.serve(handler(async (req) => {
     throw new HttpError(503, 'Could not finish saving the bank connection. Review Bank connections.');
   }
   const itemId = attached.saved_item_id;
+  if (continuing) {
+    const response = json({ itemId, institutionName: null, accountsLinked: 0 });
+    response.headers.set('Cache-Control', 'private, no-store');
+    return response;
+  }
   const item = await loadItemForCaller(caller, itemId);
   try {
     const result = await finishPlaidSetup(caller.admin, {

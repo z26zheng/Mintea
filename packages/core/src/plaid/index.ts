@@ -101,6 +101,7 @@ export {
 export const exchangePublicToken = (
   client: MinteaClient,
   input: {
+    action?: 'continue-link';
     publicToken: string;
     phoneNumber?: string;
     institutionId?: string;

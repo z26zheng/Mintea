@@ -31,12 +31,12 @@ type Start = {
 
 export function useWebPlaidFlow() {
   const { client, session, isCurrentSession, mfaStatus } = useAuth();
-  const connect = usePlaidConnect();
+  const access = useAccountAccess();
+  const connect = usePlaidConnect(access);
   const { begin, complete, reset, failToOpen, readActiveToken, householdId } = connect;
   const phase = useSyncExternalStore(plaid.subscribe, plaid.getSnapshot, plaid.getSnapshot);
   const attemptRevision = useSyncExternalStore(plaid.subscribe, getStartRevision, getStartRevision);
   const navigation = useNavigation();
-  const access = useAccountAccess();
   const cancelOwner = useRef<(() => void) | null>(null);
   const [activeHere, setActiveHere] = useState(false);
 

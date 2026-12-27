@@ -178,6 +178,9 @@ test('interrupted bank help points to the saved connections and distinguishes im
     { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } });
   const help = topic.paragraphs.join(' ');
   assert.match(help, /Check bank connections.*can still finish.*different bank.*different institution/);
+  assert.equal(guideResults('help', 'retry this bank connection')[0]?.id, 'bank-return');
+  assert.match(help, /If you see Retry this bank connection.*same sign-in.*twice within two minutes/);
+  assert.match(help, /unfinished sign-in.*bank limit.*leaving a Family or deleting your account.*contact support/);
   assert.match(help, /Import statements.*existing account.*manual account/);
   assert.equal(guideResults('help', 'missing new transactions')[0].id, 'bank');
   assert.equal(guideResults('help', 'SimpleFIN Bridge')[0].id, 'simplefin');
@@ -566,6 +569,11 @@ test('public account deletion explains support for lockouts and records that may
   const retention = guideTopic('privacy', 'retention');
   assert.equal(guideResults('privacy', 'retention')[0], retention);
   assert.match(retention.paragraphs.join(' '), /Service logs and backups may retain information.*Copies you downloaded or shared/);
+  assert.match(retention.paragraphs.join(' '), /bank connection pilot.*provider charges.*after account deletion.*no bank passwords/);
+  assert.match(retention.paragraphs.join(' '), /expiry.*confirmation of cleanup.*resolving open requests.*billing period/);
+  assert.match(retention.paragraphs.join(' '), /in memory for up to two minutes.*does not save.*device storage/);
+  assert.match(deletionSections.flatMap(({ paragraphs }) => paragraphs).join(' '), /bank sign-in was interrupted.*before deletion can finish.*contact support/);
+  assert.match(deletionSections.flatMap(({ paragraphs }) => paragraphs).join(' '), /bank connection pilot.*after deletion.*provider charges/);
   assert.match(deletionSections.flatMap(({ paragraphs }) => paragraphs).join(' '), /service logs, backups or records held by providers.*outside Mintea/);
   assert.match(publicContactCopy['delete-account'].description, /can’t sign in or finish the review.*email this address to request deletion/);
 });

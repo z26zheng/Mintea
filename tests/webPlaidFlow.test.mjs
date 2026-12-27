@@ -14,7 +14,7 @@ import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
 import { allowsSimplefinActivity } from '../apps/mintea/lib/simplefin.ts';
 import { createWebPlaidLauncher } from '../apps/mintea/lib/webPlaidLink.ts';
 import { plaidConnectionRefreshFeedback } from '../packages/core/src/domain/plaidSync.ts';
-import { EdgeFunctionResponseError } from '../packages/core/src/db/client.ts';
+import { EdgeFunctionResponseError, EdgeFunctionTransportError } from '../packages/core/src/db/client.ts';
 
 const require = createRequire(import.meta.url);
 const loading = registerHooks({
@@ -387,7 +387,7 @@ function session(login = 'original', reader = 'reader') {
 function page({
   tab = storage(), shared = storage(), login = session(), home = 'family', enabled = true, site = origin,
   lock = async (operation) => operation(), echo = true, echoMode = true, exchangeError, exchangeReply, profileReply, syncReply, statusReply,
-  linkReply, linkLifetimeMs = 60_000, afterSync, afterInvalidate,
+  linkReply, linkLifetimeMs = 60_000, afterSync, afterInvalidate, plaidEnvironment = 'sandbox', environmentReply,
 } = {}) {
   const calls = [];
   const updates = [];
@@ -409,6 +409,18 @@ function page({
   let focused = true;
   let valid = true;
   let accessRevision = 7;
+  const accessListeners = new Set();
+  const accountMonitor = {
+    getSnapshot: () => ({ revision: accessRevision, status: 'ready' }),
+    subscribe(listener) {
+      accessListeners.add(listener);
+      return () => accessListeners.delete(listener);
+    },
+  };
+  const reviseAccess = () => {
+    accessRevision++;
+    accessListeners.forEach(listener => listener());
+  };
   const auth = {
     onAuthStateChange: (fn) => {
       listener = fn;
@@ -418,13 +430,19 @@ function page({
   };
   const client = {
     auth,
-    from: () => ({ select: () => ({ eq: () => ({
+    from: (table) => ({ select: (column) => ({ eq: (_, id) => ({
       setHeader: (_, bearer) => {
         const single = async (signal) => {
+          if (table === 'households') {
+            calls.push(['plaid environment', column, id, bearer === 'Bearer ' + current.access_token]);
+            return await environmentReply?.(signal) ?? { data: { plaid_environment: plaidEnvironment } };
+          }
           calls.push(['profile', bearer === 'Bearer ' + current.access_token]);
           return await profileReply?.(signal, launcher.getSnapshot()) ?? { data: { household_id: household } };
         };
-        return { single, abortSignal: (signal) => ({ single: () => single(signal) }) };
+        return { single, abortSignal: (signal) => ({
+          single: () => single(signal), maybeSingle: () => ({ overrideTypes: () => single(signal) }),
+        }) };
       },
     }) }) }),
   };
@@ -451,7 +469,7 @@ function page({
       },
     }) },
     './accountAccessBoundary': { useAccountAccess: () => ({
-      revision: accessRevision, monitor: { getSnapshot: () => ({ revision: accessRevision, status: 'ready' }) },
+      revision: accessRevision, monitor: accountMonitor,
     }) },
     './auth': { useAuth: () => {
       const scope = sessionScope;
@@ -473,8 +491,9 @@ function page({
       } }),
     },
     '@mintea/core': {
-      EdgeFunctionResponseError,
+      EdgeFunctionResponseError, EdgeFunctionTransportError,
       profileQuery: () => ({}),
+      queryKeys: { plaidItems: ['plaid-items'] },
       createLinkToken: async (_, options, _token, signal) => {
         calls.push(['create', options]);
         const reply = {
@@ -514,20 +533,24 @@ function page({
   return {
     tab, shared, calls, start, updates, pageEvents,
     exchangeReview: () => modules['./usePlaidConnect'].usePlaidExchangeReview(),
-    connect: () => modules['./usePlaidConnect'].usePlaidConnect(),
+    connect: () => modules['./usePlaidConnect'].usePlaidConnect(modules['./accountAccessBoundary'].useAccountAccess()),
     refreshFeedback: () => modules['./usePlaidConnect'].usePlaidConnectionFeedback(),
     retryRequest: () => retryRequest,
     showHousehold: (next) => { profileHousehold = next; },
-    replaceReader: (next) => { current = next; sessionScope = {}; },
+    replaceReader: (next) => { current = next; sessionScope = {}; reviseAccess(); },
     phase: launcher.getSnapshot, cancel: hook.cancel, sdk: () => sdk,
     received: () => start({ receivedRedirectUri }),
     precise: (event) => calls.filter(([name]) => name === event),
     blur: () => { focused = false; },
     navigateAway: () => { focused = false; navigationEvents.get('blur')?.(); },
-    reviseAccess: () => { accessRevision++; },
-    revoke: () => { valid = false; },
-    move: (value) => { household = value; },
-    change: (next, event = 'SIGNED_IN') => { current = next; listener?.(event, next); },
+    reviseAccess,
+    revoke: () => { valid = false; reviseAccess(); },
+    move: (value) => { household = value; reviseAccess(); },
+    change: (next, event = 'SIGNED_IN') => {
+      if ((current && localSessionId(current)) !== (next && localSessionId(next))) reviseAccess();
+      current = next;
+      listener?.(event, next);
+    },
     disposed: () => !listener && !pageEvents.size && !navigationEvents.size,
   };
 }
@@ -807,6 +830,196 @@ test('an unconfirmed exchange offers saved connections without reopening the ban
 });
 
 const pausedEnrollment = () => new EdgeFunctionResponseError('private provider details', 503, 'PLAID_PRODUCTION_ENROLLMENT_PAUSED');
+const awaitingConfirmation = () => new EdgeFunctionResponseError('private fixture details', 409, 'PLAID_LINK_CONFIRMATION_PENDING');
+
+async function waitingForLiveConfirmation(exchangeReply, options) {
+  const view = page({ enabled: false, linkReply: (_signal, reply) => ({ ...reply, linkToken: 'link-production-fixture' }),
+    exchangeReply, ...options });
+  assert.equal(view.start({ phoneNumber: '+15555550123' }), true);
+  await flush();
+  view.sdk().onLoad();
+  await flush();
+  view.sdk().onSuccess('fictional-public-token');
+  await flush();
+  return view;
+}
+
+test('explicit unleased confirmation permits a single exact retry after navigating to Bank connections', async () => {
+  let sent = 0;
+  const view = await waitingForLiveConfirmation(async () => {
+    if (++sent === 1) throw awaitingConfirmation();
+    return { itemId: 'sample-item' };
+  });
+  const { review, store } = view.exchangeReview();
+  assert.equal(review.phase, 'awaiting-confirmation');
+  assert.match(view.connect().error, /retry the same connection/);
+  assert.equal(view.connect().canLinkNewBank(), false);
+  assert.equal(view.precise('create').length, 1);
+  assert.equal(sent, 1);
+  view.navigateAway();
+  assert.equal(store.observe(review, 'none'), review);
+  assert.equal(store.observe(review, 'pending'), review);
+  assert.equal(store.observe(review, 'uncertain'), review);
+  store.acknowledge(review, 'pending');
+  assert.equal(store.read(), review);
+  assert.deepEqual(view.precise('sync'), []);
+  assert.equal(await view.connect().retryConfirmation(review, () => false), null);
+  assert.equal(sent, 1);
+
+  const retry = view.connect().retryConfirmation(review, () => true);
+  assert.equal(await view.connect().retryConfirmation(review, () => true), null);
+  assert.equal((await retry).itemId, 'sample-item');
+  assert.equal(store.read(), null);
+  assert.equal(view.precise('create').length, 1);
+  const exact = { publicToken: 'fictional-public-token', phoneNumber: '+15555550123' };
+  assert.deepEqual(view.precise('exchange'), [['exchange', exact], ['exchange', { action: 'continue-link', ...exact }]]);
+  assert.deepEqual(view.precise('sync'), [], 'attachment after explicit recovery leaves bank refresh manual');
+  assert.equal(view.tab.entries.size + view.shared.entries.size, 0);
+  assert.doesNotMatch(JSON.stringify(view.updates), /fictional-public-token|private fixture details/);
+});
+
+test('a terminal or exhausted exchange never offers another confirmation retry', async () => {
+  for (const failure of [new Error('Unclassified exchange failure'), new EdgeFunctionResponseError('private fixture', 503, 'PLAID_LINK_CONFIRMATION_PENDING')]) {
+    let sent = 0;
+    const view = await waitingForLiveConfirmation(async () => {
+      if (++sent === 1) throw awaitingConfirmation();
+      throw failure;
+    });
+    const { review, store } = view.exchangeReview();
+    assert.equal(review.phase, 'awaiting-confirmation');
+    assert.equal(await view.connect().retryConfirmation(review, () => true), null);
+    assert.equal(store.read().phase, 'unconfirmed');
+    assert.equal(await view.connect().retryConfirmation(review, () => true), null);
+    assert.equal(sent, 2);
+  }
+  const view = await waitingForLiveConfirmation(async () => { throw awaitingConfirmation(); });
+  const { review, store } = view.exchangeReview();
+  assert.equal(review.phase, 'awaiting-confirmation');
+  await view.connect().retryConfirmation(review, () => true);
+  const second = store.read();
+  assert.equal(second.phase, 'awaiting-confirmation');
+  await view.connect().retryConfirmation(second, () => true);
+  assert.equal(store.read().phase, 'unconfirmed');
+  await view.connect().retryConfirmation(second, () => true);
+  assert.equal(view.precise('exchange').length, 3);
+  assert.equal(view.precise('create').length, 1);
+});
+
+test('ambiguous transport, response deadline, busy receipt and enrollment pause can recover only by explicit same-token retry', async () => {
+  for (const failure of [
+    new EdgeFunctionTransportError('private network detail'),
+    new deadlines.RequestDeadlineError('private deadline detail'),
+    new EdgeFunctionResponseError('private busy detail', 409, 'PLAID_LINK_EXCHANGE_BUSY'),
+    pausedEnrollment(),
+  ]) {
+    let sent = 0;
+    const view = await waitingForLiveConfirmation(async () => {
+      if (++sent === 1) throw failure;
+      return { itemId: 'sample-item' };
+    });
+    const { review } = view.exchangeReview();
+    assert.equal(review.phase, 'awaiting-confirmation');
+    assert.equal(view.connect().canLinkNewBank(), false);
+    assert.equal(sent, 1, 'uncertain reply never retries by itself');
+    assert.equal((await view.connect().retryConfirmation(review, () => true)).itemId, 'sample-item');
+    assert.deepEqual(view.precise('exchange').map(([, request]) => request), [
+      { publicToken: 'fictional-public-token', phoneNumber: '+15555550123' },
+      { action: 'continue-link', publicToken: 'fictional-public-token', phoneNumber: '+15555550123' },
+    ]);
+    assert.deepEqual(view.precise('sync'), []);
+    assert.doesNotMatch(JSON.stringify(view.updates), /fictional-public-token|private .* detail/);
+  }
+});
+
+test('a pause during explicit recovery suppresses new Linking and leaves one in-scope manual retry', async () => {
+  let sent = 0;
+  const view = await waitingForLiveConfirmation(async () => {
+    if (++sent === 1) throw awaitingConfirmation();
+    if (sent === 2) throw pausedEnrollment();
+    return { itemId: 'sample-item' };
+  });
+  const { review, store } = view.exchangeReview();
+  assert.equal(await view.connect().retryConfirmation(review, () => true), null);
+  assert.equal(store.isEnrollmentPaused(), true);
+  assert.equal(store.read().phase, 'awaiting-confirmation');
+  assert.equal(view.connect().canLinkNewBank(), false);
+  assert.equal(sent, 2);
+  assert.equal((await view.connect().retryConfirmation(store.read(), () => true)).itemId, 'sample-item');
+  assert.equal(sent, 3);
+  assert.deepEqual(view.precise('sync'), []);
+});
+
+test('leaving Bank connections during retry verification prevents sending the token', async () => {
+  const verifying = Promise.withResolvers();
+  const profileRead = Promise.withResolvers();
+  let allowRetry = false;
+  let block = false;
+  const view = await waitingForLiveConfirmation(async () => { throw awaitingConfirmation(); }, {
+    profileReply: async () => {
+      if (block) {
+        verifying.resolve();
+        return profileRead.promise;
+      }
+      return undefined;
+    },
+  });
+  const { review, store } = view.exchangeReview();
+  assert.equal(review.phase, 'awaiting-confirmation');
+  block = true;
+  allowRetry = true;
+  const retry = view.connect().retryConfirmation(review, () => allowRetry);
+  await verifying.promise;
+  allowRetry = false;
+  profileRead.resolve({ data: { household_id: 'family' } });
+  assert.equal(await retry, null);
+  assert.equal(view.precise('exchange').length, 1);
+  assert.equal(store.read().phase, 'unconfirmed');
+});
+
+test('the retry window starts at SDK success even if Link expires before the confirmation reply', async (t) => {
+  const initial = Date.now();
+  let now = initial;
+  t.mock.method(Date, 'now', () => now);
+  let sent = 0;
+  const view = await waitingForLiveConfirmation(async () => {
+    if (++sent === 1) now += 7_000;
+    throw awaitingConfirmation();
+  }, { linkLifetimeMs: 2_000 });
+  const { review, store } = view.exchangeReview();
+  assert.equal(review.phase, 'awaiting-confirmation');
+  now = initial + 119_999;
+  await view.connect().retryConfirmation(review, () => true);
+  assert.equal(sent, 2);
+  const last = store.read();
+  assert.equal(last.phase, 'awaiting-confirmation');
+  now = initial + 120_000;
+  assert.equal(await view.connect().retryConfirmation(last, () => true), null);
+  assert.equal(sent, 2, 'a later pending response cannot extend the original deadline');
+  assert.equal(store.read().phase, 'unconfirmed');
+});
+
+test('a different login, household, account access revision or expired retry cannot retry confirmation', async (t) => {
+  const initial = Date.now();
+  let now = initial;
+  t.mock.method(Date, 'now', () => now);
+  for (const [retire, linkLifetimeMs] of [
+    [(view) => view.replaceReader(session('other', 'another-reader')), 10_000],
+    [(view) => view.change(session('different-login')), 10_000],
+    [(view) => view.move('another-family'), 10_000],
+    [(view) => view.reviseAccess(), 10_000],
+    [() => { now = initial + 120_001; }, 10_000],
+    [() => { now = initial + 120_001; }, 300_000],
+  ]) {
+    now = initial;
+    const view = await waitingForLiveConfirmation(async () => { throw awaitingConfirmation(); }, { linkLifetimeMs });
+    const { review, store } = view.exchangeReview();
+    assert.equal(review.phase, 'awaiting-confirmation');
+    retire(view);
+    assert.equal(await view.connect().retryConfirmation(review, () => true), null);
+    assert.equal(view.precise('exchange').length, 1);
+    assert.equal(store.read().phase, 'unconfirmed');
+  }
+});
 
 test('a paused exchange after browser Link still requires review and never repeats the exchange', async () => {
   const before = await redirect();
@@ -1013,6 +1226,78 @@ for (const step of ['token creation', 'post-token authorization']) {
     assert.equal(view.tab.entries.size + view.shared.entries.size, 0);
   });
 }
+
+test('a lost live Link issuance reply requires explicit review even when the authorization check finds none', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const link = Promise.withResolvers();
+  const view = page({ enabled: false, plaidEnvironment: 'production', linkReply: () => link.promise });
+  assert.equal(view.start(), true);
+  await flush();
+  assert.equal(view.precise('create').length, 1);
+  assert.deepEqual(view.precise('plaid environment'), []);
+  t.mock.timers.tick(15_000);
+  await flush();
+
+  const { review, store } = view.exchangeReview();
+  assert.equal(review.phase, 'link-issuance-review');
+  assert.match(view.connect().error, /may have used a household connection slot/);
+  assert.equal(view.start(), false);
+  assert.deepEqual(view.precise('plaid environment'), [['plaid environment', 'plaid_environment', 'family', true]]);
+  assert.equal(store.observe(review, 'none'), review);
+  assert.equal(view.start(), false, 'a read alone does not clear the review');
+  assert.equal(await view.connect().retryConfirmation(review, () => true), null);
+  assert.deepEqual(view.precise('exchange'), []);
+
+  link.resolve({ linkToken: 'link-production-late-fixture' });
+  await flush();
+  assert.equal(view.sdk(), undefined);
+  store.acknowledge(review, 'none');
+  assert.equal(store.read(), null);
+  assert.equal(view.connect().canLinkNewBank(), true);
+});
+
+test('an ambiguous issuance safely handles an unreadable environment and a changed reader', async () => {
+  const failure = new EdgeFunctionTransportError('private network details');
+  const offline = page({ enabled: false, linkReply: () => { throw failure; },
+    environmentReply: () => { throw failure; } });
+  assert.equal(offline.start(), true);
+  await flush();
+  assert.equal(offline.exchangeReview().review.phase, 'link-issuance-review');
+  assert.doesNotMatch(offline.connect().error, /private network details/);
+
+  for (const change of [(view) => view.replaceReader(session('replacement', 'different-reader')),
+    (view) => view.move('different-household'), (view) => view.reviseAccess()]) {
+    const environment = Promise.withResolvers();
+    const view = page({ enabled: false, linkReply: () => { throw failure; }, environmentReply: () => environment.promise });
+    assert.equal(view.start(), true);
+    await flush();
+    assert.equal(view.precise('plaid environment').length, 1);
+    const original = view.exchangeReview().store;
+    change(view);
+    environment.resolve({ data: { plaid_environment: 'production' } });
+    await flush();
+    assert.equal(original.read(), null);
+    assert.equal(view.exchangeReview().review, null);
+  }
+});
+
+test('pre-issuance failure, Sandbox, repair and a typed pause keep their original review behavior', async () => {
+  const failure = new EdgeFunctionTransportError('private fixture');
+  for (const [options, request, creates, checks, paused] of [
+    [{ statusReply: () => { throw failure; } }, {}, 0, 0, false],
+    [{ linkReply: () => { throw failure; } }, {}, 1, 1, false],
+    [{ linkReply: () => { throw failure; } }, { itemId: 'fixture-repair' }, 1, 0, false],
+    [{ linkReply: () => { throw pausedEnrollment(); } }, {}, 1, 0, true],
+  ]) {
+    const view = page({ enabled: false, ...options });
+    assert.equal(view.start(request), true);
+    await flush();
+    assert.equal(view.precise('create').length, creates);
+    assert.equal(view.precise('plaid environment').length, checks);
+    assert.equal(view.exchangeReview().review, null);
+    assert.equal(view.exchangeReview().enrollmentPaused, paused);
+  }
+});
 
 test('an intervening exchange invalidates a pending Link token even after the review settles', async () => {
   for (const enabled of [true, false]) {

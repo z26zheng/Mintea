@@ -40,8 +40,8 @@ example, after using both, a household can disconnect at any time,
 repair an existing login or import a file. It can connect a different bank
 when a slot opens at the next reset. Show that date **before** disconnection.
 Reserve a slot for uncertain creations until reconciled. A repair keeping
-the same billable connection uses no new slot. The current pilot limits
-new requests separately and cannot enforce this paid allowance.
+the same billable connection uses no new slot. The private pilot
+can reserve two slots. Production purchase verification is still required.
 
 **Keep the offer on hold until both logins can actually connect.** The
 [separate cost check](#fund-new-bank-connections) covers attempts that may
@@ -608,9 +608,22 @@ a provider nor grants access.
    available when new work is paused. Record the review date in
    `connectionExposureReviewedOn` only after checking this evidence.
 
-The [current Plaid pilot](../PLAID_PILOT_BUDGET.md) retains its separate
-lifetime dispatch limits. A spreadsheet or a local exercise cannot
-demonstrate production enforcement.
+The [private Connect limit](../PLAID_PILOT_BUDGET.md#rehearse-the-private-connect-seat-guard)
+reserves one of two bank slots before opening Link and leaves room to
+finish every pending login under both lifetime limits. The worker
+registers a one-way token reference and waits for a signed Plaid
+confirmation of the exact public token before exchange. Unmatched
+sessions cannot spend another login’s reservation. Each fresh exchange
+and its lease commit together. Missing confirmation keeps the slot held.
+The next window requires a review of every earlier start. Even a valid
+match needs invoice evidence before treating two requests as one charge.
+
+Keep the guard off. Confirm [Link event access](https://plaid.com/docs/api/link/#session_finished)
+for standard Link on the commercial account and verify arrival times,
+retries and provider cutoffs. Test cancellation and replacement when
+every slot is occupied. Verify server purchase and entitlement expiry,
+reconcile charges at both limits and verify deletion after settlement.
+Keep paid enrollment closed until provider evidence supports the offer.
 
 ### Start with a funded group
 
