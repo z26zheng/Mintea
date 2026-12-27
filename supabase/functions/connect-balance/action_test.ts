@@ -12,7 +12,7 @@ const itemId = crypto.randomUUID();
 const requestId = crypto.randomUUID();
 const leaseId = crypto.randomUUID();
 const expectedResetsAt = '2027-01-01T00:00:00.000Z';
-const refresh = { action: 'refresh', itemId, requestId, confirmed: true, expectedResetsAt };
+const refresh = { householdId: scope.p_household_id, action: 'refresh', itemId, requestId, confirmed: true, expectedResetsAt };
 const request = (body: unknown) => new Request('http://localhost', { method: 'POST', body: JSON.stringify(body) });
 const grant = {
   status: 'dispatch', resets_at: expectedResetsAt, lease_id: leaseId,
@@ -21,7 +21,7 @@ const grant = {
 
 Deno.test('status is read-only and does not expose an internal field', async () => {
   const calls: string[] = [];
-  const result = await connectBalance(request({ action: 'status', itemId }), {
+  const result = await connectBalance(request({ action: 'status', itemId, householdId: scope.p_household_id }), {
     scope,
     rpc: (name, args) => {
       calls.push(name);
@@ -40,6 +40,8 @@ Deno.test('explicit single-bank confirmation and the canonical UTC boundary are 
     scope, rpc: () => { throw new Error('No RPC expected'); }, load: () => { throw new Error('No provider expected'); },
   };
   for (const body of [
+    { ...refresh, householdId: crypto.randomUUID() },
+    { ...refresh, householdId: undefined },
     { ...refresh, itemId: [itemId] },
     { ...refresh, confirmed: 'true' },
     { ...refresh, expectedResetsAt: '2027-01-02T00:00:00.000Z' },

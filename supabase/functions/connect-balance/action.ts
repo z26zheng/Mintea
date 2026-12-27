@@ -89,7 +89,7 @@ function confirmedFailure(error: unknown) {
 export async function connectBalance(req: Request, { scope, rpc, load }: Worker): Promise<Response> {
   if (req.method !== 'POST') throw new HttpError(405, 'Use POST for current balances.');
   const body = object(await readJson<unknown>(req));
-  if (!body || (body.action !== 'status' && body.action !== 'refresh') ||
+  if (!body || body.householdId !== scope.p_household_id || (body.action !== 'status' && body.action !== 'refresh') ||
     typeof body.itemId !== 'string' || !uuid.test(body.itemId) ||
     (body.requestId !== undefined && (typeof body.requestId !== 'string' || !uuid.test(body.requestId)))) {
     throw new HttpError(400, 'Choose one connected bank.');
