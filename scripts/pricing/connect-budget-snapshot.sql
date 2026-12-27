@@ -32,7 +32,9 @@ balance_usage as (
   select jsonb_build_object(
     'backendRelease', public.mintea_release_version(),
     'checkoutLimit', budget.checkout_limit,
-    'hasBudgetReview', budget.reviewed_model is not null or budget.reviewed_at is not null,
+    'hasBudgetReview', budget.reviewed_model is not null or budget.reviewed_at is not null
+      or budget.reviewed_checkout_through is not null or budget.reviewed_opening_service_days is not null
+      or exists (select 1 from mintea_billing.opening_windows),
     'issued', budget.issued,
     'checkouts', (select count(*) from mintea_billing.checkouts),
     'subscriptions', (select count(*) from mintea_billing.subscriptions),
@@ -40,6 +42,7 @@ balance_usage as (
     'enabledSalesPolicies', (select count(*) from mintea_billing.policy where checkout_enabled),
     'readyHouseholds', (select count(*) from ready_households),
     'coverageThrough', (select to_char(min(funded_through) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from ready_households),
+    'openingProviderThrough', (select to_char(min(ends_at) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from ready_households),
     'coverageFingerprint', (select encode(sha256(convert_to(coalesce(jsonb_agg(jsonb_build_array(
       household_id, extract(epoch from funded_through), extract(epoch from starts_at), extract(epoch from ends_at),
       carried_slots, starts, exchanges) order by household_id)::text, '[]'), 'UTF8')), 'hex') from ready_households),

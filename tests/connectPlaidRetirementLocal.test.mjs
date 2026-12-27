@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { retireConnectPlaid } from '../scripts/retire-connect-plaid.mjs';
+import { reviewFixtureConnectOpening } from '../scripts/local-ledger-connect-opening.mjs';
 import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
 
 const fixtureSql = `
@@ -32,6 +33,7 @@ const fixtureSql = `
       values (p_household_id, clock_timestamp() - interval '1 day', clock_timestamp() + interval '29 days',
         case when p_legacy then 1 else 0 end);
     update mintea_connect.policy set enabled = true where household_id = p_household_id;
+    ${reviewFixtureConnectOpening}
     insert into mintea_billing.subjects (payer_id, household_id)
       values (p_owner_id, p_household_id) returning id into subject;
     insert into mintea_billing.checkouts (household_id, subject_id, membership_token,

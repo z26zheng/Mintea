@@ -3,15 +3,16 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { checkConnectBudget, connectBudgetExample, connectBudgetSnapshotSql, connectBudgetSql } from '../scripts/pricing/connect-budget.mjs';
 import { reviewExample, scenarioId } from '../scripts/pricing/decision.mjs';
-import { connectPilot, example } from '../scripts/pricing/households.mjs';
-import { home, owner, rows, scenario as withDatabase } from './support/household.mjs';
+import { connectPilot, connectionCapacity, example } from '../scripts/pricing/households.mjs';
+import { randomUUID } from 'node:crypto';
+import { home, otherHome, owner, rows, scenario as withDatabase } from './support/household.mjs';
 
 const now = new Date('2026-12-27T18:00:00Z');
 const backendRelease = '20261228060000@' + 'b'.repeat(40);
 const iso = date => date.toISOString().split('.')[0] + 'Z';
 const asDay = date => date.toISOString().slice(0, 10);
 const asOf = 60000;
-const salesPeriod = 30 * 86400000;
+const dayMs = 86400000;
 
 function launch(at = now) {
   const scenario = { ...example, ...connectPilot, households: 3, paying: 1, unsettledItemCap: 2,
@@ -26,17 +27,18 @@ function launch(at = now) {
     plan: {
       checkoutLimit: 1, additionalHouseholds: 0, providerExistingItems: 0, providerUnresolvedItems: 0,
       providerNewItemCapacity: 4, otherProjectBalanceCalls: 0, otherServiceBalanceCalls: 0,
-      salesThrough: iso(new Date(Date.parse(day) + salesPeriod)), billableUtcBuckets: 1,
+      salesThrough: iso(new Date(at.getTime() + dayMs / 2)), lateApprovalReserveUsd: 1, billableUtcBuckets: 1,
       feesPct: { appleMonthly: 15, appleAnnual: 15, googleMonthly: 15, googleAnnual: 15, stripeMonthly: 11, stripeAnnual: 6 },
     },
     approval: { kind: 'approved-private-evidence', approvedOn: day,
       sources: Object.fromEntries(Object.keys(connectBudgetExample.approval.sources).map(key => [key, 'fixture-' + key])) },
     snapshot: {
-      schema: 1, snapshotUtc: iso(new Date(at.getTime() - asOf)),
+      schema: 2, snapshotUtc: iso(new Date(at.getTime() - asOf)),
       state: {
         backendRelease, checkoutLimit: null, hasBudgetReview: false, issued: 0, checkouts: 0, subscriptions: 0,
         balanceAttempts: 0, enabledSalesPolicies: 0, readyHouseholds: 1,
-        coverageThrough: iso(new Date(at.getTime() + 730 * 86400000)), coverageFingerprint: 'f'.repeat(64),
+        coverageThrough: iso(new Date(at.getTime() + 730 * dayMs)), coverageFingerprint: 'f'.repeat(64),
+        openingProviderThrough: iso(new Date(at.getTime() + 29 * dayMs)),
         households: 2, familySeparationSlots: 1, legacyItems: 0, unresolvedItems: 0,
         pilotEnabled: true, pilotSpent: 0, pilotReceipts: 0, pilotLimit: 4, legacyDispatchHeadroom: 0,
         paidReservedDispatches: 4, balanceEnabled: false, balanceHouseholdLimit: 2, balanceServiceLimit: 2,
@@ -95,8 +97,10 @@ test('paused work, paid commitments, and outstanding service capacity are counte
     [input => { input.snapshot.state.checkouts = 1; }, 'existing_checkout_budget_or_commitments'],
     [input => { input.snapshot.state.enabledSalesPolicies = 1; }, 'existing_checkout_budget_or_commitments'],
     [input => { input.snapshot.state.subscriptions = 1; }, 'existing_checkout_budget_or_commitments'],
-    [input => { input.snapshot.state.coverageThrough = '2028-01-26T00:00:00Z'; }, 'unfunded_paid_coverage'],
-    [input => { input.plan.salesThrough = '2027-01-01T00:00:00Z'; }, 'unfunded_paid_coverage'],
+    [input => { input.snapshot.state.coverageThrough = '2027-12-28T06:00:00Z'; }, 'unfunded_paid_coverage'],
+    [input => { input.plan.salesThrough = '2026-12-27T19:00:00Z'; }, 'unfunded_paid_coverage'],
+    [input => { input.plan.salesThrough = '2027-01-27T00:00:00Z'; }, 'unfunded_paid_coverage'],
+    [input => { input.snapshot.state.openingProviderThrough = null; }, 'unfunded_provider_opening_window'],
     [input => { input.plan.additionalHouseholds = 1; }, 'uncovered_household_cohort'],
     [input => { input.snapshot.state.readyHouseholds = 0; }, 'unfunded_paid_coverage'],
     [input => { input.snapshot.state.paidReservedDispatches = 5; }, 'unfunded_provider_dispatches'],
@@ -115,6 +119,40 @@ test('paused work, paid commitments, and outstanding service capacity are counte
     const result = checkConnectBudget(input, now);
     assert.ok(result.blockers.includes(blocker), JSON.stringify(result));
   }
+});
+
+test('a short provider period must clear the opening test at the earned days that can actually be sold', () => {
+  const input = launch();
+  input.plan.salesThrough = '2026-12-27T23:00:00Z';
+  input.snapshot.state.openingProviderThrough = '2027-01-01T00:00:00Z';
+  assert.ok(checkConnectBudget(input, now).blockers.includes('unfunded_provider_opening_window'));
+
+  input.opening.minimumPaidServiceDays = 4;
+  input.evidence.reviewedScenario = scenarioId(input.scenario, input.opening);
+  assert.ok(checkConnectBudget(input, now).blockers.includes('opening_margin'));
+
+  input.scenario.itemUsd = 0.01;
+  input.scenario.callUsd = 0.005;
+  input.evidence.reviewedScenario = scenarioId(input.scenario, input.opening);
+  assert.equal(checkConnectBudget(input, now).pass, true);
+  input.snapshot.state.openingProviderThrough = '2026-12-31T22:59:59Z';
+  assert.ok(checkConnectBudget(input, now).blockers.includes('unfunded_provider_opening_window'));
+});
+
+test('late native approvals need a distinct provision from the same verified cash total', () => {
+  const input = launch();
+  const { lateApprovalReserveRequiredUsd } = checkConnectBudget(input, now);
+  assert.ok(lateApprovalReserveRequiredUsd > 0);
+  input.plan.lateApprovalReserveUsd = lateApprovalReserveRequiredUsd - 0.01;
+  assert.ok(checkConnectBudget(input, now).blockers.includes('unfunded_late_approval_reserve'));
+  input.plan.lateApprovalReserveUsd = lateApprovalReserveRequiredUsd;
+  assert.equal(checkConnectBudget(input, now).pass, true);
+
+  const openingCost = connectionCapacity(input.scenario, input.opening).allNewReserveUsd;
+  input.scenario.reserveBudgetUsd = Math.ceil(openingCost * 100) / 100;
+  input.evidence.reviewedScenario = scenarioId(input.scenario, input.opening);
+  assert.ok(connectionCapacity(input.scenario, input.opening).allNewReserveCovered);
+  assert.ok(checkConnectBudget(input, now).blockers.includes('unfunded_launch_after_late_reserve'));
 });
 
 test('the offline CLI only emits review SQL on an exact approved plan', () => {
@@ -167,5 +205,34 @@ test('the owner review transaction runs on the schema and rejects changed commit
     await assert.rejects(db.exec(sql), /permission denied/);
     await db.exec('rollback');
     await db.exec('reset role');
+
+    await db.exec('update mintea_plaid_balance.policy set service_monthly_limit = 2 where singleton');
+    await db.exec(sql.replace(/rollback;\n$/, 'commit;\n'));
+    assert.deepEqual(await rows(db, 'select household_id, reviewed_model from mintea_billing.opening_windows'),
+      [{ household_id: home, reviewed_model: id }]);
+    await db.query("update public.households set plaid_environment = 'production' where id = $1", [otherHome]);
+    await db.query(`insert into mintea_billing.policy (household_id, funded_through)
+      values ($1, clock_timestamp() + interval '2 years')`, [otherHome]);
+    await db.query('insert into mintea_connect.policy (household_id) values ($1)', [otherHome]);
+    await db.query(`insert into mintea_connect.provider_windows (household_id, starts_at, ends_at, carried_slots)
+      select $1, starts_at, ends_at, carried_slots from mintea_connect.provider_windows where household_id = $2`, [otherHome, home]);
+    assert.deepEqual(await rows(db, `select mintea_billing.opening_is_funded($1) as approved,
+      mintea_billing.opening_is_funded($2) as added_after_review`, [home, otherHome]),
+    [{ approved: true, added_after_review: false }]);
+
+    const session = randomUUID();
+    await db.query("insert into auth.sessions (id, user_id, aal) values ($1, $2, 'aal1')", [session, owner]);
+    await db.query('update mintea_billing.policy set checkout_enabled = true where household_id = $1', [home]);
+    const beginCheckout = () => rows(db, "select * from public.begin_connect_checkout($1, $2, $3, 'aal1', 'apple', 'annual')",
+      [owner, home, session]);
+    await db.exec(`update mintea_billing.budget set reviewed_checkout_through = clock_timestamp() + interval '59 minutes'`);
+    assert.deepEqual(await beginCheckout(), []);
+    await db.query('update mintea_billing.budget set reviewed_checkout_through = $1::timestamptz', [input.plan.salesThrough]);
+    await db.query("update mintea_billing.opening_windows set ends_at = ends_at + interval '1 second' where household_id = $1", [home]);
+    assert.deepEqual(await beginCheckout(), []);
+    await db.query("update mintea_billing.opening_windows set ends_at = ends_at - interval '1 second' where household_id = $1", [home]);
+    const [checkout] = await beginCheckout();
+    assert.ok(checkout.checkout_id);
+    assert.ok(Date.parse(checkout.expires_at) <= Date.parse(input.plan.salesThrough));
   });
 });

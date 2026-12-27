@@ -42,12 +42,25 @@ create table mintea_billing.budget (
   checkout_limit integer check (checkout_limit > 0),
   reviewed_model text check (reviewed_model ~ '^[0-9a-f]{64}$'),
   reviewed_at timestamptz check (isfinite(reviewed_at)),
+  reviewed_checkout_through timestamptz check (isfinite(reviewed_checkout_through)),
+  reviewed_opening_service_days integer check (reviewed_opening_service_days between 0 and 28),
   window_start timestamptz,
   requests integer not null default 0 check (requests between 0 and 120),
   issued integer not null default 0 check (issued >= 0),
-  check (checkout_limit is null or checkout_limit >= issued)
+  check (checkout_limit is null or checkout_limit >= issued),
+  check ((reviewed_checkout_through is null) = (reviewed_opening_service_days is null))
 );
 insert into mintea_billing.budget default values;
+
+-- The initial model covers these exact cohorts and provider windows.
+create table mintea_billing.opening_windows (
+  household_id uuid primary key references mintea_billing.policy(household_id) on delete cascade,
+  reviewed_model text not null check (reviewed_model ~ '^[0-9a-f]{64}$'),
+  starts_at timestamptz not null,
+  ends_at timestamptz not null,
+  check (isfinite(starts_at) and isfinite(ends_at) and ends_at > starts_at)
+);
+alter table mintea_billing.opening_windows enable row level security;
 
 create function mintea_billing.keep_budget()
 returns trigger language plpgsql set search_path = '' as $$
@@ -214,6 +227,23 @@ begin
 end;
 $$;
 
+create function mintea_billing.opening_is_funded(p_household_id uuid)
+returns boolean language sql set search_path = '' as $$
+  select exists (
+    select 1 from mintea_billing.budget budget
+    join mintea_billing.opening_windows approved on approved.reviewed_model = budget.reviewed_model
+    join mintea_billing.policy billing on billing.household_id = approved.household_id
+    join mintea_connect.provider_windows actual on actual.household_id = approved.household_id
+      and actual.starts_at = approved.starts_at and actual.ends_at = approved.ends_at
+    where budget.singleton and approved.household_id = p_household_id
+      and budget.reviewed_checkout_through >= clock_timestamp() + interval '60 minutes'
+      and actual.starts_at <= clock_timestamp() and actual.ends_at > clock_timestamp() and actual.reviewed_carry is null
+      and actual.ends_at >= budget.reviewed_checkout_through + budget.reviewed_opening_service_days * interval '24 hours'
+      and billing.funded_through >=
+        ((budget.reviewed_checkout_through at time zone 'UTC') + interval '1 year 1 hour') at time zone 'UTC'
+  );
+$$;
+
 create function mintea_billing.checkout_available(p_household_id uuid)
 returns boolean language sql set search_path = '' as $$
   select exists (
@@ -221,6 +251,7 @@ returns boolean language sql set search_path = '' as $$
     join public.households h on h.id = p_household_id and h.plaid_environment = 'production'
     where p.household_id = p_household_id and p.checkout_enabled and p.funded_through > clock_timestamp()
       and b.singleton and b.issued < b.checkout_limit
+      and mintea_billing.opening_is_funded(p_household_id)
       and not exists (select 1 from mintea_billing.checkouts c where c.household_id = p_household_id
         and c.resolved_at is null and c.released_at is null)
       and not exists (select 1 from mintea_billing.subscriptions s
@@ -270,18 +301,23 @@ language plpgsql security definer set search_path = '' as $$
 declare
   member public.household_members%rowtype;
   started timestamptz;
+  reviewed_end timestamptz;
 begin
   member := mintea_billing.current_membership(p_user_id, p_household_id, p_session_id, p_aal);
   if member.role <> 'owner' or p_source is null or p_source not in ('stripe','apple','google')
     or p_cadence is null or p_cadence not in ('monthly','annual') then return; end if;
-  perform 1 from mintea_billing.budget b where b.singleton for update;
+  select b.reviewed_checkout_through into reviewed_end from mintea_billing.budget b where b.singleton for update;
   perform 1 from mintea_billing.policy p where p.household_id = p_household_id for update;
   if mintea_billing.checkout_available(p_household_id) is not true then return; end if;
+  -- Bank readiness locked the current provider window. Recheck the exact
+  -- reviewed window and the advertised checkout lease under both locks.
+  started := clock_timestamp();
+  if reviewed_end is null or started + interval '60 minutes' > reviewed_end
+    or mintea_billing.opening_is_funded(p_household_id) is not true then return; end if;
   insert into mintea_billing.subjects (payer_id, household_id) values (p_user_id, p_household_id)
     on conflict (payer_id, household_id) do nothing;
   select s.id into strict billing_subject from mintea_billing.subjects s
     where s.payer_id = p_user_id and s.household_id = p_household_id;
-  started := clock_timestamp();
   insert into mintea_billing.checkouts as c
     (subject_id, household_id, membership_token, source, cadence, created_at, expires_at)
     values (billing_subject, p_household_id, member.membership_token, p_source, p_cadence, started, started + interval '60 minutes')
@@ -430,7 +466,7 @@ begin
     where p.household_id = p_household_id and p.checkout_enabled
       and b.singleton and b.reviewed_model = p_model and b.reviewed_at <= clock_timestamp()
       and b.reviewed_at > clock_timestamp() - interval '30 days'
-      and p.funded_through >= clock_timestamp() + interval '1 year 1 hour'
+      and mintea_billing.opening_is_funded(p_household_id)
       and b.checkout_limit is not null and b.issued <= b.checkout_limit
       and limits.singleton and limits.enabled and limits.household_monthly_limit >= 2
       and limits.service_monthly_limit >= 2 * b.checkout_limit::bigint

@@ -30,6 +30,7 @@ const functions = [
   ['coverage_ends_at', [['p_household_id', 'uuid']], 'timestamptz', 'mintea_billing'],
   ['is_managed', [['p_household_id', 'uuid']], 'boolean', 'mintea_billing', 's'],
   ['checkout_available', [['p_household_id', 'uuid']], 'boolean', 'mintea_billing'],
+  ['opening_is_funded', [['p_household_id', 'uuid']], 'boolean', 'mintea_billing'],
   ['bank_checkout_ready', [['p_household_id', 'uuid']], 'boolean', 'mintea_billing'],
   ['current_membership', scope, 'public.household_members', 'mintea_billing'],
   ['subscription_end', [['p_status', 'text'], ['p_paid_through', 'timestamptz'], ['p_grace_through', 'timestamptz']],
@@ -71,7 +72,7 @@ export function connectBillingGuard(migrationDigest) {
         select 1 from pg_catalog.pg_namespace n where n.nspname = 'mintea_billing'
           and not exists (select 1 from (values ('anon'), ('authenticated'), ('service_role')) client(role)
             where has_schema_privilege(client.role, n.oid, 'USAGE,CREATE'))
-          and not exists (select 1 from (values ('policy'), ('budget'), ('pacing'), ('subjects'), ('checkouts'),
+          and not exists (select 1 from (values ('policy'), ('budget'), ('opening_windows'), ('pacing'), ('subjects'), ('checkouts'),
             ('restores'), ('subscriptions'), ('events'), ('departures'), ('monitor')) expected(name)
               where (expected.name not in ('departures','monitor') or ${closureApplied}) and not exists (
               select 1 from pg_catalog.pg_class r where r.relnamespace = n.oid and r.relname = expected.name

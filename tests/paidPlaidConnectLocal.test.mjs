@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
+import { reviewFixtureConnectOpening } from '../scripts/local-ledger-connect-opening.mjs';
 import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
 
 const fixtureSql = `
@@ -20,9 +21,10 @@ const fixtureSql = `
     insert into mintea_connect.provider_windows (household_id, starts_at, ends_at, carried_slots)
       values (p_household_id, clock_timestamp() - interval '1 day', clock_timestamp() + interval '29 days', 0);
     update mintea_connect.policy set enabled = true where household_id = p_household_id;
-    update mintea_billing.policy set checkout_enabled = true, funded_through = clock_timestamp() + interval '1 year'
+    update mintea_billing.policy set checkout_enabled = true, funded_through = clock_timestamp() + interval '2 years'
       where household_id = p_household_id;
     update mintea_billing.budget set checkout_limit = 1 where singleton;
+    ${reviewFixtureConnectOpening}
   end;
   $$;
 

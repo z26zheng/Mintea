@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import test from 'node:test';
+import { reviewFixtureConnectOpening } from '../scripts/local-ledger-connect-opening.mjs';
 import { withConnectStripeSnapshot, withConnectStripeWorker } from './support/connectStripeWorker.mjs';
 
 const fixtureSql = `
@@ -22,7 +23,8 @@ const fixtureSql = `
     insert into mintea_connect.provider_windows (household_id, starts_at, ends_at, carried_slots)
       values (p_first_home,clock_timestamp() - interval '1 day',clock_timestamp() + interval '29 days',0),
         (p_second_home,clock_timestamp() - interval '1 day',clock_timestamp() + interval '29 days',0);
-    update mintea_billing.budget set checkout_limit = 3, reviewed_model = repeat('a',64), reviewed_at = clock_timestamp() where singleton;
+    update mintea_billing.budget set checkout_limit = 3 where singleton;
+    ${reviewFixtureConnectOpening}
     update mintea_plaid_balance.policy set enabled = true, household_monthly_limit = 2, service_monthly_limit = 20 where singleton;
   end;
   $$;

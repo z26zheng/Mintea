@@ -771,12 +771,12 @@ export function connectionCapacity(input, openingInputs) {
     unsettledItemCap: Math.max(input.unsettledItemCap, requiredOpeningCap(paying)),
   });
   const openingBase = current => scenario(current, { earnedDays });
-  const openingStress = current => stressModel(current, undefined, undefined, earnedDays).result;
-  const openingMeets = current => openingBase(current).meetsTarget && openingStress(current).meetsTarget;
+  const openingStress = current => stressModel(current, undefined, undefined, earnedDays);
+  const openingMeets = current => openingBase(current).meetsTarget && openingStress(current).result.meetsTarget;
   const allNew = opening(input.paying);
   const allNewCap = allNew.unsettledItemCap;
   const base = openingBase(allNew);
-  const stress = openingStress(allNew);
+  const { result: stress, profit: stressProfit, scale: stressScale } = openingStress(allNew);
   // An ordinary threshold holds the number of unresolved charges fixed.
   // An opening has one more possible charge for EACH new billed login.
   // The provider floors and the entered cap are maxima of linear costs.
@@ -801,6 +801,7 @@ export function connectionCapacity(input, openingInputs) {
     openingAssumptions, earnedDays, openingRequiredItemCap: requiredOpeningCap(input.paying),
     allNewMinimum: minimum, allNewBaseProfitUsd: base.profitUsd, allNewBaseMarginPct: base.marginPct,
     allNewStressProfitUsd: stress.profitUsd, allNewStressMarginPct: stress.marginPct,
+    allNewStressLossFundingUsd: Number(ceil(max(0n, -stressProfit), stressScale / 100n)) / 100,
     allNewReserveUsd: stress.launchReserveUsd, allNewMeetsMargins: base.meetsTarget && stress.meetsTarget,
     allNewStressMeetsTarget: stress.meetsTarget,
     allNewReserveCovered: stress.reserveCovered, allNewRateCeilingUsd: bankRateCeiling(allNew, 'itemUsd', openingMeets),

@@ -91,3 +91,16 @@ The last two commands intentionally exit nonzero for unfunded examples. Use the 
 2. Require 20% expected and 5% stressed margin, enough cash for at least three months and through first payout, and a passing opening at the reviewed paid and free caps. Reconcile account fan-out and fund every overlapping provider window. Review the actual channel mix and individual downside, including a store-only mix.
 3. Rehearse web, iOS, Android and server with provider test purchases, delayed confirmation, restores, refunds, cancellations, account deletion, lapse and a complete no-card workflow. Verify opt-in limits, account visibility and removal against the intended deployment.
 4. Before widening access, require [two recent closed months](PRICING_ACTUALS.md) for `connect-us-499-4999-2-logins-1-check-v1`. Stop new sales and enrollment if funding, data quality or reconciliation fails. Preserve paid time, management, repairs and free work.
+
+For the first paid cohort, capture the owner-only `--sql-connect-snapshot` and
+run `--id-connect-budget` on the completed private budget. Choose
+`salesThrough` so every reviewed provider window retains the modeled minimum
+earned service days after the last checkout can complete. A new checkout
+requires a full hour before that deadline. The approved SQL records the exact
+households and provider windows. Another household or a replacement window
+requires review before selling access there.
+
+Set `lateApprovalReserveUsd` aside from the verified cash total to cover a
+full-cohort opening window with zero earned days if native purchase approvals
+arrive late. The ordinary launch and payout reserve must fit the remaining
+cash.

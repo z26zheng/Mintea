@@ -6,6 +6,7 @@ import { budgetIssues, connectPilotCode, connectionCapacity, evaluate, openingCo
 
 const maxSnapshotAge = 15 * 60 * 1000;
 const dayMs = 24 * 60 * 60 * 1000;
+const checkoutMs = 60 * 60 * 1000;
 const minimumRelease = '20261228060000';
 const digestPattern = /^[a-f0-9]{64}$/;
 const releasePattern = /^([0-9]{14})@(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
@@ -24,7 +25,7 @@ const stateFlags = ['hasBudgetReview', 'pilotEnabled', 'balanceEnabled'];
 const blank = fields => Object.fromEntries(fields.map(field => [field, null]));
 export const connectBudgetExample = Object.freeze({
   scenario: null, opening: null, evidence: reviewExample, snapshot: null, expectedRelease: null,
-  plan: { ...blank(countFields), salesThrough: null, billableUtcBuckets: null, feesPct: blank(feeFields) },
+  plan: { ...blank(countFields), salesThrough: null, lateApprovalReserveUsd: null, billableUtcBuckets: null, feesPct: blank(feeFields) },
   approval: { kind: null, approvedOn: null, sources: blank(sourceFields) },
 });
 
@@ -51,16 +52,18 @@ function sorted(value) {
 }
 
 function reviewId(input) {
-  return createHash('sha256').update(JSON.stringify(['mintea-initial-connect-budget-v1', connectPilotCode, sorted(input)])).digest('hex');
+  return createHash('sha256').update(JSON.stringify(['mintea-initial-connect-budget-v2', connectPilotCode, sorted(input)])).digest('hex');
 }
 
 function validSnapshot(snapshot) {
-  return hasFields(snapshot, ['schema', 'snapshotUtc', 'state']) && snapshot.schema === 1 &&
+  return hasFields(snapshot, ['schema', 'snapshotUtc', 'state']) && snapshot.schema === 2 &&
     Number.isFinite(utcStamp(snapshot.snapshotUtc)) &&
-    hasFields(snapshot.state, ['backendRelease', 'coverageThrough', 'coverageFingerprint', 'balanceUsage', ...stateCounts, ...stateCaps, ...stateFlags]) &&
+    hasFields(snapshot.state, ['backendRelease', 'coverageThrough', 'openingProviderThrough', 'coverageFingerprint',
+      'balanceUsage', ...stateCounts, ...stateCaps, ...stateFlags]) &&
     (snapshot.state.backendRelease === null || typeof snapshot.state.backendRelease === 'string') &&
     matching(digestPattern, snapshot.state.coverageFingerprint) &&
     (snapshot.state.coverageThrough === null || Number.isFinite(utcStamp(snapshot.state.coverageThrough))) &&
+    (snapshot.state.openingProviderThrough === null || Number.isFinite(utcStamp(snapshot.state.openingProviderThrough))) &&
     stateCaps.every(key => snapshot.state[key] === null || cap(snapshot.state[key])) &&
     stateCounts.every(key => count(snapshot.state[key])) &&
     stateFlags.every(key => typeof snapshot.state[key] === 'boolean') &&
@@ -69,9 +72,12 @@ function validSnapshot(snapshot) {
 }
 
 function planValid(plan) {
+  const lateReserve = plan?.lateApprovalReserveUsd;
   return hasFields(plan, Object.keys(connectBudgetExample.plan)) &&
     countFields.every(key => count(plan[key])) && cap(plan.checkoutLimit) &&
     Number.isFinite(utcStamp(plan.salesThrough)) && [1, 2, 3].includes(plan.billableUtcBuckets) &&
+    Number.isFinite(lateReserve) && lateReserve >= 0 && lateReserve <= 1e9 &&
+    Number(lateReserve.toFixed(2)) === lateReserve &&
     hasFields(plan.feesPct, feeFields) && feeFields.every(key =>
       Number.isFinite(plan.feesPct[key]) && plan.feesPct[key] >= 0 && plan.feesPct[key] < 100 &&
       Number(plan.feesPct[key].toFixed(2)) === plan.feesPct[key]);
@@ -107,11 +113,14 @@ function commitmentIssues({ scenario, opening, plan, approval, evidence, snapsho
   const effectiveReview = effectiveReviewStamp(approval ?? {}, evidence);
   const coverage = new Date(salesThrough);
   coverage.setUTCFullYear(coverage.getUTCFullYear() + 1);
-  if (!(effectiveReview + 30 * dayMs > now.getTime() && salesThrough >= effectiveReview + 30 * dayMs) ||
-      salesThrough > now.getTime() + 30 * dayMs ||
-      !(utcStamp(state.coverageThrough) >= coverage.getTime() + 60 * 60 * 1000) ||
+  if (!(salesThrough > now.getTime() + checkoutMs && salesThrough <= effectiveReview + 30 * dayMs) ||
+      !(utcStamp(state.coverageThrough) >= coverage.getTime() + checkoutMs) ||
       state.readyHouseholds < plan.checkoutLimit) {
     issues.push('unfunded_paid_coverage');
+  }
+  if (opening.minimumPaidServiceDays === null ||
+      !(salesThrough + opening.minimumPaidServiceDays * dayMs <= utcStamp(state.openingProviderThrough))) {
+    issues.push('unfunded_provider_opening_window');
   }
   const paidOpeningDispatches = 2 * scenario.monthlyBillableItemsCap * plan.checkoutLimit;
   const dispatchHeadroom = state.pilotLimit === null ? 0 : state.pilotLimit - state.pilotSpent;
@@ -183,12 +192,28 @@ export function checkConnectBudget(input, now = new Date(), approvedId) {
   blockers.push(...cost.blockers);
   if (!approved(approval, now, evidence, snapshot)) blockers.push('unapproved_launch_evidence');
   blockers.push(...commitmentIssues(input, now));
-  if (cost.connectCostPass && input.plan.checkoutLimit <= scenario.households) blockers.push(...cohortIssues(input));
+  let lateApprovalReserveRequiredUsd;
+  if (cost.connectCostPass && input.plan.checkoutLimit <= scenario.households) {
+    const lateOpening = connectionCapacity({ ...scenario, paying: input.plan.checkoutLimit },
+      { ...opening, minimumPaidServiceDays: 0 });
+    lateApprovalReserveRequiredUsd = lateOpening.allNewStressLossFundingUsd;
+    const lateReserve = input.plan.lateApprovalReserveUsd;
+    if (lateReserve < lateApprovalReserveRequiredUsd) blockers.push('unfunded_late_approval_reserve');
+    // The provision is part of one verified cash total. Only the residual
+    // cash can fund the ordinary opening and its expected payout lag.
+    if (lateReserve > scenario.reserveBudgetUsd) {
+      blockers.push('unfunded_launch_after_late_reserve');
+    } else {
+      const available = { ...scenario, reserveBudgetUsd: Number((scenario.reserveBudgetUsd - lateReserve).toFixed(4)) };
+      if (!connectionCapacity(available, opening).allNewReserveCovered) blockers.push('unfunded_launch_after_late_reserve');
+      blockers.push(...cohortIssues({ ...input, scenario: available }));
+    }
+  }
   const id = reviewId(input);
   if (approvedId !== undefined && (!matching(digestPattern, approvedId) || approvedId !== id)) {
     blockers.push('approval_fingerprint_mismatch');
   }
-  return { pass: blockers.length === 0, blockers, id };
+  return { pass: blockers.length === 0, blockers, id, lateApprovalReserveRequiredUsd };
 }
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
@@ -207,7 +232,7 @@ function operatorTransaction(mode) {
 
 export function connectBudgetSnapshotSql() {
   return operatorTransaction(' read only') + stateQuery() + `select jsonb_build_object(
-  'schema', 1, 'snapshotUtc', to_char(statement_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+  'schema', 2, 'snapshotUtc', to_char(statement_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
   'state', state
 ) as connect_budget_snapshot from rollout_state;
 rollback;
@@ -217,13 +242,13 @@ rollback;
 export function connectBudgetSql(input, approvedId, now = new Date()) {
   const result = checkConnectBudget(input, now, approvedId ?? null);
   if (!result.pass) return { ...result, id: undefined };
-  const { snapshot, plan, approval, evidence } = input;
+  const { snapshot, plan, opening, approval, evidence } = input;
   // The deployed freshness check measures from the oldest effective review
   // date, so it cannot outlive a source approval included in this budget.
   const earliestReview = effectiveReviewStamp(approval, evidence);
   const reviewedAt = new Date(earliestReview).toISOString();
   const expiresAt = new Date(Math.min(utcStamp(snapshot.snapshotUtc) + maxSnapshotAge,
-    earliestReview + 30 * dayMs, utcStamp(plan.salesThrough))).toISOString();
+    earliestReview + 30 * dayMs, utcStamp(plan.salesThrough) - checkoutMs)).toISOString();
   if (Date.parse(expiresAt) <= now.getTime()) return { pass: false, blockers: ['launch_review_expires'] };
 
   // All values entering SQL are validated numeric/UTC fields, a digest, or
@@ -232,6 +257,7 @@ export function connectBudgetSql(input, approvedId, now = new Date()) {
 -- Match the approved model to MINTEA_CONNECT_COST_MODEL in a separate release step.
 -- The final rollback is intentional.
 ` + operatorTransaction('') + `lock table mintea_billing.budget in share row exclusive mode nowait;
+lock table mintea_billing.opening_windows in share row exclusive mode nowait;
 lock table mintea_deploy.backend, mintea_billing.policy, mintea_billing.checkouts, mintea_billing.subscriptions,
   mintea_connect.policy, mintea_connect.provider_windows, mintea_connect.link_starts, mintea_connect.retirements,
   mintea_connect_balance.attempts, mintea_plaid_pilot.policy, mintea_plaid_pilot.receipts,
@@ -256,9 +282,14 @@ ${stateQuery()}
     raise exception 'Connect budget state changed after review';
   end if;
   update mintea_billing.budget set checkout_limit = ${plan.checkoutLimit},
-    reviewed_model = '${result.id}', reviewed_at = '${reviewedAt}'::timestamptz
+    reviewed_model = '${result.id}', reviewed_at = '${reviewedAt}'::timestamptz,
+    reviewed_checkout_through = '${plan.salesThrough}'::timestamptz,
+    reviewed_opening_service_days = ${opening.minimumPaidServiceDays}
     where singleton and issued = 0 and checkout_limit is null and reviewed_model is null and reviewed_at is null;
   if not found then raise exception 'The initial Connect budget no longer applies'; end if;
+${stateQuery()}
+  insert into mintea_billing.opening_windows (household_id, reviewed_model, starts_at, ends_at)
+    select household_id, '${result.id}', starts_at, ends_at from ready_households;
 end;
 $connect_budget$;
 rollback;

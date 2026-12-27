@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { reviewFixtureConnectOpening } from '../scripts/local-ledger-connect-opening.mjs';
 import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
 import { withLedgerEdgeWorker } from './support/ledgerEdgeWorker.mjs';
 
@@ -35,6 +36,7 @@ const fixtureSql = `
     insert into mintea_connect.provider_windows (household_id, starts_at, ends_at, carried_slots)
       values (p_household_id, clock_timestamp() - interval '1 day', clock_timestamp() + interval '29 days', 0);
     update mintea_connect.policy set enabled = true where household_id = p_household_id;
+    ${reviewFixtureConnectOpening}
   end;
   $$;
 

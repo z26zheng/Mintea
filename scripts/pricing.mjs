@@ -95,7 +95,8 @@ async function main() {
       const input = await readPrivateJson();
       const result = mode === '--id-connect-budget' ? checkConnectBudget(input) : connectBudgetSql(input, approvedId);
       if (!result.pass) {
-        console.error(JSON.stringify({ pass: false, blockers: result.blockers }));
+        console.error(JSON.stringify({ pass: false, blockers: result.blockers,
+          lateApprovalReserveRequiredUsd: result.lateApprovalReserveRequiredUsd }));
         process.exitCode = 1;
         return;
       }

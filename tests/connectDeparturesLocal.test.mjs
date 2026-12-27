@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
+import { fixtureConnectProviderWindows, reviewFixtureConnectOpening } from '../scripts/local-ledger-connect-opening.mjs';
 
 const fixtureSql = `
   update public.households set plaid_environment = 'production';
@@ -9,6 +10,8 @@ const fixtureSql = `
     from public.households;
   update mintea_billing.policy set checkout_enabled = true;
   update mintea_billing.budget set checkout_limit = 12 where singleton;
+  ${fixtureConnectProviderWindows}
+  ${reviewFixtureConnectOpening}
   create or replace function mintea_connect.paid_checkout_available(p_household_id uuid) returns boolean
     language sql set search_path = '' as $$select true$$;
 

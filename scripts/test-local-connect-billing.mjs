@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { withLedgerFixture } from './local-ledger-fixture.mjs';
+import { fixtureConnectProviderWindows, reviewFixtureConnectOpening } from './local-ledger-connect-opening.mjs';
 
 if (process.env.MINTEA_LOCAL_CONNECT_BILLING !== '1') {
   process.exitCode = 2;
@@ -8,8 +9,10 @@ if (process.env.MINTEA_LOCAL_CONNECT_BILLING !== '1') {
   await withLedgerFixture(rehearse, AbortSignal.timeout(120_000), { serviceAccess: true, fixtureSql: `
     update public.households set plaid_environment = 'production';
     insert into mintea_billing.policy (household_id, funded_through)
-      select id, clock_timestamp() + interval '1 day' from public.households;
+      select id, clock_timestamp() + interval '2 years' from public.households;
     update mintea_billing.budget set checkout_limit = 7 where singleton;
+    ${fixtureConnectProviderWindows}
+    ${reviewFixtureConnectOpening}
     create or replace function mintea_connect.paid_checkout_available(p_household_id uuid) returns boolean
       language sql set search_path = '' as $$select true$$;
     create function public.fixture_connect_billing(p_action text, p_id uuid) returns void
