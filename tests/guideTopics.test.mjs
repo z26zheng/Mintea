@@ -108,7 +108,7 @@ test('bank alternative searches show public guidance and explicit SimpleFIN sear
       'How can I link my bank without Plaid?']) {
       const topic = guideResults('help', phrase, allowsActivity)[0];
       assert.equal(topic?.id, 'unsupported-bank', phrase);
-      assert.match(topic.paragraphs.join(' '), /File imports are free/);
+      assert.match(topic.paragraphs.join(' '), /Download or Export transactions.*File imports are free.*only offers PDFs.*record transactions by hand in Activity/);
       if (!allowsActivity) assert.doesNotMatch(topic.paragraphs.join(' '), /subscribe|setup token|preview with SimpleFIN/i);
     }
     for (const phrase of ['Open SimpleFIN', 'check my SimpleFIN access', 'manage SimpleFIN connection']) {

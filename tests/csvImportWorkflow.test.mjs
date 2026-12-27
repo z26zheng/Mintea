@@ -2765,6 +2765,19 @@ test('CSV offers only available two-decimal ledgers, including linked accounts',
   assert.equal(workflow([{ ...account, household_id: 'previous' }]).show().button('Add manual account'), undefined);
 });
 
+test('statement import explains where to get a transaction export and what to do if only PDFs are available', async () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const view = workflow([], undefined, undefined, os);
+    const before = view.show();
+    assert.match(before.section('Statement file').detail, /Download or Export transactions.*app or website.*CSV.*CAMT\.053/);
+    assert.match(before.text, /only offers PDFs.*record transactions by hand in Activity/);
+    assert.ok(before.button('Add manual account'));
+    await before.button('Choose statement file').onPress();
+    assert.doesNotMatch(view.show().text, /only offers PDFs/);
+    assert.deepEqual(view.requests, []);
+  }
+});
+
 test('Import shows the originating account only as an explicit choice after a fresh account read', async () => {
   const linked = { ...account, id: 'linked', name: 'Everyday checking', is_manual: false, plaid_item_id: 'bank' };
   for (const os of ['web', 'ios', 'android']) {

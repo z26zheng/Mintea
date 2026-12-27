@@ -1786,7 +1786,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                       <SectionHeading title={bridge ? 'SimpleFIN preview' : 'Statement file'} headingRef={multiSource ? undefined : focus.target('file')}
                         detail={bridgeLabel ?? (appleCard ? 'Apple Card · USD credit card' : bankStatement ? `${bankStatement.format === 'camt' ? 'CAMT.053' : bankStatement.format.toUpperCase()} · ${bankStatement.currency} ${bankAccountLabel}`
                           : source ? maskCsvAccountText(source.name, sourceNumber)
-                            : 'Choose a CSV (including Apple Card), OFX, QFX, QuickBooks Web Connect (.qbo) or CAMT.053 statement.')} />
+                            : 'Look for Download or Export transactions in your bank’s app or website. Choose CSV (including Apple Card), OFX, QFX, QuickBooks Web Connect (.qbo) or CAMT.053.')} />
                     </View>
                   </View>
                   {statementNextStep ? (
@@ -1797,6 +1797,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                     approvedRows={[]} overrides={[]} currency={fileStatement?.currency} bankStatement simplefin={false}
                     busy={busy} /> : null}
                   {bridgeActions ?? <Button ref={pickerFocus} label={source ? 'Choose another file' : 'Choose statement file'} variant={source ? 'secondary' : 'primary'} onPress={chooseFile} loading={choosingFile} disabled={run.isPending || bridgeBusy} />}
+                  {!source ? <Text className={detailText}>If your bank only offers PDFs, record transactions by hand in Activity. Add a manual account if you need one.</Text> : null}
                   {!source ? <SimplefinConnection disabled={!!bridgeEditor || exitBusy || profileUnavailable || !!exit.confirmation}
                     headingRef={simplefinHeading} openOnArrival={openSimplefinOnArrival}
                     destinations={bridgeDestinationState}

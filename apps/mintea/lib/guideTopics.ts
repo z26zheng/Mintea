@@ -44,7 +44,7 @@ const help: readonly GuideTopic[] = [
     exactAliases: ['can’t find my bank', 'cannot find my bank', 'bank not supported', 'unsupported bank', 'bank unavailable',
       'bank not listed', 'bank isn’t listed', 'bank isn’t supported'],
     paragraphs: [
-      'Download a CSV, OFX, QFX, QBO or CAMT.053 statement from your bank and choose Import transactions. File imports are free. Choose the existing account that matches the statement, or add a manual account if it’s missing.',
+      'Look for Download or Export transactions in your bank’s app or website. File imports are free with CSV, OFX, QFX, QBO or CAMT.053. In Import transactions, choose the existing account that matches the file, or add a manual account if it’s missing. If your bank only offers PDFs, record transactions by hand in Activity.',
       'Review the transactions and possible duplicates before importing. If you already subscribe to the separate paid SimpleFIN Bridge service, you can check whether it’s available in Import.',
       bankCoverageHelp,
     ], command: 'import',

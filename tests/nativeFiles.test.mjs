@@ -171,6 +171,8 @@ test('web transaction statements read OFX, QFX and QBO with a generic filename',
   await assert.rejects(webCsv.pickStatementFile(), /up to 10 MB/);
   selected = new globalThis.File([text], 'fixture.txt');
   await assert.rejects(webCsv.pickStatementFile(), /CSV, OFX, QFX, QBO or CAMT\.053/);
+  selected = new globalThis.File(['%PDF-1.7'], 'monthly-statement.pdf', { type: 'application/pdf' });
+  await assert.rejects(webCsv.pickStatementFile(), /Download or Export transactions.*app or website/);
 });
 
 test('web CAMT selection accepts .xml and .camt only in the reviewed statement picker', async (t) => {
@@ -379,6 +381,10 @@ test('the native transaction picker validates unknown types and removes the priv
     }
   }
   device.platform.OS = 'ios';
+  const pdfCopy = root + 'DocumentPicker/f30def12-a7a6-4b91-a954-efdd12345678.pdf';
+  choose(pdfCopy, new TextEncoder().encode('%PDF-1.7'), 'application/pdf', 'monthly-statement.pdf');
+  await assert.rejects(pickStatementFile(), /Download or Export transactions.*app or website/);
+  assert.equal(device.storage.has(pdfCopy), false);
   assert.equal(device.storage.get(original), 'unmodified');
   device.storage.delete(original);
 });
