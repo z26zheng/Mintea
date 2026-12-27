@@ -5,6 +5,7 @@ set local search_path = pg_catalog;
 set local row_security = off;
 set local statement_timeout = '30s';
 
+-- begin inventory query
 with environments(environment) as (
   values ('production'), ('sandbox')
 ), saved as (
@@ -102,5 +103,6 @@ select totals.by_environment || jsonb_build_object(
   'unattributed_local_removal_fences', unattributed.unresolved_fences
 ) as bank_cost_reconciliation
 from totals cross join unattributed;
+-- end inventory query
 
 commit;

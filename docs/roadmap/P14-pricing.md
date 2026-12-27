@@ -287,9 +287,9 @@ and cannot substitute for the provider’s billable Item count. Compare
 [hosting capacity](../STATIC_HOSTING.md#estimate-the-monthly-traffic-budget)
 with expected traffic separately. Check [receipt storage and downloads](../RECEIPT_CAPACITY.md)
 over the full time people may keep attachments. Budget [property estimates](../PROPERTY_ESTIMATE_COSTS.md)
-at their service cap or leave them off. Include these costs once in overhead
-or the appropriate service cost. An exhausted free service can interrupt
-access even with a fully funded cash budget.
+at their service cap in `otherProviderUsd` or leave them off. Include each
+remaining cost once in the appropriate budget line. An exhausted free
+service can interrupt access even with a fully funded cash budget.
 
 Run the free-launch check on its own private scenario before public rollout.
 It uses no subscription prices, forecast revenue, or store fees. The
@@ -310,8 +310,10 @@ unverified inputs out of reports used for release decisions. Fill in the five
 UTC review dates for rates, provider inventory, overhead, limits and funded
 cash. Dates expire after 30 days. Put the current `--id-free` value in
 `reviewedScenario` after review. Any change to the assumptions requires a new
-review. A pass records an operator decision based on these inputs. Verify the
-actual provider inventory, available cash and server caps separately.
+review. This check evaluates the assumptions and reviews. Before rollout,
+also run the [deployed exposure check](../BANK_COST_RECONCILIATION.md#check-the-funded-free-rollout)
+against the same plan and a fresh private database snapshot. Confirm the
+provider inventory, invoice periods, active terms and available cash separately.
 
 | Free-launch input | Meaning |
 |---|---|
