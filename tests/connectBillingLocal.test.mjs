@@ -6,6 +6,7 @@ import test from 'node:test';
 import { reviewFixtureConnectOpening } from '../scripts/local-ledger-connect-opening.mjs';
 import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
 import { withLedgerEdgeWorker } from './support/ledgerEdgeWorker.mjs';
+import { captureNotices, noticeLedgerSql } from './support/billingNoticeLedger.mjs';
 
 const project = 'projFixtureMintea';
 const readKey = 'sk_fictionalRevenueCatReadOnly';
@@ -17,6 +18,7 @@ const monthMs = 30 * 86_400_000;
 const worker = new URL('../scripts/local-connect-billing-workers.mjs', import.meta.url);
 
 const fixtureSql = `
+  ${noticeLedgerSql}
   -- A real empty-queue sweep and review are prerequisites to the offer.
   select public.connect_closure_work('acknowledge',null);
   select public.confirm_connect_plaid_retirement_monitor(public.sweep_connect_plaid_retirement());
@@ -155,6 +157,7 @@ async function exerciseBilling(store, interactive) {
     const homeOf = (reader) => service.from('profiles').select('household_id').eq('id', reader.id).single().then(data)
       .then(row => row.household_id);
     const [householdId, foreignHousehold] = await Promise.all([homeOf(owner), homeOf(outsider)]);
+    const notices = captureNotices(service, source, householdId, owner, member);
     const rc = fictionalRevenueCat({ ...store, monthlyProduct });
     const issued = () => service.rpc('qa_connect_billing_issued').then(data);
     const bank = () => service.rpc('read_plaid_live_availability_v3', {
@@ -239,6 +242,7 @@ async function exerciseBilling(store, interactive) {
           assert.equal(waiting.checkout, undefined);
           assert.equal(waiting.resume, undefined);
           assert.equal(waiting.remainingBalanceChecks, undefined);
+          assert.deepEqual(await notices(), []);
           assert.equal(await issued(), 1);
           assert.equal((await send(member, { action: 'status' })).canRestore, false);
           data(await service.rpc('qa_connect_store_delay', { p_household_id: householdId }));
@@ -248,6 +252,7 @@ async function exerciseBilling(store, interactive) {
           assert.equal(restored.renewalAmountCents, 499);
           assert.equal(restored.remainingBalanceChecks, 1);
           assert.equal(restored.source, source);
+          assert.deepEqual(await notices('paid'), ['purchase']);
           assert.equal((await bank()).availability, 'available');
           const shared = await send(member, { action: 'status' });
           assert.equal(shared.status, 'active');
@@ -318,6 +323,7 @@ async function exerciseBilling(store, interactive) {
       assert.equal((await send(owner, { action: 'confirm' })).status, 'checkout_pending');
       await webhook(storeNotice(grant.subject, purchasedAt, endsAt), 503);
       assert.deepEqual(rc.calls, ['subscriptions', 'subscriptions']);
+      assert.deepEqual(await notices(), []);
       assert.equal((await bank()).availability, 'unavailable');
       assert.equal((await send(owner, { action: 'status' })).status, 'checkout_pending');
 
@@ -330,6 +336,7 @@ async function exerciseBilling(store, interactive) {
       assert.deepEqual(rc.calls, ['subscriptions', 'subscriptions', 'subscriptions', 'transactions']);
       const paid = await send(owner, { action: 'status' });
       assert.equal(paid.status, 'active');
+      assert.deepEqual(await notices('paid'), ['purchase']);
       // Opening the same household on several devices must survive NOWAIT
       // profile contention without refreshing a provider or starting a sale.
       const providerCount = rc.calls.length;
@@ -357,6 +364,7 @@ async function exerciseBilling(store, interactive) {
       const restore = await send(owner, { action: 'restore' });
       assert.equal(restore.subject, grant.subject);
       assert.ok(restore.restoreId);
+      assert.deepEqual(await notices('paid'), ['purchase']);
 
       const shared = await send(member, { action: 'status' });
       assert.equal(shared.status, 'active');
@@ -381,6 +389,7 @@ async function exerciseBilling(store, interactive) {
       assert.deepEqual(await webhook(storeNotice(grant.subject, purchasedAt, expiredAt, { type: 'EXPIRATION' })), { received: true });
       const lapsed = await send(owner, { action: 'status' });
       assert.equal(lapsed.status, 'lapsed');
+      assert.deepEqual(await notices('ended'), ['purchase', 'ended']);
       assert.equal(lapsed.endsAt, null);
       assert.equal(lapsed.available, false);
       assert.equal((await send(member, { action: 'status' })).status, 'lapsed');

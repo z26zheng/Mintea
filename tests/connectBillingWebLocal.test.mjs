@@ -4,8 +4,10 @@ import test from 'node:test';
 import { reviewFixtureConnectOpening } from '../scripts/local-ledger-connect-opening.mjs';
 import { withConnectStripeSnapshot, withConnectStripeWorker } from './support/connectStripeWorker.mjs';
 import { withConnectPlanClient } from './support/connectPlanClient.mjs';
+import { captureNotices, noticeLedgerSql } from './support/billingNoticeLedger.mjs';
 
 const fixtureSql = `
+  ${noticeLedgerSql}
   -- A real empty-queue sweep and review are prerequisites to the offer.
   select public.connect_closure_work('acknowledge',null);
   select public.confirm_connect_plaid_retirement_monitor(public.sweep_connect_plaid_retirement());
@@ -111,12 +113,18 @@ test('a lost Stripe reply on a busy account reconciles once during a sales pause
         await control({ kind: 'sales', enabled: false });
         // Withhold delivery until after the server has reconciled independently.
         const notice = await control({ kind: 'paid', sessionId });
+        const notices = captureNotices(service, 'stripe', householdId, readers.owner, readers.member);
+        assert.deepEqual(await notices(), []);
         const verified = success(await send('confirm'));
         assert.equal(verified.status, 'active');
         assert.equal(verified.term, 'annual');
         assert.equal(verified.canResume, false);
         assert.equal(verified.available, false);
-        for (let i = 0; i < 2; i++) assert.equal((await webhook(notice.raw, notice.signature)).status, 200);
+        assert.deepEqual(await notices('paid'), ['purchase']);
+        for (let i = 0; i < 2; i++) {
+          assert.equal((await webhook(notice.raw, notice.signature)).status, 200);
+          assert.deepEqual(await notices('paid'), ['purchase']);
+        }
         const otherDevice = success(await send('status', {}, readers.member));
         assert.equal(otherDevice.endsAt, verified.endsAt);
         assert.equal(otherDevice.source, null);
@@ -146,6 +154,7 @@ test('Stripe checkout, recovery, coverage and management round-trip through the 
         p_first_home: firstHome, p_second_home: secondHome, p_pilot_reader: readers.outsider.id, p_pilot_home: pilotHome,
       }));
       const tally = async () => checked(await service.rpc('qa_web_billing_ledger'));
+      const notices = captureNotices(service, 'stripe', firstHome, readers.owner, readers.member);
 
       await withConnectStripeWorker({ edge, readers, signal, workerPath }, async ({ action, webhook, control }) => {
         const send = (reader, householdId, name, input = {}) => action(reader, { householdId, source: 'stripe', action: name, ...input });
@@ -194,6 +203,7 @@ test('Stripe checkout, recovery, coverage and management round-trip through the 
         assert.equal((await webhook(expiration.raw + ' ', expiration.signature)).status, 401);
         assert.equal((await status()).status, 'checkout_pending');
         await deliver(expiration);
+        assert.deepEqual(await notices(), []);
         assert.equal((await status()).status, 'free');
         assert.equal((await tally()).released, 1);
 
@@ -219,6 +229,7 @@ test('Stripe checkout, recovery, coverage and management round-trip through the 
         // and US shipping. Mintea grants coverage at the unchanged base plan price.
         const paid = await control({ kind: 'paid', sessionId: paidId });
         await deliver(paid);
+        assert.deepEqual(await notices('paid'), ['purchase']);
         const active = await status();
         assert.equal(active.status, 'active');
         assert.equal(active.source, 'stripe');
@@ -301,17 +312,21 @@ test('Stripe checkout, recovery, coverage and management round-trip through the 
 
         const pendingRefund = await control({ kind: 'refund_pending', sessionId: paidId });
         await deliver(pendingRefund);
+        assert.deepEqual(await notices('paid'), ['purchase']);
         assert.equal((await status()).endsAt, active.endsAt);
         const failedRefund = await control({ kind: 'refund_failed', sessionId: paidId });
         await deliver(failedRefund);
         await deliver(pendingRefund);
+        assert.deepEqual(await notices('paid'), ['purchase']);
         assert.equal((await status()).status, 'active');
         assert.equal((await status()).endsAt, active.endsAt);
 
         const refund = await control({ kind: 'refund', sessionId: paidId });
         await deliver(refund);
+        assert.deepEqual(await notices('refund', 1), ['purchase', 'refund']);
         await deliver(failedRefund);
         await deliver(paid);
+        assert.deepEqual(await notices('refund', 1), ['purchase', 'refund']);
         const refunded = await status();
         assert.equal(refunded.status, 'refunded');
         assert.equal(refunded.endsAt, null);
