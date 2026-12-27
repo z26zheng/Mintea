@@ -41,13 +41,13 @@ export function useInlineFocus<K extends Key = string>() {
   function request(key: K, origin = captureOrigin()) {
     pending.current = { key, origin };
   }
-  function target<T extends Control>(key: K, input?: RefObject<T | null>) {
+  function target<T extends Control>(key: K, ref?: RefObject<T | null>, kind: 'heading' | 'input' = ref ? 'input' : 'heading') {
     return (node: T | null) => {
-      if (input) input.current = node;
+      if (ref) ref.current = node;
       const intent = pending.current;
       if (!intent || intent.key !== key || !node) return;
       intent.target = node;
-      intent.input = Boolean(input);
+      intent.input = kind === 'input';
     };
   }
   useEffect(() => {

@@ -16,6 +16,7 @@ import { Button, Card, ErrorNotice, IconBadge, ModalHeader, Screen } from '../..
 import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { useAuth } from '../../lib/auth';
+import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { watchBrowserFileHandoff } from '../../lib/fileHandoff';
 import { canSaveFiles, saveTextFile } from '../../lib/saveFile';
 import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
@@ -300,11 +301,13 @@ function Export() {
               </View>
               <Button label="Open data archive" variant="secondary" disabled={busy} onPress={() => router.push('/export/archive')} />
             </Card>
-            <View accessibilityRole="radiogroup" accessibilityLabel="Records to export" className="gap-3 sm:flex-row">
+            <View accessibilityRole="radiogroup" accessibilityLabel="Records to export" className="gap-3 sm:flex-row"
+              {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
               {(['transactions', 'accounts'] as const).map((option) => {
                 const selected = option === dataSet;
                 return (
                   <Pressable key={option} accessibilityRole="radio" accessibilityState={{ checked: selected, disabled: busy }} aria-checked={selected} disabled={busy}
+                    tabIndex={Platform.OS === 'web' ? (!busy && selected ? 0 : -1) : undefined}
                     onPress={() => { setDataSet(option); resetPreview(); }}
                     className={`min-w-0 flex-row items-center gap-3 rounded-2xl border p-4 sm:flex-1 ${focus} ${selected ? 'border-mint-700 bg-mint-50 dark:border-mint-300 dark:bg-mint-950' : 'border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900'}`}>
                     <IconBadge name={option === 'transactions' ? 'swap-horizontal-outline' : 'wallet-outline'} size={38} />
@@ -336,9 +339,11 @@ function Export() {
                 {dataSet === 'transactions' ? (
                   <View className="gap-3 border-t border-ink-100 pt-4 dark:border-ink-800">
                     <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Transaction dates</Text>
-                    <View className="flex-row flex-wrap gap-2" accessibilityRole="radiogroup" accessibilityLabel="Transaction dates">
+                    <View className="flex-row flex-wrap gap-2" accessibilityRole="radiogroup" accessibilityLabel="Transaction dates"
+                      {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
                       {periods.map(({ value, label }) => (
                         <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: period === value, disabled: busy }} aria-checked={period === value} disabled={busy}
+                          tabIndex={Platform.OS === 'web' ? (!busy && period === value ? 0 : -1) : undefined}
                           onPress={() => { setPeriod(value); resetPreview(); }}
                           className={`min-h-11 justify-center rounded-xl border px-3 ${focus} ${period === value ? 'border-mint-700 bg-mint-50 dark:border-mint-300 dark:bg-mint-950' : 'border-ink-200 dark:border-ink-700'}`}>
                           <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{label}</Text>

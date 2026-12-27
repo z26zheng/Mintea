@@ -13,6 +13,19 @@ export function firstCheckInDay(today: string) {
   return date.toISOString().slice(0, 10);
 }
 
+export function nextMonthCheckInDay(today: string) {
+  const date = calendarDay(today);
+  if (!date) return null;
+  const day = date.getUTCDate();
+  date.setUTCDate(1);
+  date.setUTCMonth(date.getUTCMonth() + 1);
+  if (date.getUTCFullYear() > 9999) return firstCheckInDay(today);
+  const last = new Date(date);
+  last.setUTCMonth(last.getUTCMonth() + 1, 0);
+  date.setUTCDate(Math.min(day, last.getUTCDate()));
+  return date.toISOString().slice(0, 10);
+}
+
 export function isFutureCheckInDay(day: string, today: string) {
   return Boolean(calendarDay(today) && calendarDay(day) && day > today);
 }

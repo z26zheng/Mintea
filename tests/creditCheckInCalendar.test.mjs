@@ -39,6 +39,15 @@ test('calendar serialization allows one all-day event with a generic title and o
   assert.throws(() => calendar.creditCheckInCalendar(chosen, today, uid, new Date(NaN)), /check-in date/);
 });
 
+test('next month’s date clamps to the last day in short months and at the calendar limit', () => {
+  for (const [today, next] of [
+    ['2027-01-31', '2027-02-28'], ['2028-01-31', '2028-02-29'], ['2027-12-31', '2028-01-31'],
+    ['2027-05-31', '2027-06-30'], ['2026-02-29', null], ['9999-12-30', '9999-12-31'], ['9999-12-31', null],
+  ]) {
+    assert.equal(calendar.nextMonthCheckInDay(today), next, today);
+  }
+});
+
 const path = new URL('../apps/mintea/components/credit/CreditCheckInCalendar.tsx', import.meta.url);
 const source = ts.transpileModule(readFileSync(path, 'utf8'), {
   compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
