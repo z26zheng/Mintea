@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import type { BillEvent } from '@mintea/core';
 
 import { RequireAuth } from '../components/RequireAuth';
@@ -19,7 +19,36 @@ const body = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 function WeeklyReview({ userId, initialCurrency }: { userId: string; initialCurrency: string | null }) {
   const { client } = useAuth();
   const router = useRouter();
+  const navigation = useNavigation();
   const dismiss = useDismiss('/(tabs)/dashboard');
+
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS !== 'web') return;
+    let pressed = false;
+    const canDismiss = (event: KeyboardEvent) => navigation.isFocused() &&
+      !event.defaultPrevented && !event.isComposing && event.keyCode !== 229;
+    const press = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.repeat) pressed = canDismiss(event);
+    };
+    const release = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      const startedHere = pressed;
+      pressed = false;
+      if (!startedHere || !canDismiss(event)) return;
+      event.preventDefault();
+      dismiss();
+    };
+    // Nested dialogs can consume Escape on keyup. Requiring the press in
+    // this focus visit also keeps a held key from closing a newly shown route.
+    window.addEventListener('keydown', press);
+    window.addEventListener('keyup', release);
+    return () => {
+      pressed = false;
+      window.removeEventListener('keydown', press);
+      window.removeEventListener('keyup', release);
+    };
+  }, [dismiss, navigation]));
+
   const [selected, setSelected] = useState(initialCurrency);
   const [category, setCategory] = useState<{ scope: string; id: string } | null>(null);
   const [duplicates, setDuplicates] = useState<{ scope: string; limit: number } | null>(null);
