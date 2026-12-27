@@ -21,7 +21,7 @@ import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
 import { formatExactMoney, formatMoney } from '../packages/core/src/domain/money.ts';
 import { normalizePlaidPhoneNumber } from '../packages/core/src/domain/phone.ts';
 import * as reports from '../packages/core/src/domain/reports.ts';
-import { EdgeFunctionResponseError } from '../packages/core/src/db/client.ts';
+import { EdgeFunctionResponseError, EdgeFunctionTransportError } from '../packages/core/src/db/client.ts';
 import * as overview from '../apps/mintea/lib/overview.ts';
 import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
@@ -1347,9 +1347,9 @@ test('Plaid offers a free statement route and gates setup while an exchange save
         useNavigation: empty,
       },
       '@tanstack/react-query': { useQueryClient: empty, useQuery: () => ({ data: { id: 'reader', household_id: 'home' } }) },
-      '@mintea/core': { EdgeFunctionResponseError, profileQuery: empty, exchangePublicToken: async () => {
+      '@mintea/core': { EdgeFunctionResponseError, EdgeFunctionTransportError, profileQuery: empty, exchangePublicToken: async () => {
         if (waitingExchange) return waitingExchange.promise;
-        if (!persisted) throw new Error('Exchange response lost');
+        if (!persisted) throw new EdgeFunctionTransportError('Exchange response lost');
         return { itemId: 'existing-bank' };
       } },
       './auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, sessionScope, isCurrentSession: () => true }) },
@@ -1545,7 +1545,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
       assert.doesNotMatch(restarting, /Add manual account|Import statements|You can continue without a bank connection/);
       phase = 'idle';
     }
-    waitingExchange.reject(new Error('Exchange response lost'));
+    waitingExchange.reject(new EdgeFunctionTransportError('Exchange response lost'));
     assert.equal(await savingExchange, null);
     waitingExchange = undefined;
     const unconfirmed = render({ beforeLink, description, statementHelp: true });
