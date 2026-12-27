@@ -59,7 +59,7 @@ const groups = [
     ['additionalPaidStarts', 'Other paid starts during the reserve period'],
     ['extraBankInvoices', 'Extra bank invoices'], ['otherProviderAdvanceUsd', 'Other provider advances ($)'],
     ['reserveBudgetUsd', 'Funded launch reserve ($)'],
-  ], 'Allow at least three months. Enter other paid starts beyond the initial cohort and the monthly replacements. The reserve adds all three. Budget any overlapping billed logins separately. Include extra bank invoices and other advances due above one bill per month.'],
+  ], 'Use the slowest payout across all active channels, including web. Allow at least three months. Enter other paid starts beyond the initial cohort and the monthly replacements. The reserve adds all three. Budget any overlapping billed logins separately. Include extra bank invoices and other advances due above one bill per month.'],
   ['Free launch costs and limits', [
     ['pendingItems', 'Pending bank logins'], ['newItemsCap', 'Most extra logins billed in a month'],
     ['monthlyCallCap', 'Total monthly billable calls'],
@@ -449,10 +449,11 @@ function compareSalesMix(input, webCosts) {
   const error = get('mixError');
   const rows = get('mixRows');
   const ranges = get('mixRanges');
+  const downsideRows = get('mixDownsideRows');
   const track = get('mixTrack');
   const legend = get('mixLegend');
   results.hidden = true;
-  for (const node of [rows, ranges, track, legend]) node.replaceChildren();
+  for (const node of [rows, ranges, track, legend, downsideRows]) node.replaceChildren();
   const options = { webCosts };
   const invalid = new Set();
   for (const [key, field] of mixControls) {
@@ -487,7 +488,7 @@ function compareSalesMix(input, webCosts) {
       : 'Complete the paid plan costs to see the combined result.';
     return;
   }
-  const { blended: mix, store, noSales, parity, channels } = report;
+  const { blended: mix, store, noSales, parity, channels, downside, firstWebFeesUsd } = report;
   const labels = { apple: 'Apple', play: 'Play', web: 'Web' };
   get('mixChart').hidden = !input.paying;
   if (input.paying) {
@@ -534,6 +535,27 @@ function compareSalesMix(input, webCosts) {
     'Web share needed to match store profit at this volume, assuming the same share for both plans — ' +
       formatMixRange(parity.sameShare) + '.' :
     'Enter a paying household count to find the web share that matches store profit.';
+  get('mixDownside').hidden = !input.paying;
+  get('mixFirstFees').textContent = input.paying ?
+    'Fees on the first web payments are about ' + money(firstWebFeesUsd.expected) +
+    ' at this mix, ' + money(firstWebFeesUsd.allMonthly) + ' with only monthly plans or ' +
+    money(firstWebFeesUsd.allAnnual) + ' with only annual plans. If fees are withdrawn separately before payout, include those cash needs once with web setup.' : '';
+  if (input.paying) {
+    for (const [label, result] of [
+      ['Half as many subscribers', downside.halfAdoption],
+      ['Everyone pays through stores', downside.noWebSales],
+      ['Half subscribe, all through stores', downside.halfAdoptionNoWebSales],
+    ]) {
+      const row = element('div');
+      row.className = 'compare';
+      const description = element('div', label);
+      description.append(element('small', count(result.paying) + (result.paying === 1 ? ' paying household' : ' paying households')));
+      const amount = element('b', money(result.stressProfitUsd));
+      amount.className = positive(result.stressProfitUsd);
+      row.append(description, amount);
+      downsideRows.append(row);
+    }
+  }
   if (parity) {
     for (const [name, share, bound] of [['monthly', options.monthlyWebPct, parity.annualShare],
       ['annual', options.annualWebPct, parity.monthlyShare]]) {

@@ -1024,6 +1024,10 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.deepEqual(get('mixLegend').children.map(part => part.textContent), ['Apple 30.00%', 'Play 20.00%', 'Web 50.00%']);
   setWebCost('webMonthlyOverhead', 250);
   assert.equal(get('mixProfit').textContent, '$997.41');
+  assert.equal(get('mixDownside').hidden, false);
+  assert.deepEqual(get('mixDownsideRows').children.map(row => row.children[1].textContent), ['-$477.91', '-$11.30', '-$630.65']);
+  assert.match(get('mixFirstFees').textContent, /\$832\.50.*\$255\.00.*\$1,080\.00/);
+  assert.equal(get('mixReserve').textContent, '$10,720.00');
   assert.match(get('mixVerdict').textContent, /\$74\.14 less/);
   assert.match(get('mixThreshold').textContent, /at least 71\.08%/);
   setWebCost('monthlyWebPct', 71.07);
@@ -1324,6 +1328,9 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.match(get('webComparisonStatus').textContent, /Enter a paying household count/);
   assert.equal(get('mixResults').hidden, false);
   assert.equal(get('mixChart').hidden, true);
+  assert.equal(get('mixDownside').hidden, true);
+  assert.equal(get('mixDownsideRows').children.length, 0);
+  assert.equal(get('mixFirstFees').textContent, '');
   assert.match(get('mixVerdict').textContent, /No subscriptions.*Fixed costs/);
   assert.match(get('mixThreshold').textContent, /Enter a paying household count/);
   assert.doesNotMatch(get('mixMargin').textContent, /NaN|Infinity/);

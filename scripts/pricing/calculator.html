@@ -138,7 +138,9 @@ input[type=range] { padding:4px 0; accent-color:var(--green); cursor:pointer }
 #mixTitle { margin-bottom:5px }
 #mixError:empty { display:none }
 #mixVerdict.hold { color:#704010; background:#fff4e6 }
-#mixCash,#mixRanges p+p,#mixDetail { margin-top:8px }
+#mixCash,#mixRanges p+p,#mixDetail,#mixFirstFees { margin-top:8px }
+#mixDownside { margin-top:18px }
+#mixDownside h3 { margin-bottom:4px }
 #mixDetail .compare-table { margin:5px 0 8px }
 #mixDetail th:first-child { width:29% }
 @media(max-width:465px) {
@@ -333,7 +335,7 @@ footer p+p { margin-top:9px }
 <label for="webPerPayer">Extra monthly cost per subscriber ($)
 <input id="webPerPayer" type="number" min="0" max="1000000000" step="0.01" inputmode="decimal" value="0" required autocomplete="off">
 </label>
-<label for="webSetupCost">One-time web launch cost ($)
+<label for="webSetupCost">Web setup and cash due before payout ($)
 <input id="webSetupCost" type="number" min="0" max="1000000000" step="0.01" inputmode="decimal" value="0" required autocomplete="off">
 </label>
 <label for="webSalesTax">Sales tax added at checkout (%)
@@ -382,12 +384,17 @@ footer p+p { margin-top:9px }
 <p id="mixVerdict" class="note" role="status"></p>
 <div class="insight">
 <div><small>Expected monthly profit</small><b id="mixProfit"></b><small id="mixChange"></small></div>
-<div><small>Lowest 28-day profit</small><b id="mixStress"></b><small id="mixMargin"></small></div>
+<div><small>Full use in 28 days at forecast volume</small><b id="mixStress"></b><small id="mixMargin"></small></div>
 <div><small>Cash needed before payouts</small><b id="mixReserve"></b><small id="mixCash"></small></div>
 <div><small>Monthly cost with no sales</small><b id="mixNoSales"></b><small id="mixNoSalesCash"></small></div>
 </div>
 <p id="mixTarget"></p>
 <p id="mixThreshold" class="muted" style="margin-top:6px"></p>
+<div id="mixDownside" hidden>
+<h3>What if demand falls short?</h3>
+<p class="muted">Profit in a 28-day month at full use. Web overhead stays in every case. Keep the full launch reserve above.</p>
+<div id="mixDownsideRows"></div>
+</div>
 <details id="mixDetail">
 <summary>See subscribers, revenue and fees by channel</summary>
 <table class="compare-table" role="table" aria-label="Projected subscribers, monthly gross revenue and fees">
@@ -395,6 +402,7 @@ footer p+p { margin-top:9px }
 <tbody role="rowgroup" id="mixRows"></tbody>
 </table>
 <p class="muted">Monthly amounts before refunds, service costs and bank charges. Expected counts can be fractional. Annual payments and fees are spread over 12 months.</p>
+<p class="muted" id="mixFirstFees"></p>
 <div class="muted" id="mixRanges"></div>
 </details>
 </div>

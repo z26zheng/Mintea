@@ -225,7 +225,7 @@ applicable bank rates, household service costs and overhead first.
 | `acquisitionUsd`, `retainedMonths` | Cost to acquire one paying household and expected paid lifetime. Amortize for operating results. Recheck after churn changes. |
 | `monthlyReplacementPct` | Percentage of paying households replaced each month to sustain the same paid count. Include returning subscribers who incur acquisition costs. Use zero only for a pilot without replacements. |
 | `additionalPaidStarts` | Other paid starts during the reserve window beyond the initial subscribers and the recurring replacement forecast. Include one-time reactivations or other planned starts outside that forecast. The reserve adds these starts to its replacement estimate. |
-| `payoutLagMonths` | Months from first sale to available store proceeds, rounded up. Use the slower store and include settlement delays and holds. |
+| `payoutLagMonths` | Months from first sale to usable proceeds, rounded up. Use the slowest active channel, including web when applicable. Include settlement delays and holds. |
 | `extraBankInvoices`, `otherProviderAdvanceUsd` | Extra full bank invoices and additional cash due to other providers above one month of expense per month of runway. See [invoice timing](#invoice-timing). |
 | `minimumMarginPct`, `reserveBudgetUsd` | Proposed minimum operating margin and separately committed cash reserve. A reserve is funding, never revenue. |
 
@@ -391,7 +391,8 @@ The reference is a comparison only. No integration or processor is selected.
 - In **Web pricing**, enter only additional expenses for this channel.
   `monthlyOverheadUsd` stays fixed across volumes. `perPayerUsd` scales
   monthly support and other incremental costs with web subscribers.
-  `setupUsd` is a one-time cash outlay. At $100 per month plus $200 setup,
+  `setupUsd` covers setup and additional web cash due before payout.
+  Include fees that require a separate advance once. At $100 per month plus $200 setup,
   three months of cash rise by $500. At $0.50 extra per payer alone, the
   $3.99 plan needs 1,364 payers and $14,553.08 to match app profit.
 - Enter `salesTaxPct` for tax collected on top of the advertised price.
@@ -451,6 +452,15 @@ web setup cost and fixed monthly expense apply even if nobody buys online.
 | All in stores with web still costing $250 | $821.55 | −$11.30 | $10,720 |
 | No subscribers with web still costing $250 | −$1,250 | −$1,250 | $3,750 |
 
+**Check slower adoption before committing to web costs.** With $250
+in extra overhead and just 500 subscribers split evenly across web and
+stores, expected monthly profit turns into a $126.29 loss. In the short
+month at full use, the loss is $477.91. If all 500 pay in stores while
+the web cost stays, that loss rises to $630.65. The calculator tests these
+cases automatically, rounding half adoption down to whole households.
+Keep $10,720 funded if the service still promises capacity for 1,000
+subscribers.
+
 For this $250 example, **71.08%** web share in both groups matches the
 expected profit from stores alone. At 71.07% it falls short. If only 50%
 of monthly buyers pay directly, at least 75.49% of annual buyers need to.
@@ -466,6 +476,17 @@ largest reserve across those cases and the forecast. The funding display
 rounds up to the nearest $0.0001 the budget accepts. Also test **zero web
 adoption** at committed costs and **zero sales** to size the downside.
 Free rollout uses its [own caps and inventory](#fund-the-free-launch).
+
+**Check when fees leave the account.** The forecast assumes the processor
+deducts them from proceeds. At 10% added sales tax, the example’s 150
+monthly and 350 annual web payments incur $897 in estimated fees on the
+first collection. At the same web shares, all monthly subscribers cost
+$260 in initial fees and all annual subscribers cost $1,170. Check the
+full payment calendar including new starts, renewals, disputes and holds.
+For fees paid separately before settlement, add the maximum extra cash
+needed to `setupUsd` once. Recalculate at every volume and price. Never
+charge that amount to monthly profit again. Include sales tax remittance
+timing and reserve collected tax separately.
 
 Generate a private template and set `MIX_PLAN` to the completed file in
 the private directory from [Run the model privately](#run-the-model-privately).

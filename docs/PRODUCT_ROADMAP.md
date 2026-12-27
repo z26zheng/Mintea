@@ -38,7 +38,10 @@ selecting the channel and price. Keep checkout disabled during research.
 before offering a discount. At a fictional $250 of extra monthly expense,
 a 50% web share earns $74.14 less than stores alone. Preserving profit
 requires at least 71.08% on web if both billing periods have the same
-share. Test zero web sales and no paid sales before committing that cost.
+share. Check half the expected adoption, zero web sales and no paid
+sales. At 500 subscribers split evenly across web and stores, a full-use
+28-day month would lose $477.91. Verify the timing of web fees before
+committing that cost.
 
 Before selling Connect, [fund uncertain bank charges](roadmap/P14-pricing.md#fund-new-bank-connections).
 Verify both logins can be completed and confirm the cost of starting and

@@ -844,6 +844,33 @@ function profitParityRange(zero, full) {
   return { minimumPct: Number(minimum) / 100, maximumPct: Number(maximum) / 100 };
 }
 
+// Keep fixed commitments at the original size, including when nobody
+// chooses web. A lower adoption case describes earnings only. It cannot
+// replace the reserve for the full cohort the service promises to support.
+function mixedDemandCase(plan, web, paying) {
+  const smaller = { ...plan, paying };
+  const expected = scenario(smaller, { web });
+  const monthly = stressModel(smaller, web, 'monthly');
+  const annual = stressModel(smaller, web, 'annual');
+  const worst = monthly.profit <= annual.profit ? monthly : annual;
+  return {
+    paying, profitUsd: expected.profitUsd, stressProfitUsd: worst.result.profitUsd,
+    stressCadence: paying ? (worst === monthly ? 'monthly' : 'annual') : null,
+    meetsMargins: expected.meetsTarget && monthly.result.meetsTarget && annual.result.meetsTarget,
+  };
+}
+
+// The first collection debits the full annual fee, even though only one
+// month's expense appears in the income statement. An expected mix can
+// represent fractional buyers, so round a cash estimate up to cents.
+function firstWebFees(model, web, paying) {
+  const weightedFee = model.channels.reduce((sum, row) => {
+    if (row.channel !== 'web') return sum;
+    return sum + row.weight * (row.cadence === 'monthly' ? web.monthlyFeeCents : web.annualFeeCents);
+  }, 0n);
+  return Number(ceil(weightedFee * paying, channelWeight)) / 100;
+}
+
 // This research view describes one household population and one bank bill.
 // A committed web channel pays its fixed costs and setup even at zero sales.
 export function compareBlendedChannels(input, options = blendedChannelExample) {
@@ -883,6 +910,8 @@ export function compareBlendedChannels(input, options = blendedChannelExample) {
     annualShare: profitParityRange(deltaAt(monthlyWebPct, 0), deltaAt(monthlyWebPct, 100)),
   } : null;
   const paid = BigInt(input.paying);
+  const half = Math.floor(plan.paying / 2);
+  const withoutWebSales = { ...web, mix: { ...mix, monthlyWebPct: 0, annualWebPct: 0 } };
   const channels = base.channels.map(({ channel, cadence, weight, gross, fees }) => ({
     channel, cadence, paying: base.display((base.scale / channelWeight) * weight * paid),
     grossUsd: base.display(gross * paid), feesUsd: base.display(fees * paid),
@@ -907,6 +936,16 @@ export function compareBlendedChannels(input, options = blendedChannelExample) {
       meetsMargins: outcomes.every(result => result.meetsTarget),
       meetsStressMargin: monthly.result.meetsTarget && annual.result.meetsTarget,
       profitChangeUsd: base.display(change), preservesStoreProfit: input.paying ? change >= 0n : null,
+    },
+    downside: {
+      halfAdoption: mixedDemandCase(plan, web, half),
+      noWebSales: mixedDemandCase(plan, withoutWebSales, plan.paying),
+      halfAdoptionNoWebSales: mixedDemandCase(plan, withoutWebSales, half),
+    },
+    firstWebFeesUsd: {
+      expected: firstWebFees(base, web, paid),
+      allMonthly: firstWebFees(monthly, web, paid),
+      allAnnual: firstWebFees(annual, web, paid),
     },
     noSales: scenario({ ...plan, paying: 0 }, { web }),
     parity,

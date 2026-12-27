@@ -190,3 +190,61 @@ test('the private research CLI handles no sales, holds incomplete costs and reje
     assert.doesNotMatch(response.stderr, /PRIVATE/);
   }
 });
+
+test('slower demand and lost web adoption test the same committed business without reducing launch funding', () => {
+  const options = { ...blendedChannelExample, webCosts: { ...webCostExample, monthlyOverheadUsd: 250 } };
+  const plan = { ...example, reserveBudgetUsd: 10719.99 };
+  const result = compareBlendedChannels(plan, options);
+  const { halfAdoption, noWebSales, halfAdoptionNoWebSales } = result.downside;
+  assert.equal(result.blended.stressProfitUsd.toFixed(2), '294.18');
+  assert.equal(halfAdoption.paying, 500);
+  assert.equal(halfAdoption.profitUsd.toFixed(2), '-126.29');
+  assert.equal(halfAdoption.stressProfitUsd.toFixed(2), '-477.91');
+  assert.equal(halfAdoption.meetsMargins, false);
+  assert.equal(noWebSales.paying, 1000);
+  assert.equal(noWebSales.profitUsd.toFixed(2), '821.55');
+  assert.equal(noWebSales.stressProfitUsd.toFixed(2), '-11.30');
+  assert.equal(halfAdoptionNoWebSales.stressProfitUsd.toFixed(2), '-630.65');
+  assert.equal(result.blended.stressFundingUsd, 10720);
+  assert.equal(result.blended.stressReserveCovered, false);
+  assert.equal(result.blended.stressFundingGapUsd, 0.01);
+  assert.equal(compareBlendedChannels({ ...plan, payoutLagMonths: 4 }, options).blended.stressFundingUsd, 12960);
+});
+
+test('each demand case rechecks the two billing periods with one set of minimums and legacy obligations', () => {
+  const options = { ...atShares(77.21, 19.23), webMonthlyUsd: 4, webAnnualUsd: 47,
+    webCosts: { ...webCostExample, monthlyOverheadUsd: 150, perPayerUsd: 2 } };
+  for (const paying of [0, 1, 501, 1001]) {
+    const plan = { ...example, paying, legacyItems: 11, unsettledItemCap: 17, extraCalls: 33, minimumUsd: 500 };
+    const result = compareBlendedChannels(plan, options);
+    const half = Math.floor(paying / 2);
+    for (const [row, count, web] of [
+      [result.downside.halfAdoption, half, options],
+      [result.downside.noWebSales, paying, { ...options, monthlyWebPct: 0, annualWebPct: 0 }],
+      [result.downside.halfAdoptionNoWebSales, half, { ...options, monthlyWebPct: 0, annualWebPct: 0 }],
+    ]) {
+      const standalone = compareBlendedChannels({ ...plan, paying: count }, web).blended;
+      assert.equal(row.paying, count);
+      for (const key of ['profitUsd', 'stressProfitUsd', 'meetsMargins']) assert.equal(row[key], standalone[key]);
+      assert.equal(row.stressCadence, count ? standalone.stressCadence : null);
+      assert.equal(Object.hasOwn(row, 'launchReserveUsd'), false);
+    }
+  }
+});
+
+test('first web charge fees use full annual tickets and are separate from recognized expense and cash advances', () => {
+  const mixed = (plan, costs = {}, shares = {}) => compareBlendedChannels(plan, {
+    ...blendedChannelExample, ...shares, webCosts: { ...webCostExample, ...costs },
+  });
+  const initial = mixed(example);
+  assert.deepEqual(initial.firstWebFeesUsd, { expected: 832.50, allMonthly: 255, allAnnual: 1080 });
+  const taxed = mixed(example, { salesTaxPct: 10 });
+  assert.deepEqual(taxed.firstWebFeesUsd, { expected: 897, allMonthly: 260, allAnnual: 1170 });
+  const debited = mixed(example, { salesTaxPct: 10, setupUsd: 1170 });
+  assert.equal(debited.blended.profitUsd, taxed.blended.profitUsd);
+  assert.equal(debited.blended.launchReserveUsd - taxed.blended.launchReserveUsd, 1170);
+  assert.equal(debited.store.launchReserveUsd, taxed.store.launchReserveUsd);
+  assert.deepEqual(mixed({ ...example, paying: 0 }).firstWebFeesUsd, { expected: 0, allMonthly: 0, allAnnual: 0 });
+  assert.deepEqual(mixed({ ...example, paying: 1 }, {}, { monthlyWebPct: 0.01, annualWebPct: 0.01 }).firstWebFeesUsd,
+    { expected: 0.01, allMonthly: 0.01, allAnnual: 0.01 });
+});
