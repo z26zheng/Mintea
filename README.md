@@ -214,7 +214,7 @@ Local and self-hosted Auth instances that load the HTML directly use their
 configured Site URL.
 
 4. Run the [read-only production check](docs/AUTH_EMAIL.md) to compare all
-   six templates, security notices, sender, SMTP and Auth return rules with
+   ten templates, security notices, sender, SMTP and Auth return rules with
    the pinned project. Verify delivery separately. Use a controlled delivery
    to check that the inbox shows **Mintea**, the
    sender address is verified and the action opens the approved origin.

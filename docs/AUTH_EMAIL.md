@@ -1,7 +1,7 @@
 # Verify production Auth email
 
 For a local design review, run this from the repository root with Node 22.
-Choose a new output path outside the checkout. The gallery contains all six
+Choose a new output path outside the checkout. The gallery contains all ten
 Auth templates, both address-change contexts and six product message examples.
 Switch between desktop and phone widths or expand a plain text version.
 The sample links are inert. No mail account, credentials or network required.
@@ -26,8 +26,8 @@ node scripts/sync-auth-email-templates.mjs --check-production
 
 The command makes two GET requests. It reads the pinned project's Auth
 configuration from the Supabase Management API and its public Auth settings
-from the pinned Auth endpoint. The output compares the six subjects and
-HTML bodies and reports both security notice flags, the planned Resend SMTP
+from the pinned Auth endpoint. The output compares the ten subjects and
+HTML bodies and reports all six security notice flags, the planned Resend SMTP
 host, port and username, the Mintea sender identity, the canonical Site URL,
 and the signup and recovery return rules for web and signed apps. When
 `EXPO_PUBLIC_MINTEA_VERIFIED_EMAIL_CHANGE=true`, it also requires the web and
@@ -46,12 +46,21 @@ separate rehearsal below.
 Before opening public signup, complete a controlled delivery rehearsal with
 an external test mailbox outside the Supabase project team. Verify the
 sender, exact link origin, browser or signed-app return, and inbox delivery
-for signup, password recovery, invitation, both security notices, and email
+for signup, password recovery, invitation, all six security notices, and email
 change if enabled. Keep Resend click and open tracking off for Auth messages.
+
+Verify one security notice per actual password or sign-in email change,
+authenticator setup or removal, and sign-in provider link or unlink. Confirm
+the email change notice goes to the old inbox. A routine sign-in or repeat
+MFA challenge should never produce another setup email. Supabase Auth
+v2.200.0 can send a removal notice for a discarded unfinished factor.
+That message covers both cases and makes no claim about whether a second
+factor remains. Exercise both cases separately. These notices contain a
+static support link and no provider, address, device or financial details.
 
 The existing sync remains `npm run email:templates:push`. It accepts valid
 custom Supabase project references and uses the selected public site origin.
 Append `-- --dry-run` to validate the local templates without credentials or
-network access. Sync writes the template fields and two notice flags. If a
+network access. Sync writes the template fields and six notice flags. If a
 sync response is unconfirmed, recheck the current templates before repeating
 the write. [Auth return rules](RELEASE.md#auth-return-allowlist) · [Supabase Auth configuration API](https://supabase.com/docs/reference/api/v1-get-auth-config)

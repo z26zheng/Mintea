@@ -1,4 +1,4 @@
-"""App-facing content and deployment bindings for the six Supabase Auth emails."""
+"""App-facing content and deployment bindings for the Supabase Auth emails."""
 
 import re
 import unittest
@@ -9,7 +9,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = ROOT / 'supabase/templates'
 ACTION_TEMPLATES = ('confirmation', 'recovery', 'email_change', 'invite')
-NOTICE_TEMPLATES = ('password_changed_notification', 'email_changed_notification')
+NOTICE_TEMPLATES = (
+    'password_changed_notification', 'email_changed_notification',
+    'mfa_factor_enrolled_notification', 'mfa_factor_unenrolled_notification',
+    'identity_linked_notification', 'identity_unlinked_notification',
+)
 
 
 class TemplateMarkup(HTMLParser):
@@ -47,7 +51,10 @@ class SupabaseTemplateTest(unittest.TestCase):
             r'^\[auth\.email\.(template|notification)\.[^\]]+\]\n'
             r'(?:[^\[\n]*\n)*?content_path = "([^"]+)"', config, re.MULTILINE,
         )
-        self.assertEqual(len(entries), 6)
+        self.assertEqual(len(entries), len(ACTION_TEMPLATES) + len(NOTICE_TEMPLATES))
+        for name in NOTICE_TEMPLATES:
+            field = name.removesuffix('_notification')
+            self.assertIn(f'[auth.email.notification.{field}]\nenabled = true', config)
         for kind, name in entries:
             with self.subTest(name=name):
                 base = ROOT if kind == 'template' else ROOT / 'supabase'

@@ -19,6 +19,10 @@ const authMessages = [
   ['email_change', 'Email change · New address'],
   ['password_changed_notification', 'Password changed notice'],
   ['email_changed_notification', 'Email changed notice'],
+  ['mfa_factor_enrolled_notification', 'Verification method added'],
+  ['mfa_factor_unenrolled_notification', 'Verification method removed'],
+  ['identity_linked_notification', 'Sign-in method linked'],
+  ['identity_unlinked_notification', 'Sign-in method unlinked'],
 ];
 
 function escapeHtml(value) {
@@ -101,6 +105,9 @@ export async function renderEmailGallery() {
   dd { margin: 0; overflow-wrap: anywhere; }
   .message { display: block; width: 100%; height: 35rem; margin: 0 auto; border: 1px solid #dfe6e2; border-radius: .5rem; background: #f5f7f6; }
   main:has(#phone:checked) .message { max-width: 390px; height: 40rem; }
+  @media (max-width: 480px) {
+    main .message, main:has(#phone:checked) .message { height: 44rem; }
+  }
   details { margin-top: 1rem; }
   summary { cursor: pointer; color: #006342; }
   pre { padding: .75rem; background: #f5f7f6; white-space: pre-wrap; overflow-wrap: anywhere; }

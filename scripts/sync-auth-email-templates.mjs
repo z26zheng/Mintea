@@ -29,7 +29,14 @@ const definitions = [
     'Your Mintea email was changed',
     'email_changed_notification.html',
   ],
+  ['mfa_factor_enrolled_notification', 'A verification method was added to Mintea', 'mfa_factor_enrolled_notification.html'],
+  ['mfa_factor_unenrolled_notification', 'A Mintea verification method was removed', 'mfa_factor_unenrolled_notification.html'],
+  ['identity_linked_notification', 'A new way to sign in to Mintea', 'identity_linked_notification.html'],
+  ['identity_unlinked_notification', 'A sign-in method was unlinked from Mintea', 'identity_unlinked_notification.html'],
 ];
+
+const securityNotices = definitions.filter(([name]) => name.endsWith('_notification'))
+  .map(([name]) => name.slice(0, -'_notification'.length));
 
 export async function authEmailTemplatePatch(siteUrl) {
   const supportUrl = publishedMinteaOrigin(siteUrl ?? '') + '/help';
@@ -41,8 +48,7 @@ export async function authEmailTemplatePatch(siteUrl) {
     patch[`mailer_templates_${name}_content`] = template.replaceAll('{{ .SiteURL }}/help', supportUrl);
   }
 
-  patch.mailer_notifications_password_changed_enabled = true;
-  patch.mailer_notifications_email_changed_enabled = true;
+  for (const name of securityNotices) patch[`mailer_notifications_${name}_enabled`] = true;
   return patch;
 }
 
@@ -131,6 +137,8 @@ function readiness(config, settings, patch, emailChangeRequired) {
     templates,
     passwordChangeNotice: config.mailer_notifications_password_changed_enabled === true,
     emailChangeNotice: config.mailer_notifications_email_changed_enabled === true,
+    securityNotices: Object.fromEntries(securityNotices.map(name =>
+      [name, config[`mailer_notifications_${name}_enabled`] === true])),
     resendSmtpConfigured: config.smtp_host === 'smtp.resend.com' &&
       (config.smtp_port === '465' || config.smtp_port === 465) && config.smtp_user === 'resend',
     approvedSender: approvedSender(config),
@@ -194,7 +202,7 @@ export async function runAuthEmailTemplates(args, env, request = fetch) {
     ]);
     const report = readiness(config, settings, patch, env.EXPO_PUBLIC_MINTEA_VERIFIED_EMAIL_CHANGE === 'true');
     const configurationMatches = Object.values(report.templates).every(Boolean) &&
-      report.passwordChangeNotice && report.emailChangeNotice && report.resendSmtpConfigured &&
+      Object.values(report.securityNotices).every(Boolean) && report.resendSmtpConfigured &&
       report.approvedSender && report.canonicalSite && report.emailReturns && report.emailSignIn &&
       report.emailConfirmationRequired && report.secureEmailChange && report.signupDisabled !== null &&
       (!report.emailChangeRequired || report.emailChangeReturns);

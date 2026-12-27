@@ -12,11 +12,12 @@ const entry = fileURLToPath(new URL('../scripts/preview-email.mjs', import.meta.
 test('the offline gallery includes every message and disables email actions', async () => {
   const html = await renderEmailGallery();
   const frames = Array.from(html.matchAll(/<iframe\b[^>]*\bsandbox\b[^>]*\bsrcdoc="([^"]+)"/g), ([, frame]) => frame);
-  assert.equal(frames.length, 13);
-  assert.equal(Array.from(html.matchAll(/<dt>Subject<\/dt>/g)).length, 13);
-  assert.equal(Array.from(html.matchAll(/<dt>Preview text<\/dt>/g)).length, 13);
+  assert.equal(frames.length, 17);
+  assert.equal(Array.from(html.matchAll(/<dt>Subject<\/dt>/g)).length, 17);
+  assert.equal(Array.from(html.matchAll(/<dt>Preview text<\/dt>/g)).length, 17);
   assert.equal(Array.from(html.matchAll(/<summary>Plain text<\/summary>/g)).length, 6);
   for (const label of ['Email change · Current address', 'Email change · New address', 'Welcome to Mintea',
+    'Verification method added', 'Verification method removed', 'Sign-in method linked', 'Sign-in method unlinked',
     'Family change', 'Connection alert', 'Budget update', 'General alert', 'You have a Mintea alert', 'Your Mintea weekly review is ready']) {
     assert.ok(html.includes(label), label);
   }

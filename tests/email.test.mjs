@@ -192,6 +192,10 @@ test('hosted Auth template patch contains every branded lifecycle email', async 
     'invite',
     'password_changed_notification',
     'email_changed_notification',
+    'mfa_factor_enrolled_notification',
+    'mfa_factor_unenrolled_notification',
+    'identity_linked_notification',
+    'identity_unlinked_notification',
   ]) {
     assert.equal(typeof patch[`mailer_subjects_${name}`], 'string');
     assert.match(patch[`mailer_templates_${name}_content`], /Mintea/);
@@ -207,7 +211,11 @@ test('Auth security notices show a trusted support URL and warn against sharing 
   const links = (html) => Array.from(html.matchAll(/<a href="([^"]+)"[^>]*>([^<]+)<\/a>/g), ([, href, label]) => [href, label]);
   const officialHelp = 'https://mintea-ai.app/help';
   const selfHostedHelp = 'https://budget.example.com/help';
-  for (const name of ['password_changed_notification', 'email_changed_notification']) {
+  for (const name of [
+    'password_changed_notification', 'email_changed_notification',
+    'mfa_factor_enrolled_notification', 'mfa_factor_unenrolled_notification',
+    'identity_linked_notification', 'identity_unlinked_notification',
+  ]) {
     const key = `mailer_templates_${name}_content`;
     assert.deepEqual(links(official[key]), [[officialHelp, officialHelp]]);
     assert.deepEqual(links(selfHosted[key]), [[selfHostedHelp, selfHostedHelp]]);
