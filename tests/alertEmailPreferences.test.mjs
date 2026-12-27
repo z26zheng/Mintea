@@ -106,6 +106,14 @@ function hooks() {
   };
   return {
     react,
+    disconnectEffects() {
+      for (const slot of slots) {
+        if (!slot?.cleanup) continue;
+        slot.cleanup();
+        slot.dependencies = [];
+        delete slot.cleanup;
+      }
+    },
     render(component, props) {
       cursor = 0;
       effects = [];
@@ -126,6 +134,7 @@ function deliveryScreen() {
   let rows = fixtures.filter((row) => row.user_id === userId);
   const writes = [];
   const refreshes = [];
+  const retries = [];
   const queryClient = {
     getQueryState: (key) => ({
       status: 'success', fetchStatus: 'idle', data: key === queryKeys.profile ? { id: userId, household_id: householdId } : rows,
@@ -142,7 +151,11 @@ function deliveryScreen() {
     react: ui.react, 'react/jsx-runtime': runtime, 'react-native': named('Pressable', 'Text', 'View'),
     'expo-router': { useNavigation: () => ({ isFocused: () => true }) },
     '@tanstack/react-query': {
-      useQueryClient: () => queryClient, useQuery: () => ({ data: rows, isSuccess: true }),
+      useQueryClient: () => queryClient, useQuery: () => ({ data: rows, isSuccess: true, refetch: () => {
+        const result = Promise.withResolvers();
+        retries.push({ userId, ...result });
+        return result.promise;
+      } }),
       useMutation: ({ mutationFn }) => ({ mutateAsync: mutationFn }),
     },
     '@mintea/core': {
@@ -152,18 +165,27 @@ function deliveryScreen() {
     },
     '../lib/auth': { useAuth: () => {
       const captured = sessionScope;
-      return { client: {}, queryViewer: userId, sessionScope, isCurrentSession: () => sessionScope === captured };
+      return { client: {}, queryViewer: userId, sessionScope, session: { user: { id: userId, email: `${userId}@example.test` } },
+        isCurrentSession: () => sessionScope === captured };
     } },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './Switch': named('Switch'), './ui': named('Button', 'Card', 'ErrorNotice', 'Field', 'Skeleton'),
   });
   return {
-    writes, refreshes,
+    writes, refreshes, retries,
     switchReader() {
       userId = 'second';
       householdId = 'other';
       sessionScope = {};
       rows = fixtures.filter((row) => row.user_id === userId);
+    },
+    moveHousehold() { householdId = 'replacement-home'; },
+    replaceSession() { sessionScope = {}; },
+    remountView: ui.disconnectEffects,
+    settleRetry(index, result, replacement = rows) {
+      const request = retries[index];
+      if (result === 'success' && request.userId === userId) rows = replacement;
+      request.resolve({ isSuccess: result === 'success', fetchStatus: 'idle', data: replacement });
     },
     render() {
       const root = AlertPreferences({ userId, householdId }).props.children[0];
@@ -183,7 +205,8 @@ test('alert email settings show four opt-ins, their shared cadence and independe
     'Connection health by email', 'Budget updates by email', 'Family membership by email', 'Weekly review reminder by email',
   ]);
   assert.equal(switches.filter((label) => label.endsWith('in app')).length, 8);
-  const copy = initial.filter(({ type }) => type === 'Text').map(({ props }) => props.children).join(' ');
+  const copy = initial.filter(({ type }) => type === 'Text').map(({ props }) => [props.children].flat().join('')).join(' ');
+  assert.match(copy, /Signed in as first@example\.test/);
   assert.match(copy, /one alert email per rolling 24 hours and three per rolling seven days, including weekly review reminders/);
   assert.match(copy, /Security emails and emails you request follow their own delivery rules/);
   const all = find(initial, 'Button', 'Turn off all alert emails');
@@ -198,6 +221,28 @@ test('alert email settings show four opt-ins, their shared cadence and independe
   assert.equal(find(saved, 'Switch', 'Weekly review reminder in app').value, false);
   assert.equal(find(saved, 'Button', 'Turn off all alert emails').disabled, true);
   assert.deepEqual(screen.refreshes, [queryKeys.notifications]);
+});
+
+test('a successful retry clears the warning and confirms a lost bulk opt-out response from saved settings', async () => {
+  const screen = deliveryScreen();
+  find(screen.render(), 'Button', 'Turn off all alert emails').onPress();
+  screen.writes[0].reject(new Error('Lost confirmation'));
+  await settle();
+  const warning = () => screen.render().find(({ type }) => type === 'ErrorNotice');
+  warning().props.onRetry();
+  warning().props.onRetry();
+  assert.equal(screen.retries.length, 1);
+  screen.settleRetry(0, 'error');
+  await settle();
+  assert.match(warning().props.message, /Could not confirm the change/);
+  warning().props.onRetry();
+  screen.settleRetry(1, 'success', fixtures.filter(({ user_id }) => user_id === 'first')
+    .map((row) => ({ ...row, email_enabled: false })));
+  await settle();
+  const saved = screen.render();
+  assert.equal(warning(), undefined);
+  assert.equal(find(saved, 'Button', 'Turn off all alert emails').disabled, true);
+  assert.ok(saved.some(({ props }) => props.role === 'status' && props.children === 'All alert emails are off.'));
 });
 
 test('a changed reader retires old preference actions and an unconfirmed write asks for a fresh read', async () => {
@@ -225,8 +270,31 @@ test('a changed reader retires old preference actions and an unconfirmed write a
   assert.deepEqual(screen.refreshes, [queryKeys.notifications]);
 });
 
+test('a stale retry cannot clear a warning in another reader, household, session or mounted view', async () => {
+  for (const replaceScope of ['switchReader', 'moveHousehold', 'replaceSession', 'remountView']) {
+    const screen = deliveryScreen();
+    const warning = () => screen.render().find(({ type }) => type === 'ErrorNotice');
+    find(screen.render(), 'Button', 'Turn off all alert emails').onPress();
+    screen.writes[0].reject(new Error('Old write lost'));
+    await settle();
+    const staleRetry = warning().props.onRetry;
+    staleRetry();
+    screen[replaceScope]();
+    const switched = screen.render();
+    assert.equal(warning(), undefined);
+    staleRetry();
+    assert.equal(screen.retries.length, 1);
+    find(switched, 'Button', 'Turn off all alert emails').onPress();
+    screen.writes[1].reject(new Error('New write lost'));
+    await settle();
+    screen.settleRetry(0, 'success');
+    await settle();
+    assert.match(warning().props.message, /Could not confirm the change/);
+  }
+});
+
 const routeCode = compile('apps/mintea/app/(tabs)/notifications.tsx');
-test('signed-in notification links select Preferences and the sign-in guard keeps the plain Alerts fallback', () => {
+test('notification links select Preferences with only the known query and preserve it through the sign-in guard', () => {
   const ui = hooks();
   const reader = { id: 'first', household_id: 'home' };
   const sessionScope = {};
@@ -234,7 +302,7 @@ test('signed-in notification links select Preferences and the sign-in guard keep
   const { default: Notifications } = load(routeCode, {
     react: ui.react, 'react/jsx-runtime': runtime, 'react-native': named('Text', 'View'),
     'expo-router': {
-      useRouter: () => ({ setParams(next) { params = next; } }), useNavigation: () => ({}),
+      useRouter: () => ({ setParams(next) { params = next; }, replace(next) { params = next.params; } }), useNavigation: () => ({}),
       useFocusEffect() {}, useLocalSearchParams: () => params,
     },
     '@tanstack/react-query': {
@@ -257,5 +325,10 @@ test('signed-in notification links select Preferences and the sign-in guard keep
   assert.equal(ui.render(Notifications).find(({ type }) => type === 'SegmentedControl').props.value, 'inbox');
   params = { pane: ['preferences', 'inbox'] };
   assert.equal(ui.render(Notifications).some(({ type }) => type === 'AlertPreferences'), false);
-  assert.equal(webAuthTask('/notifications', '?pane=preferences'), '/notifications');
+  params = { pane: 'preferences', accountId: 'private' };
+  const fallback = ui.render(Notifications);
+  assert.equal(fallback.some(({ type }) => type === 'AlertPreferences'), false);
+  fallback.find(({ type }) => type === 'SegmentedControl').props.onChange('preferences');
+  assert.deepEqual(params, { pane: 'preferences' });
+  assert.deepEqual(webAuthTask('/notifications', '?pane=preferences'), { kind: 'alert-preferences' });
 });

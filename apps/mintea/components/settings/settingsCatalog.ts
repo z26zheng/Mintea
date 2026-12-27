@@ -57,7 +57,7 @@ export type SettingsDestination = {
 
 export const profileLinks = [
   { id: 'family', label: 'Family sharing', detail: 'Invite members and choose which accounts to share.', path: '/family', icon: 'people-outline', keywords: 'household partner invite account visibility permissions separation leave family stop sharing' },
-  { id: 'notifications', label: 'Notifications', detail: 'Review alerts and choose how you hear from Mintea.', path: '/(tabs)/notifications', icon: 'notifications-outline', keywords: 'alerts emails reminders inbox' },
+  { id: 'notifications', label: 'Alerts', detail: 'Review alerts and choose how you hear from Mintea.', path: '/(tabs)/notifications', icon: 'notifications-outline', keywords: 'notifications emails reminders inbox' },
 ] as const satisfies readonly SettingsDestination[];
 export const organizeLinks = [
   { id: 'categories', label: 'Categories', detail: 'Group income, expenses and transfers.', path: '/categories', icon: 'shapes-outline', keywords: 'category groups uncategorized' },

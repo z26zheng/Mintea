@@ -65,11 +65,13 @@ test('native OAuth attempts from before the switch flag use normal sign-in', () 
   assert.equal(readNativeOAuthAttempt(JSON.stringify({ ...saved, switching: true })).switching, true);
 });
 
-test('native sign-in keeps only the allowed Subscriptions task and never a raw URL or web form', () => {
+test('native sign-in keeps fixed account tasks without a raw URL or web form', () => {
   const parse = (destination) => readNativeOAuthAttempt(JSON.stringify({
     id: 'fixture', provider: 'google', expiresAt: 10, destination,
   })).destination;
-  assert.deepEqual(parse({ kind: 'bill-subscriptions', accountId: 'private' }), { kind: 'bill-subscriptions' });
+  for (const kind of ['bill-subscriptions', 'bank-connections', 'alert-preferences']) {
+    assert.deepEqual(parse({ kind, accountId: 'private' }), { kind });
+  }
   for (const value of ['/bills?section=subscriptions', { kind: 'add-transaction' }, { kind: 'transaction-review' },
     { path: '/bills' }, { kind: 'budget-month', month: '2026-11' }, 'https://example.test']) assert.equal(parse(value), null);
 });
@@ -385,6 +387,64 @@ test('stored Subscriptions tasks require the matching auth attempt and stay out 
   task.receiveNative('mintea://bills?section=subscriptions', true);
   task.arrived('/bills');
   assert.equal(task.take('reader'), null);
+});
+
+test('preferences and connection email links preserve only their exact parameters through sign-in', () => {
+  const routes = [
+    ['/notifications', '?pane=preferences', 'alert-preferences', 'Sign in to open Alerts preferences.', { pane: 'preferences' }],
+    ['/settings', '?section=banks&task=connections', 'bank-connections', 'Sign in to review bank connections.',
+      { section: 'banks', task: 'connections' }],
+  ];
+  const id = '12345678-1234-4234-8234-123456789abc';
+  const signIn = { pathname: '/sign-in', search: `?task=${id}`, hash: '' };
+  for (const [path, search, kind, hint, params] of routes) {
+    const items = new Map();
+    const create = (location) => createAuthTask(() => 1000, webAuthTask(location.pathname, location.search), {
+      location, newId: () => id,
+      storage: () => ({ getItem: (key) => items.get(key) ?? null, setItem: (key, data) => items.set(key, data),
+        removeItem: (key) => items.delete(key) }),
+    });
+    const expected = { pathname: `/(tabs)${path}`, params };
+    const first = create({ pathname: path, search });
+    assert.equal(first.prepareWebSignIn(), id);
+    assert.equal(signInDestinationHint(first.peek()), hint);
+    const reloaded = create(signIn);
+    const finish = reloaded.beginWebPasswordSignIn(signIn, {});
+    reloaded.setUser('reader');
+    finish('accepted', signIn);
+    assert.equal(reloaded.take('another-reader'), null);
+    assert.deepEqual(signedInDestination(null, reloaded.take('reader'), true), expected);
+    assert.equal(reloaded.take('reader'), null);
+
+    const oauth = { flow: 'oauth', attempt: 'fixture' };
+    const saved = JSON.stringify({ ...oauth, expiresAt: 1100, path: { kind } });
+    assert.deepEqual(readAuthTaskIntent(saved, oauth, 1000, true), { kind });
+    assert.equal(readAuthTaskIntent(saved, { ...oauth, attempt: 'different' }, 1000, true), null);
+
+    const native = createAuthTask();
+    native.receiveNative(`mintea://${path.slice(1)}${search}`);
+    native.rememberGuarded(path);
+    native.setUser('reader');
+    assert.deepEqual(signedInDestination(null, native.take('reader')), expected);
+
+    const mfa = create({ pathname: '/sign-in', search: '' });
+    mfa.setUser('reader');
+    mfa.rememberGuarded(path, { pathname: path, search });
+    assert.deepEqual(signedInDestination(null, mfa.take('reader'), true), expected);
+
+    const duplicate = search.slice(1).split('&')[0];
+    for (const invalid of ['', 'group=private', `${search}&${duplicate}`, `${search}&accountId=private`,
+      `${search}&returnTo=https://outside.test`]) {
+      assert.equal(webAuthTask(path, invalid), path, invalid);
+      const fallback = createAuthTask();
+      fallback.receiveNative(`mintea://${path.slice(1)}${invalid ? '?' + invalid.replace(/^\?/, '') : ''}`);
+      assert.equal(fallback.peek(), path, invalid);
+    }
+  }
+  assert.equal(signInDestinationHint('/notifications'), 'Sign in to open Alerts.');
+  assert.equal(webAuthTask('/settings', '?section=banks&task=connect'), '/settings');
+  assert.equal(webAuthTask('/settings', '?section=profile&task=connections'), '/settings');
+  assert.equal(webAuthTask('/notifications', '?pane=inbox'), '/notifications');
 });
 
 test('public web tasks are discarded on sign-out, account replacement and authenticated bootstrap', async () => {

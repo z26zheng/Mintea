@@ -48,7 +48,9 @@ export default function Settings() {
 }
 
 function SettingsWorkspace() {
-  const { section, task } = useLocalSearchParams<{ section?: string; task?: string }>();
+  const params = useLocalSearchParams<{ section?: string; task?: string }>();
+  const { section, task } = params;
+  const unrelatedConnectionParams = task === 'connections' && Object.keys(params).some((name) => name !== 'section' && name !== 'task');
   const focused = useIsFocused();
   const isWeb = Platform.OS === 'web';
   const resultsId = useId();
@@ -125,13 +127,13 @@ function SettingsWorkspace() {
   // Consume the one-time task so it can be chosen again after closing the row.
   useEffect(() => {
     if (!focused || !task) return;
-    const next = resolveSettingsTask(current.key, task, !isWeb);
+    const next = unrelatedConnectionParams ? null : resolveSettingsTask(current.key, task, !isWeb);
     if (!canNavigate(current.key, next)) return;
     updateQuery('');
     setTopic(next);
     setRequestedFocus(current.key);
     router.setParams({ task: undefined });
-  }, [canNavigate, current.key, focused, isWeb, router, task]);
+  }, [canNavigate, current.key, focused, isWeb, router, task, unrelatedConnectionParams]);
 
   useEffect(() => {
     if (!focused || requestedFocus !== current.key || searching) return;

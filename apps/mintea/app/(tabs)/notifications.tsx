@@ -77,8 +77,9 @@ export default function Notifications() {
   const profile = useQuery(profileQuery(client));
   const userId = session?.user.id;
   const householdId = profile.data?.id === userId ? profile.data?.household_id : undefined;
-  const { pane: requestedPane } = useLocalSearchParams<{ pane?: string | string[] }>();
-  const pane: AlertPane = requestedPane === 'preferences' ? 'preferences' : 'inbox';
+  const params = useLocalSearchParams<{ pane?: string | string[] }>();
+  const knownParams = Object.keys(params).every((name) => name === 'pane');
+  const pane: AlertPane = knownParams && params.pane === 'preferences' ? 'preferences' : 'inbox';
   const [checkingVisibility, setCheckingVisibility] = useState(true);
   const inboxScope = useMemo(() => ({ pending: new Set<string>() }), [userId, householdId, sessionScope]);
   const focusScope = useMemo(() => ({ inboxScope, pane }), [inboxScope, pane]);
@@ -287,7 +288,8 @@ export default function Notifications() {
         <SegmentedControl options={PANES} value={pane} onChange={(next) => {
           if (next === pane) return;
           openRequest.current += 1;
-          router.setParams({ pane: next });
+          if (knownParams) router.setParams({ pane: next });
+          else router.replace({ pathname: '/(tabs)/notifications', params: { pane: next } });
         }} className="w-full sm:max-w-[320px]" />
         {pane === 'preferences' ? (
           profileUnavailable ? <ErrorNotice message="Could not load your alert preferences." onRetry={() => { void profile.refetch(); }} /> :

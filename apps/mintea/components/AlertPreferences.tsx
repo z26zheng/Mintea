@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigation } from 'expo-router';
 import { Pressable, Text, View } from 'react-native';
 import { Switch } from './Switch';
@@ -26,6 +26,8 @@ import { Button, Card, ErrorNotice, Field, Skeleton } from './ui';
 type Channel = 'in_app_enabled' | 'email_enabled';
 type Scope = { userId: string; householdId: string };
 type DeliveryChange = { kind: AlertPreferenceKind; channel: Channel; enabled: boolean } | 'off';
+type DeliveryView = { scope: object };
+type DeliveryNotice = { view: DeliveryView } & ({ status: 'unconfirmed'; change: DeliveryChange } | { status: 'off' });
 
 const ALERT_TYPES: { kind: AlertPreferenceKind; label: string; email?: boolean }[] = [
   { kind: 'connection-health', label: 'Connection health', email: true },
@@ -43,14 +45,17 @@ const heading = 'text-lg font-semibold tracking-tight text-ink-900 dark:text-ink
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 
 function DeliveryPreferences({ userId, householdId }: Scope) {
-  const { client, queryViewer, sessionScope, isCurrentSession } = useAuth();
+  const { client, queryViewer, session, sessionScope, isCurrentSession } = useAuth();
   const navigation = useNavigation();
   const queryClient = useQueryClient();
   const { colors } = useTheme();
   const active = useRef<AbortController | null>(null);
-  const view = useRef<object | null>(null);
-  const [unconfirmed, setUnconfirmed] = useState(false);
-  const [turnedOff, setTurnedOff] = useState(false);
+  const reading = useRef<object | null>(null);
+  const scope = useMemo(() => ({}), [householdId, queryClient, queryViewer, sessionScope, userId]);
+  const view = useRef<DeliveryView | null>(null);
+  const [notice, setNotice] = useState<DeliveryNotice | null>(null);
+  const visibleNotice = notice?.view.scope === scope ? notice : null;
+  const email = queryViewer === userId && session?.user.id === userId ? session.user.email : undefined;
   const key = [...queryKeys.notifications, 'preferences', userId] as const;
   const preferences = useQuery({
     queryKey: key,
@@ -59,13 +64,15 @@ function DeliveryPreferences({ userId, householdId }: Scope) {
     refetchOnMount: 'always',
   });
   useLayoutEffect(() => {
-    view.current = {};
+    view.current = { scope };
+    setNotice(null);
     return () => {
       view.current = null;
       active.current?.abort();
       active.current = null;
+      reading.current = null;
     };
-  }, [householdId, sessionScope, userId]);
+  }, [scope]);
   const mutation = useMutation({
     meta: { refreshOnError: true },
     mutationFn: ({ change, signal, current }: { change: DeliveryChange; signal: AbortSignal; current: () => boolean }) => {
@@ -78,31 +85,48 @@ function DeliveryPreferences({ userId, householdId }: Scope) {
   const hasEmails = rows.some((row) => row.email_enabled);
   const disabled = !preferences.isSuccess || preferences.isFetching || preferences.isPaused || mutation.isPending || queryViewer !== userId;
 
+  function isCurrentView(entry: DeliveryView | null): entry is DeliveryView {
+    const profile = queryClient.getQueryState<{ id: string; household_id: string }>(queryKeys.profile);
+    return entry?.scope === scope && view.current === entry && queryViewer === userId && navigation.isFocused() && isCurrentSession() &&
+      profile?.status === 'success' && profile.fetchStatus !== 'paused' && profile.data?.id === userId && profile.data.household_id === householdId;
+  }
+
+  async function retry(entry: DeliveryView | null) {
+    if (!isCurrentView(entry) || reading.current) return;
+    const attempt = {};
+    reading.current = attempt;
+    try {
+      const result = await preferences.refetch({ cancelRefetch: false });
+      if (!isCurrentView(entry) || reading.current !== attempt || !result.isSuccess || result.fetchStatus !== 'idle') return;
+      setNotice((pending) => {
+        if (pending?.view !== entry || pending.status !== 'unconfirmed') return pending;
+        return pending.change === 'off' && !result.data.some((row) => row.email_enabled) ? { view: entry, status: 'off' } : null;
+      });
+    } catch {
+      // Keep the existing notice until a current read verifies the saved settings.
+    } finally {
+      if (reading.current === attempt) reading.current = null;
+    }
+  }
+
   async function save(change: DeliveryChange) {
     const entry = view.current;
-    const profile = () => queryClient.getQueryState<{ id: string; household_id: string }>(queryKeys.profile);
-    const current = () => {
-      const household = profile();
-      return entry !== null && view.current === entry && queryViewer === userId && navigation.isFocused() && isCurrentSession() &&
-        household?.status === 'success' && household.fetchStatus !== 'paused' &&
-        household.data?.id === userId && household.data.household_id === householdId;
-    };
+    const current = () => isCurrentView(entry);
     const read = queryClient.getQueryState<AlertPreference[]>(key);
-    if (disabled || active.current || !current() || read?.status !== 'success' || read.fetchStatus !== 'idle' ||
+    if (disabled || active.current || reading.current || !isCurrentView(entry) || read?.status !== 'success' || read.fetchStatus !== 'idle' ||
         read.isInvalidated || read.data !== preferences.data || (change === 'off' && !hasEmails)) return;
     const controller = new AbortController();
     active.current = controller;
-    setUnconfirmed(false);
-    setTurnedOff(false);
+    setNotice(null);
     try {
       await mutation.mutateAsync({ change, signal: controller.signal, current });
       if (!current()) return;
       if (change === 'off') {
         queryClient.setQueryData<AlertPreference[]>(key, (cached) => cached?.map((row) => ({ ...row, email_enabled: false })));
-        setTurnedOff(true);
+        setNotice({ view: entry, status: 'off' });
       }
     } catch {
-      if (current()) setUnconfirmed(true);
+      if (current()) setNotice({ view: entry, status: 'unconfirmed', change });
     } finally {
       // The response can be lost after the write commits. Check the saved
       // settings before accepting another change.
@@ -125,19 +149,20 @@ function DeliveryPreferences({ userId, householdId }: Scope) {
     <Card className="gap-3 p-4 sm:p-5">
       <View className="gap-1">
         <Text accessibilityRole="header" aria-level={2} className={heading}>Alert emails</Text>
+        {email ? <Text className={`${detail} web:[overflow-wrap:anywhere]`}>Signed in as {email}</Text> : null}
         <Text className={detail}>Choose the topics you want by email. The four topics share a limit of one alert email per rolling 24 hours and three per rolling seven days, including weekly review reminders.</Text>
         <Text className={detail}>Other alerts are available in the app. Security emails and emails you request follow their own delivery rules.</Text>
       </View>
       {preferences.isPending ? <Skeleton className="h-24" /> : null}
-      {preferences.isError || preferences.isPaused ? <ErrorNotice message="Could not load delivery preferences." onRetry={() => { void preferences.refetch(); }} /> : null}
-      {unconfirmed ? <ErrorNotice message="Could not confirm the change. Check the saved preferences before trying again."
-        onRetry={() => { void preferences.refetch(); }} /> : null}
+      {visibleNotice?.status === 'unconfirmed' ? <ErrorNotice message="Could not confirm the change. Check the saved preferences before trying again."
+        onRetry={() => { void retry(visibleNotice.view); }} /> : preferences.isError || preferences.isPaused ?
+        <ErrorNotice message="Could not load delivery preferences." onRetry={() => { void retry(view.current); }} /> : null}
       {preferences.data ? <>
         <View>{ALERT_TYPES.filter(({ email }) => email).map((topic) => preferenceSwitch(topic, 'email_enabled'))}</View>
         <Button label="Turn off all alert emails" variant="secondary" className="self-start"
           disabled={disabled || !hasEmails} loading={mutation.isPending && mutation.variables.change === 'off'}
           onPress={() => { void save('off'); }} />
-        {turnedOff && !hasEmails ? <Text role="status" accessibilityLiveRegion="polite" className={detail}>All alert emails are off.</Text> : null}
+        {visibleNotice?.status === 'off' && !hasEmails ? <Text role="status" accessibilityLiveRegion="polite" className={detail}>All alert emails are off.</Text> : null}
         <View className="gap-1">
           <Text accessibilityRole="header" aria-level={2} className={heading}>In-app alerts</Text>
           <Text className={detail}>Choose what appears in Alerts. Supported phone notifications also use these choices.</Text>

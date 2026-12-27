@@ -40,6 +40,7 @@ import {
   createAuthTask,
   matchesSignedInReset,
   nativeAuthReturnUrl,
+  nativeAuthTaskDestination,
   normalizeInviteToken,
   readAuthIntent,
   readAuthReturn,
@@ -2247,7 +2248,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       const expiresAt = Date.now() + NATIVE_OAUTH_TTL_MS;
       const attempt = JSON.stringify({
         id, provider, switching, expiresAt, invite: token,
-        destination: !token && (typeof pending === 'string' || pending?.kind === 'bill-subscriptions') ? pending : null,
+        destination: token ? null : nativeAuthTaskDestination(pending),
       } satisfies NativeOAuthAttempt);
       let ownedStorage: AuthStorageEntry[] | undefined;
       let cleanup: Promise<void> | undefined;
