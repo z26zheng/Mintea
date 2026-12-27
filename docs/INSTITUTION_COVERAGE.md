@@ -128,3 +128,28 @@ for automatic connectivity and SimpleFIN for reviewed imports. A live second fee
 needs approved provider access, coverage and consent checks on the approved tenant,
 and the storage and reviewed duplicate handling described in the
 [connectivity roadmap](roadmap/P8-connectivity.md#p81--a-second-aggregation-provider).
+
+## Verify Mastercard testing access
+
+Use the [access check](../scripts/check-finicity-access.mjs) only from an operator
+workspace with an approved Mastercard Open Finance US Sandbox project and an
+existing, approved fictional testing customer. Confirm the project and customer
+privately before running it. Inject these settings for one invocation through
+your private credential tooling. Keep the values out of shell history, logs and
+client builds.
+
+| Settings | What they identify |
+| --- | --- |
+| `MINTEA_FINICITY_ACCESS_QA=1` | Explicit opt-in to the credential and customer check |
+| `MINTEA_FINICITY_SANDBOX_APP_KEY`, `MINTEA_FINICITY_SANDBOX_PARTNER_ID`, `MINTEA_FINICITY_SANDBOX_PARTNER_SECRET` | App key and partner credentials for the same approved Sandbox project |
+| `MINTEA_FINICITY_TEST_CUSTOMER`, `MINTEA_FINICITY_TEST_USERNAME` | Exact testing customer ID and fictional username (6–255 ASCII letters, digits, hyphens or underscores) |
+
+Run `node scripts/check-finicity-access.mjs` with Node 22. Finicity uses a shared
+API host. The check authenticates once and uses the temporary token in memory for
+one exact username lookup filtered to `testing`. It requires a single matching
+ID, username and customer type with no further pages. It creates no customer,
+reads no linked accounts and prints only a fixed status. Review your settings
+before another invocation after an authentication failure. Mastercard locks the
+partner account after five failed attempts. A `testing_customer_verified` result
+confirms access to that testing customer only. Coverage and consent still need
+their own evidence.
