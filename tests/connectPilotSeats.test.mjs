@@ -11,6 +11,12 @@ const pending = { phase: 'pending', claim_id: null };
 const requestLink = async (db, session, user = owner, household = home) =>
   (await rows(db, "select * from claim_plaid_pilot_link_v2($1,$2,$3,'aal1')", [user, household, session]))[0];
 
+const previewLink = async (db, session, user = owner, household = home, aal = 'aal1') =>
+  (await rows(db, 'select * from public.read_plaid_pilot_availability_v1($1,$2,$3,$4)',
+    [user, household, session, aal]))[0];
+
+const unavailable = { availability: 'unavailable', period_ends_at: null };
+
 const confirmLink = async (db, link, token) =>
   (await rows(db, 'select confirm_plaid_pilot_link($1,$2) as ok', [fingerprint(link), fingerprint(token)]))[0].ok;
 
@@ -208,6 +214,50 @@ test('Connect keeps no additional removal records for a household outside the pi
       [{ household_id: home }], 'only participating households keep removal evidence, including while paused');
   }));
 
+test('the Link availability preview is read-only and scoped to the approved current reader', () =>
+  scenario(async db => {
+    const { session } = await prepareLink(db);
+    const [{ ends_at: cutoff }] = await rows(db, 'select ends_at from mintea_connect.provider_windows');
+    const ready = { availability: 'available', period_ends_at: cutoff };
+    const memberSession = randomUUID();
+    const outsideSession = randomUUID();
+    await db.query("insert into auth.sessions (id, user_id, aal) values ($1,$2,'aal1'),($3,$4,'aal1')",
+      [memberSession, member, outsideSession, outsider]);
+    await db.exec("begin read only; set local role service_role");
+    try {
+      assert.deepEqual(await previewLink(db, session), ready);
+      assert.deepEqual(await previewLink(db, session), ready);
+      assert.deepEqual(await previewLink(db, memberSession, member), unavailable);
+      assert.deepEqual(await previewLink(db, outsideSession, outsider, otherHome), unavailable);
+      assert.deepEqual(await previewLink(db, memberSession), unavailable);
+      assert.deepEqual(await previewLink(db, session, owner, otherHome), unavailable);
+      assert.deepEqual(await previewLink(db, session, owner, home, 'aal2'), unavailable);
+      assert.deepEqual(await previewLink(db, null), unavailable);
+    } finally {
+      await db.exec('rollback');
+    }
+    assert.deepEqual(await rows(db, 'select starts,exchanges from mintea_connect.provider_windows'), [{ starts: 1, exchanges: 0 }]);
+    assert.deepEqual(await rows(db, 'select spent from mintea_plaid_pilot.policy'), [{ spent: 1 }]);
+    assert.deepEqual(await rows(db, 'select action from mintea_plaid_pilot.receipts'), [{ action: 'link' }]);
+    assert.deepEqual(await rows(db, 'select claimed from mintea_connect.link_starts'), [{ claimed: false }]);
+
+    await db.exec('set role anon');
+    try {
+      await assert.rejects(previewLink(db, session), { code: '42501' });
+    } finally {
+      await db.exec('reset role');
+    }
+    await asUser(db, owner, () => assert.rejects(previewLink(db, session), { code: '42501' }));
+    await db.query("insert into auth.mfa_factors (user_id, status) values ($1, 'verified')", [owner]);
+    assert.deepEqual(await previewLink(db, session), unavailable);
+    await db.query("update auth.sessions set aal = 'aal2' where id = $1", [session]);
+    assert.deepEqual(await previewLink(db, session, owner, home, 'aal2'), ready);
+
+    await db.query("insert into public.account_deletion_requests (user_id,household_id,outcome) values ($1,$2,'left-household')",
+      [owner, home]);
+    assert.deepEqual(await previewLink(db, session, owner, home, 'aal2'), unavailable);
+  }));
+
 test('Connect seats are an opt-in cap on fresh admissions while the pilot and escrow rules still apply', () =>
   scenario(async db => {
     const session = randomUUID();
@@ -220,14 +270,17 @@ test('Connect seats are an opt-in cap on fresh admissions while the pilot and es
     const charges = async () => (await rows(db, 'select exchanges from mintea_connect.provider_windows where household_id = $1', [home]))[0].exchanges;
 
     assert.deepEqual(await rows(db, 'select * from mintea_connect.policy'), []);
+    assert.deepEqual(await previewLink(db, session), unavailable);
     assert.equal(await link(), false);
     await db.query(`update mintea_plaid_pilot.policy set enabled = true, reader_id = $1, household_id = $2,
       lifetime_limit = 12, household_lifetime_limit = 12`, [owner, home]);
+    assert.deepEqual(await previewLink(db, session), { availability: 'available', period_ends_at: null });
     assert.equal(await link(), true);
     assert.equal(await spent(), 1);
 
     await assert.rejects(db.query('insert into mintea_connect.policy values ($1, true)', [home]), { code: '23514' });
     await db.query('insert into mintea_connect.policy (household_id) values ($1)', [home]);
+    assert.deepEqual(await previewLink(db, session), unavailable);
     assert.equal(await link(), false);
     assert.deepEqual(await exchange('a'), paused);
     await db.query('update mintea_connect.policy set enabled = true where household_id = $1', [home]);
@@ -240,9 +293,23 @@ test('Connect seats are an opt-in cap on fresh admissions while the pilot and es
     await assert.rejects(addWindow(0), { code: '23514', message: /recorded carry/ });
     assert.equal(await spent(), 1);
     await addWindow(1);
+    const [{ ends_at: cutoff }] = await rows(db, 'select ends_at from mintea_connect.provider_windows');
+    const full = { availability: 'unavailable', period_ends_at: cutoff };
     await db.exec('update mintea_plaid_pilot.policy set lifetime_limit = 2, household_lifetime_limit = 2');
+    assert.deepEqual(await previewLink(db, session), full);
     assert.equal(await link(), false, 'one provider unit cannot fund new Link headroom');
     await db.exec('update mintea_plaid_pilot.policy set lifetime_limit = 12, household_lifetime_limit = 12');
+    await db.exec('begin');
+    try {
+      await db.exec('alter table mintea_connect.provider_windows disable trigger connect_keep_provider_window');
+      const [{ ends_at: imminent }] = await rows(db, `update mintea_connect.provider_windows
+        set ends_at = clock_timestamp() + interval '4 hours' returning ends_at`);
+      assert.deepEqual(await previewLink(db, session), { availability: 'unavailable', period_ends_at: imminent });
+      assert.equal(await link(), false);
+    } finally {
+      await db.exec('rollback');
+    }
+    assert.deepEqual(await previewLink(db, session), { availability: 'available', period_ends_at: cutoff });
 
     assert.equal((await rows(db, "select claim_plaid_pilot_link($1,$2,$3,'aal1') as allowed", [owner, home, session]))[0].allowed, false);
     assert.deepEqual(await exchange('a', 'claim_plaid_pilot_exchange'), paused);
@@ -251,6 +318,7 @@ test('Connect seats are an opt-in cap on fresh admissions while the pilot and es
       await db.exec(`alter table mintea_connect.provider_windows disable trigger connect_keep_provider_window;
         alter table mintea_connect.provider_windows alter column exchanges drop not null;
         update mintea_connect.provider_windows set exchanges = null`);
+      assert.deepEqual(await previewLink(db, session), { availability: 'unknown', period_ends_at: null });
       assert.equal(await link(), false);
       assert.deepEqual(await exchange('9'), paused);
       assert.equal(await spent(), 1, 'a corrupted window spends no provider units');
@@ -268,6 +336,7 @@ test('Connect seats are an opt-in cap on fresh admissions while the pilot and es
     assert.equal(await confirmLink(db, '7', '8'), false, 'one Link never changes tokens');
     assert.deepEqual(await exchange('8'), paused, 'another public token cannot take the reserved login');
     assert.equal(await charges(), 0, 'opening Link does not claim the exchange twice');
+    assert.deepEqual(await previewLink(db, session), full);
     assert.equal(await link(), false, 'one carried login leaves room for only one new Link');
     assert.equal(await spent(), 2, 'the withheld Link cannot spend the remaining exchange budget');
     await db.exec('begin');
@@ -721,11 +790,18 @@ test('competing PostgREST requests cannot reserve the same Connect seat', {
       p_session_id: reader.session, p_aal: 'aal1', p_fingerprint: fingerprint(digit),
     }).abortSignal(signal).single();
 
-    const link = () => service.rpc('claim_plaid_pilot_link_v2', {
-      p_owner_id: reader.id, p_household_id: householdId, p_session_id: reader.session, p_aal: 'aal1',
-    }).single();
+    const scope = { p_owner_id: reader.id, p_household_id: householdId, p_session_id: reader.session, p_aal: 'aal1' };
+    const link = () => service.rpc('claim_plaid_pilot_link_v2', scope).single();
+    const preview = api => api.rpc('read_plaid_pilot_availability_v1', scope).single();
+    assert.equal((await preview(client(reader))).error?.code, '42501');
+    const ready = data(await preview(service));
+    assert.equal(ready.availability, 'available');
+    assert.ok(Date.parse(ready.period_ends_at) > Date.now());
+    assert.deepEqual(data(await preview(service)), ready);
+    assert.deepEqual(data(await service.rpc('qa_connect_usage')), { exchanges: 0, provider_units: 0, leases: 0 });
     const opened = data(await link());
     assert.equal(opened.admitted, true);
+    assert.deepEqual(data(await preview(service)), { availability: 'unavailable', period_ends_at: ready.period_ends_at });
     assert.equal(data(await link()).admitted, false);
     assert.equal(data(await service.rpc('register_plaid_pilot_link', {
       p_owner_id: reader.id, p_household_id: householdId, p_session_id: reader.session, p_aal: 'aal1',

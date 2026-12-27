@@ -1,6 +1,9 @@
 export const connectSeatsRelease = '20261227170000';
 export const connectSeatsMigration = `${connectSeatsRelease}_guard_connect_pilot_seats.sql`;
 export const connectSeatsApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${connectSeatsRelease}')`;
+export const linkPreviewRelease = '20261227190000';
+const linkPreviewMigration = `${linkPreviewRelease}_preview_plaid_pilot_availability.sql`;
+export const linkPreviewApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${linkPreviewRelease}')`;
 
 // Verify the installed guard without reading household policy or spending a slot.
 export function connectSeatsGuard(migrationDigest) {
@@ -25,9 +28,19 @@ export function connectSeatsGuard(migrationDigest) {
     ['public', 'confirm_plaid_pilot_link', 'text,text', 'boolean', 'plpgsql', 'v'],
     ['public', 'claim_plaid_pilot_link_v2', 'uuid,uuid,uuid,text', 'record', 'plpgsql', 'v'],
     ['public', 'claim_plaid_pilot_exchange_v2', 'uuid,uuid,text,text,uuid,text', 'record', 'plpgsql', 'v'],
-  ].map(([namespace, name, inputs, type, language, volatility]) =>
-    `('${namespace}.${name}(${inputs})', '${type}'::regtype, '${language}', '${volatility}', ${namespace === 'public'},
-      '${migrationDigest(connectSeatsMigration, name, namespace)}')`).join(',\n      ');
+    ['mintea_plaid_pilot', 'available_units', 'mintea_plaid_pilot.policy,uuid,uuid', 'bigint', 'sql', 's', true],
+    [schema, 'window_evidence_is_consistent', 'mintea_connect.provider_windows', 'boolean', 'sql', 's', true],
+    [schema, 'link_dispatch_budget_ms', 'mintea_connect.provider_windows,bigint,timestamptz', 'bigint', 'sql', 's', true],
+    ['public', 'read_plaid_pilot_availability_v1', 'uuid,uuid,uuid,text', 'record', 'plpgsql', 's', true],
+  ].map(([namespace, name, inputs, type, language, volatility, addedForPreview = false]) => {
+    const original = addedForPreview ? linkPreviewMigration : connectSeatsMigration;
+    const originalDigest = `'${migrationDigest(original, name, namespace)}'`;
+    const digest = ['allow_reservation', 'reserve_with_deadline'].includes(name)
+      ? `case when ${linkPreviewApplied} then '${migrationDigest(linkPreviewMigration, name, namespace)}' else ${originalDigest} end`
+      : originalDigest;
+    return `('${namespace}.${name}(${inputs})', '${type}'::regtype, '${language}', '${volatility}', ${namespace === 'public'},
+      ${addedForPreview}, ${digest})`;
+  }).join(',\n      ');
 
   return `
     exists (
@@ -39,8 +52,8 @@ export function connectSeatsGuard(migrationDigest) {
     and not exists (
       select 1 from (values
         ${functions}
-      ) as expected(signature, return_type, language, volatility, worker, digest)
-      where not exists (
+      ) as expected(signature, return_type, language, volatility, worker, added_for_preview, digest)
+      where (not expected.added_for_preview or ${linkPreviewApplied}) and not exists (
         select 1 from pg_catalog.pg_proc p
         join pg_catalog.pg_language l on l.oid = p.prolang
         join pg_catalog.pg_namespace n on n.nspname = '${schema}'
@@ -52,6 +65,11 @@ export function connectSeatsGuard(migrationDigest) {
           and (expected.signature <> 'public.register_plaid_pilot_link(${registerLinkInputs})' or (
             p.proargnames = array['p_reservation_id', 'p_link_fingerprint', 'p_expires_at', 'p_owner_id', 'p_household_id', 'p_session_id', 'p_aal']
             and p.pronargdefaults = 0 and p.provariadic = 0))
+          and (expected.signature <> 'public.read_plaid_pilot_availability_v1(uuid,uuid,uuid,text)' or (
+            p.proargnames = array['p_owner_id', 'p_household_id', 'p_session_id', 'p_aal', 'availability', 'period_ends_at']
+            and p.proallargtypes::regtype[] = array['uuid', 'uuid', 'uuid', 'text', 'text', 'timestamptz']::regtype[]
+            and p.proargmodes = array['i', 'i', 'i', 'i', 't', 't']::pg_catalog."char"[]
+            and p.pronargdefaults = 0 and p.provariadic = 0 and not p.proisstrict))
           and encode(sha256(convert_to(replace(p.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
           and not exists (select 1 from ${apiRoles}
             where has_function_privilege(api.role, p.oid, 'EXECUTE') <> (expected.worker and api.role = 'service_role'::regrole)

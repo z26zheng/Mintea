@@ -121,6 +121,8 @@ const connectSeatsRelease = '20261227170000';
 const connectSeatsMigration = 'supabase/migrations/20261227170000_guard_connect_pilot_seats.sql';
 const csvOverrideRelease = '20261227180000';
 const csvOverrideMigration = 'supabase/migrations/20261227180000_bind_csv_override_evidence.sql';
+const linkPreviewRelease = '20261227190000';
+const linkPreviewMigration = 'supabase/migrations/20261227190000_preview_plaid_pilot_availability.sql';
 const csvMatcherRpc = 'mintea_statement_import.review_csv_rows(uuid,text,jsonb,boolean,integer[],integer[],integer[],integer[])';
 const csvOverrideEvidenceRpc = 'mintea_statement_import.csv_override_evidence(uuid,text,jsonb,integer[])';
 const csvOverrideImportRpc = 'public.import_reviewed_csv_transactions_v5(uuid,text,jsonb,integer[],integer[],integer[],integer[],jsonb,jsonb)';
@@ -436,7 +438,7 @@ test('the release check verifies the production Plaid connection pilot without r
     try {
       await db.exec(readFileSync(pilotAdmissionMigration, 'utf8').split('do $release$')[0]);
       await db.exec(oldBegin);
-      await db.query('delete from supabase_migrations.schema_migrations where version = $1', [connectSeatsRelease]);
+      await db.query('delete from supabase_migrations.schema_migrations where version = any($1)', [[connectSeatsRelease, linkPreviewRelease]]);
       await db.query('update mintea_deploy.backend set contract = $1', [adjacentCsvRelease]);
       assert.equal((await read()).plaid_exchange_guard, false, 'the earlier release cannot have the Connect lifecycle routines');
       await db.exec(oldStatus);
@@ -453,7 +455,7 @@ test('the release check verifies the production Plaid connection pilot without r
       await db.exec(oldBegin);
       await db.exec(oldStatus);
       await db.exec(oldOpenExchange);
-      await db.query('delete from supabase_migrations.schema_migrations where version = $1', [connectSeatsRelease]);
+      await db.query('delete from supabase_migrations.schema_migrations where version = any($1)', [[connectSeatsRelease, linkPreviewRelease]]);
       await db.query('delete from supabase_migrations.schema_migrations where version = $1', [pilotAdmissionRelease]);
       await db.query('update mintea_deploy.backend set contract = $1', [cachedCoverageRelease]);
       const previous = await read();
@@ -468,6 +470,13 @@ test('the release check verifies the production Plaid connection pilot without r
       [`delete from supabase_migrations.schema_migrations where version = '${plaidPilotRelease}'`, true],
       [`delete from supabase_migrations.schema_migrations where version = '${pilotAdmissionRelease}'`],
       [`delete from supabase_migrations.schema_migrations where version = '${connectSeatsRelease}'`, true],
+      [`delete from supabase_migrations.schema_migrations where version = '${linkPreviewRelease}'`],
+      ['grant execute on function public.read_plaid_pilot_availability_v1(uuid,uuid,uuid,text) to authenticated'],
+      ['alter function public.read_plaid_pilot_availability_v1(uuid,uuid,uuid,text) volatile'],
+      [`do $drift$ begin
+        execute replace(pg_get_functiondef('mintea_connect.link_dispatch_budget_ms(mintea_connect.provider_windows,bigint,timestamptz)'::regprocedure),
+          '4 hours 31 minutes', '4 hours');
+      end; $drift$`],
       [`update mintea_deploy.backend set contract = '${adjacentCsvRelease}'`],
       [`update mintea_deploy.backend set contract = '${cachedCoverageRelease}'`],
       [`update mintea_deploy.backend set contract = '${balanceCostRelease}'`],
@@ -806,7 +815,7 @@ test('each deployed Edge entry point has exactly one release probe', () => {
 });
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, csvOverrideRelease);
+  assert.equal(release, linkPreviewRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -1035,7 +1044,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         suggestionLockRelease, simplefinOverlapRelease, finalReturnCheckRelease, pendingFactsRelease, legacySavingsReturnRelease,
         simplefinReviewBindingRelease, creditSandboxRelease, simplefinStopRelease, balanceCostRelease, plaidPilotRelease, manualRuleRelease,
         propertyEstimateRelease, cachedCoverageRelease, pilotAdmissionRelease, skipCaptureRelease, registrationRelease,
-        receiptBudgetRelease, adjacentCsvRelease, connectSeatsRelease, csvOverrideRelease]) {
+        receiptBudgetRelease, adjacentCsvRelease, connectSeatsRelease, csvOverrideRelease, linkPreviewRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1622,7 +1631,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= connectSeatsRelease ? connectSeatsRelease
+        const expected = step >= csvOverrideRelease ? csvOverrideRelease
+          : step >= connectSeatsRelease ? connectSeatsRelease
           : step >= adjacentCsvRelease ? adjacentCsvRelease
           : step >= receiptBudgetRelease ? receiptBudgetRelease
           : step >= registrationRelease ? registrationRelease
@@ -1833,6 +1843,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [receiptBudgetRelease, adjacentCsvMigration, registrationRelease],
           [adjacentCsvRelease, connectSeatsMigration, receiptBudgetRelease],
           [connectSeatsRelease, csvOverrideMigration, adjacentCsvRelease],
+          [csvOverrideRelease, linkPreviewMigration, connectSeatsRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
