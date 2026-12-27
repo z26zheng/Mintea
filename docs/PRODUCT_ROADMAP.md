@@ -34,7 +34,13 @@ charges fit both margin targets. The 2,000 extra charges possible if
 everyone connects at once would produce a loss. Keep paid enrollment
 closed until the cost and the server limits are verified.
 
-Size the first group from [available funding](roadmap/P14-pricing.md#start-with-a-funded-group).
+Set the [free signup limit](roadmap/P14-pricing.md#how-many-free-households-can-we-support)
+from three months of cash before counting any subscription sales. At the
+example costs with no bank charges, $2,100 funds 2,500 free households.
+Count existing households, possible Family separations and outstanding
+commitments before opening new places. Recheck support, storage and hosting.
+
+Size the first paid group from [available funding](roadmap/P14-pricing.md#start-with-a-funded-group).
 With the illustrative $600 monthly overhead, the 100-household case loses
 money even with everyone paying. At 10% adoption the 5,000-household case
 earns money in an average month and loses money in the short month.

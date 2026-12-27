@@ -614,6 +614,27 @@ deduct both amounts first. While operating costs or applicable rates are
 missing, the calculator and `--report-free` withhold the cost and funding
 estimates, and the launch check holds. Review the payment calendar again
 beyond month three.
+
+### How many free households can we support?
+
+Use the [private signup capacity report](../BANK_COST_RECONCILIATION.md#size-signup-from-available-cash)
+before increasing the registration limit. At the example $600 monthly overhead
+and $0.04 per free household per month, with no bank charges, advance payments
+or unpaid costs, cash covers these totals for three months.
+
+| Cash on hand | Total free households funded | Signups available after 1,000 existing households, 150 possible Family separations and 50 commitments |
+|---:|---:|---:|
+| $1,800 | 0 | 0, with $144 still needed for existing obligations |
+| $2,100 | 2,500 | 1,300 |
+| $3,000 | 10,000 | 8,800 |
+
+The last column assumes a reviewed limit at least as high as the funded
+household count. Live and planned signup slots already use part of this
+allowance. If 1,000 slots are open and the plan calls for 1,100, the
+$2,100 example leaves room for 200 beyond the plan. Test the new total
+against actual storage, support and provider capacity before increasing it.
+Recheck costs at the next hosting or provider tier.
+
 Include [future households](../BANK_COST_RECONCILIATION.md#budget-for-new-households)
 in that reserve. Each signup starts a household. Eligible non-owners may move
 to an individual household after [separation review](P6-family-accounts.md#self-service-eligibility).
