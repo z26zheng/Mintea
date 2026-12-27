@@ -206,7 +206,10 @@ node --experimental-strip-types scripts/connect-settlement.mjs --check < private
    difference on refunds, then subtracting fees.
 4. Independently copy each payout's sales gross, refunds, signed fees,
    signed net tax withheld and net proceeds into `payouts`. Enter the
-   corresponding signed bank posting in `deposits`. Use UTC dates. This
+   corresponding signed bank posting in `deposits`. Assign a separate
+   `posting` number per bank statement entry, independently of payout IDs.
+   A refund with residual withholding exceeding the unrefunded amount
+   needs separate tax review. Use UTC dates. This
    check supports exact identification of one posting per payout. Hold
    unallocated store aggregates, disputes, reserves, currency conversions,
    batched deposits without a verified split and other adjustments for

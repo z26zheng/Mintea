@@ -19,7 +19,7 @@ const example = {
   payouts: [
     { payout: 1, date: '2025-03-05', grossCents: 5940, refundCents: 110, feeCents: 235, withheldTaxCents: 0, netCents: 5595 },
   ],
-  deposits: [{ payout: 1, date: '2025-03-06', netCents: 5595 }],
+  deposits: [{ posting: 1, payout: 1, date: '2025-03-06', netCents: 5595 }],
 };
 
 const integer = n => Number.isSafeInteger(n) && Math.abs(n) <= 1_000_000_000;
@@ -42,7 +42,7 @@ const valid = shape({
     grossCents: positive, feeCents: integer, withheldTaxCents: amount, netCents: integer }),
   payouts: rows({ payout: positive, date, grossCents: amount, refundCents: amount, feeCents: integer,
     withheldTaxCents: integer, netCents: integer }),
-  deposits: rows({ payout: positive, date, netCents: integer }),
+  deposits: rows({ posting: positive, payout: positive, date, netCents: integer }),
 });
 
 export function checkSettlement(input, today = new Date().toISOString().slice(0, 10)) {
@@ -72,6 +72,7 @@ export function checkSettlement(input, today = new Date().toISOString().slice(0,
   const orders = index(invoices, 'charge', 'duplicate_invoice_charge');
   const charges = index(sales, 'charge', 'duplicate_charge');
   const batches = index(payouts, 'payout', 'duplicate_payout');
+  index(deposits, 'posting', 'reused_bank_posting');
   const bank = index(deposits, 'payout', 'duplicate_deposit');
   const returned = new Map();
   const totals = new Map();
@@ -106,7 +107,9 @@ export function checkSettlement(input, today = new Date().toISOString().slice(0,
         sale.withheldTaxCents > invoice.taxCents) hold('invoice_mismatch');
     const refund = returned.get(invoice.charge) ?? { gross: 0, tax: 0 };
     if (refund.gross !== invoice.refundedCents || refund.gross > sale.grossCents ||
-        refund.tax > sale.withheldTaxCents) hold('refund_mismatch');
+        refund.tax > sale.withheldTaxCents || refund.gross - refund.tax > sale.grossCents - sale.withheldTaxCents) {
+      hold('refund_mismatch');
+    }
   }
   for (const payout of payouts) {
     const batch = totals.get(payout.payout);

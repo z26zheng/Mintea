@@ -47,13 +47,41 @@ test('store withholding, partial refunds and fee credits reconcile across differ
       { payout: 1, date: '2025-03-05', grossCents: 5940, refundCents: 0, feeCents: 235, withheldTaxCents: 41, netCents: 5664 },
     ];
     data.deposits = [
-      { payout: 1, date: '2025-03-06', netCents: 5664 },
-      { payout: 2, date: '2025-03-08', netCents: -92 },
+      { posting: 1, payout: 1, date: '2025-03-06', netCents: 5664 },
+      { posting: 2, payout: 2, date: '2025-03-08', netCents: -92 },
     ];
     assert.deepEqual(checkSettlement(data).issues, []);
     data.entries[1].withheldTaxCents = 41;
     assert.ok(checkSettlement(data).issues.includes('refund_mismatch'));
   }
+});
+
+test('two identical payouts still require distinct bank statement postings', () => {
+  const data = ledger();
+  data.counts = { sales: 2, refunds: 0, payouts: 2 };
+  data.invoices = [1, 2].map(id => ({ ...data.invoices[0], invoice: id, charge: id, refundedCents: 0 }));
+  data.entries = [1, 2].map(id => ({ ...data.entries[0], entry: id, charge: id, payout: id }));
+  data.payouts = [1, 2].map(payout => ({
+    ...data.payouts[0], payout, grossCents: 540, refundCents: 0, feeCents: 45, netCents: 495,
+  }));
+  data.deposits = [1, 2].map(payout => ({ ...data.deposits[0], payout, netCents: 495 }));
+  assert.deepEqual(checkSettlement(data).issues, ['reused_bank_posting']);
+  data.deposits[1].posting = 2;
+  assert.deepEqual(checkSettlement(data).issues, []);
+});
+
+test('a full refund with residual provider withholding needs independent tax review', () => {
+  const data = ledger();
+  data.invoices[0].refundedCents = 540;
+  Object.assign(data.entries[0], { withheldTaxCents: 41, netCents: 454 });
+  Object.assign(data.entries[2], { grossCents: 540, netCents: -540 });
+  Object.assign(data.payouts[0], { refundCents: 540, withheldTaxCents: 41, netCents: 5124 });
+  data.deposits[0].netCents = 5124;
+  assert.deepEqual(checkSettlement(data).issues, ['refund_mismatch']);
+  Object.assign(data.entries[2], { withheldTaxCents: 41, netCents: -499 });
+  Object.assign(data.payouts[0], { withheldTaxCents: 0, netCents: 5165 });
+  data.deposits[0].netCents = 5165;
+  assert.deepEqual(checkSettlement(data).issues, []);
 });
 
 test('missing, reused and inconsistent records hold even if the remaining totals balance', () => {
