@@ -16,14 +16,20 @@ alter table mintea_registration.policy enable row level security;
 create function mintea_registration.keep_lifetime_usage()
 returns trigger language plpgsql set search_path = '' as $$
 begin
+  -- Replacing the singleton with its defaults would reopen registration.
+  if tg_op <> 'UPDATE' then
+    raise exception 'The registration allowance policy cannot be removed' using errcode = '23514';
+  end if;
   if old.activated and (new.activated is not true or new.used < old.used) then
     raise exception 'The registration allowance cannot be reset' using errcode = '23514';
   end if;
   return new;
 end;
 $$;
-create trigger registration_keep_lifetime_usage before update on mintea_registration.policy
+create trigger registration_keep_lifetime_usage before update or delete on mintea_registration.policy
   for each row execute function mintea_registration.keep_lifetime_usage();
+create trigger registration_keep_policy_on_truncate before truncate on mintea_registration.policy
+  for each statement execute function mintea_registration.keep_lifetime_usage();
 
 create function public.mintea_registration_available()
 returns boolean language sql stable security definer set search_path = '' as $$

@@ -94,12 +94,13 @@ export function registrationBudgetGuard(migrationDigest) {
         = array(select unnest(array['singleton', '(lifetime_limit >= 0)', '(used >= 0)',
           '((activated AND (lifetime_limit IS NOT NULL)) OR ((NOT activated) AND (lifetime_limit IS NULL) AND (used = 0)))'])
           order by 1)
-      and 1 = (select count(*) from pg_catalog.pg_trigger t where t.tgrelid = r.oid and not t.tgisinternal)
+      and 2 = (select count(*) from pg_catalog.pg_trigger t where t.tgrelid = r.oid and not t.tgisinternal)
   )
   and not exists (
     select 1 from (values
       ('auth.users', 'on_auth_user_created', 'public.handle_new_user()', 5),
-      ('${privateSchema}.policy', 'registration_keep_lifetime_usage', '${privateSchema}.keep_lifetime_usage()', 19)
+      ('${privateSchema}.policy', 'registration_keep_lifetime_usage', '${privateSchema}.keep_lifetime_usage()', 27),
+      ('${privateSchema}.policy', 'registration_keep_policy_on_truncate', '${privateSchema}.keep_lifetime_usage()', 34)
     ) as expected(relation, name, routine, type)
     where not exists (
       select 1 from pg_catalog.pg_trigger t where t.tgrelid = to_regclass(expected.relation)

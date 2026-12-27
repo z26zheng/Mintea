@@ -52,11 +52,25 @@ export const registrationBudgetFixtureSql = `
     delete from auth.users where id = p_user;
   $$;
 
+  create function public.qa_replace_registration_policy(p_truncate boolean) returns void
+  language plpgsql security definer set search_path = '' as $$
+  begin
+    if p_truncate then
+      truncate mintea_registration.policy;
+    else
+      delete from mintea_registration.policy;
+    end if;
+    insert into mintea_registration.policy default values;
+  end;
+  $$;
+
   revoke all on function public.qa_reject_registration_profile(), public.qa_registration_limit(bigint),
-    public.qa_registration_create(uuid, uuid), public.qa_registration_state(uuid), public.qa_registration_delete_auth(uuid)
+    public.qa_registration_create(uuid, uuid), public.qa_registration_state(uuid), public.qa_registration_delete_auth(uuid),
+    public.qa_replace_registration_policy(boolean)
     from public, anon, authenticated, service_role;
   grant execute on function public.qa_registration_limit(bigint), public.qa_registration_create(uuid, uuid),
-    public.qa_registration_state(uuid), public.qa_registration_delete_auth(uuid) to service_role;
+    public.qa_registration_state(uuid), public.qa_registration_delete_auth(uuid),
+    public.qa_replace_registration_policy(boolean) to service_role;
 `;
 
 function data(result) {
@@ -132,7 +146,13 @@ export async function checkRegistrationBudget({ client, service, readers, househ
   assert.deepEqual(await state(first.id), { ...initial, used: 1 });
   await setLimit(1);
   assert.equal(await available(), false);
+  for (const truncate of [false, true]) {
+    const replacement = await rpc('qa_replace_registration_policy', { p_truncate: truncate });
+    assert.equal(replacement.error?.code, '23514');
+    assert.match(replacement.error?.message ?? '', /allowance policy cannot be removed/);
+    assert.equal(await available(), false);
+  }
   assert.equal((await create(loser)).error?.code, 'P0001');
   assert.deepEqual(await state(loser), { ...initial, used: 1 });
-  console.log('Passed registration rollback, last-slot contention, existing profile and Family changes, and deletion without refill.');
+  console.log('Passed registration rollback, last-slot contention, existing profile and Family changes, and rejection of policy replacement after deletion.');
 }

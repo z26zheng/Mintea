@@ -611,10 +611,18 @@ test('registration release verifies the Auth trigger and status permissions with
     await assert.rejects(db.exec('update mintea_registration.policy set used = 0'), /allowance cannot be reset/);
     await assert.rejects(db.exec('update mintea_registration.policy set activated = false, lifetime_limit = null, used = 0'),
       /allowance cannot be reset/);
+    for (const remove of ['delete from', 'truncate']) {
+      await assert.rejects(db.exec(`${remove} mintea_registration.policy; insert into mintea_registration.policy default values`),
+        /allowance policy cannot be removed/);
+    }
+    await assert.rejects(db.exec('insert into mintea_registration.policy default values'), /duplicate key value/);
+    assert.equal(await status(), false);
+    assert.deepEqual(await rows(db, 'select used from mintea_registration.policy'), [{ used: 1 }]);
     assert.deepEqual(await read(), baseline);
 
     for (const brokenPolicy of [
-      'delete from mintea_registration.policy',
+      `alter table mintea_registration.policy disable trigger registration_keep_lifetime_usage;
+        delete from mintea_registration.policy`,
       `alter table mintea_registration.policy drop constraint policy_check;
         update mintea_registration.policy set lifetime_limit = null`,
     ]) {
@@ -634,6 +642,7 @@ test('registration release verifies the Auth trigger and status permissions with
       `update mintea_deploy.backend set contract = '${skipCaptureRelease}'`,
       'alter table auth.users disable trigger on_auth_user_created',
       'alter table mintea_registration.policy disable trigger registration_keep_lifetime_usage',
+      'alter table mintea_registration.policy disable trigger registration_keep_policy_on_truncate',
       'alter table mintea_registration.policy disable row level security',
       'alter table mintea_registration.policy alter column activated set default true',
       'alter table mintea_registration.policy drop constraint policy_pkey',
