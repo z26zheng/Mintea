@@ -329,6 +329,11 @@ release even if the reserve covers earlier calls.
 Spend at the entered limits must fit within three months of funded service
 plus unpaid one-time expenses. Funded months deduct those unpaid expenses
 first and remain unknown while operating costs or applicable rates are missing.
+Include [future households](../BANK_COST_RECONCILIATION.md#budget-for-new-households)
+in that reserve. Each signup starts a household. Family members can move to
+individual households at any time. Account for outstanding commitments and
+all permitted new registrations before increasing the pilot. An open signup
+flow needs a verified enrollment limit for this bounded launch check.
 Choose zero usage only after reconciling dormant, broken, pending and
 legacy connections and disabling any uncapped billable action. Any extra
 paid provider operation available to free households needs an enforced cap

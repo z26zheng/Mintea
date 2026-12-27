@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { release } from '../scripts/verify-production-readiness.mjs';
 import { freeReviewExample, freeScenarioId } from '../scripts/pricing/decision.mjs';
-import { checkFreeRollout, freeRolloutId } from '../scripts/pricing/free-rollout.mjs';
+import { checkFreeRollout, enrollmentExample, freeRolloutId } from '../scripts/pricing/free-rollout.mjs';
 import { providerBudgetExample } from '../scripts/pricing/provider-exposure.mjs';
 import { freeExample } from '../scripts/pricing/households.mjs';
 
@@ -32,6 +32,7 @@ function inputFor(date = now, plan = scenario) {
       },
     },
     expectedRevision: revision,
+    enrollment: { snapshotUtc: stamp, mode: 'paused', remainingRegistrations: 0, pendingHouseholds: 0 },
     providerBudget: {
       inventoryReviewedOn: stamp.slice(0, 10),
       additionalBillableItems: 0, removedBillableItems: 0, additionalPendingItems: 0,
@@ -42,9 +43,9 @@ function inputFor(date = now, plan = scenario) {
       otherMonthlyCostUsd: 8.9101, outstandingCostsUsd: 0,
     },
     snapshot: {
-      snapshot_schema: 2, snapshot_utc: stamp, month_utc: stamp.slice(0, 7),
+      snapshot_schema: 3, snapshot_utc: stamp, month_utc: stamp.slice(0, 7),
       backend_release: release + '@' + revision,
-      households: 31, production_saved_items: 28, production_detached_items: 15,
+      households: 31, family_separation_slots: 0, production_saved_items: 28, production_detached_items: 15,
       production_unidentified_exchanges: 12, unattributed_removal_fences: 2,
       plaid_pilot: { spent: 3, receipt_count: 3, enabled_remaining: 123 },
       monthly: {
@@ -74,6 +75,27 @@ test('checks every exposure separately at the funded bounds in the same free sce
   assert.deepEqual(score({ ...gate, providerBudget: { ...gate.providerBudget, otherMonthlyCostUsd: 8.9102 } }).blockers,
     ['other_provider_funding']);
   assert.deepEqual(score(inputFor(now, { ...scenario, reserveBudgetUsd: 0 })).blockers, ['free_launch_reserve']);
+});
+
+test('a funded free launch covers family separation, outstanding commitments and the entire verified signup allowance', () => {
+  const gate = inputFor();
+  const limited = { ...gate.enrollment, mode: 'limited', remainingRegistrations: 3, pendingHouseholds: 1 };
+  const snapshot = { ...gate.snapshot, households: 25, family_separation_slots: 2 };
+  const score = (enrollment, inventory = snapshot) => checked({ ...gate, snapshot: inventory, enrollment }).blockers;
+  assert.deepEqual(score(limited), []);
+  assert.deepEqual(score({ ...limited, remainingRegistrations: 4 }), ['unfunded_enrollment']);
+  assert.deepEqual(score({ ...limited, pendingHouseholds: 2 }), ['unfunded_enrollment']);
+  assert.deepEqual(score({ ...gate.enrollment, pendingHouseholds: 1 }, gate.snapshot), ['unfunded_enrollment']);
+  assert.deepEqual(score(gate.enrollment, { ...gate.snapshot, family_separation_slots: 1 }), ['household_exposure']);
+  assert.deepEqual(score(limited, { ...snapshot, family_separation_slots: -1 }), ['invalid_exposure_snapshot']);
+  for (const change of [{ mode: 'open' }, { mode: 'paused' }, { snapshotUtc: '2026-12-27T16:50:00Z' },
+    { remainingRegistrations: -1 }, { pendingHouseholds: 0.5 }, { pendingHouseholds: null }]) {
+    assert.deepEqual(score({ ...limited, ...change }), ['unverified_enrollment_limit']);
+  }
+  assert.deepEqual(score(undefined), ['unverified_enrollment_limit']);
+  assert.deepEqual(score({ ...limited, remainingRegistrations: Number.MAX_SAFE_INTEGER }), ['unfunded_enrollment']);
+  const approved = review({ ...gate, enrollment: limited, snapshot });
+  assert.deepEqual(checkFreeRollout({ ...approved, enrollment: gate.enrollment }, now).blockers, ['reviewedRollout']);
 });
 
 test('pausing or lowering the caps preserves prior usage and checks counter consistency', () => {
@@ -127,6 +149,7 @@ test('holds for absent, invalid, stale, future and cross-month evidence or a dif
   assert.deepEqual(checked({ ...gate, providerBudget: undefined }).blockers, ['missing_provider_budget']);
   const checks = [
     [{ snapshot_schema: 1 }, 'invalid_exposure_snapshot'],
+    [{ snapshot_schema: 2 }, 'invalid_exposure_snapshot'],
     [{ production_saved_items: -1 }, 'invalid_exposure_snapshot'],
     [{ snapshot_utc: '2026-12-27T16:37:50Z' }, 'stale_exposure_snapshot'],
     [{ snapshot_utc: '2026-12-27T16:52:52Z' }, 'stale_exposure_snapshot'],
@@ -136,7 +159,8 @@ test('holds for absent, invalid, stale, future and cross-month evidence or a dif
     [{ backend_release: '20261227100000@' + gate.expectedRevision }, 'unverified_backend_release'],
   ];
   for (const [change, blocker] of checks) {
-    assert.deepEqual(checked({ ...gate, snapshot: { ...gate.snapshot, ...change } }).blockers, [blocker]);
+    const snapshot = { ...gate.snapshot, ...change };
+    assert.deepEqual(checked({ ...gate, snapshot, enrollment: { ...gate.enrollment, snapshotUtc: snapshot.snapshot_utc } }).blockers, [blocker]);
   }
   assert.deepEqual(checked(inputFor(new Date('2026-12-31T23:59:59Z')), new Date('2027-01-01T00:00:01Z')).blockers,
     ['stale_exposure_snapshot', 'stale_provider_inventory']);
@@ -211,6 +235,11 @@ test('rollout CLI prints just the decision and fixed blocker names', () => {
   assert.deepEqual(JSON.parse(template.stdout), providerBudgetExample);
   assert.ok(Object.values(providerBudgetExample).every(value => value === null));
   assert.deepEqual(Object.keys(providerBudgetExample).sort(), Object.keys(gate.providerBudget).sort());
+  const enrollment = cli('--example-enrollment');
+  assert.equal(enrollment.status, 0);
+  assert.deepEqual(JSON.parse(enrollment.stdout), enrollmentExample);
+  assert.ok(Object.values(enrollmentExample).every(value => value === null));
+  assert.deepEqual(Object.keys(enrollmentExample).sort(), Object.keys(gate.enrollment).sort());
   const id = cli('--id-free-rollout', gate);
   assert.equal(id.status, 0);
   assert.equal(id.stdout.trim(), freeRolloutId(gate));

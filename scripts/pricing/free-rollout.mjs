@@ -8,8 +8,14 @@ const snapshotMaxAgeMs = 15 * 60 * 1000;
 const fullRevision = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const snapshotCounts = [
   'production_saved_items', 'production_detached_items', 'production_unidentified_exchanges',
-  'unattributed_removal_fences', 'households',
+  'unattributed_removal_fences', 'households', 'family_separation_slots',
 ];
+
+// Auth signup settings, outside commitments and enrollment limits aren't
+// visible in the database inventory. Require a separate operator review.
+export const enrollmentExample = Object.freeze({
+  snapshotUtc: null, mode: null, remainingRegistrations: null, pendingHouseholds: null,
+});
 
 export function freeRolloutSnapshotSql() {
   const read = path => readFileSync(new URL(path, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
@@ -38,10 +44,26 @@ function utcStamp(value) {
   return parsed;
 }
 
-function exposureIssues(scenario, { expectedRevision, snapshot, providerBudget, pilotReconciliation }, now) {
+function householdIssues(limit, snapshot, enrollment) {
+  const existing = total(snapshot.households, snapshot.family_separation_slots);
+  const funded = BigInt(limit);
+  const blockers = existing > funded ? ['household_exposure'] : [];
+  if (!hasFields(enrollment, Object.keys(enrollmentExample)) ||
+      enrollment.snapshotUtc !== snapshot.snapshot_utc || !count(enrollment.pendingHouseholds) ||
+      !count(enrollment.remainingRegistrations) ||
+      !['paused', 'limited'].includes(enrollment.mode) ||
+      (enrollment.mode === 'paused' && enrollment.remainingRegistrations !== 0)) {
+    blockers.push('unverified_enrollment_limit');
+  } else if (existing <= funded && existing + total(enrollment.pendingHouseholds, enrollment.remainingRegistrations) > funded) {
+    blockers.push('unfunded_enrollment');
+  }
+  return blockers;
+}
+
+function exposureIssues(scenario, { expectedRevision, snapshot, providerBudget, pilotReconciliation, enrollment }, now) {
   if (snapshot == null) return ['missing_exposure_snapshot'];
   if (!hasFields(snapshot, ['snapshot_schema', 'snapshot_utc', 'month_utc', 'backend_release', 'monthly', 'plaid_pilot', ...snapshotCounts]) ||
-      snapshot.snapshot_schema !== 2 || !snapshotCounts.every(key => count(snapshot[key]))) {
+      snapshot.snapshot_schema !== 3 || !snapshotCounts.every(key => count(snapshot[key]))) {
     return ['invalid_exposure_snapshot'];
   }
   const blockers = [];
@@ -55,7 +77,7 @@ function exposureIssues(scenario, { expectedRevision, snapshot, providerBudget, 
       snapshot.backend_release !== `${release}@${expectedRevision}`) {
     blockers.push('unverified_backend_release');
   }
-  if (snapshot.households > scenario.households) blockers.push('household_exposure');
+  blockers.push(...householdIssues(scenario.households, snapshot, enrollment));
   if (!validProviderBudget(providerBudget)) return [...blockers, 'missing_provider_budget'];
   blockers.push(...providerIssues(scenario, providerBudget, now));
   if (total(snapshot.production_saved_items, snapshot.production_detached_items,
@@ -111,12 +133,12 @@ function exposureIssues(scenario, { expectedRevision, snapshot, providerBudget, 
 // snapshot together. Like the plan ID, this is not an authentication token.
 export function freeRolloutId(input) {
   if (!record(input) || Object.keys(input).some(key =>
-    !['plan', 'expectedRevision', 'snapshot', 'providerBudget', 'pilotReconciliation', 'reviewedRollout'].includes(key)) ||
+    !['plan', 'expectedRevision', 'snapshot', 'providerBudget', 'enrollment', 'pilotReconciliation', 'reviewedRollout'].includes(key)) ||
       !hasFields(input.plan, ['scenario', 'evidence'])) {
     throw new Error('Provide the private free rollout inputs.');
   }
   const { reviewedRollout, ...evidence } = input;
-  const ordered = JSON.stringify(['free-rollout-2', evidence], (_key, value) =>
+  const ordered = JSON.stringify(['free-rollout-3', evidence], (_key, value) =>
     record(value) ? Object.fromEntries(Object.keys(value).sort().map(k => [k, value[k]])) : value);
   return createHash('sha256').update(ordered).digest('hex');
 }

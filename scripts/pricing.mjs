@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { example, freeExample, validateScenario, validateFreeScenario } from './pricing/households.mjs';
 import { checkEconomics, checkFreeLaunch, reviewExample, freeReviewExample, scenarioId, freeScenarioId } from './pricing/decision.mjs';
 
-const usage = 'Use --example, --example-free, or --html. With a private scenario on standard input, use --check, --report, --id, --html-input, --check-free, --report-free, or --id-free. For a deployed free rollout, use --example-provider-budget, --sql-free-rollout, --id-free-rollout and --check-free-rollout.';
+const usage = 'Use --example, --example-free, or --html. With a private scenario on standard input, use --check, --report, --id, --html-input, --check-free, --report-free, or --id-free. For a deployed free rollout, use --example-provider-budget, --example-enrollment, --sql-free-rollout, --id-free-rollout and --check-free-rollout.';
 const sample = { scenario: example, evidence: reviewExample };
 
 async function readPrivateJson() {
@@ -74,6 +74,11 @@ async function main() {
     case '--example-provider-budget': {
       const { providerBudgetExample } = await import('./pricing/provider-exposure.mjs');
       console.log(JSON.stringify(providerBudgetExample, null, 2));
+      return;
+    }
+    case '--example-enrollment': {
+      const { enrollmentExample } = await import('./pricing/free-rollout.mjs');
+      console.log(JSON.stringify(enrollmentExample, null, 2));
       return;
     }
     case '--id-free-rollout': {

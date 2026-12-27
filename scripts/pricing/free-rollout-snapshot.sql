@@ -37,7 +37,7 @@ utc_month as (
   from monthly where months_ago > 0 group by provider
 )
 select jsonb_build_object(
-  'snapshot_schema', 2,
+  'snapshot_schema', 3,
   'backend_release', (select contract || '@' || revision from mintea_deploy.backend where singleton),
   'month_utc', to_char(utc_month.month_start, 'YYYY-MM'),
   'snapshot_utc', inventory.bank_cost_reconciliation->'snapshot_utc',
@@ -46,6 +46,11 @@ select jsonb_build_object(
   'production_unidentified_exchanges', inventory.bank_cost_reconciliation#>'{production,unidentified_open_exchange_receipts}',
   'unattributed_removal_fences', inventory.bank_cost_reconciliation->'unattributed_local_removal_fences',
   'households', (select count(*) from public.households),
+  -- A person leaving Family can create a new home without a new signup.
+  -- Keep the original household in the budget, even if currently inactive.
+  'family_separation_slots', (
+    select count(*) - count(distinct household_id) from public.household_members
+  ),
   'plaid_pilot', (select policy from pilot),
   'monthly', (select jsonb_object_agg(provider, jsonb_build_object(
     'enabled_service_cap', case

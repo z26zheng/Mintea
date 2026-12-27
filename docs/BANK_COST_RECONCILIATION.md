@@ -92,6 +92,40 @@ six included requests and $1 per extra request costs $70 at 56 requests.
 A flat fee with no extra rate needs enough included requests to cover the
 entire allowance. This is a fictional example.
 
+### Budget for new households
+
+Create a separate enrollment worksheet. This check reads aggregate counts
+and relies on the operator to verify the signup controls. It does not pause
+registrations, change Supabase Auth or limit anyone's ability to leave Family.
+
+```sh
+ENROLLMENT="$FREE_DIR/enrollment.json"
+node scripts/pricing.mjs --example-enrollment > "$ENROLLMENT"
+```
+
+After the snapshot below, fill in these fields before assembling the input.
+
+| Field | What to enter |
+| --- | --- |
+| `snapshotUtc` | Copy the exact `snapshot_utc` from this inventory. Check settings and outstanding registrations against the same snapshot. |
+| `mode` | Use `paused` when new registrations are closed, or `limited` after testing an enforced upper bound across email, OAuth, invitations and admin-created users. An open signup page, a campaign target or an email rate limit cannot prove this bound. Leave it blank if unknown or unrestricted. |
+| `remainingRegistrations` | Maximum additional registrations the controls can allow over the funded period. Use zero while paused. Include future resets. |
+| `pendingHouseholds` | Additional households that can still be created outside that limit, including in-flight work and outstanding commitments missing from the inventory. Count each once. |
+
+The inventory counts existing households and sets aside space for every
+additional member of a shared household to move out. For example, three
+people in one Family can occupy three households. An empty household still
+counts. At 100 households with no Family splits, $2 service per household
+and $100 fixed costs per month, three months cost $900. Allowing 50 more
+registrations raises the reserve to $1,200. Include a separately funded
+buffer for support, storage and changes in cost per person.
+
+If the check reports `unverified_enrollment_limit`, establish a verified
+bound first. For `unfunded_enrollment` or `household_exposure`, raise
+the funded household count and cash reserve or reduce future admissions.
+Do not restrict sign-in, recovery, Family exit, export or deletion. Monitor
+remaining capacity and recheck before adding seats or renewing a limit.
+
 ### Compare the deployed limits
 
 Set `EXPECTED_REVISION` to the full independently verified Git SHA of
@@ -104,21 +138,27 @@ operator connection to the intended project.
 ```sh
 node scripts/pricing.mjs --sql-free-rollout > "$FREE_DIR/snapshot.sql"
 psql -XqAt -v ON_ERROR_STOP=1 -f "$FREE_DIR/snapshot.sql" > "$FREE_DIR/exposure.json"
+```
+
+Verify the enrollment worksheet against that inventory. Then combine the
+four private files.
+
+```sh
 jq -s --arg revision "$EXPECTED_REVISION" \
-  '{plan: .[0], providerBudget: .[1], snapshot: .[2], expectedRevision: $revision}' \
-  "$FREE_PLAN" "$PROVIDER_BUDGET" "$FREE_DIR/exposure.json" > "$FREE_DIR/rollout-input.json"
+  '{plan: .[0], providerBudget: .[1], snapshot: .[2], enrollment: .[3], expectedRevision: $revision}' \
+  "$FREE_PLAN" "$PROVIDER_BUDGET" "$FREE_DIR/exposure.json" "$ENROLLMENT" > "$FREE_DIR/rollout-input.json"
 ```
 
 The read-only query collects the inventory, household count, policy limits,
 receipts and reservations for the current and two previous UTC months in one
-statement. Snapshot version 2 must match the published contract and revision,
+statement. Snapshot version 3 must match the published contract and revision,
 be from the current UTC month and be at most 15 minutes old. Missing policy
 migrations or an unpublished backend hold rollout. The original inventory
 query above remains available when its tables exist.
 
 | Plan bound | Evidence checked |
 | --- | --- |
-| `households` | All stored households including inactive and Sandbox households. |
+| `households` | Stored households including inactive and Sandbox households, extra Family members who may leave, pending commitments and remaining allowed registrations. |
 | `legacyItems` | Saved and known detached Production Item candidates plus additional and removed billable Items. |
 | `pendingItems` | Unidentified Production exchanges, unattributed removal fences, additional uncertain exposures and pilot reservations whose costs are unresolved. |
 | `newItemsCap` | Planned lifetime units must fit provider capacity and the funded plan. The entire enabled global allowance must fit the plan and the reviewed units even if the household cap is smaller. |
@@ -152,7 +192,7 @@ node scripts/pricing.mjs --id-free-rollout < "$FREE_DIR/rollout-input.json"
 node scripts/pricing.mjs --check-free-rollout < "$FREE_DIR/rollout-input.json"
 ```
 
-The ID detects changes to the plan, provider terms, deployment, snapshot or
+The ID detects changes to the plan, enrollment, provider terms, deployment, snapshot or
 reconciliation. It cannot establish the identity of the reviewer or confirm
 a provider invoice. The check prints only a decision and blocker names. It
 exits 0 on pass, 1 on hold and 2 on invalid CLI input. A pass changes no

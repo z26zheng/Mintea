@@ -157,6 +157,9 @@ test('free rollout snapshot adds verified policy and three ordered UTC reservati
 
       create table public.households (id uuid, plaid_environment text);
       insert into public.households values ('${id(101)}', 'production'), ('${id(102)}', 'sandbox');
+      create table public.household_members (household_id uuid, user_id uuid);
+      insert into public.household_members values
+        ('${id(101)}', '${id(100)}'), ('${id(101)}', '${id(104)}'), ('${id(101)}', '${id(105)}');
 
       insert into public.plaid_items (id, plaid_item_id, plaid_environment, owner_user_id, household_id, status)
         values ('${id(1)}', 'fixture-production', 'production', '${id(100)}', '${id(101)}', 'good'),
@@ -213,7 +216,7 @@ test('free rollout snapshot adds verified policy and three ordered UTC reservati
     ];
     assert.match(report.snapshot_utc, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
     assert.deepEqual(report, {
-      snapshot_schema: 2,
+      snapshot_schema: 3,
       backend_release: release + '@' + revision,
       snapshot_utc: report.snapshot_utc,
       month_utc: report.snapshot_utc.slice(0, 7),
@@ -222,6 +225,7 @@ test('free rollout snapshot adds verified policy and three ordered UTC reservati
       production_unidentified_exchanges: 1,
       unattributed_removal_fences: 1,
       households: 2,
+      family_separation_slots: 2,
       plaid_pilot: { enabled_remaining: 11, spent: 2, receipt_count: 2 },
       monthly: {
         plaid_balance: { enabled_service_cap: 0, service_reserved: 7, household_reserved: 7, previous },
