@@ -11,6 +11,7 @@ import project from './production-supabase.json' with { type: 'json' };
 import { balanceCoverageGuard, plaidBalanceCostGuard, propertyEstimateGuard, propertyEstimateRelease } from './release/balance-coverage.mjs';
 import { categorySuggestionGuard } from './release/category-suggestion.mjs';
 import { connectBalanceGuard } from './release/connect-balance.mjs';
+import { connectPlaidRetirementGuard } from './release/connect-plaid-retirement.mjs';
 import { connectBillingGuard } from './release/connect-billing.mjs';
 import { manualCaptureSkipApplied, manualRuleGuard, manualRulesApplied, withManualRules } from './release/manual-account-rules.mjs';
 import { migrationDigest } from './release/migration-digest.mjs';
@@ -1702,7 +1703,7 @@ export const releasedSchemaSql = `
         and encode(sha256(convert_to(replace(fn.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
     ) as final_bill_charge_guard,
     (${plaidExchangeGuard(migrationDigest)}) as plaid_exchange_guard,
-    (${plaidPilotGuard(migrationDigest)}) as plaid_pilot_guard,
+    (${plaidPilotGuard(migrationDigest)} and ${connectPlaidRetirementGuard(migrationDigest)}) as plaid_pilot_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261225081500'
     ) and exists (
