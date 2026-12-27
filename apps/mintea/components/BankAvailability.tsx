@@ -11,6 +11,7 @@ import type { PlaidExchangeStore } from '../lib/usePlaidConnect';
 import { Button } from './ui';
 
 type CheckAvailability = () => Promise<PlaidLinkAvailability>;
+type CheckState = { view: object; result?: PlaidLinkAvailability; checkedAt?: number };
 
 const checkNote = 'Only starting setup can reserve a slot.';
 const otherOptions = 'You can still import statements, reconnect or disconnect. Review unfinished setup before importing the same account.';
@@ -33,7 +34,7 @@ export function BankAvailability({ check, automatic = false, scope, disabled = f
   enrollment?: Pick<PlaidExchangeStore, 'subscribe' | 'getEnrollmentPauseRevision' | 'clearEnrollmentPause'>;
   reviewRequired?: boolean;
   showCheck?: boolean;
-  renderSetup?: (available: boolean, availabilityControl: ReactNode) => ReactNode;
+  renderSetup?: (available: boolean, availabilityControl: ReactNode, canStartSetup: () => boolean) => ReactNode;
 }) {
   const { queryViewer, sessionScope, isCurrentSession } = useAuth();
   const access = useAccountAccess();
@@ -53,26 +54,32 @@ export function BankAvailability({ check, automatic = false, scope, disabled = f
   const pending = useRef<object | null>(null);
   const latest = useRef({ check, isCurrentSession, view });
   latest.current = { check, isCurrentSession, view };
-  const [state, setState] = useState<{ view: object; result?: PlaidLinkAvailability; checkedAt?: number } | null>(null);
+  const [state, setState] = useState<CheckState | null>(null);
+  const currentCheck = useRef<CheckState | null>(null);
+  const publish = useCallback((next: CheckState | null) => {
+    currentCheck.current = next;
+    setState(next);
+  }, []);
   const [clock, setClock] = useState(Date.now());
   const noteId = useId();
 
+  const isCurrent = useCallback(() => {
+    const current = monitor?.getSnapshot();
+    const lock = readLock?.();
+    const foreground = Platform.OS === 'web' ? typeof document !== 'undefined' && document.visibilityState === 'visible'
+      : AppState.currentState === 'active';
+    return latest.current.view === view && visible.current === view && readPauseRevision() === pauseRevision &&
+      navigation.isFocused() && foreground && latest.current.isCurrentSession() &&
+      current?.status === 'ready' && current.revision === revision && current.recoveryExit?.scope !== sessionScope &&
+      (!lock || (lock.appState === 'active' && !deviceLockCoversSession(lock, queryViewer)));
+  }, [monitor, navigation, pauseRevision, queryViewer, readLock, readPauseRevision, revision, sessionScope, view]);
+
   const run = useCallback(async () => {
     const start = latest.current.check;
-    const isCurrent = () => {
-      const current = monitor?.getSnapshot();
-      const lock = readLock?.();
-      const foreground = Platform.OS === 'web' ? typeof document !== 'undefined' && document.visibilityState === 'visible'
-        : AppState.currentState === 'active';
-      return latest.current.view === view && visible.current === view && readPauseRevision() === pauseRevision &&
-        navigation.isFocused() && foreground && latest.current.isCurrentSession() &&
-        current?.status === 'ready' && current.revision === revision && current.recoveryExit?.scope !== sessionScope &&
-        (!lock || (lock.appState === 'active' && !deviceLockCoversSession(lock, queryViewer)));
-    };
     if (!start || pending.current || !isCurrent()) return;
     const attempt = {};
     pending.current = attempt;
-    setState({ view });
+    publish({ view });
     let result: PlaidLinkAvailability;
     try {
       result = await start() ?? unknownAvailability;
@@ -82,17 +89,17 @@ export function BankAvailability({ check, automatic = false, scope, disabled = f
     if (pending.current !== attempt) return;
     pending.current = null;
     if (!isCurrent()) {
-      setState(null);
+      publish(null);
       return;
     }
     if (!automatic && result.availability === 'available') enrollment?.clearEnrollmentPause(pauseRevision);
-    setState({ view, result, checkedAt: Date.now() });
-  }, [automatic, enrollment, monitor, navigation, pauseRevision, queryViewer, readLock, readPauseRevision, revision, sessionScope, view]);
+    publish({ view, result, checkedAt: Date.now() });
+  }, [automatic, enrollment, isCurrent, pauseRevision, publish, view]);
 
   useLayoutEffect(() => {
     if (!ready) return;
     visible.current = view;
-    const clear = () => { pending.current = null; setState(null); };
+    const clear = () => { pending.current = null; publish(null); };
     const leave = () => { visible.current = null; clear(); };
     const stop = navigation.addListener('blur', leave);
     const onVisibility = () => {
@@ -111,7 +118,7 @@ export function BankAvailability({ check, automatic = false, scope, disabled = f
       if (Platform.OS === 'web' && typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
       leave();
     };
-  }, [automatic, navigation, ready, run, view]);
+  }, [automatic, navigation, publish, ready, run, view]);
 
   const current = ready && state?.view === view ? state : null;
   const result = current?.result;
@@ -148,5 +155,7 @@ export function BankAvailability({ check, automatic = false, scope, disabled = f
     <Text nativeID={noteId} className={detail}>{checkNote}</Text>
     {announcement}
   </View> : null;
-  return renderSetup ? renderSetup(expiresAt > now && result?.availability === 'available', availabilityControl) : availabilityControl;
+  const canStartSetup = () => expiresAt > Date.now() && result?.availability === 'available' &&
+    currentCheck.current === current && isCurrent();
+  return renderSetup ? renderSetup(canStartSetup(), availabilityControl, canStartSetup) : availabilityControl;
 }

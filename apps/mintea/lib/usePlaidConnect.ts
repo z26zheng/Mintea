@@ -229,6 +229,7 @@ function createExchangeReview() {
     },
     clearEnrollmentPause(checkedRevision: number) {
       if (!enrollmentPaused || checkedRevision !== enrollmentPauseRevision) return;
+      // Only a denial advances this revision. The successful check still applies after unpausing.
       enrollmentPaused = false;
       notify();
     },

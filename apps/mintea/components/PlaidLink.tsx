@@ -27,6 +27,7 @@ export function LinkAccountButton({
   phoneNumber,
   variant = 'primary',
   disabled = false,
+  canStartSetup,
   onLinked,
   onImportStatement,
   alternatives,
@@ -44,6 +45,8 @@ export function LinkAccountButton({
   phoneNumber?: string;
   variant?: 'primary' | 'secondary';
   disabled?: boolean;
+  /** Recheck the current eligibility proof right before a new Link launch. */
+  canStartSetup?: () => boolean;
   onLinked?: () => void;
   onImportStatement?: (opener: unknown) => void;
   alternatives?: BankLinkAlternatives;
@@ -69,7 +72,8 @@ export function LinkAccountButton({
 
   function start() {
     const userId = session?.user.id;
-    if (disabled || isBusy || !userId || !monitor || !lock || (!itemId && !canLinkNewBank())) return;
+    if (disabled || isBusy || !userId || !monitor || !lock ||
+        (!itemId && (!canStartSetup?.() || !canLinkNewBank()))) return;
     setShowRecovery(true);
     if (phase !== 'idle') return;
     const options = { itemId, phoneNumber };
@@ -133,10 +137,14 @@ export function LinkAccountButton({
     reviewConnections={reviewConnections} differentBank={differentBank} showAlternativeActions={!showSetupActions}
     preferImport={preferImport} enrollmentPaused={paused} hasStatementImport={hasStatementImport} onImportStatement={reconnectImport} /> : null;
   const bankSection = beforeLink ? 'min-w-0 gap-1.5 border-t border-ink-100 pt-3 dark:border-ink-800' : undefined;
-  const link = bankStatus === null && !savingConnection ? null : bankStatus !== undefined ? (
+  const cancelAction = showRecovery && (phase === 'preparing' || phase === 'open') ? (
+    <Button label="Cancel bank connection attempt" variant="ghost" onPress={() => { setShowRecovery(false); plaid.cancel(); }} />
+  ) : null;
+  const link = bankStatus === null && !savingConnection && !cancelAction ? null : bankStatus !== undefined ? (
     <View className={bankSection}>
       {savingConnection ? <PlaidConnectionSaving /> : null}
       {bankStatus}
+      {cancelAction}
     </View>
   ) : (
     <View className={bankSection}>
@@ -150,13 +158,11 @@ export function LinkAccountButton({
         accessibilityLabel={connectionDescription ? `${buttonLabel}. ${connectionDescription}` : undefined}
         variant={preferImport ? 'secondary' : reconnectImport ? 'primary' : variant}
         loading={isBusy}
-        disabled={disabled || phase === 'restart' || savingConnection}
+        disabled={disabled || (!itemId && !canStartSetup) || phase === 'restart' || savingConnection}
         className={fitContent ? 'self-start' : undefined}
         onPress={start}
       /> : null}
-      {showRecovery && (phase === 'preparing' || phase === 'open') ? (
-        <Button label="Cancel bank connection attempt" variant="ghost" onPress={() => { setShowRecovery(false); plaid.cancel(); }} />
-      ) : null}
+      {cancelAction}
       {message && itemId && !failurePanel ? <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-negative">{message}</Text> : null}
       {!preferImport ? failurePanel : null}
       {savingConnection ? <PlaidConnectionSaving /> : null}

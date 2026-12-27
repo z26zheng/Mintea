@@ -78,12 +78,12 @@ export function PlaidConnectOptions({
     ? `Approve read-only access to balances and transactions through Plaid and your bank. You don’t need a separate Plaid account. ${newConnectionLimit}`
     : newConnectionDetails;
 
-  function renderSetup(available: boolean, availabilityControl: ReactNode) {
+  function renderSetup(available: boolean, availabilityControl: ReactNode, canStartSetup: () => boolean) {
     const canChooseProfile = available && canKeepDraft && firstSetup?.bankStatus === undefined;
     return <>
       <LinkAccountButton label={primaryLabel} variant={primaryVariant} alternatives={alternatives}
         beforeLink={firstSetup?.actions} bankStatus={firstSetup?.bankStatus} fitContent={firstSetup?.fitContent}
-        disabled={!available} description={available ? connectionDescription : undefined}
+        disabled={!available} canStartSetup={canStartSetup} description={available ? connectionDescription : undefined}
         statementHelp={statementHelp && !hasDraft} hasStatementImport={hasManualActions} />
       {availabilityControl}
 
@@ -117,6 +117,7 @@ export function PlaidConnectOptions({
             label="Continue with this number"
             phoneNumber={normalizedPhoneNumber ?? undefined}
             disabled={!canChooseProfile || !normalizedPhoneNumber}
+            canStartSetup={canStartSetup}
             onLinked={closeDifferentAccount}
             alternatives={alternatives}
             description={newConnectionLimit}
@@ -136,7 +137,7 @@ export function PlaidConnectOptions({
       ) : canChooseProfile ? (
         <Pressable
           ref={differentAccountButton}
-          onPress={() => setProfileDraft({ scope, phoneNumber: '' })}
+          onPress={() => { if (canStartSetup()) setProfileDraft({ scope, phoneNumber: '' }); }}
           accessibilityRole="button"
           aria-expanded={false}
           accessibilityState={{ expanded: false }}
@@ -153,11 +154,8 @@ export function PlaidConnectOptions({
   return (
     <View ref={profileArea} tabIndex={Platform.OS === 'web' ? -1 : undefined}
       className={firstSetup ? 'min-w-0 gap-1' : 'min-w-0 gap-3'}>
-      {Platform.OS === 'web' && checkAvailability ? <BankAvailability check={checkAvailability}
-        scope={review ?? undefined} enrollment={exchange} showCheck={showCheck} renderSetup={renderSetup} />
-        : renderSetup(true, showCheck && checkAvailability ? (
-          <BankAvailability check={checkAvailability} scope={review ?? undefined} enrollment={exchange} />
-        ) : null)}
+      <BankAvailability check={checkAvailability} scope={review ?? undefined} enrollment={exchange}
+        showCheck={showCheck} renderSetup={renderSetup} />
     </View>
   );
 }

@@ -61,9 +61,6 @@ function loadOverview(file, modules, globals = {}) {
     modules['../family/FamilyInvitationFirst'] ??= { FamilyInvitationFirst: empty };
     modules['../../lib/theme'] ??= { useTheme: () => ({ colors: {} }) };
   }
-  if (file === '../PlaidConnectOptions.tsx') {
-    modules['./BankAvailability'] ??= { BankAvailability: empty };
-  }
   if (file === 'Activity.tsx') {
     modules['../ActivityGlyph'] ??= { OverviewActivityGlyph: empty };
   }
@@ -913,7 +910,8 @@ test('first-account setup keeps manual and budget actions available while bank a
   },
     Card: pass, Screen: pass, IconBadge: empty };
   const Saving = () => createElement('p', { 'aria-live': 'polite' }, 'Saving your bank connection…');
-  const usePlaidExchangeReview = () => ({ review: exchangeReview });
+  const checkAvailability = async () => ({ availability: 'available', periodEndsAt: null });
+  const usePlaidExchangeReview = () => ({ review: exchangeReview, checkAvailability });
   function LinkAccountButton({ label, beforeLink, bankStatus, description, statementHelp, disabled, phoneNumber }) {
     if (['exchanging', 'recovering'].includes(exchangeReview?.phase)) return createElement('div', null, createElement(Saving), bankStatus);
     if (exchangeReview) return 'Review the interrupted link';
@@ -938,6 +936,10 @@ test('first-account setup keeps manual and budget actions available while bank a
     } },
     '../lib/usePlaidConnect': { usePlaidExchangeReview },
     '../lib/bankConnectionNavigation': {},
+    './BankAvailability': { BankAvailability: ({ check, showCheck, renderSetup }) => {
+      const available = !!check && showCheck;
+      return renderSetup(available, null, () => available);
+    } },
     './PlaidLink': { LinkAccountButton },
     './ui': { ...ui, Field: (props) => { phoneField = props; return props.label; } },
   });
@@ -1246,7 +1248,10 @@ test('first-account bank checks keep setup controls and an open Plaid profile dr
   });
   const { PlaidConnectOptions } = loadOverview('../PlaidConnectOptions.tsx', {
     'react-native': views, './ui': ui, './PlaidLink': { LinkAccountButton },
-    './BankAvailability': { BankAvailability: ({ renderSetup }) => renderSetup(verifiedAvailability) },
+    './BankAvailability': { BankAvailability: ({ check, showCheck, renderSetup }) => {
+      const canStartSetup = () => !!check && showCheck && verifiedAvailability;
+      return renderSetup(canStartSetup(), null, canStartSetup);
+    } },
     'expo-router': { useRouter: empty, useNavigation: () => navigation }, '@mintea/core': { normalizePlaidPhoneNumber },
     '../lib/usePlaidConnect': { usePlaidExchangeReview }, '../lib/bankConnectionNavigation': {},
   });
@@ -1290,6 +1295,12 @@ test('first-account bank checks keep setup controls and an open Plaid profile dr
   await render(ready);
   assert.ok(button('Use a different Plaid profile'));
   assert.deepEqual(starts, []);
+  verifiedAvailability = false;
+  await act(() => presses.get('Connect a bank with Plaid')());
+  await act(() => presses.get('Use a different Plaid profile')());
+  assert.deepEqual(starts, []);
+  assert.equal(visibleNodes().some((node) => node.tagName === 'INPUT'), false);
+  verifiedAvailability = true;
   await act(() => presses.get('Connect a bank with Plaid')());
   assert.deepEqual(starts.map(({ phoneNumber }) => phoneNumber), [undefined]);
   starts.length = 0;
@@ -1431,7 +1442,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     const render = (props) => {
       slot = 0;
       actions.clear();
-      return renderToStaticMarkup(createElement(LinkAccountButton, { alternatives, ...props }));
+      return renderToStaticMarkup(createElement(LinkAccountButton, { alternatives, canStartSetup: () => true, ...props }));
     };
     const hook = connect.usePlaidConnect();
     const description = 'Approve read-only access to balances and transactions through Plaid and your bank. You don’t need a separate Plaid account.';

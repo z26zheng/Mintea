@@ -169,7 +169,10 @@ function bankAction(file, component, platform = 'web', support = {}) {
     const sameType = tree?.type === type || (type === 'Bank' && tree?.type?.name === 'Bank');
     if (sameType && (!label || tree.props.label === label || tree.props.accessibilityLabel === label ||
       tree.props.children === label || (label instanceof RegExp && label.test([tree.props.children].flat().join(''))))) return tree.props;
-    if (tree?.type === 'BankAvailability' && tree.props.renderSetup) return find(tree.props.renderSetup(verifiedAvailability), type, label);
+    if (tree?.type === 'BankAvailability' && tree.props.renderSetup) {
+      const canStartSetup = () => !!tree.props.check && tree.props.showCheck && verifiedAvailability;
+      return find(tree.props.renderSetup(canStartSetup(), null, canStartSetup), type, label);
+    }
     for (const child of [tree?.props?.children ?? []].flat(Infinity)) {
       const found = find(child, type, label);
       if (found) return found;
@@ -333,11 +336,15 @@ test('saved connection details distinguish balance sources and date historical r
 const review = { id: 'bank-review', state: 'pending', kind: 'transfer_removal' };
 const disconnected = { removed: true, mode: 'keep', accountsKept: 1, accountsRemoved: 0 };
 
-test('each new Link choice describes how one bank login can count toward a household connection limit', (t) => {
-  const setup = bankAction('../PlaidConnectOptions', 'PlaidConnectOptions');
+for (const platform of ['web', 'ios', 'android']) test(`${platform} checks eligibility before starting a new Link or asking for a profile`, (t) => {
+  const setup = bankAction('../PlaidConnectOptions', 'PlaidConnectOptions', platform);
   t.after(() => setup.queryClient.clear());
   const props = { primaryLabel: 'Connect a bank' };
   const check = async () => ({ availability: 'available', periodEndsAt: null });
+  setup.setVerifiedAvailability(true);
+  assert.equal(setup.find(props, 'LinkAccountButton', props.primaryLabel).disabled, true, 'missing check is closed');
+  assert.equal(setup.find(props, 'Pressable'), undefined);
+  setup.setVerifiedAvailability(false);
   setup.setCheckAvailability(check);
   assert.equal(setup.find(props, 'LinkAccountButton', props.primaryLabel).disabled, true);
   assert.equal(setup.find(props, 'Pressable'), undefined);
@@ -357,6 +364,10 @@ test('each new Link choice describes how one bank login can count toward a house
   assert.equal(setup.find(props, 'LinkAccountButton', props.primaryLabel).description, initial);
   setup.setVerifiedAvailability(false);
   assert.equal(setup.find(props, 'LinkAccountButton', 'Continue with this number').disabled, true);
+  assert.equal(setup.find(props, 'Field', 'Plaid phone number').value, '+12025550100');
+  setup.setExchangeReview({ phase: 'unconfirmed' });
+  assert.equal(setup.find(props, 'Field', 'Plaid phone number'), undefined);
+  assert.equal(setup.find(props, 'BankAvailability').showCheck, false);
 });
 
 test('Keep accounts explains the balance editing limit before disconnection', (t) => {

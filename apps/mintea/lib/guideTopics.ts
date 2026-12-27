@@ -26,7 +26,7 @@ const help: readonly GuideTopic[] = [
     paragraphs: [
       'Yes. In Overview, choose Add manual account to enter a balance or Import statements to bring in your transactions. You can add a manual account while your file is open.',
       'You can also add a manual account in Accounts. Pick its type, enter a name and balance, then check who can see it. Open the account and choose Record activity, or use Add transaction in Activity. A manual balance is a separate reading. Update it in Accounts when your balance changes.',
-      'To see whether you can link a new bank on the web, open Settings → Banks → Bank linking availability. You can keep using manual accounts and free statement imports if bank linking is unavailable.',
+      'To see whether you can link a new bank, open Settings → Banks → Bank linking availability. You can keep using manual accounts and free statement imports if bank linking is unavailable.',
     ], command: 'add-account',
   },
   {
