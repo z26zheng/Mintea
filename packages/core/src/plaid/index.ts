@@ -65,7 +65,7 @@ export type SyncResponse = {
   modified: number;
   removed: number;
   accountsUpdated: number;
-  /** Number of Plaid Items that received a real-time Balance request. */
+  /** Number of Items with an applied real-time balance observation. */
   balanceRefreshes: number;
   /** Number of Items protected from another Balance request by the cooldown. */
   balanceRefreshesSkipped: number;
@@ -178,7 +178,7 @@ export async function finishSavedPlaidAuthorization(client: MinteaClient, select
 
 /**
  * Pulls new transactions and refreshes real-time balances when the server-side
- * cooldown permits it. Omit `itemId` to sync every Item.
+ * cooldown and production policy permit it. Omit `itemId` to sync every Item.
  */
 export async function syncPlaidItem(
   client: MinteaClient,

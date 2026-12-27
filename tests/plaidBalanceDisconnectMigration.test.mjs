@@ -81,6 +81,69 @@ const markProvider = (db, claim, atItem = item) => rows(db, 'select record_plaid
 const finishDisconnect = async (db, claim, atItem = item) =>
   (await rows(db, 'select * from finish_plaid_disconnect($1,$2,$3,$4)', [atItem, household, owner, claim.attempt_id]))[0];
 
+test('production paid balance reservations enforce both UTC monthly limits without affecting cached or Sandbox reads', () => scenario(async (db) => {
+  const productionHomes = [id(101), id(102), id(103)];
+  const productionItems = [id(111), id(112), id(113), id(114)];
+  const homeForItem = [productionHomes[0], ...productionHomes];
+  for (const home of productionHomes) {
+    await db.query("insert into households (id,name,timezone,plaid_environment) values ($1,'Fixture','Pacific/Kiritimati','production')", [home]);
+  }
+  for (const [index, bank] of productionItems.entries()) {
+    const home = homeForItem[index];
+    await db.query(`insert into plaid_items (id,household_id,owner_user_id,plaid_item_id,plaid_environment)
+      values ($1,$2,$3,$4,'production')`, [bank, home, owner, `paid-fixture-${index}`]);
+    await db.query(`insert into accounts (id,household_id,owner_user_id,plaid_item_id,plaid_account_id,name,type,currency,is_asset)
+      values ($1,$2,$3,$4,$5,'Fixture','depository','USD',true)`, [id(121 + index), home, owner, bank, `fixture-${index}`]);
+  }
+  const reserve = async (index, home = homeForItem[index]) => (await rows(db,
+    'select started_at::text, expires_at::text, cached_only from claim_plaid_production_balance($1,$2)', [productionItems[index], home]))[0];
+  const cachedOnly = { started_at: null, expires_at: null, cached_only: true };
+  const skipped = { started_at: null, expires_at: null, cached_only: false };
+  const service = async (run) => {
+    await db.exec('set role service_role');
+    try { return await run(); } finally { await db.exec('reset role'); }
+  };
+
+  await service(async () => {
+    assert.deepEqual(await reserve(0), cachedOnly);
+    const [legacy] = await rows(db, 'select begin_plaid_balance_observation($1,$2,true) as paid', [productionItems[0], homeForItem[0]]);
+    assert.equal(legacy.paid, null);
+    const [cached] = await rows(db, 'select begin_plaid_balance_observation($1,$2,false) as observed', [productionItems[0], homeForItem[0]]);
+    assert.ok(cached.observed);
+    assert.ok(await observe(db, true));
+    await assert.rejects(rows(db, 'select * from mintea_plaid_balance.policy'), /permission denied/);
+  });
+  await asAccountReader(db, owner, () => assert.rejects(reserve(0), /permission denied/));
+  await db.exec('update mintea_plaid_balance.policy set enabled = true, service_monthly_limit = 2');
+  await service(async () => assert.deepEqual(await reserve(0), cachedOnly));
+  await db.exec('update mintea_plaid_balance.policy set household_monthly_limit = 1');
+  await db.exec(`set time zone 'Pacific/Kiritimati';
+    insert into mintea_plaid_balance.service_usage (month_start, requests)
+      values (date_trunc('month', clock_timestamp() at time zone 'UTC') - interval '1 month', 99);`);
+
+  const finalClaimedIndex = await service(async () => {
+    assert.deepEqual(await reserve(0, productionHomes[1]), skipped);
+    const sameHousehold = await Promise.all([reserve(0), reserve(1)]);
+    const claimedIndex = sameHousehold.findIndex((value) => value.started_at !== null);
+    assert.ok(claimedIndex >= 0);
+    assert.deepEqual(sameHousehold[1 - claimedIndex], cachedOnly);
+    const claim = sameHousehold[claimedIndex];
+    assert.ok(Date.parse(claim.expires_at) > Date.parse(claim.started_at));
+    await db.query('select release_plaid_balance_claim($1,$2,$3)', [productionItems[claimedIndex], productionHomes[0], claim.started_at]);
+    assert.deepEqual(await reserve(claimedIndex), cachedOnly);
+
+    const separateHouseholds = await Promise.all([reserve(2), reserve(3)]);
+    assert.equal(separateHouseholds.filter((value) => value.started_at !== null).length, 1);
+    assert.deepEqual(separateHouseholds.find((value) => value.started_at === null), cachedOnly);
+    return 2 + separateHouseholds.findIndex((value) => value.started_at !== null);
+  });
+  await db.exec('update mintea_plaid_balance.policy set household_monthly_limit = 2, service_monthly_limit = 3');
+  await service(async () => assert.deepEqual(await reserve(finalClaimedIndex), skipped));
+  assert.deepEqual(await rows(db, `select requests from mintea_plaid_balance.service_usage
+    where month_start = date_trunc('month', clock_timestamp() at time zone 'UTC')::date`), [{ requests: 2 }]);
+  assert.deepEqual(await rows(db, 'select requests from mintea_plaid_balance.household_usage order by household_id'), [{ requests: 1 }, { requests: 1 }]);
+}));
+
 test('late cached replies cannot overwrite fresh balances, and ineligible rows stay intact', () => scenario(async (db) => {
   const cached = await observe(db, false);
   const fresh = await observe(db, true);

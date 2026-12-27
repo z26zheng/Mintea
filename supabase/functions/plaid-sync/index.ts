@@ -51,6 +51,7 @@ Deno.serve(
       accountsUpdated: 0,
       balanceRefreshes: 0,
       balanceRefreshesSkipped: 0,
+      cachedBalanceFallback: false,
       balanceRefreshCooldownSeconds,
       connectionsAttempted: items.length,
       transactionsSynced: 0,
@@ -182,6 +183,7 @@ Deno.serve(
         totals.balanceRefreshesSkipped += Number(balances.skipped);
         totals.balanceRefreshesWithoutData += Number(balances.missingObservation === true);
         totals.balanceRefreshesPartial += Number(balances.partialObservation === true);
+        totals.cachedBalanceFallback ||= balances.cachedOnly === true;
       } catch (failure) {
         const issue = syncFailureInfo(failure);
         totals.balanceRefreshesFailed += 1;
@@ -199,6 +201,7 @@ Deno.serve(
     const errors = [
       ...(totals.transactionsFailed ? ['Some bank transactions could not refresh.'] : []),
       ...(totals.balanceRefreshesFailed ? ['Some bank balances could not refresh.'] : []),
+      ...(totals.cachedBalanceFallback ? ['Real-time bank balances were unavailable for some connections.'] : []),
     ];
     const allFailed = totals.transactionsFailed > 0 && totals.transactionsFailed === totals.connectionsAttempted;
     return json({

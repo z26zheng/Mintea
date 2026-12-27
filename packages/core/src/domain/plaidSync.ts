@@ -6,6 +6,7 @@ export type PlaidSyncProgress = {
   balanceRefreshesFailed?: number;
   balanceRefreshesWithoutData?: number;
   balanceRefreshesPartial?: number;
+  cachedBalanceFallback?: boolean;
   pendingSetup?: number;
   pendingHistory?: number;
   supersededSyncs?: number;
@@ -38,7 +39,7 @@ export type PlaidBalanceRefreshState = {
 
 function incompleteBalances(result: PlaidSyncProgress): boolean {
   return Boolean(result.unsupportedBalanceConnections || result.balanceRefreshesFailed ||
-    result.balanceRefreshesPartial || result.balanceRefreshesWithoutData);
+    result.balanceRefreshesPartial || result.balanceRefreshesWithoutData || result.cachedBalanceFallback);
 }
 
 function hasUnsupportedBank(result: PlaidSyncProgress): boolean {
@@ -130,6 +131,15 @@ export function syncIssueNotice(result: PlaidSyncProgress): PlaidSyncNotice | nu
     };
   }
 
+  if (result.cachedBalanceFallback) {
+    return {
+      kind: 'balances',
+      severity: 'info',
+      message: 'Real-time balances were unavailable for some banks. Those accounts show the last available balances. Check your bank for current balances.',
+      action: null,
+    };
+  }
+
   if (result.errors?.length) {
     return {
       kind: 'transactions',
@@ -175,7 +185,7 @@ function refreshFeedback(
   const { connectionsAttempted } = result;
   const refreshed = result.balanceRefreshes ?? 0;
   const skipped = Boolean(result.balanceRefreshesSkipped);
-  const refreshedAll = refreshed > 0 && !skipped && !result.transactionsFailed &&
+  const refreshedAll = refreshed > 0 && !skipped && !result.transactionsFailed && !result.cachedBalanceFallback &&
     (connectionsAttempted === undefined || refreshed === connectionsAttempted);
   const incomplete = incompleteBalances(result);
   const sameScope = previous?.connectionsAttempted === connectionsAttempted;

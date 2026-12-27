@@ -24,6 +24,22 @@ const response = (fields = {}) => ({
 });
 const remove = (transaction_id) => ({ transaction_id });
 
+test('cached-only balance feedback distinguishes saved amounts from a real-time refresh', () => {
+  const result = { connectionsAttempted: 2, transactionsSynced: 2, balanceRefreshes: 1, cachedBalanceFallback: true,
+    balanceRefreshesSkipped: 1, balanceRefreshCooldownSeconds: 3600 };
+  const notice = {
+    kind: 'balances', severity: 'info', action: null,
+    message: 'Real-time balances were unavailable for some banks. Those accounts show the last available balances. Check your bank for current balances.',
+  };
+  const feedback = plaidAccountRefreshFeedback(result);
+  assert.deepEqual(feedback.notice, notice);
+  assert.equal(feedback.balancesUnresolved, true);
+  assert.deepEqual(plaidConnectionRefreshFeedback(result, { afterReconnect: false }).notice, notice);
+  assert.deepEqual(plaidAccountRefreshFeedback({ connectionsAttempted: 2, transactionsSynced: 2, balanceRefreshes: 2 }, feedback), {
+    connectionsAttempted: 2, balancesUnresolved: false, notice: null,
+  });
+});
+
 test('a pagination mutation restarts from the stored cursor and discards abandoned rows', async () => {
   const seen = [];
   const mutation = new Error('pagination changed');

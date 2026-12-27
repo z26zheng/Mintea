@@ -24,8 +24,10 @@ const providerAccounts = [
   providerAccount('not-in-mintea', 10),
 ];
 
-function fixture({ applied = true, expected = 2, updated = 1, realtime = true, claim = true, retry = false }:
-  { applied?: boolean; expected?: number | null; updated?: number; realtime?: boolean; claim?: boolean; retry?: boolean } = {}) {
+function fixture({ applied = true, expected = 2, updated = 1, realtime = true, claim = true, retry = false, productionClaim,
+  observation = startedAt }:
+  { applied?: boolean; expected?: number | null; updated?: number; realtime?: boolean; claim?: boolean; retry?: boolean;
+    productionClaim?: () => Response; observation?: string } = {}) {
   const calls: string[] = [];
   const writes: Record<string, unknown>[] = [];
   const admin = createClient('https://db.example.test', 'synthetic-key', {
@@ -38,13 +40,17 @@ function fixture({ applied = true, expected = 2, updated = 1, realtime = true, c
       const body = JSON.parse(String(init?.body));
       assert.equal(body.p_item_id, item.id);
       assert.equal(body.p_household_id, item.householdId);
+      if (path === 'claim_plaid_production_balance' && productionClaim) {
+        assert.deepEqual(Object.keys(body).sort(), ['p_household_id', 'p_item_id']);
+        return Promise.resolve(productionClaim());
+      }
       if (path === 'begin_plaid_balance_observation') {
         assert.equal(body.p_realtime, realtime);
-        return Promise.resolve(Response.json(claim ? startedAt : null));
+        return Promise.resolve(Response.json(claim ? observation : null));
       }
       assert.equal(path, realtime ? 'apply_plaid_realtime_balance_observation' : 'apply_plaid_balance_observation');
       assert.equal(body.p_realtime, realtime ? undefined : false);
-      assert.equal(body.p_started_at, startedAt);
+      assert.equal(body.p_started_at, observation);
       writes.push(body);
       if (retry && writes.length === 1) {
         return Promise.resolve(Response.json({ code: '40001', message: 'Synthetic serialization failure' }, { status: 409 }));
@@ -57,12 +63,12 @@ function fixture({ applied = true, expected = 2, updated = 1, realtime = true, c
   return { admin, calls, writes };
 }
 
-async function providerResponse(endpoint: string, run: () => Promise<void>) {
+async function providerResponse(endpoint: string, run: () => Promise<void>, environment = 'sandbox') {
   const originalFetch = globalThis.fetch;
   const originalEnvGet = Deno.env.get;
   let providerCalls = 0;
   globalThis.fetch = (input) => {
-    assert.equal(String(input), `https://sandbox.plaid.com${endpoint}`);
+    assert.equal(String(input), `https://${environment}.plaid.com${endpoint}`);
     providerCalls++;
     return Promise.resolve(Response.json({ accounts: providerAccounts }));
   };
@@ -136,4 +142,37 @@ Deno.test('cached webhook refresh keeps the original balance RPC and free provid
   });
   assert.equal(providerCalls, 1);
   assert.deepEqual(calls, ['begin_plaid_balance_observation', 'apply_plaid_balance_observation']);
+});
+
+Deno.test('production uses cached balances when a paid reservation is denied, invalid, expired or unavailable', async () => {
+  const outcomes = [
+    () => Response.json({ started_at: null, expires_at: null, cached_only: true }),
+    () => Response.json({ started_at: startedAt, cached_only: false }),
+    () => Response.json({ started_at: '2001-01-01T00:00:00Z', expires_at: '2001-01-01T00:00:30Z', cached_only: false }),
+    () => Response.json({ code: 'PGRST202' }, { status: 404 }),
+  ];
+  const providerCalls = await providerResponse('/accounts/get', async () => {
+    for (const productionClaim of outcomes) {
+      const { admin, calls } = fixture({ realtime: false, productionClaim });
+      assert.deepEqual(await refreshRealtimeBalancesIfDue(admin, { ...item, plaidEnvironment: 'production' }, now), {
+        accountsUpdated: 1, refreshed: false, skipped: false, cachedOnly: true,
+      });
+      assert.deepEqual(calls, ['claim_plaid_production_balance', 'begin_plaid_balance_observation', 'apply_plaid_balance_observation']);
+    }
+  }, 'production');
+  assert.equal(providerCalls, outcomes.length);
+});
+
+Deno.test('a production reservation authorizes one Plaid call even when the balance write is retried', async () => {
+  const dispatchTime = Date.now();
+  const observation = new Date(dispatchTime).toISOString();
+  const expires = new Date(dispatchTime + 30_000).toISOString();
+  const { admin, calls, writes } = fixture({ retry: true, observation,
+    productionClaim: () => Response.json({ started_at: observation, expires_at: expires, cached_only: false }) });
+  const providerCalls = await providerResponse('/accounts/balance/get', async () => {
+    assert.equal((await refreshRealtimeBalancesIfDue(admin, { ...item, plaidEnvironment: 'production' }, now)).refreshed, true);
+  }, 'production');
+  assert.equal(providerCalls, 1);
+  assert.deepEqual(calls, ['claim_plaid_production_balance', 'apply_plaid_realtime_balance_observation', 'apply_plaid_realtime_balance_observation']);
+  assert.deepEqual(writes[0], writes[1]);
 });
