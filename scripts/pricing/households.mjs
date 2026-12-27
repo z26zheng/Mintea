@@ -1,0 +1,153 @@
+// USD, one calendar month, one subscription per household. No customer records.
+// The public example is invented. Keep contract prices and observed cohorts private.
+export const proposal = Object.freeze({
+  monthlyUsd: 4.99, annualUsd: 44.99, includedItems: 3, includedCalls: 2,
+  minimumMarginPct: 20,
+});
+
+export const example = Object.freeze({
+  households: 10000, paying: 1000, ...proposal,
+  annualPct: 70, iosPct: 60, iosFeePct: 30, androidFeePct: 15, lossesPct: 3,
+  avgItems: 2, avgCalls: 0.5, itemUsd: 0.40, callUsd: 0.08,
+  legacyItems: 0, minimumUsd: 0, otherProviderUsd: 0,
+  freeServiceUsd: 0.04, paidServiceUsd: 0.15, acquisitionUsd: 4,
+  retainedMonths: 20, fixedUsd: 600,
+});
+
+const integerRanges = {
+  households: [1, 100000000], paying: [0, 100000000], legacyItems: [0, 1000000000],
+  includedItems: [1, 100], includedCalls: [0, 1000], retainedMonths: [1, 240],
+};
+const percentFields = ['annualPct', 'iosPct', 'iosFeePct', 'androidFeePct', 'lossesPct', 'minimumMarginPct'];
+const ticketFields = ['monthlyUsd', 'annualUsd'];
+const expected = Object.keys(example);
+
+// Reject blanks, imprecise inputs and unknown fields. No customer or contract
+// identifiers are accepted. Arithmetic stays exact through the release decision.
+export function validateScenario(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input) ||
+      expected.length !== Object.keys(input).length || !expected.every(k => Object.hasOwn(input, k))) {
+    throw new Error('Use exactly the fields in the pricing example.');
+  }
+  for (const key of expected) {
+    const value = input[key];
+    const percentage = percentFields.includes(key);
+    const precision = integerRanges[key] ? 0 : percentage || ticketFields.includes(key) ? 2 : 4;
+    const [min, max] = integerRanges[key] ?? [ticketFields.includes(key) ? 0.01 : 0, percentage ? 100 : 1000000000];
+    if (!Number.isFinite(value) || value < min || value > max || Number(value.toFixed(precision)) !== value) {
+      throw new Error('Check ' + key + '. Use a number from ' + min + ' to ' + max + ' with up to ' + precision + ' decimal places.');
+    }
+  }
+  if (input.paying > input.households) throw new Error('Paying households cannot exceed all households.');
+  if (input.avgItems > input.includedItems || input.avgCalls > input.includedCalls) {
+    throw new Error('Average use must fit the included connections and refreshes.');
+  }
+  if (input.minimumMarginPct >= 100 ||
+      Math.max(input.iosFeePct, input.androidFeePct) + input.lossesPct >= 100) {
+    throw new Error('Allow for positive revenue after store fees, refunds and reserves.');
+  }
+  return input;
+}
+
+const basis = 10000n;
+const pct = value => BigInt(Math.round(value * 100));
+const units = value => BigInt(Math.round(value * 10000));
+const max = (a, b) => a > b ? a : b;
+const min = (a, b) => a < b ? a : b;
+const ceil = (a, b) => (a + b - 1n) / b;
+
+// Both inequalities must hold: revenue covers usage AND the contractual
+// minimum. This also handles zero contribution and unreachable targets.
+function payingRequired(total, afterCostsAt, minimumCount) {
+  const atZero = afterCostsAt(0n);
+  const atOne = afterCostsAt(1n);
+  let needed = minimumCount;
+  for (let i = 0; i < atZero.length; i++) {
+    if (atZero[i] >= 0n) continue;
+    const step = atOne[i] - atZero[i];
+    if (step <= 0n) return null;
+    needed = max(needed, ceil(-atZero[i], step));
+  }
+  if (needed > total || afterCostsAt(needed).some(v => v < 0n)) return null;
+  return Number(needed);
+}
+
+function scenario(input, { fullUse = false, freeBank = false } = {}) {
+  const n = BigInt(input.households);
+  const paid = BigInt(input.paying);
+  const life = BigInt(input.retainedMonths);
+  // Denominator covers annualization, payer mix, blended commissions, unit
+  // quantities and acquisition amortization. Convert only for display.
+  const scale = 12n * basis ** 4n * life;
+  const dollars = value => units(value) * (scale / basis);
+  const display = scaled => Number(scaled) / Number(scale);
+  const annual = pct(input.annualPct);
+  const ios = pct(input.iosPct);
+  const annualTicket = dollars(input.annualUsd) / 12n;
+  const monthlyTicket = dollars(input.monthlyUsd);
+  const gross = fullUse ? min(monthlyTicket, annualTicket) :
+    (monthlyTicket * (basis - annual) + annualTicket * annual) / basis;
+  const fee = fullUse ? max(pct(input.iosFeePct), pct(input.androidFeePct)) * basis :
+    ios * pct(input.iosFeePct) + (basis - ios) * pct(input.androidFeePct);
+  const stores = gross * fee / (basis * basis);
+  const losses = gross * pct(input.lossesPct) / basis;
+  const net = gross - stores - losses;
+  const acquisition = dollars(input.acquisitionUsd) / life;
+  const paidService = dollars(input.paidServiceUsd);
+  const freeService = dollars(input.freeServiceUsd);
+  const spendFloor = dollars(input.minimumUsd);
+  const fixed = dollars(input.fixedUsd) + dollars(input.otherProviderUsd);
+  const links = units(fullUse ? input.includedItems : input.avgItems);
+  const calls = units(fullUse ? input.includedCalls : input.avgCalls);
+  const itemRate = dollars(input.itemUsd);
+  const callRate = dollars(input.callUsd);
+  const subscriptions = count => itemRate * (count * links + basis *
+    (BigInt(input.legacyItems) + (freeBank ? n - count : 0n))) / basis;
+  const refreshes = count => callRate * count * calls / basis;
+  const afterOperations = count => (net - acquisition - paidService) * count - freeService * (n - count) - fixed;
+  const beforeBank = afterOperations(paid);
+  const linked = subscriptions(paid);
+  const refreshed = refreshes(paid);
+  const bank = max(spendFloor, linked + refreshed);
+  const profit = beforeBank - bank;
+  const revenue = gross * paid;
+  const target = pct(input.minimumMarginPct);
+  const thresholds = (margin, minimumCount) => payingRequired(n, count => {
+    const room = afterOperations(count) - gross * count * margin / basis;
+    return [room - spendFloor, room - subscriptions(count) - refreshes(count)];
+  }, minimumCount);
+  const available = beforeBank - revenue * target / basis;
+  const room = available - linked - refreshed;
+  const atTarget = profit * basis >= revenue * target && revenue > 0n;
+  const meetingCost = profit >= 0n;
+  return {
+    grossUsd: display(revenue), storeUsd: display(stores * paid),
+    reserveUsd: display(losses * paid), netUsd: display(net * paid),
+    itemUsd: display(linked), callUsd: display(refreshed),
+    minimumTopUpUsd: display(bank - linked - refreshed), bankUsd: display(bank),
+    freeServiceUsd: display((n - paid) * freeService), paidServiceUsd: display(paidService * paid),
+    acquisitionUsd: display(acquisition * paid), fixedUsd: display(fixed),
+    profitUsd: display(profit), marginPct: revenue > 0n ? 100 * Number(profit) / Number(revenue) : null,
+    perPaidNetUsd: display(net), perPaidBankUsd: display((itemRate * links + callRate * calls) / basis),
+    bankBudgetUsd: display(available), bankHeadroomUsd: display(available - bank),
+    // A committed minimum can include more calls at no extra cash cost.
+    additionalItemsAtTarget: !atTarget || itemRate === 0n || freeBank ? null : Number(min(room / itemRate, n - paid)),
+    breakEvenPaying: thresholds(0n, 0n), targetPaying: thresholds(target, 1n),
+    meetsTarget: atTarget, coversCosts: meetingCost,
+  };
+
+}
+
+export function evaluate(input) {
+  validateScenario(input);
+  const base = scenario(input);
+  const full = scenario(input, { fullUse: true });
+  const freeBank = scenario(input, { freeBank: true });
+  const noSales = scenario({ ...input, paying: 0 });
+  return {
+    base, full, freeBank, noSales,
+    annualSavingUsd: Number(units(input.monthlyUsd) * 12n - units(input.annualUsd)) / 10000,
+    annualEquivalentUsd: input.annualUsd / 12,
+    conversionPct: 100 * input.paying / input.households,
+  };
+}
