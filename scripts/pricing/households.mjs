@@ -57,8 +57,8 @@ const integerRanges = {
   pendingItems: [0, 1000000000], newItemsCap: [0, 1000000000], monthlyCallCap: [0, 1000000000],
 };
 const percentFields = ['annualPct', 'iosMonthlyPct', 'iosAnnualPct', 'iosFeePct', 'androidFeePct',
-  'lossesPct', 'worstLossesPct', 'minimumMarginPct', 'monthlyReplacementPct'];
-const ticketFields = ['monthlyUsd', 'annualUsd'];
+  'lossesPct', 'worstLossesPct', 'minimumMarginPct', 'monthlyReplacementPct', 'monthlyWebPct', 'annualWebPct'];
+const ticketFields = ['monthlyUsd', 'annualUsd', 'webMonthlyUsd', 'webAnnualUsd'];
 const inputError = (message, fields) => Object.assign(new Error(message), { fields });
 
 // Keep the controls and command-line validation on the same bounds.
@@ -216,6 +216,40 @@ function scenario(input, options) {
   return scenarioModel(input, options).result;
 }
 
+// Each weight has three factors: billing cadence, store or web, then
+// Apple or Play within the stores. Keep the full weight until display.
+const channelWeight = basis ** 3n;
+
+function blendedBilling(input, web, { fullUse, cadence, annual, monthlyTicket, annualTicket,
+  monthlyWebTicket, annualWebTicket, monthlyWebFee, annualWebFee }) {
+  const appleFee = pct(input.iosFeePct);
+  const playFee = pct(input.androidFeePct);
+  const worstFee = max(appleFee, playFee);
+  const termShare = (term, expected) => cadence ? (cadence === term ? basis : 0n) : expected;
+  const terms = [
+    {
+      cadence: 'monthly', share: termShare('monthly', basis - annual), ios: pct(input.iosMonthlyPct),
+      web: pct(web.mix.monthlyWebPct), storeTicket: monthlyTicket, webTicket: monthlyWebTicket, webFee: monthlyWebFee,
+    },
+    {
+      cadence: 'annual', share: termShare('annual', annual), ios: pct(input.iosAnnualPct),
+      web: pct(web.mix.annualWebPct), storeTicket: annualTicket, webTicket: annualWebTicket, webFee: annualWebFee,
+    },
+  ];
+  return terms.flatMap(term => {
+    const storeShare = basis - term.web;
+    const slices = [
+      ['apple', storeShare * term.ios, term.storeTicket, term.storeTicket * (fullUse ? worstFee : appleFee) / basis],
+      ['play', storeShare * (basis - term.ios), term.storeTicket, term.storeTicket * (fullUse ? worstFee : playFee) / basis],
+      ['web', term.web * basis, term.webTicket, term.webFee],
+    ];
+    return slices.map(([channel, channelShare, ticket, fee]) => {
+      const weight = term.share * channelShare;
+      return { channel, cadence: term.cadence, weight, gross: ticket * weight / channelWeight, fees: fee * weight / channelWeight };
+    });
+  });
+}
+
 function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = false, replacementStartRate,
   web, webCadence } = {}) {
   const n = BigInt(input.households);
@@ -228,7 +262,7 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
   const yearHours = 366n * 24n + 1n;
   // Exact across term length, commissions, payer mix, unit quantities and
   // acquisition amortization. Convert only for display.
-  const scale = 12n * basis ** 4n * life * (shortMonth ? monthHours * yearHours : 1n);
+  const scale = 12n * basis ** (web?.mix ? 5n : 4n) * life * (shortMonth ? monthHours * yearHours : 1n);
   const dollars = value => units(value) * (scale / basis);
   const display = scaled => Number(scaled / scale) + Number(scaled % scale) / Number(scale);
   const annual = pct(input.annualPct);
@@ -240,14 +274,23 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
     (monthlyAmount * (basis - annual) + annualAmount * annual) / basis;
   const webTerm = (monthlyAmount, annualAmount) => webCadence === 'annual' ? annualAmount :
     webCadence === 'monthly' ? monthlyAmount : blend(monthlyAmount, annualAmount);
-  const gross = web ? webTerm(monthlyTicket, annualTicket) :
+  const webMonthlyFee = web ? earnMonthly(web.monthlyFeeCents * (scale / 100n)) : 0n;
+  const webAnnualFee = web ? earnAnnual(web.annualFeeCents * (scale / 100n)) : 0n;
+  const channels = web?.mix ? blendedBilling(input, web, {
+    fullUse, cadence: webCadence, annual, monthlyTicket, annualTicket,
+    monthlyWebTicket: earnMonthly(dollars(web.mix.webMonthlyUsd)),
+    annualWebTicket: earnAnnual(dollars(web.mix.webAnnualUsd)),
+    monthlyWebFee: webMonthlyFee, annualWebFee: webAnnualFee,
+  }) : null;
+  const gross = channels ? channels.reduce((sum, row) => sum + row.gross, 0n) :
+    web ? webTerm(monthlyTicket, annualTicket) :
     fullUse ? min(monthlyTicket, annualTicket) : blend(monthlyTicket, annualTicket);
   // Direct subscriptions pay once per charge, including the fixed card
   // component. Recognize that cost over the same service as the ticket.
   // Store comparisons keep the original revenue-weighted commissions.
   const fee = ios => pct(ios) * pct(input.iosFeePct) + (basis - pct(ios)) * pct(input.androidFeePct);
-  const stores = web ? webTerm(earnMonthly(web.monthlyFeeCents * (scale / 100n)),
-    earnAnnual(web.annualFeeCents * (scale / 100n))) :
+  const stores = channels ? channels.reduce((sum, row) => sum + row.fees, 0n) :
+    web ? webTerm(webMonthlyFee, webAnnualFee) :
     fullUse ? gross * max(pct(input.iosFeePct), pct(input.androidFeePct)) / basis :
       (monthlyTicket * (basis - annual) * fee(input.iosMonthlyPct)
         + annualTicket * annual * fee(input.iosAnnualPct)) / (basis ** 3n);
@@ -258,7 +301,9 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
   // same acquisition expense, so charge the higher one, never their sum.
   const replacementRate = pct(input.monthlyReplacementPct);
   const acquisition = max(startCost / life, startCost * replacementRate / basis);
-  const servicePerPayer = dollars(input.paidServiceUsd) + dollars(web?.perPayerUsd ?? 0);
+  const webWeight = channels ? channels.filter(row => row.channel === 'web').reduce((sum, row) => sum + row.weight, 0n) :
+    web ? channelWeight : 0n;
+  const servicePerPayer = dollars(input.paidServiceUsd) + dollars(web?.perPayerUsd ?? 0) * webWeight / channelWeight;
   const heavyService = servicePerPayer + dollars(input.extraSupportUsd);
   const paidService = fullUse ? heavyService : servicePerPayer;
   const freeService = dollars(input.freeServiceUsd);
@@ -375,7 +420,7 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
       max(forecastAcquisition * divisor, startCost * replacementStarts * factor);
     return projected * room * divisor >= comparedExpenses * basis * rateScale * period * priceScale;
   }
-  return { result, profit, display, thresholds, supportsPaidService };
+  return { result, profit, scale, display, thresholds, supportsPaidService, channels, webWeight };
 }
 
 const monthlyCeiling = 7;
@@ -715,17 +760,24 @@ function webPaymentCents(ticket, salesTaxPct) {
   return units(webRates.fixedUsd) / 100n + fee(webRates.cardPct) + fee(webRates.billingPct) + fee(webRates.taxSoftwarePct);
 }
 
-export function compareWebChannel(input, webCosts = webCostExample) {
-  validateScenario(input);
+function validateWebCosts(webCosts) {
   validateFields(webCosts, webCostExample, 'web costs');
   if (Object.values(webCosts).some(value => Number(value.toFixed(2)) !== value) || webCosts.salesTaxPct > 100) {
     throw new Error('Enter web costs in whole cents and a sales tax of 0 to 100 percent with up to two decimal places.');
   }
+}
+
+function supportedTicketPair(monthly, annual, minimum = 0) {
+  return monthly >= minimum && annual >= minimum && monthly < monthlyCeiling && annual < annualCeiling &&
+    units(monthly) * 12n > units(annual);
+}
+
+export function compareWebChannel(input, webCosts = webCostExample) {
+  validateScenario(input);
+  validateWebCosts(webCosts);
   if (costIssues(input).length) return { reason: 'missing_costs' };
   if (!input.paying) return { reason: 'no_subscribers' };
-  if (input.monthlyUsd < webRates.minimumChargeUsd || input.annualUsd < webRates.minimumChargeUsd ||
-      input.monthlyUsd >= monthlyCeiling || input.annualUsd >= annualCeiling ||
-      units(input.monthlyUsd) * 12n <= units(input.annualUsd)) return { reason: 'unsupported_price' };
+  if (!supportedTicketPair(input.monthlyUsd, input.annualUsd, webRates.minimumChargeUsd)) return { reason: 'unsupported_price' };
   const current = scenarioModel(input);
   const prices = [[input.monthlyUsd, input.annualUsd], [4.49, 44.99], [3.99, 39.99]]
     .filter(([month, year], index) => !index || month !== input.monthlyUsd || year !== input.annualUsd);
@@ -770,6 +822,88 @@ export function compareWebChannel(input, webCosts = webCostExample) {
     currentProfitUsd: current.result.profitUsd, currentFeesUsd: current.result.storeUsd,
     lowestDiscountMatchingProfit: discount ? { monthlyUsd: discount.monthlyUsd, annualUsd: discount.annualUsd } : null,
     rows,
+  };
+}
+
+const blendedOfferExample = Object.freeze({
+  monthlyWebPct: 50, annualWebPct: 50, webMonthlyUsd: 4.49, webAnnualUsd: 44.99,
+});
+export const blendedChannelExample = Object.freeze({ ...blendedOfferExample, webCosts: webCostExample });
+
+// Profit is affine in an individual web share or in the two shares moved
+// together. Round each endpoint inward to preserve profit at both bounds.
+function profitParityRange(zero, full) {
+  if (zero < 0n && full < 0n) return null;
+  const minimum = zero < 0n ? ceil(-zero * basis, full - zero) : 0n;
+  const maximum = full < 0n ? zero * basis / (zero - full) : basis;
+  return { minimumPct: Number(minimum) / 100, maximumPct: Number(maximum) / 100 };
+}
+
+// This research view describes one household population and one bank bill.
+// A committed web channel pays its fixed costs and setup even at zero sales.
+export function compareBlendedChannels(input, options = blendedChannelExample) {
+  validateScenario(input);
+  const { webCosts, ...mix } = options ?? {};
+  validateFields(mix, blendedOfferExample, 'blended channels');
+  validateWebCosts(webCosts);
+  if (costIssues(input).length) return { reason: 'missing_costs' };
+  if (!supportedTicketPair(input.monthlyUsd, input.annualUsd) ||
+      !supportedTicketPair(mix.webMonthlyUsd, mix.webAnnualUsd, webRates.minimumChargeUsd)) {
+    return { reason: 'unsupported_price' };
+  }
+  const { monthlyWebPct, annualWebPct } = mix;
+  const plan = withMarginFloor(input);
+  const web = {
+    ...webCosts, mix,
+    monthlyFeeCents: webPaymentCents(mix.webMonthlyUsd, webCosts.salesTaxPct),
+    annualFeeCents: webPaymentCents(mix.webAnnualUsd, webCosts.salesTaxPct),
+  };
+  const current = scenarioModel(plan);
+  const storeStress = stressScenario(plan);
+  const base = scenarioModel(plan, { web });
+  const monthly = stressModel(plan, web, 'monthly');
+  const annual = stressModel(plan, web, 'annual');
+  const worst = monthly.profit <= annual.profit ? monthly : annual;
+  const outcomes = [base.result, monthly.result, annual.result];
+  const thresholds = outcomes.map(result => result.targetPaying);
+  const currentProfit = current.profit * (base.scale / current.scale);
+  const change = base.profit - currentProfit;
+
+  const deltaAt = (monthlyWebPct, annualWebPct) => scenarioModel(plan, {
+    web: { ...web, mix: { ...mix, monthlyWebPct, annualWebPct } },
+  }).profit - currentProfit;
+  const parity = input.paying ? {
+    sameShare: profitParityRange(deltaAt(0, 0), deltaAt(100, 100)),
+    monthlyShare: profitParityRange(deltaAt(0, annualWebPct), deltaAt(100, annualWebPct)),
+    annualShare: profitParityRange(deltaAt(monthlyWebPct, 0), deltaAt(monthlyWebPct, 100)),
+  } : null;
+  const paid = BigInt(input.paying);
+  const channels = base.channels.map(({ channel, cadence, weight, gross, fees }) => ({
+    channel, cadence, paying: base.display((base.scale / channelWeight) * weight * paid),
+    grossUsd: base.display(gross * paid), feesUsd: base.display(fees * paid),
+  }));
+  return {
+    store: {
+      ...current.result, stressProfitUsd: storeStress.profitUsd, stressMarginPct: storeStress.marginPct,
+      stressLaunchReserveUsd: storeStress.launchReserveUsd, stressShortfallUsd: storeStress.shortfallUsd,
+      stressReserveCovered: storeStress.reserveCovered,
+      meetsMargins: current.result.meetsTarget && storeStress.meetsTarget,
+    },
+    blended: {
+      ...base.result, stressProfitUsd: worst.result.profitUsd,
+      stressMarginPct: input.paying ? Math.min(monthly.result.marginPct, annual.result.marginPct) : null,
+      stressCadence: worst === monthly ? 'monthly' : 'annual',
+      stressLaunchReserveUsd: Math.max(...outcomes.map(result => result.launchReserveUsd)),
+      stressShortfallUsd: Math.max(...outcomes.map(result => result.shortfallUsd)),
+      stressReserveCovered: outcomes.every(result => result.reserveCovered),
+      marginPaying: thresholds.includes(null) ? null : Math.max(...thresholds),
+      meetsMargins: outcomes.every(result => result.meetsTarget),
+      profitChangeUsd: base.display(change), preservesStoreProfit: input.paying ? change >= 0n : null,
+    },
+    noSales: scenario({ ...plan, paying: 0 }, { web }),
+    parity,
+    channels,
+    expectedWebSharePct: Number(base.webWeight) * 100 / Number(channelWeight),
   };
 }
 
