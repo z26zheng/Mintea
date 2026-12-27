@@ -200,6 +200,35 @@ test('availability and the verified period expire separately without polling', a
   assert.equal(calls, 1);
 });
 
+test('web setup becomes available only for a current positive check within the service window', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date('2027-10-03T14:05:06.000Z') });
+  const ui = view();
+  t.after(ui.dispose);
+  let available;
+  const replies = [
+    { availability: 'unavailable', periodEndsAt: null },
+    { availability: 'unknown', periodEndsAt: null },
+    { availability: 'available', periodEndsAt: '2027-10-03T14:05:36.000Z' },
+  ];
+  const props = { check: async () => replies.shift(), renderSetup(value, control) { available = value; return control; } };
+  const unopened = ui.show({ ...props, showCheck: false });
+  assert.equal(unopened.button, undefined);
+  assert.equal(available, false);
+  for (const expected of [false, false, true]) {
+    const { button } = ui.show(props);
+    assert.equal(button.label, 'Check bank linking availability');
+    assert.equal(available, false);
+    button.onPress();
+    await flush();
+    const { status } = ui.show(props);
+    assert.equal(available, expected);
+    if (!expected) assert.match(status, /manual account or import statements for free/);
+  }
+  t.mock.timers.tick(30_000);
+  assert.equal(ui.show(props).status, undefined);
+  assert.equal(available, false);
+});
+
 test('availability replies are discarded after blur, access changes, reader changes, or native lock', async (t) => {
   for (const retire of ['blur', 'changeAccess', 'switchReader', 'lock']) {
     const ui = view(retire === 'lock' ? 'ios' : 'web');

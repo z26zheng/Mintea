@@ -1234,9 +1234,11 @@ test('first-account bank checks keep setup controls and an open Plaid profile dr
   let bankRead;
   let review = null;
   let householdId = 'home';
+  let verifiedAvailability = false;
   let access = { status: 'ready', revision: 0, monitor: { lastVerifiedHousehold: () => householdId } };
   let auth = { session: { user: { id: 'reader' } }, queryViewer: 'reader', sessionScope: {} };
-  const usePlaidExchangeReview = () => ({ review });
+  const checkAvailability = async () => ({ availability: 'available', periodEndsAt: null });
+  const usePlaidExchangeReview = () => ({ review, checkAvailability });
   const { LinkAccountButton } = loadOverview('../PlaidLink.web.tsx', {
     'react-native': views, './ui': ui,
     '../lib/useWebPlaidFlow': { useWebPlaidFlow: () => ({ phase: 'idle', start: (options) => starts.push(options) }) },
@@ -1244,6 +1246,7 @@ test('first-account bank checks keep setup controls and an open Plaid profile dr
   });
   const { PlaidConnectOptions } = loadOverview('../PlaidConnectOptions.tsx', {
     'react-native': views, './ui': ui, './PlaidLink': { LinkAccountButton },
+    './BankAvailability': { BankAvailability: ({ renderSetup }) => renderSetup(verifiedAvailability) },
     'expo-router': { useRouter: empty, useNavigation: () => navigation }, '@mintea/core': { normalizePlaidPhoneNumber },
     '../lib/usePlaidConnect': { usePlaidExchangeReview }, '../lib/bankConnectionNavigation': {},
   });
@@ -1279,6 +1282,12 @@ test('first-account bank checks keep setup controls and an open Plaid profile dr
   await render(ready);
   assert.equal(document.activeElement, manual);
   assert.equal(button(actions[0]), manual);
+  assert.equal(button('Connect a bank with Plaid').getAttribute('disabled'), '');
+  assert.equal(button('Use a different Plaid profile'), undefined);
+  await act(() => presses.get('Connect a bank with Plaid')());
+  assert.deepEqual(starts, []);
+  verifiedAvailability = true;
+  await render(ready);
   assert.ok(button('Use a different Plaid profile'));
   assert.deepEqual(starts, []);
   await act(() => presses.get('Connect a bank with Plaid')());

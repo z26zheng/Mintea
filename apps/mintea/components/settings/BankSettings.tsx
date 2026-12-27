@@ -578,7 +578,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
       {items.isSuccess && householdId ? (
         <Card className="overflow-hidden">
           <SettingsDisclosure targetRef={topic === 'connect' ? targetRef : undefined} label={settingsTopics.connect.label} icon={settingsTopics.connect.icon}
-            detail="Sync transactions and see available balances through Plaid." expanded={topic === 'connect'} disabled={busy}
+            detail={settingsTopics.connect.detail} expanded={topic === 'connect'} disabled={busy}
             onToggle={() => onTopic(topic === 'connect' ? null : 'connect')}>
             <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">
               You can keep tracking accounts manually. You choose which accounts to share.

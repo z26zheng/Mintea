@@ -42,7 +42,7 @@ export function PlaidConnectOptions({
   const { review, enrollmentPaused, checkAvailability, store: exchange } = usePlaidExchangeReview();
   const scope = firstSetup?.alternateProfileScope;
   const canKeepDraft = !enrollmentPaused && !review && (!firstSetup || scope !== undefined);
-  const canChooseProfile = canKeepDraft && firstSetup?.bankStatus === undefined;
+  const showCheck = (!review || Boolean(review.differentBank)) && firstSetup?.bankStatus === undefined;
   const draft = canKeepDraft && profileDraft?.scope === scope ? profileDraft : null;
   const hasDraft = draft !== null;
   const phoneNumber = draft?.phoneNumber ?? '';
@@ -78,17 +78,14 @@ export function PlaidConnectOptions({
     ? `Approve read-only access to balances and transactions through Plaid and your bank. You don’t need a separate Plaid account. ${newConnectionLimit}`
     : newConnectionDetails;
 
-  return (
-    <View ref={profileArea} tabIndex={Platform.OS === 'web' ? -1 : undefined}
-      className={firstSetup ? 'min-w-0 gap-1' : 'min-w-0 gap-3'}>
+  function renderSetup(available: boolean, availabilityControl: ReactNode) {
+    const canChooseProfile = available && canKeepDraft && firstSetup?.bankStatus === undefined;
+    return <>
       <LinkAccountButton label={primaryLabel} variant={primaryVariant} alternatives={alternatives}
         beforeLink={firstSetup?.actions} bankStatus={firstSetup?.bankStatus} fitContent={firstSetup?.fitContent}
-        description={connectionDescription}
+        disabled={!available} description={available ? connectionDescription : undefined}
         statementHelp={statementHelp && !hasDraft} hasStatementImport={hasManualActions} />
-
-      {(!review || review.differentBank) && firstSetup?.bankStatus === undefined && checkAvailability ? (
-        <BankAvailability check={checkAvailability} scope={review ?? undefined} enrollment={exchange} />
-      ) : null}
+      {availabilityControl}
 
       {draft ? (
         <View className="rounded-2xl border border-ink-200 dark:border-ink-800 bg-ink-50 dark:bg-ink-950 p-4 gap-3">
@@ -150,6 +147,17 @@ export function PlaidConnectOptions({
           </Text>
         </Pressable>
       ) : null}
+    </>;
+  }
+
+  return (
+    <View ref={profileArea} tabIndex={Platform.OS === 'web' ? -1 : undefined}
+      className={firstSetup ? 'min-w-0 gap-1' : 'min-w-0 gap-3'}>
+      {Platform.OS === 'web' && checkAvailability ? <BankAvailability check={checkAvailability}
+        scope={review ?? undefined} enrollment={exchange} showCheck={showCheck} renderSetup={renderSetup} />
+        : renderSetup(true, showCheck && checkAvailability ? (
+          <BankAvailability check={checkAvailability} scope={review ?? undefined} enrollment={exchange} />
+        ) : null)}
     </View>
   );
 }

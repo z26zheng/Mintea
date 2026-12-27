@@ -122,7 +122,9 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
 
   { id: 'appearance', label: 'Appearance', detail: 'Settings → Profile', icon: 'contrast-outline', href: { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'appearance' } }, keywords: 'display dark light mode theme system' },
 
-  { id: 'connect-bank', label: 'Connect a bank', detail: 'Settings → Banks', icon: 'add-circle-outline', href: { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connect' } }, keywords: 'link bank institution plaid add account' },
+  { id: 'connect-bank', label: 'Bank linking availability', detail: 'Settings → Check whether you can start a new Plaid connection',
+    icon: 'add-circle-outline', href: { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connect' } },
+    keywords: 'check connect a bank link bank institution plaid add account', exactAliases: ['connect bank', 'link bank'] },
 
   { id: 'session', label: 'Sign out or switch account',
     detail: 'Review sign-out for this app or browser. Tabs sharing the browser sign-in sign out together.',
@@ -164,7 +166,7 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
     icon: 'help-circle-outline', href: { pathname: '/help', params: { topic: 'unsupported-bank' } }, keywords: '', exactMatchOnly: true },
   { id: 'simplefin-access', label: 'Check SimpleFIN access', detail: 'Review availability or manage saved SimpleFIN access',
     icon: 'link-outline', href: { pathname: '/import', params: { source: 'simplefin' } }, keywords: '', exactMatchOnly: true },
-  { id: 'import', label: 'Import transactions', detail: 'Review a statement file or check SimpleFIN availability',
+  { id: 'import', label: 'Import transactions', detail: 'Review a statement file without linking a bank',
     icon: 'cloud-upload-outline', href: '/import',
     keywords: 'import csv ofx qfx qbo quickbooks quick books web connect camt camt053 camt.053.001.08 camt.053.001.10 iso 20022 xml simplefin simple fin bridge bank feed bank statement bank file upload statement file spreadsheet transactions switch from monarch money rocket rocketmoney mint apple card wallet monthly statement',
     exactAliases: ['t find bank', 'cannot find bank', 'bank not supported', 'unsupported bank', 'bank unavailable',

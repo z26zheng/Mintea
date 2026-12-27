@@ -26,7 +26,8 @@ export const settingsTopics = {
     exactAliases: ['switch to another account', 'switch user without signing out'] },
   'other-sessions': { label: 'Sign out other devices', detail: 'Keep this sign-in and end your other Mintea sessions.', section: 'access', icon: 'shield-checkmark-outline',
     keywords: 'logout logoff sessions revoke lost stolen phone shared computer everywhere remote forgot left' },
-  connect: { label: 'Connect a bank', detail: 'Link through Plaid.', section: 'banks', icon: 'add-circle-outline', keywords: 'add link plaid institution account different phone' },
+  connect: { label: 'Bank linking availability', detail: 'See whether you can start a new Plaid connection.', section: 'banks', icon: 'add-circle-outline',
+    keywords: 'check connect a bank add link plaid institution account different phone', exactAliases: ['connect bank', 'link bank'] },
   connections: { label: 'Bank connections', detail: 'See connection status or update a connection.', section: 'banks', icon: 'business-outline', keywords: 'plaid sync refresh balances balance disconnect remove reconnect edit change phone number' },
   email: { label: 'Sign-in email', detail: 'Review the email you use for Mintea.', section: 'access', icon: 'mail-outline', keywords: 'email address change update new login mail confirmation verify' },
   password: { label: 'Password and sign-in', detail: 'Find your sign-in method or change your Mintea password by email.', section: 'access', icon: 'lock-open-outline', keywords: 'change forgot reset recover recovery email google apple login password update credentials resend link' },
@@ -70,7 +71,7 @@ const exportLink = {
 export const dataLinks = [
   { id: 'holdings', label: 'Investment holdings', detail: 'Track quantities, prices and cost basis.', path: '/holdings', icon: 'bar-chart-outline', keywords: 'portfolio investing positions stocks returns performance time weighted dietz external cash flows' },
   { id: 'duplicates', label: 'Review duplicate accounts', detail: 'Compare possible matches and review merge history.', path: '/account/duplicates', icon: 'copy-outline', keywords: 'merge history duplicate' },
-  { id: 'import', label: 'Import transactions', detail: 'Review a statement file or check SimpleFIN availability.', path: '/import',
+  { id: 'import', label: 'Import transactions', detail: 'Review a statement file without linking a bank.', path: '/import',
     icon: 'cloud-upload-outline', keywords: 'csv upload bank statement file ofx qfx qbo quickbooks quick books web connect camt camt053 camt.053.001.08 camt.053.001.10 iso 20022 xml simplefin simple fin bridge apple card wallet monthly statement',
     exactAliases: ['t find bank', 'cannot find bank', 'bank not supported', 'unsupported bank', 'bank unavailable',
       'bank not listed', 'bank isn t listed', 'bank isn t supported'] },

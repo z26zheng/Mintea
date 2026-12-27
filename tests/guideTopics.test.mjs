@@ -131,6 +131,7 @@ test('no-bank and manual rule questions open the relevant Help on web and mobile
 
   const manual = guideTopic('help', 'manual');
   assert.match(manual.paragraphs.join(' '), /Add manual account.*Import statements.*add a manual account while your file is open/);
+  assert.match(manual.paragraphs.join(' '), /Bank linking availability.*manual accounts and free statement imports/);
   assert.equal(manual.command, 'add-account');
   const rules = guideTopic('help', 'manual-rules');
   assert.match(rules.paragraphs.join(' '), /In Activity, open a saved purchase or deposit.*account you own.*Under Organize, choose Set up a rule/);
@@ -139,6 +140,16 @@ test('no-bank and manual rule questions open the relevant Help on web and mobile
   assert.equal(guideResults('help', 'transaction rules')[0], rules);
   for (const native of [false, true]) {
     assert.equal(searchWorkspaceCommands('transaction rules', native)[0]?.href, '/rules');
+  }
+});
+
+test('bank-linking searches lead to a status check and statement imports retain a free route', () => {
+  for (const query of ['connect bank', 'connect a bank', 'link bank', 'bank linking availability']) {
+    assert.equal(searchWorkspaceCommands(query)[0]?.label, 'Bank linking availability', query);
+    assert.equal(searchSettings(query, false)[0]?.label, 'Bank linking availability', query);
+  }
+  for (const search of [searchWorkspaceCommands, searchSettings]) {
+    assert.match(search('import transactions', false)[0]?.detail, /without linking a bank/);
   }
 });
 
