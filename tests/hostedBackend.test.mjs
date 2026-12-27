@@ -247,7 +247,7 @@ test('only an owner dispatch on protected main can supply the recovery revision 
   const deployment = workflow.split('\n  deploy-functions:\n')[1];
   assert.match(deployment, /deployed: \$\{\{ steps\.rollout\.outputs\.deployed \}\}/);
   assert.match(deployment, /id: rollout\s+env:\s+MINTEA_RECOVERY_REVISION: >-\s+\$\{\{ github\.event_name == 'workflow_dispatch' && github\.ref_protected &&\s+github\.actor == github\.repository_owner && github\.triggering_actor == github\.repository_owner &&\s+inputs\.recovery_revision \|\| '' \}\}/);
-  assert.match(deployment, /sh scripts\/check-current-main.sh\s+node scripts\/deploy-backend.mjs/);
+  assert.match(deployment, /if sh scripts\/check-current-main.sh --report-superseded-push; then\s+node scripts\/deploy-backend.mjs/);
   const web = workflow.split('\n  deploy:\n')[1].split('    runs-on:')[0];
   assert.match(web, /&& needs\.deploy-functions\.outputs\.deployed == 'true'/);
 });

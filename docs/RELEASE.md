@@ -279,7 +279,11 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    both TypeScript workspaces, app tests, the web export and the Edge
    entry points and tests. PRs also check both native bundles and generated
    project settings.
-2. [Backend deployment](../scripts/deploy-backend.mjs) links the pinned
+2. The backend job first checks the current revision of `main` on origin.
+   If a first-attempt push was superseded, the job reports a skip and the
+   matching Vercel job stays gated. A stale manual dispatch or rerun fails,
+   as does a stale check after rollout starts.
+   [Backend deployment](../scripts/deploy-backend.mjs) then links the pinned
    project, runs a dry run and reads the schema state. For an original
    populated installation it stops here unless the initial upgrade was
    authorized for this revision. Errors include the stage and safe diagnostic
