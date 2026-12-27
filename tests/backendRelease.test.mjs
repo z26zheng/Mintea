@@ -94,6 +94,8 @@ const simplefinReviewBindingRelease = '20261227021000';
 const simplefinReviewBindingMigration = 'supabase/migrations/20261227021000_bind_simplefin_changed_preview_evidence.sql';
 const creditSandboxRelease = '20261227030500';
 const creditSandboxMigration = 'supabase/migrations/20261227030500_inspect_credit_sandbox.sql';
+const simplefinStopRelease = '20261227054000';
+const simplefinStopMigration = 'supabase/migrations/20261227054000_stop_simplefin_activity.sql';
 const finalReturnCheckRpc = 'public.record_automated_savings_observation(uuid,uuid,text,text,boolean,boolean)';
 const suggestionLockRelease = '20261227001000';
 const suggestionLockMigration = 'supabase/migrations/20261227001000_reject_busy_category_suggestions.sql';
@@ -236,16 +238,30 @@ const activityPageRpcs = [ledgerActivityPage, savedActivityPage];
 const activityTimestamp = 'public.activity_recorded_at(public.transactions)';
 const activityPurchase = 'public.activity_purchase_id(public.transactions)';
 
-test('the release check recognizes the changed SimpleFIN review and rejects overlap guard drift', () =>
+test('the release check recognizes the SimpleFIN stop and rejects review and activity guard drift', () =>
   scenario(async (db) => {
     await db.exec('create schema supabase_migrations; create table supabase_migrations.schema_migrations (version text primary key)');
     await db.query('insert into supabase_migrations.schema_migrations select unnest($1::text[])', [canonicalVersions]);
     const read = async () => (await rows(db, releasedSchemaSql))[0];
     const clean = await read();
-    assert.equal(clean.contract, creditSandboxRelease);
+    assert.equal(clean.contract, simplefinStopRelease);
     assert.equal(clean.simplefin_posting_guard, true);
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${simplefinReviewBindingRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${simplefinStopRelease}'`,
+      'alter table mintea_bridge.activity_control alter column enabled set default true',
+      'grant execute on function mintea_bridge.set_activity_enabled(boolean) to service_role',
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('mintea_bridge.require_activity()'::regprocedure), 'for share', '');
+      end; $drift$`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${simplefinImportRpc}'::regprocedure),
+          'review.activity_revision is distinct from mintea_bridge.require_activity()', 'false');
+      end; $drift$`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${simplefinReviewRpc}'::regprocedure),
+          'source.read_activity_revision = activity_revision', 'true');
+      end; $drift$`,
       `do $drift$ begin
         execute replace(pg_get_functiondef('${simplefinImportRpc}'::regprocedure),
           'and (not tx.is_pending or account.type = destination.type)', '');
@@ -279,7 +295,7 @@ test('each deployed Edge entry point has exactly one release probe', () => {
 });
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, creditSandboxRelease);
+  assert.equal(release, simplefinStopRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -501,7 +517,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         savingsAttentionRelease, publicationRelease, simplefinPostingRelease, simplefinReceiptRelease, simplefinRecheckRelease,
         simplefinLedgerLockRelease, versionedUndoRelease, scheduleReviewRelease, plannedOutcomeRelease, rateRelease, suggestionRelease,
         suggestionLockRelease, simplefinOverlapRelease, finalReturnCheckRelease, pendingFactsRelease, legacySavingsReturnRelease,
-        simplefinReviewBindingRelease, creditSandboxRelease]) {
+        simplefinReviewBindingRelease, creditSandboxRelease, simplefinStopRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1034,7 +1050,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= simplefinReviewBindingRelease ? simplefinReviewBindingRelease
+        const expected = step >= creditSandboxRelease ? creditSandboxRelease
+          : step >= simplefinReviewBindingRelease ? simplefinReviewBindingRelease
           : step >= legacySavingsReturnRelease ? legacySavingsReturnRelease
           : step >= pendingFactsRelease ? pendingFactsRelease
           : step >= finalReturnCheckRelease ? finalReturnCheckRelease
@@ -1217,6 +1234,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [pendingFactsRelease, legacySavingsReturnMigration, finalReturnCheckRelease],
           [legacySavingsReturnRelease, simplefinReviewBindingMigration, pendingFactsRelease],
           [simplefinReviewBindingRelease, creditSandboxMigration, legacySavingsReturnRelease],
+          [creditSandboxRelease, simplefinStopMigration, simplefinReviewBindingRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -2181,6 +2199,10 @@ $$;
       `alter function ${bridgeRpc} reset search_path`,
       `alter function ${bridgeRpc} security invoker`,
       `alter function ${bridgeRpc} stable`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${bridgeRpc}'::regprocedure),
+          'current_link.read_activity_revision := mintea_bridge.require_activity();', '');
+      end; $drift$`,
       `drop function ${bridgeRpc}`,
     ]) {
       await db.exec('begin');
