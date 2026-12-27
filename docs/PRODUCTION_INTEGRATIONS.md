@@ -124,6 +124,13 @@ compares all 20 worker revisions and the database marker with one Git
 commit. It reports public Auth flags even on an older installation.
 Confirm delivery and each provider's access independently.
 
+For each seller, transfers, credit and assisted bills, follow the
+[required financial notice review](FINANCIAL_NOTICES.md). The offline
+check compares verified transitions to delivery evidence, including the
+original payer or authorizing customer. Review any delivery gap with the
+provider before assigning Mintea as sender. Never resend on an uncertain
+outcome. Keep each service closed until its delivery checks pass.
+
 The [Auth check](AUTH_EMAIL.md) compares hosted settings using GET requests
 with a scoped operator login. It cannot verify delivery. The optional
 [static hosting package](STATIC_HOSTING.md) provides an alternative to

@@ -1982,8 +1982,12 @@ service and the browser are both on loopback. Keep it out of releases.
 Follow the [customer email release plan](roadmap/P11-notifications.md#customer-email-release-plan).
 Verify [Auth and security messages](AUTH_EMAIL.md) before public signup.
 Keep alert scheduling and welcome delivery off until their separate
-checks pass. Confirm who sends each required payment or transfer notice
-before enabling the corresponding service.
+checks pass. Before enabling a financial service, run the
+[required notice checks](FINANCIAL_NOTICES.md) for that channel. Verify the
+sender, delivery time, content and authorized recipient for each purpose.
+For Stripe, Apple and Google, also [reconcile sales, refunds and receipts](FINANCIAL_NOTICES.md#connect-receipt-reconciliation)
+against the corresponding payout and bank posting. The examples always
+hold. These offline checks neither send messages nor enable delivery.
 
 Keep notification email paused during the upgrade. After verifying the
 sending domain, feedback signature, suppression and test recipient, configure

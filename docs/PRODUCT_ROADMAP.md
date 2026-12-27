@@ -29,17 +29,17 @@ or local rehearsal alone cannot qualify a client for distribution.
 
 ## Before release · Customer email
 
-**In progress, December 27.** Give every important account or money event
+**Local checks in progress, December 27.** Give every important account or money event
 one clear explanation, with the details behind sign-in. A household can
 use Free without receiving routine mail. Importing a statement should
 never generate an email for every purchase.
 
 | When | Engineering work | Exit check |
 |---|---|---|
-| Current release candidate | Unify the ten account templates, welcome, alert and weekly review. Add one control for all optional email on web, iOS and Android. Enforce one alert per 24 hours and three per seven days across topics, including weekly review. | Check narrow and desktop layouts, accessible actions, private previews, retries, simultaneous dispatch and opt-out. |
+| Current release candidate | Review the [17 examples](AUTH_EMAIL.md), the shared opt-out on web, iOS and Android and the limit of one optional email per 24 hours and three per seven days across topics, including weekly review. | Narrow and desktop previews, simultaneous dispatch, priority, lost replies and renewed consent passed locally. Repeat in real inboxes. |
 | Before opening Free signup | Verify sign-in, recovery, account changes, invitations, deletion and support. | Use controlled inboxes to prove every enabled flow reaches the right person, returns to Mintea and has a working recovery path. |
 | Before enabling optional delivery | Rehearse fresh opt-in, weekly timing, quiet hours, expiry, one-click unsubscribe, complaints and delayed provider replies. | Verify no backlog burst, duplicate send or email after an item is handled. Keep product sending paused until these pass. |
-| Before each paid or financial service opens | Assign one sender per purchase, renewal, failure, cancellation, refund, transfer and reversal. | Match provider records to recipient and event, including replay and out-of-order tests. Keep unverified services off. |
+| Before each paid or financial service opens | Assign one sender and a support owner per required notice for Stripe, Apple, Google, transfers, credit and assisted bills. | [Reconcile actual deliveries](FINANCIAL_NOTICES.md) to authoritative events and recipients. For each seller, pair receipts with sales, refunds and settlement. All six examples correctly block release without real evidence. |
 
 See the [message inventory, frequency policy and acceptance tests](roadmap/P11-notifications.md#customer-email-release-plan).
 The [Auth delivery check](AUTH_EMAIL.md) and the optional alert schedule

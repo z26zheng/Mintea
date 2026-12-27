@@ -54,6 +54,13 @@ sender to deduplicate retries. A provider webhook is evidence to reconcile,
 never a reason by itself to email the customer. A ledger entry imported
 from a bank is different from a transfer Mintea initiated.
 
+The [financial notice review](../FINANCIAL_NOTICES.md) covers 50 purposes
+across the three sellers, transfers, credit and assisted bills. It checks
+who can send each message, who should receive it and when. The fictional
+histories contain 88 transitions and 66 deliveries. A restore, a replay or
+a read of an old status should never create a second receipt. The review
+runs offline. All six services still need real delivery evidence.
+
 ### Optional mail budget
 
 - Start with **zero** optional email. Offer connection health, budget,
@@ -120,8 +127,10 @@ The visible preference link works independently of inbox support.
    scheduler without stopping Auth.
 4. **Before enabling each money service.** Record the event, required
    timing, authoritative sender, deduplication key and support owner.
-   Use fictional receipts to check duplicate and late webhooks against
-   purchase history. Block the service on any missing mandatory notice.
+   Rehearse duplicate and late webhooks with fictional receipts. Compare
+   [verified history and delivered notices](../FINANCIAL_NOTICES.md#map-verified-transitions),
+   then [match each seller to settlement](../FINANCIAL_NOTICES.md#connect-receipt-reconciliation).
+   Hold the affected service on a missing, duplicate, late or misdirected notice.
 5. **First controlled cohort.** Review aggregate handoffs, delivery
    failures, oldest unsent essential event, suppressions by reason,
    opt-outs, complaints and duplicate reports daily for the first week,
