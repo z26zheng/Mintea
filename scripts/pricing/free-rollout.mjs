@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { release } from '../verify-production-readiness.mjs';
 import { checkFreeLaunch } from './decision.mjs';
+import { validProviderBudget, providerIssues, providerWindow } from './provider-exposure.mjs';
 
 const snapshotMaxAgeMs = 15 * 60 * 1000;
 const fullRevision = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
@@ -27,8 +29,6 @@ const record = value => value !== null && typeof value === 'object' && !Array.is
 const hasFields = (value, fields) => record(value) &&
   Object.keys(value).length === fields.length && fields.every(key => Object.hasOwn(value, key));
 const count = value => Number.isSafeInteger(value) && value >= 0;
-const money = value => Number.isFinite(value) && value >= 0 && value <= 1e9 && Number(value.toFixed(4)) === value;
-const dollarUnits = value => Math.round(value * 10000);
 const total = (...counts) => counts.reduce((sum, value) => sum + BigInt(value), 0n);
 
 function utcStamp(value) {
@@ -38,17 +38,10 @@ function utcStamp(value) {
   return parsed;
 }
 
-function monthlyCeiling(value) {
-  if (!hasFields(value, ['enabled_service_cap', 'service_reserved', 'household_reserved']) ||
-      !Object.values(value).every(count) || value.service_reserved !== value.household_reserved) return null;
-  // Lowering or pausing a cap cannot erase reservations already made.
-  return Math.max(value.service_reserved, value.enabled_service_cap);
-}
-
 function exposureIssues(scenario, { expectedRevision, snapshot, providerBudget, pilotReconciliation }, now) {
   if (snapshot == null) return ['missing_exposure_snapshot'];
   if (!hasFields(snapshot, ['snapshot_schema', 'snapshot_utc', 'month_utc', 'backend_release', 'monthly', 'plaid_pilot', ...snapshotCounts]) ||
-      snapshot.snapshot_schema !== 1 || !snapshotCounts.every(key => count(snapshot[key]))) {
+      snapshot.snapshot_schema !== 2 || !snapshotCounts.every(key => count(snapshot[key]))) {
     return ['invalid_exposure_snapshot'];
   }
   const blockers = [];
@@ -63,7 +56,10 @@ function exposureIssues(scenario, { expectedRevision, snapshot, providerBudget, 
     blockers.push('unverified_backend_release');
   }
   if (snapshot.households > scenario.households) blockers.push('household_exposure');
-  if (total(snapshot.production_saved_items, snapshot.production_detached_items) > BigInt(scenario.legacyItems)) {
+  if (!validProviderBudget(providerBudget)) return [...blockers, 'missing_provider_budget'];
+  blockers.push(...providerIssues(scenario, providerBudget, now));
+  if (total(snapshot.production_saved_items, snapshot.production_detached_items,
+    providerBudget.additionalBillableItems, providerBudget.removedBillableItems) > BigInt(scenario.legacyItems)) {
     blockers.push('production_item_exposure');
   }
 
@@ -82,11 +78,13 @@ function exposureIssues(scenario, { expectedRevision, snapshot, providerBudget, 
         blockers.push('invalid_pilot_reconciliation');
       }
     }
-    if (total(snapshot.production_unidentified_exchanges, snapshot.unattributed_removal_fences, unaccounted) >
+    if (total(snapshot.production_unidentified_exchanges, snapshot.unattributed_removal_fences, unaccounted,
+      providerBudget.additionalPendingItems) >
         BigInt(scenario.pendingItems)) {
       blockers.push('pending_item_exposure');
     }
     if (pilot.enabled_remaining > scenario.newItemsCap) blockers.push('pilot_lifetime_exposure');
+    if (pilot.enabled_remaining > providerBudget.plannedPilotUnits) blockers.push('unreviewed_pilot_units');
   }
 
   const usage = snapshot.monthly;
@@ -94,40 +92,40 @@ function exposureIssues(scenario, { expectedRevision, snapshot, providerBudget, 
     blockers.push('inconsistent_monthly_policy');
     return blockers;
   }
-  const balanceCap = monthlyCeiling(usage.plaid_balance);
-  const propertyCap = monthlyCeiling(usage.rentcast);
+  const balanceCap = providerWindow(usage.plaid_balance, providerBudget.balanceUtcMonths);
+  const propertyCap = providerWindow(usage.rentcast, providerBudget.rentCastUtcMonths);
   if (balanceCap === null) blockers.push('inconsistent_balance_policy');
-  else if (balanceCap > scenario.monthlyCallCap) blockers.push('balance_exposure');
-  if (propertyCap === null) blockers.push('inconsistent_rentcast_policy');
-  const budgetFields = ['rentCastMonthlyRequestCap', 'rentCastMonthlyCostUsd', 'otherMonthlyCostUsd'];
-  const includesFreeQuota = record(providerBudget) && Object.hasOwn(providerBudget, 'confirmedFreeRentCastRequests');
-  if (!hasFields(providerBudget, includesFreeQuota ? [...budgetFields, 'confirmedFreeRentCastRequests'] : budgetFields) ||
-      (includesFreeQuota && !count(providerBudget.confirmedFreeRentCastRequests)) ||
-      !count(providerBudget.rentCastMonthlyRequestCap) || !money(providerBudget.rentCastMonthlyCostUsd) ||
-      !money(providerBudget.otherMonthlyCostUsd)) {
-    blockers.push('missing_other_provider_budget');
-  } else {
-    if (propertyCap !== null && propertyCap > providerBudget.rentCastMonthlyRequestCap) blockers.push('rentcast_exposure');
-    // A positive request limit is a cost exposure even when no invoice has
-    // arrived. Zero dollars needs enough independently confirmed free calls.
-    if (!providerBudget.rentCastMonthlyCostUsd &&
-        providerBudget.rentCastMonthlyRequestCap > (providerBudget.confirmedFreeRentCastRequests ?? 0)) {
-      blockers.push('unpriced_rentcast_requests');
+  else {
+    // The free client has no explicit live balance purchase or request.
+    if (usage.plaid_balance.enabled_service_cap > 0) blockers.push('live_balance_policy_enabled');
+    if (balanceCap + BigInt(providerBudget.additionalBalanceCalls) > BigInt(scenario.monthlyCallCap)) {
+      blockers.push('balance_exposure');
     }
-    const commitments = dollarUnits(providerBudget.rentCastMonthlyCostUsd) + dollarUnits(providerBudget.otherMonthlyCostUsd);
-    if (commitments > dollarUnits(scenario.otherProviderUsd)) blockers.push('other_provider_funding');
   }
+  if (propertyCap === null) blockers.push('inconsistent_rentcast_policy');
+  else if (propertyCap > BigInt(providerBudget.rentCastMonthlyRequestCap)) blockers.push('rentcast_exposure');
   return blockers;
 }
 
-export function checkFreeRollout(input, now = new Date()) {
+// Detect edits after an operator reviews the private provider evidence and
+// snapshot together. Like the plan ID, this is not an authentication token.
+export function freeRolloutId(input) {
   if (!record(input) || Object.keys(input).some(key =>
-    !['plan', 'expectedRevision', 'snapshot', 'providerBudget', 'pilotReconciliation'].includes(key)) ||
+    !['plan', 'expectedRevision', 'snapshot', 'providerBudget', 'pilotReconciliation', 'reviewedRollout'].includes(key)) ||
       !hasFields(input.plan, ['scenario', 'evidence'])) {
     throw new Error('Provide the private free rollout inputs.');
   }
+  const { reviewedRollout, ...evidence } = input;
+  const ordered = JSON.stringify(['free-rollout-2', evidence], (_key, value) =>
+    record(value) ? Object.fromEntries(Object.keys(value).sort().map(k => [k, value[k]])) : value);
+  return createHash('sha256').update(ordered).digest('hex');
+}
+
+export function checkFreeRollout(input, now = new Date()) {
+  const reviewed = freeRolloutId(input) === input.reviewedRollout;
   const { scenario, evidence } = input.plan;
   const model = checkFreeLaunch(scenario, evidence, now);
   const blockers = [...model.blockers, ...exposureIssues(scenario, input, now)];
+  if (!reviewed) blockers.push('reviewedRollout');
   return { freeRolloutPass: blockers.length === 0, blockers };
 }

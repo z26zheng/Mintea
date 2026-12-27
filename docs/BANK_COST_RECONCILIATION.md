@@ -53,70 +53,110 @@ using the counts for a recurring cost commitment or public pricing decision.
 
 ## Check the funded free rollout
 
-Run this check from a checkout with the intended backend contract after its
-workers have been verified and the deployment record has been published.
-Set `EXPECTED_REVISION` to the full Git SHA from the approved deployment,
-`FREE_PLAN` to the [reviewed free plan](roadmap/P14-pricing.md#fund-the-free-launch),
-and `PROVIDER_BUDGET` to a private JSON file containing the three required
-numbers below. Include the fourth when relying on free provider capacity.
+Run this from the checkout matching the verified deployment. Start with the
+[free plan](roadmap/P14-pricing.md#fund-the-free-launch) and the current
+provider terms. Keep customer data, identifiers, credentials and invoice
+text out of all inputs. Use only aggregate numbers in an operator directory
+outside source control, shared folders and CI.
 
-| Field | What to enter |
-| --- | --- |
-| `rentCastMonthlyRequestCap` | The number of reservations budgeted in a UTC month, including any retained reservations after a pause. |
-| `rentCastMonthlyCostUsd` | The maximum RentCast cost in any provider billing month at that request cap. Include any minimums, existing commitments and overlapping UTC resets. Use zero only with confirmed zero exposure. |
-| `otherMonthlyCostUsd` | Other monthly commitments covered by the plan's `otherProviderUsd`, without counting RentCast or Plaid again. |
-| Optional `confirmedFreeRentCastRequests` | Maximum requests per UTC month covered at no cost under verified terms, after reserving for other projects and overlapping billing periods. A positive request budget with zero cost requires this allowance to cover the entire budget. |
+### Review provider obligations
 
-Use the authorized PostgreSQL connection for the intended project. Keep both
-inputs and the snapshot outside source control and shared output.
+Create a private worksheet. Its blank entries prevent accidental approval.
+Enter whole counts and nonnegative USD amounts with up to four decimal
+places. Use zero only for verified zero exposure.
 
 ```sh
 umask 077
 FREE_DIR=$(mktemp -d)
+PROVIDER_BUDGET="$FREE_DIR/provider-budget.json"
+node scripts/pricing.mjs --example-provider-budget > "$PROVIDER_BUDGET"
+```
+
+| Field | What to enter |
+| --- | --- |
+| `inventoryReviewedOn` | Today's UTC date as `YYYY-MM-DD` after checking account-wide usage, approval, contract, remaining capacity, invoice boundaries and open liabilities. Repeat after a change, even on the same day. |
+| `additionalBillableItems`, `removedBillableItems` | Additional recurring Items missing from the local candidate counts, including other projects on this budget, and separate already removed Items still owed on the provider invoice. Fund both in `legacyItems`. Count each once. |
+| `additionalPendingItems` | Unresolved exposures outside the snapshot. Include provider-only attempts and outstanding tokens unless already budgeted. Leave uncertain outcomes funded. |
+| `remainingItemCapacity`, `plannedPilotUnits` | Verified unused provider capacity after reserving for uncertain outcomes, other projects and already-issued tokens, and the entire additional lifetime allowance intended for this pilot. Use a finite approved ceiling even on a metered contract. Removing an Item does not restore a Plaid trial slot. |
+| `otherBankCallsCovered` | Enter `true` only after confirming that repair, account and institution lookup, sync pages, retries and other operations outside the caps add no unfunded marginal charge. Unknown or unbounded metered paths hold rollout. |
+| `balanceUtcMonths`, `rentCastUtcMonths` | Maximum number of Mintea UTC calendar months that can overlap a single provider billing window. Use 1 for a matching UTC month. Use 2 or 3 only after checking reset times, short months and daylight saving changes. A longer or unknown window needs separate review. |
+| `additionalBalanceCalls` | Maximum additional calls on the same invoice outside the measured Mintea reservations. Include legacy activity and commitments on the same budget. |
+| `rentCastMonthlyRequestCap` | Upper bound for Mintea estimate requests in any provider billing window. Include retained reservations, planned limits, retries and charges missing locally. |
+| `rentCastIncludedRequests`, `rentCastMonthlyFeeUsd`, `rentCastExtraRequestUsd` | Remaining included requests per provider month after other projects, base fee including any commitment, and cost per additional request. Round up for stepped pricing. If a price cannot be safely bounded, leave estimates off. |
+| `otherMonthlyCostUsd` | Other monthly commitments funded by the plan’s `otherProviderUsd`, excluding the charges above. |
+| `outstandingCostsUsd` | Setup costs, prior unpaid invoices and other cash liabilities outside the monthly amounts. Fund these once through `pendingCostsUsd`. |
+
+The estimate budget includes the monthly fee plus every request above
+the included quota at the extra request rate. For example, a $20 fee with
+six included requests and $1 per extra request costs $70 at 56 requests.
+A flat fee with no extra rate needs enough included requests to cover the
+entire allowance. This is a fictional example.
+
+### Compare the deployed limits
+
+Set `EXPECTED_REVISION` to the full independently verified Git SHA of
+the deployed backend and `FREE_PLAN` to the reviewed free plan file.
+Keep new enrollment off in Edge until the updated workers have been verified
+and the previous workers have drained. Include the intended lifetime units
+in the review even while the database policy is paused. Use an authorized
+operator connection to the intended project.
+
+```sh
 node scripts/pricing.mjs --sql-free-rollout > "$FREE_DIR/snapshot.sql"
 psql -XqAt -v ON_ERROR_STOP=1 -f "$FREE_DIR/snapshot.sql" > "$FREE_DIR/exposure.json"
 jq -s --arg revision "$EXPECTED_REVISION" \
   '{plan: .[0], providerBudget: .[1], snapshot: .[2], expectedRevision: $revision}' \
   "$FREE_PLAN" "$PROVIDER_BUDGET" "$FREE_DIR/exposure.json" > "$FREE_DIR/rollout-input.json"
-node scripts/pricing.mjs --check-free-rollout < "$FREE_DIR/rollout-input.json"
 ```
 
-The query combines the same inventory with household, pilot and monthly
-reservation and policy totals in one read-only statement. The snapshot must
-come from the current UTC month, be at most 15 minutes old and match the
-checkout's schema contract and the independently supplied deployment SHA.
-If the policy migrations are unavailable or the workers are still awaiting
-verification, hold rollout. The original inventory query above remains
-available for pre-cutover reconciliation where its inventory tables exist.
+The read-only query collects the inventory, household count, policy limits,
+receipts and reservations for the current and two previous UTC months in one
+statement. Snapshot version 2 must match the published contract and revision,
+be from the current UTC month and be at most 15 minutes old. Missing policy
+migrations or an unpublished backend hold rollout. The original inventory
+query above remains available when its tables exist.
 
 | Plan bound | Evidence checked |
 | --- | --- |
-| `households` | All stored households, including inactive and Sandbox households that can incur service costs. |
-| `legacyItems` | Saved and known detached Production Item candidates. |
-| `pendingItems` | Unidentified Production exchanges, unattributed removal fences, and pilot dispatch reservations that could still become an additional charge. |
-| `newItemsCap` | The enabled pilot's entire remaining global lifetime allowance, even if today's household limit is smaller. |
-| `monthlyCallCap` | The greater of current UTC month Production balance reservations and the enabled service cap. |
-| Private RentCast cap and `otherProviderUsd` | The greater of current UTC month estimate reservations and the enabled service cap. The plan must also fund the entered RentCast costs and other monthly commitments. |
+| `households` | All stored households including inactive and Sandbox households. |
+| `legacyItems` | Saved and known detached Production Item candidates plus additional and removed billable Items. |
+| `pendingItems` | Unidentified Production exchanges, unattributed removal fences, additional uncertain exposures and pilot reservations whose costs are unresolved. |
+| `newItemsCap` | Planned lifetime units must fit provider capacity and the funded plan. The entire enabled global allowance must fit the plan and the reviewed units even if the household cap is smaller. |
+| `monthlyCallCap` | Retained balance reservations across the applicable provider window plus additional calls. Keep live Balance disabled for this free release. |
+| Estimate cap and `otherProviderUsd` | Retained and possible estimate requests across the billing window must fit the reviewed cap. The plan must fund that cap and all other monthly commitments. |
 
-The pilot ledger retains reservations for unsuccessful attempts and has no
-provider Item reference. By default, budget every spent unit in
-`pendingItems` even when the pilot is paused. To remove double counting after
-private reconciliation, add an optional `pilotReconciliation` object to the
-rollout input. Set `snapshotUtc` and `spent` to the exact snapshot timestamp
-and pilot spent total. Set `accountedUnits` to the count of reservations
-already covered by another funded line or proven to add no charge during
-the runway. Reconcile each excluded dispatch separately. A saved Item can
-already be funded in `legacyItems`, but that match alone cannot establish the
-outcome of both the Link and exchange dispatch. For expired or removed Items,
-confirm any remaining charge for the provider month and include it in the
-plan before excluding associated units. Leave every unresolved outcome in the
-budget.
+The check compares service counters to the sum of household counters. It
+uses the higher of this month's reserved units and the enabled cap. For a
+window spanning multiple months, it compares every possible combination
+of adjacent previous reservations and future monthly limits that includes
+the current month. At a 28-request cap with 35 requests still charged from
+last month, a two-month window requires 63 requests. A pause retains the 35
+and any current reservations. Review earlier unpaid invoices separately.
 
-The check prints a decision and blocker names only. It exits 0 when the
-reviewed model and snapshot fit, 1 on a hold and 2 for invalid CLI input.
-Collect a new snapshot after any rollout, reservation policy change or
-update to provider reconciliation. The database can measure reservations,
-including some requests that never reached the provider. Confirm remote
-inventory, prior charges, account-wide activity, quotas and invoices with
-the provider before spending or expanding access. A passing check makes no
-changes to the deployment.
+The pilot ledger keeps unsuccessful reservations and has no provider Item
+reference. By default, every spent unit remains in `pendingItems`. After
+private reconciliation an optional `pilotReconciliation` object can
+remove double counting. Set `snapshotUtc` and `spent` to the exact snapshot
+timestamp and pilot spent total. Set `accountedUnits` to the count of units
+already funded elsewhere or proven to add no charge during the runway.
+Reconcile each exclusion. A saved Item alone cannot establish the outcome
+of both Link and exchange dispatches.
+
+### Confirm the review
+
+Review the complete input, including any reconciliation, then generate its
+ID. Copy that ID into the top-level `reviewedRollout` field of the same file.
+
+```sh
+node scripts/pricing.mjs --id-free-rollout < "$FREE_DIR/rollout-input.json"
+node scripts/pricing.mjs --check-free-rollout < "$FREE_DIR/rollout-input.json"
+```
+
+The ID detects changes to the plan, provider terms, deployment, snapshot or
+reconciliation. It cannot establish the identity of the reviewer or confirm
+a provider invoice. The check prints only a decision and blocker names. It
+exits 0 on pass, 1 on hold and 2 on invalid CLI input. A pass changes no
+settings and authorizes no purchase. Recheck with fresh evidence after a
+deployment, policy change or invoice adjustment. If the database pilot
+was disabled at preflight, verify the actual enabled cap while Edge
+enrollment is still off. Preserve repair, removal and cleanup throughout.

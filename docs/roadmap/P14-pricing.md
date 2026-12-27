@@ -312,8 +312,11 @@ cash. Dates expire after 30 days. Put the current `--id-free` value in
 `reviewedScenario` after review. Any change to the assumptions requires a new
 review. This check evaluates the assumptions and reviews. Before rollout,
 also run the [deployed exposure check](../BANK_COST_RECONCILIATION.md#check-the-funded-free-rollout)
-against the same plan and a fresh private database snapshot. Confirm the
-provider inventory, invoice periods, active terms and available cash separately.
+against the same plan, an itemized provider budget and a fresh private database
+snapshot. Include charges for already removed Items, other projects on the
+same contract and any overlap between billing windows and UTC limits. Verify
+provider capacity and cash separately. Keep live Balance off for this free
+release even if the reserve covers earlier calls.
 
 | Free-launch input | Meaning |
 |---|---|
@@ -367,7 +370,9 @@ The following thresholds apply to introducing or expanding paid services.
    new two-month window if any term changes. Keep distinct cohorts separate.
    Require 20% operating margin before credits in each. Compare household
    retention, conversion, support time, store proceeds,
-   API costs and cash spending to the model. Check annual renewals separately
+   API costs and cash spending to the model. Match monthly and annual revenue
+   to the service delivered in each month. Keep cash from annual prepayments
+   separate from earned revenue. Check annual renewals separately
    when due. Recheck after any provider, price, feature
    or commission change. Keep [billing infrastructure](P12-subscriptions.md)
    and [customer experience](P13-subscription-experience.md) disabled until

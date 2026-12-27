@@ -147,7 +147,7 @@ test('empty inventories are explicit and a scoped role cannot produce misleading
   });
 });
 
-test('free rollout snapshot adds deployed policy and current UTC reservations to Production inventory', async () => {
+test('free rollout snapshot adds verified policy and three ordered UTC reservation months to Production inventory', async () => {
   await scenario(async db => {
     const revision = 'a'.repeat(40);
     await db.exec(`
@@ -188,10 +188,15 @@ test('free rollout snapshot adds deployed policy and current UTC reservations to
         create table ${schema}.household_usage (month_start date, requests integer);
         insert into ${schema}.service_usage values
           (date_trunc('month', now() at time zone 'UTC'), ${reserved}),
-          (date_trunc('month', now() at time zone 'UTC') - interval '1 month', 1000);
+          (date_trunc('month', now() at time zone 'UTC') - interval '1 month', 1000),
+          (date_trunc('month', now() at time zone 'UTC') - interval '2 months', 15),
+          (date_trunc('month', now() at time zone 'UTC') - interval '3 months', 2500);
         insert into ${schema}.household_usage values
           (date_trunc('month', now() at time zone 'UTC'), 3),
-          (date_trunc('month', now() at time zone 'UTC'), ${reserved - 3});
+          (date_trunc('month', now() at time zone 'UTC'), ${reserved - 3}),
+          (date_trunc('month', now() at time zone 'UTC') - interval '1 month', 999),
+          (date_trunc('month', now() at time zone 'UTC') - interval '1 month', 1),
+          (date_trunc('month', now() at time zone 'UTC') - interval '2 months', 15);
       `);
     }
     const rolloutSql = freeRolloutSnapshotSql();
@@ -202,9 +207,13 @@ test('free rollout snapshot adds deployed policy and current UTC reservations to
     };
 
     const report = await rolloutSnapshot();
+    const previous = [
+      { service_reserved: 1000, household_reserved: 1000 },
+      { service_reserved: 15, household_reserved: 15 },
+    ];
     assert.match(report.snapshot_utc, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
     assert.deepEqual(report, {
-      snapshot_schema: 1,
+      snapshot_schema: 2,
       backend_release: release + '@' + revision,
       snapshot_utc: report.snapshot_utc,
       month_utc: report.snapshot_utc.slice(0, 7),
@@ -215,8 +224,8 @@ test('free rollout snapshot adds deployed policy and current UTC reservations to
       households: 2,
       plaid_pilot: { enabled_remaining: 11, spent: 2, receipt_count: 2 },
       monthly: {
-        plaid_balance: { enabled_service_cap: 0, service_reserved: 7, household_reserved: 7 },
-        rentcast: { enabled_service_cap: 20, service_reserved: 8, household_reserved: 8 },
+        plaid_balance: { enabled_service_cap: 0, service_reserved: 7, household_reserved: 7, previous },
+        rentcast: { enabled_service_cap: 20, service_reserved: 8, household_reserved: 8, previous },
       },
     });
     assert.doesNotMatch(JSON.stringify(report), /fixture-|c0130000|item_digest/);
@@ -228,7 +237,7 @@ test('free rollout snapshot adds deployed policy and current UTC reservations to
     const paused = await rolloutSnapshot();
     assert.equal(paused.backend_release, null);
     assert.deepEqual(paused.plaid_pilot, { enabled_remaining: 0, spent: 2, receipt_count: 2 });
-    assert.deepEqual(paused.monthly.rentcast, { enabled_service_cap: 0, service_reserved: 8, household_reserved: 8 });
+    assert.deepEqual(paused.monthly.rentcast, { enabled_service_cap: 0, service_reserved: 8, household_reserved: 8, previous });
 
     await db.exec('drop table mintea_property_estimates.policy;');
     await assert.rejects(rolloutSnapshot(), /relation .* does not exist/);
