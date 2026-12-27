@@ -573,7 +573,13 @@ export function usePlaidConnect(access?: AccountAccess | null) {
   ) => {
     const resumed = retry?.maySend() ? exchange?.retry(retry.expected) : null;
     if (retry && !resumed) return null;
-    const prepared = resumed?.pending ?? setupConfirmation.current;
+    // Link must still be current at SDK success. The returned public token
+    // then has its own lifetime. Start the shorter in-memory retry deadline
+    // now, so time spent awaiting the worker counts and retries cannot extend it.
+    const started = setupConfirmation.current;
+    const prepared = resumed?.pending ?? (started && confirmationIsCurrent(started)
+      ? { ...started, expiresAt: Date.now() + confirmationRetryWindowMs }
+      : null);
     setupConfirmation.current = null;
     const retryReady = () => Boolean(resumed && retry?.maySend() && confirmationIsCurrent(resumed.pending));
     let attempt: PlaidExchangeReview | null = resumed?.attempt ?? null;
@@ -638,7 +644,6 @@ export function usePlaidConnect(access?: AccountAccess | null) {
             if (confirmationIsCurrent(prepared) && exchange?.defer(attempt, {
               ...prepared, publicToken, phoneNumber: options.phoneNumber,
               retries: resumed?.pending.retries ?? confirmationRetryLimit,
-              expiresAt: resumed ? prepared.expiresAt : Math.min(prepared.expiresAt, Date.now() + confirmationRetryWindowMs),
             })) {
               setStatus('awaiting-confirmation');
               return null;

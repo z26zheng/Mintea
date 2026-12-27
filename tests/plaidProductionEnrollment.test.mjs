@@ -199,6 +199,7 @@ test('timed production Link releases the exact token only after its fingerprint 
     ['claim_plaid_pilot_link_v2', '/link/token/create', 'register_plaid_pilot_link']);
   assert.ok(worker.calls[1].dispatchBefore > performance.now());
   assert.deepEqual(worker.calls[2].args, {
+    p_owner_id: owner, p_household_id: 'current-household', p_session_id: 'current-session', p_aal: 'aal1',
     p_reservation_id: reservation,
     p_link_fingerprint: createHash('sha256').update(linkToken).digest('hex'),
     p_expires_at: linkExpiration,

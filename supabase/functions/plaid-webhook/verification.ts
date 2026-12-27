@@ -29,7 +29,13 @@ export function verificationFailure(result: VerificationResult): Response | null
   return json({ error: 'Invalid signature' }, 401);
 }
 
-export function createPlaidWebhookVerifier(verificationKey: PlaidKeyLookup): PlaidWebhookVerifier {
+export function createPlaidWebhookVerifier(
+  verificationKey: PlaidKeyLookup,
+  now = Date.now,
+): PlaidWebhookVerifier {
+  const fresh = (issuedAt: unknown) =>
+    typeof issuedAt === 'number' && Number.isSafeInteger(issuedAt) &&
+    Math.abs(Math.floor(now() / 1000) - issuedAt) <= MAX_AGE_SECONDS;
   return async (token, rawBody, environment) => {
     try {
       if (token.length > 8192) return 'invalid';
@@ -44,7 +50,7 @@ export function createPlaidWebhookVerifier(verificationKey: PlaidKeyLookup): Pla
       // unknown key ID can trigger a provider lookup. jwtVerify authenticates
       // the exact same token before any webhook action is taken.
       const payload = decodeJwt(token);
-      if (typeof payload.iat !== 'number' || Math.abs(Math.floor(Date.now() / 1000) - payload.iat) > MAX_AGE_SECONDS) {
+      if (!fresh(payload.iat)) {
         return 'invalid';
       }
       const expected = payload.request_body_sha256;
@@ -64,8 +70,9 @@ export function createPlaidWebhookVerifier(verificationKey: PlaidKeyLookup): Pla
         return 'unavailable';
       }
       if (key === null) return 'invalid';
-      await jwtVerify(token, key, { algorithms: ['ES256'] });
-      return 'verified';
+      const verified = await jwtVerify(token, key, { algorithms: ['ES256'] });
+      // A slow provider lookup may have crossed the five-minute boundary.
+      return fresh(verified.payload.iat) ? 'verified' : 'invalid';
     } catch {
       return 'invalid';
     }

@@ -57,7 +57,7 @@ export const deletionSections = [
     paragraphs: [
       'For a solo household, deletion removes your sign-in and household records. If others remain, Mintea removes your sign-in, private accounts and personal records. It disconnects your bank connections and removes receipt files you attached. Your Family keeps its shared history and other members’ records.',
       'The review shows any ownership, credit test cleanup or pending test transfer steps you need to resolve first. Deletion removes any saved SimpleFIN credential from Mintea. Revoke SimpleFIN authorization separately in SimpleFIN.',
-      'If your household joins a bank connection pilot, limited records of connection attempts and removals remain after deletion to track provider charges.',
+      'If your household joins a bank connection pilot, limited records of connection attempts and removals remain after deletion to track provider charges. If a bank sign-in was interrupted, Mintea may need to verify that access has ended before deletion can finish. Check Bank connections or contact support for help.',
       'Information may remain in service logs, backups or records held by providers after Mintea removes it from your active account. Copies already downloaded or shared outside Mintea may remain. For retention questions, see the privacy policy.',
     ],
   },

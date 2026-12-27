@@ -206,3 +206,19 @@ Deno.test('an overloaded verification lookup leaves a signed Link retryable with
   assert.equal(lookedUp.length, 5);
   assert.deepEqual(writes, [fingerprints], 'a cache hit does not bypass signature verification');
 });
+
+Deno.test('a signed webhook that ages out during verification cannot confirm a bank connection', async () => {
+  const { privateKey, publicKey } = await generateKeyPair('ES256');
+  const issuedAt = 1_700_000_000;
+  const token = await new SignJWT({
+    request_body_sha256: createHash('sha256').update(new Uint8Array(rawBody)).digest('hex'),
+  }).setProtectedHeader({ alg: 'ES256', kid: 'fixture-key' }).setIssuedAt(issuedAt).sign(privateKey);
+  let now = (issuedAt + 299) * 1000;
+  const verify = createPlaidWebhookVerifier(() => {
+    now += 2000;
+    return Promise.resolve(publicKey);
+  }, () => now);
+  const response = await handlePlaidLinkWebhook(completion, rawBody, token, verify, () => assert.fail('stale'));
+  assert.equal(response.status, 401);
+  assert.equal(now, (issuedAt + 301) * 1000);
+});

@@ -54,8 +54,11 @@ const liveLinkToken = /^link-production-[A-Za-z0-9_-]{1,256}$/;
 const utcExpiration = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(?:Z|\+00:00)$/;
 const maximumLinkLifetimeMs = (4 * 60 * 60 + 30) * 1000;
 
+type LinkScope = { p_owner_id: string; p_household_id: string; p_session_id: string; p_aal: string };
+
 async function registerTimedLink(
   admin: SupabaseClient,
+  scope: LinkScope,
   reservationId: string,
   response: LinkTokenCreateResponse | null,
 ): Promise<boolean> {
@@ -78,6 +81,7 @@ async function registerTimedLink(
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(linkToken));
     const fingerprint = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
     const { data, error } = await admin.rpc('register_plaid_pilot_link', {
+      ...scope,
       p_reservation_id: reservationId,
       p_link_fingerprint: fingerprint,
       p_expires_at: expiresAtIso,
@@ -185,22 +189,21 @@ Deno.serve(
 
     const newLiveLink = !body.itemId && linkEnvironment === 'production';
     let dispatchBefore: number | undefined;
-    let reservationId: string | undefined;
+    let reservation: { id: string; scope: LinkScope } | undefined;
     if (newLiveLink) {
       const session = await requireCallerSession(req, caller);
+      const scope = { p_owner_id: caller.userId, p_household_id: caller.householdId, ...session };
       req.signal.throwIfAborted();
       const claimStartedAt = performance.now();
       try {
-        const { data: claim, error } = await caller.admin.rpc('claim_plaid_pilot_link_v2', {
-          p_owner_id: caller.userId, p_household_id: caller.householdId, ...session,
-        }).single<{ admitted: boolean; dispatch_budget_ms: number | null; reservation_id: string | null }>();
+        const { data: claim, error } = await caller.admin.rpc('claim_plaid_pilot_link_v2', scope).single<{ admitted: boolean; dispatch_budget_ms: number | null; reservation_id: string | null }>();
         if (error || claim?.admitted !== true) return plaidEnrollmentPausedResponse();
         const { dispatch_budget_ms: budgetMs, reservation_id: id } = claim;
         if (budgetMs !== null || id !== null) {
           if (typeof id !== 'string' || id.length !== 36 || !reservationUuid.test(id)) return plaidEnrollmentPausedResponse();
           dispatchBefore = plaidDispatchBefore(budgetMs, claimStartedAt);
           if (dispatchBefore === undefined || performance.now() >= dispatchBefore) return plaidEnrollmentPausedResponse();
-          reservationId = id;
+          reservation = { id, scope };
         }
       } catch {
         return plaidEnrollmentPausedResponse();
@@ -217,11 +220,11 @@ Deno.serve(
         dispatchBefore,
       );
     } catch (error) {
-      if (reservationId !== undefined) return plaidEnrollmentPausedResponse();
+      if (reservation !== undefined) return plaidEnrollmentPausedResponse();
       throw error;
     }
 
-    if (reservationId !== undefined && !await registerTimedLink(caller.admin, reservationId, response)) {
+    if (reservation && !await registerTimedLink(caller.admin, reservation.scope, reservation.id, response)) {
       return plaidEnrollmentPausedResponse();
     }
     if (!response.link_token) {

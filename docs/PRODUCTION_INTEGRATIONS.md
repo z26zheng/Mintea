@@ -75,6 +75,9 @@ cost of current connections and a worst-case month before expanding access.
    Plaid has enabled [signed session results](https://plaid.com/docs/api/link/#session_finished)
    for standard Link. Check a single result, late and repeated delivery,
    a missing callback, billing reconciliation and disposal after settlement.
+   Verify account-wide key verification limits, rotation and costs across
+   workers. Rehearse [an unfinished authorization](PLAID_PILOT_BUDGET.md#resolve-an-interrupted-link)
+   through provider confirmation, removal and a second deletion review.
    Older workers can bypass new controls.
 3. Keep [paid balances](PLAID_BALANCE_COSTS.md) disabled. Verify ordinary
    refreshes and repairs spend no Production allowance even when a test

@@ -119,3 +119,19 @@ Deno.test('the bounded successful cache retains recently used keys and eventuall
   assert.equal(fetched.at(-1), 'fixture-0');
   assert.equal(fetched.length, 19);
 });
+
+Deno.test('an expired key cannot enter the successful cache and an invalid expiry stays retryable', async () => {
+  let now = 0;
+  const expirations = [1_700_000_000, 'invalid', null];
+  const lookup = createPlaidKeyLookup(kid =>
+    Promise.resolve({ ...key(kid), expired_at: expirations.shift() }), () => now);
+  assert.equal(await lookup('fixture', 'production'), null);
+  assert.equal(await lookup('fixture', 'production'), null);
+  assert.equal(expirations.length, 2);
+  now = 15_000;
+  await assert.rejects(lookup('fixture', 'production'), /unusable verification key/);
+  const active = await lookup('fixture', 'production');
+  assert.ok(active);
+  assert.strictEqual(await lookup('fixture', 'production'), active);
+  assert.equal(expirations.length, 0);
+});

@@ -909,7 +909,29 @@ test('leaving Bank connections during retry verification prevents sending the to
   assert.equal(store.read().phase, 'unconfirmed');
 });
 
-test('a different login, household, account access revision or expired Link cannot retry confirmation', async (t) => {
+test('the retry window starts at SDK success even if Link expires before the confirmation reply', async (t) => {
+  const initial = Date.now();
+  let now = initial;
+  t.mock.method(Date, 'now', () => now);
+  let sent = 0;
+  const view = await waitingForLiveConfirmation(async () => {
+    if (++sent === 1) now += 7_000;
+    throw awaitingConfirmation();
+  }, { linkLifetimeMs: 2_000 });
+  const { review, store } = view.exchangeReview();
+  assert.equal(review.phase, 'awaiting-confirmation');
+  now = initial + 119_999;
+  await view.connect().retryConfirmation(review, () => true);
+  assert.equal(sent, 2);
+  const last = store.read();
+  assert.equal(last.phase, 'awaiting-confirmation');
+  now = initial + 120_000;
+  assert.equal(await view.connect().retryConfirmation(last, () => true), null);
+  assert.equal(sent, 2, 'a later pending response cannot extend the original deadline');
+  assert.equal(store.read().phase, 'unconfirmed');
+});
+
+test('a different login, household, account access revision or expired retry cannot retry confirmation', async (t) => {
   const initial = Date.now();
   let now = initial;
   t.mock.method(Date, 'now', () => now);
@@ -918,7 +940,7 @@ test('a different login, household, account access revision or expired Link cann
     [(view) => view.change(session('different-login')), 10_000],
     [(view) => view.move('another-family'), 10_000],
     [(view) => view.reviseAccess(), 10_000],
-    [() => { now = initial + 10_001; }, 10_000],
+    [() => { now = initial + 120_001; }, 10_000],
     [() => { now = initial + 120_001; }, 300_000],
   ]) {
     now = initial;

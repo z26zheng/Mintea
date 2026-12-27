@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { home, otherHome, owner, outsider, rows, scenario } from './support/household.mjs';
+import { asUser, home, member, otherHome, owner, outsider, rows, scenario } from './support/household.mjs';
 
 const fingerprint = digit => digit.repeat(64);
 const paused = { phase: 'paused', claim_id: null };
@@ -14,12 +14,177 @@ const requestLink = async (db, session, user = owner, household = home) =>
 const confirmLink = async (db, link, token) =>
   (await rows(db, 'select confirm_plaid_pilot_link($1,$2) as ok', [fingerprint(link), fingerprint(token)]))[0].ok;
 
-async function bindLink(db, reservation, link, token) {
+async function bindLink(db, session, reservation, link, token, user = owner, household = home) {
   assert.ok(reservation);
-  assert.equal((await rows(db, "select register_plaid_pilot_link($1,$2,clock_timestamp() + interval '4 hours') as ok",
-    [reservation, fingerprint(link)]))[0].ok, true);
+  assert.equal((await rows(db, "select register_plaid_pilot_link($1,$2,clock_timestamp() + interval '4 hours',$3,$4,$5,'aal1') as ok",
+    [reservation, fingerprint(link), user, household, session]))[0].ok, true);
   if (token) assert.equal(await confirmLink(db, link, token), true);
 }
+
+// Move the fictional provider clock only in isolated scenarios. The installed
+// trigger intentionally rejects edits to an issued token's deadline.
+async function expireLink(db, reservation) {
+  await db.exec('alter table mintea_connect.link_starts disable trigger connect_keep_start');
+  try {
+    await db.query(`update mintea_connect.link_starts set expires_at = clock_timestamp() - interval '32 minutes'
+      where reservation_id = $1`, [reservation]);
+  } finally {
+    await db.exec('alter table mintea_connect.link_starts enable trigger connect_keep_start');
+  }
+}
+
+const settleLink = async (db, id, outcome = 'no_item', evidence = 'qa-absence-1') =>
+  (await rows(db, 'select mintea_connect.settle_incomplete_link($1,$2,$3) as settled', [id, outcome, evidence]))[0].settled;
+
+async function prepareLink(db, user = owner, household = home) {
+  const session = randomUUID();
+  await db.query("insert into auth.sessions (id,user_id,aal) values ($1,$2,'aal1')", [session, user]);
+  await db.query("update households set plaid_environment = 'production' where id = $1", [household]);
+  await db.query(`update mintea_plaid_pilot.policy set enabled = true, reader_id = $1, household_id = $2,
+    lifetime_limit = 10, household_lifetime_limit = 10`, [user, household]);
+  await db.query('insert into mintea_connect.policy (household_id) values ($1)', [household]);
+  await db.query(`insert into mintea_connect.provider_windows (household_id,starts_at,ends_at,carried_slots)
+    values ($1, now() - interval '28 days', now() + interval '1 day', 0)`, [household]);
+  await db.query('update mintea_connect.policy set enabled = true where household_id = $1', [household]);
+  const { reservation_id: id } = await requestLink(db, session, user, household);
+  const status = async (reader = user, current = session) =>
+    (await rows(db, "select read_plaid_exchange_status($1,$2,'production',$3,'aal1') as phase", [reader, household, current]))[0].phase;
+  const claim = async digit => (await rows(db, `select * from claim_plaid_pilot_exchange_v2($1,$2,$3,'production',$4,'aal1')`,
+    [user, household, fingerprint(digit), session]))[0];
+  return { id, session, status, claim };
+}
+
+test('Link release rechecks the original reader, membership and session after the provider call', () =>
+  scenario(async db => {
+    const { id, session, status } = await prepareLink(db);
+    const otherSession = randomUUID();
+    await db.query("insert into auth.sessions (id,user_id,aal) values ($1,$2,'aal1')", [otherSession, owner]);
+    const register = async current => (await rows(db, `select register_plaid_pilot_link($1,$2,
+      clock_timestamp() + interval '1 hour',$3,$4,$5,'aal1') as ok`, [id, fingerprint('4'), owner, home, current]))[0].ok;
+    assert.equal(await status(), 'none', 'an unregistered token has never reached the reader');
+    assert.equal(await register(otherSession), false, 'a parallel login cannot release the token');
+    await db.exec('begin');
+    try {
+      await db.query('update public.household_members set membership_token = gen_random_uuid() where user_id = $1', [owner]);
+      assert.equal(await register(session), false);
+    } finally {
+      await db.exec('rollback');
+    }
+    await db.query('delete from auth.sessions where id = $1', [session]);
+    assert.equal(await register(session), false);
+    await assert.rejects(status(), { code: '42501' });
+    assert.equal(await status(owner, otherSession), 'none');
+    assert.equal(await confirmLink(db, '4', 'b'), false);
+    assert.deepEqual(await rows(db, 'select starts,exchanges from mintea_connect.provider_windows'), [{ starts: 1, exchanges: 0 }]);
+  }));
+
+test('unexchanged Link protects its owner and household, with independent review after expiration', () =>
+  scenario(async db => {
+    const { id, session, status, claim } = await prepareLink(db, member);
+    const siblingSession = randomUUID();
+    await db.query("insert into auth.sessions (id,user_id,aal) values ($1,$2,'aal1')", [siblingSession, owner]);
+    const held = async (reader, household, whole = false) => (await rows(db,
+      'select mintea_plaid_escrow.has_open_exchange($1,$2,$3) as held', [reader, household, whole]))[0].held;
+    const exitBlockers = async () => asUser(db, member, async () =>
+      (await rows(db, 'select blockers from public.preview_family_exit($1)', [home]))[0].blockers);
+    const deletion = async () => (await rows(db, 'select public.preview_account_deletion($1) as result', [member]))[0].result;
+    assert.equal(await held(member, null), false);
+    assert.ok(!(await exitBlockers()).includes('banks'));
+    await bindLink(db, session, id, '6', undefined, member);
+    assert.equal(await status(), 'pending');
+    assert.equal(await status(owner, siblingSession), 'none');
+    assert.equal(await held(owner, home), false);
+    assert.equal(await held(member, null), true);
+    assert.equal(await held(member, otherHome), false);
+    assert.equal(await held(null, home, true), true);
+    assert.equal(await held(null, otherHome, true), false);
+    assert.ok((await exitBlockers()).includes('banks'));
+    assert.equal((await deletion()).blockedReason, 'bank-review');
+    await assert.rejects(db.query('delete from auth.users where id = $1', [member]), { code: '55000' });
+    await assert.rejects(db.query('delete from public.households where id = $1', [home]), { code: '55000' });
+    assert.equal(await confirmLink(db, '6', 'b'), true);
+    assert.equal(await settleLink(db, id), false, 'live authorization cannot be released early');
+    assert.equal(await status(), 'pending');
+    await assert.rejects(db.exec("update mintea_connect.link_starts set expires_at = now()"), { code: '23514' });
+    await expireLink(db, id);
+    assert.equal(await status(), 'uncertain');
+    assert.equal((await claim('b')).phase, 'paused');
+    assert.equal(await held(member, null), true, 'expiry by itself is not proof of removal');
+    await assert.rejects(settleLink(db, id, 'closed'), { code: '22023' });
+    await assert.rejects(settleLink(db, id, 'no_item', 'bad'), { code: '22023' });
+    for (const role of ['anon', 'authenticated', 'service_role']) {
+      await db.exec('set role ' + role);
+      try {
+        await assert.rejects(settleLink(db, id), { code: '42501' });
+      } finally {
+        await db.exec('reset role');
+      }
+    }
+    assert.equal(await settleLink(db, id, 'provider_removed'), true);
+    assert.equal(await settleLink(db, id, 'provider_removed'), true, 'exact replay is harmless');
+    assert.equal(await settleLink(db, id, 'no_item'), false);
+    assert.equal(await settleLink(db, id, 'provider_removed', 'different-case'), false);
+    await assert.rejects(db.exec('update mintea_connect.link_starts set settlement_digest = null'), { code: '23514' });
+    assert.equal(await confirmLink(db, '6', 'b'), false);
+    assert.equal((await claim('b')).phase, 'paused');
+    assert.equal(await status(), 'none');
+    assert.equal(await held(member, null), false);
+    assert.equal(await held(null, home, true), false);
+    assert.ok(!(await exitBlockers()).includes('banks'));
+    assert.equal((await deletion()).blockedReason, null);
+    assert.deepEqual(await rows(db, 'select starts,exchanges from mintea_connect.provider_windows'), [{ starts: 1, exchanges: 0 }]);
+    assert.deepEqual(await rows(db, 'select spent from mintea_plaid_pilot.policy'), [{ spent: 1 }]);
+  }));
+
+test('an automatic no-grant closure leaves possible Link authorization for separate review', () =>
+  scenario(async db => {
+    const { id, session, status, claim } = await prepareLink(db);
+    await bindLink(db, session, id, '2', 'a');
+    const grant = await claim('a');
+    assert.equal(grant.phase, 'exchange');
+    await expireLink(db, id);
+    assert.equal(await settleLink(db, id), false, 'never resolve an open lease via Link review');
+    assert.equal(await status(), 'pending');
+    assert.equal((await rows(db, "select close_plaid_exchange_without_grant($1,$2,$3,'not_dispatched') as ok",
+      [owner, fingerprint('a'), grant.claim_id]))[0].ok, true);
+    assert.equal(await status(), 'uncertain');
+    assert.equal(await settleLink(db, id), true);
+    assert.equal(await status(), 'none');
+    assert.deepEqual(await rows(db, 'select starts,exchanges from mintea_connect.provider_windows'), [{ starts: 1, exchanges: 1 }]);
+    assert.deepEqual(await rows(db, 'select spent from mintea_plaid_pilot.policy'), [{ spent: 2 }]);
+  }));
+
+test('closing an uncertain exchange with no grant still requires a separate check for the Link Item', () =>
+  scenario(async db => {
+    const { id, session, status, claim } = await prepareLink(db);
+    await bindLink(db, session, id, '4', 'b');
+    assert.equal((await claim('b')).phase, 'exchange');
+    await expireLink(db, id);
+    const [{ review_id: review }] = await rows(db, `update public.plaid_exchange_requests
+      set lease_expires_at = clock_timestamp() - interval '1 minute' returning review_id`);
+    assert.equal(await status(), 'uncertain');
+    assert.equal(await settleLink(db, id), false);
+    const [result] = await rows(db, `select mintea_plaid_escrow.resolve_reviewed_exchange(
+      $1,'operator_no_grant','production',null,'qa-exchange-only') as resolved`, [review]);
+    assert.equal(result.resolved, true);
+    assert.equal(await status(), 'uncertain', 'the exchange review cannot resolve the Link');
+    await assert.rejects(db.query('delete from auth.users where id = $1', [owner]), { code: '55000' });
+    assert.equal(await settleLink(db, id, 'no_item', 'qa-link-separately-reviewed'), true);
+    assert.equal(await status(), 'none');
+    assert.deepEqual(await rows(db, 'select spent from mintea_plaid_pilot.policy'), [{ spent: 2 }]);
+  }));
+
+test('a paused opt-in with no window can be retired after the empty household is deleted', () =>
+  scenario(async db => {
+    const disposable = randomUUID();
+    await db.query("insert into public.households (id,name) values ($1, 'Disposable')", [disposable]);
+    await db.query('insert into mintea_connect.policy (household_id) values ($1)', [disposable]);
+    const dispose = () => db.query('delete from mintea_connect.policy where household_id = $1', [disposable]);
+    await assert.rejects(dispose(), { code: '23514' });
+    await db.query('delete from public.households where id = $1', [disposable]);
+    await dispose();
+    assert.deepEqual(await rows(db, 'select * from mintea_connect.policy'), []);
+  }));
 
 test('Connect keeps no additional removal records for a household outside the pilot', () =>
   scenario(async db => {
@@ -96,7 +261,7 @@ test('Connect seats are an opt-in cap on fresh admissions while the pilot and es
     assert.equal(opened.admitted, true, 'one carried login leaves a seat for new Link');
     assert.ok(opened.dispatch_budget_ms > 0 && opened.reservation_id);
     assert.deepEqual(await exchange('8'), paused, 'an unregistered start cannot authorize a token');
-    await bindLink(db, opened.reservation_id, '7');
+    await bindLink(db, session, opened.reservation_id, '7');
     assert.deepEqual(await exchange('8'), pending, 'the worker can wait for a signed provider result');
     assert.equal(await confirmLink(db, '7', 'a'), true);
     assert.equal(await confirmLink(db, '7', 'a'), true, 'exact confirmation is idempotent');
@@ -207,12 +372,12 @@ test('Connect reserves room for each pending Link and cannot offer a third start
       await db.exec('rollback');
     }
     const first = await requestLink(db, session);
-    await bindLink(db, first.reservation_id, '4', 'a');
+    await bindLink(db, session, first.reservation_id, '4', 'a');
     assert.equal(await link(), false, 'three provider units cannot finance two complete logins');
     assert.deepEqual(await usage(), { starts: 1, exchanges: 0, spent: 1 });
     await db.exec('update mintea_plaid_pilot.policy set household_lifetime_limit = 4');
     const second = await requestLink(db, session);
-    await bindLink(db, second.reservation_id, '5');
+    await bindLink(db, session, second.reservation_id, '5');
     assert.equal(await confirmLink(db, '5', 'a'), false, 'one public token cannot confirm two different starts');
     assert.equal(await confirmLink(db, '5', 'b'), true);
     assert.equal(await link(), false);
@@ -251,7 +416,7 @@ test('fresh exchanges respect both the provider cutoff and the recovery lease, e
       values ($1, clock_timestamp() - interval '28 days', clock_timestamp() + interval '1 day', 1)`, [home]);
     await db.query('update mintea_connect.policy set enabled = true where household_id = $1', [home]);
     const started = await requestLink(db, session);
-    await bindLink(db, started.reservation_id, '4', 'b');
+    await bindLink(db, session, started.reservation_id, '4', 'b');
     // Simulate approaching the cutoff after the token and its result arrived.
     await db.exec(`alter table mintea_connect.provider_windows disable trigger connect_keep_provider_window;
       update mintea_connect.provider_windows set ends_at = clock_timestamp() + interval '45 seconds';
@@ -299,7 +464,7 @@ test('a post-cutoff removal cannot erase unreviewed carry before the successor w
     const claim = async digit => (await rows(db,
       "select phase from claim_plaid_pilot_exchange_v2($1,$2,$3,'production',$4,'aal1')", [owner, home, fingerprint(digit), session]))[0].phase;
     const started = await requestLink(db, session);
-    await bindLink(db, started.reservation_id, '3', '1');
+    await bindLink(db, session, started.reservation_id, '3', '1');
     const [granted] = await rows(db, "select * from claim_plaid_pilot_exchange_v2($1,$2,$3,'production',$4,'aal1')",
       [owner, home, fingerprint('1'), session]);
     assert.equal(granted.phase, 'exchange');
@@ -337,7 +502,7 @@ test('a closed provider window needs a reviewed successor and carries unsettled 
     await successor(1);
     assert.deepEqual(await claim('d'), paused, 'a token from before opt-in cannot consume a new seat');
     const started = await requestLink(db, session, outsider, otherHome);
-    await bindLink(db, started.reservation_id, '2', 'd');
+    await bindLink(db, session, started.reservation_id, '2', 'd', outsider, otherHome);
     assert.equal((await claim('d')).phase, 'exchange');
     assert.deepEqual(await claim('e'), paused);
   }));
@@ -356,7 +521,8 @@ test('registration, signed evidence and session eligibility must all agree on a 
     const first = await requestLink(db, session);
     const second = await requestLink(db, session);
     const register = async (key, reference, until) => (await rows(db, `select
-      register_plaid_pilot_link($1,$2,clock_timestamp() + $3::interval) as ok`, [key, reference, until]))[0].ok;
+      register_plaid_pilot_link($1,$2,clock_timestamp() + $3::interval,$4,$5,$6,'aal1') as ok`,
+      [key, reference, until, owner, home, session]))[0].ok;
     const claim = async digit => (await rows(db,
       "select phase, claim_id from claim_plaid_pilot_exchange_v2($1,$2,$3,'production',$4,'aal1')",
       [owner, home, fingerprint(digit), session]))[0];
@@ -426,7 +592,7 @@ test('an unmatched Link cannot roll over without review, then its fingerprints a
       values ($1, now() - interval '28 days', now() + interval '1 day', 0)`, [home]);
     await db.query('update mintea_connect.policy set enabled = true where household_id = $1', [home]);
     const opened = await requestLink(db, session);
-    await bindLink(db, opened.reservation_id, '4');
+    await bindLink(db, session, opened.reservation_id, '4');
     await assert.rejects(db.exec('update mintea_connect.provider_windows set reviewed_carry = 0'), { code: '23514' });
     await db.exec(`alter table mintea_connect.provider_windows disable trigger connect_keep_provider_window;
       update mintea_connect.provider_windows set ends_at = clock_timestamp() - interval '1 hour';
@@ -436,6 +602,11 @@ test('an unmatched Link cannot roll over without review, then its fingerprints a
     assert.equal(await confirmLink(db, '4', 'a'), false);
     await assert.rejects(successor(0), { code: '23514', message: /Reconcile/ });
     assert.equal((await rows(db, 'select count(*) as count from mintea_connect.link_starts'))[0].count, 1);
+    await assert.rejects(db.exec('update mintea_connect.provider_windows set reviewed_carry = 1'), { code: '23514' });
+    // A billing review cannot resolve an authorization. Simulate time after
+    // its Link and exchange windows before recording separate evidence.
+    await expireLink(db, opened.reservation_id);
+    assert.equal(await settleLink(db, opened.reservation_id), true);
     await db.exec('update mintea_connect.provider_windows set reviewed_carry = 1');
     assert.deepEqual(await rows(db, 'select * from mintea_connect.link_starts'), []);
     await assert.rejects(db.exec('update mintea_connect.provider_windows set reviewed_carry = 0'), { code: '23514' });
@@ -557,6 +728,7 @@ test('competing PostgREST requests cannot reserve the same Connect seat', {
     assert.equal(opened.admitted, true);
     assert.equal(data(await link()).admitted, false);
     assert.equal(data(await service.rpc('register_plaid_pilot_link', {
+      p_owner_id: reader.id, p_household_id: householdId, p_session_id: reader.session, p_aal: 'aal1',
       p_reservation_id: opened.reservation_id, p_link_fingerprint: fingerprint('5'),
       p_expires_at: new Date(Date.now() + 3600000).toISOString(),
     })), true);

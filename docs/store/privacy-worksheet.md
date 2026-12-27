@@ -94,9 +94,16 @@ number. For households enrolled in the separate Connect limit, window counts
 and removal evidence can also survive deletion. The latter contains a
 household identifier, derived bank connection reference, confirmation status
 and timestamp. Each Connect reservation also holds temporary one-way
-references to the initiating session, membership, Link and public token.
-The webhook verifies the raw signed result before matching it. Verify
-the references are removed at window review and the [Connect records
+references to the initiating reader, session, membership, Link and public
+token, along with Link expiry and any derived settlement evidence. The
+webhook verifies the raw signed result before matching it. An unresolved
+Link can delay deletion and the owner's Family departure. Verify [the
+independent resolution procedure](../PLAID_PILOT_BUDGET.md#resolve-an-interrupted-link).
+When confirmation is delayed, the app can keep the public token and phone
+label in memory for two minutes from bank sign-in completion for up to two
+manual retries under the same login. Check that an account switch, timeout
+or device lock prevents reuse and no retry secret reaches storage, app
+state logs or diagnostics. Verify the references are removed at window review and the [Connect records
 are removed after final settlement](../PLAID_PILOT_BUDGET.md#reconcile-a-window-and-dispose-of-records).
 Confirm retention, access, lawful purpose and final disposal
 before opt-in. Verify the [pilot controls](../PLAID_PILOT_BUDGET.md) during

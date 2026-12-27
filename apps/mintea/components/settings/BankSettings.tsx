@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { Fragment, useId, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { Platform, Pressable, Text, View } from 'react-native';
 import { useIsFocused, useNavigation, type Href } from 'expo-router';
 import { DisconnectBank } from './DisconnectBank';
@@ -35,6 +35,7 @@ import { settingsBankDisconnectKey } from './settingsMutations';
 
 const offlineDisconnect = new Error('Connect to the internet before disconnecting your bank.');
 const unconfirmedDisconnect = 'Could not confirm this disconnection. Check its current status before trying again.';
+const refreshBalanceNote = 'Balances may still show the last available amounts.';
 
 function LinkedBankAccounts({ item, fallback }: { item: BankConnection; fallback?: () => Text | null }) {
   const { client, sessionScope, isCurrentSession } = useAuth();
@@ -323,7 +324,11 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
               </View>
               <Button label={draft ? 'Resume phone draft' : 'Edit phone'} variant="ghost" onPress={() => setAction('phone')} />
             </View>
-            {health.action === 'import-statement' ? (
+            {health.action === 'reconnect' ? (
+              <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">
+                Reconnect keeps the same bank connection.
+              </Text>
+            ) : health.action === 'import-statement' ? (
               <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">
                 Choose the matching existing account and review the transactions before importing.
               </Text>
@@ -369,6 +374,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
   const checkingExchangeRef = useRef<typeof exchange>(undefined);
   const checkGeneration = useRef(0);
   const connectionsHeading = useRef<Text>(null);
+  const refreshBalanceNoteId = useId();
   const importButton = useRef<View>(null);
   const simplefinButton = useRef<View>(null);
   const openModal = useRouteModal();
@@ -549,11 +555,16 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
           </SettingsDisclosure>
         </Card>
       ) : null}
-      <View ref={topic === 'connections' && !bankTarget && !waitingForBankTarget ? targetRef : undefined} tabIndex={-1}
-        className="min-h-11 flex-row flex-wrap items-center justify-between gap-2">
-        <SettingsHeading ref={connectionsHeading}>Connections</SettingsHeading>
-        {canSync ? <Button label={refresh.refreshing ? 'Refreshing banks…' : 'Refresh banks'} variant="ghost"
-          onPress={refresh.refresh} disabled={busy || refresh.refreshing} /> : null}
+      <View ref={topic === 'connections' && !bankTarget && !waitingForBankTarget ? targetRef : undefined} tabIndex={-1}>
+        <View className="min-h-11 flex-row flex-wrap items-center justify-between gap-2">
+          <SettingsHeading ref={connectionsHeading}>Connections</SettingsHeading>
+          {canSync ? <Button label={refresh.refreshing ? 'Refreshing banks…' : 'Refresh banks'} variant="ghost"
+            describedBy={refreshBalanceNoteId} accessibilityHint={Platform.OS === 'web' ? undefined : refreshBalanceNote}
+            onPress={refresh.refresh} disabled={busy || refresh.refreshing} /> : null}
+        </View>
+        {canSync ? <Text nativeID={refreshBalanceNoteId} className="text-sm leading-5 text-ink-600 dark:text-ink-400">
+          {refreshBalanceNote}
+        </Text> : null}
       </View>
       {progress.isError ? <ErrorNotice message="Could not check pending bank disconnections." onRetry={() => void progress.refetch()} /> : null}
       {unavailableDraftIds.length ? (
@@ -599,9 +610,9 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
           {exchangeReview?.phase !== 'recovering' ? <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-600 dark:text-ink-300">
             {exchangeReview?.phase === 'exchanging' ? 'Mintea is checking the result with your bank.'
               : exchangeReview?.phase === 'saved' ? 'The bank connection was saved. Find it above, then use Refresh banks to import available accounts and activity.'
-                : awaitingConfirmation ? 'Plaid has not confirmed this connection yet. Keep Mintea open and retry here in a moment to finish the same connection.'
-                : pausedReview ? 'New live bank connections are paused. Check for this bank in your saved connections before adding or importing the same account.'
-                  : exchangeReview ? 'A bank connection may still finish after this check. Check the saved connections before reconnecting or importing the same account.'
+                : pausedReview ? 'New live bank connections are paused. This setup may still count toward a household connection limit. Check your saved connections before adding or importing the same account.'
+                : awaitingConfirmation ? 'Plaid has not confirmed this connection yet. Keep Mintea open and retry here to finish the same setup.'
+                  : exchangeReview ? 'Setup may still finish after this check. An unfinished setup may count toward a household connection limit. Review your saved connections before reconnecting or importing the same account.'
                     : checked?.status === 'none' ? 'This check found no evidence of an unfinished attempt. Look for the bank in your saved connections above.'
                       : 'If a bank connection was interrupted, check its latest status and review your saved connections.'}
           </Text> : null}

@@ -40,7 +40,7 @@ function providerRejectedKey(error: unknown): boolean {
 }
 
 export function createPlaidKeyLookup(
-  fetchKey: (keyId: string, environment: PlaidEnvironment) => Promise<JWK>,
+  fetchKey: (keyId: string, environment: PlaidEnvironment) => Promise<JWK & { expired_at?: unknown }>,
   now = () => performance.now(),
 ): PlaidKeyLookup {
   // This budget belongs to one Edge isolate and is independent per environment.
@@ -77,6 +77,15 @@ export function createPlaidKeyLookup(
         const jwk = await fetchKey(keyId, environment);
         if (jwk?.kid !== keyId || jwk.kty !== 'EC' || jwk.crv !== 'P-256') {
           throw new Error('Plaid returned an unusable verification key.');
+        }
+        // Plaid returns null for a current key. A timestamp records a
+        // revocation, not a future time at which the key may be refreshed.
+        if (jwk.expired_at != null) {
+          if (typeof jwk.expired_at !== 'number' || !Number.isSafeInteger(jwk.expired_at) || jwk.expired_at < 0) {
+            throw new Error('Plaid returned an unusable verification key.');
+          }
+          remember(budget.rejected, keyId, now() + REJECTION_CACHE_MS, REJECTION_CACHE_CAPACITY);
+          return null;
         }
         const key = await importJWK(jwk, 'ES256');
         remember(budget.keys, keyId, { key, expiresAt: now() + KEY_CACHE_MS }, KEY_CACHE_CAPACITY);

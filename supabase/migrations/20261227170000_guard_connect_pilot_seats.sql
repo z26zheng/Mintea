@@ -30,9 +30,14 @@ create table mintea_connect.link_starts (
   household_id uuid not null,
   starts_at timestamptz not null,
   scope_digest bytea not null check (octet_length(scope_digest) = 32),
+  owner_digest bytea not null check (octet_length(owner_digest) = 32),
+  expires_at timestamptz check (isfinite(expires_at)),
+  settlement_digest bytea check (octet_length(settlement_digest) = 32),
   link_digest bytea unique check (octet_length(link_digest) = 32),
   public_digest bytea unique check (octet_length(public_digest) = 32),
   claimed boolean not null default false,
+  check ((link_digest is null) = (expires_at is null)),
+  check (settlement_digest is null or link_digest is not null),
   check (public_digest is null or link_digest is not null),
   check (not claimed or public_digest is not null),
   foreign key (household_id, starts_at) references mintea_connect.provider_windows(household_id, starts_at)
@@ -71,8 +76,8 @@ begin
       and not exists (select 1 from mintea_plaid_pilot.policy where household_id = old.household_id and enabled)
       and not exists (select 1 from mintea_connect.provider_windows w where w.household_id = old.household_id
         and (w.ends_at > clock_timestamp() or w.reviewed_carry is null))
-      and (select w.reviewed_carry from mintea_connect.provider_windows w
-        where w.household_id = old.household_id order by w.starts_at desc limit 1) = 0
+      and coalesce((select w.reviewed_carry from mintea_connect.provider_windows w
+        where w.household_id = old.household_id order by w.starts_at desc limit 1), 0) = 0
       and not exists (select 1 from mintea_connect.link_starts where household_id = old.household_id)
       and mintea_connect.inventory_slots(old.household_id, clock_timestamp()) = 0 then
       return old;
@@ -192,6 +197,107 @@ returns bigint language sql stable set search_path = '' as $$
       and request.provider_item_id is null and request.local_item_id is null and request.closed_at is null);
 $$;
 
+-- A released Link can authorize a bank before the exchange RPC exists.
+-- Never expose a sibling's activity. Keep the parent-deletion check valid
+-- across sign-out, session revocation and access changes. Only the service
+-- reads the status and only after verifying the current identity.
+create function mintea_connect.open_link_status(
+  p_owner_id uuid, p_household_id uuid, p_whole_household boolean, p_starts_at timestamptz
+) returns text language sql stable set search_path = '' as $$
+  select case when count(*) = 0 then null
+    when bool_or(not l.claimed and l.expires_at + interval '30 minutes' > statement_timestamp())
+      then 'pending'
+    else 'uncertain' end
+  from mintea_connect.link_starts l
+  where l.link_digest is not null and l.settlement_digest is null
+    and (p_household_id is null or l.household_id = p_household_id)
+    and (p_starts_at is null or l.starts_at = p_starts_at)
+    and case when p_whole_household then p_household_id is not null
+      else l.owner_digest = sha256(convert_to(p_owner_id::text || l.household_id::text, 'UTF8')) end
+    and (not l.claimed or exists (
+      -- A lease can be closed without a grant, even by an operator.
+      -- That proves nothing about an Item created by Link itself. An open
+      -- exchange also keeps its reference until recovery or reconciliation.
+      select 1 from public.plaid_exchange_requests r where r.household_id = l.household_id
+        and r.environment = 'production' and r.token_fingerprint = encode(l.public_digest, 'hex')
+        and sha256(convert_to(r.owner_user_id::text || r.household_id::text, 'UTF8')) = l.owner_digest
+        and r.local_item_id is null and r.provider_item_id is null
+        and (r.closed_at is null or r.terminal_reason in ('not_dispatched','provider_rejected','operator_no_grant'))
+    ));
+$$;
+
+-- A provider statement about cost is not evidence of authorization removal.
+-- Only an operator with separate evidence of absence or removal may release
+-- this hold, after both the Link and public-token lifetimes plus a margin.
+-- Active exchange receipts, staged grants and known Items have their own
+-- cleanup protocol. Never accept an operator action here in their place.
+create function mintea_connect.settle_incomplete_link(
+  p_reservation_id uuid, p_outcome text, p_evidence_reference text
+) returns boolean language plpgsql set search_path = '' as $$
+declare
+  candidate mintea_connect.link_starts%rowtype;
+  evidence bytea;
+begin
+  if p_outcome is null or p_outcome not in ('no_item','provider_removed')
+    or p_evidence_reference is null or p_evidence_reference !~ '^[A-Za-z0-9._-]{6,96}$' then
+    raise exception 'Review the exact provider outcome and evidence reference' using errcode = '22023';
+  end if;
+  select * into candidate from mintea_connect.link_starts l
+    where l.reservation_id = p_reservation_id and l.link_digest is not null for update;
+  if not found or candidate.expires_at + interval '31 minutes' > clock_timestamp() then return false; end if;
+  evidence := sha256(convert_to(p_reservation_id::text || ':' || p_outcome || ':' || p_evidence_reference, 'UTF8'));
+  if candidate.settlement_digest is not null then return candidate.settlement_digest = evidence; end if;
+  if candidate.claimed and not exists (
+    select 1 from public.plaid_exchange_requests r where r.household_id = candidate.household_id
+      and r.environment = 'production' and r.token_fingerprint = encode(candidate.public_digest, 'hex')
+      and sha256(convert_to(r.owner_user_id::text || r.household_id::text, 'UTF8')) = candidate.owner_digest
+      and r.closed_at is not null and r.terminal_reason in ('not_dispatched','provider_rejected','operator_no_grant')
+      and r.local_item_id is null and r.provider_item_id is null and r.provider_access_token is null
+  ) then return false; end if;
+  update mintea_connect.link_starts set settlement_digest = evidence where reservation_id = p_reservation_id;
+  return found;
+end;
+$$;
+
+create or replace function public.read_plaid_exchange_status(
+  p_owner_id uuid, p_household_id uuid, p_environment text, p_session_id uuid, p_aal text
+) returns text language plpgsql stable security definer set search_path = '' as $$
+declare
+  outcome text;
+begin
+  select (
+    select case
+      when bool_or(r.closed_at is null and (r.provider_item_id is not null or r.lease_expires_at > statement_timestamp()))
+        then 'pending'
+      when bool_or(r.closed_at is null) then 'uncertain'
+      else 'none'
+    end
+    from public.plaid_exchange_requests r where r.owner_user_id = p.id and r.household_id = h.id
+      and r.environment = h.plaid_environment::text and r.local_item_id is null
+  ) into outcome from public.profiles p
+  join public.households h on h.id = p.household_id
+  join public.household_members m on m.user_id = p.id and m.household_id = h.id
+  join auth.sessions s on s.id = p_session_id and s.user_id = p.id
+  where p.id = p_owner_id and h.id = p_household_id and h.plaid_environment::text = p_environment
+    and p_aal in ('aal1', 'aal2') and (p_aal <> 'aal2' or s.aal::text = 'aal2')
+    and coalesce((to_jsonb(s)->>'not_after')::timestamptz > statement_timestamp(), true)
+    and public.financial_mfa_authorized_for_session(p_owner_id, p_session_id, p_aal) is true;
+  if not found then raise exception 'Could not verify the bank connection scope' using errcode = '42501'; end if;
+  if outcome = 'none' and p_environment = 'production' then
+    outcome := coalesce(mintea_connect.open_link_status(p_owner_id, p_household_id, false, null), 'none');
+  end if;
+  return outcome;
+end;
+$$;
+
+create or replace function mintea_plaid_escrow.has_open_exchange(p_owner_id uuid, p_household_id uuid, p_whole_household boolean)
+returns boolean language sql set search_path = '' as $$
+  select exists (select 1 from public.plaid_exchange_requests r where r.closed_at is null and r.local_item_id is null
+    and (p_household_id is null or r.household_id = p_household_id)
+    and case when p_whole_household then p_household_id is not null else r.owner_user_id = p_owner_id end)
+    or mintea_connect.open_link_status(p_owner_id, p_household_id, p_whole_household, null) is not null;
+$$;
+
 create function mintea_connect.keep_provider_window()
 returns trigger language plpgsql set search_path = '' as $$
 declare
@@ -224,6 +330,7 @@ begin
     end if;
     if new.reviewed_carry is not null and (
       old.ends_at > clock_timestamp() or new.reviewed_carry < mintea_connect.inventory_slots(old.household_id, old.ends_at)
+      or mintea_connect.open_link_status(null, old.household_id, true, old.starts_at) is not null
       or (new.carried_slots, new.starts, new.exchanges) is distinct from (old.carried_slots, old.starts, old.exchanges)
     ) then
       raise exception 'Review provider liabilities only after the Connect cutoff' using errcode = '23514';
@@ -261,12 +368,20 @@ begin
       where w.household_id = old.household_id and w.starts_at = old.starts_at and w.reviewed_carry is not null) then
     return old;
   end if;
-  if tg_op = 'UPDATE' and (new.reservation_id, new.household_id, new.starts_at, new.scope_digest)
-      is not distinct from (old.reservation_id, old.household_id, old.starts_at, old.scope_digest)
-    and (old.link_digest is null or old.link_digest = new.link_digest)
-    and (old.public_digest is null or old.public_digest = new.public_digest)
-    and not old.claimed then
-    return new;
+  if tg_op = 'UPDATE' and (new.reservation_id, new.household_id, new.starts_at, new.scope_digest, new.owner_digest)
+      is not distinct from (old.reservation_id, old.household_id, old.starts_at, old.scope_digest, old.owner_digest)
+    and old.settlement_digest is null then
+    if new.settlement_digest is not null then
+      if old.expires_at + interval '31 minutes' <= clock_timestamp()
+        and (new.link_digest, new.public_digest, new.expires_at, new.claimed)
+          is not distinct from (old.link_digest, old.public_digest, old.expires_at, old.claimed) then
+        return new;
+      end if;
+    elsif not old.claimed and
+      (old.link_digest is null or (old.link_digest = new.link_digest and old.expires_at = new.expires_at))
+      and (old.public_digest is null or old.public_digest = new.public_digest) then
+      return new;
+    end if;
   end if;
   raise exception 'An active Connect reservation cannot be replaced' using errcode = '23514';
 end;
@@ -289,6 +404,7 @@ declare
   occupied bigint;
   current_scope bytea;
   reservation uuid;
+  exchange_cutoff timestamptz;
   pending boolean;
   budget_ms bigint;
 begin
@@ -345,14 +461,16 @@ begin
   elsif p_action = 'exchange' then
     -- The public token alone is not evidence of a reservation. Only a
     -- matching result from the verified webhook can authorize a new lease.
-    select l.reservation_id into reservation from mintea_connect.link_starts l
+    select l.reservation_id, l.expires_at + interval '30 minutes' into reservation, exchange_cutoff
+      from mintea_connect.link_starts l
       where l.household_id = p_household_id and l.starts_at = allowance.starts_at
         and l.scope_digest = current_scope and l.public_digest = decode(p_fingerprint, 'hex')
-        and not l.claimed for update;
+        and not l.claimed and l.settlement_digest is null for update;
     if not found then
       select exists (select 1 from mintea_connect.link_starts l
         where l.household_id = p_household_id and l.starts_at = allowance.starts_at
-          and l.scope_digest = current_scope and l.link_digest is not null and l.public_digest is null)
+          and l.scope_digest = current_scope and l.link_digest is not null and l.public_digest is null
+          and l.settlement_digest is null and l.expires_at + interval '30 minutes' > clock_timestamp())
         into pending;
       return query select false, null::bigint, null::uuid, pending;
       return;
@@ -364,7 +482,8 @@ begin
 
   -- Leave 30 seconds for dispatch, four hours for standard Link and
   -- another 30 minutes plus margin for exchanging the public token.
-  budget_ms := floor(extract(epoch from (allowance.ends_at - clock_timestamp() - interval '30 seconds'
+  -- LEAST ignores the null public token cutoff on a fresh Link.
+  budget_ms := floor(extract(epoch from (least(allowance.ends_at, exchange_cutoff) - clock_timestamp() - interval '30 seconds'
     - case when p_action = 'link' then interval '4 hours 31 minutes' else interval '0' end)) * 1000);
   if budget_ms <= 0 then return query select false, null::bigint, null::uuid, false; return; end if;
   if p_action = 'exchange' then
@@ -373,8 +492,9 @@ begin
       where household_id = p_household_id and starts_at = allowance.starts_at;
   else
     reservation := gen_random_uuid();
-    insert into mintea_connect.link_starts (reservation_id, household_id, starts_at, scope_digest)
-      values (reservation, p_household_id, allowance.starts_at, current_scope);
+    insert into mintea_connect.link_starts (reservation_id, household_id, starts_at, scope_digest, owner_digest)
+      values (reservation, p_household_id, allowance.starts_at, current_scope,
+        sha256(convert_to(p_owner_id::text || p_household_id::text, 'UTF8')));
     update mintea_connect.provider_windows set starts = starts + 1
       where household_id = p_household_id and starts_at = allowance.starts_at;
   end if;
@@ -386,7 +506,8 @@ revoke all on all functions in schema mintea_connect from public, anon, authenti
 -- The issuing worker records a one-way reference before it releases the
 -- token. A lost response never frees the slot or redirects it to another Link.
 create function public.register_plaid_pilot_link(
-  p_reservation_id uuid, p_link_fingerprint text, p_expires_at timestamptz
+  p_reservation_id uuid, p_link_fingerprint text, p_expires_at timestamptz,
+  p_owner_id uuid, p_household_id uuid, p_session_id uuid, p_aal text
 ) returns boolean language plpgsql security definer set search_path = '' as $$
 declare
   issued bytea;
@@ -395,16 +516,26 @@ declare
 begin
   if p_link_fingerprint is null or p_link_fingerprint !~ '^[a-f0-9]{64}$'
     or p_expires_at is null or not isfinite(p_expires_at) then return false; end if;
+  -- The provider call ran after admission. Take the deletion and membership
+  -- locks again before releasing anything to the user. An unregistered
+  -- start cannot be handed to a deleted or changed reader.
+  if not public.plaid_exchange_scope_is_current(p_owner_id, p_household_id, 'production', p_session_id, p_aal) then
+    return false;
+  end if;
   issued := decode(p_link_fingerprint, 'hex');
   select w.ends_at, l.link_digest into cutoff, previous from mintea_connect.link_starts l
     join mintea_connect.provider_windows w using (household_id, starts_at)
     join mintea_connect.policy p using (household_id)
+    join public.household_members m on m.household_id = l.household_id and m.user_id = p_owner_id
     where l.reservation_id = p_reservation_id and p.enabled and not l.claimed
-      and w.reviewed_carry is null for update of l;
+      and l.household_id = p_household_id and l.settlement_digest is null
+      and l.owner_digest = sha256(convert_to(p_owner_id::text || p_household_id::text, 'UTF8'))
+      and l.scope_digest = sha256(convert_to(p_owner_id::text || p_session_id::text || m.membership_token::text, 'UTF8'))
+      and w.reviewed_carry is null for update of w, l;
   if not found or p_expires_at <= clock_timestamp() or p_expires_at > clock_timestamp() + interval '4 hours 30 seconds'
     or p_expires_at > cutoff - interval '30 minutes 30 seconds' then return false; end if;
   if previous is not null then return previous = issued; end if;
-  update mintea_connect.link_starts set link_digest = issued where reservation_id = p_reservation_id;
+  update mintea_connect.link_starts set link_digest = issued, expires_at = p_expires_at where reservation_id = p_reservation_id;
   return found;
 exception when unique_violation then return false;
 end;
@@ -425,7 +556,8 @@ begin
   select l.reservation_id, l.public_digest into target, previous from mintea_connect.link_starts l
     join mintea_connect.provider_windows w using (household_id, starts_at)
     where l.link_digest = decode(p_link_fingerprint, 'hex') and w.reviewed_carry is null
-      and w.ends_at > clock_timestamp() for update of l;
+      and w.ends_at > clock_timestamp() and l.settlement_digest is null
+      and l.expires_at + interval '30 minutes' > clock_timestamp() for update of l;
   if not found then return false; end if;
   if previous is not null then return previous = result; end if;
   update mintea_connect.link_starts set public_digest = result where reservation_id = target;
@@ -587,10 +719,10 @@ end;
 $$;
 
 revoke all on all functions in schema mintea_plaid_pilot from public, anon, authenticated, service_role;
-revoke all on function public.register_plaid_pilot_link(uuid,text,timestamptz),
+revoke all on function public.register_plaid_pilot_link(uuid,text,timestamptz,uuid,uuid,uuid,text),
   public.confirm_plaid_pilot_link(text,text), public.claim_plaid_pilot_link_v2(uuid,uuid,uuid,text),
   public.claim_plaid_pilot_exchange_v2(uuid,uuid,text,text,uuid,text) from public, anon, authenticated, service_role;
-grant execute on function public.register_plaid_pilot_link(uuid,text,timestamptz),
+grant execute on function public.register_plaid_pilot_link(uuid,text,timestamptz,uuid,uuid,uuid,text),
   public.confirm_plaid_pilot_link(text,text), public.claim_plaid_pilot_link_v2(uuid,uuid,uuid,text),
   public.claim_plaid_pilot_exchange_v2(uuid,uuid,text,text,uuid,text) to service_role;
 
