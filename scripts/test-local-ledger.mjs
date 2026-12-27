@@ -109,6 +109,33 @@ const fixtureSql = `
     from public, anon, authenticated;
   grant execute on function public.qa_capture_visibility_lock_state() to service_role;
 
+  -- Hold the real production reservation after its counter write and before
+  -- commit, reusing the fixture gate that exposes PostgreSQL row lock waits.
+  create trigger qa_pause_plaid_balance_reservation after insert or update on mintea_plaid_balance.service_usage
+    for each row execute function public.qa_pause_capture_visibility_change();
+
+  create function public.qa_set_plaid_balance_policy(p_enabled boolean, p_household_limit integer, p_service_limit integer)
+  returns void language sql security definer set search_path = '' as $$
+    update mintea_plaid_balance.policy set enabled = p_enabled,
+      household_monthly_limit = p_household_limit, service_monthly_limit = p_service_limit where singleton;
+  $$;
+
+  create function public.qa_plaid_balance_usage(p_household_id uuid) returns jsonb
+  language sql stable security definer set search_path = '' as $$
+    with current_month as (select date_trunc('month', now() at time zone 'UTC')::date as month_start)
+    select jsonb_build_object('month', current_month.month_start, 'service', coalesce(service.requests, 0),
+      'household', coalesce(household.requests, 0))
+    from current_month
+    left join mintea_plaid_balance.service_usage service using (month_start)
+    left join mintea_plaid_balance.household_usage household
+      on household.month_start = current_month.month_start and household.household_id = p_household_id;
+  $$;
+
+  revoke all on function public.qa_set_plaid_balance_policy(boolean,integer,integer), public.qa_plaid_balance_usage(uuid)
+    from public, anon, authenticated, service_role;
+  grant execute on function public.qa_set_plaid_balance_policy(boolean,integer,integer), public.qa_plaid_balance_usage(uuid)
+    to service_role;
+
   create trigger qa_pause_final_bill_cancellation after update of cancellation_effective_date on public.recurring_bill_plans
     for each row when (old.cancellation_effective_date is distinct from new.cancellation_effective_date)
     execute function public.qa_pause_capture_visibility_change();
@@ -2371,6 +2398,137 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
     setGate: setVisibilityGate, waitForLock: waitForVisibilityLock });
   await checkSubscriptionRates({ client, readers, service, householdId, account, expense, shareAccount, loseReply,
     setGate: setVisibilityGate, waitForLock: waitForVisibilityLock, signal });
+  await checkPlaidBalanceCosts({ client, readers, service, householdId, outsiderHome,
+    setGate: setVisibilityGate, waitForLock: waitForVisibilityLock, signal });
+}
+
+async function checkPlaidBalanceCosts({ client, readers, service, householdId, outsiderHome, setGate, waitForLock, signal }) {
+  const claimRpc = 'claim_plaid_production_balance';
+  const rpc = (name, args) => service.rpc(name, args).abortSignal(signal);
+  const readUsage = (home) => rpc('qa_plaid_balance_usage', { p_household_id: home }).then(resultData);
+  const setPolicy = (enabled, householdLimit, serviceLimit) => rpc('qa_set_plaid_balance_policy', {
+    p_enabled: enabled, p_household_limit: householdLimit, p_service_limit: serviceLimit,
+  }).then(resultData);
+  async function bank(home, reader, identifier) {
+    // These disposable Items have no provider credentials. Their stored
+    // production label exercises the same claim a worker would have to use.
+    const { id } = resultData(await service.from('plaid_items').insert({
+      household_id: home, owner_user_id: reader.id, plaid_environment: 'production', plaid_item_id: identifier,
+    }).select('id').single().abortSignal(signal));
+    const account = resultData(await service.from('accounts').insert({
+      household_id: home, owner_user_id: reader.id, plaid_item_id: id, plaid_account_id: identifier,
+      name: 'Fictional balance cost account', currency: 'USD', type: 'depository', is_asset: true,
+      is_manual: false, visibility: 'private', current_balance_cents: 1000,
+    }).select('id').single().abortSignal(signal));
+    return { id, home, accountId: account.id, identifier };
+  }
+  const [first, second, foreign, unused] = await Promise.all([
+    bank(householdId, readers.owner, 'fictional-balance-budget-first'),
+    bank(householdId, readers.member, 'fictional-balance-budget-second'),
+    bank(outsiderHome, readers.outsider, 'fictional-balance-budget-other'),
+    bank(outsiderHome, readers.outsider, 'fictional-balance-budget-unused'),
+  ]);
+  const scope = (item, home = item.home) => ({ p_item_id: item.id, p_household_id: home });
+  function reserve(item, { home = item.home, lost } = {}) {
+    const request = rpc(claimRpc, scope(item, home)).single();
+    if (lost) request.fetch = lost.adapt(request.fetch);
+    return request.then((result) => result);
+  }
+  const cachedOnly = { started_at: null, expires_at: null, cached_only: true };
+  const skipped = { ...cachedOnly, cached_only: false };
+  const beforeRun = new Date();
+  const untilNextMonth = Date.UTC(beforeRun.getUTCFullYear(), beforeRun.getUTCMonth() + 1, 1) - beforeRun.valueOf();
+  // Leave room for both races outside the production month-end dispatch fence.
+  if (untilNextMonth < 45_000) await sleep(untilNextMonth, undefined, { signal });
+  const month = new Date().toISOString().slice(0, 7) + '-01';
+  const assertUsage = async (home, serviceCount, householdCount) => {
+    assert.deepEqual(await readUsage(home), { month, service: serviceCount, household: householdCount });
+  };
+
+  assert.deepEqual(resultData(await reserve(first)), cachedOnly);
+  assert.equal(resultData(await rpc('begin_plaid_balance_observation', { ...scope(first), p_realtime: true })), null);
+  await assertUsage(householdId, 0, 0);
+  await setPolicy(true, 1, 2);
+
+  async function compete(start, contender) {
+    await setGate(true);
+    const original = start();
+    let competing;
+    try {
+      await waitForLock('held', 'The balance reservation did not hold its uncommitted usage row');
+      competing = contender();
+      await waitForLock('rowBlocked', 'The competing balance reservation did not wait in another database session');
+    } finally {
+      if (!signal.aborted) await setGate(false);
+    }
+    return Promise.all([original, competing]);
+  }
+  // Two Items in the same household compete for its final slot. A row wait
+  // on the advisory lock holder proves the requests use distinct sessions.
+  const lost = loseReply(claimRpc);
+  const [withheld, sameHousehold] = await compete(() => reserve(first, { lost }), () => reserve(second));
+  assert.match(withheld.error?.message ?? '', /Simulated lost reply/);
+  assert.equal(lost.committed, true);
+  assert.deepEqual(resultData(sameHousehold), cachedOnly);
+  assert.deepEqual(resultData(await reserve(first)), cachedOnly);
+  await assertUsage(householdId, 1, 1);
+  await assertUsage(outsiderHome, 1, 0);
+
+  // Both households now have room, but the existing service count leaves
+  // one global slot. Raising the household limit preserves the used slot.
+  await setPolicy(true, 2, 2);
+  const wrongHousehold = resultData(await reserve(first, { home: outsiderHome }));
+  assert.deepEqual(wrongHousehold, skipped);
+  assert.deepEqual(resultData(await reserve({ id: randomUUID(), home: outsiderHome })), wrongHousehold);
+  const [otherHousehold, serviceLimit] = await compete(() => reserve(foreign), () => reserve(second));
+  const granted = resultData(otherHousehold);
+  assert.deepEqual(Object.keys(granted).sort(), ['cached_only', 'expires_at', 'started_at']);
+  assert.equal(granted.cached_only, false);
+  assert.equal(new Date(granted.started_at).toISOString().slice(0, 7) + '-01', month);
+  assert.ok(Date.parse(granted.expires_at) > Date.parse(granted.started_at));
+  assert.deepEqual(resultData(serviceLimit), cachedOnly);
+  assert.deepEqual(resultData(await reserve(unused)), cachedOnly);
+
+  // Leave room in both budgets so only the disabled policy blocks this claim.
+  // The cached write must leave the real-time timestamp and usage unchanged.
+  await setPolicy(false, 2, 3);
+  assert.deepEqual(resultData(await reserve(unused)), cachedOnly);
+  const startedAt = resultData(await rpc('begin_plaid_balance_observation', { ...scope(unused), p_realtime: false }));
+  assert.ok(startedAt);
+  assert.deepEqual(resultData(await rpc('apply_plaid_balance_observation', {
+    ...scope(unused), p_realtime: false, p_started_at: startedAt,
+    p_accounts: [{ plaid_account_id: unused.identifier, currency: 'USD', current_cents: 1234 }],
+  }).single()), { applied: true, accounts_updated: 1 });
+
+  const outsider = client(readers.outsider);
+  const owner = client(readers.owner);
+  const readBalance = (reader) => reader.from('accounts').select('current_balance_cents').eq('id', unused.accountId)
+    .abortSignal(signal).then(resultData);
+  assert.deepEqual(await readBalance(outsider), [{ current_balance_cents: 1234 }]);
+  assert.deepEqual(await readBalance(owner), []);
+  for (const reader of [client(), owner, outsider]) {
+    for (const item of [first, foreign]) {
+      const denied = await reader.rpc(claimRpc, scope(item)).abortSignal(signal);
+      assert.equal(denied.error?.code, '42501');
+      assert.equal(denied.data, null);
+    }
+    const privateUsage = await reader.schema('mintea_plaid_balance').from('household_usage').select('*').abortSignal(signal);
+    assert.equal(privateUsage.error?.code, 'PGRST106');
+    assert.equal(privateUsage.data, null);
+    const fixtureUsage = await reader.rpc('qa_plaid_balance_usage', { p_household_id: householdId }).abortSignal(signal);
+    assert.equal(fixtureUsage.error?.code, '42501');
+    assert.equal(fixtureUsage.data, null);
+  }
+  const visible = (reader) => reader.rpc('get_visible_bank_connections').abortSignal(signal).then(resultData);
+  const ownerConnections = await visible(owner);
+  assert.ok(ownerConnections.some(({ id }) => id === first.id));
+  assert.ok(!ownerConnections.some(({ id }) => id === unused.id));
+  const cachedConnection = (await visible(outsider)).find(({ id }) => id === unused.id);
+  assert.ok(cachedConnection);
+  assert.equal(cachedConnection.last_balance_refreshed_at, null);
+  await assertUsage(householdId, 2, 1);
+  await assertUsage(outsiderHome, 2, 1);
+  console.log('Passed competing Plaid balance reservations across two database sessions, both UTC caps, a lost reply, cached observations, and household isolation.');
 }
 
 function assistedBillConfirmationFixtureSql() {
