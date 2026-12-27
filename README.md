@@ -24,8 +24,8 @@ needed before a paid pilot. The current app has no checkout.
 
 ## What the development candidate includes
 
-The current development candidate requires schema contract `20261227100000`
-after 291 migrations and the matching Edge revision before publication.
+Before publication, verify the [current schema contract and migration counts](docs/RELEASE.md)
+and the matching Edge revision.
 The [Activity search migration](supabase/migrations/20261225060000_find_activity_by_words.sql)
 uses PostgreSQL 17's built-in Unicode support. Hosted verification,
 physical-device checks and signed store distribution are pending.
@@ -325,7 +325,7 @@ every connected account. The following Deno functions handle the bank connection
 |---|---|
 | `plaid-link-token` | Creates the Link token (and update-mode tokens for re-auth) |
 | `plaid-exchange` | Exchanges the public token, stages the grant, saves the connection and handles reviewed recovery. A normal Link success also attempts initial sync. |
-| `plaid-sync` | `/transactions/sync` plus cooldown-guarded real-time balances |
+| `plaid-sync` | Syncs transactions and reads cached Production balances. Supports live Sandbox balances. |
 | `plaid-webhook` | Syncs transactions and free cached balance snapshots |
 | `plaid-remove` | Disconnects an Item |
 
@@ -337,9 +337,10 @@ requires a specific reader, household and server allowance. The legacy hosted
 workers predate these safeguards. [Check the installation](docs/RELEASE.md#inspect-the-deployed-integrations)
 before relying on them.
 
-Plaid's real-time `/accounts/balance/get` endpoint is isolated to authenticated
-user refreshes. The candidate defaults to cached production balances. Enabling
-paid requests requires [household and service caps](docs/PLAID_BALANCE_COSTS.md)
+Ordinary refreshes use cached Production balances, including for a single
+bank. Reconnecting checks consent and syncs activity. The free client has
+no live Production balance action. A future request needs specific user
+confirmation and [household and service caps](docs/PLAID_BALANCE_COSTS.md)
 in addition to the per-Item hourly limit.
 Transaction webhooks use the free cached `/accounts/get` endpoint instead, preserving
 automatic balance history without turning Plaid's background polling into per-request

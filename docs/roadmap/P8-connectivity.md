@@ -910,17 +910,21 @@ next retry continues the import without repeating consent verification.
 
 ## When some balances stay the same
 
-**Refresh accounts** and **Refresh banks** can request real-time Plaid
-balances once per connection per hour. Transaction history can update
-independently. Mintea records a zero balance when the bank returns zero
+**Refresh accounts** and **Refresh banks** read the latest available
+Production balances from Plaid’s cache. Check the bank for a current
+amount. Reconnecting verifies access and refreshes transactions. Neither
+action spends a live Production request. Sandbox supports a live balance
+read once per connection per hour.
+
+Transaction history can update independently. Mintea records a zero balance when the bank returns zero
 in the account currency. Missing amounts, omitted accounts and mismatched
 currencies keep their previous amounts and observation dates.
 
-A warning distinguishes a partial update from a response with no usable
+A live balance warning distinguishes a partial update from a response with no usable
 balances. If a retry only encounters the hourly limit, the warning stays
 visible and the immediate retry action goes away. A later complete refresh
-clears it. The date in Settings indicates when at least one balance on
-that connection refreshed. Check the individual account’s balance history
+clears it. The real-time date in Settings indicates when at least one balance on
+that connection refreshed in real time. Check the individual account’s balance history
 before relying on a specific amount.
 
 [Release checks](../RELEASE.md#partial-balance-refreshes)

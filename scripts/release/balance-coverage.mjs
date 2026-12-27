@@ -3,6 +3,9 @@ const coverageMigration = '20261225134000_retain_plaid_balance_coverage_loss.sql
 const costRelease = '20261227070000';
 const costMigration = `${costRelease}_limit_paid_plaid_balances.sql`;
 const costApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${costRelease}')`;
+const cachedCoverageRelease = '20261227110000';
+const cachedCoverageMigration = `${cachedCoverageRelease}_record_cached_plaid_balance_coverage.sql`;
+const cachedCoverageApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${cachedCoverageRelease}')`;
 const costSchema = 'mintea_plaid_balance';
 export const propertyEstimateRelease = '20261227100000';
 const itemScope = [['p_item_id', 'uuid'], ['p_household_id', 'uuid']];
@@ -31,6 +34,8 @@ const productionFunctions = [
     [['started_at', 'timestamptz'], ['expires_at', 'timestamptz'], ['cached_only', 'boolean']]],
   [...beginObservation, 'owner', costSchema],
 ];
+const cachedReceiptFunction = ['apply_plaid_cached_balance_observation', cachedCoverageMigration, [...itemArgs, accountsArg],
+  [...savedResult, ['accounts_expected', 'integer'], ['cached_unsupported', 'boolean']]];
 
 const array = (values) => `array[${values.map((value) => `'${value}'`).join(', ')}]`;
 
@@ -44,9 +49,12 @@ function verifyFunctions(functions, migrationDigest) {
     const modes = returnsTable ? array([...inputs.map(() => 'i'), ...result.map(() => 't')]) : 'null';
     const returnType = returnsTable ? 'record' : result;
     const originalDigest = `'${migrationDigest(migration, name)}'`;
-    const digest = name === 'begin_plaid_balance_observation' && schema === 'public'
-      ? `case when ${costApplied} then '${migrationDigest(costMigration, name)}' else ${originalDigest} end`
-      : originalDigest;
+    let digest = originalDigest;
+    if (name === 'begin_plaid_balance_observation' && schema === 'public') {
+      digest = `case when ${costApplied} then '${migrationDigest(costMigration, name)}' else ${originalDigest} end`;
+    } else if (name === 'apply_plaid_balance_observation' || name === 'get_visible_bank_connections') {
+      digest = `case when ${cachedCoverageApplied} then '${migrationDigest(cachedCoverageMigration, name)}' else ${originalDigest} end`;
+    }
     return `('${signature}', ${names}, ${types}::regtype[], ${modes}::pg_catalog."char"[],
         '${returnType}'::regtype, ${returnsTable}, ${digest}, ${access === 'reader'}, ${access === 'worker'})`;
   }).join(',\n      ');
@@ -90,7 +98,9 @@ export function balanceCoverageGuard(migrationDigest) {
   exists (select 1 from supabase_migrations.schema_migrations where version = '20261225084000')
   and exists (select 1 from supabase_migrations.schema_migrations where version = '20261225134000')
   and (split_part(public.mintea_release_version(), '@', 1) < '${costRelease}' or ${costApplied})
+  and (split_part(public.mintea_release_version(), '@', 1) < '${cachedCoverageRelease}' or ${cachedCoverageApplied})
   and ${verifyFunctions(observationFunctions, migrationDigest)}
+  and (not ${cachedCoverageApplied} or ${verifyFunctions([cachedReceiptFunction], migrationDigest)})
   and exists (
     select 1 from pg_catalog.pg_class item
     join pg_catalog.pg_attribute coverage on coverage.attrelid = item.oid

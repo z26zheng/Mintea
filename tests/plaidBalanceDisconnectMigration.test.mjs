@@ -72,6 +72,9 @@ const write = async (db, started, realtime, payload, atItem = item) =>
 const writeCovered = async (db, started, payload, atItem = item) =>
   (await rows(db, 'select * from apply_plaid_realtime_balance_observation($1,$2,$3,$4::jsonb)',
     [atItem, household, started, JSON.stringify(payload)]))[0];
+const writeCached = async (db, started, payload) =>
+  (await rows(db, 'select * from apply_plaid_cached_balance_observation($1,$2,$3,$4::jsonb)',
+    [item, household, started, JSON.stringify(payload)]))[0];
 const amounts = (db) => rows(db, 'select id,current_balance_cents from accounts order by id');
 const quote = (plaid_account_id, current_cents, currency = 'USD', available_cents = null, limit_cents = null) =>
   ({ plaid_account_id, current_cents, currency, available_cents, limit_cents });
@@ -332,6 +335,39 @@ test('paid coverage includes an unsaved hidden account and retains the receipt a
   assert.deepEqual(await write(db, fresh, true, batch), { applied: true, accounts_updated: 1 });
   assert.equal((await amounts(db))[0].current_balance_cents, 0);
   assert.equal(await observe(db, true), null);
+}));
+
+test('Production coverage retains live evidence and only reports recovery from complete current cached observations', () => scenario(async (db) => {
+  const visible = (reader, rpc) => asAccountReader(db, reader, () => rows(db,
+    `select status, error_code from ${rpc}() where id=$1`, [item]));
+  const readers = ['get_visible_bank_connections', 'get_visible_bank_connections_with_environment'];
+  const complete = [quote('checking', 0), quote('card', 100, 'CAD')];
+  const full = { applied: true, accounts_updated: 2, accounts_expected: 2, cached_unsupported: false };
+  await db.query(`update plaid_items set plaid_environment='production', realtime_balance_error_code='ITEM_NOT_SUPPORTED' where id=$1`, [item]);
+  for (const rpc of readers) assert.deepEqual(await visible(owner, rpc), [{ status: 'good', error_code: null }]);
+
+  const noDenial = await observe(db, false);
+  assert.deepEqual(await writeCached(db, noDenial, [quote('checking', 0), quote('card', 100, 'USD'), quote('archived', 500)]),
+    { ...full, accounts_updated: 1 });
+  assert.deepEqual(await writeCached(db, noDenial, complete), { ...full, accounts_updated: 1 });
+
+  await db.query("update plaid_items set cached_balance_error_code='INSTITUTION_NO_LONGER_SUPPORTED' where id=$1", [item]);
+  for (const rpc of readers) {
+    assert.deepEqual(await visible(owner, rpc), [{ status: 'error', error_code: 'BALANCE_REFRESH_UNSUPPORTED' }]);
+    assert.deepEqual(await visible(member, rpc), [{ status: 'error', error_code: null }]);
+  }
+  const older = await observe(db, false);
+  const latest = await observe(db, false);
+  assert.deepEqual(await writeCached(db, older, complete), { ...full, cached_unsupported: true });
+  assert.deepEqual(await writeCached(db, latest, [quote('checking', null)]),
+    { ...full, accounts_updated: 0, cached_unsupported: true });
+  const repaired = await observe(db, false);
+  await asAccountReader(db, owner, () => assert.rejects(writeCached(db, repaired, complete), /permission denied/));
+  await db.exec('set role service_role');
+  try { assert.deepEqual(await writeCached(db, repaired, complete), full); } finally { await db.exec('reset role'); }
+  for (const rpc of readers) assert.deepEqual(await visible(owner, rpc), [{ status: 'good', error_code: null }]);
+  assert.deepEqual(await rows(db, 'select realtime_balance_error_code, last_balance_refreshed_at from plaid_items where id=$1', [item]),
+    [{ realtime_balance_error_code: 'ITEM_NOT_SUPPORTED', last_balance_refreshed_at: null }]);
 }));
 
 test('a removal before the save is excluded from paid coverage', () => scenario(async (db) => {

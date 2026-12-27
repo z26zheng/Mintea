@@ -15,9 +15,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261227100000` and the exact build
-revision on the schema and Edge Functions. A clean database has 291 migration
-records. A project with the [Family preview](#family-preview-history) has 294.
+The current candidate requires contract `20261227110000` and the exact build
+revision on the schema and Edge Functions. A clean database has 292 migration
+records. A project with the [Family preview](#family-preview-history) has 295.
 
 Track [each integration's production approval](PRODUCTION_INTEGRATIONS.md)
 separately from the release revision. A deployed worker can be disabled,
@@ -267,7 +267,7 @@ corrupt file and a revoked Storage grant.
 
 The final restore checks the owner's Auth identity link, owner and Family
 visibility, denial for an unrelated reader and the bytes behind the Storage
-metadata. The upgrade to 294 records must preserve the original migration
+metadata. The upgrade must preserve the original migration
 versions, names and SQL. Each fixture migration uses one statement array
 entry containing the full SQL file. Use the CLI rehearsal to check its own
 statement splitting. The test discards both clusters, files, archives and
@@ -714,7 +714,10 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    simultaneous requests for the final household and service units, a lost
    response, session expiry under lock, a retry after a provider error and
    manual editing after exhaustion.
-   Require `20261227100000` and a cleared deployment revision before
+   Apply the [cached balance coverage receipts](../supabase/migrations/20261227110000_record_cached_plaid_balance_coverage.sql).
+   Verify that earlier workers can still write cached observations and
+   installed clients can still read connection health.
+   Require `20261227110000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -929,7 +932,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    all 17 Edge preflights. The push scheduler and email feedback handler
    return the release header on an empty response without reading credentials,
    processing an event or sending anything. Each result must equal
-   `20261227100000@<full commit SHA>` for the exact build.
+   `20261227110000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -1119,6 +1122,12 @@ Verify a phone and desktop layout before promotion.
 
 ### Partial balance refreshes
 
+- With fictional provider responses and a test policy that would grant
+  a live Production claim, refresh one connection and then all connections.
+  Verify cached observations, the balance freshness notice and zero paid
+  claims. Repeat after reconnecting without the transaction-only flag.
+  Require consent verification and transaction sync alone. Exercise
+  live results with Sandbox or the isolated helper tests below.
 - In a disposable household, prepare four active linked accounts and one
   archived account. Return a zero balance in the right currency, a missing
   amount, a wrong currency and one omitted row. Require one observation
@@ -1130,6 +1139,12 @@ Verify a phone and desktop layout before promotion.
   the restriction remains. A later complete cached response can clear
   it. Verify a simultaneous paid response can still settle, the cooldown
   remains intact and an upgrade preserves a valid in-flight claim.
+- Start with a Production connection that has only a saved real-time
+  denial. Check that both connection readers and the operator report use
+  cached coverage. Record a cached denial and retry with missing or
+  mismatched amounts. A complete cached retry for another connection
+  leaves the warning visible. A complete retry for the affected connection
+  clears its warning and keeps the cached freshness notice.
 - Change the account list and replay the same service request. Require
   the original counts. Verify an older receipt still returns an unknown
   expected count and a cached webhook keeps its previous response.

@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { canonicalVersions, historyCatalogSql } from '../scripts/release/migration-history.mjs';
-import { initial, standard } from './support/hostedHistory.mjs';
+import { completed, initial, standard } from './support/hostedHistory.mjs';
 import { FunctionRegion } from '@supabase/supabase-js';
 import { ignoreLegacyProduction } from '../scripts/ignore-legacy-production.mjs';
 import { ledgerReadySql } from '../scripts/local-ledger-fixture.mjs';
@@ -104,6 +104,9 @@ const manualRuleRelease = '20261227090000';
 const manualRuleMigration = 'supabase/migrations/20261227090000_manual_account_rules.sql';
 const propertyEstimateRelease = '20261227100000';
 const propertyEstimateMigration = 'supabase/migrations/20261227100000_limit_property_estimates.sql';
+const cachedCoverageRelease = '20261227110000';
+const cachedCoverageMigration = 'supabase/migrations/20261227110000_record_cached_plaid_balance_coverage.sql';
+const cachedBalanceObservationRpc = 'public.apply_plaid_cached_balance_observation(uuid,uuid,timestamptz,jsonb)';
 const propertyEstimateRpc = 'public.claim_rentcast_estimate(uuid,uuid,uuid,text,text,uuid,timestamptz)';
 const manualRuleRpc = 'public.create_manual_account_rule(uuid,timestamptz,uuid,text,uuid,uuid,uuid,boolean)';
 const beginPlaidExchangeRpc = 'public.begin_plaid_exchange(uuid,uuid,text,text,uuid,text)';
@@ -189,6 +192,13 @@ const revision = '01234567'.repeat(5);
 const version = release + '@' + revision;
 const env = { GITHUB_SHA: revision, EXPO_PUBLIC_SUPABASE_URL: origin, EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture' };
 const clientHeaders = { 'X-Mintea-Release': version };
+
+test('release instructions match the current backend contract and both supported migration histories', () => {
+  const summary = readFileSync(new URL('../docs/RELEASE.md', import.meta.url), 'utf8').split(/^## /m)[0];
+  assert.equal(summary.match(/contract `(\d{14})`/)?.[1], release);
+  assert.equal(Number(summary.match(/clean database has (\d+) migration/)?.[1]), canonicalVersions.length);
+  assert.equal(Number(summary.match(/\[Family preview\]\([^)]+\) has (\d+)/)?.[1]), completed.length);
+});
 
 test('Vercel defers only a main production Git build with a missing release RPC', async () => {
   assert.equal(JSON.parse(readFileSync('vercel.json')).ignoreCommand, 'node scripts/ignore-legacy-production.mjs');
@@ -542,7 +552,7 @@ test('each deployed Edge entry point has exactly one release probe', () => {
 });
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, propertyEstimateRelease);
+  assert.equal(release, cachedCoverageRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -593,7 +603,8 @@ test('web promotion verifies the exact schema and all client endpoints without s
     chargeReadRelease + '@' + revision, savingsAttentionRelease + '@' + revision, publicationRelease + '@' + revision,
     simplefinPostingRelease + '@' + revision, simplefinReceiptRelease + '@' + revision,
     simplefinRecheckRelease + '@' + revision, simplefinOverlapRelease + '@' + revision, simplefinStopRelease + '@' + revision,
-    balanceCostRelease + '@' + revision, plaidPilotRelease + '@' + revision, manualRuleRelease + '@' + revision, release, release + '@' + 'a'.repeat(40)]) {
+    balanceCostRelease + '@' + revision, plaidPilotRelease + '@' + revision, manualRuleRelease + '@' + revision,
+    propertyEstimateRelease + '@' + revision, release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
   }
@@ -767,11 +778,11 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         simplefinLedgerLockRelease, versionedUndoRelease, scheduleReviewRelease, plannedOutcomeRelease, rateRelease, suggestionRelease,
         suggestionLockRelease, simplefinOverlapRelease, finalReturnCheckRelease, pendingFactsRelease, legacySavingsReturnRelease,
         simplefinReviewBindingRelease, creditSandboxRelease, simplefinStopRelease, balanceCostRelease, plaidPilotRelease, manualRuleRelease,
-        propertyEstimateRelease]) {
+        propertyEstimateRelease, cachedCoverageRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
-      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? manualRuleRelease : release,
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? propertyEstimateRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         deletion_recovery_guard: fail !== 'missing-deletion-recovery-guard',
         capture_guard: fail !== 'missing-capture-guard',
@@ -1342,7 +1353,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= manualRuleRelease ? manualRuleRelease
+        const expected = step >= propertyEstimateRelease ? propertyEstimateRelease
+          : step >= manualRuleRelease ? manualRuleRelease
           : step >= plaidPilotRelease ? plaidPilotRelease
           : step >= balanceCostRelease ? balanceCostRelease
           : step >= simplefinStopRelease ? simplefinStopRelease
@@ -1536,6 +1548,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [balanceCostRelease, plaidPilotMigration, simplefinStopRelease],
           [plaidPilotRelease, manualRuleMigration, balanceCostRelease],
           [manualRuleRelease, propertyEstimateMigration, plaidPilotRelease],
+
+          [propertyEstimateRelease, cachedCoverageMigration, manualRuleRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -1548,7 +1562,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.equal(previous.plaid_balance_cost_guard, step >= balanceCostRelease);
           assert.equal(previous.plaid_pilot_guard, step >= plaidPilotRelease);
           assert.equal(previous.manual_account_rule_guard, step >= manualRuleRelease);
-          assert.equal(previous.property_estimate_guard, false);
+          assert.equal(previous.property_estimate_guard, step >= propertyEstimateRelease);
           if (step === balanceCostRelease) assert.equal(previous.plaid_exchange_guard, true);
           assert.equal(previous.transaction_move_check_guard, step >= versionedMovePatch);
           assert.equal(previous.statement_import_guard, step >= depositoryCreditEvidenceRelease);
@@ -2991,7 +3005,7 @@ $$;
       end; $drift$`,
       `do $drift$ begin
         execute replace(pg_get_functiondef('${balanceObservationRpc}'::regprocedure),
-          'last_balance_observation_expected_count = case when p_realtime then expected end,',
+          'last_balance_observation_expected_count = expected,',
           'last_balance_observation_expected_count = null,');
       end; $drift$`,
       `do $drift$ begin
@@ -3038,6 +3052,13 @@ $$;
       'grant update (balance_health_started_at) on public.plaid_items to authenticated',
       `delete from supabase_migrations.schema_migrations where version = '${balanceCoverageRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${coverageLossRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${cachedCoverageRelease}'`,
+      `grant execute on function ${cachedBalanceObservationRpc} to authenticated`,
+      `revoke execute on function ${cachedBalanceObservationRpc} from service_role`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${cachedBalanceObservationRpc}'::regprocedure),
+          'item.cached_balance_error_code is not null', 'false');
+      end; $drift$`,
       ...['cached_balance_error_code', 'realtime_balance_error_code'].flatMap((column) => [
         `alter table public.plaid_items alter column ${column} set default 'ITEM_NOT_SUPPORTED'`,
         `alter table public.plaid_items alter column ${column} type varchar`,

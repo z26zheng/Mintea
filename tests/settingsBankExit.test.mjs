@@ -230,8 +230,8 @@ test('only an owner with a verified list sees the saved Plaid source before disc
 test('the connection timestamp describes at least one observed balance in the household time zone', () => {
   const bank = bankAction('BankSettings', 'Bank');
   const props = { item: { ...item, last_balance_refreshed_at: '2026-12-25T01:00:00Z' }, timeZone: 'America/Los_Angeles' };
-  assert.ok(bank.find(props, 'Text', 'At least one balance refreshed on 2026-12-24.'));
-  assert.ok(bank.find({ item }, 'Text', 'No balances have been updated in real time yet.'));
+  assert.ok(bank.find(props, 'Text', 'At least one balance updated in real time on 2026-12-24.'));
+  assert.ok(bank.find({ item }, 'Text', 'Balances may lag behind your bank. Check your bank for current amounts.'));
   bank.queryClient.clear();
 });
 const review = { id: 'bank-review', state: 'pending', kind: 'transfer_removal' };

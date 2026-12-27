@@ -1,13 +1,10 @@
 /**
  * Plaid transaction and balance sync primitives.
  *
- * The billing boundary is deliberate:
- * - webhooks call `syncTransactions` and `syncCachedBalances`;
- * - authenticated user refreshes may call `refreshRealtimeBalancesIfDue`.
- *
- * Keeping `/accounts/balance/get` behind a separately named, atomically
- * throttled function prevents a transaction webhook from creating a billable
- * Balance request. Production calls also require a monthly reservation.
+ * Webhooks and ordinary Production refreshes use cached balances. The live
+ * helper is used by Sandbox refreshes. Its Production path is reserved for a
+ * future request that explicitly authorizes the live call and requires a
+ * monthly reservation before dispatch.
  */
 import {
   isAssetAccount,
@@ -44,6 +41,7 @@ export type TransactionSyncResult = {
 
 export type SyncResult = Pick<TransactionSyncResult, 'added' | 'modified' | 'removed' | 'accountsImported'> & {
   accountsUpdated: number;
+  balanceObservations: { itemId: string; outcome: 'unchanged' | 'complete' | 'incomplete' | 'unsupported' }[];
   balanceRefreshes: number;
   balanceRefreshesSkipped: number;
   cachedBalanceFallback: boolean;
@@ -265,7 +263,7 @@ export async function syncTransactions(
 }
 
 /**
- * Writes cached Plaid balances after a transaction webhook.
+ * Writes cached Plaid balances after a transaction sync.
  *
  * `/accounts/get` is free and does not trigger a real-time institution
  * extraction. It preserves automatic daily balance snapshots without coupling
@@ -276,12 +274,22 @@ export async function syncCachedBalances(
   item: BalanceItem,
   now: Date = new Date(),
 ): Promise<number> {
-  if (!cachedBalanceSyncDue(item.lastBalanceRefreshedAt, now)) return 0;
+  return (await observeCachedBalances(admin, item, now, false))?.accounts_updated ?? 0;
+}
+
+export function syncCachedBalancesWithCoverage(admin: SupabaseClient, item: BalanceItem) {
+  return observeCachedBalances(admin, item, new Date(), true);
+}
+
+async function observeCachedBalances(
+  admin: SupabaseClient, item: BalanceItem, now: Date, includeCoverage: boolean,
+): Promise<BalanceCommit | null> {
+  if (!cachedBalanceSyncDue(item.lastBalanceRefreshedAt, now)) return null;
   const startedAt = await beginBalanceObservation(admin, item, false);
-  if (!startedAt) return 0;
+  if (!startedAt) return null;
   try {
     const accounts = await loadBalancesFromPlaid(item, '/accounts/get');
-    return (await persistBalances(admin, item, accounts, startedAt, false)).accounts_updated;
+    return await persistBalances(admin, item, accounts, startedAt, includeCoverage ? 'cached-coverage' : 'cached');
   } catch (error) {
     const saved = await recordItemError(admin, item, error, { startedAt, balance: 'cached' });
     throw currentConnectionFailure(error, saved);
@@ -296,7 +304,12 @@ type BalanceItem = {
   plaidEnvironment: PlaidEnvironment;
 };
 
-type BalanceCommit = { applied: boolean; accounts_updated: number; accounts_expected?: number | null };
+type BalanceCommit = {
+  applied: boolean;
+  accounts_updated: number;
+  accounts_expected?: number | null;
+  cached_unsupported?: boolean | null;
+};
 
 class BalanceSyncError extends Error {
   constructor(readonly stage: 'balance-claim' | 'balance-commit', readonly code?: string) {
@@ -329,7 +342,7 @@ export async function refreshRealtimeBalancesIfDue(
 
   try {
     const accounts = await loadBalancesFromPlaid(item, '/accounts/balance/get');
-    const result = await persistBalances(admin, item, accounts, startedAt, true);
+    const result = await persistBalances(admin, item, accounts, startedAt, 'realtime');
     if (item.plaidEnvironment === 'production' && !result.applied) {
       throw new BalanceSyncError('balance-commit');
     }
@@ -411,7 +424,7 @@ async function persistBalances(
   item: BalanceItem,
   accounts: PlaidAccount[],
   startedAt: string,
-  realtime: boolean,
+  kind: 'realtime' | 'cached' | 'cached-coverage',
 ): Promise<BalanceCommit> {
   const args = {
     p_item_id: item.id,
@@ -428,9 +441,13 @@ async function persistBalances(
       };
     }),
   };
-  const commit = () => (realtime
-    ? admin.rpc('apply_plaid_realtime_balance_observation', args)
-    : admin.rpc('apply_plaid_balance_observation', { ...args, p_realtime: false })).single<BalanceCommit>();
+  const commit = () => {
+    if (kind === 'cached') {
+      return admin.rpc('apply_plaid_balance_observation', { ...args, p_realtime: false }).single<BalanceCommit>();
+    }
+    const rpc = kind === 'realtime' ? 'apply_plaid_realtime_balance_observation' : 'apply_plaid_cached_balance_observation';
+    return admin.rpc(rpc, args).single<BalanceCommit>();
+  };
   let result = await commit();
   if (result.error && (result.status === 0 || result.status >= 500 || ['40001', '40P01'].includes(result.error.code))) {
     result = await commit();

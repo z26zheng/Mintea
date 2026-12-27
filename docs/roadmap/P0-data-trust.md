@@ -923,6 +923,7 @@ mismatches leave existing balances untouched.
 
 The saved refresh time records a successful real-time balance write. An
 older cached response cannot overwrite a newer observation. Cached balances
-are held back for 24 hours after a saved real-time refresh. The server claims
-the one-hour paid refresh window before contacting Plaid and retries transient
-database failures with the same provider response.
+are held back for 24 hours after a saved real-time refresh. The free release
+uses cached balances for Production. The [live balance helper](../PLAID_BALANCE_COSTS.md)
+checks the one-hour window and retries transient database failures with the
+same provider response.

@@ -72,10 +72,11 @@ cost of current connections and a worst-case month before expanding access.
 2. Deploy both updated enrollment workers with the [pilot budget](PLAID_PILOT_BUDGET.md)
    disabled. Rehearse resume, cleanup, expired sessions and concurrent
    reservation attempts first. Older workers can bypass new controls.
-3. Keep [paid balances](PLAID_BALANCE_COSTS.md) disabled until both limits
-   and the contractual rate are confirmed. Verify the cached notice and
-   last balance date after an exhausted allowance. Rehearse a reservation
-   timeout and a late reply. Neither should cause a paid request.
+3. Keep [paid balances](PLAID_BALANCE_COSTS.md) disabled. Verify ordinary
+   refreshes and repairs spend no Production allowance even when a test
+   policy would authorize a request. A future live action needs per-bank
+   confirmation, a contractual rate and both limits. Verify the cached notice,
+   last balance date, exhausted allowances, timeouts and late replies.
 
 ### Mastercard and other bank connections
 

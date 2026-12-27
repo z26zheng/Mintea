@@ -15,6 +15,7 @@ import {
   currentConnectionFailure,
   recordItemError,
   refreshRealtimeBalancesIfDue,
+  syncCachedBalancesWithCoverage,
   syncFailureInfo,
   syncTransactions,
   type SyncResult,
@@ -49,6 +50,7 @@ Deno.serve(
       removed: 0,
       accountsImported: 0,
       accountsUpdated: 0,
+      balanceObservations: [],
       balanceRefreshes: 0,
       balanceRefreshesSkipped: 0,
       cachedBalanceFallback: false,
@@ -70,6 +72,8 @@ Deno.serve(
     let unsupportedBalanceConnections = 0;
 
     for (const item of items) {
+      const observation: SyncResult['balanceObservations'][number] = { itemId: item.id as string, outcome: 'unchanged' };
+      totals.balanceObservations.push(observation);
       if (item.status === 'revoked' && afterReconnect !== true) {
         totals.transactionsFailed += 1;
         totals.reconnectRequired += 1;
@@ -166,31 +170,58 @@ Deno.serve(
           totals.reconnectRequired += Number(issue.reconnect);
           if (isPermanentPlaidCoverageError(issue.code)) {
             unsupportedConnections += 1;
-            if (issue.stage === 'account-discovery') unsupportedBalanceConnections += 1;
+            if (issue.stage === 'account-discovery') {
+              unsupportedBalanceConnections += 1;
+              observation.outcome = 'unsupported';
+            }
           }
           console.warn('Bank transaction refresh was deferred', issue);
         }
         // An unsuccessful transaction sync has no usable fresh provider data.
-        // Leave the paid balance request for a later refresh of this Item.
         continue;
       }
 
-      if (transactionsOnly === true || recoveringSetup) continue;
+      if (transactionsOnly === true || afterReconnect === true || recoveringSetup) continue;
       try {
+        // Reserve live Production balances for a future action with explicit
+        // consent. Ordinary refreshes use the cached observation path.
+        if (context.plaidEnvironment === 'production') {
+          totals.cachedBalanceFallback = true;
+          const cached = await syncCachedBalancesWithCoverage(caller.admin, context);
+          if (!cached?.applied) continue;
+          totals.accountsUpdated += cached.accounts_updated;
+          if (cached.accounts_expected != null && cached.accounts_updated < cached.accounts_expected) {
+            totals.balanceRefreshesWithoutData += Number(cached.accounts_updated === 0);
+            totals.balanceRefreshesPartial += Number(cached.accounts_updated > 0);
+            observation.outcome = 'incomplete';
+          }
+          if (cached.cached_unsupported === true) {
+            unsupportedConnections += 1;
+            unsupportedBalanceConnections += 1;
+            observation.outcome = 'unsupported';
+          } else if (cached.cached_unsupported === false && cached.accounts_updated > 0 &&
+              cached.accounts_updated === cached.accounts_expected) {
+            observation.outcome = 'complete';
+          }
+          continue;
+        }
         const balances = await refreshRealtimeBalancesIfDue(caller.admin, context);
         totals.accountsUpdated += balances.accountsUpdated;
         totals.balanceRefreshes += Number(balances.refreshed);
         totals.balanceRefreshesSkipped += Number(balances.skipped);
         totals.balanceRefreshesWithoutData += Number(balances.missingObservation === true);
         totals.balanceRefreshesPartial += Number(balances.partialObservation === true);
-        totals.cachedBalanceFallback ||= balances.cachedOnly === true;
+        if (balances.missingObservation || balances.partialObservation) observation.outcome = 'incomplete';
+        else if (balances.refreshed && balances.accountsUpdated > 0) observation.outcome = 'complete';
       } catch (failure) {
         const issue = syncFailureInfo(failure);
         totals.balanceRefreshesFailed += 1;
         totals.reconnectRequired += Number(issue.reconnect);
+        observation.outcome = 'incomplete';
         if (isPermanentPlaidCoverageError(issue.code)) {
           unsupportedConnections += 1;
           unsupportedBalanceConnections += 1;
+          observation.outcome = 'unsupported';
         }
         console.warn('Bank balance refresh was deferred', issue);
       }
