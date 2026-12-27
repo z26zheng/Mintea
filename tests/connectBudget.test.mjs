@@ -48,6 +48,23 @@ function launch(at = now) {
   };
 }
 
+function marketLaunch({ checkoutLimit = 1500, monthlyReplacementPct = 10, payoutLagMonths = 2 } = {}) {
+  const input = launch();
+  Object.assign(input.scenario, {
+    households: 10000, paying: 1500, monthlyReplacementPct, payoutLagMonths, unsettledItemCap: 2 * checkoutLimit,
+    itemUsd: 0.25, callUsd: 0.08, fixedUsd: 600, extraSupportUsd: 0.25, acquisitionUsd: 4,
+    reserveBudgetUsd: 100000, lossesPct: 4, worstLossesPct: 4,
+  });
+  Object.assign(input.plan, { checkoutLimit, providerNewItemCapacity: 4 * checkoutLimit, lateApprovalReserveUsd: 5500 });
+  Object.assign(input.snapshot.state, {
+    households: 10000, familySeparationSlots: 0, readyHouseholds: checkoutLimit,
+    pilotLimit: 4 * checkoutLimit, paidReservedDispatches: 4 * checkoutLimit,
+    balanceServiceLimit: 2 * checkoutLimit,
+  });
+  input.evidence.reviewedScenario = scenarioId(input.scenario, input.opening);
+  return input;
+}
+
 const run = (mode, input, id) => spawnSync(process.execPath, ['scripts/pricing.mjs', mode, ...(id ? [id] : [])],
   { encoding: 'utf8', input: input === undefined ? '' : JSON.stringify(input) });
 
@@ -65,6 +82,28 @@ test('the initial checkout budget requires a separate approved fingerprint for t
   assert.match(sql, new RegExp("reviewed_model = '" + result.id + "'"));
   assert.doesNotMatch(sql, /fixture-approval|update mintea_billing\.policy|update mintea_plaid|\bcommit\b/i);
   assert.match(sql, /rollback;\n$/);
+});
+
+test('a healthy opening does not cover a losing run-off after the initial sales window', () => {
+  const initial = marketLaunch();
+  assert.equal(connectionCapacity(initial.scenario, initial.opening).allNewMeetsMargins, true);
+  const review = checkConnectBudget(initial, now);
+  assert.deepEqual(review.runoff, { months: 12, monthlyAttritionPct: 10, paying: 423 });
+  assert.deepEqual(review.blockers, ['unfunded_monthly_runoff', 'unfunded_annual_runoff']);
+
+  const unusedAuthorizations = checkConnectBudget(marketLaunch({ checkoutLimit: 1700 }), now);
+  assert.deepEqual(unusedAuthorizations.runoff, review.runoff);
+  assert.ok(unusedAuthorizations.blockers.includes('unfunded_annual_runoff'));
+});
+
+test('run-off can pass and follows a payout lag longer than the sold annual horizon', () => {
+  const viable = checkConnectBudget(marketLaunch({ monthlyReplacementPct: 2 }), now);
+  assert.deepEqual(viable.runoff, { months: 12, monthlyAttritionPct: 2, paying: 1177 });
+  assert.deepEqual(viable.blockers, []);
+  assert.equal(viable.pass, true);
+
+  const longer = checkConnectBudget(marketLaunch({ monthlyReplacementPct: 2, payoutLagMonths: 18 }), now);
+  assert.deepEqual(longer.runoff, { months: 18, monthlyAttritionPct: 2, paying: 1042 });
 });
 
 test('fresh private inputs cannot bypass approved contract, usage and funding evidence', () => {

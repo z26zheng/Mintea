@@ -52,7 +52,7 @@ function sorted(value) {
 }
 
 function reviewId(input) {
-  return createHash('sha256').update(JSON.stringify(['mintea-initial-connect-budget-v3', connectPilotCode, sorted(input)])).digest('hex');
+  return createHash('sha256').update(JSON.stringify(['mintea-initial-connect-budget-v4', connectPilotCode, sorted(input)])).digest('hex');
 }
 
 function validSnapshot(snapshot) {
@@ -150,7 +150,19 @@ function commitmentIssues({ scenario, opening, plan, approval, evidence, snapsho
   return issues;
 }
 
-function cohortIssues({ scenario, opening, plan }) {
+function runoffAssumptions(scenario) {
+  // The initial sales window is shorter than a sold annual term. Unused
+  // authorizations are not a replacement cohort after that window closes.
+  // Stress the sold annual term or longer payout runway using the reviewed
+  // monthly replacement assumption as attrition, rounded down once.
+  const months = Math.max(12, scenario.payoutLagMonths);
+  const basis = 10_000n;
+  const surviving = basis - BigInt(Math.round(scenario.monthlyReplacementPct * 100));
+  const paying = Number(BigInt(scenario.paying) * surviving ** BigInt(months) / basis ** BigInt(months));
+  return { months, monthlyAttritionPct: scenario.monthlyReplacementPct, paying };
+}
+
+function cohortIssues({ scenario, opening, plan }, runoff) {
   const blockers = [];
   // A global checkout limit cannot enforce a channel or cadence share.
   // Check both end-point mixes at their greatest approved channel fees.
@@ -169,6 +181,14 @@ function cohortIssues({ scenario, opening, plan }) {
         openingCostIssues(atCap, connectionCapacity(atCap, opening)).length) {
       blockers.push('unfunded_' + cadence.toLowerCase() + '_cohort');
     }
+    if (runoff.paying < scenario.paying) {
+      // Test the depleted monthly cohort against each cadence's economics.
+      // Annual terms can earn through expiry even when sales are paused.
+      const atRunoff = evaluate({ ...atExpectedDemand, paying: runoff.paying });
+      if (!atRunoff.base.meetsTarget || !atRunoff.full.coversCosts || !atRunoff.stress.meetsTarget) {
+        blockers.push('unfunded_' + cadence.toLowerCase() + '_runoff');
+      }
+    }
   }
   return blockers;
 }
@@ -181,6 +201,7 @@ export function checkConnectBudget(input, now = new Date(), approvedId) {
   validateScenario(input.scenario);
   validateOpening(input.opening);
   const { scenario, opening, evidence, snapshot, expectedRelease, approval } = input;
+  const runoff = runoffAssumptions(scenario);
   const blockers = [];
   const age = now.getTime() - utcStamp(snapshot.snapshotUtc);
   if (!(age >= 0 && age < maxSnapshotAge) || now.toISOString().slice(0, 7) !== snapshot.snapshotUtc.slice(0, 7)) {
@@ -206,14 +227,14 @@ export function checkConnectBudget(input, now = new Date(), approvedId) {
     } else {
       const available = { ...scenario, reserveBudgetUsd: Number((scenario.reserveBudgetUsd - lateReserve).toFixed(4)) };
       if (!connectionCapacity(available, opening).allNewReserveCovered) blockers.push('unfunded_launch_after_late_reserve');
-      blockers.push(...cohortIssues({ ...input, scenario: available }));
+      blockers.push(...cohortIssues({ ...input, scenario: available }, runoff));
     }
   }
   const id = reviewId(input);
   if (approvedId !== undefined && (!matching(digestPattern, approvedId) || approvedId !== id)) {
     blockers.push('approval_fingerprint_mismatch');
   }
-  return { pass: blockers.length === 0, blockers, id, lateApprovalReserveRequiredUsd };
+  return { pass: blockers.length === 0, blockers, id, lateApprovalReserveRequiredUsd, runoff };
 }
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
