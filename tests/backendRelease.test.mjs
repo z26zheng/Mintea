@@ -125,6 +125,8 @@ const linkPreviewRelease = '20261227190000';
 const linkPreviewMigration = 'supabase/migrations/20261227190000_preview_plaid_pilot_availability.sql';
 const incompleteCoverageRelease = '20261227200000';
 const incompleteCoverageMigration = 'supabase/migrations/20261227200000_warn_incomplete_cached_plaid_balances.sql';
+const csvPostingLockRelease = '20261227210000';
+const csvPostingLockMigration = 'supabase/migrations/20261227210000_stabilize_csv_override_postings.sql';
 const csvMatcherRpc = 'mintea_statement_import.review_csv_rows(uuid,text,jsonb,boolean,integer[],integer[],integer[],integer[])';
 const csvOverrideEvidenceRpc = 'mintea_statement_import.csv_override_evidence(uuid,text,jsonb,integer[])';
 const csvOverrideImportRpc = 'public.import_reviewed_csv_transactions_v5(uuid,text,jsonb,integer[],integer[],integer[],integer[],jsonb,jsonb)';
@@ -660,6 +662,8 @@ test('the release check verifies private rule scope, authoring, capture and all 
       [`grant execute on function ${csvMatcherRpc} to service_role`, 'csv_guard'],
       [`delete from supabase_migrations.schema_migrations where version = '${csvOverrideRelease}'`, 'csv_guard'],
       [change(csvOverrideImportRpc, 'p_override_evidence is distinct from evidence', 'false'), 'csv_guard'],
+      [change(csvOverrideImportRpc, 'for share of posting', 'for key share of posting'), 'csv_guard'],
+      [`delete from supabase_migrations.schema_migrations where version = '${csvPostingLockRelease}'`, 'csv_guard'],
       [change(csvOverrideEvidenceRpc, 'for share of tx', 'for key share of tx'), 'csv_guard'],
       [`revoke execute on function ${csvOverrideImportRpc} from authenticated`, 'csv_guard'],
       [`grant execute on function ${csvOverrideImportRpc} to authenticated with grant option`, 'csv_guard'],
@@ -817,7 +821,7 @@ test('each deployed Edge entry point has exactly one release probe', () => {
 });
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, incompleteCoverageRelease);
+  assert.equal(release, csvPostingLockRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -871,7 +875,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
     balanceCostRelease + '@' + revision, plaidPilotRelease + '@' + revision, manualRuleRelease + '@' + revision,
     propertyEstimateRelease + '@' + revision, cachedCoverageRelease + '@' + revision, pilotAdmissionRelease + '@' + revision,
     skipCaptureRelease + '@' + revision, adjacentCsvRelease + '@' + revision, connectSeatsRelease + '@' + revision,
-    linkPreviewRelease + '@' + revision, release, release + '@' + 'a'.repeat(40)]) {
+    linkPreviewRelease + '@' + revision, incompleteCoverageRelease + '@' + revision, release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
   }
@@ -1046,7 +1050,8 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         suggestionLockRelease, simplefinOverlapRelease, finalReturnCheckRelease, pendingFactsRelease, legacySavingsReturnRelease,
         simplefinReviewBindingRelease, creditSandboxRelease, simplefinStopRelease, balanceCostRelease, plaidPilotRelease, manualRuleRelease,
         propertyEstimateRelease, cachedCoverageRelease, pilotAdmissionRelease, skipCaptureRelease, registrationRelease,
-        receiptBudgetRelease, adjacentCsvRelease, connectSeatsRelease, csvOverrideRelease, linkPreviewRelease, incompleteCoverageRelease]) {
+        receiptBudgetRelease, adjacentCsvRelease, connectSeatsRelease, csvOverrideRelease, linkPreviewRelease, incompleteCoverageRelease,
+        csvPostingLockRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1633,7 +1638,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= linkPreviewRelease ? linkPreviewRelease
+        const expected = step >= incompleteCoverageRelease ? incompleteCoverageRelease
+          : step >= linkPreviewRelease ? linkPreviewRelease
           : step >= csvOverrideRelease ? csvOverrideRelease
           : step >= connectSeatsRelease ? connectSeatsRelease
           : step >= adjacentCsvRelease ? adjacentCsvRelease
@@ -1848,6 +1854,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [connectSeatsRelease, csvOverrideMigration, adjacentCsvRelease],
           [csvOverrideRelease, linkPreviewMigration, connectSeatsRelease],
           [linkPreviewRelease, incompleteCoverageMigration, csvOverrideRelease],
+          [incompleteCoverageRelease, csvPostingLockMigration, linkPreviewRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
