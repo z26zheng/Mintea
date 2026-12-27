@@ -800,7 +800,7 @@ function browserTitles(loadFont = async () => {}, fonts, initialTitle = publicRe
 test('web starts the workspace font on direct app links and skips public reading pages', async () => {
   const calls = [];
   const browser = browserTitles(async () => { calls.push('register'); }, { load: (name) => calls.push(name) });
-  for (const route of [[], ['help'], ['privacy'], ['delete-account'], ['+not-found']]) browser.open(...route);
+  for (const route of [[], ['help'], ['privacy'], ['terms'], ['delete-account'], ['+not-found']]) browser.open(...route);
   assert.deepEqual(calls, []);
   assert.equal(browser.open('(tabs)', 'dashboard'), 'Overview · Mintea');
   assert.deepEqual(calls, ['register']);

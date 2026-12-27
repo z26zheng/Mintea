@@ -32,6 +32,7 @@ const publicRoutes = {
   '/': ['home', 'Mintea — Free budgeting and personal finance'],
   '/help': ['help', 'Help · Mintea'],
   '/privacy': ['privacy', 'Privacy policy · Mintea'],
+  '/terms': ['terms', 'Connect terms · Mintea'],
   '/delete-account': ['delete-account', 'Delete your Mintea account · Mintea'],
 };
 const returns = ['/sign-in', '/verify-mfa', '/auth/callback', '/reset-password', '/auth/email-change',
@@ -190,7 +191,7 @@ test('public page exports bind the production entry and offer account deletion o
     execFileSync(process.execPath, ['--experimental-strip-types', injector], { cwd, env, stdio: 'pipe' });
     const hasReleaseStamp = production && !demo;
     if (hasReleaseStamp) checkBuiltWebRevision(dist, env);
-    for (const file of [indexFile, ...['home', 'help', 'privacy', 'delete-account'].map((page) =>
+    for (const file of [indexFile, ...['home', 'help', 'privacy', 'terms', 'delete-account'].map((page) =>
       join(dist, 'static/resources', page + '.html'))]) {
       const content = readFileSync(file, 'utf8');
       assert.equal(content.includes(marker), hasReleaseStamp);

@@ -71,6 +71,7 @@ const pageTitles = {
   '/': 'Mintea — Free budgeting and personal finance',
   '/help': 'Help · Mintea',
   '/privacy': 'Privacy policy · Mintea',
+  '/terms': 'Connect terms · Mintea',
   '/delete-account': 'Delete your Mintea account · Mintea',
 };
 const information = Object.keys(pageTitles);

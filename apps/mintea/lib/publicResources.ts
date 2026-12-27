@@ -17,6 +17,11 @@ export const publicResources = {
     heading: 'Privacy policy',
     description: 'See what Mintea stores, who can see it, and how to export or delete your records.',
   },
+  terms: {
+    title: 'Connect terms',
+    heading: 'Mintea Connect terms',
+    description: 'Public enrollment is closed. These terms describe the proposed U.S. plan for automatic bank updates.',
+  },
   'delete-account': {
     title: 'Delete your Mintea account',
     heading: 'Delete your Mintea account',
@@ -29,6 +34,7 @@ export type PublicResourceKind = keyof typeof publicResources;
 export const publicContactCopy = {
   help: { heading: 'Account support', description: 'Email for help with sign-in or other account questions.' },
   privacy: { heading: 'Privacy contact', description: 'Email about Mintea’s privacy practices or your personal data. Mintea uses your address and message to respond.' },
+  terms: { heading: 'Connect support', description: 'Email Mintea with questions about Connect or help finding the provider on your receipt.' },
   'delete-account': { heading: 'Request account deletion by email', description: 'If you can’t sign in or finish the review, email this address to request deletion of your Mintea account.' },
 } satisfies Record<PublicResourceKind, { heading: string; description: string }>;
 
@@ -44,12 +50,51 @@ export function getPublicSupportContact(contact: Parameters<typeof validatePubli
 export const publicIssueTracker = 'https://github.com/z26zheng/Mintea/issues';
 export const publicIssueScope = 'Use the public GitHub tracker for general app issues. Use Mintea’s sign-in and account deletion flows for account-specific steps.';
 
+export const connectTermsPrices = [
+  { label: 'Monthly', price: '$4.99', period: 'per month' },
+  { label: 'Annual', price: '$49.99', period: 'per year' },
+] as const;
+export const connectTermsTax = 'Proposed U.S. pricing per household, before applicable tax.';
+export const connectAppleEula = 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/';
+export const connectTermsSections = [
+  {
+    title: 'How billing would work',
+    paragraphs: [
+      'Mintea’s publisher provides Connect. For a purchase on the web, Mintea’s publisher sells the plan and Stripe handles payment through its hosted checkout. The App Store and Google Play handle purchases made through their respective stores. Check the seller and billing provider shown at checkout and on your receipt.',
+      'If you subscribe when Connect is offered, your provider charges for the monthly or annual term you select. The plan renews automatically unless you cancel in time under that provider’s rules. Check the checkout for the total charge, tax and renewal date.',
+    ],
+  },
+  {
+    title: 'Bank and balance limits',
+    paragraphs: [
+      'Connect would include two eligible U.S. bank logins shared across your household, automatic transaction updates and cached balances. One login can cover several accounts. A removed login can still count until the bank provider’s billing window ends. Repairing an existing login uses its existing slot.',
+      'Your household could request one completed current balance check for one selected bank each UTC calendar month, with up to two attempts. A failed or incomplete check can use an attempt. Only a complete saved result uses the monthly benefit. Each attempt requires your confirmation. The plan has no overage charges.',
+      'Bank availability and update timing depend on the institution and connection. Check the date shown beside a balance.',
+    ],
+  },
+  {
+    title: 'Manage, cancel or request a refund',
+    paragraphs: [
+      'Use the same billing provider you purchased through. For a web purchase, use Mintea’s billing management link to open Stripe. For iPhone or iPad purchases, use App Store subscriptions. For Android purchases, use Google Play subscriptions. Send refund requests through the original purchase channel.',
+      'After cancellation, paid features continue through the verified end of your paid term. A refund or revoked purchase can end that access earlier. After paid access ends, you can still use the free tools and access or export your saved records.',
+      'Uninstalling Mintea or deleting your Mintea account does not cancel an App Store or Google Play subscription. Cancel through the provider before deleting your account if you want to stop future charges.',
+    ],
+  },
+  {
+    title: 'What stays free',
+    paragraphs: [
+      'Manual accounts, statement imports, budgets, reports, household sharing and data exports are free. When signups are open, you can create an account without a payment card.',
+    ],
+  },
+];
+
 export const deletionSections = [
   {
     title: 'Before you confirm',
     paragraphs: [
       'Save any exports and receipt files you want to keep. Review your accounts and bank connections, type DELETE, then choose Delete permanently. This can’t be undone.',
       'In the app, you can also open Settings → Access → Review account deletion. Uninstalling Mintea leaves your account in place.',
+      'If you purchase Connect when it is offered, cancel through your original billing provider. Uninstalling Mintea or deleting your account does not cancel an App Store or Google Play subscription.',
     ],
   },
   {

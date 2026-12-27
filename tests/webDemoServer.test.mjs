@@ -23,6 +23,7 @@ async function demoFixture(t) {
     write('static/resources/home.html', page('Home')),
     write('static/resources/help.html', page('Help')),
     write('static/resources/privacy.html', page('Privacy')),
+    write('static/resources/terms.html', page('Connect terms')),
     write('static/resources/delete-account.html', page('Delete account')),
     write('_expo/static/js/web/entry.js', 'console.log("demo");'),
     write('_expo/static/css/style.css', 'h1 { color: green; }'),
@@ -45,7 +46,7 @@ test('the local demo rewrites public and SPA routes and delivers the exported as
   const { directory } = await demoFixture(t);
   const origin = await start(t, directory);
   for (const [path, title] of [
-    ['/', 'Home'], ['/help', 'Help'], ['/privacy', 'Privacy'], ['/delete-account', 'Delete account'],
+    ['/', 'Home'], ['/help', 'Help'], ['/privacy', 'Privacy'], ['/terms', 'Connect terms'], ['/delete-account', 'Delete account'],
     ['/preview', 'Expo entry'], ['/preview?section=budget', 'Expo entry'], ['/auth/callback', 'Expo entry'],
   ]) {
     const response = await fetch(new URL(path, origin));

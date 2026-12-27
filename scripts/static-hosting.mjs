@@ -6,7 +6,7 @@ import { checkBuiltWebRevision, checkClientExport, checkProductionWebSettings } 
 import { isStoreBuild } from './public-client.cjs';
 
 const pages = {
-  '/': 'home', '/help': 'help', '/privacy': 'privacy', '/delete-account': 'delete-account',
+  '/': 'home', '/help': 'help', '/privacy': 'privacy', '/terms': 'terms', '/delete-account': 'delete-account',
 };
 const resources = Object.values(pages).map((page) => `static/resources/${page}.html`);
 const htmlFiles = ['index.html', ...resources];

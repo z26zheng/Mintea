@@ -976,7 +976,7 @@ test('without a Supabase client, only welcome, guides and preview can mount on w
   for (const platform of ['web', 'ios', 'android']) {
     const { layout, Redirect, WebDetailScene } = loadRoot(platform, null);
     const screen = createElement(unexpected);
-    for (const name of ['index', 'preview', 'help', 'privacy', 'delete-account']) {
+    for (const name of ['index', 'preview', 'help', 'privacy', 'terms', 'delete-account']) {
       const scene = layout({ children: screen, route: { name } });
       if (platform === 'web' && !['index', 'preview'].includes(name)) {
         assert.equal(scene.type, WebDetailScene);
@@ -1171,7 +1171,7 @@ test('saved sign-in recovery covers private routes but keeps public Help availab
   for (const name of ['index', '(auth)', '(tabs)', 'family/accept', 'security/mfa', 'security/delete-account']) {
     assert.ok(findElement(layout({ children: screen, route: { name } }), RouteBoundary), name);
   }
-  for (const name of ['help', 'privacy', 'preview', 'delete-account']) {
+  for (const name of ['help', 'privacy', 'terms', 'preview', 'delete-account']) {
     assert.equal(findElement(layout({ children: screen, route: { name } }), RouteBoundary), undefined, name);
   }
 });
@@ -1423,12 +1423,45 @@ test('Free Help explains paused signups and links to the demo and free workflows
         PublicResourceHeader: empty, PublicSupportContact: empty },
     });
     const html = renderToStaticMarkup(createElement(Guide, { kind: 'help' }));
-    assert.match(html, /When signups are open, you can create an account without a payment card/);
+    assert.match(html, /When signups are open, you can create a free account without a payment card/);
+    assert.match(html, /Mintea Connect is a proposed U\.S\. paid plan.*Public enrollment is closed/);
+    assert.ok(links.includes('/terms'));
     assert.equal(links.includes('/preview'), status === 'signed out');
     assert.equal(links.includes('/import'), status === 'verified');
     for (const topic of ['split-purchase', 'organize-purchase', 'manual-rules']) {
       assert.ok(links.some((href) => href?.pathname === '/help' && href.params?.topic === topic), topic);
     }
+  }
+});
+
+test('Connect terms renders public plan information and recovery links on web, iOS and Android', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const links = [];
+    const support = [];
+    let dismissFallback;
+    const { default: Terms } = loadRoute('app/terms.tsx', {
+      'expo-router': { useFocusEffect: empty },
+      'react-native': {
+        Platform: { OS: platform }, ScrollView: pass, View: pass, Text: pass,
+        useWindowDimensions: () => ({ width: platform === 'web' ? 1100 : 390, fontScale: 1 }),
+      },
+      'react-native-safe-area-context': { SafeAreaView: pass },
+      '../lib/useDismiss': { useDismiss: (fallback) => { dismissFallback = fallback; return empty; } },
+      '../lib/publicResources': publicResources,
+      '../components/PublicResources': {
+        PublicResourceHeader: empty,
+        PublicResourceLink: ({ href, label }) => { links.push(href); return label; },
+        PublicSupportContact: ({ kind }) => { support.push(kind); return null; },
+      },
+    });
+    const html = renderToStaticMarkup(createElement(Terms));
+    assert.match(html, /Mintea Connect terms.*Public enrollment is closed/);
+    assert.match(html, /Monthly\$4\.99per monthAnnual\$49\.99per year/);
+    assert.match(html, /two eligible U\.S\. bank logins.*one completed current balance check.*up to two attempts/);
+    assert.match(html, /automatically unless you cancel.*Uninstalling Mintea or deleting your Mintea account does not cancel/s);
+    assert.deepEqual(links, ['/help', '/privacy', publicResources.connectAppleEula], platform);
+    assert.deepEqual(support, ['terms'], platform);
+    assert.equal(dismissFallback, '/', platform);
   }
 });
 
@@ -2662,6 +2695,7 @@ test('the signed-out marketing page publishes About and its public routes only w
   assert.match(header, /<div class="mt-account">.*href="\/sign-in"[^>]*>Sign in.*href="\/sign-in\?mode=sign-up"[^>]*>Create account/);
   assert.match(visible, /<main[\s\S]*?href="\/preview"[^>]*>Try the demo/);
   assert.match(visible, /<footer.*href="#about">About Mintea.*href="\/privacy"[^>]*data-landing-resource[^>]*>Privacy policy/);
+  assert.match(visible, /<footer.*href="\/terms"[^>]*data-landing-resource[^>]*>Connect terms/);
   assert.match(visible, /<footer.*href="\/delete-account"[^>]*data-landing-resource[^>]*>Delete account/);
 
   for (const [publisher, email] of [

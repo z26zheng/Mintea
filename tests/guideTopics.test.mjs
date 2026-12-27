@@ -61,6 +61,7 @@ test('pricing searches open Household plan in Settings and retain a free-use ans
   }
   const answer = topic.paragraphs.join(' ');
   assert.match(answer, /Mintea Free without a trial or recurring charge/);
+  assert.match(answer, /Mintea Connect is a proposed U\.S\. paid plan.*Public enrollment is closed/);
   assert.match(answer, /Family members can sign in separately and choose which accounts to share/);
   assert.match(answer, /Manage that subscription directly with SimpleFIN/);
   assert.match(answer, /When signups are open.*without a payment card/);
@@ -72,6 +73,16 @@ test('pricing searches open Household plan in Settings and retain a free-use ans
   assert.equal(workspaceCommands.find(({ id }) => id === topic.command)?.href, '/import');
 });
 
+test('the public privacy guide describes proposed billing separately from bank linking', () => {
+  const entry = guideTopic('privacy', 'connect-billing-data');
+  assert.ok(entry);
+  const answer = entry.paragraphs.join(' ');
+  assert.match(answer, /Public enrollment for Mintea Connect is closed/);
+  assert.match(answer, /If Connect is offered.*Stripe’s hosted checkout/);
+  assert.match(answer, /RevenueCat uses a pseudonymous billing identifier and store purchase data/);
+  assert.match(answer, /does not send bank sign-in credentials, access tokens, balances or financial transaction history.*for Connect billing/);
+  assert.ok(guideResults('privacy', 'RevenueCat').some(({ id }) => id === entry.id));
+});
 test('bank update help distinguishes a Plaid sync from reloading saved data', () => {
   const answer = guideTopic('help', 'bank').paragraphs.join(' ');
   assert.match(answer, /Refresh banks to sync transactions and check the latest balances available from Plaid/);

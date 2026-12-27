@@ -9,6 +9,7 @@ import { writeIosAssociation } from './plaid-ios-association.mjs';
 import { guides } from '../apps/mintea/lib/guideTopics.ts';
 import { httpsSiteOrigin, legacyMinteaOrigin, publishedMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 import {
+  connectAppleEula, connectTermsPrices, connectTermsSections, connectTermsTax,
   deletionSections, getPublicSupportContact, landingSiteTitle, publicContactCopy, publicContactSafety,
   publicIssueScope, publicIssueTracker, publicResources,
 } from '../apps/mintea/lib/publicResources.ts';
@@ -226,7 +227,7 @@ function homeFallback() {
         <h2>Support and account information</h2>
         ${support}
         <nav aria-label="Mintea resources">
-          <a href="/help">Help center</a><a href="/privacy">Privacy policy</a><a href="/delete-account">Delete your Mintea account</a>
+          <a href="/help">Help center</a><a href="/privacy">Privacy policy</a><a href="/terms">Connect terms</a><a href="/delete-account">Delete your Mintea account</a>
         </nav>
       </section>
     </main>
@@ -240,19 +241,25 @@ function resourceDescription(route, page) {
 
 function resourceFallback(route, page) {
   const deletion = route === 'delete-account';
-  const topics = deletion ? deletionSections : guides[route];
+  const terms = route === 'terms';
+  const topics = deletion ? deletionSections : terms ? connectTermsSections : guides[route];
   const introduction = resourceDescription(route, page);
   const reviewLink = deletion && accountReviewAvailable
     ? '<p>Use the Mintea app or enable JavaScript to <a href="/security/delete-account">open the signed-in deletion review</a>.</p>' : '';
   const related = Object.entries(publicResources).filter(([slug]) => slug !== route)
     .map(([slug, resource]) => `<a href="/${slug}">${escapeHtml(resource.heading)}</a>`).join('');
+  const pricing = terms ? `<section><h2>Proposed pricing</h2><dl>${connectTermsPrices.map(({ label, price, period }) =>
+    `<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(price + ' ' + period)}</dd>`).join('')}</dl>
+    <p>${escapeHtml(connectTermsTax)}</p></section>` : '';
   return `<noscript>${fallbackStyle}
     <main class="mintea-resource" data-mintea-resource="${route}">
       <nav aria-label="Mintea resources"><a href="/">Mintea</a>${related}</nav>
       <h1>${escapeHtml(page.heading)}</h1><p>${escapeHtml(introduction)}</p>
       ${reviewLink}
+      ${pricing}
       ${contactSection(route)}
       ${topics.map(section).join('\n')}
+      ${terms ? `<p><a href="${escapeHtml(connectAppleEula)}">Apple Standard End User License Agreement</a></p>` : ''}
       ${route === 'help' ? `<section><h2>Known issues</h2><p>${escapeHtml(publicIssueScope)}</p><a href="${publicIssueTracker}">View public issues</a></section>` : ''}
     </main>
   </noscript>`;

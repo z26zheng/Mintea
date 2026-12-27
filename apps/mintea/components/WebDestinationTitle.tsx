@@ -55,7 +55,7 @@ export function WebDestinationTitle() {
   // Only the labels in this map are shown, even for parameterized routes.
   const route = useSegments().join('/');
   const label = webDestinationTitle(route);
-  const needsIcons = Boolean(label) && !['help', 'privacy', 'delete-account', '+not-found'].includes(route);
+  const needsIcons = Boolean(label) && !Object.hasOwn(publicResources, route) && route !== '+not-found';
   const landingTitle = useRef<string>(undefined);
 
   useEffect(() => {

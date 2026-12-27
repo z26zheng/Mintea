@@ -627,6 +627,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
           {resumeExit ? null : <LandingLink href="/preview">Demo</LandingLink>}
           <LandingLink href="/help">Help</LandingLink>
           <LandingLink href="/privacy">Privacy policy</LandingLink>
+          <LandingLink href="/terms">Connect terms</LandingLink>
           <LandingLink href="/delete-account">Delete account</LandingLink>
           {configured ? (
             <AccountActionSlot labels={['Sign in', 'Overview']} className="mt-footer-account">
