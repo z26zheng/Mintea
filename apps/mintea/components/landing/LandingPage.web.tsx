@@ -264,8 +264,8 @@ function BalanceStory() {
 }
 
 const questions = [
-  ['How much does Mintea cost?', 'Mintea is free to use today. You can create an account without a payment card. Start with a statement import or a manual account. Set up rules for private manual accounts, budget, track bills and savings goals, and export your records. Bank connections are optional. Where available, SimpleFIN Bridge is a separate paid service.'],
-  ['Do I have to connect my bank?', 'No. You can add balances and transactions yourself or import a CSV. If you choose a bank connection, Plaid handles the connection process. Availability depends on your institution.'],
+  ['How much does Mintea cost?', 'Mintea is free to use today. You can create an account without a payment card. Start with a statement import or a manual account. Rules can organize activity in private manual cash, bank or credit card accounts. You can budget, track bills and savings goals, and export your records. Bank connections are optional. Where available, SimpleFIN Bridge is a separate paid service.'],
+  ['Do I have to connect my bank?', 'No. Add balances and transactions by hand or import a CSV, OFX, QFX, QBO or CAMT.053 file. If you choose to use Plaid, availability depends on your institution.'],
   ['What will my household see?', 'Family accounts are visible to household members. Private accounts and their activity are visible only to their owner in Mintea. Category limits are shared, so review amounts before saving them.'],
   ['Can Mintea pay or cancel a bill?', 'Mintea helps you spot upcoming charges and keep track of them. Marking a bill paid only updates your list. Pay or cancel directly with the provider.'],
   ['Can I take my data with me?', 'Yes. Export accounts and transactions as CSV files. The export includes the records you have access to, with a separate ledger amount to keep transaction splits from counting twice.'],

@@ -113,6 +113,13 @@ account](P1-smart-transactions.md#free-rules-for-manual-accounts).
 Include a file, a manual purchase and an explicit category override in that
 test. Automatic bank linking must stay optional.
 
+The [mobile setup check](../IOS_ANDROID_PLAN.md#starting-without-a-bank-connection)
+covered fictional households on both platforms. In the current candidate,
+search Help or the workspace for “What’s included for free?”, “no bank
+connection” or “manual rules”. Check that each answer offers a next step
+without payment. The public FAQ explains the supported file formats and
+distinguishes SimpleFIN Bridge's separate subscription.
+
 ## Where money goes
 
 - [Plaid billing](https://plaid.com/docs/account/billing/) applies a

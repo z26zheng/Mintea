@@ -145,7 +145,7 @@ function ManualAccountRuleReview({ review, tags, busy, disabled, error, onClose,
           {review.accountName} · {source.currency} · {source.direction === 'outflow' ? 'Money out' : 'Money in'}
         </Text>
       </View>
-      <Text className={detail}>Matches future manual entries and file imports in this account. The description must match exactly, ignoring case and extra spaces. Existing transactions keep their saved details.</Text>
+      <Text className={detail}>Matches future manual entries and supported statement imports in this account. The description must match exactly, ignoring case and extra spaces. Existing transactions keep their saved details.</Text>
       {missingLabels ? <Text className={detail}>
         To fill in a {missingLabels} on future matches, choose it under Organize, save the transaction, and reopen Set up a rule.
       </Text> : null}

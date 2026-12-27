@@ -229,7 +229,7 @@ function TransactionRules() {
               }) : <Card>
                 <EmptyState icon="flash-outline" title={ruleId ? 'Saved rule unavailable' : needle ? 'No matching rules' : 'No saved rules'}
                   message={ruleId ? 'Open all rules to see the ones you can manage.' : needle ? 'Try a different account or description.' :
-                    'Open a saved purchase or deposit in a private manual cash or credit card account and choose Set up a rule. For a linked account, open a posted bank transaction.'}
+                    'Open a saved purchase or deposit in a private manual cash, bank or credit card account and choose Set up a rule under Organize. For a linked account, open a posted bank transaction.'}
                   action={ruleId || needle ? undefined : <Button label="Open Activity" variant="secondary"
                     onPress={() => router.navigate('/(tabs)/transactions')} />} />
               </Card>}

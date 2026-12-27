@@ -35,6 +35,25 @@ reports and account access checks with web. Mintea is free. A visitor
 can use a fictional household before signing in. The demo has a reset
 action and never requests a bank login.
 
+### Starting without a bank connection
+
+On December 27 two local Release builds exercised free setup with fictional
+households. The iPhone 17e simulator on iOS 27 at `f678f615` and the Android
+API 36 ARM64 emulator at `bf9ad988` exposed account setup and statement import
+without a bank login. Each checked unsaved edits, creation and reuse of a
+[private manual rule](roadmap/P1-smart-transactions.md#free-rules-for-manual-accounts),
+sign-out, switching to another household and a cold start. The second
+household saw none of the first household's activity. The tests used local
+services and no billing account.
+
+These builds predate the final rule and balance changes and the new pricing
+answers in Help. Repeat the [free feature comparison](roadmap/P14-pricing.md#competitive-check)
+on the intended release. Include statement posting, a category override,
+sharing a household, exporting and checking privacy after switching users.
+Store signing and physical device checks remain separate.
+
+### Earlier mobile verification
+
 At `16911846`, local iOS simulator and Android ARM64 Release builds
 passed signature and loopback configuration checks. Both clients opened
 from their launcher icons, switched between fictional households and
