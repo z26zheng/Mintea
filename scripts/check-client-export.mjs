@@ -772,22 +772,24 @@ function hasDemoProviderSettings(source) {
   return false;
 }
 
-function checkDemoTextFiles(directory) {
+export function checkDemoWebFiles(directory) {
   // Include lazy chunks and unused public files. They can still be downloaded
   // even when the entry's router never renders them.
   for (const entry of readdirSync(directory, { recursive: true, withFileTypes: true })) {
     if (entry.isSymbolicLink()) throw new Error('The demo export must not contain symbolic links.');
-    if (!entry.isFile() || !/\.(?:html|css|[cm]?js|json|map)$/i.test(entry.name)) continue;
+    if (entry.isDirectory()) continue;
+    if (!entry.isFile()) throw new Error('The demo export must contain only regular files and directories.');
+    if (!/\.(?:html|css|[cm]?js|json|map)$/i.test(entry.name)) continue;
     const source = readFileSync(join(entry.parentPath, entry.name), 'utf8');
     if (hasDemoProviderSettings(source)) {
       throw new Error('The demo export contains a provider credential or enabled native configuration.');
     }
   }
+  checkIosAssociation(directory, {});
 }
 
 export function checkDemoWebExport(directory, config = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'))) {
-  checkDemoTextFiles(directory);
-  checkIosAssociation(directory, {});
+  checkDemoWebFiles(directory);
   const pages = [
     { path: '/preview', file: 'index.html' },
     ...publishedRevisionPages.filter(({ route }) => route),
