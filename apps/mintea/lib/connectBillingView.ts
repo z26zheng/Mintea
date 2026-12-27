@@ -25,11 +25,16 @@ export type ConnectBillingView = {
   stale?: boolean;
   source?: 'stripe' | 'apple' | 'google';
   isBillingOwner?: boolean;
+  /** Verified USD base renewal amount for the original purchaser. */
+  renewalAmountCents?: number;
   remainingBalanceChecks?: number;
+  balanceStatus?: 'unavailable' | 'in_progress';
   balanceResetAt?: string;
-  action?: 'checkout' | 'manage' | 'restore' | 'refresh';
+  action?: 'checkout' | 'resume' | 'manage' | 'restore' | 'refresh';
   feedback?: { kind: 'info' | 'error'; message: string };
   checkout?: (skuId: string) => void;
+  /** Open the verified, unexpired Stripe checkout for this purchaser. */
+  resume?: () => void;
   manage?: () => void;
   restore?: () => void;
   refresh?: () => void;
