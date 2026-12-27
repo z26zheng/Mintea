@@ -309,7 +309,7 @@ function ClosingScene({ primary, label, accountAction, configured, authPending }
       <div className="mt-last-copy">
         <h2>Ready for your first check-in?</h2>
         {configured ? (
-          <AccountActionSlot labels={['Start free', 'Open app']} className="mt-pill mt-bright" arrow>
+          <AccountActionSlot labels={['Create account', 'Open app']} className="mt-pill mt-bright" arrow>
             {authPending ? null : <LandingLink key={label} href={primary} data-landing-account={accountAction} className="mt-pill mt-bright">{label}<Arrow /></LandingLink>}
           </AccountActionSlot>
         ) : <LandingLink href={primary} className="mt-pill mt-bright">{label}<Arrow /></LandingLink>}
@@ -418,7 +418,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
   const resumeExit = signedIn && interruptedSignOut;
   const accountAction = resumeExit ? 'finish-sign-out' : signedIn ? 'open-app' : undefined;
   const primary = !showAccountActions ? '/preview' : signedIn ? '/dashboard' : '/sign-in?mode=sign-up';
-  const label = !showAccountActions ? 'Open demo' : resumeExit ? 'Finish signing out' : signedIn ? 'Open app' : 'Start free';
+  const label = !showAccountActions ? 'Open demo' : resumeExit ? 'Finish signing out' : signedIn ? 'Open app' : 'Create account';
 
   useEffect(() => {
     const removed = focusedRouteLink.current;
@@ -502,7 +502,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
                   </LandingLink>
                 ) : <LandingLink key="sign-in" href="/sign-in" className="mt-plain">Sign in</LandingLink>}
               </AccountActionSlot>
-              <AccountActionSlot labels={['Start free', 'Open app']} className="mt-pill" arrow>
+              <AccountActionSlot labels={['Create account', 'Open app']} className="mt-pill" arrow>
                 {showAccountActions ? <LandingLink key={label} href={primary} data-landing-account={accountAction} className="mt-pill">{label}<Arrow /></LandingLink> : null}
               </AccountActionSlot>
             </>
@@ -538,9 +538,9 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
           <div className="mt-intro">
             <h1 id="headline" ref={headline} tabIndex={-1}>{resumeExit ? 'Finish signing out' : <>Your money,<br />{' '}<em>in focus.</em></>}</h1>
             {resumeExit ? null : <p>{configured
-              ? 'See what you own, owe and have left to spend. Track it all for free.'
+              ? 'See what you own, owe and have left to spend. Bank linking is optional.'
               : 'Explore spending, bills and savings with a fictional household.'}</p>}
-            <div className="mt-actions">
+            <div className="mt-actions" data-entry-actions={configured && !signedIn ? '' : undefined}>
               {signedIn ? (
                 <LandingLink key={label} href={primary} data-landing-account={accountAction} className="mt-pill mt-green">{label}<Arrow /></LandingLink>
               ) : null}
@@ -551,12 +551,16 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
                 </LandingLink>
               )}
               {signedIn ? null : configured ? (
-                <AccountActionSlot labels={['Create account']} className="mt-plain" arrow>
-                  {showAccountActions ? <LandingLink href={primary} className="mt-plain">Create account<Arrow /></LandingLink> : null}
+                <AccountActionSlot labels={['Create account']} className="mt-pill mt-hero-secondary">
+                  {showAccountActions ? <LandingLink href={primary} className="mt-pill mt-hero-secondary">Create account</LandingLink> : null}
                 </AccountActionSlot>
               ) : <a className="mt-plain" href="#purchase">Plan a purchase<Arrow /></a>}
             </div>
-            {!signedIn ? <small id="demo-note" className="mt-demo-note">No sign-up or bank login needed for the demo.</small> : null}
+            {!signedIn ? (
+              <small id="demo-note" className="mt-demo-note">
+                {configured ? 'Explore a fictional household. No sign-in needed.' : 'No account needed to try the demo.'}
+              </small>
+            ) : null}
           </div>
           {resumeExit ? null : <BalanceStory />}
         </section>

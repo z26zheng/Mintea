@@ -2450,12 +2450,16 @@ test('narrow Welcome balances text scaling with reachable account and demo contr
   assert.match(css, /\.mt-art::before \{[^}]*grid-area: 1 \/ 1;[^}]*aspect-ratio:/);
   assert.match(css, /\.mt-balance \{[^}]*grid-area: 1 \/ 1;/);
   assert.match(phone, /\.mt-account \.mt-pill \{ min-height: 44px; font-size: \.875rem;/);
-  assert.match(phone, /\.mintea-landing \.mt-green \{ min-height: 50px;/);
-  assert.match(css, /\.mintea-landing \.mt-green \{ font-size: \.9375rem;/);
+  assert.match(phone, /\.mintea-landing :is\(\.mt-green, \.mt-hero-secondary\) \{ min-height: 50px;/);
+  assert.match(css, /\.mintea-landing :is\(\.mt-green, \.mt-hero-secondary\) \{ font-size: \.9375rem;/);
+  assert.match(landscape, /\.mt-hero :is\(\.mt-green, \.mt-hero-secondary\) \{ min-height: 44px;/);
+  assert.match(smallPhone, /@container landing \(max-width: 22rem\) \{\s*\.mt-actions\[data-entry-actions\] \{ display: grid; grid-template-columns: minmax\(0, 1fr\);/);
+  assert.match(css, /\.mintea-landing \.mt-hero-secondary:is\(:hover, :focus-visible\) \{[^}]*border-color: var\(--green\);/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.mintea-landing, \.mintea-landing \*[^}]*transition: none !important;[^}]*animation: none !important;[^}]*scroll-behavior: auto !important;/);
   assert.match(css, /\.mt-intro p \{ font-size: 1\.0625rem;/);
   assert.match(smallPhone, /\.mt-hero h1 \{ font-size: clamp\(2\.5rem, 14\.4vw, 3\.375rem\);/);
   const welcome = renderToStaticMarkup(createElement(loadLanding()));
-  assert.match(welcome, /<header[^>]*>.*?href="\/sign-in"[^>]*>Sign in.*?href="\/sign-in\?mode=sign-up"[^>]*class="mt-pill"[^>]*>Start free/);
+  assert.match(welcome, /<header[^>]*>.*?href="\/sign-in"[^>]*>Sign in.*?href="\/sign-in\?mode=sign-up"[^>]*class="mt-pill"[^>]*>Create account/);
   assert.match(welcome, /<h1 id="headline"[^>]*>.*?<\/h1>.*?href="\/preview"[^>]*>Try the demo/);
   assert.match(welcome, /<main[^>]*>.*?href="\/sign-in\?mode=sign-up"[^>]*>Create account/);
 });
@@ -2464,12 +2468,18 @@ test('Welcome describes the demo separately from signup and uses the resolved th
   const Landing = loadLanding();
   for (const configured of [true, false]) {
     const page = renderToStaticMarkup(createElement(Landing, { configured }));
-    assert.match(page, /href="\/preview"[^>]*aria-describedby="demo-note"[^>]*>Try the demo/);
-    assert.match(page, /id="demo-note"[^>]*>No sign-up or bank login needed for the demo\./);
+    const hero = page.match(/<section class="mt-shell mt-hero"[^>]*>.*?<\/section>/)?.[0] ?? '';
+    assert.match(hero, /href="\/preview"[^>]*class="mt-pill mt-green"[^>]*aria-describedby="demo-note"[^>]*>Try the demo/);
     assert.match(page, /stroke="var\(--spark-line\)"/);
     assert.match(page, /fill="var\(--spark-line\)" stroke="var\(--surface\)"/);
-    if (configured) assert.match(page, /href="\/sign-in\?mode=sign-up"[^>]*>Create account/);
-    else assert.doesNotMatch(page, /Create account/);
+    if (configured) {
+      assert.match(hero, /Bank linking is optional\./);
+      assert.match(hero, /data-entry-actions="".*Try the demo.*href="\/sign-in\?mode=sign-up"[^>]*class="mt-pill mt-hero-secondary"[^>]*>Create account/);
+      assert.match(hero, /id="demo-note"[^>]*>Explore a fictional household\. No sign-in needed\./);
+    } else {
+      assert.doesNotMatch(hero, /data-entry-actions|Create account|Bank linking/);
+      assert.match(hero, /id="demo-note"[^>]*>No account needed to try the demo\./);
+    }
   }
   for (const interruptedSignOut of [true, false]) {
     const page = renderToStaticMarkup(createElement(Landing, { isAuthenticated: true, interruptedSignOut }));
@@ -2577,7 +2587,7 @@ test('the signed-out marketing page publishes About and its public routes only w
   assert.doesNotMatch(about, /href="\/sign-in|href="\/dashboard/);
   const header = visible.match(/<header[\s\S]*?<\/header>/)?.[0];
   assert.match(header, /<nav aria-label="Main navigation">.*href="#features".*href="#how".*href="#questions".*<a class="mt-about-link" href="#about" aria-label="About Mintea">About<\/a><\/nav>/);
-  assert.match(header, /<div class="mt-account">.*href="\/sign-in"[^>]*>Sign in.*href="\/sign-in\?mode=sign-up"[^>]*>Start free/);
+  assert.match(header, /<div class="mt-account">.*href="\/sign-in"[^>]*>Sign in.*href="\/sign-in\?mode=sign-up"[^>]*>Create account/);
   assert.match(visible, /<main[\s\S]*?href="\/preview"[^>]*>Try the demo/);
   assert.match(visible, /<footer.*href="#about">About Mintea.*href="\/privacy"[^>]*data-landing-resource[^>]*>Privacy policy/);
   assert.match(visible, /<footer.*href="\/delete-account"[^>]*data-landing-resource[^>]*>Delete account/);
@@ -2716,10 +2726,10 @@ test('release previews show the entire welcome page without offering unavailable
   assert.match(offline, /href="#purchase">Plan a purchase/);
   assert.match(offline, /purchase calculator/);
   assert.match(offline, /Personal accounts, bank connections and imports are unavailable/);
-  assert.doesNotMatch(offline, /sign-in|dashboard|Start free|Developer setup|Supabase/);
+  assert.doesNotMatch(offline, /href="\/(?:sign-in|dashboard)|Create account|Developer setup|Supabase/);
   const configured = renderToStaticMarkup(createElement(LandingPage));
   assert.match(configured, /href="\/sign-in"[^>]*data-landing-auth[^>]*>Sign in/);
-  assert.match(configured, /href="\/sign-in\?mode=sign-up"[^>]*data-landing-auth[^>]*>Start free/);
+  assert.match(configured, /href="\/sign-in\?mode=sign-up"[^>]*data-landing-auth[^>]*>Create account/);
   assert.match(configured, /href="\/preview"[^>]*data-landing-preview[^>]*>Try the demo/);
   const signedIn = renderToStaticMarkup(createElement(LandingPage, { isAuthenticated: true }));
   assert.match(signedIn, /href="\/dashboard"[^>]*>Open app/);
@@ -2790,7 +2800,7 @@ test('Welcome keeps public links stable and reserves inert account space for eit
   const closing = /<section class="landing-final-cta[\s\S]*?<\/section>/;
   const footer = /<footer[\s\S]*?<\/footer>/;
   const placeholders = (page) => Array.from(page.matchAll(/<span class="[^"]*mt-account-placeholder" aria-hidden="true">([^<]+)<\/span>/g), ([, label]) => label);
-  const reserved = ['Sign in', 'Profile', 'Start free', 'Open app', 'Start free', 'Open app', 'Sign in', 'Overview'];
+  const reserved = ['Sign in', 'Profile', 'Create account', 'Open app', 'Create account', 'Open app', 'Sign in', 'Overview'];
   const reservedWithSignup = [...reserved.slice(0, 4), 'Create account', ...reserved.slice(4)];
 
   assert.deepEqual(placeholders(pending), reservedWithSignup);
@@ -2805,7 +2815,7 @@ test('Welcome keeps public links stable and reserves inert account space for eit
   const heroLinks = (props) => Children.toArray(findElement(inspectLanding(props), 'div', ({ className }) => className === 'mt-actions').props.children);
   const pendingDemo = heroLinks(pendingProps)[0];
   assert.ok(pendingDemo.key);
-  for (const [authenticated, destination, label] of [[false, '/sign-in?mode=sign-up', 'Start free'], [true, '/dashboard', 'Open app']]) {
+  for (const [authenticated, destination, label] of [[false, '/sign-in?mode=sign-up', 'Create account'], [true, '/dashboard', 'Open app']]) {
     const props = { isAuthenticated: authenticated };
     const ready = render(props);
     assert.deepEqual(placeholders(ready), authenticated ? reserved : reservedWithSignup);
@@ -2914,7 +2924,7 @@ test('Home keeps an interrupted browser sign-out visible and sends the reader ba
   assert.doesNotMatch(page(), /Finish signing out|still signed in/);
   auth.session = null;
   auth.verificationExit = 'failed';
-  assert.match(page(), /Start free/);
+  assert.match(page(), /Create account/);
   assert.doesNotMatch(page(), /Finish signing out|still signed in/);
 });
 
