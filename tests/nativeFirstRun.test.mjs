@@ -406,6 +406,12 @@ function assertAuthResources(screen, enabled = true) {
   }
 }
 
+async function settleSignupCheck(screen) {
+  screen.render();
+  await Promise.resolve();
+  return screen.render();
+}
+
 test('native sample, welcome and sign-in controls have device-sized tap targets on a narrow phone', () => {
   for (const [platform, minimum] of [['ios', 44], ['android', 48]]) {
     const options = { platform, width: 320, height: 568, fontScale: 1.7 };
@@ -741,7 +747,7 @@ test('narrow web signup shows the exact recipient and keeps available actions ah
     platform: 'web', width: 320, height: 568, fontScale: 2, emailCooldown: cooldown,
     params: { mode: 'sign-up' }, auth: { signUp: async () => ({ status: 'confirmation-required' }) },
   });
-  screen.render();
+  await settleSignupCheck(screen);
   screen.fields.get('Email address').onChangeText('new-reader+fixture@example.test');
   screen.fields.get('Create password').onChangeText('fixture-password');
   screen.render();
@@ -803,7 +809,7 @@ test('short switch screens compact the same visible sign-in form and keep recove
     assert.match(markup, /You’re signed out of Mintea in this browser\..*Choose a Google account.*or use email/s);
     assert.doesNotMatch(markup, /Use a different Google account or enter another email\./);
     assert.deepEqual([...screen.fields.keys()], ['Email address', 'Password']);
-    for (const label of ['Sign in', 'Forgot your password?', 'Resend confirmation', 'Create an account']) {
+    for (const label of ['Sign in', 'Forgot your password?', 'Resend confirmation', 'Check signup availability']) {
       assert.equal(screen.actions.get(label)?.disabled, false, label);
     }
     assertAuthResources(screen);
@@ -830,7 +836,7 @@ test('ordinary phone sign-in keeps email first and surfaces configured Google be
     const order = [...screen.actions.keys()];
     assert.deepEqual(order.slice(0, 7), [
       'Home', 'Show password', 'Sign in', 'Continue with Google',
-      'Forgot your password?', 'Resend confirmation', 'Create an account',
+      'Forgot your password?', 'Resend confirmation', 'Check signup availability',
     ]);
     for (const label of ['Forgot your password?', 'Resend confirmation']) {
       const target = screen.tapTargets.find(({ children }) => children?.props?.children === label);
@@ -856,18 +862,19 @@ test('ordinary phone sign-in keeps email first and surfaces configured Google be
     const screen = view('app/(auth)/sign-in.tsx', { ...options, auth: { providers: ['google'] } });
     screen.render();
     const order = [...screen.actions.keys()];
-    assert.ok(order.indexOf('Create an account') < order.indexOf('Continue with Google'));
+    const signup = options.platform === 'web' ? 'Check signup availability' : 'Create an account';
+    assert.ok(order.includes(signup) && order.indexOf(signup) < order.indexOf('Continue with Google'));
     assert.ok(!screen.classes.includes('mt-[12px] gap-[10px]'));
     assert.equal(screen.fields.get('Email address').className, '');
   }
 });
 
-test('narrow web signup keeps the email, password and provider controls in order with large text and the keyboard open', () => {
+test('narrow web signup keeps the email, password and provider controls in order with large text and the keyboard open', async () => {
   const screen = view('app/(auth)/sign-in.tsx', { platform: 'web', width: 320, height: 568, fontScale: 2 });
   screen.render();
   screen.fields.get('Email address').onChangeText('reader@example.test');
-  screen.actions.get('Create an account').onPress();
-  screen.render();
+  screen.actions.get('Check signup availability').onPress();
+  await settleSignupCheck(screen);
   assert.deepEqual(screen.headingLabels, ['Create your account']);
   assert.ok(screen.classes.includes('mt-[12px] gap-[10px]'));
   assert.ok(screen.classes.some((value) => value?.includes('text-[calc(16px_+_0.75rem)] leading-[1.1]')));
@@ -1633,7 +1640,7 @@ test('stopping signup or leaving the form retires the request and clears the pas
     const screen = view('app/(auth)/sign-in.tsx', { platform, params: { mode: 'sign-up' }, auth: {
       signUp: (_email, _password, _invite, _familyReview, current) => { signal = current; return response.promise; },
     } });
-    screen.render();
+    await settleSignupCheck(screen);
     screen.focusCurrentRoute();
     screen.fields.get('Email address').onChangeText('new@example.test');
     screen.fields.get('Create password').onChangeText('fictional password');
@@ -1718,19 +1725,17 @@ test('an unknown recheck keeps the paused signup form closed until availability 
 
 test('a rejected signup uses a fresh capacity check while a successful signup keeps confirmation', async () => {
   for (const scenario of ['last slot', 'unknown status', 'ordinary error', 'pending confirmation']) {
-    const initial = Promise.withResolvers();
     const response = Promise.withResolvers();
     let checks = 0;
     const screen = view('app/(auth)/sign-in.tsx', { platform: 'web', params: { mode: 'sign-up' },
-      readRegistration: () => ++checks === 1 ? initial.promise : Promise.resolve(scenario === 'unknown status' ? null : false),
+      readRegistration: async () => ++checks === 1 ? true : scenario === 'unknown status' ? null : false,
       auth: { signUp: () => response.promise },
     });
-    screen.render();
+    await settleSignupCheck(screen);
     screen.fields.get('Email address').onChangeText('example@example.test');
     screen.fields.get('Create password').onChangeText('fictional password');
     screen.render();
     const submission = screen.actions.get('Create account').onPress();
-    initial.resolve(scenario !== 'pending confirmation');
     if (scenario === 'pending confirmation') response.resolve({ status: 'confirmation-required' });
     else if (scenario === 'ordinary error') response.reject(new Error('provider details must stay private'));
     else response.reject(new AuthActionError('Could not create your account. Try again.', false, true));
@@ -1744,6 +1749,55 @@ test('a rejected signup uses a fresh capacity check while a successful signup ke
     } else assert.match(markup, /Could not create your account/);
     assert.equal(checks, scenario === 'last slot' || scenario === 'unknown status' ? 2 : 1);
   }
+});
+
+test('a first web signup keeps sign-in, confirmation and the demo available while checking for space', async () => {
+  for (const available of [true, false, null]) {
+    const reply = Promise.withResolvers();
+    const screen = view('app/(auth)/sign-in.tsx', { platform: 'web', width: 320, height: 568, fontScale: 2,
+      params: { mode: 'sign-up' }, readRegistration: () => reply.promise,
+    });
+    for (let render = 0; render < 2; render++) {
+      assert.match(screen.render(), /Checking signup availability/);
+      assert.deepEqual([...screen.fields.keys()], []);
+      assert.equal(screen.actions.has('Create account'), false);
+      for (const label of ['Sign in', 'Resend confirmation', 'Explore a sample household']) {
+        assert.equal(screen.actions.has(label), true);
+      }
+      assertAuthResources(screen);
+    }
+    reply.resolve(available);
+    await reply.promise;
+    assert.match(screen.render(), available === false ? /New accounts are paused/ : /Create your account/);
+    assert.equal(screen.fields.has('Create password'), available !== false);
+    assert.ok(screen.actions.has('Explore a sample household'));
+  }
+});
+
+test('a web signup restored by the browser rechecks capacity after clearing the previous form', async () => {
+  const reads = [];
+  const screen = view('app/(auth)/sign-in.tsx', { platform: 'web', params: { mode: 'sign-up' },
+    readRegistration: ({ signal }) => {
+      const reply = Promise.withResolvers();
+      reads.push({ signal, ...reply });
+      return reply.promise;
+    },
+  });
+  screen.render();
+  screen.focusCurrentRoute();
+  for (const hide of screen.browserListeners.get('pagehide')) hide({ persisted: true });
+  assert.equal(reads[0].signal.aborted, true);
+  for (const show of screen.browserListeners.get('pageshow')) show({ persisted: true });
+  assert.match(screen.render(), /Checking signup availability/);
+  assert.equal(reads.length, 2);
+  reads[0].resolve(true);
+  await reads[0].promise;
+  assert.match(screen.render(), /Checking signup availability/);
+  assert.equal(screen.fields.size, 0);
+  reads[1].resolve(false);
+  await reads[1].promise;
+  assert.match(screen.render(), /New accounts are paused/);
+  assert.ok(screen.actions.has('Explore a sample household'));
 });
 
 test('leaving signup retires an availability read and preserves the Family return', async () => {
@@ -1816,7 +1870,7 @@ for (const [platform, departure, returnsToSignIn] of [
         return reply.promise;
       },
     } });
-    screen.render();
+    await settleSignupCheck(screen);
     screen.fields.get('Email address').onChangeText('new@example.test');
     screen.fields.get('Create password').onChangeText('fictional password');
     screen.render();
@@ -2962,7 +3016,7 @@ test('an email-only phone can set a Mintea password for an existing web account 
   }
 });
 
-test('Google-enabled builds retain direct provider sign-in and web setup does not claim a native provider', () => {
+test('Google-enabled builds retain direct provider sign-in and web setup does not claim a native provider', async () => {
   for (const platform of ['web', 'android', 'ios']) {
     const options = { platform, auth: { providers: platform === 'ios' ? ['google', 'apple'] : ['google'] } };
     const form = view('app/(auth)/sign-in.tsx', options);
@@ -2972,7 +3026,7 @@ test('Google-enabled builds retain direct provider sign-in and web setup does no
     assert.ok(form.actions.has('Continue with Google'));
     if (platform === 'web') {
       const signup = view('app/(auth)/sign-in.tsx', { ...options, params: { mode: 'sign-up' } });
-      assert.match(signup.render(), /set a Mintea password for the same account/);
+      assert.match(await settleSignupCheck(signup), /set a Mintea password for the same account/);
     }
   }
 });

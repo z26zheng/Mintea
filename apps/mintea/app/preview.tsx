@@ -321,13 +321,13 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
         : 'bg-ink-900 hover:bg-ink-700 dark:bg-mint-300 dark:hover:bg-mint-200'}`}>
       <Text className={`text-sm font-semibold web:[overflow-wrap:anywhere] ${!headerAccountLink && showAccountActions
         ? 'text-mint-800 dark:text-mint-200' : 'text-white dark:text-ink-950'}`}>
-        {!isSupabaseConfigured ? 'Exit demo' : signedIn ? 'Open app' : 'Create account'}
+        {!isSupabaseConfigured ? 'Exit demo' : signedIn ? 'Open app' : 'Check signup availability'}
       </Text>
     </Pressable>
   );
   const signInLink = showAccountSetup ? (
     <Link href="/(auth)/sign-in" asChild>
-      <Pressable ref={signInButton} accessibilityRole="link" onPress={(event) => discardOnExitLink(event, 'sign-in')}
+      <Pressable ref={signInButton} accessibilityRole="link" aria-describedby={sampleNotice} onPress={(event) => discardOnExitLink(event, 'sign-in')}
         className={`${touchSize} max-w-full justify-center rounded-xl px-2 ${focus}`}>
         <Text className="text-sm font-semibold text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere]">Sign in</Text>
       </Pressable>
@@ -394,7 +394,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
               <Text ref={heading} accessibilityRole="header" aria-level={1} tabIndex={-1} className="max-w-full self-start rounded-md text-3xl font-semibold tracking-[-1.35px] text-ink-900 dark:text-ink-50 sm:text-[42px] sm:leading-tight">{previewPages[page]}</Text>
               <Text nativeID={showAccountSetup ? sampleNotice : undefined} className="text-sm leading-5 text-ink-500 dark:text-ink-400">
                 {showAccountSetup
-                  ? 'Fictional data. Account setup clears sample edits.'
+                  ? 'Fictional data. Leaving for signup or sign-in clears sample edits.'
                   : 'Fictional data. Edits stay here.'}
               </Text>
               {accountSetupInHeading ? compactAccountActions : null}
