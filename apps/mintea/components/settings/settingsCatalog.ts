@@ -108,6 +108,8 @@ const searchIndex: SettingsResult[] = [
     ...settingsTopics[topic], id: topic, topic,
   })),
   ...destinations('profile', profileLinks),
+  { id: 'alert-preferences', label: 'Alert preferences', detail: 'Choose email topics or turn off optional alert emails.', section: 'profile',
+    icon: 'mail-outline', path: { pathname: '/(tabs)/notifications', params: { pane: 'preferences' } }, keywords: '' },
   { id: 'account-sharing', label: 'Account sharing', detail: 'Family → Choose who can see your accounts.', section: 'profile', icon: 'people-outline',
     path: { pathname: '/family', params: { task: 'account-sharing' } }, keywords: 'private visibility privacy family share',
     exactAliases: ['make account private', 'make accounts private', 'keep account private', 'keep accounts private', 'stop sharing',
@@ -151,11 +153,12 @@ export function searchSettings(query: string, native: boolean, drafts?: Settings
   const taskWords = words.length > 1 ? words.filter((word) => !conversationalWords.has(word)) : words;
   const task = taskWords.join(' ');
   const signOut = sessionSearch(task);
-  const pricing = serviceSearch(text)?.topic === 'pricing';
+  const service = serviceSearch(text);
   return searchIndex.flatMap((entry) => {
     if ((entry.nativeOnly && !native) || (entry.webOnly && native)) return [];
     // Keep subscription bills and bank fees separate from Mintea's own price.
-    if (entry.id === 'household-plan') return pricing || text === 'free' || text === 'plan' ? [{ entry, rank: -1 }] : [];
+    if (entry.id === 'household-plan') return service?.topic === 'pricing' || text === 'free' || text === 'plan' ? [{ entry, rank: -1 }] : [];
+    if (entry.id === 'alert-preferences') return service?.command === entry.id || text === 'unsubscribe' ? [{ entry, rank: -1 }] : [];
     if (signOut && (entry.id === 'session' || entry.id === 'other-sessions')) {
       return entry.id === signOut ? [{ entry, rank: -1 }] : [];
     }

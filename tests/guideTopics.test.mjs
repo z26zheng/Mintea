@@ -586,6 +586,31 @@ test('account email delivery is visible separately from optional notifications',
   assert.match(guideTopic('help', 'sign-in').paragraphs.join(' '), /can’t send account email.*Account support.*passwords/i);
 });
 
+test('email opt-out searches open the same reviewable preferences on web and mobile', () => {
+  const href = { pathname: '/(tabs)/notifications', params: { pane: 'preferences' } };
+  const topic = guideTopic('help', 'alert-email');
+  assert.deepEqual(workspaceCommands.find(({ id }) => id === topic.command)?.href, href);
+  for (const query of [topic.title, 'stop alert emails', 'unsubscribe from Mintea emails', 'email notifications',
+    'weekly review email', 'Family access notice', 'opt out of optional emails', 'Turn off optional alert emails']) {
+    assert.equal(guideResults('help', query)[0]?.id, topic.id, query);
+    for (const native of [false, true]) {
+      assert.deepEqual(searchWorkspaceCommands(query, native)[0]?.href, href, query);
+      assert.deepEqual(searchSettings(query, native)[0]?.path, href, query);
+    }
+  }
+  const copy = topic.paragraphs.join(' ');
+  assert.match(copy, /All four start off.*one email in any 24 hours.*three in any seven days.*Monday at 9 AM/);
+  assert.match(copy, /turned on later stay on.*account security emails and Family access notices/);
+  assert.equal(guideResults('privacy', 'alert emails')[0]?.id, 'alerts');
+  assert.match(guideTopic('privacy', 'alerts').paragraphs.join(' '), /Resend.*delivery reference.*permanent bounce.*45 days.*90 days/);
+  assert.match(guideTopic('privacy', 'delete').paragraphs.join(' '), /Check a recent deletion.*same browser tab or app.*seven days/);
+  assert.equal(searchWorkspaceCommands('change my email')[0]?.id, 'email');
+  assert.equal(searchSettings('unsubscribe', true)[0]?.id, topic.command);
+  assert.equal(searchWorkspaceCommands('unsubscribe')[0]?.id, 'bill-cancellation');
+  assert.equal(searchWorkspaceCommands('cancel Mintea subscription')[0]?.id, 'household-plan');
+  assert.ok(!searchWorkspaceCommands('unsubscribe reader@example.test').some(({ id }) => id === topic.command));
+});
+
 test('privacy search explains how Plaid phone labels and access tokens are used and removed', () => {
   const plaid = guideTopic('privacy', 'providers');
   assert.equal(guideResults('privacy', 'Plaid phone number')[0], plaid);

@@ -15,6 +15,7 @@ const negotiateBill = { topic: 'negotiate-bills', command: 'bill-negotiation' };
 const bankAlternatives = { topic: 'unsupported-bank', command: 'bank-alternatives-guide' };
 const simplefin = { topic: 'simplefin', command: 'simplefin-access' };
 const pricing = { topic: 'pricing', command: 'household-plan' };
+const alertPreferences = { topic: 'alert-email', command: 'alert-preferences' };
 const noBank = { topic: 'manual', command: 'no-bank-guide' };
 const manualRules = { topic: 'manual-rules', command: 'manual-rules-guide' };
 const editRules = { topic: 'manual-rules', command: 'rules' };
@@ -61,6 +62,10 @@ const manualRulesRequests = new Set([
 function serviceSearch(text) {
   const phrase = text.split(' ').filter((word) => !filler.has(word)).join(' ');
   if (pricingRequests.has(phrase.replace(/^what s /, 'whats '))) return pricing;
+  // Leave bare "unsubscribe" and named merchant subscriptions with Bills.
+  const mail = phrase.replace(/^(?:stop|disable|turn off|cancel|manage|change|unsubscribe(?: from)?|opt out(?: from)?) /, '');
+  if (/^(?:mintea )?(?:optional )?(?:(?:alert|notification|weekly review|family membership) emails?|email (?:alerts?|notifications?|preferences|settings|reminders?)|alert preferences|family access notices?)$/.test(mail)
+      || /^(?:mintea |optional )?emails$/.test(mail)) return alertPreferences;
   if (noBankRequests.has(phrase) ||
       /^(?:(?:use|start)(?: mintea)? |mintea )?without (?:(?:linking|connecting) )?bank(?: account)?$/.test(phrase)) return noBank;
   if (/^(?:import|upload)(?: (?:bank )?(?:csv|files?|statements?|transactions?))? without (?:(?:linking|connecting) )?bank(?: account| connection| sync)?$/.test(phrase)) {
@@ -95,7 +100,7 @@ function serviceSearch(text) {
   // A provider name can appear before "subscription". Keep the destination
   // generic and leave requests about tracking, reminders or history alone.
   const subscription = /^(?:help )?(?:cancel|stop|end) ((?:[a-z][a-z0-9]* ){0,4})subscriptions?$/.exec(phrase);
-  const otherSubscriptionTask = /\b(?:and|for|history|notifications?|or|payments?|requests?|reminders?|status|track(?:ing)?)\b/;
+  const otherSubscriptionTask = /\b(?:and|emails?|for|history|notifications?|or|payments?|requests?|reminders?|status|track(?:ing)?)\b/;
   if (subscription && !otherSubscriptionTask.test(subscription[1])) return cancelSubscription;
   if (/^(?:negotiate|lower|reduce) (?:(?:broadband|cable|cell(?: phone)?|electric(?:ity)?|gas|internet|mobile|phone|streaming|utility|water) )?bills?$/.test(phrase)) {
     return negotiateBill;

@@ -339,6 +339,16 @@ const help: readonly GuideTopic[] = [
     ],
   },
   {
+    id: 'alert-email', group: 'Sign-in and access', title: 'How do I turn off alert emails?',
+    aliases: 'unsubscribe opt out stop notifications quiet optional reminders inbox preferences',
+    paragraphs: [
+      'Open Alerts → Preferences. Under Optional alert emails, choose Connection health, Budget updates, Family membership or Weekly review reminder. All four start off. You can turn off one topic or choose Turn off optional alert emails. Your in-app choices stay the same.',
+      'Where email delivery is available, these topics share a limit of one email in any 24 hours and three in any seven days. Weekly review reminders can start on Monday at 9 AM in your household’s time zone. Importing purchases won’t email you about each transaction.',
+      'If your inbox offers Unsubscribe, using it on an alert stops the optional topics you had on when that message was sent. Choices you turned on later stay on. Use Preferences to see the latest settings.',
+      'You can still receive messages you request, account security emails and Family access notices. Alerts always shows when your Family role changes or a new member gains access to accounts you share. If you don’t recognize a change, review Family → People and contact support.',
+    ], command: 'alert-preferences',
+  },
+  {
     id: 'sign-in-email', group: 'Sign-in and access', title: 'How do I change my sign-in email?',
     aliases: 'update email address new login pending verification old inbox',
     paragraphs: [
@@ -549,11 +559,14 @@ const privacy: readonly GuideTopic[] = [
   },
   {
     id: 'alerts', group: 'Data and services', title: 'How do alerts reach me?',
-    aliases: 'push opt out email notification unsubscribe resend',
+    aliases: 'push opt out email notification unsubscribe resend optional alert preferences',
+    exactAliases: ['email alerts', 'alert emails', 'unsubscribe', 'delivery preferences', 'Family access notices'],
     paragraphs: [
-      'Open Notifications to choose alerts. Where available, email reminders use your sign-in address and push delivery uses a device token. These services can involve Resend for email and Expo and your platform’s notification service for push.',
-      'You can turn off optional reminders. Confirmation, recovery and sign-in security emails are separate.',
-    ], command: 'notifications',
+      'Open Alerts → Preferences to choose optional emails and in-app alerts. If you enable phone notifications, Expo and your platform’s notification service use a device token for delivery.',
+      'Where available, Resend processes your verified email address, the message and a delivery reference for optional alerts and Family access notices. The reference helps Mintea match a failed delivery or complaint, even if your address changes. A permanent bounce or spam complaint can stop these messages to that address.',
+      'Mintea schedules the choices recorded at delivery for cleanup after 45 days. A record linking a confirmed delivery to its destination can remain for 90 days or longer while the sent alert is still on file. Blocked addresses are tracked separately to prevent more sends.',
+      'Turning off optional emails leaves requested messages, account security emails and Family access notices separate. A role change or a new member gaining access to your shared accounts always appears in Alerts and may also reach your verified inbox.',
+    ], command: 'alert-preferences',
   },
   {
     id: 'export', group: 'Your records', title: 'How can I take a copy with me?',
@@ -580,7 +593,7 @@ const privacy: readonly GuideTopic[] = [
       'Sign in and open Settings → Access → Review account deletion. Save any exports and receipt files you want to keep first. The review shows account and bank connection totals. Open Accounts or Bank connections to see individual records, then return to the review. You can cancel before confirming.',
       'In a solo household, deletion removes your sign-in and household records. If others remain, the Family keeps its shared history and other members’ data. Mintea removes your own private records, including private credit history, bill requests and uploaded receipts, and disconnects your bank connections.',
       'If others remain in the household, the review may ask you to resolve shared accounts or make another member an owner first. It also shows any provider cleanup that must finish before deletion can continue.',
-      'To proceed, type DELETE and choose Delete permanently. This cannot be undone. If interrupted, sign back in with the same account and use Check account deletion status when shown.',
+      'To proceed, type DELETE and choose Delete permanently. This cannot be undone. If the reply is interrupted, open Delete account → Check a recent deletion in the same browser tab or app. If a receipt was saved, you can check for up to seven days, even after your sign-in is removed. If you can still sign in, reopen the deletion review and use Check account deletion status when shown.',
       'You can start from the public Delete account page in a browser, even if you removed the app. If you can’t sign in or finish the review, you can request account deletion by email using the address on that page when shown. Deleting the app alone leaves your account in place.',
       'If you purchase a Connect subscription when it is offered, manage cancellation with your original billing provider. Uninstalling the app or deleting your Mintea account does not cancel an App Store or Google Play subscription.',
     ], command: 'access-settings',
