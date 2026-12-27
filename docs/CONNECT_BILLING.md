@@ -51,6 +51,14 @@ Use a dedicated Stripe account configuration and the approved web origin
 `/settings?section=profile&task=household-plan` for payment, cancellation
 and portal exit. The return URL cannot grant access.
 
+If the checkout creation reply was lost, a plan check searches only the
+original one-hour issuance window. It reads up to five pages of 100
+sessions and fetches the one exact match again. A duplicate, missing page,
+broken cursor or unfinished search keeps the reservation open. Check the
+merchant records privately before resolving that hold. A retry of the
+original creation uses the same checkout ID and Stripe idempotency key.
+During a sales pause, verification remains available and new handoffs stop.
+
 | Setting | Required evidence |
 |---|---|
 | `MINTEA_STRIPE_SECRET_KEY` | Live server key. Verify read access to the catalog, portal configuration, sessions, subscriptions, invoices, payments, charges, refunds, disputes and Payment Method Configurations. Verify creation of Checkout and portal sessions. Use separate restricted operator access for expiring sessions and cancelling departed payers' subscriptions. |
@@ -119,6 +127,12 @@ and subscription management on signed test installs.
   A webhook or SDK reply is
   a signal to check. An alias, test transaction or store transfer cannot be
   used to claim another household's subscription.
+
+An expired subscription does not clear the household for another purchase
+if a different matching subscription is pending, paused or retrying. Check
+all outstanding orders with that store. A duplicate transaction or a newer
+purchase in the transaction history can indicate an inconsistent provider
+read. Retry verification after the records agree. Do not retry payment.
 
 ### Scheduled store changes
 
@@ -315,6 +329,9 @@ MINTEA_LOCAL_CONNECT_BILLING_WORKERS=1 MINTEA_LOCAL_CONNECT_BALANCE_WORKER=1 \
   tests/connectBalanceLocal.test.mjs tests/paidPlaidConnectLocal.test.mjs \
   tests/paidPlaidAutomationLocal.test.mjs tests/connectStripeTermsLocal.test.mjs \
   tests/connectStoreTermsLocal.test.mjs
+MINTEA_LOCAL_LEDGER_QA=1 node --experimental-strip-types --test \
+  --test-name-pattern='competing PostgREST requests cannot reserve the same Connect seat' \
+  tests/connectPilotSeats.test.mjs
 ```
 
 Repeat with isolated provider test systems and approved signed builds.

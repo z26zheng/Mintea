@@ -84,6 +84,51 @@ function checkoutSession(url) {
   return parsed.pathname.split('/').at(-1);
 }
 
+test('a lost Stripe reply on a busy account reconciles once during a sales pause without trusting browser claims', {
+  skip: localOnly,
+}, async () => {
+  const signal = AbortSignal.timeout(120_000);
+  await withConnectStripeSnapshot(async ({ withLedgerFixture, workerPath }) => {
+    await withLedgerFixture(async ({ client, readers, service, edge }) => {
+      const home = async reader => checked(await client(reader).from('profiles').select('household_id')
+        .eq('id', reader.id).abortSignal(signal).single()).household_id;
+      const [householdId, second, pilot] = await Promise.all([readers.owner, readers.newcomer, readers.outsider].map(home));
+      checked(await service.rpc('qa_fund_web_connect', {
+        p_first_home: householdId, p_second_home: second, p_pilot_reader: readers.outsider.id, p_pilot_home: pilot,
+      }));
+      await withConnectStripeWorker({ edge, readers, signal, workerPath }, async ({ action, webhook, control }) => {
+        const send = (name, extra = {}, reader = readers.owner) =>
+          action(reader, { householdId, source: 'stripe', action: name, ...extra });
+        await control({ kind: 'lose_next' });
+        await control({ kind: 'busy_window' });
+        assert.equal((await send('checkout', { cadence: 'annual', confirmed: true })).status, 503);
+        const original = await control({ kind: 'stats' });
+        assert.equal(original.checkoutAttempts.length, 1);
+        assert.equal(original.sessions.length, 1);
+        const [sessionId] = original.sessions;
+        assert.equal((await send('confirm', { sessionId, status: 'active' })).status, 400);
+        assert.equal(success(await send('status')).status, 'checkout_pending');
+        await control({ kind: 'sales', enabled: false });
+        // Withhold delivery until after the server has reconciled independently.
+        const notice = await control({ kind: 'paid', sessionId });
+        const verified = success(await send('confirm'));
+        assert.equal(verified.status, 'active');
+        assert.equal(verified.term, 'annual');
+        assert.equal(verified.canResume, false);
+        assert.equal(verified.available, false);
+        for (let i = 0; i < 2; i++) assert.equal((await webhook(notice.raw, notice.signature)).status, 200);
+        const otherDevice = success(await send('status', {}, readers.member));
+        assert.equal(otherDevice.endsAt, verified.endsAt);
+        assert.equal(otherDevice.source, null);
+        assert.equal(otherDevice.canManage, false);
+        assert.deepEqual(await control({ kind: 'stats' }), original);
+        assert.deepEqual(checked(await service.rpc('qa_web_billing_ledger')),
+          { issued: 1, checkouts: 1, released: 0, resolved: 1, states: ['active'] });
+      });
+    }, signal, { fixtureSql, serviceAccess: true, edgeAccess: true });
+  });
+});
+
 test('Stripe checkout, recovery, coverage and management round-trip through the disposable billing ledger', {
   skip: localOnly,
 }, async () => {

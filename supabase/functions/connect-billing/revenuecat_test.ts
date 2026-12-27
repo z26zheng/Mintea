@@ -406,6 +406,46 @@ Deno.test('losing access alone cannot permit a second store purchase', async () 
   }
 });
 
+Deno.test('a later expiry cannot release the household while another store purchase may still charge', async () => {
+  for (const source of ['apple', 'google'] as const) {
+    const ended = { status: 'expired', gives_access: false, auto_renewal_status: 'will_not_renew' };
+    const latest = subscription(source, 'monthly', ended);
+    for (const [other, closed] of [
+      [{ status: 'incomplete', pending_payment: true }, false],
+      [{ status: 'paused' }, false],
+      [{ status: 'in_billing_retry' }, false],
+      [{ auto_renewal_status: 'will_renew' }, false],
+      [{}, true],
+    ] as const) {
+      const earlier = subscription(source, 'annual', {
+        ...ended, id: 'sub_fixture_earlier', starts_at: start - 365 * DAY, current_period_starts_at: start - 365 * DAY,
+        current_period_ends_at: start, store_subscription_identifier: 'fixture_earlier_transaction', ...other,
+      });
+      for (const rows of [[earlier, latest], [latest, earlier]]) {
+        const worker = fixture({ subscriptions: list(rows), now: end + DAY });
+        const evidence = await worker.verifier.verify(subject, source);
+        assert.ok(evidence);
+        assert.equal(evidence.status, 'lapsed');
+        assert.equal(evidenceArguments(evidence).p_provider_closed, closed);
+      }
+    }
+  }
+});
+
+Deno.test('a duplicated store transaction or a newer conflicting purchase cannot establish a current paid term', async () => {
+  for (const source of ['apple', 'google'] as const) {
+    for (const extra of [
+      { revenue_in_local_currency: { currency: 'USD', gross: 0 } },
+      { id: 'fixture_competing_transaction', purchased_at: start + DAY },
+      { id: 'fixture_competing_transaction', purchased_at: start },
+    ]) {
+      const worker = fixture({ subscriptions: list([subscription(source)]),
+        transactions: list([transaction(source), transaction(source, 'monthly', extra)]) });
+      await assert.rejects(worker.verifier.verify(subject, source), /verify the store record/);
+    }
+  }
+});
+
 Deno.test('renewal uses the stable RevenueCat subscription ID while verifying the latest changed store transaction', async () => {
   const first = await fixture().verifier.verify(subject, 'apple');
   const nextEnd = end + 31 * DAY;
