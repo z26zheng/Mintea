@@ -5890,6 +5890,7 @@ test('Alerts opens only the newest verified action, remembers its return focus a
   const view = budgetView('notifications', {
     'react-native': { Text: pass, View: pass, AppState: { addEventListener: () => ({ remove() {} }) } },
     'expo-router': {
+      useLocalSearchParams: () => ({}),
       useFocusEffect: (effect) => { focusEffect = effect; },
       useNavigation: () => navigation, useRouter: () => ({ push: (destination) => pushed.push(destination) }),
     },
@@ -5980,6 +5981,7 @@ test('Alerts expands recurring reminders and keeps critical notices, per-bill ac
   const view = budgetView('notifications', {
     'react-native': { Text: pass, View: pass, AppState: { addEventListener: () => ({ remove() {} }) } },
     'expo-router': {
+      useLocalSearchParams: () => ({}),
       useFocusEffect: (effect) => { focusEffect = effect; },
       useNavigation: () => ({ isFocused: () => true }), useRouter: () => ({ push: (destination) => pushes.push(destination) }),
     },

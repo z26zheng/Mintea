@@ -24,6 +24,7 @@ import {
 } from '../domain/notifications';
 import type { AccountAlertRuleRow, AccountRow, NotificationRow, NotificationStateRow, ProfileRow } from '../types/database';
 
+type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
 const DEFAULT_DERIVED_DISMISSAL_MS = 24 * 60 * 60 * 1000;
 
 export type NotificationEvaluationResult = {
@@ -102,9 +103,10 @@ export async function fetchStoredNotifications(
   }));
 }
 
-export async function fetchAlertPreferences(client: MinteaClient, userId: string): Promise<AlertPreference[]> {
-  return unwrap(await client.from('notification_preferences')
-    .select('notification_kind,in_app_enabled,email_enabled').eq('user_id', userId));
+export async function fetchAlertPreferences(client: MinteaClient, userId: string, signal?: RequestSignal): Promise<AlertPreference[]> {
+  const request = client.from('notification_preferences')
+    .select('notification_kind,in_app_enabled,email_enabled').eq('user_id', userId);
+  return unwrap(await (signal ? request.abortSignal(signal) : request));
 }
 
 export async function setAlertPreference(
@@ -112,12 +114,14 @@ export async function setAlertPreference(
   userId: string,
   kind: AlertPreferenceKind,
   change: Partial<Pick<AlertPreference, 'in_app_enabled' | 'email_enabled'>>,
+  signal?: RequestSignal,
 ): Promise<void> {
   if (kind === 'weekly-review') {
-    const { error } = await client.rpc('set_weekly_review_preference', {
+    const request = client.rpc('set_weekly_review_preference', {
       p_in_app_enabled: change.in_app_enabled ?? null,
       p_email_enabled: change.email_enabled ?? null,
     });
+    const { error } = await (signal ? request.abortSignal(signal) : request);
     if (error) throw new Error('Could not save the weekly reminder preference.');
     return;
   }
@@ -125,13 +129,21 @@ export async function setAlertPreference(
   if (inAppOnly && change.in_app_enabled === undefined) {
     throw new Error('Choose an in-app setting for this Budget reminder.');
   }
-  const { error } = await client.from('notification_preferences').upsert({
+  const request = client.from('notification_preferences').upsert({
     user_id: userId,
     notification_kind: kind,
     ...change,
     ...(inAppOnly ? { email_enabled: false } : {}),
   }, { onConflict: 'user_id,notification_kind' });
+  const { error } = await (signal ? request.abortSignal(signal) : request);
   if (error) throw new Error('Could not save the alert preference.');
+}
+
+export async function turnOffAllAlertEmails(client: MinteaClient, userId: string, signal?: RequestSignal): Promise<void> {
+  const request = client.from('notification_preferences')
+    .update({ email_enabled: false }).eq('user_id', userId).eq('email_enabled', true);
+  const { error } = await (signal ? request.abortSignal(signal) : request);
+  if (error) throw new Error('Could not turn off alert emails.');
 }
 
 export async function fetchAccountAlertSettings(client: MinteaClient, userId: string, householdId: string) {

@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { useNavigation } from 'expo-router';
 import { Pressable, Text, View } from 'react-native';
 import { Switch } from './Switch';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -11,17 +12,20 @@ import {
   queryKeys,
   saveAccountAlertSettings,
   setAlertPreference,
+  turnOffAllAlertEmails,
   type AccountAlertRuleRow,
+  type AlertPreference,
   type AlertPreferenceKind,
 } from '@mintea/core';
 
-import { useClient } from '../lib/auth';
+import { useAuth, useClient } from '../lib/auth';
 import { decimalFormAmount } from '../lib/formKeyboard';
 import { useTheme } from '../lib/theme';
 import { Button, Card, ErrorNotice, Field, Skeleton } from './ui';
 
 type Channel = 'in_app_enabled' | 'email_enabled';
 type Scope = { userId: string; householdId: string };
+type DeliveryChange = { kind: AlertPreferenceKind; channel: Channel; enabled: boolean } | 'off';
 
 const ALERT_TYPES: { kind: AlertPreferenceKind; label: string; email?: boolean }[] = [
   { kind: 'connection-health', label: 'Connection health', email: true },
@@ -38,60 +42,108 @@ const MAX_THRESHOLD_CENTS = 1_000_000_000_000;
 const heading = 'text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50';
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 
-function DeliveryPreferences({ userId }: { userId: string }) {
-  const client = useClient();
+function DeliveryPreferences({ userId, householdId }: Scope) {
+  const { client, queryViewer, sessionScope, isCurrentSession } = useAuth();
+  const navigation = useNavigation();
   const queryClient = useQueryClient();
   const { colors } = useTheme();
+  const active = useRef<AbortController | null>(null);
+  const view = useRef<object | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const [turnedOff, setTurnedOff] = useState(false);
   const key = [...queryKeys.notifications, 'preferences', userId] as const;
-  const preferences = useQuery({ queryKey: key, queryFn: () => fetchAlertPreferences(client, userId) });
-  const mutation = useMutation({
-    mutationFn: ({ kind, channel, enabled }: { kind: AlertPreferenceKind; channel: Channel; enabled: boolean }) =>
-      setAlertPreference(client, userId, kind, { [channel]: enabled }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.notifications }),
+  const preferences = useQuery({
+    queryKey: key,
+    queryFn: ({ signal }) => fetchAlertPreferences(client, userId, signal),
+    enabled: queryViewer === userId,
+    refetchOnMount: 'always',
   });
+  useLayoutEffect(() => {
+    view.current = {};
+    return () => {
+      view.current = null;
+      active.current?.abort();
+      active.current = null;
+    };
+  }, [householdId, sessionScope, userId]);
+  const mutation = useMutation({
+    meta: { refreshOnError: true },
+    mutationFn: ({ change, signal, current }: { change: DeliveryChange; signal: AbortSignal; current: () => boolean }) => {
+      if (!current()) throw new Error('Your alert preferences changed. Open Preferences again.');
+      return change === 'off' ? turnOffAllAlertEmails(client, userId, signal)
+        : setAlertPreference(client, userId, change.kind, { [change.channel]: change.enabled }, signal);
+    },
+  });
+  const rows = preferences.data ?? [];
+  const hasEmails = rows.some((row) => row.email_enabled);
+  const disabled = !preferences.isSuccess || preferences.isFetching || preferences.isPaused || mutation.isPending || queryViewer !== userId;
+
+  async function save(change: DeliveryChange) {
+    const entry = view.current;
+    const profile = () => queryClient.getQueryState<{ id: string; household_id: string }>(queryKeys.profile);
+    const current = () => {
+      const household = profile();
+      return entry !== null && view.current === entry && queryViewer === userId && navigation.isFocused() && isCurrentSession() &&
+        household?.status === 'success' && household.fetchStatus !== 'paused' &&
+        household.data?.id === userId && household.data.household_id === householdId;
+    };
+    const read = queryClient.getQueryState<AlertPreference[]>(key);
+    if (disabled || active.current || !current() || read?.status !== 'success' || read.fetchStatus !== 'idle' ||
+        read.isInvalidated || read.data !== preferences.data || (change === 'off' && !hasEmails)) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setUnconfirmed(false);
+    setTurnedOff(false);
+    try {
+      await mutation.mutateAsync({ change, signal: controller.signal, current });
+      if (!current()) return;
+      if (change === 'off') {
+        queryClient.setQueryData<AlertPreference[]>(key, (cached) => cached?.map((row) => ({ ...row, email_enabled: false })));
+        setTurnedOff(true);
+      }
+    } catch {
+      if (current()) setUnconfirmed(true);
+    } finally {
+      // The response can be lost after the write commits. Check the saved
+      // settings before accepting another change.
+      if (current()) await queryClient.invalidateQueries({ queryKey: queryKeys.notifications });
+      if (active.current === controller) active.current = null;
+    }
+  }
+
+  function preferenceSwitch({ kind, label }: typeof ALERT_TYPES[number], channel: Channel) {
+    return <View key={kind} className="min-h-14 flex-row items-center gap-3 border-t border-ink-100 py-2 dark:border-ink-800">
+      <Text className="min-w-0 flex-1 text-sm font-medium text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{label}</Text>
+      <Switch accessibilityLabel={`${label} ${channel === 'email_enabled' ? 'by email' : 'in app'}`}
+        value={channel === 'in_app_enabled' ? isAlertEnabled(kind, rows) : rows.some((row) => row.notification_kind === kind && row.email_enabled)}
+        disabled={disabled} onValueChange={(enabled) => { void save({ kind, channel, enabled }); }}
+        trackColor={{ true: colors.accent }} />
+    </View>;
+  }
 
   return (
     <Card className="gap-3 p-4 sm:p-5">
       <View className="gap-1">
-        <Text accessibilityRole="header" aria-level={2} className={heading}>Delivery preferences</Text>
-        <Text className={detail}>Choose what appears in Alerts and opt in to email for future alerts. Phone notifications follow your In app choices for supported alerts.</Text>
+        <Text accessibilityRole="header" aria-level={2} className={heading}>Alert emails</Text>
+        <Text className={detail}>Choose the topics you want by email. The four topics share a limit of one alert email per rolling 24 hours and three per rolling seven days, including weekly review reminders.</Text>
+        <Text className={detail}>Other alerts are available in the app. Security emails and emails you request follow their own delivery rules.</Text>
       </View>
       {preferences.isPending ? <Skeleton className="h-24" /> : null}
-      {preferences.isError ? <ErrorNotice message="Could not load delivery preferences." onRetry={() => { void preferences.refetch(); }} /> : null}
-      {mutation.error ? <ErrorNotice message={mutation.error.message} /> : null}
-      {preferences.data ? (
-        <View>
-          <View className="flex-row items-center justify-end gap-2 pb-1">
-            <Text className="w-[58px] text-center text-xs font-medium text-ink-600 dark:text-ink-300">In app</Text>
-            <Text className="w-[58px] text-center text-xs font-medium text-ink-600 dark:text-ink-300">Email</Text>
-          </View>
-          {ALERT_TYPES.map(({ kind, label, email }) => (
-            <View key={kind} className="min-h-14 flex-row items-center gap-2 border-t border-ink-100 py-2 dark:border-ink-800">
-              <Text className="min-w-0 flex-1 text-sm font-medium text-ink-900 dark:text-ink-50">{label}</Text>
-              <View className="w-[58px] items-center">
-                <Switch
-                  accessibilityLabel={`${label} in app`}
-                  value={isAlertEnabled(kind, preferences.data)}
-                  disabled={mutation.isPending}
-                  onValueChange={(enabled) => mutation.mutate({ kind, channel: 'in_app_enabled', enabled })}
-                  trackColor={{ true: colors.accent }}
-                />
-              </View>
-              <View className="w-[58px] items-center">
-                {email ? (
-                  <Switch
-                    accessibilityLabel={`${label} by email`}
-                    value={preferences.data.find((row) => row.notification_kind === kind)?.email_enabled === true}
-                    disabled={mutation.isPending}
-                    onValueChange={(enabled) => mutation.mutate({ kind, channel: 'email_enabled', enabled })}
-                    trackColor={{ true: colors.accent }}
-                  />
-                ) : <Text accessibilityLabel="Available in app only" className="text-sm text-ink-500 dark:text-ink-400">—</Text>}
-              </View>
-            </View>
-          ))}
+      {preferences.isError || preferences.isPaused ? <ErrorNotice message="Could not load delivery preferences." onRetry={() => { void preferences.refetch(); }} /> : null}
+      {unconfirmed ? <ErrorNotice message="Could not confirm the change. Check the saved preferences before trying again."
+        onRetry={() => { void preferences.refetch(); }} /> : null}
+      {preferences.data ? <>
+        <View>{ALERT_TYPES.filter(({ email }) => email).map((topic) => preferenceSwitch(topic, 'email_enabled'))}</View>
+        <Button label="Turn off all alert emails" variant="secondary" className="self-start"
+          disabled={disabled || !hasEmails} loading={mutation.isPending && mutation.variables.change === 'off'}
+          onPress={() => { void save('off'); }} />
+        {turnedOff && !hasEmails ? <Text role="status" accessibilityLiveRegion="polite" className={detail}>All alert emails are off.</Text> : null}
+        <View className="gap-1">
+          <Text accessibilityRole="header" aria-level={2} className={heading}>In-app alerts</Text>
+          <Text className={detail}>Choose what appears in Alerts. Supported phone notifications also use these choices.</Text>
         </View>
-      ) : null}
+        <View>{ALERT_TYPES.map((topic) => preferenceSwitch(topic, 'in_app_enabled'))}</View>
+      </> : null}
       <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">
         Weekly reminders start Mondays at 9 AM in your household’s time zone. Your review covers the last seven days, including today.
       </Text>
@@ -244,7 +296,7 @@ function AccountAlertSettings({ userId, householdId }: Scope) {
 export function AlertPreferences(scope: Scope) {
   return (
     <View className="gap-3">
-      <DeliveryPreferences userId={scope.userId} />
+      <DeliveryPreferences {...scope} />
       <AccountAlertSettings {...scope} />
     </View>
   );

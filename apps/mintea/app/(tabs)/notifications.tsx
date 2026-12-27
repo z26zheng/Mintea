@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Text, View } from 'react-native';
-import { useFocusEffect, useNavigation, useRouter, type Href } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter, type Href } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   buildAlertInbox,
@@ -77,7 +77,8 @@ export default function Notifications() {
   const profile = useQuery(profileQuery(client));
   const userId = session?.user.id;
   const householdId = profile.data?.id === userId ? profile.data?.household_id : undefined;
-  const [pane, setPane] = useState<AlertPane>('inbox');
+  const { pane: requestedPane } = useLocalSearchParams<{ pane?: string | string[] }>();
+  const pane: AlertPane = requestedPane === 'preferences' ? 'preferences' : 'inbox';
   const [checkingVisibility, setCheckingVisibility] = useState(true);
   const inboxScope = useMemo(() => ({ pending: new Set<string>() }), [userId, householdId, sessionScope]);
   const focusScope = useMemo(() => ({ inboxScope, pane }), [inboxScope, pane]);
@@ -105,6 +106,7 @@ export default function Notifications() {
     });
   };
   const openRequest = useRef(0);
+  useLayoutEffect(() => { openRequest.current += 1; }, [pane]);
   const profileUnavailable = profile.isError || profile.isPaused || (profile.isSuccess && !householdId);
   const unavailable = !householdId || profileUnavailable || notifications.isError || notifications.isPaused;
   const loading = !notifications.isError && !notifications.isPaused && !profileUnavailable &&
@@ -283,13 +285,14 @@ export default function Notifications() {
           <ProfileShortcut placement="header" current="notifications" />
         </View>
         <SegmentedControl options={PANES} value={pane} onChange={(next) => {
-          if (next !== pane) openRequest.current += 1;
-          setPane(next);
+          if (next === pane) return;
+          openRequest.current += 1;
+          router.setParams({ pane: next });
         }} className="w-full sm:max-w-[320px]" />
         {pane === 'preferences' ? (
-          userId && householdId ? <AlertPreferences key={householdId} userId={userId} householdId={householdId} /> :
-            profile.isError ? <ErrorNotice message="Could not load your alert preferences." onRetry={() => { void profile.refetch(); }} /> :
-            <Loading label="Loading preferences…" />
+          profileUnavailable ? <ErrorNotice message="Could not load your alert preferences." onRetry={() => { void profile.refetch(); }} /> :
+            userId && householdId ? <AlertPreferences key={`${userId}:${householdId}`} userId={userId} householdId={householdId} /> :
+              <Loading label="Loading preferences…" />
         ) : (
           <>
             {actionError?.scope === inboxScope ? <ErrorNotice message={actionError.message} /> : null}

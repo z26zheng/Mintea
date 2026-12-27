@@ -224,6 +224,7 @@ function inboxScreen(initialNotices) {
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { ...els('Text', 'View'), AppState: { addEventListener: () => ({ remove() {} }) } },
     'expo-router': {
+      useLocalSearchParams: () => ({}),
       useRouter: () => ({ push: (href) => destinations.push(href) }),
       useNavigation: () => ({ isFocused: () => true }),
       useFocusEffect: (effect) => react.useLayoutEffect(effect, [effect]),
