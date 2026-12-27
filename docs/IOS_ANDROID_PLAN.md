@@ -4,6 +4,13 @@ Updated December 27, 2026 · [Product roadmap](PRODUCT_ROADMAP.md) · [Verificat
 
 ## Current state
 
+Local iOS and Android release builds kept device plans private when switching
+readers. A lost account deletion reply paused device saving across a cold
+launch. Pending, malformed and failed status checks kept it paused. Both
+clients resumed saving after verification without repeating the deletion.
+These checks used a simulator, an emulator and fictional accounts.
+[Recovery test](PRODUCT_REVIEW.md#session-search-device-storage-and-monthly-plans)
+
 A local Android 16 Release test exercised both native email returns against
 a disposable GoTrue and PostgREST installation. With the app stopped, the
 OS opened the signup link and the app exchanged the one-time code with

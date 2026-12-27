@@ -1,6 +1,6 @@
 # Product, bug and design review
 
-December 26, 2026 · Baseline [f19c439](https://github.com/z26zheng/Mintea/commit/f19c439) · [Delivery plan](PRODUCT_ROADMAP.md)
+December 27, 2026 · Baseline [f19c439](https://github.com/z26zheng/Mintea/commit/f19c439) · [Delivery plan](PRODUCT_ROADMAP.md)
 
 ## Scope and method
 
@@ -12,6 +12,29 @@ The baseline passed both workspace typechecks and 297 tests. A local staging ins
 
 Unless stated otherwise, these results came from synthetic fixtures in a local
 development environment. Hosted release checks remain separate.
+
+### Session search, device storage and monthly plans
+
+A search for “sign out of another browser” used to select this browser.
+Workspace and Settings tests now distinguish the current sign-in from
+other devices. Both destinations still open a review.
+
+On the iPhone 17e simulator at `c3cb02c6`, a fictional reader saved a local
+goal and monthly scenario. Both survived a restart. Canceling deletion or
+changing the device cleanup choice cleared the typed confirmation. The
+local server simulated a lost reply. Saving stayed paused across a restart
+and pending, malformed and failed status checks. A verified check let the
+reader save a new goal. Switching readers exposed neither the first
+reader’s goals nor their scenario. The server recorded one simulated
+request, four recovery checks, zero repeats and zero real deletions.
+
+The phone keyboard could obscure the first amount after typing a
+scenario name. The revised editor advances from the name to income
+and keeps adjustments out of the initial form. A component test projects
+a six-month surplus of $1,200 on $800 monthly income and $600 spending.
+A $25 monthly pay cut, $10 more spending each month and a $90 one-time
+expense reduce that to $900. The test checks the closed summary,
+invalid dates, saved values, reopening and starting a fresh plan.
 
 ### First visit, statements and credit entries
 

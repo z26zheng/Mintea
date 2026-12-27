@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Text, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Text, View, type TextInput } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { randomUUID } from 'expo-crypto';
 import {
@@ -77,7 +77,8 @@ function ChangeField({ label, value, direction, setValue, setDirection, error, d
 }) {
   return (
     <View className="min-w-[166px] flex-1 gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
-      <MoneyField label={label} value={value} onChange={setValue} error={error} editable={!disabled} />
+      <Field label={label} value={value} onChangeText={setValue} keyboardType="decimal-pad"
+        placeholder="0.00" maxLength={18} error={error} editable={!disabled} />
       <SegmentedControl options={[...DIRECTIONS]} value={direction} onChange={setDirection} disabled={disabled} />
     </View>
   );
@@ -133,6 +134,9 @@ export function CashFlowPlan({ today, scenarios, saving, onSave, onRemove, activ
   const [useRecent, setUseRecent] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(() => draftFrom(today));
+  const incomeInput = useRef<TextInput>(null);
+  const spendingInput = useRef<TextInput>(null);
+  const [showChanges, setShowChanges] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [showPreviewMonths, setShowPreviewMonths] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -178,6 +182,10 @@ export function CashFlowPlan({ today, scenarios, saving, onSave, onRemove, activ
     } : null;
   const waitingForBaseline = recentChecking && (draft.income === null || draft.spending === null);
   const estimate = assumptions && !waitingForBaseline ? projectCashFlow(today, assumptions) : null;
+  // A collapsed editor must still account for every amount in the preview.
+  const hasChanges = Boolean(incomeChange || spendingChange || oneTimeCostCents);
+  const invalidChanges = incomeChange === null || spendingChange === null || oneTimeCostCents === null || dateError;
+  const changesExpanded = showChanges || invalidChanges;
   const canSave = canKeep && !!estimate && !!trimmedName && !duplicate && (!!draft.id || scenarios.length < MAX_CASH_FLOW_SCENARIOS);
 
   function change<K extends keyof Draft>(key: K, value: Draft[K]) {
@@ -193,6 +201,8 @@ export function CashFlowPlan({ today, scenarios, saving, onSave, onRemove, activ
 
   function startEditing(scenario?: SavedCashFlowScenario) {
     setDraft(draftFrom(today, scenario));
+    const saved = scenario?.assumptions;
+    setShowChanges(Boolean(saved && (saved.incomeChangeCents || saved.spendingChangeCents || saved.oneTimeCostCents)));
     setReviewingFromForecast(false);
     setConfirmRemove(false);
     setShowPreviewMonths(false);
@@ -218,6 +228,7 @@ export function CashFlowPlan({ today, scenarios, saving, onSave, onRemove, activ
     try {
       await onRemove(draft.id);
       setDraft(draftFrom(today));
+      setShowChanges(false);
       setConfirmRemove(false);
       setNotice('Scenario removed.');
       setEditing(false);
@@ -269,6 +280,7 @@ export function CashFlowPlan({ today, scenarios, saving, onSave, onRemove, activ
           {primary ? <Button label="Cancel editing" variant="ghost" onPress={() => setEditing(false)} disabled={saving} /> : null}
         </View>
         <Field label="Scenario name" value={name} onChangeText={(value) => change('name', value)}
+          returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => incomeInput.current?.focus()}
           placeholder="Example: Fewer work hours" maxLength={MAX_CASH_FLOW_SCENARIO_NAME} editable={!saving}
           error={duplicate ? 'Choose a different name.' : undefined} />
         <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
@@ -285,26 +297,42 @@ export function CashFlowPlan({ today, scenarios, saving, onSave, onRemove, activ
           ) : null}
         </View>
         <View className="flex-row flex-wrap gap-3">
-          <MoneyField label="Usual monthly income" value={income} onChange={(value) => change('income', value)} editable={!saving}
+          <MoneyField ref={incomeInput} returnKeyType="next" onSubmitEditing={() => spendingInput.current?.focus()}
+            label="Usual monthly income" value={income} onChange={(value) => change('income', value)} editable={!saving}
             error={income && incomeCents === null ? 'Enter a valid amount.' : undefined} />
-          <MoneyField label="Usual monthly spending" value={spending} onChange={(value) => change('spending', value)} editable={!saving}
+          <MoneyField ref={spendingInput} returnKeyType="done" label="Usual monthly spending" value={spending} onChange={(value) => change('spending', value)} editable={!saving}
             error={spending && spendingCents === null ? 'Enter a valid amount.' : undefined} />
         </View>
-        <View className="flex-row flex-wrap gap-2">
-          <ChangeField label="Monthly income change" value={draft.incomeChange} direction={draft.incomeDirection}
-            setValue={(value) => change('incomeChange', value)} setDirection={(value) => change('incomeDirection', value)}
-            disabled={saving} error={incomeChange === null ? 'Enter a valid amount.' : undefined} />
-          <ChangeField label="Monthly spending change" value={draft.spendingChange} direction={draft.spendingDirection}
-            setValue={(value) => change('spendingChange', value)} setDirection={(value) => change('spendingDirection', value)}
-            disabled={saving} error={spendingChange === null ? 'Enter a valid amount.' : undefined} />
-        </View>
-        <View className="flex-row flex-wrap gap-3">
-          <MoneyField label="One-time cost" value={draft.cost} onChange={changeCost} editable={!saving}
-            error={oneTimeCostCents === null ? 'Enter a valid amount.' : undefined} />
-          {oneTimeCostCents ? (
-            <Field label="Cost month" placeholder="YYYY-MM" value={costMonth} onChangeText={(value) => change('costMonth', value)}
-              maxLength={7} autoCapitalize="none" autoCorrect={false} editable={!saving} className="min-w-[118px] flex-1"
-              error={dateError ? 'Use YYYY-MM.' : undefined} />
+        <View className="gap-2">
+          <Button label={changesExpanded ? 'Hide adjustments' : hasChanges ? 'Edit adjustments' : 'Add monthly changes or a one-time cost'}
+            variant="secondary" expanded={changesExpanded} disabled={saving || invalidChanges}
+            onPress={() => setShowChanges((open) => !open)} />
+          {changesExpanded ? (
+            <View className="gap-3">
+              <View className="flex-row flex-wrap gap-2">
+                <ChangeField label="Monthly income change" value={draft.incomeChange} direction={draft.incomeDirection}
+                  setValue={(value) => change('incomeChange', value)} setDirection={(value) => change('incomeDirection', value)}
+                  disabled={saving} error={incomeChange === null ? 'Enter a valid amount.' : undefined} />
+                <ChangeField label="Monthly spending change" value={draft.spendingChange} direction={draft.spendingDirection}
+                  setValue={(value) => change('spendingChange', value)} setDirection={(value) => change('spendingDirection', value)}
+                  disabled={saving} error={spendingChange === null ? 'Enter a valid amount.' : undefined} />
+              </View>
+              <View className="flex-row flex-wrap gap-3">
+                <MoneyField label="One-time cost" value={draft.cost} onChange={changeCost} editable={!saving}
+                  error={oneTimeCostCents === null ? 'Enter a valid amount.' : undefined} />
+                {oneTimeCostCents ? (
+                  <Field label="Cost month" placeholder="YYYY-MM" value={costMonth} onChangeText={(value) => change('costMonth', value)}
+                    maxLength={7} autoCapitalize="none" autoCorrect={false} editable={!saving} className="min-w-[118px] flex-1"
+                    error={dateError ? 'Use YYYY-MM.' : undefined} />
+                ) : null}
+              </View>
+            </View>
+          ) : hasChanges ? (
+            <View className="gap-1">
+              {incomeChange ? <Text className={DETAIL}>Income · {formatMoney(draft.incomeDirection === 'less' ? -incomeChange : incomeChange, { signDisplay: 'always' })} monthly</Text> : null}
+              {spendingChange ? <Text className={DETAIL}>Spending · {formatMoney(draft.spendingDirection === 'less' ? -spendingChange : spendingChange, { signDisplay: 'always' })} monthly</Text> : null}
+              {oneTimeCostCents ? <Text className={DETAIL}>One-time cost · {formatMoney(oneTimeCostCents)}</Text> : null}
+            </View>
           ) : null}
         </View>
         {costDate ? <Text className={DETAIL}>{matchingMonth >= 0 ? `The cost stays in ${formatMonthLabel(costDate)}.`

@@ -1,6 +1,6 @@
 # Mintea product roadmap
 
-Updated December 26, 2026. [Product and design review](PRODUCT_REVIEW.md) · [Competitive comparison](COMPETITIVE_GAP_ANALYSIS.md) · [Delivery order](CAPABILITY_SEQUENCE.md)
+Updated December 27, 2026. [Product and design review](PRODUCT_REVIEW.md) · [Competitive comparison](COMPETITIVE_GAP_ANALYSIS.md) · [Delivery order](CAPABILITY_SEQUENCE.md)
 
 ## What a household should be able to do
 
@@ -21,6 +21,8 @@ HTTP response alone can still open the wrong page.
 choose **Add manual account** to enter a balance or **Import statements**
 to bring in activity. You can add a destination even before choosing a
 file. On wide screens, you can start a budget alongside account setup.
+Look for **Download transactions** or **Export** at your bank. A PDF
+statement requires manual entry in Activity.
 Search for “alternative to Plaid” to compare the free file options with
 SimpleFIN Bridge, a separate paid service for existing subscribers.
 [Bank coverage](INSTITUTION_COVERAGE.md)
@@ -33,6 +35,15 @@ before handing over the device. A browser signs out all Mintea tabs at
 that web address. If you also signed in at another address, sign out there
 separately. If the browser stalls at **Opening Google…**, choose
 **Cancel sign-in** to return to the sign-in form.
+
+**What about my old phone?** Search for “sign out on another phone” to
+review other sessions. Confirming keeps this session open. Search for
+“log out just this phone” to sign out here. Search alone never revokes access.
+
+**Can I try a different monthly plan?** Open Plan → Cash flow → Monthly
+scenarios. Enter usual income and spending, then choose a time frame.
+Add changes or a one-time cost to see the effect on the projected total.
+[Monthly scenarios](roadmap/P9-advanced-planning.md#monthly-scenarios-and-debt)
 
 **Does recording an expense change the balance I typed?** A manual
 balance is the amount you last checked with your bank. Adding a purchase

@@ -206,6 +206,115 @@ test('monthly scenarios distinguish a net expense credit and show the exact infl
   assert.deepEqual(evidenceAccounts, [{ accounts, householdId: 'home', viewerId: 'reader' }]);
 });
 
+test('a short monthly plan keeps adjustments explicit when saving, reopening and correcting them', async () => {
+  const state = [];
+  let slot = 0;
+  const focus = [];
+  const fields = new Map();
+  const actions = new Map();
+  const directions = [];
+  const saved = [];
+  const children = ({ children }) => children;
+  const modules = {
+    react: {
+      useState(initial) {
+        const i = slot++;
+        if (!(i in state)) state[i] = typeof initial === 'function' ? initial() : initial;
+        return [state[i], (next) => { state[i] = typeof next === 'function' ? next(state[i]) : next; }];
+      },
+      useEffect() {}, useMemo: (fn) => fn(), useRef: (current) => ({ current }),
+    },
+    '@mintea/core': { ...planning, formatBudgetAmount, formatMoney, formatMonthLabel, parseBudgetAmount },
+    'expo-crypto': { randomUUID: () => 'scenario-a' },
+    'react-native': { Text: children, View: children },
+    '@tanstack/react-query': { useQuery: () => ({}) },
+    './usePlanAccounts': { usePlanAccounts: () => ({ accounts: [] }) },
+    './planDataScope': { scopedPlanEntries },
+    './CashFlowComparison': { ScenarioChoices: () => null, CashFlowComparison: () => null },
+    '../UncategorizedIncomeReview': {}, '../SpendingTransactions': {},
+    '../ui': {
+      Card: children, Money: ({ cents }) => formatMoney(cents),
+      Button: (props) => { actions.set(props.label, props); return null; },
+      Field: (props) => {
+        fields.set(props.label, props);
+        if (props.ref) props.ref.current = { focus: () => focus.push(props.label) };
+        return props.error ?? null;
+      },
+      SegmentedControl: (props) => {
+        if (props.options[0].value === 'more') directions.push(props);
+        return null;
+      },
+    },
+  };
+  const { CashFlowPlan } = load('CashFlowPlan.tsx', { ...modules, './fields': load('fields.tsx', modules) });
+  function render() {
+    slot = directions.length = 0;
+    fields.clear();
+    actions.clear();
+    return renderToStaticMarkup(createElement(CashFlowPlan, {
+      active: true, today: '2026-12-21', scenarios: saved, canKeep: true,
+      onSave: async (item) => { saved.push(item); },
+    }));
+  }
+  function fill(label, value) { fields.get(label).onChangeText(value); }
+  function press(label) {
+    const control = actions.get(label);
+    assert.ok(control && !control.disabled, label);
+    control.onPress();
+  }
+  const add = 'Add monthly changes or a one-time cost';
+  render();
+  assert.equal(actions.get(add).expanded, false);
+  assert.deepEqual([...fields.keys()], ['Scenario name', 'Usual monthly income', 'Usual monthly spending']);
+  fields.get('Scenario name').onSubmitEditing();
+  fields.get('Usual monthly income').onSubmitEditing();
+  assert.deepEqual(focus, ['Usual monthly income', 'Usual monthly spending']);
+  fill('Scenario name', 'Winter');
+  fill('Usual monthly income', '800');
+  fill('Usual monthly spending', '600');
+  assert.match(render(), /Projected surplus\$1,200.00/);
+  assert.equal(actions.get('Keep scenario').disabled, false);
+  press(add);
+  render();
+  fill('Monthly income change', '25');
+  directions[0].onChange('less');
+  fill('Monthly spending change', '10');
+  fill('One-time cost', '90');
+  render();
+  fill('Cost month', '2027-13');
+  assert.match(render(), /Use YYYY-MM/);
+  assert.equal(actions.get('Hide adjustments').disabled, true);
+  assert.equal(actions.get('Keep scenario').disabled, true);
+  fill('Cost month', '2027-02');
+  render();
+  press('Hide adjustments');
+  const summary = render();
+  assert.match(summary, /Income · -\$25.00 monthly/);
+  assert.match(summary, /Spending · \+\$10.00 monthly/);
+  assert.match(summary, /One-time cost · \$90.00/);
+  assert.match(summary, /Feb 2027/);
+  assert.match(summary, /Projected surplus\$900.00/);
+  assert.equal(actions.get('Edit adjustments').expanded, false);
+  press('Keep scenario');
+  await Promise.resolve();
+  assert.equal(saved[0].assumptions.incomeChangeCents, -2500);
+  assert.equal(saved[0].assumptions.spendingChangeCents, 1000);
+  assert.equal(saved[0].assumptions.oneTimeDate, '2027-02-01');
+  render();
+  press('Edit Winter');
+  render();
+  assert.equal(actions.get('Hide adjustments').expanded, true);
+  assert.equal(fields.get('Cost month').value, '2027-02');
+  assert.equal(directions[0].value, 'less');
+  assert.equal(directions[1].value, 'more');
+  press('Cancel editing');
+  render();
+  press('New scenario');
+  render();
+  assert.equal(actions.get(add).expanded, false);
+  assert.equal(fields.has('One-time cost'), false);
+});
+
 test('partial cash never promises a safe closing balance and preserves the projected amount', () => {
   const { ForecastShortfallReview } = load('ForecastDayReview.tsx', {
     '@mintea/core': { formatMoney, formatShortDate, summarizeForecastShortfall: () => null },
