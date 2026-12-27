@@ -220,8 +220,9 @@ release, reviewers, gates, evidence references and the decision.
    Inspect and rehearse the generated transaction. It rolls back by default.
    Only an approved operator may commit it in the verified project before
    expiry. The transaction rechecks inventory under lock and binds the
-   initial cap to the reviewed households and provider windows. If it
-   fails, review the new snapshot. Never reset issued places to admit more.
+   initial cap to the reviewed households and provider windows. Keep the
+   original private input for the daily review. If the transaction fails,
+   review a new snapshot. Never reset issued places to admit more.
 6. Keep all three server sales switches off. Set `MINTEA_CONNECT_COST_MODEL`
    to the approved digest. Enable checkout policies only for the reviewed
    cohort, then run the [renewal funding review](CONNECT_RENEWALS.md).
@@ -258,8 +259,10 @@ read-only check alone does not renew either timestamp.
 1. **Payer departures.** In the approved operator environment with the
    intended `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`, run
    `deno run --allow-env --allow-net scripts/connect-departures.ts --check`.
-   Exit 2 reports unresolved work and exit 1 an execution failure. If your
-   review finds an empty queue, run
+   Exit 2 reports unresolved work and exit 1 an execution failure.
+   `unsettled` counts expired checkouts needing separate intervention.
+   Current, funded holds stay visible in the daily renewal report even
+   when this queue is empty. If your review finds an empty queue, run
    `deno run --allow-env --allow-net scripts/connect-departures.ts --acknowledge`
    to record it. The command rechecks the queue and works when Stripe is
    unconfigured. Confirm that the reported counts are zero. If work remains,

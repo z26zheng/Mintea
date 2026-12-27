@@ -890,11 +890,13 @@ annual customers retain their service through expiry.
 
 For example, 1,500 paying households at 10% monthly attrition fall to 423
 after 12 months. At 2%, 1,177 remain. In a separate 10,000-household test
-using $0.25 per login, $0.08 per call, 15% store fees, $4 acquisition,
-4% deductions, $0.25 additional support under stress and 3,000 possible
-extra billed logins, the 10% case fails both cadence checks. The 2% case
-passes. Review this result with `--report-connect-budget` and obtain a fresh
-v5 budget digest. See [first cohort approval](../CONNECT_BILLING.md#approve-the-first-cohort).
+using **$600 historical overhead**, $0.25 per login, $0.08 per call,
+15% store fees, $4 acquisition, 4% deductions, $0.25 additional support
+under stress and 3,000 possible extra billed logins, the 10% case fails
+both cadence checks. The 2% case passes at that lower overhead. The
+[current $1,067.06 budget](../CONNECT_STRATEGY.md#model-decisions) fails
+at 2% even at a $0.20 login fee. Review this result with
+`--report-connect-budget` and obtain a fresh v6 budget digest. See [first cohort approval](../CONNECT_BILLING.md#approve-the-first-cohort).
 
 For cash, count the initial starts, the other starts entered and the higher
 of the recurring forecast across later months and the
@@ -1104,8 +1106,13 @@ private review. Require this in addition to release and deployment checks.
    Check the exact provider windows, household cap and both paid attempts.
    Fund late approvals separately within available cash. Recheck
    [renewal funding](../CONNECT_RENEWALS.md) daily, including possible
-   switches to annual terms. Confirm the departure and bank retirement
-   reviews remain current before accepting another purchase.
+   switches to annual terms. Match the original private budget and verify
+   cash for every invoice month through the longest commitment plus lead
+   time. Include old syncing households and every overlapping UTC quota
+   month. Price [support, acquisition, response and advance costs](../OPERATING_COSTS.md#costs-that-can-change-the-decision)
+   before launch. Reconcile every pending payment by source. Confirm the
+   departure and bank retirement reviews remain current before accepting
+   another purchase.
 6. Before wider release, run the [combined forecast and closed-month check](../PRICING_ACTUALS.md#match-the-forecast-before-expansion)
    with `node scripts/pricing-actuals.mjs --check-rollout`.
    Match the price, concurrent and monthly login limits, replacement

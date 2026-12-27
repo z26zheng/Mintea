@@ -133,8 +133,14 @@ test('a departing payer can be reconciled after deletion, and a refund alone nev
 
     const [native] = await begin(newcomer, 'apple');
     await admin('expire', native.checkout_id);
-    assert.equal((await ok('check')).unsettled, 1);
+    assert.equal((await ok('check')).unsettled, 0, 'the current funded lease stays in the renewal review');
+    assert.equal((await status(newcomer)).status, 'checkout_pending');
     assert.deepEqual(await begin(newcomer, 'google'), []);
+    const [independent] = await begin(outsider, 'stripe');
+    assert.ok(independent.checkout_id, 'another funded household can start payment after native cancellation');
+    assert.equal(checked(await service.rpc('release_connect_checkout', {
+      ...await scope(outsider), p_checkout_id: independent.checkout_id,
+    })), true);
     assert.equal(await admin('operator', native.checkout_id, 'c'.repeat(64)), true);
     assert.equal((await status(newcomer)).checkout_available, true);
     assert.equal((await ok('check')).unsettled, 0);

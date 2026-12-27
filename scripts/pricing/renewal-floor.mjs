@@ -117,7 +117,7 @@ export function renewalFloor(initialBudget, snapshot, runwayThroughMs) {
   // Late native checkouts have a separate earmark for the same increment.
   const ordinaryOpenings = paid - min(paid, BigInt(lateNativeExposure));
   const withOpenings = bankBill(scenario, itemAmount + ordinaryOpenings * itemsPerHousehold * itemRate, callAmount);
-  const openingTopUpCents = ceil(withOpenings, 100n) - ceil(bank, 100n);
+  const openingTopUpCents = ceil(withOpenings + sharedService, 100n) - ceil(bank + sharedService, 100n);
   const lateCalls = max(callsPerHousehold, buckets * BigInt(connectPilot.monthlyBillableCallsCap));
   const separateOpeningCents = lateNativeExposure ? ceil(itemsPerHousehold * itemRate + lateCalls * callRate, 100n) : 0n;
   return {

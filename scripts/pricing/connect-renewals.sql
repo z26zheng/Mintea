@@ -1,6 +1,21 @@
 clock as (
   select date_trunc('second', statement_timestamp()) as as_of,
     mintea_connect_balance.month_start(statement_timestamp()) as utc_month
+), held as (
+  select c.id, c.source, c.cadence, c.created_at, c.expires_at, c.household_id,
+    mintea_billing.carryable_checkout(c) as eligible
+  from mintea_billing.checkouts c
+  where c.resolved_at is null and c.released_at is null
+), hold_counts as (
+  select
+    count(*) filter (where source <> 'stripe') as native_holds,
+    count(*) filter (where source = 'stripe') as stripe_holds,
+    count(*) filter (where expires_at <= as_of) as overdue_holds,
+    count(*) filter (where eligible is not true) as conflicting_holds,
+    encode(sha256(convert_to(coalesce(jsonb_agg(jsonb_build_array(
+      id, source, cadence, household_id, extract(epoch from created_at), extract(epoch from expires_at)
+    ) order by id)::text, '[]'), 'UTF8')), 'hex') as hold_scope
+  from held cross join clock
 ), terms as (
   select s.checkout_id, coalesce(c.household_id, b.household_id) as household_id, s.source,
     billing_closed,
@@ -9,7 +24,7 @@ clock as (
     s.source <> 'stripe' and not billing_closed and (s.status = 'pending' or verified_through is null) as late_native,
     case
       when billing_closed then greatest(s.paid_through, s.grace_through)
-      when verified_through is null then greatest(as_of, c.expires_at)
+      when verified_through is null then greatest(as_of + interval '24 hours', c.expires_at)
         + interval '24 hours' * (first_term_days + renewal_days)
       else greatest(as_of, verified_through) + interval '24 hours' * renewal_days
     end as service_through,
@@ -17,7 +32,7 @@ clock as (
       or coalesce(not isfinite(s.paid_through), false) or coalesce(not isfinite(s.grace_through), false)
       or (not billing_closed and (
         (s.store_next_cadence is not null and (s.store_period_end is null or s.store_period_end <= as_of)) or
-        (s.status = 'pending' and (c.expires_at <= as_of or not isfinite(c.expires_at)))
+        (s.status = 'pending' and not mintea_billing.carryable_checkout(c))
         or (s.status <> 'pending' and (s.paid_through is null
           or greatest(s.paid_through, s.grace_through) <= as_of
           or s.status in ('lapsed', 'refunded', 'revoked'))))) as review_required
@@ -38,18 +53,18 @@ clock as (
   where s.environment = 'production' and (not billing_closed or greatest(s.paid_through, s.grace_through) > as_of)
 ), unresolved_checkouts as (
   select c.household_id, c.source, c.expires_at,
-    greatest(as_of, c.expires_at) + interval '24 hours' * (
+    -- Approval may arrive at any time before the next daily funding check.
+    greatest(as_of + interval '24 hours', c.expires_at) + interval '24 hours' * (
       case c.cadence when 'annual' then 368 else 33 end
       + case when c.source <> 'stripe' or c.cadence = 'annual' then 368 else 33 end
     ) as service_through
-  from mintea_billing.checkouts c cross join clock
-  where c.released_at is null and c.resolved_at is null
-    and not exists (select 1 from terms t where t.checkout_id = c.id)
+  from held c cross join clock
+  where not exists (select 1 from terms t where t.checkout_id = c.id)
 ), sales as (
   select
     least(coalesce(max(b.checkout_limit - b.issued), 0),
       count(*) filter (where p.checkout_enabled and w.household_id is not null)) as remaining,
-    max(b.reviewed_checkout_through) as reviewed_through
+    greatest(max(b.reviewed_checkout_through), max(as_of) + interval '24 hours') as reviewed_through
   from mintea_billing.budget b cross join clock
   left join mintea_billing.policy p on true
   left join mintea_billing.opening_windows w on w.household_id = p.household_id and w.reviewed_model = b.reviewed_model
@@ -66,6 +81,8 @@ clock as (
   where sales.remaining > 0
 ), windows as (
   select c.household_id, min(w.ends_at) as window_through,
+    max((select count(*) from generate_series(date_trunc('month', w.starts_at at time zone 'UTC'),
+      (w.ends_at at time zone 'UTC') - interval '1 microsecond', interval '1 month'))) as utc_buckets,
     bool_and(mintea_connect.paid_window_is_funded(w, as_of) is true) as funded
   from (select distinct household_id from commitments where household_id is not null) c
   join mintea_connect.policy p on p.household_id = c.household_id and p.enabled
@@ -161,12 +178,19 @@ clock as (
   from terms cross join clock
 ), checkout_counts as (
   select count(*) as unresolved,
-    count(*) filter (where source <> 'stripe') as native_uncertain,
-    count(*) filter (where expires_at <= as_of or not isfinite(expires_at)) as unclear_checkout
-  from unresolved_checkouts cross join clock
+    count(*) filter (where source <> 'stripe') as native_uncertain
+  from unresolved_checkouts
 )
 select jsonb_build_object(
-  'schema', 4,
+  'schema', 5,
+  'budgetModel', (select reviewed_model from mintea_billing.budget where singleton),
+  'providerUtcBuckets', coalesce((select max(utc_buckets) from windows), 0),
+  'householdExposure', (select count(*) from public.households)
+    + (select count(*) - count(distinct household_id) from public.household_members),
+  'holdScope', hold_scope,
+  'nativeAuthorizations', native_holds,
+  'stripeAuthorizations', stripe_holds,
+  'overdueAuthorizations', overdue_holds,
   'reviewScope', mintea_billing.renewal_review_scope(),
   'backendRelease', public.mintea_release_version(),
   'snapshotUtc', to_char(as_of at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
@@ -176,7 +200,7 @@ select jsonb_build_object(
   'unresolvedCheckouts', unresolved,
   'potentialNewCheckouts', remaining,
   'lateNativeExposure', native_pending + native_uncertain + remaining,
-  'uncertainProviderCommitments', missing_provider_evidence + unclear_checkout,
+  'uncertainProviderCommitments', missing_provider_evidence + conflicting_holds,
   'unreviewedDepartures', (select count(*) from mintea_billing.departures where state <> 'closed'),
   'salesEnabledHouseholds', (select count(*) from mintea_billing.policy where checkout_enabled),
   'providerItemExposure', (inventory.bank_cost_reconciliation#>>'{production,saved_item_candidates}')::bigint
@@ -201,5 +225,5 @@ select jsonb_build_object(
   'serviceThrough', to_char(to_timestamp(ceil(extract(epoch from service_through))) at time zone 'UTC',
     'YYYY-MM-DD"T"HH24:MI:SS"Z"')
 ) as connect_renewal_snapshot
-from clock cross join sales cross join billing_counts cross join checkout_counts
+from clock cross join sales cross join billing_counts cross join checkout_counts cross join hold_counts
 cross join household_coverage cross join dispatch_funding cross join balance_funding cross join inventory;

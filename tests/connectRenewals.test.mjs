@@ -4,18 +4,42 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { checkConnectRenewals, connectRenewalExample, connectRenewalReviewSql, connectRenewalSnapshotSql } from '../scripts/pricing/connect-renewals.mjs';
 import { home, otherHome, owner, outsider, scenario } from './support/household.mjs';
+import { fixtureConnectBudget } from './support/connectBudget.mjs';
+import { checkConnectBudget } from '../scripts/pricing/connect-budget.mjs';
+import { scenarioId } from '../scripts/pricing/decision.mjs';
 
 const now = new Date('2026-12-27T18:00:00Z');
 const release = '20261228060000@' + 'b'.repeat(40);
 const stamp = time => new Date(time).toISOString().replace(/\.\d{3}Z$/, 'Z');
 const day = 86_400_000;
 
+function initialApproval(limit = 1) {
+  const at = new Date('2026-01-02T18:00:00Z');
+  const initialBudget = fixtureConnectBudget(at);
+  Object.assign(initialBudget.plan, {
+    checkoutLimit: limit, providerNewItemCapacity: 4 * limit, lateApprovalReserveUsd: 10,
+  });
+  Object.assign(initialBudget.snapshot.state, {
+    readyHouseholds: limit, balanceServiceLimit: 2 * limit, pilotLimit: 4 * limit, paidReservedDispatches: 4 * limit,
+  });
+  initialBudget.scenario.unsettledItemCap = 2 * limit;
+  initialBudget.scenario.extraCalls = 2 * limit * (initialBudget.plan.billableUtcBuckets - 1);
+  initialBudget.evidence.reviewedScenario = scenarioId(initialBudget.scenario, initialBudget.opening);
+  const result = checkConnectBudget(initialBudget, at);
+  assert.deepEqual(result.blockers, []);
+  return { initialBudget, model: result.id };
+}
+
+const { initialBudget, model } = initialApproval(2);
+
 function input(at = now) {
   const when = offset => stamp(at.getTime() + offset * day);
   return {
-    expectedRelease: release,
+    expectedRelease: release, initialBudget: structuredClone(initialBudget),
     snapshot: {
-      schema: 4, backendRelease: release, snapshotUtc: when(0), reviewScope: 'e'.repeat(64),
+      schema: 5, backendRelease: release, snapshotUtc: when(0), reviewScope: 'e'.repeat(64),
+      budgetModel: model, holdScope: 'c'.repeat(64), householdExposure: 3, providerUtcBuckets: 1,
+      nativeAuthorizations: 0, stripeAuthorizations: 0, overdueAuthorizations: 0,
       commitments: 1, openSubscriptions: 1, stripeOpenSubscriptions: 1, unresolvedCheckouts: 0,
       potentialNewCheckouts: 0, lateNativeExposure: 0, uncertainProviderCommitments: 0, unreviewedDepartures: 0,
       salesEnabledHouseholds: 0, providerItemExposure: 1, unreviewedRetirements: 0,
@@ -25,9 +49,9 @@ function input(at = now) {
       nextProviderWindowClose: when(25), serviceThrough: when(40),
     },
     evidence: {
-      reviewedAt: when(0), reference: 'fictional-approved-review', operatorLeadDays: 5, providerCommittedThrough: when(45),
+      reviewedAt: when(0), reference: 'fictional-approved-review', billableUtcBuckets: 1, operatorLeadDays: 5, providerCommittedThrough: when(45),
       providerItemsBudgeted: 1, commitmentsBudgeted: 1, cashBudgetThrough: when(45), cashAvailableCents: 15000,
-      balanceAttemptsBudgetedPerUtcMonth: 2,
+      reviewedNativeAuthorizations: 0, reviewedStripeAuthorizations: 0, balanceAttemptsBudgetedPerUtcMonth: 2,
       ordinaryServiceCents: 12000, unpaidAndRetirementCents: 3000, lateNativePerCheckoutCents: 10000,
       lateNativeReservedCents: 0,
     },
@@ -65,10 +89,13 @@ test('a paused sales policy still needs runway for the entire possible renewal a
   }
 });
 
-test('unresolved native approvals have their own allocation and an unverified expiry still holds review', () => {
+test('native holds need explicit review and separate cash even after lease expiry', () => {
   const review = input();
-  Object.assign(review.snapshot, { commitments: 2, unresolvedCheckouts: 1, lateNativeExposure: 1 });
+  Object.assign(review.snapshot, { commitments: 2, unresolvedCheckouts: 1, lateNativeExposure: 1,
+    nativeAuthorizations: 1, overdueAuthorizations: 1 });
   review.evidence.commitmentsBudgeted = 2;
+  assert.ok(checkConnectRenewals(review, now).blockers.includes('unreviewed_checkout_authorizations'));
+  review.evidence.reviewedNativeAuthorizations = 1;
   const short = checkConnectRenewals(review, now);
   assert.ok(short.blockers.includes('unfunded_late_native_approvals'));
   assert.ok(short.blockers.includes('unfunded_renewal_cash'));
@@ -103,7 +130,7 @@ test('an earlier paid coverage expiry sets the review date even when a later ren
   assert.equal(windingDown.requiredRunwayThrough, stamp(now.getTime() + 12 * day));
 });
 
-test('provider-only obligations can be funded entirely as outstanding costs after paid coverage ends', () => {
+test('ongoing bank bills stay separate from prior invoices after paid coverage ends', () => {
   const review = input();
   Object.assign(review.snapshot, {
     commitments: 0, openSubscriptions: 0, stripeOpenSubscriptions: 0, soldThrough: null,
@@ -111,12 +138,70 @@ test('provider-only obligations can be funded entirely as outstanding costs afte
     serviceThrough: null, fundingSlackSeconds: null,
   });
   Object.assign(review.evidence, { commitmentsBudgeted: 0, ordinaryServiceCents: 0, cashAvailableCents: 3000 });
+  const short = checkConnectRenewals(review, now);
+  assert.ok(short.blockers.includes('underfunded_renewal_service'));
+  assert.ok(short.blockers.includes('unfunded_renewal_cash'));
+  assert.ok(short.minimumServiceCents > 0);
+  review.evidence.ordinaryServiceCents = short.minimumServiceCents;
+  review.evidence.cashAvailableCents += short.minimumServiceCents;
   const funded = checkConnectRenewals(review, now);
   assert.equal(funded.pass, true);
-  assert.equal(funded.requiredCashCents, '3000');
+  assert.equal(funded.requiredCashCents, String(3000 + short.minimumServiceCents));
   assert.equal(funded.requiredRunwayThrough, stamp(now.getTime() + 5 * day));
-  review.evidence.unpaidAndRetirementCents = 0;
-  assert.ok(checkConnectRenewals(review, now).blockers.includes('incomplete_cash_runway_review'));
+});
+
+test('a private sign-off cannot replace the approved operating and service cash floor', () => {
+  const plan = input();
+  Object.assign(plan.snapshot, {
+    commitments: 2, potentialNewCheckouts: 1, lateNativeExposure: 1, salesEnabledHouseholds: 1,
+    balanceAttemptsPerUtcMonth: 4,
+  });
+  Object.assign(plan.evidence, { commitmentsBudgeted: 2, balanceAttemptsBudgetedPerUtcMonth: 4,
+    ordinaryServiceCents: 1, cashAvailableCents: 1,
+    unpaidAndRetirementCents: 0, lateNativePerCheckoutCents: 1, lateNativeReservedCents: 1 });
+  const result = checkConnectRenewals(plan, now);
+  assert.equal(result.reviewId, null);
+  assert.ok(result.blockers.includes('underfunded_renewal_service'));
+  assert.ok(result.blockers.includes('unfunded_late_native_approvals'));
+  assert.ok(result.blockers.includes('unfunded_renewal_cash'));
+  assert.ok(result.minimumServiceCents > 1);
+  assert.ok(result.minimumLateNativePerCheckoutCents > 1);
+  assert.equal(result.invoiceMonths, 3);
+  assert.equal(result.requiredLateNativeCashCents, '500', 'one of two places retains half of the opening provision');
+  Object.assign(plan.evidence, {
+    ordinaryServiceCents: result.minimumServiceCents,
+    lateNativePerCheckoutCents: result.minimumLateNativePerCheckoutCents,
+    lateNativeReservedCents: Number(result.requiredLateNativeCashCents),
+    cashAvailableCents: Number(result.requiredCashCents),
+  });
+  const funded = checkConnectRenewals(plan, now);
+  assert.deepEqual(funded.blockers, []);
+  assert.ok(funded.reviewId);
+  const increased = structuredClone(plan);
+  increased.snapshot.providerUtcBuckets = 2;
+  const wider = checkConnectRenewals(increased, now);
+  assert.ok(wider.blockers.includes('unreviewed_quota_periods'));
+  assert.ok(wider.minimumServiceCents > result.minimumServiceCents);
+  increased.evidence.billableUtcBuckets = 2;
+  increased.snapshot.householdExposure = 10000;
+  const growth = checkConnectRenewals(increased, now);
+  assert.ok(!growth.blockers.includes('unreviewed_quota_periods'));
+  assert.ok(growth.blockers.includes('underfunded_renewal_service'));
+  assert.ok(growth.minimumServiceCents > wider.minimumServiceCents);
+  for (const change of [
+    p => { p.initialBudget = null; },
+    p => { p.initialBudget.operations.workHours++; },
+    p => { p.initialBudget.scenario.itemUsd = 0; },
+    p => { p.snapshot.budgetModel = 'a'.repeat(64); },
+    p => { p.snapshot.commitments = 3; },
+  ]) {
+    const changed = structuredClone(plan);
+    change(changed);
+    const decision = checkConnectRenewals(changed, now);
+    assert.ok(decision.blockers.includes('missing_or_changed_approved_costs'));
+    assert.equal(decision.requiredCashCents, null);
+    assert.equal(decision.reviewId, null);
+  }
 });
 
 test('the private review CLI holds on incomplete and expired inputs', () => {
@@ -174,15 +259,19 @@ test('the database snapshot keeps paused active terms, grace, and uncertain nati
     const snapshotFromDb = async () => (await db.exec(sql)).flatMap(result => result.rows)[0].connect_renewal_snapshot;
     const snapshot = await snapshotFromDb();
     assert.equal(snapshot.backendRelease, release);
+    assert.equal(snapshot.householdExposure, 3);
+    assert.ok(snapshot.providerUtcBuckets >= 1 && snapshot.providerUtcBuckets <= 3);
     assert.equal(snapshot.salesEnabledHouseholds, 0);
     assert.equal(snapshot.commitments, 2);
     assert.equal(snapshot.openSubscriptions, 1);
     assert.equal(snapshot.unresolvedCheckouts, 1);
     assert.equal(snapshot.lateNativeExposure, 1);
-    assert.equal(snapshot.uncertainProviderCommitments, 1);
+    assert.equal(snapshot.uncertainProviderCommitments, 0);
+    assert.equal(snapshot.nativeAuthorizations, 1);
+    assert.equal(snapshot.overdueAuthorizations, 1);
+    assert.equal(snapshot.stripeAuthorizations, 0);
     assert.ok(Date.parse(snapshot.soldThrough) - Date.parse(snapshot.snapshotUtc) >= 3 * day - 1000);
-    assert.ok(Date.parse(snapshot.serviceThrough) - Date.parse(snapshot.snapshotUtc) >= 401 * day);
-    assert.ok(Date.parse(snapshot.serviceThrough) - Date.parse(snapshot.snapshotUtc) < 402 * day);
+    assert.equal(Date.parse(snapshot.serviceThrough) - Date.parse(snapshot.snapshotUtc), 402 * day);
     assert.equal(snapshot.missingProviderWindow, 0);
 
     await db.exec(`
@@ -194,8 +283,10 @@ test('the database snapshot keeps paused active terms, grace, and uncertain nati
     const pending = await snapshotFromDb();
     assert.equal(pending.lateNativeExposure, 1);
     assert.equal(pending.unresolvedCheckouts, 0);
-    assert.equal(pending.uncertainProviderCommitments, 1);
-    assert.ok(Date.parse(pending.serviceThrough) - Date.parse(pending.snapshotUtc) >= 401 * day);
+    assert.equal(pending.uncertainProviderCommitments, 0);
+    assert.equal(pending.nativeAuthorizations, 1);
+    assert.equal(pending.overdueAuthorizations, 1);
+    assert.equal(Date.parse(pending.serviceThrough) - Date.parse(pending.snapshotUtc), 402 * day);
 
     await db.exec(`update mintea_billing.checkouts set expires_at = statement_timestamp() + interval '1 hour'
       where source = 'apple';`);
@@ -393,7 +484,8 @@ test('only a fresh review with enabled capacity can be prepared for the exact re
   const nearMonth = new Date('2026-12-31T23:59:00Z');
   const next = input(nearMonth);
   Object.assign(next.snapshot, { openSubscriptions: 0, stripeOpenSubscriptions: 0,
-    salesEnabledHouseholds: 1, unresolvedCheckouts: 1 });
+    salesEnabledHouseholds: 1, unresolvedCheckouts: 1, stripeAuthorizations: 1 });
+  next.evidence.reviewedStripeAuthorizations = 1;
   assert.equal(checkConnectRenewals(next, nearMonth).salesReviewValidUntil, '2027-01-01T00:00:00Z');
   assert.ok(checkConnectRenewals(next, new Date('2027-01-01T00:00:01Z')).blockers.includes('stale_renewal_snapshot'));
 });
@@ -418,10 +510,15 @@ test('the owner can confirm a reviewed sales cohort without disclosing funding o
       insert into mintea_billing.opening_windows (household_id, reviewed_model, starts_at, ends_at)
         select household_id, repeat('a',64), starts_at, ends_at from mintea_connect.provider_windows;
       update mintea_billing.policy set checkout_enabled = true;`);
+    const approved = initialApproval();
+    await db.query('update mintea_billing.budget set reviewed_model = $1', [approved.model]);
+    await db.query('update mintea_billing.opening_windows set reviewed_model = $1', [approved.model]);
     const [snapshot] = (await db.exec(connectRenewalSnapshotSql())).flatMap(result => result.rows);
     const instant = new Date();
     const plan = input(instant);
+    plan.initialBudget = approved.initialBudget;
     plan.snapshot = snapshot.connect_renewal_snapshot;
+    plan.evidence.billableUtcBuckets = plan.snapshot.providerUtcBuckets;
     Object.assign(plan.evidence, {
       commitmentsBudgeted: 1, lateNativeReservedCents: 10000, cashAvailableCents: 25000,
       providerCommittedThrough: stamp(instant.getTime() + 800 * day),
@@ -432,7 +529,7 @@ test('the owner can confirm a reviewed sales cohort without disclosing funding o
     await db.query("insert into auth.sessions (id, user_id, aal) values ($1, $2, 'aal1')", [session, owner]);
     await db.exec(`select public.confirm_connect_plaid_retirement_monitor(public.sweep_connect_plaid_retirement());
       select public.connect_closure_work('acknowledge', null)`);
-    const checkout = async (model = 'a'.repeat(64)) => (await db.query(
+    const checkout = async (model = approved.model) => (await db.query(
       "select * from public.begin_connect_checkout($1, $2, $3, 'aal1', 'apple', 'annual', $4)",
       [owner, home, session, model],
     )).rows;
@@ -505,3 +602,115 @@ test('the owner can confirm a reviewed sales cohort without disclosing funding o
     assert.equal((await db.query('select issued from mintea_billing.budget')).rows[0].issued, 1);
   });
 });
+
+for (const source of ['apple', 'google', 'stripe']) {
+  test(source + ' checkout stays reserved across a review without suspending unrelated households', async () => {
+    await scenario(async db => {
+      const [contract, revision] = release.split('@');
+      await db.query('update mintea_deploy.backend set contract = $1, revision = $2 where singleton', [contract, revision]);
+      await db.exec("update public.households set plaid_environment = 'production'");
+      await db.query(`update mintea_plaid_pilot.policy set enabled = true, reader_id = $1, household_id = $2,
+        lifetime_limit = 8, household_lifetime_limit = 8 where singleton`, [owner, home]);
+      await db.query(`update mintea_billing.budget set checkout_limit = 2, reviewed_model = $1,
+        reviewed_at = statement_timestamp(), reviewed_checkout_through = statement_timestamp() + interval '5 days',
+        reviewed_opening_service_days = 4 where singleton`, [model]);
+      await db.exec(`insert into mintea_billing.policy (household_id, funded_through)
+          select id, clock_timestamp() + interval '810 days' from public.households;
+        insert into mintea_connect.policy (household_id) select id from public.households;
+        insert into mintea_connect.provider_windows (household_id, starts_at, ends_at, carried_slots)
+          select id, clock_timestamp() - interval '1 day', clock_timestamp() + interval '29 days', 0 from public.households;
+        update mintea_connect.policy set enabled = true;
+        update mintea_plaid_balance.policy set enabled = true, household_monthly_limit = 2, service_monthly_limit = 4;
+        insert into mintea_billing.opening_windows (household_id, reviewed_model, starts_at, ends_at)
+          select household_id, reviewed_model, starts_at, ends_at from mintea_connect.provider_windows
+          cross join mintea_billing.budget where singleton;
+        update mintea_billing.policy set checkout_enabled = true;
+        select public.confirm_connect_plaid_retirement_monitor(public.sweep_connect_plaid_retirement());
+        select public.connect_closure_work('acknowledge', null);
+        update mintea_billing.monitor set renewal_review = repeat('a',64),
+          renewal_scope = mintea_billing.renewal_review_scope(), renewal_as_of = statement_timestamp() - interval '1 hour',
+          renewal_expires_at = statement_timestamp() + interval '1 hour';`);
+      const first = [owner, home, randomUUID()];
+      const second = [outsider, otherHome, randomUUID()];
+      for (const [buyer, , session] of [first, second]) {
+        await db.query("insert into auth.sessions (id, user_id, aal) values ($1, $2, 'aal1')", [session, buyer]);
+      }
+      const buy = async (who, channel = source) => (await db.query(
+        "select * from public.begin_connect_checkout($1, $2, $3, 'aal1', $4, 'monthly', $5)",
+        [...who, channel, model],
+      )).rows;
+      const held = async () => (await db.query(`select count(*)::integer as n from mintea_billing.checkouts
+        where released_at is null and resolved_at is null`)).rows[0].n;
+      const outstanding = async () => (await db.query(
+        "select public.connect_closure_work('check', null)->>'unsettled' as n")).rows[0].n;
+      const ready = async () => (await db.query(`select mintea_billing.renewal_sales_ready() and
+        mintea_billing.closure_sales_ready() as ready`)).rows[0].ready;
+      const [grant] = await buy(first);
+      assert.ok(grant.checkout_id);
+      // No session after a Stripe timeout, no transaction after dismissing
+      // Apple's sheet, or an explicit Google payment-pending notification.
+      await db.exec(`update mintea_billing.checkouts set created_at = created_at - interval '27 hours',
+        expires_at = expires_at - interval '27 hours'`);
+      if (source === 'google') {
+        await db.exec(`insert into mintea_billing.subscriptions (source, environment, lineage_digest, subject_id,
+            checkout_id, cadence, status, verified_at)
+          select source, 'production', sha256(convert_to('fictional-pending','UTF8')), subject_id, id, cadence,
+            'pending', statement_timestamp() - interval '1 hour' from mintea_billing.checkouts`);
+      }
+      assert.equal(await ready(), true);
+      assert.equal(await outstanding(), '0');
+      assert.deepEqual(await buy(first, source === 'stripe' ? 'apple' : 'stripe'), []);
+      assert.equal(await held(), 1);
+
+      await db.exec(`update mintea_billing.monitor set renewal_as_of = statement_timestamp() - interval '25 hours',
+        renewal_expires_at = statement_timestamp() - interval '1 hour'`);
+      assert.equal(await ready(), false);
+      assert.equal(await outstanding(), '1');
+      assert.deepEqual(await buy(second), []);
+      const plan = input(new Date());
+      plan.snapshot = (await db.exec(connectRenewalSnapshotSql())).flatMap(r => r.rows)[0].connect_renewal_snapshot;
+      const instant = new Date();
+      plan.evidence.billableUtcBuckets = plan.snapshot.providerUtcBuckets;
+      const isWeb = source === 'stripe';
+      assert.equal(plan.snapshot.commitments, 2);
+      assert.equal(plan.snapshot.unresolvedCheckouts, source === 'google' ? 0 : 1);
+      assert.equal(plan.snapshot.overdueAuthorizations, 1);
+      assert.equal(plan.snapshot.lateNativeExposure, isWeb ? 1 : 2);
+      assert.equal(plan.snapshot.nativeAuthorizations, isWeb ? 0 : 1);
+      assert.equal(plan.snapshot.stripeAuthorizations, isWeb ? 1 : 0);
+      Object.assign(plan.evidence, {
+        commitmentsBudgeted: 2, lateNativeReservedCents: 20000, cashAvailableCents: 35000,
+        balanceAttemptsBudgetedPerUtcMonth: 4,
+        providerCommittedThrough: stamp(instant.getTime() + 800 * day),
+        cashBudgetThrough: stamp(instant.getTime() + 800 * day),
+      });
+      assert.deepEqual(checkConnectRenewals(plan, instant).blockers, ['unreviewed_checkout_authorizations']);
+      plan.evidence[isWeb ? 'reviewedStripeAuthorizations' : 'reviewedNativeAuthorizations'] = 1;
+      const decision = checkConnectRenewals(plan, instant);
+      assert.deepEqual(decision.blockers, []);
+      const result = connectRenewalReviewSql(plan, decision.reviewId, instant);
+      assert.equal(result.pass, true);
+      assert.ok(!result.sql.includes(grant.checkout_id) && !result.sql.includes(home) &&
+        !result.sql.includes('itemUsd') && !result.sql.includes('fixture-approval'));
+      const commit = result.sql.replace(/rollback;\n$/, 'commit;\n');
+      // A different authorization at the same counts needs a fresh approval.
+      await db.exec("update mintea_billing.checkouts set created_at = created_at + interval '1 second'");
+      await assert.rejects(db.exec(commit), /changed after review/);
+      await db.exec("rollback; update mintea_billing.checkouts set created_at = created_at - interval '1 second'");
+      await db.exec(result.sql);
+      assert.equal(await ready(), false);
+      await db.exec(commit);
+      assert.equal(await ready(), true);
+      assert.equal(await outstanding(), '0');
+      assert.deepEqual(await buy(first), []);
+      assert.ok((await buy(second, isWeb ? 'apple' : 'stripe'))[0].checkout_id);
+      assert.equal(await held(), 2);
+      assert.equal((await db.query('select issued from mintea_billing.budget')).rows[0].issued, 2);
+      if (source === 'google') {
+        await db.exec("update mintea_billing.subscriptions set status = 'revoked'");
+        assert.equal(await ready(), false);
+        assert.equal(await outstanding(), '1');
+      }
+    });
+  });
+}

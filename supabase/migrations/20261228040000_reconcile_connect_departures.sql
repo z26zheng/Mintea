@@ -56,23 +56,52 @@ returns text language sql stable set search_path = '' as $$
   where b.singleton and l.singleton and a.singleton;
 $$;
 
--- Only an owner-reviewed aggregate may open new checkouts. A sales hold
--- leaves provider notifications, renewals, restorations and cleanup intact.
-create function mintea_billing.renewal_sales_ready()
-returns boolean language sql set search_path = '' as $$
-  select exists (
-    select 1 from mintea_billing.monitor m
+-- A closed store sheet or a lost response proves neither payment nor
+-- cancellation. Carry only the original household's unpaid authorization.
+-- Conflicting evidence and membership changes still require reconciliation.
+create function mintea_billing.carryable_checkout(c mintea_billing.checkouts)
+returns boolean language sql stable set search_path = '' as $$
+  select c.resolved_at is null and c.released_at is null
+    and isfinite(c.created_at) and isfinite(c.expires_at)
+    and exists (
+      select 1 from mintea_billing.subjects b
+      join public.household_members m on m.household_id = b.household_id and m.user_id = b.payer_id
+      where b.id = c.subject_id and b.household_id = c.household_id
+        and m.membership_token = c.membership_token and m.role in ('owner', 'member')
+    ) and not exists (
+      select 1 from mintea_billing.departures d where d.checkout_id = c.id
+    ) and not exists (
+      select 1 from mintea_billing.subscriptions s where s.checkout_id = c.id and (
+        s.subject_id <> c.subject_id or s.source <> c.source or s.cadence <> c.cadence
+        or s.environment <> 'production' or s.status <> 'pending' or s.provider_closed
+        or s.paid_through is not null or s.grace_through is not null or s.stripe_payment_term is not null
+        or s.store_period_end is not null or s.store_service_end is not null
+        or s.store_next_cadence is not null or s.store_signal is not null
+      )
+    );
+$$;
+
+create function mintea_billing.current_sales_review()
+returns text language sql set search_path = '' as $$
+  select m.renewal_review from mintea_billing.monitor m
     where m.singleton and m.renewal_review is not null
       and m.renewal_as_of <= clock_timestamp() and m.renewal_expires_at > clock_timestamp()
-      and m.renewal_scope = mintea_billing.renewal_review_scope()
-  ) and not exists (
-    -- An unresolved authorization can pass its deadline between daily reviews.
+      and m.renewal_scope = mintea_billing.renewal_review_scope();
+$$;
+
+-- Every issued place stays spent. Expiry alone cannot release a hold or
+-- block an unrelated buyer while the exact liability is still funded.
+create function mintea_billing.renewal_sales_ready()
+returns boolean language sql set search_path = '' as $$
+  with review as materialized (select mintea_billing.current_sales_review() as id)
+  select id is not null and not exists (
     select 1 from mintea_billing.checkouts c
     where c.resolved_at is null and c.released_at is null
-      and (c.expires_at <= clock_timestamp() or not isfinite(c.expires_at))
-  );
+      and (c.funding_review is distinct from review.id or not mintea_billing.carryable_checkout(c))
+  ) from review;
 $$;
-revoke all on function mintea_billing.renewal_review_scope(), mintea_billing.renewal_sales_ready()
+revoke all on function mintea_billing.carryable_checkout(mintea_billing.checkouts),
+  mintea_billing.current_sales_review(), mintea_billing.renewal_review_scope(), mintea_billing.renewal_sales_ready()
   from public, anon, authenticated, service_role;
 
 -- Run before keep_subject redacts the references. Membership departure,
@@ -127,8 +156,10 @@ begin
     select 1 from mintea_billing.monitor where singleton and checked_at <= clock_timestamp()
       and checked_at > clock_timestamp() - interval '24 hours')
     and not exists (select 1 from mintea_billing.departures where state <> 'closed')
-    and not exists (select 1 from mintea_billing.checkouts where resolved_at is null and released_at is null
-      and expires_at < clock_timestamp() - interval '24 hours');
+    and not exists (select 1 from mintea_billing.checkouts c where resolved_at is null and released_at is null
+      and expires_at < clock_timestamp() - interval '24 hours' and
+        (c.funding_review is null or c.funding_review is distinct from (select mintea_billing.current_sales_review())
+          or not mintea_billing.carryable_checkout(c)));
 end;
 $$;
 
@@ -163,8 +194,10 @@ returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   job mintea_billing.departures%rowtype;
   purchase mintea_billing.checkouts%rowtype;
+  current_review text;
 begin
   if p_action in ('check','acknowledge') and p_lease is null then
+    current_review := mintea_billing.current_sales_review();
     if p_action = 'acknowledge' then
       update mintea_billing.monitor set checked_at = clock_timestamp() where singleton;
     end if;
@@ -172,9 +205,13 @@ begin
       'ready', (select count(*) from mintea_billing.departures where state = 'ready'),
       'working', (select count(*) from mintea_billing.departures where state = 'working'),
       'review', (select count(*) from mintea_billing.departures where state = 'review'),
+      -- Funded holds remain visible in the daily renewal snapshot. Only
+      -- unaudited or conflicting holds need separate closure work here.
       'unsettled', (select count(*) from mintea_billing.checkouts c where c.released_at is null
         and c.resolved_at is null and c.expires_at <= clock_timestamp()
-        and not exists (select 1 from mintea_billing.departures d where d.checkout_id = c.id)));
+        and not exists (select 1 from mintea_billing.departures d where d.checkout_id = c.id)
+        and (current_review is null or c.funding_review is distinct from current_review
+          or not mintea_billing.carryable_checkout(c))));
   end if;
   if p_action = 'claim' and p_lease is null then
     select * into job from mintea_billing.departures where state = 'ready'

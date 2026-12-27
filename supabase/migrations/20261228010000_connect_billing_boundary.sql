@@ -154,6 +154,9 @@ create table mintea_billing.checkouts (
   expires_at timestamptz not null check (expires_at > created_at),
   resolved_at timestamptz,
   released_at timestamptz,
+  -- Only a funded reservation or an owner-reviewed renewal can set this.
+  -- A provider decision is still required before releasing the authorization.
+  funding_review text check (funding_review ~ '^[0-9a-f]{64}$'),
   stripe_session text unique check (source = 'stripe' or stripe_session is null),
   check (resolved_at is null or released_at is null)
 );
@@ -444,8 +447,9 @@ begin
   select s.id into strict billing_subject from mintea_billing.subjects s
     where s.payer_id = p_user_id and s.household_id = p_household_id;
   insert into mintea_billing.checkouts as c
-    (subject_id, household_id, membership_token, source, cadence, created_at, expires_at)
-    values (billing_subject, p_household_id, member.membership_token, p_source, p_cadence, started, started + interval '60 minutes')
+    (subject_id, household_id, membership_token, source, cadence, created_at, expires_at, funding_review)
+    values (billing_subject, p_household_id, member.membership_token, p_source, p_cadence,
+      started, started + interval '60 minutes', (select renewal_review from mintea_billing.monitor where singleton))
     returning c.id, c.expires_at into checkout_id, expires_at;
   update mintea_billing.budget set issued = issued + 1 where singleton;
   return next;

@@ -15,16 +15,21 @@ subscriptions and pending approvals in the review.
    and returns aggregate counts and dates. It emits no household, payer,
    provider or checkout identifiers.
 2. Run `node scripts/pricing.mjs --example-connect-renewals` to get the input
-   shape. Paste the snapshot into `snapshot`, enter the exact independently
-   verified deployment version and revision in `expectedRelease`, and fill the
-   private evidence fields below. Use UTC timestamps to the second and whole
-   USD cents. Keep the evidence, output and forecast outside Git and CI.
+   shape. Paste the snapshot into `snapshot` and enter the independently
+   verified deployment version and revision in `expectedRelease`. Copy the
+   complete, previously approved **private** opening input into
+   `initialBudget` while exposure remains. The check reproduces its approval
+   at the original review date and compares its digest to `budgetModel`.
+   Retain the original operating worksheet and rates. A missing or changed
+   model prevents new sales. Fill the evidence fields below using UTC to
+   the second and whole USD cents. Keep all inputs and outputs outside Git
+   and CI. The SQL receives no vendor prices or private evidence references.
 3. Run `node scripts/pricing.mjs --check-connect-renewals < private-review.json`
    within 15 minutes of capture. Exit 0 means the reviewed runway is covered
    for that snapshot. Exit 1 means the review is on hold. Resolve its blockers
    and collect a fresh snapshot. A malformed CLI invocation exits 2. This
    command is read-only. A passing result for a paused cohort cannot authorize
-   checkout. Collect a fresh schema 4 snapshot after changes to the release,
+   checkout. Collect a fresh schema 5 snapshot after changes to the release,
    provider window, limits or approved cohort.
 
 ### Record the daily review for new sales
@@ -34,7 +39,8 @@ subscriptions and pending approvals in the review.
    set only the approved households' checkout policies. Verify the new
    snapshot includes the approved capacity in `potentialNewCheckouts`.
    Reconcile unresolved handoffs independently. A snapshot with no enabled
-   policies or no remaining or unresolved checkout has no sales review ID.
+   policies or no remaining or held authorization has no sales review ID.
+   Include pending store orders even if they already have a subscription row.
 2. Compare the passing command's `reviewId` and `salesReviewValidUntil`
    to the approved private record. Run
    `node scripts/pricing.mjs --sql-review-connect-renewals APPROVED_REVIEW_ID < private-review.json`
@@ -46,8 +52,11 @@ subscriptions and pending approvals in the review.
    The transaction rechecks the aggregate against the captured time
    under lock, within 15 minutes of capture. An intervening change,
    permission failure or lock conflict requires rechecking the live state.
-   The transaction records the review in the private billing monitor. It
-   cannot create purchases, change access or turn on a sales switch.
+   The transaction records the review in the private billing monitor and
+   its digest on each eligible open checkout. The separate
+   `holdScope` digest binds the exact set of holds and their lease dates.
+   Substituting a different authorization at the same count fails. Recording
+   review cannot create purchases, change access or turn on a sales switch.
 4. Verify a new checkout requires the recorded review and the independent
    departure and bank retirement checks. The earlier of the snapshot and
    private review goes stale after 24 hours. The review also expires at the
@@ -65,6 +74,8 @@ subscriptions and pending approvals in the review.
 | Field | What the operator verifies |
 | --- | --- |
 | `reference`, `reviewedAt` | Opaque identifier for the signed-off private reconciliation of provider accounts, bank inventory, contracts and cash. Verify Stripe, App Store and Play at the storefront, including pending purchases, off-ledger discrepancies, refunds, delayed events and cancellations. Use a review less than 24 hours old. |
+| `reviewedNativeAuthorizations`, `reviewedStripeAuthorizations` | Independently reconcile every unresolved Apple and Play authorization and each Stripe authorization, respectively. Check for missed transactions, session creation failures and expired handoffs. Reconcile the totals to `nativeAuthorizations` and `stripeAuthorizations`. Count pending subscriptions with no verified paid term once. |
+| `billableUtcBuckets` | Largest number of UTC quota months touched by one provider invoice through the runway, from one to three. Check upcoming cycles. The cost floor uses the highest of this count, the initial approval and observed windows. A lower declaration than the live window prevents approval. |
 | `operatorLeadDays` | Whole days needed to secure funding, roll a provider window, or carry out a storefront-specific wind-down. Include support and customer notice lead time. |
 | `providerCommittedThrough`, `providerItemsBudgeted` | Latest date through which provider contract and operational capacity have been secured, and the reconciled maximum existing or held billable Item exposure included in that budget. Count saved Items, pending removals, unresolved exchanges, live Link holds and external invoice evidence. Fund maximum new Items and repair costs for the covered cohort. |
 | `balanceAttemptsBudgetedPerUtcMonth` | Number of billable Plaid balance attempts funded in each UTC quota month. Budget at least the enabled service cap and recorded reservations, including failed or still-in-flight attempts. Fund every UTC quota month that overlaps a provider invoice, with any outside-project requests documented in the cash forecast. |
@@ -72,6 +83,37 @@ subscriptions and pending approvals in the review.
 | `ordinaryServiceCents`, `unpaidAndRetirementCents` | Cash required for the full service and provider forecast, plus distinct outstanding bills and retirement, refund or wind-down costs that are outside the forecast. Include any fixed overhead and cash timing through payout. Base the budget on committed cash and exclude prospective renewal proceeds. |
 | `lateNativePerCheckoutCents`, `lateNativeReservedCents` | Full separate cash provision per possibly late native checkout and the total amount set aside. Price a zero-earned provider opening window at full exposure. Use a conservative per-checkout share covering both storefronts and the most expensive allowed term. The provision is added to ordinary obligations before comparing against available cash. |
 | `cashAvailableCents` | Cash actually available for these obligations after other earmarks. Count only cash the operator can draw during the reviewed horizon. |
+
+## Cash required for the remaining terms
+
+The check computes `minimumServiceCents` through the last possible service
+date plus the operator lead time. Use the higher of this floor and the
+verified recurring forecast in `ordinaryServiceCents`. Each UTC invoice
+month touched counts once, including partial months. An exclusive end at
+the first instant of the next month excludes that month. Keep financing
+available before any payout. The [three-month opening check](CONNECT_STRATEGY.md#model-decisions)
+and the remaining-terms check cover overlapping bills. Reconcile them by
+line item before adding separate cash requirements.
+
+- The floor holds the whole paid or potential cohort through the latest
+  obligation. It includes direct Free and paid service, stressed support,
+  the higher of the original and recomputed busy infrastructure budgets,
+  maintenance and business costs. Repricing includes larger household and
+  legacy bank populations. It funds annual invoices above the monthly
+  accrual. Do not count that top-up again among unpaid bills.
+- It funds bank minimums, the higher of the reviewed or recorded inventory
+  with possible new logins and overlapping attempt quotas. It includes one
+  possible second opening charge per login. For a late native approval,
+  `minimumLateNativePerCheckoutCents` funds incremental logins and calls
+  separately. The check also retains the pro-rata share of the original
+  approved opening provision for all remaining native holds and possible
+  sales. Fund the higher amount. Round the portfolio share up to cents.
+- Budget actual setup and acquisition, extra invoices, refunds, outstanding
+  debts, tax payments, wind-down and incident reserves separately wherever
+  they are still due. Verify [costs and cash timing](OPERATING_COSTS.md#costs-that-can-change-the-decision).
+  The floor cannot infer off-ledger expenses. When only provider exposure
+  remains, ordinary cash still covers ongoing bank bills. The separate Free
+  approval covers continuing shared service.
 
 ## What the check covers
 
@@ -93,15 +135,22 @@ subscriptions and pending approvals in the review.
 - An unresolved checkout may still require a first paid term plus a renewal
   term. Use the checkout cadence for the first term, up to 33 days for monthly
   or 368 days for annual, and the longest permitted cadence for its renewal.
-  Use the later of the lease expiry and snapshot time as the planning start.
+  Use the later of lease expiry and the end of the next 24 hours as the
+  planning start. An approval can arrive before the next daily review.
   The same two-term bound applies to available sales through the reviewed
   checkout deadline. Fund possible late native approvals while the provider
   can still charge and no paid term has been verified, even if a pending
   status has changed. Count possible new sales as native because the checkout
   cap is shared across channels. The total required cash includes at least the
-  full required late provision even when less has been allocated. An expired
-  checkout or unresolved departure needs provider evidence even if cash has
-  been reserved.
+  full required late provision even when less has been allocated.
+- `overdueAuthorizations` counts expired unresolved leases. A canceled
+  store sheet or an ambiguous Stripe response keeps the household locked
+  against a competing purchase. The place stays spent. A current funded
+  review can carry an unpaid authorization while other households buy.
+  A missing review, mismatched payer, conflicting paid evidence or unresolved
+  departure still pauses sales. Never release a checkout solely because it
+  expired, a device reported cancellation or no payment was found. Review
+  each provider until it confirms the outcome.
 - The owner ledger must show household funding through the modeled terms plus
   lead time. Each relevant household needs a current usable provider window.
   Pay particular attention to `nextProviderWindowClose`. Fund the longer

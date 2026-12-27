@@ -72,7 +72,35 @@ sales, 2,200 payers become 621 after 12 months. The initial budget tests
 both payment cadences at the reduced count. Keep support, acquisition and
 bank costs in the scenario. [Test retention and replacement costs](roadmap/P14-pricing.md#run-the-model-privately).
 
-**A negotiating target.** At 1,500 paying households, a verified 15% store rate, $0.20 per login and $0.08 per balance call, the model earns $2,769.84 in the expected month, $1,274.30 under stress and $674.30 under the 28-day opening exposure. Those numbers demonstrate a possible route to profitability. A verified quote, funded full terms, measured acquisition and retention, shorter opening windows and channel-specific checks still decide whether it is viable.
+**A negotiating target.** Test 1,500 payers, both store rates at 15%, $0.20 per login and $0.08 per balance call. Keep the full $1,067.06 operating allowance. After reconciling all duplicate charges, steady service earns $2,769.84 in an expected month and $1,274.30 under stress. Opening approval must reserve 3,000 possible additional charges at $0.20 each. With that $600 held in the cost model, expected profit is **$2,169.84** and 28-day stressed profit is **$674.30**.
+
+| UTC quota months within a provider bill | Attempts budgeted | 28-day stressed result | Three-month opening cash plus late approvals | Result at 1% monthly attrition with no replacements |
+|---|---:|---:|---:|---|
+| One, aligned | 3,000 | $674.30 · 11.82% | $20,402.48 | Passes with $20,522.48 cash including replacement funding |
+| Two | 6,000 | $434.30 · 7.61% | $21,362.48 | Fails the 12-month retention test |
+| Three | 9,000 | $194.30 · 3.41% | $22,322.48 | Fails the opening margin even without attrition |
+
+The cash column assumes zero turnover and no other advances. One aligned
+window needs at least 26 earned days, with 6.50% opening margin. At 25
+days it falls to 3.52%. One percent monthly attrition leaves 1,329
+subscribers after 12 months. Two percent leaves 1,177 and fails both
+cadences at these costs. For the two-month overlap, 2,200 subscribers at
+the same rates and 2% attrition clear both cadence checks in the example.
+Use actual invoice periods and verified retention before committing.
+
+**Cash through renewal.** The short opening reserve is only the first
+test. In a separate illustration, start January 2 with a one-day sales
+window, up to two 368-day terms and five days of operator lead time.
+This touches 25 calendar months. At the 1,500-payer aligned target with
+no earlier bank exposures, the [daily funding check](CONNECT_RENEWALS.md)
+computes a $71,285.50 ordinary service floor and $840 of incremental
+late-approval exposure. It retains the higher initial $3,947.06 late
+provision for all 1,500 slots, bringing the minimum to **$75,232.56**
+before other outstanding costs. Reconcile acquisition, unpaid fees,
+invoices already covered, payout timing and other earmarks separately.
+The two tests share service costs. Adding their totals would count many
+of the same bills twice. These are conservative obligations before credit
+for future collections. Verify a real quote, funding and actual demand.
 
 **Decision order.** First verify unit definitions, negotiate billable starts and secure the appropriate store commission. Test a funded, capped cohort using one price per household. Measure demand without taking payment through consented research. If the lower price fails, test the $5.99 / $59.99 option separately with the same acceptance criteria. A higher price changes conversion. Keep its figures out of the launch catalog until revalidated. Never silently shrink an existing purchase.
 

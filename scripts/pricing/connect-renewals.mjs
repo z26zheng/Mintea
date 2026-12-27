@@ -1,20 +1,24 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { checkConnectBudget } from './connect-budget.mjs';
+import { renewalFloor } from './renewal-floor.mjs';
 
 const dayMs = 86_400_000;
 const releasePattern = /^([0-9]{14})@(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
-const counts = ['commitments', 'openSubscriptions', 'stripeOpenSubscriptions', 'unresolvedCheckouts',
+const counts = ['householdExposure', 'providerUtcBuckets', 'commitments', 'openSubscriptions', 'stripeOpenSubscriptions', 'unresolvedCheckouts',
   'potentialNewCheckouts', 'lateNativeExposure', 'uncertainProviderCommitments', 'unreviewedDepartures',
   'salesEnabledHouseholds', 'providerItemExposure', 'unreviewedRetirements', 'missingFunding', 'missingProviderWindow',
-  'providerLinkHolds', 'balanceAttemptsPerUtcMonth'];
+  'providerLinkHolds', 'balanceAttemptsPerUtcMonth', 'nativeAuthorizations', 'stripeAuthorizations', 'overdueAuthorizations'];
 const flags = ['providerDispatchFunded', 'balanceFunded'];
 const dates = ['soldThrough', 'nextCoverageEnd', 'nextPossibleCharge', 'nextProviderWindowClose', 'serviceThrough'];
-const evidenceFields = ['reviewedAt', 'reference', 'operatorLeadDays', 'providerCommittedThrough',
+const evidenceFields = ['reviewedAt', 'reference', 'operatorLeadDays', 'billableUtcBuckets', 'providerCommittedThrough',
+  'reviewedNativeAuthorizations', 'reviewedStripeAuthorizations',
   'providerItemsBudgeted', 'balanceAttemptsBudgetedPerUtcMonth', 'commitmentsBudgeted', 'cashBudgetThrough', 'cashAvailableCents',
   'ordinaryServiceCents', 'unpaidAndRetirementCents', 'lateNativePerCheckoutCents', 'lateNativeReservedCents'];
 
 export const connectRenewalExample = Object.freeze({
   expectedRelease: null,
+  initialBudget: null,
   snapshot: null,
   evidence: Object.freeze(Object.fromEntries(evidenceFields.map(field => [field, null]))),
 });
@@ -35,14 +39,21 @@ const count = value => Number.isSafeInteger(value) && value >= 0;
 const dateOrNull = value => value === null || Number.isFinite(utc(value));
 
 function validSnapshot(snapshot) {
-  return exact(snapshot, ['schema', 'backendRelease', 'snapshotUtc', 'reviewScope', 'fundingSlackSeconds', ...counts, ...flags, ...dates]) &&
-    snapshot.schema === 4 && Number.isFinite(utc(snapshot.snapshotUtc)) &&
-    typeof snapshot.reviewScope === 'string' && /^[0-9a-f]{64}$/.test(snapshot.reviewScope) &&
+  const digest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+  return exact(snapshot, ['schema', 'backendRelease', 'snapshotUtc', 'budgetModel', 'holdScope', 'reviewScope',
+    'fundingSlackSeconds', ...counts, ...flags, ...dates]) &&
+    snapshot.schema === 5 && Number.isFinite(utc(snapshot.snapshotUtc)) &&
+    digest(snapshot.reviewScope) && digest(snapshot.holdScope) &&
+    (snapshot.budgetModel === null || digest(snapshot.budgetModel)) &&
     counts.every(field => count(snapshot[field])) && dates.every(field => dateOrNull(snapshot[field])) &&
     flags.every(field => typeof snapshot[field] === 'boolean') &&
     (snapshot.fundingSlackSeconds === null || Number.isSafeInteger(snapshot.fundingSlackSeconds)) &&
     snapshot.openSubscriptions + snapshot.unresolvedCheckouts + snapshot.potentialNewCheckouts <= snapshot.commitments &&
     snapshot.stripeOpenSubscriptions <= snapshot.openSubscriptions && snapshot.lateNativeExposure <= snapshot.commitments &&
+    snapshot.nativeAuthorizations + snapshot.stripeAuthorizations <= snapshot.commitments &&
+    snapshot.nativeAuthorizations + snapshot.stripeAuthorizations >= snapshot.unresolvedCheckouts &&
+    snapshot.overdueAuthorizations <= snapshot.nativeAuthorizations + snapshot.stripeAuthorizations &&
+    snapshot.lateNativeExposure >= snapshot.nativeAuthorizations + snapshot.potentialNewCheckouts &&
     ((snapshot.soldThrough === null && snapshot.nextCoverageEnd === null) ||
       utc(snapshot.nextCoverageEnd) <= utc(snapshot.soldThrough));
 }
@@ -50,10 +61,45 @@ function validSnapshot(snapshot) {
 function validEvidence(evidence) {
   return exact(evidence, evidenceFields) && Number.isFinite(utc(evidence.reviewedAt)) &&
     typeof evidence.reference === 'string' && /^[A-Za-z][A-Za-z0-9_.-]{2,79}$/.test(evidence.reference) &&
+    [1, 2, 3].includes(evidence.billableUtcBuckets) &&
     count(evidence.operatorLeadDays) && evidence.operatorLeadDays > 0 && evidence.operatorLeadDays <= 365 &&
     ['providerCommittedThrough', 'cashBudgetThrough'].every(field => dateOrNull(evidence[field])) &&
-    ['providerItemsBudgeted', 'balanceAttemptsBudgetedPerUtcMonth', 'commitmentsBudgeted', 'cashAvailableCents', 'ordinaryServiceCents',
+    ['reviewedNativeAuthorizations', 'reviewedStripeAuthorizations',
+      'providerItemsBudgeted', 'balanceAttemptsBudgetedPerUtcMonth', 'commitmentsBudgeted', 'cashAvailableCents', 'ordinaryServiceCents',
       'unpaidAndRetirementCents', 'lateNativePerCheckoutCents', 'lateNativeReservedCents'].every(field => count(evidence[field]));
+}
+
+// Reproduce the original private approval at the time it was signed. Current
+// funding and the live deployment are checked independently on every review.
+// The renewal snapshot contains only its digest, never supplier prices.
+function approvedFloor(input, runwayThrough, hasExposure) {
+  const { initialBudget: budget, snapshot } = input;
+  if (!hasExposure) return { ordinaryServiceCents: 0, lateNativePerCheckoutCents: 0, months: 0 };
+  if (!snapshot.budgetModel || !budget) return null;
+  const at = Math.max(utc(budget.snapshot?.snapshotUtc), utc(budget.approval?.approvedOn + 'T00:00:00Z'));
+  if (!(at <= utc(snapshot.snapshotUtc))) return null;
+  try {
+    const review = checkConnectBudget(budget, new Date(at), snapshot.budgetModel);
+    if (!review.pass || review.id !== snapshot.budgetModel || snapshot.commitments > budget.plan.checkoutLimit) return null;
+    // Reprice a larger Free population and any longer provider cycle.
+    // Higher observed usage can raise the floor, never lower a signed rate.
+    const floor = renewalFloor({
+      ...budget,
+      scenario: { ...budget.scenario, households: Math.max(budget.scenario.households, snapshot.householdExposure) },
+      plan: { ...budget.plan, billableUtcBuckets: Math.max(
+        budget.plan.billableUtcBuckets, snapshot.providerUtcBuckets, input.evidence.billableUtcBuckets,
+      ) },
+    }, snapshot, runwayThrough);
+    // The initial approval earmarks a full opening window for delayed
+    // native decisions. Retain the proportional share for remaining holds
+    // and future places, rounding only the portfolio total up to cents.
+    const cap = BigInt(budget.plan.checkoutLimit);
+    const reserve = BigInt(Math.round(budget.plan.lateApprovalReserveUsd * 100));
+    const opening = (reserve * BigInt(snapshot.lateNativeExposure) + cap - 1n) / cap;
+    return { ...floor, approvedLateReserveCents: opening };
+  } catch {
+    return null;
+  }
 }
 
 export function checkConnectRenewals(input, now = new Date()) {
@@ -88,6 +134,10 @@ export function checkConnectRenewals(input, now = new Date()) {
     blockers.push('unfunded_household_commitments');
   }
   if (snapshot.uncertainProviderCommitments || snapshot.unreviewedDepartures) blockers.push('unreconciled_provider_billing');
+  if (evidence.reviewedNativeAuthorizations !== snapshot.nativeAuthorizations ||
+      evidence.reviewedStripeAuthorizations !== snapshot.stripeAuthorizations) {
+    blockers.push('unreviewed_checkout_authorizations');
+  }
   if (snapshot.unreviewedRetirements) blockers.push('unreconciled_provider_retirements');
   if (snapshot.missingProviderWindow) blockers.push('missing_provider_window');
   if ((snapshot.commitments || snapshot.providerLinkHolds) && !snapshot.providerDispatchFunded) {
@@ -98,6 +148,10 @@ export function checkConnectRenewals(input, now = new Date()) {
     blockers.push('unfunded_balance_attempts');
   }
 
+  if (snapshot.providerUtcBuckets > evidence.billableUtcBuckets ||
+      (snapshot.commitments > 0 && !snapshot.providerUtcBuckets)) {
+    blockers.push('unreviewed_quota_periods');
+  }
   const cutoff = utc(snapshot.nextProviderWindowClose);
   if (cutoff <= checkedAt + leadMs) blockers.push('provider_window_rollover_due');
 
@@ -106,11 +160,21 @@ export function checkConnectRenewals(input, now = new Date()) {
     blockers.push('unfunded_provider_runway');
   }
 
-  const lateCash = BigInt(snapshot.lateNativeExposure) * BigInt(evidence.lateNativePerCheckoutCents);
+  const floor = approvedFloor(input, runwayThrough, hasExposure);
+  if (!floor) blockers.push('missing_or_changed_approved_costs');
+  const serviceFloor = floor?.ordinaryServiceCents ?? 0;
+  const lateFloor = floor?.lateNativePerCheckoutCents ?? 0;
+  if (evidence.ordinaryServiceCents < serviceFloor) blockers.push('underfunded_renewal_service');
+  const incrementalLate = BigInt(snapshot.lateNativeExposure) *
+    BigInt(Math.max(lateFloor, evidence.lateNativePerCheckoutCents));
+  const approvedLate = floor?.approvedLateReserveCents ?? 0n;
+  const lateCash = approvedLate > incrementalLate ? approvedLate : incrementalLate;
   const allocatedLateCash = BigInt(evidence.lateNativeReservedCents);
   if (snapshot.lateNativeExposure && (!evidence.lateNativePerCheckoutCents ||
-      allocatedLateCash < lateCash)) blockers.push('unfunded_late_native_approvals');
-  const ordinaryCash = BigInt(evidence.ordinaryServiceCents) + BigInt(evidence.unpaidAndRetirementCents);
+      evidence.lateNativePerCheckoutCents < lateFloor || allocatedLateCash < lateCash)) {
+    blockers.push('unfunded_late_native_approvals');
+  }
+  const ordinaryCash = BigInt(Math.max(serviceFloor, evidence.ordinaryServiceCents)) + BigInt(evidence.unpaidAndRetirementCents);
   const cash = ordinaryCash + (lateCash > allocatedLateCash ? lateCash : allocatedLateCash);
   if (hasExposure && (!(utc(evidence.cashBudgetThrough) >= runwayThrough) ||
       evidence.commitmentsBudgeted < snapshot.commitments ||
@@ -123,19 +187,22 @@ export function checkConnectRenewals(input, now = new Date()) {
     .filter(value => value !== null).map(utc)) - leadMs;
   // No enrollment decision can be made from a review of a paused cohort.
   const canReviewSales = !blockers.length && snapshot.salesEnabledHouseholds > 0 &&
-    (snapshot.potentialNewCheckouts > 0 || snapshot.unresolvedCheckouts > 0);
+    (snapshot.potentialNewCheckouts > 0 || snapshot.nativeAuthorizations > 0 || snapshot.stripeAuthorizations > 0);
   const reviewDeadline = Math.min(checkedAt + dayMs, utc(evidence.reviewedAt) + dayMs,
     Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1),
     Number.isFinite(cutoff) ? cutoff - leadMs : Infinity);
   const signedFields = Object.keys(input.snapshot).sort().map(key => [key, input.snapshot[key]]);
   const reviewId = canReviewSales && reviewDeadline > now.getTime() ? createHash('sha256')
-    .update(JSON.stringify(['connect-sales-review-v1', expectedRelease, signedFields,
+    .update(JSON.stringify(['connect-sales-review-v2', expectedRelease, signedFields,
       evidenceFields.map(key => [key, evidence[key]])])).digest('hex') : null;
   return {
     pass: blockers.length === 0, blockers, reviewId,
     salesReviewValidUntil: reviewId ? timestamp(reviewDeadline) : null,
     salesPolicyEnabledHouseholds: snapshot.salesEnabledHouseholds,
     obligations: snapshot.commitments,
+    nativeAuthorizations: snapshot.nativeAuthorizations,
+    stripeAuthorizations: snapshot.stripeAuthorizations,
+    overdueAuthorizations: snapshot.overdueAuthorizations,
     liveProviderLinkHolds: snapshot.providerLinkHolds,
     balanceAttemptsPerUtcMonth: snapshot.balanceAttemptsPerUtcMonth,
     soldThrough: snapshot.soldThrough,
@@ -144,8 +211,11 @@ export function checkConnectRenewals(input, now = new Date()) {
     nextProviderWindowClose: snapshot.nextProviderWindowClose,
     nextCheckBy: Number.isFinite(nextDecision) ? timestamp(Math.max(checkedAt, nextDecision)) : null,
     requiredRunwayThrough: hasExposure ? timestamp(runwayThrough) : null,
-    requiredCashCents: cash.toString(),
-    requiredLateNativeCashCents: lateCash.toString(),
+    minimumServiceCents: floor?.ordinaryServiceCents ?? null,
+    minimumLateNativePerCheckoutCents: floor?.lateNativePerCheckoutCents ?? null,
+    invoiceMonths: floor?.months ?? null,
+    requiredCashCents: floor ? cash.toString() : null,
+    requiredLateNativeCashCents: floor ? lateCash.toString() : null,
   };
 }
 
@@ -179,8 +249,9 @@ export function connectRenewalReviewSql(input, approvedId, now = new Date()) {
 -- This transaction does not set any enrollment flag. Rehearse with rollback.
 begin;
 ${limits}lock table mintea_billing.monitor in share row exclusive mode nowait;
+lock table mintea_billing.checkouts in share row exclusive mode nowait;
 lock table mintea_deploy.backend, mintea_billing.budget, mintea_billing.policy, mintea_billing.opening_windows,
-  mintea_billing.subjects, mintea_billing.checkouts, mintea_billing.subscriptions, mintea_billing.departures,
+  mintea_billing.subjects, mintea_billing.subscriptions, mintea_billing.departures,
   mintea_connect.policy, mintea_connect.provider_windows, mintea_connect.link_starts, mintea_connect.retirements,
   mintea_connect_balance.attempts, mintea_connect_retirement.jobs, mintea_plaid_pilot.policy, mintea_plaid_pilot.receipts,
   mintea_plaid_balance.policy, mintea_plaid_balance.service_usage, mintea_plaid_balance.household_usage,
@@ -190,6 +261,7 @@ lock table mintea_deploy.backend, mintea_billing.budget, mintea_billing.policy, 
 do $funding$
 declare
   actual jsonb;
+  carried bigint;
 begin
   if clock_timestamp() < '${snapshot.snapshotUtc}'::timestamptz
     or clock_timestamp() >= '${timestamp(expires)}'::timestamptz then
@@ -208,6 +280,15 @@ ${observed}
     renewal_expires_at = '${result.salesReviewValidUntil}'::timestamptz
     where singleton and (renewal_as_of is null or renewal_as_of < '${snapshot.snapshotUtc}'::timestamptz);
   if not found then raise exception 'The current renewal review is newer or already recorded'; end if;
+  -- Refresh only the exact open authorizations rechecked under lock above.
+  -- A new digest never settles a purchase or refunds an issued place.
+  update mintea_billing.checkouts c set funding_review = '${result.reviewId}'
+    where c.released_at is null and c.resolved_at is null and mintea_billing.carryable_checkout(c);
+  get diagnostics carried = row_count;
+  if carried <> ${snapshot.nativeAuthorizations + snapshot.stripeAuthorizations}
+    or clock_timestamp() >= '${timestamp(expires)}'::timestamptz then
+    raise exception 'Connect authorizations changed after review';
+  end if;
 end;
 $funding$;
 rollback;

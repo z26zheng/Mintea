@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkConnectBudget } from '../scripts/pricing/connect-budget.mjs';
+import { checkConnectRenewals } from '../scripts/pricing/connect-renewals.mjs';
 import { scenarioId } from '../scripts/pricing/decision.mjs';
 import { connectionCapacity, evaluate } from '../scripts/pricing/households.mjs';
 import { applyOperations, operatingExample } from '../scripts/pricing/operations.mjs';
@@ -90,4 +91,50 @@ test('at $10 acquisition per household, the opening loses money even with cash f
   assert.equal(opening.allNewStressProfitUsd.toFixed(2), '-75.70');
   assert.equal((opening.allNewReserveUsd + late.allNewStressLossFundingUsd).toFixed(2), '30152.48');
   assert.deepEqual(checkConnectBudget(input, now).blockers, ['stress_margin', 'opening_margin']);
+});
+
+test('the three-month opening reserve cannot replace the longer obligation through renewal', () => {
+  const initialBudget = targetBudget();
+  const budgetModel = checkConnectBudget(initialBudget, now).id;
+  const when = days => new Date(now.getTime() + days * 86400000).toISOString().replace('.000Z', 'Z');
+  const review = {
+    expectedRelease: initialBudget.expectedRelease, initialBudget,
+    snapshot: {
+      schema: 5, backendRelease: initialBudget.expectedRelease, snapshotUtc: when(0), budgetModel,
+      reviewScope: 'e'.repeat(64), holdScope: 'd'.repeat(64), householdExposure: households, providerUtcBuckets: 1,
+      commitments: paying, openSubscriptions: 0, stripeOpenSubscriptions: 0, unresolvedCheckouts: 0,
+      potentialNewCheckouts: paying, lateNativeExposure: paying, uncertainProviderCommitments: 0,
+      nativeAuthorizations: 0, stripeAuthorizations: 0, overdueAuthorizations: 0,
+      unreviewedDepartures: 0, unreviewedRetirements: 0, salesEnabledHouseholds: paying, providerItemExposure: 0,
+      missingFunding: 0, missingProviderWindow: 0, fundingSlackSeconds: 864000, providerLinkHolds: 0,
+      providerDispatchFunded: true, balanceFunded: true, balanceAttemptsPerUtcMonth: billedAttempts,
+      soldThrough: null, nextCoverageEnd: null, nextPossibleCharge: when(0), nextProviderWindowClose: when(29),
+      serviceThrough: when(1 + 2 * 368),
+    },
+    evidence: {
+      reviewedAt: when(0), reference: 'fictional-cash-review', operatorLeadDays: 5, billableUtcBuckets: 1,
+      providerCommittedThrough: when(742), cashBudgetThrough: when(742), providerItemsBudgeted: 0,
+      reviewedNativeAuthorizations: 0, reviewedStripeAuthorizations: 0,
+      commitmentsBudgeted: paying, balanceAttemptsBudgetedPerUtcMonth: billedAttempts,
+      cashAvailableCents: 2_040_248, ordinaryServiceCents: 1_645_542,
+      unpaidAndRetirementCents: 0, lateNativePerCheckoutCents: 56, lateNativeReservedCents: 394_706,
+    },
+  };
+  const short = checkConnectRenewals(review, now);
+  assert.equal(short.invoiceMonths, 25);
+  assert.equal(short.minimumServiceCents, 7_128_550);
+  assert.equal(short.minimumLateNativePerCheckoutCents, 56);
+  assert.equal(short.requiredLateNativeCashCents, '394706');
+  assert.equal(short.requiredCashCents, '7523256');
+  assert.deepEqual(short.blockers, ['underfunded_renewal_service', 'unfunded_renewal_cash']);
+  assert.equal(short.reviewId, null);
+  review.evidence.ordinaryServiceCents = short.minimumServiceCents;
+  review.evidence.cashAvailableCents = Number(short.requiredCashCents);
+  assert.ok(checkConnectRenewals(review, now).reviewId);
+  // If all acquisition and the Play signup are still due, exclude those
+  // dollars from the funds available to cover service.
+  review.evidence.unpaidAndRetirementCents = 602_500;
+  const due = checkConnectRenewals(review, now);
+  assert.equal(due.requiredCashCents, '8125756');
+  assert.deepEqual(due.blockers, ['unfunded_renewal_cash']);
 });

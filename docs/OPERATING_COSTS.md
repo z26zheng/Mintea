@@ -30,8 +30,10 @@ monthly before fees. Annual revenue is earned over the service period.
 The modeled typical invoice would leave another $121.73, for $682.09
 operating profit. The main forecast sets that difference aside. During a
 short month with heavy use, profit becomes **−$610.03**. At the indicated
-prices, a zero-cost bank feed alone cannot meet both margin targets at
-1,000 payers. Break-even at average usage is 724. Clearing the 20%
+prices, charging $0 per login while keeping $0.08 per live call leaves a
+4.9946% stressed margin at 1,000 payers, just short of 5%. Setting both
+rates to zero would give 9.20% under stress. Break-even at average usage
+with the original bank rates is 724. Clearing the 20%
 expected and 5% stress thresholds requires 2,200 paying households at the
 same total population. That still leaves the higher cost of opening many
 connections at once, renewal runway and the separate launch checks.
@@ -117,6 +119,35 @@ Do not add a Vercel application-server charge for every Supabase request.
    include a paid fee again. A charge due before a payout needs funding even
    if it will be earned or reimbursed later.
 
+## Costs that can change the decision
+
+The following examples change one assumption at a time. Replace them with
+observed volumes and provider invoices. Keep a cash provision separate
+from the recurring cost that affects operating margin.
+
+| Sensitivity | Effect on the 10,000-household case |
+|---|---|
+| 100 support requests a month, 15 minutes each at $50 per hour | $1,250. Replacing the entire $510 direct-service allowance puts profit at **−$179.64**. Retain any other direct costs separately. |
+| 20 monthly maintenance hours in place of ten | An extra $500 leaves **$60.36** profit. Include incident response, vendor reviews, store submissions and time spent fixing imports. |
+| $100 a month for point-in-time recovery | Profit drops to **$460.36**. Opening cash rises by $400 including the separate provision for late native approvals. Price storage recovery and test restores separately. |
+| A 40-hour incident at $50 per hour | Keep **$2,000** in response cash, plus the deductible and any outside specialists. Exclude those earmarked funds from available launch cash. |
+| Tracked-revenue fees invoiced before store payout | 700 yearly starts and 300 monthly starts generate $36,490 in receipts. A 1% invoice would require **$364.90** in cash. All 1,000 annual starts would require **$499.90**, raising the three-month opening and late provision from $18,795.82 to **$19,295.72**. |
+| Sales tax | At an illustrative 10% on top of $49.99, rounded per purchase, 1,000 annual web payments collect **$5,000** for remittance. Keep that cash separate. Confirm jurisdiction, collection, filing, processor fees on tax and liability with the publisher. |
+
+For the tracked-revenue example, put the additional cash due above the
+ordinary bill in `otherProviderAdvanceUsd`. The monthly 4% deductions
+already include a 1% fee proxy. Use actual tracked volumes, threshold,
+invoices and due dates for the [billing provider](https://www.revenuecat.com/pricing).
+Reconcile refunds, disputed charges, lost processing fees, withholding,
+reserves and payout delays against settlement reports.
+
+Divide total acquisition spend by **paying starts**, including the cost
+of trials and households that never convert. At 10% conversion, $1 of
+acquisition per new household becomes $10 per payer. At the
+[negotiating target](CONNECT_STRATEGY.md#model-decisions), changing that
+input from $4 to $10 moves the stressed opening from +$674.30 to −$75.70.
+The combined opening provision rises from $20,402.48 to $30,152.48.
+
 ## Reproduce and review privately
 
 ```sh
@@ -129,8 +160,12 @@ The default Connect comparison reserves incremental traffic for every
 household so the whole conversion curve uses the same budget. The CLI
 report can instead use a smaller verified `checkoutLimit`. Set
 `households`, `paying`, `checkoutLimit` and `payoutLagMonths` to the
-reviewed values. The private opening check recomputes the busy envelope
-at the actual cap. The calculator uses paid traffic for the Free case
+reviewed values. For the private budget's busy envelope, set the worksheet
+`checkoutLimit` to the smaller of total households and the sum of reviewed
+checkout places and legacy Items. The approval process reserves traffic for
+a separate household per potentially syncing legacy login. In the approval
+itself, keep `plan.checkoutLimit` at the actual checkout cap.
+The calculator uses paid traffic for the Free case
 only where a possible legacy or pilot bank login requires it.
 
 Copy the numeric `operations` object into the private budget. Set
