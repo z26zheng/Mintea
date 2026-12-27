@@ -395,7 +395,7 @@ test('additional heavy-use support reduces stress profit and increases cash need
   assert.throws(() => evaluate({ ...ordinary, extraSupportUsd: -1 }), /extraSupportUsd/);
 });
 
-test('replacement starts need cash before the first payout even at constant paid capacity', () => {
+test('one-time paid starts need cash before the first payout even at constant paid capacity', () => {
   const pilot = { ...example, includedItems: 2, monthlyBillableItemsCap: 2, includedCalls: 1,
     monthlyBillableCallsCap: 1, reserveBudgetUsd: 9970, additionalPaidStarts: 160 };
   const { base, stress } = evaluate(pilot);
@@ -413,7 +413,7 @@ test('replacement starts need cash before the first payout even at constant paid
 });
 
 test('paying to replace a constant subscriber base can turn profit into a loss', () => {
-  const plan = { ...pilotExample, additionalPaidStarts: 800, monthlyReplacementPct: 40, reserveBudgetUsd: 15000 };
+  const plan = { ...pilotExample, monthlyReplacementPct: 40, reserveBudgetUsd: 15000 };
   const report = checkEconomics(plan, { ...reviews, reviewedScenario: scenarioId(plan) }, day);
   assert.equal(report.economicsPass, false);
   assert.deepEqual(report.blockers, ['base_margin', 'full_allowance_loss']);
@@ -444,8 +444,6 @@ test('acquisition uses the larger monthly cost and budgets whole starts over the
   assert.equal(base.launchReserveUsd, 10610);
   assert.equal(base.launchAcquisitionUsd, 4640);
   assert.equal(stress.launchReserveUsd, base.launchReserveUsd);
-  assert.equal(evaluate({ ...pilot, additionalPaidStarts: 160 }).base.launchReserveUsd, 10610);
-  assert.equal(evaluate({ ...pilot, additionalPaidStarts: 161 }).base.launchReserveUsd, 10614);
   assert.equal(evaluate({ ...pilot, paying: 101, payoutLagMonths: 5 }).base.fundedAdditionalStarts, 33);
   assert.equal(evaluate({ ...pilot, paying: 0 }).base.fundedAdditionalStarts, 0);
   assert.equal(evaluate({ ...pilot, retainedMonths: 5 }).base.acquisitionUsd, 800);
@@ -453,6 +451,25 @@ test('acquisition uses the larger monthly cost and budgets whole starts over the
   assert.equal(checkEconomics(pilot, { ...reviews, reviewedScenario: scenarioId(pilot) }, day).economicsPass, true);
   assert.deepEqual(checkEconomics(pilot, { ...reviews, reviewedScenario: scenarioId({ ...pilot, monthlyReplacementPct: 0 }) },
     day).blockers, ['reviewedScenario']);
+});
+
+test('cash forecasts preserve independent starts when the replacement rate or paid count rises', () => {
+  const pilot = { ...pilotExample, monthlyReplacementPct: 8, reserveBudgetUsd: 10734 };
+  const withOtherStarts = { ...pilot, additionalPaidStarts: 20 };
+  const { base, stress } = evaluate(withOtherStarts);
+  assert.equal(base.fundedAdditionalStarts, 180);
+  assert.equal(base.launchReserveUsd, 10690);
+  assert.equal(stress.launchReserveUsd, base.launchReserveUsd);
+  assert.equal(base.profitUsd, evaluate(pilot).base.profitUsd);
+  assert.deepEqual(replacementCapacity(withOtherStarts), { marginLimitPct: 9.52, fundedLimitPct: 8.55 });
+  assert.equal(evaluate({ ...withOtherStarts, monthlyReplacementPct: 8.55 }).base.launchReserveUsd, 10734);
+  assert.equal(evaluate({ ...withOtherStarts, monthlyReplacementPct: 8.56 }).base.reserveCovered, false);
+  assert.equal(evaluate({ ...withOtherStarts, monthlyReplacementPct: 9.52 }).base.launchReserveUsd, 10814);
+
+  const comparison = compareMonthlyPrice(pilot);
+  const comparisonWithOtherStarts = compareMonthlyPrice(withOtherStarts);
+  assert.equal(comparisonWithOtherStarts.parityPaying, comparison.parityPaying);
+  assert.equal(comparisonWithOtherStarts.parityReserveUsd, comparison.parityReserveUsd + 80);
 });
 
 test('replacement limits use exact cost and funding thresholds before rounding', () => {
@@ -969,7 +986,12 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   set('monthlyReplacementPct', 8);
   assert.equal(get('profit').textContent, '$951.55');
   assert.equal(get('replacementCash').textContent, '8.00%');
-  assert.match(get('replacementSummary').textContent, /8.00%.*\$320.00.*\$333.33.*160 extra starts/);
+  assert.match(get('replacementSummary').textContent, /8.00%.*\$320.00.*\$333.33.*160 replacement starts and 0 other starts/);
+  set('reserveBudgetUsd', 10734);
+  set('additionalPaidStarts', 20);
+  assert.equal(get('replacementCash').textContent, '8.55%');
+  assert.match(get('replacementSummary').textContent, /160 replacement starts and 20 other starts/);
+  assert.match(get('reserve').textContent, /\$10,690\.00/);
   set('monthlyReplacementPct', 40);
   assert.equal(get('profit').textContent, '-$328.45');
   assert.equal(get('replacementMargin').className, 'down');
@@ -977,6 +999,7 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.match(get('error').textContent, /Payers replaced/);
   assert.equal(get('freeResults').hidden, false);
   set('monthlyReplacementPct', 0);
+  set('additionalPaidStarts', 0);
   set('reserveBudgetUsd', 0);
   set('extraSupportUsd', 0.25);
   assert.equal(get('offer21').children[1].textContent, '-$11.30');

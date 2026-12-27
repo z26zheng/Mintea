@@ -224,7 +224,7 @@ applicable bank rates, household service costs and overhead first.
 | `extraSupportUsd` | Additional monthly support and service cost per paying household at full use. Include it in the heavy-use margin and launch reserve. Use zero only when `paidServiceUsd` already covers that load. Budget the busy month for free households in `freeServiceUsd`. |
 | `acquisitionUsd`, `retainedMonths` | Cost to acquire one paying household and expected paid lifetime. Amortize for operating results. Recheck after churn changes. |
 | `monthlyReplacementPct` | Percentage of paying households replaced each month to sustain the same paid count. Include returning subscribers who incur acquisition costs. Use zero only for a pilot without replacements. |
-| `additionalPaidStarts` | Total additional paid starts to fund over the reserve window, including replacements, reactivations and other starts beyond the initial subscribers. Enter a combined ceiling that covers all of them. The replacement forecast sets a minimum even when this field is zero. |
+| `additionalPaidStarts` | Other paid starts during the reserve window beyond the initial subscribers and the recurring replacement forecast. Include one-time reactivations or other planned starts outside that forecast. The reserve adds these starts to its replacement estimate. |
 | `payoutLagMonths` | Months from first sale to available store proceeds, rounded up. Use the slower store and include settlement delays and holds. |
 | `extraBankInvoices`, `otherProviderAdvanceUsd` | Extra full bank invoices and additional cash due to other providers above one month of expense per month of runway. See [invoice timing](#invoice-timing). |
 | `minimumMarginPct`, `reserveBudgetUsd` | Proposed minimum operating margin and separately committed cash reserve. A reserve is funding, never revenue. |
@@ -523,17 +523,18 @@ cohort fits. A missing ceiling means it fails even with no replacements.
 These percentages measure acquisition costs only. They assume the same
 service time and fees. Validate retention and pricing separately.
 
-For cash, count the initial starts plus the highest of the total extra
-starts entered, the recurring forecast across later months and the
+For cash, count the initial starts, the other starts entered and the higher
+of the recurring forecast across later months and the
 [observed replacement pace](../PRICING_ACTUALS.md#match-the-forecast-before-expansion)
 when available. Round each cumulative projection up to whole starts.
-At 8% over three months, the 160 replacements need $640 in cash. If
-another 20 starts are possible, enter **180** in the total. An extra 160
-bank logins that remain billable at $0.40 cost $64 per month. With
-the 160 replacements alone, this raises the three-month requirement to
-$10,802. Reconcile charges per provider billing period and pause new
-sales before exceeding either budget. Confirm the acquisition cost,
-replacement pace and total start limit in `acquisitionReviewedOn`.
+At 8% over three months, the 160 replacements need $640 in cash. If another
+20 starts are possible, enter **20** in **Other paid starts during the
+reserve period**. The reserve funds 180 starts beyond the initial cohort
+and rises from $10,610 to $10,690. An extra 160 bank logins that remain
+billable at $0.40 cost $64 per month. With the 160 replacements alone, this
+raises the three-month requirement to $10,802. Reconcile charges per provider
+billing period and pause new sales before exceeding either budget. Confirm
+the acquisition cost, replacement pace and other starts in `acquisitionReviewedOn`.
 
 ### Invoice timing
 

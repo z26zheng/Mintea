@@ -56,10 +56,10 @@ const groups = [
   ], 'Count hosting, payroll, compliance, support and overhead once. Include extra support at full use. Enter the share of subscribers who leave and are replaced at the same cost each month. Use zero only if replacements are excluded from the pilot.'],
   ['Cash before payouts', [
     ['payoutLagMonths', 'Months until payout'], ['pendingCostsUsd', 'Unpaid one-time costs ($)'],
-    ['additionalPaidStarts', 'Total extra starts before payouts'],
+    ['additionalPaidStarts', 'Other paid starts during the reserve period'],
     ['extraBankInvoices', 'Extra bank invoices'], ['otherProviderAdvanceUsd', 'Other provider advances ($)'],
     ['reserveBudgetUsd', 'Funded launch reserve ($)'],
-  ], 'Allow at least three months. Count all additional paid starts, including replacements. If the replacement rate implies more starts, the higher count applies. Budget any overlapping billed logins separately. Include extra bank invoices and other advances due above one bill per month.'],
+  ], 'Allow at least three months. Enter other paid starts beyond the initial cohort and the monthly replacements. The reserve adds all three. Budget any overlapping billed logins separately. Include extra bank invoices and other advances due above one bill per month.'],
   ['Free launch costs and limits', [
     ['pendingItems', 'Pending bank logins'], ['newItemsCap', 'Most extra logins billed in a month'],
     ['monthlyCallCap', 'Total monthly billable calls'],
@@ -685,12 +685,14 @@ function render() {
     el.textContent = ceilingText(ceiling);
     el.className = ceiling == null || input.monthlyReplacementPct > ceiling ? 'down' : 'up';
   }
+  const replacementStarts = main.fundedAdditionalStarts - input.additionalPaidStarts;
   get('replacementSummary').textContent = replacements.reason ? '' :
     'At ' + percent(input.monthlyReplacementPct) + ' replacement, monthly acquisition costs are ' +
     money(main.acquisitionUsd) + ' at expected use and ' + money(data.stress.acquisitionUsd) +
-    ' in the 28-day case. The reserve calculation includes ' + count(main.fundedAdditionalStarts) +
-    (main.fundedAdditionalStarts === 1 ? ' extra start' : ' extra starts') +
-    ' over ' + count(main.reserveMonths) + ' months.';
+    ' in the 28-day case. Over ' + count(main.reserveMonths) + ' months, the reserve funds ' +
+    count(replacementStarts) + (replacementStarts === 1 ? ' replacement start and ' : ' replacement starts and ') +
+    count(input.additionalPaidStarts) + (input.additionalPaidStarts === 1 ? ' other start' : ' other starts') +
+    ' beyond the initial cohort.';
   get('budget').textContent = main.bankBudgetUsd < 0 ?
     'Other costs already exceed the margin budget. Bank discounts alone cannot close the gap.' :
     'Monthly bank budget at the target margin is ' + money(main.bankBudgetUsd) +

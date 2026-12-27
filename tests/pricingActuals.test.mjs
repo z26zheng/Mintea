@@ -707,20 +707,26 @@ test('reserve counts annual paid time and rounds cumulative replacement starts o
   assert.deepEqual(acquisitionRollout([earlier, partial], { reserveBudgetUsd: 6975 }).blockers,
     ['observed_month_2_acquisition_reserve']);
   assert.equal(acquisitionRollout([earlier, partial], { reserveBudgetUsd: 6977.50 }).rolloutPass, true);
-  assert.equal(acquisitionRollout([earlier, partial], { additionalPaidStarts: 4, reserveBudgetUsd: 6980 }).rolloutPass, true);
+  assert.deepEqual(acquisitionRollout([earlier, partial], { additionalPaidStarts: 4, reserveBudgetUsd: 6980 }).blockers,
+    ['observed_month_2_acquisition_reserve']);
+  assert.equal(acquisitionRollout([earlier, partial], { additionalPaidStarts: 4, reserveBudgetUsd: 6987.50 }).rolloutPass, true);
 });
 
-test('observed and planned replacements share one reserve without lowering either cost floor', () => {
+test('the higher of observed and planned replacements is funded alongside other committed starts', () => {
   const first = acquisitionMonth(november, 0);
-  const plan = { monthlyReplacementPct: 8, reserveBudgetUsd: 7370 };
+  const plan = { monthlyReplacementPct: 8, additionalPaidStarts: 20, reserveBudgetUsd: 7420 };
   for (const starts of [0, 50, 80]) {
     assert.deepEqual(acquisitionRollout([first, acquisitionMonth(december, starts)], plan),
       { rolloutPass: true, blockers: [] });
   }
-  const higher = [first, acquisitionMonth(december, 81)];
-  assert.deepEqual(acquisitionRollout(higher, plan).blockers, ['observed_month_2_acquisition_reserve']);
-  assert.equal(acquisitionRollout(higher, { ...plan, reserveBudgetUsd: 7375 }).rolloutPass, true);
-  assert.ok(acquisitionRollout([first, acquisitionMonth(december, 0)], { ...plan, reserveBudgetUsd: 7369.99 })
+  const higher = [first, acquisitionMonth(december, 100)];
+  // 200 observed replacements still need the 20 other starts at $2.50 apiece.
+  assert.deepEqual(acquisitionRollout(higher, { ...plan, reserveBudgetUsd: 7470 }).blockers,
+    ['observed_month_2_acquisition_reserve']);
+  assert.deepEqual(acquisitionRollout(higher, { ...plan, reserveBudgetUsd: 7519.99 }).blockers,
+    ['observed_month_2_acquisition_reserve']);
+  assert.equal(acquisitionRollout(higher, { ...plan, reserveBudgetUsd: 7520 }).rolloutPass, true);
+  assert.ok(acquisitionRollout([first, acquisitionMonth(december, 0)], { ...plan, reserveBudgetUsd: 7419.99 })
     .blockers.includes('forecast_launch_reserve'));
 });
 
