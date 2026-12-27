@@ -311,6 +311,7 @@ const simplefinImportDigest = migrationDigest(simplefinPostingMigration, 'import
 const simplefinReceiptDigest = migrationDigest(simplefinReceiptMigration, 'check_simplefin_import_receipt');
 const savingsReviewQueueDigest = migrationDigest('20261222121000_automated_savings_recovery.sql', 'automated_savings_review_queue');
 const savingsReviewPageDigest = migrationDigest('20261226011000_page_sandbox_savings_recovery_queue.sql', 'automated_savings_review_queue_page');
+const savingsReturnCheckDigest = migrationDigest('20261227004500_confirm_final_savings_return_check.sql', 'record_automated_savings_observation');
 const savingsReadDigests = [
   '20261226101000_automated_savings_attention.sql',
   '20261222110200_verified_savings_sandbox_enrollment.sql',
@@ -1530,6 +1531,20 @@ export const releasedSchemaSql = `
             and other.proname = rpc.proname and other.oid <> rpc.oid)
       )
     ) as savings_recovery_queue_guard,
+    exists (select 1 from supabase_migrations.schema_migrations where version = '20261227004500')
+    and exists (
+      select 1 from pg_catalog.pg_proc rpc
+      join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+      where rpc.oid = to_regprocedure('public.record_automated_savings_observation(uuid,uuid,text,text,boolean,boolean)')
+        and lang.lanname = 'plpgsql' and rpc.prokind = 'f' and rpc.provolatile = 'v'
+        and rpc.prosecdef and not rpc.proisstrict and not rpc.proretset and rpc.prorettype = 'boolean'::regtype
+        and rpc.proargnames = array['p_id','p_lease','p_status','p_transfer_id','p_requires_review','p_linked_credit_seen']
+        and rpc.pronargdefaults = 0 and rpc.proconfig = array['search_path=""']
+        and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${savingsReturnCheckDigest}'
+        and has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+        and not has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+        and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+    ) as savings_return_check_guard,
     exists (select 1 from supabase_migrations.schema_migrations where version = '20261226101000')
     and not exists (
       select 1 from (values
@@ -1787,6 +1802,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].savings_recovery_queue_guard !== true) {
     throw new DeploymentError('Could not verify the service-only Sandbox savings recovery queue. Keep the current workers in place.');
+  }
+  if (schema[0].savings_return_check_guard !== true) {
+    throw new DeploymentError('Could not verify the final Sandbox savings return check. Keep the current workers in place.');
   }
   if (schema[0].savings_attention_guard !== true) {
     throw new DeploymentError('Could not verify the owner-only savings transfer status read. Keep the current workers in place.');

@@ -125,7 +125,9 @@ unresolved-transfer protection and removes settled records with the account.
   settlement. The worker checks the customer and funding-source links before
   accepting the debit reference or settling the transfer. It can recover an
   unverified reference using the original correlation key. The worker rechecks
-  settled Dwolla Sandbox transfers daily for 65 days.
+  settled Dwolla Sandbox transfers daily for 65 days. If the final check is
+  inconclusive, the worker keeps the settled status visible and schedules
+  another status check. Goal removal waits for a confirmed result.
   Confirmed contradictory leg outcomes require operator review, including when
   a provider later shows a failed debit after previously exposing a linked
   credit. A later ordinary status response cannot release that reservation
