@@ -179,7 +179,7 @@ after checking the new inputs.
 umask 077
 mkdir -p .artifacts
 node scripts/pricing.mjs --html > .artifacts/household-pricing.html
-node --test tests/householdPricing.test.mjs
+node --test tests/householdPricing.test.mjs tests/webPricing.test.mjs
 ```
 
 For real assumptions, set `PLAN` to a private file **outside** source
@@ -211,7 +211,7 @@ applicable bank rates, household service costs and overhead first.
 |---|---|
 | `households`, `paying` | All households with costs and the subset receiving paid service in the month. Count distinct households across the whole period, including those that leave or join partway through. Include dormant households carrying ongoing expense. |
 | `monthlyUsd`, `annualUsd`, `annualPct` | US ticket prices and the percentage of subscribers billed annually. |
-| `iosMonthlyPct`, `iosAnnualPct` | iOS percentage **within each billing period**. Android receives the remaining share in that group. Web checkout needs its own model. |
+| `iosMonthlyPct`, `iosAnnualPct` | iOS percentage **within each billing period**. Android receives the remaining share in that group. The [web comparison](#compare-direct-web-pricing) uses separate payment fees. |
 | `iosFeePct`, `androidFeePct`, `lossesPct`, `worstLossesPct` | Store commissions and additional gross revenue deductions. Enter the weighted average and highest deductions across each billing period and store. Use realized statements for taxes, refunds, billing fees and reserves. Full use takes the higher deduction rate. |
 | `includedItems`, `monthlyBillableItemsCap`, `avgItems` | Simultaneous logins, maximum billed logins in one provider month and average billed logins per paying household. A plan with two concurrent logins and an immediate billable replacement needs a ceiling of at least three. |
 | `includedCalls`, `monthlyBillableCallsCap`, `avgCalls` | Live requests offered per household per UTC month, the maximum billed per provider month and the average billed. Include retries, overlapping limits and attempts with uncertain responses. |
@@ -344,6 +344,88 @@ The 118 extra charges require a real enforceable limit.
    additional connections and funding at the new scale. Keep prior purchases
    on their agreed terms. Review [closed-month results](../PRICING_ACTUALS.md)
    for the exact offer. The $4.49 comparison code cannot authorize expansion.
+
+### Compare direct web pricing
+
+**Test $4.49 monthly or $44.99 yearly for a household on the web.** This
+saves $8.89 against twelve monthly payments. Keep one set of household
+benefits and start with one simple offer until the cost difference is
+verified. Compare independent web demand with store demand. Keep purchases,
+marketing to native users and changes to existing terms out of this test.
+
+Consider channel fees alongside the bank contract. In the fictional example
+above, app stores cost **$1,059.14** each month and banks cost **$840**.
+At the same 1,000 payers, the store forecast earns $1,071.55. The web
+comparison holds total households, bank limits, use and the 70% annual mix
+fixed. Start with zero extra overhead, setup, sales tax and subscriber costs
+to isolate the fee difference.
+
+| Web price per month / year | Monthly fees | Monthly profit | Full use in 28 days | Payers for both margins | Payers to also match app profit | Cash at that count |
+|---|---:|---:|---:|---:|---:|---:|
+| $4.99 / $49.99 | $293.08 | $1,837.61 | $1,206.12 | 512 | 731 | $8,095.07 |
+| **$4.49 / $44.99** | **$279.00** | **$1,423.27** | **$849.66** | **614** | **855** | **$8,959.35** |
+| $3.99 / $39.99 | $254.17 | $1,019.69 | $495.49 | 762 | 1,026 | $10,151.22 |
+
+The first three money columns use 1,000 payers. The final column funds
+the alternative subscriber count immediately to its left. The full cohort
+still needs **$9,970** before payouts at every tested price. Keep funding
+existing commitments. The lowest price still meets both margins here but
+would need 26 more payers to preserve expected app profit.
+
+At $4.49 / $44.99, extra fixed costs of **$351.72** per month leave the web
+plan just ahead of the original app forecast. At $351.73 it takes another
+payer. If both stores charge 15%, the app forecast rises to $1,468.73.
+The same web offer then earns **$45.45 less** before any extra expense and
+needs 1,019 payers to catch up. Confirm store program eligibility first.
+
+#### Check fees and cash
+
+US reference rates checked December 27, 2026. [Stripe pricing](https://stripe.com/en-us/pricing)
+lists 2.9% plus $0.30 per domestic card charge, 0.7% for pay-as-you-go
+Billing and 0.5% for Tax Basic through its no-code integration. The model
+includes all three. It requires prices at or above the
+[USD settlement minimum](https://docs.stripe.com/currencies#minimum-and-maximum-charge-amounts)
+of $0.50. Verify merchant eligibility, the service used and its exact terms.
+The reference is a comparison only. No integration or processor is selected.
+
+- In **Web pricing**, enter only additional expenses for this channel.
+  `monthlyOverheadUsd` stays fixed across volumes. `perPayerUsd` scales
+  monthly support and other incremental costs with web subscribers.
+  `setupUsd` is a one-time cash outlay. At $100 per month plus $200 setup,
+  three months of cash rise by $500. At $0.50 extra per payer alone, the
+  $3.99 plan needs 1,364 payers and $14,553.08 to match app profit.
+- Enter `salesTaxPct` for tax collected on top of the advertised price.
+  Exclude this tax from revenue, reserve it for remittance and conservatively
+  apply each fee to the full charge. Round tax and each fee up to cents.
+  At 8%, estimated fees for the $4.49 / $44.99 offer rise from $279 to
+  $290.75 per month. Confirm local obligations, fee bases and actual rounding.
+  Tax software alone does not cover registration, filing or payment.
+- Spread one annual charge and its fees across the year. Test all-monthly
+  and all-annual subscribers separately at full use. Both must meet the
+  heavy-use margin. The calculator highlights the lowest tested pair that
+  reduces both prices, keeps both margins and preserves expected profit at
+  the entered volume. It checks the cash shortfall separately.
+- Model an independent US web cohort only. Reconcile actual discounts,
+  payment failures, fraud, disputes, refunds, payment method and country
+  mix, support, retention and acquisition. Include any fees debited before
+  settlement and use the actual payout delay. Rerun when adoption or annual
+  billing share changes. Before combining stores and web, model their actual
+  shares, contract minimums and shared costs once across the entire service.
+
+Use the private directory from [Run the model privately](#run-the-model-privately).
+Generate a separate template and set `WEB_PLAN` to your reviewed copy. The
+report contains sensitive projections. It cannot pass the rollout check.
+
+```sh
+node scripts/pricing.mjs --example-web > "$REVIEW_DIR/web-template.json"
+node scripts/pricing.mjs --report-web < "$WEB_PLAN" > "$REVIEW_DIR/web-report.json"
+```
+
+Before selling on the web, verify processor and hosting permissions, store
+rules by region, purchase verification, cancellation, refund and shared
+entitlement behavior. Prevent duplicate subscriptions across platforms.
+Complete a separate reconciliation with actual web charges and payouts.
+Keep the free workflows available during every test.
 
 ### Fund new bank connections
 

@@ -48,7 +48,7 @@ export function DisconnectBank({
           {lastAccount
             ? `${lastAccountLabel ?? 'This'} is the last account on this connection. Disconnecting stops bank updates.`
             : 'All accounts on this connection will stop syncing, including any hidden accounts.'}
-          {' '}Your accounts at the bank stay open.
+          {' '}Your accounts at the bank stay open. This login may still count toward a household connection limit.
         </Text>
       </View>
       <View accessibilityRole="radiogroup" accessibilityLabel="What to do with these accounts" className="gap-2"

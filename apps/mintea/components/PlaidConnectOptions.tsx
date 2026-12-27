@@ -13,6 +13,8 @@ const bankAlternatives: BankLinkAlternatives = { manualHref: '/account/new', imp
 const firstBankAlternatives: BankLinkAlternatives = {
   manualHref: { pathname: '/account/new', params: { recordActivity: '1' } }, importCsv: true, firstAccount: true,
 };
+const newConnectionLimit = 'Starting a new login may count toward a household connection limit, even if setup is interrupted.';
+const newConnectionDetails = `One bank login can cover several accounts. ${newConnectionLimit}`;
 
 /**
  * New Link sessions normally let Plaid reuse the returning-user profile it
@@ -71,13 +73,16 @@ export function PlaidConnectOptions({
       : undefined;
 
   const closeDifferentAccount = () => setProfileDraft(null);
+  const connectionDescription = firstSetup
+    ? `Optional. Read-only sync of balances and transactions. ${newConnectionDetails}`
+    : newConnectionDetails;
 
   return (
     <View ref={profileArea} tabIndex={Platform.OS === 'web' ? -1 : undefined}
       className={firstSetup ? 'min-w-0 gap-1' : 'min-w-0 gap-3'}>
       <LinkAccountButton label={primaryLabel} variant={primaryVariant} alternatives={alternatives}
         beforeLink={firstSetup?.actions} bankStatus={firstSetup?.bankStatus} fitContent={firstSetup?.fitContent}
-        description={firstSetup ? 'Optional. Read-only sync of balances and transactions.' : undefined}
+        description={connectionDescription}
         statementHelp={statementHelp && !hasDraft} hasStatementImport={hasManualActions} />
 
       {draft ? (
@@ -112,6 +117,7 @@ export function PlaidConnectOptions({
             disabled={!canChooseProfile || !normalizedPhoneNumber}
             onLinked={closeDifferentAccount}
             alternatives={alternatives}
+            description={newConnectionLimit}
             statementHelp={statementHelp} hasStatementImport={hasManualActions || Boolean(firstSetup?.actions)}
           />
 

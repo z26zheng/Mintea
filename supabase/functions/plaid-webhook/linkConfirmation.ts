@@ -1,5 +1,5 @@
 import { json } from '../_shared/http.ts';
-import { type PlaidWebhookVerifier, sha256Hex } from './verification.ts';
+import { type PlaidWebhookVerifier, sha256Hex, verificationFailure } from './verification.ts';
 
 export type LinkWebhookFields = {
   webhook_type?: unknown;
@@ -37,7 +37,8 @@ export async function handlePlaidLinkWebhook(
     return json({ ignored: true });
   }
 
-  if (!await verify(signature, rawBody, 'production')) return json({ error: 'Invalid signature' }, 401);
+  const rejected = verificationFailure(await verify(signature, rawBody, 'production'));
+  if (rejected) return rejected;
 
   const [linkFingerprint, publicFingerprint] = await Promise.all([sha256Hex(linkToken), sha256Hex(publicTokens[0])]);
   try {

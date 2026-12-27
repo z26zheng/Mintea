@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createClient } from 'npm:@supabase/supabase-js@2.120.1';
-import { beginOrResumeExchange, type ExchangeScope } from './exchange.ts';
+import { beginOrResumeExchange, PlaidLinkConfirmationPending, type ExchangeScope } from './exchange.ts';
 import { HttpError } from '../_shared/http.ts';
 import { PlaidApiError, PlaidDispatchWindowClosed, removePlaidAuthorization } from '../_shared/plaid.ts';
 import { PlaidEnrollmentPaused } from '../_shared/plaidEnrollment.ts';
@@ -189,13 +189,13 @@ Deno.test('only explicit pending Link evidence can wait, and an exchange still d
   assert.deepEqual(delayed.calls[1], delayed.calls[5]);
 
   const missing = fixture({ ...expected, pendingReplies: 20 });
-  await assert.rejects(missing.run(), isStatus(409));
+  await assert.rejects(missing.run(), PlaidLinkConfirmationPending);
   assert.equal(names(missing.calls).filter(name => name === claim).length, 6);
   assert.deepEqual(missing.calls.filter(([name]) => name === 'wait').map(([, ms]) => ms), [250, 500, 1000, 2000, 3000]);
   assert.ok(!names(missing.calls).includes('prepare'));
 
   const malformed = fixture({ ...expected, pilotPhase: 'pending' });
-  await assert.rejects(malformed.run(), isStatus(409));
+  await assert.rejects(malformed.run(), error => isStatus(409)(error) && !(error instanceof PlaidLinkConfirmationPending));
   assert.deepEqual(names(malformed.calls), ['begin_plaid_exchange', claim]);
 
   const canceled = fixture({ ...expected, cancelAfterClaim: true, pendingReplies: 1 });

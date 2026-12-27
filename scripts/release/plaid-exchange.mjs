@@ -12,10 +12,12 @@ const pilotAdmissionRelease = '20261227120000';
 const pilotAdmissionMigration = `${pilotAdmissionRelease}_require_plaid_link_headroom.sql`;
 const pilotAdmissionApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${pilotAdmissionRelease}')`;
 const legacyBeginExchange = 'public.begin_plaid_exchange(uuid,uuid,text,text,uuid,text)';
+const readExchangeStatus = 'public.read_plaid_exchange_status(uuid,uuid,text,uuid,text)';
+const hasOpenExchange = 'mintea_plaid_escrow.has_open_exchange(uuid,uuid,boolean)';
 const sql = readFileSync(new URL('../../supabase/migrations/' + migration, import.meta.url), 'utf8')
   .replaceAll('\r\n', '\n');
 const service = [
-  'public.read_plaid_exchange_status(uuid,uuid,text,uuid,text)',
+  readExchangeStatus,
   'public.review_saved_plaid_exchange(uuid,uuid,text,uuid,text)',
   'public.finish_saved_plaid_exchange(uuid,uuid,text,uuid,text,text,text)',
   legacyBeginExchange,
@@ -35,7 +37,7 @@ const privateFunctions = [
   'mintea_plaid_escrow.item_requires_reconciliation(text)',
   'mintea_plaid_escrow.lock_saved_exchange_candidate(uuid,uuid,text,uuid)',
   'mintea_plaid_escrow.saved_exchange_selector(uuid,timestamptz)',
-  'mintea_plaid_escrow.has_open_exchange(uuid,uuid,boolean)',
+  hasOpenExchange,
   'mintea_plaid_escrow.bump_review_id()',
   'mintea_plaid_escrow.retire_item(text,boolean)',
   'mintea_plaid_escrow.retire_deleted_item()',
@@ -72,8 +74,14 @@ export const plaidExchangeGuard = (migrationDigest) => `
         and p.pronargdefaults = 0 and p.provariadic = 0 and p.proisstrict = expected.is_strict
         and p.proconfig = array['search_path=""']
         and encode(sha256(convert_to(replace(p.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') =
-          case when expected.signature = '${legacyBeginExchange}' and ${pilotApplied}
-            then '${migrationDigest(pilotMigration, 'begin_plaid_exchange')}' else expected.digest end
+          case
+            when expected.signature = '${legacyBeginExchange}' and ${pilotApplied}
+              then '${migrationDigest(pilotMigration, 'begin_plaid_exchange')}'
+            when expected.signature = '${readExchangeStatus}' and ${connectSeatsApplied}
+              then '${migrationDigest(connectSeatsMigration, 'read_plaid_exchange_status', 'public')}'
+            when expected.signature = '${hasOpenExchange}' and ${connectSeatsApplied}
+              then '${migrationDigest(connectSeatsMigration, 'has_open_exchange', 'mintea_plaid_escrow')}'
+            else expected.digest end
         and not has_function_privilege('anon', p.oid, 'EXECUTE')
         and has_function_privilege('authenticated', p.oid, 'EXECUTE') = expected.reader
         and has_function_privilege('service_role', p.oid, 'EXECUTE') = expected.worker

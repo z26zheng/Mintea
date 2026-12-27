@@ -6,6 +6,12 @@ import type { SupabaseClient } from '../_shared/supabase.ts';
 import { persistExchangedGrant, type ProviderGrant } from './persist.ts';
 
 type Claim = { phase: string; claim_id: string | null };
+export class PlaidLinkConfirmationPending extends HttpError {
+  constructor() {
+    super(409, 'Still waiting for Plaid to confirm this connection. Retry from Bank connections.');
+  }
+}
+
 export type ExchangeScope = {
   p_owner_id: string;
   p_household_id: string;
@@ -67,9 +73,10 @@ export async function beginOrResumeExchange(
       if (error || !reserved || reserved.phase === 'paused') throw new PlaidEnrollmentPaused();
       if (reserved.phase === 'pending') {
         if (signal.aborted) throw stopped();
-        if (reserved.claim_id !== null || reserved.dispatch_budget_ms !== null || index >= delays.length) {
-          throw new HttpError(409, 'Bank confirmation is still pending. Review Bank connections before trying again.');
+        if (reserved.claim_id !== null || reserved.dispatch_budget_ms !== null) {
+          throw new HttpError(409, 'Could not verify this bank connection. Review Bank connections.');
         }
+        if (index >= delays.length) throw new PlaidLinkConfirmationPending();
         await waitForConfirmation(delays[index]);
         continue;
       }

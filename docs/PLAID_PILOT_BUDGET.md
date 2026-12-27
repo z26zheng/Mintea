@@ -86,6 +86,18 @@ agreement and operating budget. Verify signed Production callbacks
 reach the intended project. Never copy the payload, tokens or signature
 to logs or the support inbox.
 
+Check the [webhook verification service](https://plaid.com/docs/api/webhooks/webhook-verification/)
+separately. Each running worker keeps independent Sandbox and Production
+key caches. In each environment it can start four lookups in a burst,
+replenishing one every five seconds, with two in flight at a time and a
+five-second timeout. Concurrent requests for the same key share a lookup.
+A worker remembers up to 16 successful keys for one hour and 32 definitive
+rejections for 15 seconds. An explicitly expired key cannot verify a request.
+A cache hit still requires a fresh signed body. Verify provider rotation and
+revocation timing against the cache lifetime. Temporary failures return 503
+with a retry delay. These limits restart in each new worker. Verify aggregate
+traffic, account-wide quotas and pricing before accepting Production events.
+
 ### Check the first window
 
 1. Keep the Edge and lifetime pilot switches off. Deploy Link, exchange
@@ -117,15 +129,24 @@ funded limits unchanged until outstanding requests are reconciled. An
 interrupted, expired or canceled attempt can hold its slot through the
 end of the window. A restart requires fresh capacity.
 
-The issuing worker validates the returned expiry and binds a one-way
-token reference before returning the token. The webhook verifies the
+The issuing worker validates the returned expiry, verifies the current
+reader, membership and session again and binds a one-way token reference
+before returning the token. The webhook verifies the
 signed body and accepts one successful Production `SESSION_FINISHED`
 result with exactly one public token. Only the matching public token,
 reader, session, membership and window can consume that reservation.
-Another public token cannot complete the login. The worker briefly
-rechecks the database if the signed event is late. No lease or exchange
-attempt is made during the wait. If proof is still missing, review the
-attempt before retrying. The worker never guesses a match.
+Another public token cannot complete the login. When the database reports that confirmation is pending and no lease
+was granted, the worker waits a total of up to 6.75 seconds between
+checks. It never repeats a claim after an ambiguous database response.
+
+Only the explicit pending reply offers **Retry this bank connection**
+under **Bank connections**. Mintea keeps the same public token and optional
+phone label in memory for up to two minutes from bank sign-in completion.
+A user can choose at most two retries. The original login, household and
+access must still match. A retry checks current authorization before sending
+anything. A pause, an expired retry, a lost reply or conflicting evidence
+requires **Check bank connections** and, where available, **Finish saved
+authorization**. Inspect unresolved cases before starting another Link.
 
 A fresh exchange marks its own start used, spends another dispatch
 unit and records a recovery lease in the same transaction. Exact retries
@@ -145,6 +166,38 @@ also leave at least 30 seconds before both the cutoff and the end of the
 worker stops before dispatch. These checks cannot establish when a
 provider will finish processing a request.
 
+### Resolve an interrupted Link
+
+Once a token can reach a reader, the bank can authorize access even when
+Mintea never receives an exchange request. Keep the associated reader's
+account deletion and Family departure on hold until that authorization is
+resolved. A different member cannot see the pending result. A new session
+for the same reader still sees the hold. An issued Link with no exchange
+remains pending for the Link lifetime plus 30 minutes. Expiration alone
+leaves the result uncertain.
+
+1. Pause new enrollment. Locate the private reservation by household and
+   provider period. Verify the original attempt against provider evidence.
+   A missing exchange, an empty invoice or an interrupted browser session
+   cannot establish that the bank authorization is gone.
+2. Resolve any active exchange, staged grant or known Item using the
+   [bank authorization review](RELEASE.md#saved-bank-authorization-checks)
+   and the existing removal procedure first. Closing an exchange as
+   `not_dispatched`, `provider_rejected` or `operator_no_grant` still
+   requires a separate Link review. Keep the hold when evidence is missing.
+3. For an incomplete Link, wait until at least 31 minutes after its recorded
+   expiry. Obtain explicit provider confirmation that no Item was created
+   or that the provider removed it. As database owner, call
+   `mintea_connect.settle_incomplete_link(reservation_id, outcome, evidence_reference)`
+   with `no_item` or `provider_removed` and a private case reference of
+   6–96 letters, digits, periods, underscores or hyphens. Keep the proof
+   separately. Never use a token, account number, user name or raw reply.
+   Only a one-way reference to this decision stays on the reservation.
+4. Require a true result and recheck the reader's remaining authorizations
+   and deletion review. An identical call can confirm the same decision.
+   A false result requires investigation. No operator closure refunds a
+   dispatch or bank slot. Reconcile the actual provider charge separately.
+
 ### Reconcile a window and dispose of records
 
 Keep new work off while closing a window. After its exact end, reconcile
@@ -153,8 +206,10 @@ against provider inventory and statements. A removal still counts in the
 period in which it was billed. Set the ended row's `reviewed_carry` once,
 using the confirmed amount of exposure to carry forward. Count uncertain
 charges conservatively. Leave it unset if the amount cannot be established.
-This review freezes the row and deletes the temporary session and token
-references for the window. It never resets the lifetime counters.
+The database blocks review while an incomplete Link still needs evidence.
+Once accepted, the review freezes the row and deletes temporary reader,
+session, token and settlement references for the window. It never resets
+the lifetime counters.
 
 Use the previous end as the next start. A successor is blocked until the
 previous row is reviewed. Its carried count must cover both the owner's

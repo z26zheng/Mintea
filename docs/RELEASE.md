@@ -759,7 +759,14 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    and disposal for a settled, deleted household. Deploy Link, exchange
    and webhook together. Confirm provider enablement and delivery of the
    [signed session result](PLAID_PILOT_BUDGET.md#complete-one-login)
-   on standard Link before any private opt-in.
+   on standard Link before any private opt-in. Exercise slow key lookups,
+   an expired key, a signature aging out during lookup and temporary service
+   overload. Verify the exact retry remains available for at most two minutes
+   from bank sign-in completion and never survives a login change.
+   [Resolve an interrupted Link](PLAID_PILOT_BUDGET.md#resolve-an-interrupted-link)
+   before closing its window. Verify only its owner sees the hold, that
+   deleting a household or leaving a Family cannot bypass it, and that an
+   exchange closed without a grant still requires independent Link evidence.
    Apply the [CSV override evidence check](../supabase/migrations/20261227180000_bind_csv_override_evidence.sql).
    Replace a possible match with a different posting that still matches the
    same CSV row. Verify that both ordinary and category-reviewed saves return

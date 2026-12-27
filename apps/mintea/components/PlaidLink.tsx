@@ -62,7 +62,7 @@ export function LinkAccountButton({
   const monitor = access?.monitor;
   const accessRevision = access?.revision;
   useEffect(() => plaid.resume(), [access, lock]);
-  const { error, localError, reviewConnections, exchangePending, enrollmentPaused, statementRecovery, differentBank, canLinkNewBank, notice, isBusy, begin, complete, reset, failToOpen, readActiveToken } = usePlaidConnect();
+  const { error, localError, reviewConnections, exchangePending, enrollmentPaused, statementRecovery, differentBank, canLinkNewBank, notice, isBusy, begin, complete, reset, failToOpen, readActiveToken } = usePlaidConnect(access);
   const paused = !itemId && enrollmentPaused;
   const phase = useSyncExternalStore(plaid.subscribe, plaid.getSnapshot, plaid.getSnapshot);
   const [showRecovery, setShowRecovery] = useState(false);

@@ -409,6 +409,7 @@ function page({
   let focused = true;
   let valid = true;
   let accessRevision = 7;
+  const accountMonitor = { getSnapshot: () => ({ revision: accessRevision, status: 'ready' }) };
   const auth = {
     onAuthStateChange: (fn) => {
       listener = fn;
@@ -451,7 +452,7 @@ function page({
       },
     }) },
     './accountAccessBoundary': { useAccountAccess: () => ({
-      revision: accessRevision, monitor: { getSnapshot: () => ({ revision: accessRevision, status: 'ready' }) },
+      revision: accessRevision, monitor: accountMonitor,
     }) },
     './auth': { useAuth: () => {
       const scope = sessionScope;
@@ -514,7 +515,7 @@ function page({
   return {
     tab, shared, calls, start, updates, pageEvents,
     exchangeReview: () => modules['./usePlaidConnect'].usePlaidExchangeReview(),
-    connect: () => modules['./usePlaidConnect'].usePlaidConnect(),
+    connect: () => modules['./usePlaidConnect'].usePlaidConnect(modules['./accountAccessBoundary'].useAccountAccess()),
     refreshFeedback: () => modules['./usePlaidConnect'].usePlaidConnectionFeedback(),
     retryRequest: () => retryRequest,
     showHousehold: (next) => { profileHousehold = next; },
@@ -807,6 +808,152 @@ test('an unconfirmed exchange offers saved connections without reopening the ban
 });
 
 const pausedEnrollment = () => new EdgeFunctionResponseError('private provider details', 503, 'PLAID_PRODUCTION_ENROLLMENT_PAUSED');
+const awaitingConfirmation = () => new EdgeFunctionResponseError('private fixture details', 409, 'PLAID_LINK_CONFIRMATION_PENDING');
+
+async function waitingForLiveConfirmation(exchangeReply, options) {
+  const view = page({ enabled: false, linkReply: (_signal, reply) => ({ ...reply, linkToken: 'link-production-fixture' }),
+    exchangeReply, ...options });
+  assert.equal(view.start({ phoneNumber: '+15555550123' }), true);
+  await flush();
+  view.sdk().onLoad();
+  await flush();
+  view.sdk().onSuccess('fictional-public-token');
+  await flush();
+  return view;
+}
+
+test('explicit unleased confirmation permits a single exact retry after navigating to Bank connections', async () => {
+  let sent = 0;
+  const view = await waitingForLiveConfirmation(async () => {
+    if (++sent === 1) throw awaitingConfirmation();
+    return { itemId: 'sample-item' };
+  });
+  const { review, store } = view.exchangeReview();
+  assert.equal(review.phase, 'awaiting-confirmation');
+  assert.match(view.connect().error, /retry the same connection/);
+  assert.equal(view.connect().canLinkNewBank(), false);
+  assert.equal(view.precise('create').length, 1);
+  assert.equal(sent, 1);
+  view.navigateAway();
+  assert.equal(store.observe(review, 'none'), review);
+  assert.equal(store.observe(review, 'pending'), review);
+  store.acknowledge(review, 'pending');
+  assert.equal(store.read(), review);
+  assert.deepEqual(view.precise('sync'), []);
+  assert.equal(await view.connect().retryConfirmation(review, () => false), null);
+  assert.equal(sent, 1);
+
+  const retry = view.connect().retryConfirmation(review, () => true);
+  assert.equal(await view.connect().retryConfirmation(review, () => true), null);
+  assert.equal((await retry).itemId, 'sample-item');
+  assert.equal(store.read(), null);
+  assert.equal(view.precise('create').length, 1);
+  assert.deepEqual(view.precise('exchange'), Array(2).fill(['exchange', {
+    publicToken: 'fictional-public-token', phoneNumber: '+15555550123',
+  }]));
+  assert.equal(view.tab.entries.size + view.shared.entries.size, 0);
+  assert.doesNotMatch(JSON.stringify(view.updates), /fictional-public-token|private fixture details/);
+});
+
+test('an uncertain or exhausted exchange never offers another confirmation retry', async () => {
+  for (const failure of [new Error('Network reply lost'), new EdgeFunctionResponseError('private fixture', 503, 'PLAID_LINK_CONFIRMATION_PENDING')]) {
+    let sent = 0;
+    const view = await waitingForLiveConfirmation(async () => {
+      if (++sent === 1) throw awaitingConfirmation();
+      throw failure;
+    });
+    const { review, store } = view.exchangeReview();
+    assert.equal(review.phase, 'awaiting-confirmation');
+    assert.equal(await view.connect().retryConfirmation(review, () => true), null);
+    assert.equal(store.read().phase, 'unconfirmed');
+    assert.equal(await view.connect().retryConfirmation(review, () => true), null);
+    assert.equal(sent, 2);
+  }
+  const view = await waitingForLiveConfirmation(async () => { throw awaitingConfirmation(); });
+  const { review, store } = view.exchangeReview();
+  assert.equal(review.phase, 'awaiting-confirmation');
+  await view.connect().retryConfirmation(review, () => true);
+  const second = store.read();
+  assert.equal(second.phase, 'awaiting-confirmation');
+  await view.connect().retryConfirmation(second, () => true);
+  assert.equal(store.read().phase, 'unconfirmed');
+  await view.connect().retryConfirmation(second, () => true);
+  assert.equal(view.precise('exchange').length, 3);
+  assert.equal(view.precise('create').length, 1);
+});
+
+test('leaving Bank connections during retry verification prevents sending the token', async () => {
+  const verifying = Promise.withResolvers();
+  const profileRead = Promise.withResolvers();
+  let allowRetry = false;
+  let block = false;
+  const view = await waitingForLiveConfirmation(async () => { throw awaitingConfirmation(); }, {
+    profileReply: async () => {
+      if (block) {
+        verifying.resolve();
+        return profileRead.promise;
+      }
+      return undefined;
+    },
+  });
+  const { review, store } = view.exchangeReview();
+  assert.equal(review.phase, 'awaiting-confirmation');
+  block = true;
+  allowRetry = true;
+  const retry = view.connect().retryConfirmation(review, () => allowRetry);
+  await verifying.promise;
+  allowRetry = false;
+  profileRead.resolve({ data: { household_id: 'family' } });
+  assert.equal(await retry, null);
+  assert.equal(view.precise('exchange').length, 1);
+  assert.equal(store.read().phase, 'unconfirmed');
+});
+
+test('the retry window starts at SDK success even if Link expires before the confirmation reply', async (t) => {
+  const initial = Date.now();
+  let now = initial;
+  t.mock.method(Date, 'now', () => now);
+  let sent = 0;
+  const view = await waitingForLiveConfirmation(async () => {
+    if (++sent === 1) now += 7_000;
+    throw awaitingConfirmation();
+  }, { linkLifetimeMs: 2_000 });
+  const { review, store } = view.exchangeReview();
+  assert.equal(review.phase, 'awaiting-confirmation');
+  now = initial + 119_999;
+  await view.connect().retryConfirmation(review, () => true);
+  assert.equal(sent, 2);
+  const last = store.read();
+  assert.equal(last.phase, 'awaiting-confirmation');
+  now = initial + 120_000;
+  assert.equal(await view.connect().retryConfirmation(last, () => true), null);
+  assert.equal(sent, 2, 'a later pending response cannot extend the original deadline');
+  assert.equal(store.read().phase, 'unconfirmed');
+});
+
+test('a different login, household, account access revision or expired retry cannot retry confirmation', async (t) => {
+  const initial = Date.now();
+  let now = initial;
+  t.mock.method(Date, 'now', () => now);
+  for (const [retire, linkLifetimeMs] of [
+    [(view) => view.replaceReader(session('other', 'another-reader')), 10_000],
+    [(view) => view.change(session('different-login')), 10_000],
+    [(view) => view.move('another-family'), 10_000],
+    [(view) => view.reviseAccess(), 10_000],
+    [() => { now = initial + 120_001; }, 10_000],
+    [() => { now = initial + 120_001; }, 300_000],
+  ]) {
+    now = initial;
+    const view = await waitingForLiveConfirmation(async () => { throw awaitingConfirmation(); }, { linkLifetimeMs });
+    const { review, store } = view.exchangeReview();
+    assert.equal(review.phase, 'awaiting-confirmation');
+    retire(view);
+    assert.equal(await view.connect().retryConfirmation(review, () => true), null);
+    assert.equal(view.precise('exchange').length, 1);
+    if (store.read() === review) store.observe(review, 'uncertain');
+    assert.equal(store.read().phase, 'unconfirmed');
+  }
+});
 
 test('a paused exchange after browser Link still requires review and never repeats the exchange', async () => {
   const before = await redirect();

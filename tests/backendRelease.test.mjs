@@ -21,6 +21,7 @@ const statementRelease = '20261224120000';
 const searchRelease = '20261225060000';
 const camtRelease = '20261225080000';
 const exchangeRelease = '20261225081000';
+const exchangeMigration = 'supabase/migrations/20261225081000_fence_plaid_exchange_cleanup.sql';
 const balanceExportRelease = '20261225081500';
 const savingsPlanRelease = '20261225082000';
 const scopedGoalRelease = '20261225083000';
@@ -129,6 +130,7 @@ const manualRuleRpc = 'public.create_manual_account_rule(uuid,timestamptz,uuid,t
 const beginPlaidExchangeRpc = 'public.begin_plaid_exchange(uuid,uuid,text,text,uuid,text)';
 const claimPlaidPilotLinkRpc = 'public.claim_plaid_pilot_link(uuid,uuid,uuid,text)';
 const claimPlaidPilotExchangeRpc = 'public.claim_plaid_pilot_exchange(uuid,uuid,text,text,uuid,text)';
+const registerPlaidPilotLinkRpc = 'public.register_plaid_pilot_link(uuid,text,timestamptz,uuid,uuid,uuid,text)';
 const reservePlaidPilot = 'mintea_plaid_pilot.reserve(uuid,uuid,text)';
 const beginPlaidPilotExchange = 'mintea_plaid_pilot.begin_exchange(uuid,uuid,text,text,uuid,text,boolean)';
 const finalReturnCheckRpc = 'public.record_automated_savings_observation(uuid,uuid,text,text,boolean,boolean)';
@@ -389,19 +391,31 @@ test('the release check verifies the production Plaid balance limits without rea
   }));
 
 test('the release check verifies the production Plaid connection pilot without reading live policy', () =>
-  scenario(async (db) => {
+  scenario(async (db, applyRemaining) => {
     await db.exec('create schema supabase_migrations; create table supabase_migrations.schema_migrations (version text primary key)');
-    await db.query('insert into supabase_migrations.schema_migrations select unnest($1::text[])', [canonicalVersions]);
+    await db.query('insert into supabase_migrations.schema_migrations select unnest($1::text[])', [
+      canonicalVersions.filter((version) => version < connectSeatsRelease),
+    ]);
     const read = async () => (await rows(db, releasedSchemaSql))[0];
+    const beforeUpgrade = await read();
+    assert.equal(beforeUpgrade.contract, adjacentCsvRelease);
+    assert.equal(beforeUpgrade.plaid_exchange_guard, true);
+    assert.equal(beforeUpgrade.plaid_pilot_guard, true);
+
+    await db.query(`update mintea_plaid_pilot.policy set enabled = true, reader_id = $1, household_id = $2,
+      lifetime_limit = 3, household_lifetime_limit = 2, spent = 1`, [owner, home]);
+    await db.query("insert into mintea_plaid_pilot.receipts (household_id, action) values ($1, 'link')", [home]);
+    await applyRemaining((path) => db.query('insert into supabase_migrations.schema_migrations values ($1)', [path.split('_')[0]]));
+
     const clean = await read();
     assert.equal(clean.contract, release);
     assert.equal(clean.plaid_exchange_guard, true);
     assert.equal(clean.plaid_pilot_guard, true);
     assert.deepEqual(await rows(db, ledgerReadySql), [{ ready: 1 }]);
-
-    await db.query(`update mintea_plaid_pilot.policy set enabled = true, reader_id = $1, household_id = $2,
-      lifetime_limit = 3, household_lifetime_limit = 2, spent = 1`, [owner, home]);
-    await db.query("insert into mintea_plaid_pilot.receipts (household_id, action) values ($1, 'link')", [home]);
+    assert.deepEqual(await rows(db, 'select * from mintea_connect.policy'), []);
+    assert.deepEqual(await rows(db, 'select enabled, spent from mintea_plaid_pilot.policy'), [{ enabled: true, spent: 1 }]);
+    assert.deepEqual(await rows(db, 'select household_id, action from mintea_plaid_pilot.receipts'), [{ household_id: home, action: 'link' }]);
+    await db.exec('update mintea_plaid_pilot.policy set enabled = false');
     assert.deepEqual(await read(), clean);
 
     const oldReserve = readFileSync(plaidPilotMigration, 'utf8')
@@ -410,13 +424,26 @@ test('the release check verifies the production Plaid connection pilot without r
     const oldBegin = readFileSync(plaidPilotMigration, 'utf8')
       .match(/create function mintea_plaid_pilot\.begin_exchange\([\s\S]*?\$\$;/)[0]
       .replace('create function', 'create or replace function');
+    const escrow = readFileSync(exchangeMigration, 'utf8');
+    const oldStatus = escrow.match(/create function public\.read_plaid_exchange_status\([\s\S]*?\$\$;/)[0]
+      .replace('create function', 'create or replace function');
+    const oldOpenExchange = escrow.match(/create function mintea_plaid_escrow\.has_open_exchange\([\s\S]*?\$\$;/)[0]
+      .replace('create function', 'create or replace function');
+    const wrongRegisterArguments = readFileSync(connectSeatsMigration, 'utf8')
+      .match(/create function public\.register_plaid_pilot_link\([\s\S]*?\$\$;/)[0]
+      .replace('p_reservation_id uuid', 'p_registration_id uuid');
     await db.exec('begin');
     try {
       await db.exec(readFileSync(pilotAdmissionMigration, 'utf8').split('do $release$')[0]);
       await db.exec(oldBegin);
       await db.query('delete from supabase_migrations.schema_migrations where version = $1', [connectSeatsRelease]);
       await db.query('update mintea_deploy.backend set contract = $1', [adjacentCsvRelease]);
-      assert.equal((await read()).plaid_pilot_guard, true);
+      assert.equal((await read()).plaid_exchange_guard, false, 'the earlier release cannot have the Connect lifecycle routines');
+      await db.exec(oldStatus);
+      await db.exec(oldOpenExchange);
+      const previous = await read();
+      assert.equal(previous.plaid_exchange_guard, true);
+      assert.equal(previous.plaid_pilot_guard, true);
     } finally {
       await db.exec('rollback');
     }
@@ -424,6 +451,8 @@ test('the release check verifies the production Plaid connection pilot without r
     try {
       await db.exec(oldReserve);
       await db.exec(oldBegin);
+      await db.exec(oldStatus);
+      await db.exec(oldOpenExchange);
       await db.query('delete from supabase_migrations.schema_migrations where version = $1', [connectSeatsRelease]);
       await db.query('delete from supabase_migrations.schema_migrations where version = $1', [pilotAdmissionRelease]);
       await db.query('update mintea_deploy.backend set contract = $1', [cachedCoverageRelease]);
@@ -435,10 +464,10 @@ test('the release check verifies the production Plaid connection pilot without r
       await db.exec('rollback');
     }
 
-    for (const [drift, exchangeChanged = false] of [
+    for (const [drift, exchangeChanged = false, pilotChanged = true] of [
       [`delete from supabase_migrations.schema_migrations where version = '${plaidPilotRelease}'`, true],
       [`delete from supabase_migrations.schema_migrations where version = '${pilotAdmissionRelease}'`],
-      [`delete from supabase_migrations.schema_migrations where version = '${connectSeatsRelease}'`],
+      [`delete from supabase_migrations.schema_migrations where version = '${connectSeatsRelease}'`, true],
       [`update mintea_deploy.backend set contract = '${adjacentCsvRelease}'`],
       [`update mintea_deploy.backend set contract = '${cachedCoverageRelease}'`],
       [`update mintea_deploy.backend set contract = '${balanceCostRelease}'`],
@@ -446,6 +475,8 @@ test('the release check verifies the production Plaid connection pilot without r
         execute replace(pg_get_functiondef('${beginPlaidExchangeRpc}'::regprocedure), '$6, false', '$6, true');
       end; $drift$`, true],
       [oldReserve],
+      [oldStatus, true, false],
+      [oldOpenExchange, true, false],
       [`do $drift$ begin
         execute replace(pg_get_functiondef('mintea_plaid_pilot.reserve_with_deadline(uuid,uuid,text,boolean,uuid,text)'::regprocedure),
           'then 2 else 1', 'then 1 else 1');
@@ -475,7 +506,24 @@ test('the release check verifies the production Plaid connection pilot without r
       ['alter table mintea_connect.policy disable row level security'],
       ['alter table mintea_connect.policy alter column enabled set default true'],
       ['grant execute on function public.confirm_plaid_pilot_link(text,text) to authenticated'],
-      ['grant execute on function public.register_plaid_pilot_link(uuid,text,timestamptz) to anon'],
+      [`grant execute on function ${registerPlaidPilotLinkRpc} to anon`],
+      [`create function public.register_plaid_pilot_link(uuid,text,timestamptz) returns boolean
+        language sql as $$ select true $$`],
+      [`drop function ${registerPlaidPilotLinkRpc}; ${wrongRegisterArguments}
+        revoke all on function ${registerPlaidPilotLinkRpc} from public, anon, authenticated, service_role;
+        grant execute on function ${registerPlaidPilotLinkRpc} to service_role;`],
+      ['grant execute on function mintea_connect.open_link_status(uuid,uuid,boolean,timestamptz) to service_role'],
+      ['grant execute on function mintea_connect.settle_incomplete_link(uuid,text,text) to authenticated'],
+      ['alter function mintea_connect.open_link_status(uuid,uuid,boolean,timestamptz) volatile'],
+      ['alter function mintea_connect.settle_incomplete_link(uuid,text,text) stable'],
+      [`do $drift$ begin
+        execute replace(pg_get_functiondef('mintea_connect.open_link_status(uuid,uuid,boolean,timestamptz)'::regprocedure),
+          'l.settlement_digest is null', 'l.settlement_digest is not null');
+      end; $drift$`],
+      [`do $drift$ begin
+        execute replace(pg_get_functiondef('mintea_connect.settle_incomplete_link(uuid,text,text)'::regprocedure),
+          '31 minutes', '1 minute');
+      end; $drift$`],
       ['revoke execute on function public.confirm_plaid_pilot_link(text,text) from service_role'],
       ['alter table mintea_connect.link_starts disable trigger connect_keep_start'],
       ['grant select (link_digest) on mintea_connect.link_starts to authenticated'],
@@ -483,6 +531,15 @@ test('the release check verifies the production Plaid connection pilot without r
       ['alter table mintea_connect.link_starts drop constraint link_starts_public_digest_key'],
       ['alter table mintea_connect.link_starts drop constraint link_starts_household_id_starts_at_fkey'],
       ['alter table mintea_connect.link_starts alter column claimed drop default'],
+      ['alter table mintea_connect.link_starts alter column owner_digest drop not null'],
+      ['alter table mintea_connect.link_starts alter column expires_at set default now()'],
+      ['alter table mintea_connect.link_starts alter column expires_at set not null'],
+      ['alter table mintea_connect.link_starts alter column settlement_digest set not null'],
+      ['alter table mintea_connect.link_starts drop constraint link_starts_owner_digest_check'],
+      ['alter table mintea_connect.link_starts drop constraint link_starts_expires_at_check'],
+      ['alter table mintea_connect.link_starts drop constraint link_starts_settlement_digest_check'],
+      ['alter table mintea_connect.link_starts drop constraint link_starts_check'],
+      ['alter table mintea_connect.link_starts drop constraint link_starts_check1'],
       ['alter table mintea_connect.provider_windows disable trigger connect_retire_starts'],
       ['alter table mintea_connect.provider_windows alter column reviewed_carry set default 0'],
       ['alter table mintea_connect.provider_windows alter column starts drop default'],
@@ -505,13 +562,13 @@ test('the release check verifies the production Plaid connection pilot without r
         await db.exec(drift);
         const verified = await read();
         assert.equal(verified.plaid_exchange_guard, !exchangeChanged, drift);
-        assert.equal(verified.plaid_pilot_guard, false, drift);
+        assert.equal(verified.plaid_pilot_guard, !pilotChanged, drift);
         assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
       } finally {
         await db.exec('rollback');
       }
     }
-  }));
+  }, { deferFrom: connectSeatsMigration.split('/').at(-1) }));
 
 test('the release check verifies private rule scope, authoring, capture and all four reviewed file writers', () =>
   scenario(async (db) => {

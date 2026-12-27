@@ -6,19 +6,22 @@ export const connectSeatsApplied = `exists (select 1 from supabase_migrations.sc
 export function connectSeatsGuard(migrationDigest) {
   const schema = 'mintea_connect';
   const apiRoles = `(values ('anon'::regrole), ('authenticated'::regrole), ('service_role'::regrole)) api(role)`;
+  const registerLinkInputs = 'uuid,text,timestamptz,uuid,uuid,uuid,text';
   const functions = [
     [schema, 'keep_policy', '', 'trigger', 'plpgsql', 'v'],
     [schema, 'keep_provider_window', '', 'trigger', 'plpgsql', 'v'],
     [schema, 'inventory_slots', 'uuid,timestamptz', 'bigint', 'sql', 's'],
     [schema, 'keep_start', '', 'trigger', 'plpgsql', 'v'],
     [schema, 'retire_starts', '', 'trigger', 'plpgsql', 'v'],
+    [schema, 'open_link_status', 'uuid,uuid,boolean,timestamptz', 'text', 'sql', 's'],
+    [schema, 'settle_incomplete_link', 'uuid,text,text', 'boolean', 'plpgsql', 'v'],
     [schema, 'allow_reservation', 'uuid,text,boolean,bigint,uuid,uuid,text', 'record', 'plpgsql', 'v'],
     [schema, 'record_retired_item', '', 'trigger', 'plpgsql', 'v'],
     [schema, 'record_retired_exchange', '', 'trigger', 'plpgsql', 'v'],
     [schema, 'keep_retirement', '', 'trigger', 'plpgsql', 'v'],
     ['mintea_plaid_pilot', 'reserve_with_deadline', 'uuid,uuid,text,boolean,uuid,text', 'record', 'plpgsql', 'v'],
     ['mintea_plaid_pilot', 'begin_exchange_with_deadline', 'uuid,uuid,text,text,uuid,text,boolean,boolean', 'record', 'plpgsql', 'v'],
-    ['public', 'register_plaid_pilot_link', 'uuid,text,timestamptz', 'boolean', 'plpgsql', 'v'],
+    ['public', 'register_plaid_pilot_link', registerLinkInputs, 'boolean', 'plpgsql', 'v'],
     ['public', 'confirm_plaid_pilot_link', 'text,text', 'boolean', 'plpgsql', 'v'],
     ['public', 'claim_plaid_pilot_link_v2', 'uuid,uuid,uuid,text', 'record', 'plpgsql', 'v'],
     ['public', 'claim_plaid_pilot_exchange_v2', 'uuid,uuid,text,text,uuid,text', 'record', 'plpgsql', 'v'],
@@ -46,6 +49,9 @@ export function connectSeatsGuard(migrationDigest) {
           and p.prosecdef = expected.worker and p.proretset = (expected.return_type = 'record'::regtype)
           and p.prorettype = expected.return_type
           and not p.proleakproof and p.proparallel = 'u' and p.proconfig = array['search_path=""']
+          and (expected.signature <> 'public.register_plaid_pilot_link(${registerLinkInputs})' or (
+            p.proargnames = array['p_reservation_id', 'p_link_fingerprint', 'p_expires_at', 'p_owner_id', 'p_household_id', 'p_session_id', 'p_aal']
+            and p.pronargdefaults = 0 and p.provariadic = 0))
           and encode(sha256(convert_to(replace(p.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
           and not exists (select 1 from ${apiRoles}
             where has_function_privilege(api.role, p.oid, 'EXECUTE') <> (expected.worker and api.role = 'service_role'::regrole)
@@ -62,7 +68,7 @@ export function connectSeatsGuard(migrationDigest) {
       select 1 from (values
         ('policy', 2, array['household_id']),
         ('provider_windows', 7, array['household_id', 'starts_at']),
-        ('link_starts', 7, array['reservation_id']),
+        ('link_starts', 10, array['reservation_id']),
         ('retirements', 4, array['household_id', 'item_digest', 'confirmed'])
       ) as expected(name, columns, key)
       where not exists (
@@ -104,9 +110,12 @@ export function connectSeatsGuard(migrationDigest) {
         ('link_starts', 'reservation_id', 'uuid'::regtype, null),
         ('link_starts', 'household_id', 'uuid'::regtype, null),
         ('link_starts', 'starts_at', 'timestamptz'::regtype, null),
+        ('link_starts', 'owner_digest', 'bytea'::regtype, null),
         ('link_starts', 'scope_digest', 'bytea'::regtype, null),
         ('link_starts', 'link_digest', 'bytea'::regtype, null),
         ('link_starts', 'public_digest', 'bytea'::regtype, null),
+        ('link_starts', 'expires_at', 'timestamptz'::regtype, null),
+        ('link_starts', 'settlement_digest', 'bytea'::regtype, null),
         ('link_starts', 'claimed', 'boolean'::regtype, 'false'),
         ('retirements', 'household_id', 'uuid'::regtype, null),
         ('retirements', 'item_digest', 'bytea'::regtype, null),
@@ -118,7 +127,7 @@ export function connectSeatsGuard(migrationDigest) {
         left join pg_catalog.pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
         where a.attrelid = to_regclass('${schema}.' || expected.relation) and a.attname = expected.name
           and a.attnum > 0 and not a.attisdropped and a.atttypid = expected.type and a.atttypmod = -1
-          and a.attnotnull = (expected.name not in ('reviewed_carry', 'link_digest', 'public_digest'))
+          and a.attnotnull = (expected.name not in ('reviewed_carry', 'link_digest', 'public_digest', 'expires_at', 'settlement_digest'))
           and a.attgenerated = '' and a.attidentity = ''
           and pg_get_expr(d.adbin, d.adrelid) is not distinct from expected.initial
       )
@@ -131,9 +140,14 @@ export function connectSeatsGuard(migrationDigest) {
         ('provider_windows', '((exchanges >= 0) AND (exchanges <= 2))'),
         ('provider_windows', '(isfinite(starts_at) AND isfinite(ends_at) AND (((ends_at - starts_at) >= ''27 days''::interval) AND ((ends_at - starts_at) <= ''32 days''::interval)))'),
         ('provider_windows', '(reviewed_carry >= 0)'),
+        ('link_starts', '(octet_length(owner_digest) = 32)'),
         ('link_starts', '(octet_length(scope_digest) = 32)'),
         ('link_starts', '(octet_length(link_digest) = 32)'),
         ('link_starts', '(octet_length(public_digest) = 32)'),
+        ('link_starts', 'isfinite(expires_at)'),
+        ('link_starts', '(octet_length(settlement_digest) = 32)'),
+        ('link_starts', '((link_digest IS NULL) = (expires_at IS NULL))'),
+        ('link_starts', '((settlement_digest IS NULL) OR (link_digest IS NOT NULL))'),
         ('link_starts', '((public_digest IS NULL) OR (link_digest IS NOT NULL))'),
         ('link_starts', '((NOT claimed) OR (public_digest IS NOT NULL))'),
         ('retirements', '(octet_length(item_digest) = 32)')
