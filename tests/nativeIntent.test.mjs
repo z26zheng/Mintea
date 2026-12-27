@@ -63,6 +63,15 @@ test('native launch routing keeps auth callbacks and ordinary links intact while
 
   assert.equal(route('mintea://auth/email-change?code=fixture#type=email_change'), '/auth/email-change');
   assert.equal(route('/auth/email-change#message=fixture'), '/auth/email-change');
+  const expiredEmailChange = 'mintea://auth/email-change?code=fixture#error_code=otp_expired&error_description=Private';
+  for (const platform of ['android', 'ios']) {
+    settings.platform = platform;
+    assert.equal(route(expiredEmailChange, true), '/auth/email-change?status=unavailable');
+    assert.equal(route(expiredEmailChange), '/auth/email-change?status=unavailable');
+  }
+  settings.platform = 'android';
+  settings.cachedLaunchUrl = expiredEmailChange;
+  assert.equal(route('mintea:///', true), '/auth/email-change?status=unavailable');
 
   assert.equal(route('mintea://billing'), '/bills');
   assert.equal(route('mintea:///billing/'), '/bills');

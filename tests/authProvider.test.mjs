@@ -3091,6 +3091,11 @@ test('web startup cleans auth returns before navigation and hands off each callb
     { path: '/auth/callback?flow=signup&attempt=fixture-attempt&source=invite#access_token=fixture',
       clean: '/auth/callback?flow=signup&source=invite', flow: 'signup', code: null, attempt: 'fixture-attempt' },
     { path: '/auth/email-change/?code=fixture-code#type=email_change', clean: '/auth/email-change' },
+    { path: '/auth/email-change?error=access_denied&error_code=otp_expired#access_token=fixture',
+      clean: '/auth/email-change?status=unavailable' },
+    { path: '/auth/email-change?code=fixture#error_description=Private%20failure',
+      clean: '/auth/email-change?status=unavailable' },
+    { path: '/auth/email-change?status=unavailable', clean: '/auth/email-change?status=unavailable' },
     { path: '/family/accept#token=family-fixture', clean: '/family/accept#token=family-fixture' },
     { path: '/sign-in?task=safe-task', clean: '/sign-in?task=safe-task' },
     { path: '/review?window=week', clean: '/review?window=week' },
@@ -3303,6 +3308,18 @@ test('a denied history update keeps startup available without an exchangeable co
     history: { replaceState() { throw new Error('History update denied'); } },
   });
   assert.equal(startup.takeInitialWebAuthReturn()?.code, null);
+  assert.equal(startup.takeInitialWebAuthReturn(), null);
+});
+
+test('a denied history update redirects an unavailable email-change return to its clean address', () => {
+  const location = new URL('https://example.test/auth/email-change?code=fixture#error_code=otp_expired');
+  const navigations = [];
+  location.replace = (href) => navigations.push(href);
+  const startup = loadWebAuthStartup({
+    location,
+    history: { replaceState() { throw new Error('History update denied'); } },
+  });
+  assert.deepEqual(navigations, ['https://example.test/auth/email-change?status=unavailable']);
   assert.equal(startup.takeInitialWebAuthReturn(), null);
 });
 

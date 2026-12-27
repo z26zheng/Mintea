@@ -1,11 +1,13 @@
 import { cleanAuthReturn, readAuthReturn, webAccountInvitationReturn, webAuthCode } from './authFlow';
-import { SIGN_IN_EMAIL_CHANGE_PATH } from './signInEmailChange';
+import { emailChangeReturnPath, SIGN_IN_EMAIL_CHANGE_PATH } from './signInEmailChange';
 
 function captureWebAuthReturn(browser: Pick<Window, 'location' | 'history'>) {
   const { location, history } = browser;
   if (location.pathname.replace(/\/$/, '') === SIGN_IN_EMAIL_CHANGE_PATH) {
-    // Confirmed email changes only need their destination. They never exchange a code.
-    if (location.search || location.hash) replaceAddress(history, SIGN_IN_EMAIL_CHANGE_PATH);
+    const path = emailChangeReturnPath(location.href);
+    if (location.pathname + location.search + location.hash !== path && !replaceAddress(history, path)) {
+      try { location.replace(location.origin + path); } catch { /* The browser may deny navigation as well. */ }
+    }
     return null;
   }
   const href = location.href;
