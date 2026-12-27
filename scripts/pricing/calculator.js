@@ -52,14 +52,14 @@ const groups = [
     ['freeServiceUsd', 'Per free household ($)'], ['paidServiceUsd', 'Per paying household ($)'],
     ['extraSupportUsd', 'Extra support per payer at full use ($)'],
     ['acquisitionUsd', 'Acquire one payer ($)'], ['retainedMonths', 'Paid lifetime (months)'],
-    ['fixedUsd', 'Fixed monthly costs ($)'],
-  ], 'Count hosting, payroll, compliance, support and overhead once. Include extra support at full use above the ordinary cost. This also increases the cash reserve.'],
+    ['monthlyReplacementPct', 'Payers replaced each month (%)'], ['fixedUsd', 'Fixed monthly costs ($)'],
+  ], 'Count hosting, payroll, compliance, support and overhead once. Include extra support at full use. Enter the share of subscribers who leave and are replaced at the same cost each month. Use zero only if replacements are excluded from the pilot.'],
   ['Cash before payouts', [
     ['payoutLagMonths', 'Months until payout'], ['pendingCostsUsd', 'Unpaid one-time costs ($)'],
-    ['additionalPaidStarts', 'Extra paid starts before payouts'],
+    ['additionalPaidStarts', 'Total extra starts before payouts'],
     ['extraBankInvoices', 'Extra bank invoices'], ['otherProviderAdvanceUsd', 'Other provider advances ($)'],
     ['reserveBudgetUsd', 'Funded launch reserve ($)'],
-  ], 'Allow at least three months. Enter all additional paid starts over the reserve period, including replacements after cancellations. Budget any overlapping billed logins separately. Include extra bank invoices and other advances due above one bill per month.'],
+  ], 'Allow at least three months. Count all additional paid starts, including replacements. If the replacement rate implies more starts, the higher count applies. Budget any overlapping billed logins separately. Include extra bank invoices and other advances due above one bill per month.'],
   ['Free launch costs and limits', [
     ['pendingItems', 'Pending bank logins'], ['newItemsCap', 'Most extra logins billed in a month'],
     ['monthlyCallCap', 'Total monthly billable calls'],
@@ -677,6 +677,20 @@ function render() {
     row.append(element('span', label), element('b', money(value)));
     waterfall.append(row);
   }
+  const replacements = replacementCapacity(input);
+  const ceilingText = value => replacements.reason ? 'Enter paying households' :
+    value === null ? 'No fit, even at zero' : percent(value);
+  for (const [id, ceiling] of [['replacementMargin', replacements.marginLimitPct], ['replacementCash', replacements.fundedLimitPct]]) {
+    const el = get(id);
+    el.textContent = ceilingText(ceiling);
+    el.className = ceiling == null || input.monthlyReplacementPct > ceiling ? 'down' : 'up';
+  }
+  get('replacementSummary').textContent = replacements.reason ? '' :
+    'At ' + percent(input.monthlyReplacementPct) + ' replacement, monthly acquisition costs are ' +
+    money(main.acquisitionUsd) + ' at expected use and ' + money(data.stress.acquisitionUsd) +
+    ' in the 28-day case. The reserve calculation includes ' + count(main.fundedAdditionalStarts) +
+    (main.fundedAdditionalStarts === 1 ? ' extra start' : ' extra starts') +
+    ' over ' + count(main.reserveMonths) + ' months.';
   get('budget').textContent = main.bankBudgetUsd < 0 ?
     'Other costs already exceed the margin budget. Bank discounts alone cannot close the gap.' :
     'Monthly bank budget at the target margin is ' + money(main.bankBudgetUsd) +

@@ -150,11 +150,14 @@ service, or growth alongside departures. Review renewal and retention separately
 
 For the later month's margin checks, price those replacements at the reviewed
 acquisition cost per start and scale them with the projected paid service.
-Use the higher of this expense and the forecast's acquisition amortization.
+Use the highest of this expense, [planned replacement costs](roadmap/P14-pricing.md#pay-for-subscriber-turnover)
+and acquisition spread over the paid lifetime. Count the expense once.
 The launch reserve already funds an initial start for each paid household.
 For the rest of the runway, apply the observed replacement pace to the full
-funded paid capacity and round the cumulative start count up once. Use the
-higher of this count and the worksheet's additional paid starts.
+funded paid capacity and round the cumulative start count up once. Fund
+the largest of this count, planned replacements and the worksheet's total
+additional paid starts. The total should include any additional reactivations
+or starts beyond the expected replacements.
 
 For example, 200 billed logins at $0.40 and 50 live requests at $0.08 cost
 $84 without minimums. A reconciled $124 invoice at those quantities requires a

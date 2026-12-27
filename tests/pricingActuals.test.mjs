@@ -710,6 +710,20 @@ test('reserve counts annual paid time and rounds cumulative replacement starts o
   assert.equal(acquisitionRollout([earlier, partial], { additionalPaidStarts: 4, reserveBudgetUsd: 6980 }).rolloutPass, true);
 });
 
+test('observed and planned replacements share one reserve without lowering either cost floor', () => {
+  const first = acquisitionMonth(november, 0);
+  const plan = { monthlyReplacementPct: 8, reserveBudgetUsd: 7370 };
+  for (const starts of [0, 50, 80]) {
+    assert.deepEqual(acquisitionRollout([first, acquisitionMonth(december, starts)], plan),
+      { rolloutPass: true, blockers: [] });
+  }
+  const higher = [first, acquisitionMonth(december, 81)];
+  assert.deepEqual(acquisitionRollout(higher, plan).blockers, ['observed_month_2_acquisition_reserve']);
+  assert.equal(acquisitionRollout(higher, { ...plan, reserveBudgetUsd: 7375 }).rolloutPass, true);
+  assert.ok(acquisitionRollout([first, acquisitionMonth(december, 0)], { ...plan, reserveBudgetUsd: 7369.99 })
+    .blockers.includes('forecast_launch_reserve'));
+});
+
 test('partial service earns less revenue while the projected cost of each replacement stays whole', () => {
   const earlier = acquisitionMonth(november, 0);
   const full = acquisitionMonth(december, 400);
