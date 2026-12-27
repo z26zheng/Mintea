@@ -1,6 +1,8 @@
 // The editor keeps its original signature during a rolling upgrade. Check its
 // body as well as the new reader so an old writer cannot accept a stale choice.
 const migration = '20261226193000_review_private_purchase_suggestions.sql';
+const lockMigration = '20261227001000_reject_busy_category_suggestions.sql';
+const lockRelease = '20261227001000';
 const lookup = [['p_transaction_id', 'uuid'], ['p_expected_updated_at', 'timestamptz']];
 const suggestion = [
   ['category_id', 'uuid'], ['correction_count', 'integer'], ['review_stamp', 'text'],
@@ -17,6 +19,7 @@ const functions = [
 ];
 
 export function categorySuggestionGuard(migrationDigest) {
+  const lockApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${lockRelease}')`;
   const expected = functions.map(([name, inputs, outputs, callable]) => {
     const columns = [...inputs, ...outputs];
     const signature = inputs.map(([, type]) => type).join(',');
@@ -24,11 +27,14 @@ export function categorySuggestionGuard(migrationDigest) {
     const types = columns.map(([, type]) => `'${type}'::regtype`).join(',');
     const modes = columns.map((_, i) => i < inputs.length ? "'i'" : "'t'").join(',');
     const writer = name === 'save_reviewed_transaction_edit';
+    const originalDigest = `'${migrationDigest(migration, name)}'`;
+    const digest = writer ? `case when ${lockApplied} then '${migrationDigest(lockMigration, name)}' else ${originalDigest} end` : originalDigest;
     return `('public.${name}(${signature})', array[${names}], array[${types}]::oid[], array[${modes}]::"char"[],
-      ${callable}, '${writer ? 'plpgsql' : 'sql'}', '${writer ? 'v' : 's'}', ${writer ? 3 : 0}, '${migrationDigest(migration, name)}')`;
+      ${callable}, '${writer ? 'plpgsql' : 'sql'}', '${writer ? 'v' : 's'}', ${writer ? 3 : 0}, ${digest})`;
   }).join(',\n      ');
   return `
   exists (select 1 from supabase_migrations.schema_migrations where version = '20261226193000')
+  and (split_part(public.mintea_release_version(), '@', 1) < '${lockRelease}' or ${lockApplied})
   and exists (
     select 1 from pg_catalog.pg_class corrections
     where corrections.oid = to_regclass('public.transaction_category_corrections')

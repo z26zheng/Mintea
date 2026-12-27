@@ -56,9 +56,13 @@ test('ignores a link belonging to another app', () => {
 });
 
 test('ignores an unexpected host on our own scheme', () => {
-  assert.deepEqual(parse('mintea://attacker.example/?code=abc'), {
-    kind: 'none',
-  });
+  for (const url of [
+    'mintea://attacker.example/?code=abc',
+    'mintea://attacker.example/auth/callback?code=abc',
+    'mintea://auth/reset-password?flow=recovery&code=abc',
+  ]) {
+    assert.deepEqual(parse(url), { kind: 'none' }, url);
+  }
 });
 
 test('rejects unexpected credentials, ports and mixed return parameters', () => {

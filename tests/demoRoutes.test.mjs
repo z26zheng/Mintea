@@ -2419,6 +2419,7 @@ function loadLanding(overrides = {}, globals = {}) {
     '../../lib/publicResources': { getPublicSupportContact: () => null },
     './LandingLink.web': landingLink,
     './PublicCompany.web': publicCompany,
+    './PurchasePlanner.web': { PurchasePlanner: () => 'purchase calculator' },
     '../../landing.css': {}, '../BrandMark': { MinteaMark: empty },
     './sampleGraph': graph, '../../lib/sample': sample,
     '@mintea/core': { ...money, ...dates },
@@ -2611,6 +2612,89 @@ test('a direct About fragment restores keyboard focus and scroll after the landi
   assert.deepEqual(visits, [['focus', { preventScroll: true }], ['scroll', { behavior: 'instant', block: 'start' }]]);
 });
 
+test('the Welcome calculator stays out of account recovery, signed-in and pending screens', () => {
+  const Landing = loadLanding();
+  for (const options of [{}, { configured: false }]) {
+    assert.match(renderToStaticMarkup(createElement(Landing, options)), /purchase calculator/);
+  }
+  for (const options of [{ isAuthenticated: true }, { isAuthenticated: true, interruptedSignOut: true },
+    { authPending: true }, { failedHomeLink: 'recovery' }, { failedHomeLink: 'sign-in' }]) {
+    assert.doesNotMatch(renderToStaticMarkup(createElement(Landing, options)), /purchase calculator|href="#purchase"/);
+  }
+});
+
+test('the calculator compares whole-month choices, clears private inputs on navigation and rejects broken totals', () => {
+  const state = [];
+  const handlers = new Map();
+  let cleanup, index;
+  const { PurchasePlanner } = loadRoute('components/landing/PurchasePlanner.web.tsx', {
+    '@mintea/core': { ...money, ...planning },
+    'expo-router': { useFocusEffect: (callback) => { cleanup ??= callback(); } },
+    react: { ...require('react'), useId: () => 'guest', useCallback: (cb) => cb,
+      useState: (initial) => {
+        const key = index++;
+        if (!Object.hasOwn(state, key)) state[key] = initial;
+        return [state[key], (next) => { state[key] = typeof next === 'function' ? next(state[key]) : next; }];
+      } },
+  }, { window: {
+    addEventListener: (type, callback) => handlers.set(type, callback),
+    removeEventListener: (type, callback) => { assert.equal(handlers.get(type), callback); handlers.delete(type); },
+  } });
+  const view = () => { index = 0; return PurchasePlanner(); };
+  const html = () => renderToStaticMarkup(view());
+  const input = (key) => findElement(view(), 'input', (p) => p.id === 'guest-' + key);
+  const click = () => findElement(view(), 'button').props.onClick();
+  const change = (key, value) => {
+    const field = input(key);
+    field.props.onFocus();
+    field.props.onChange({ currentTarget: { value } });
+    field.props.onBlur();
+  };
+  const term = (label) => findElement(view(), 'label', (p) => renderToStaticMarkup(p.children).includes(label));
+  const choose = (label) => findElement(term(label), 'input').props.onChange();
+  assert.match(html(), /Enter all three amounts/);
+  assert.doesNotMatch(html(), /<form|action=|href=|type="submit"/);
+  assert.equal(html().match(/autoComplete="off"/ig).length, 3);
+  click();
+  assert.match(html(), /Example amounts.*?\$150<.*?\$550<.*?\$400</s);
+  choose('1 month');
+  assert.match(html(), /First month shortfall.*?\$650<.*?would take 3 months/s);
+  choose('6 months');
+  assert.match(html(), /\$350<.*?\$200</s);
+  change('price', '1,20.75');
+  assert.match(html(), /Edited example.*?aria-invalid="true".*?role="status".*?Enter all three amounts/s);
+  assert.doesNotMatch(html(), /\$350</);
+  change('price', '$1,200.01');
+  assert.match(html(), /\$349.99<.*?\$200.01<.*?last 5 months/s);
+  handlers.get('pageshow')({ persisted: false });
+  assert.match(html(), /1,200\.01/);
+  handlers.get('pagehide')();
+  assert.doesNotMatch(html(), /1,200|4,200|3,650|\$349|Edited example/);
+  click();
+  click();
+  assert.match(html(), /Use example.*?Enter all three amounts/s);
+  click();
+  handlers.get('pageshow')({ persisted: true });
+  assert.doesNotMatch(html(), /4,200/);
+  click();
+  change('income', '0');
+  assert.match(html(), /already exceed take-home pay/);
+  change('price', '0');
+  assert.match(html(), /aria-invalid="true".*?Enter .*?\$0.01/);
+  change('price', '1.009');
+  assert.equal(input('income').props.value, '0');
+  assert.equal(input('price').props['aria-describedby'], 'guest-price-error');
+  assert.match(html(), /Enter all three amounts/);
+  choose('3 months');
+  change('costs', '99999999.99');
+  change('price', '100000000');
+  assert.match(html(), /<strong data-long="true">\$133,<wbr\/>333,<wbr\/>333\.33<\/strong>/);
+  assert.match(html(), /<dd>\$99,<wbr\/>999,<wbr\/>999\.99<\/dd>/);
+  cleanup();
+  assert.equal(handlers.size, 0);
+  assert.doesNotMatch(html(), /3,650|1.009|99999999|100000000/);
+});
+
 test('release previews show the entire welcome page without offering unavailable account actions', () => {
   const LandingPage = loadLanding();
   const { default: Home } = loadRoute('app/index.tsx', {
@@ -2628,7 +2712,8 @@ test('release previews show the entire welcome page without offering unavailable
   assert.match(offline, /fictional household/);
   assert.match(offline, /\$76,<wbr\/>502\.68.*interactive examples.*tour.*closing scene/s);
   assert.match(offline, /href="\/preview"[^>]*>Try the demo/);
-  assert.match(offline, /href="#how">Take a tour/);
+  assert.match(offline, /href="#purchase">Plan a purchase/);
+  assert.match(offline, /purchase calculator/);
   assert.match(offline, /Personal accounts, bank connections and imports are unavailable/);
   assert.doesNotMatch(offline, /sign-in|dashboard|Start free|Developer setup|Supabase/);
   const configured = renderToStaticMarkup(createElement(LandingPage));

@@ -52,6 +52,33 @@ test('everyday account phrases go to visible controls without signing out', () =
   }
 });
 
+test('workspace and Settings search agree on which sign-in to review', () => {
+  const phrases = [
+    ['log out just this phone', 'session'],
+    ['sign out from this device only', 'session'],
+    ['logout all tabs in this browser', 'session'],
+    ['sign out here too', 'session'],
+    ['sign out of another browser', 'other-sessions'],
+    ['log out on another phone', 'other-sessions'],
+    ['sign out of my old computer', 'other-sessions'],
+    ['sign out all tabs on another device', 'other-sessions'],
+    ['sign out everywhere except here', 'other-sessions'],
+    ['signout everywhere except this phone', 'other-sessions'],
+  ];
+  for (const native of [false, true]) {
+    for (const [phrase, task] of phrases) {
+      const workspaceResults = searchWorkspaceCommands(phrase, native);
+      const settingsResults = searchSettings(phrase, native);
+      assert.deepEqual(workspaceResults[0]?.href,
+        { pathname: '/(tabs)/settings', params: { section: 'access', task } }, phrase);
+      assert.equal(settingsResults[0]?.topic, task, phrase);
+      const opposite = task === 'session' ? 'other-sessions' : 'session';
+      assert.ok(!workspaceResults.some(({ id }) => id === opposite), phrase);
+      assert.ok(!settingsResults.some(({ id }) => id === opposite), phrase);
+    }
+  }
+});
+
 test('existing section links resolve and malformed sections fall back to Profile', () => {
   for (const key of ['profile', 'banks', 'tools', 'access']) {
     assert.equal(resolveSettingsSection(key).key, key);

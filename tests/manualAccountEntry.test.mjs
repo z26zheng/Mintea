@@ -443,6 +443,33 @@ test('compact first-account setup keeps its defaults visible and follows the exp
   assert.ok(regular('ManualCurrencyPicker'));
 });
 
+test('an unsuggested import destination keeps all type choices readable at large text sizes', () => {
+  const layout = width => ({ nativeEvent: { layout: { width } } });
+  for (const platform of ['web', 'ios', 'android']) {
+    const entry = accountEntry(platform, { width: 320, fontScale: platform === 'web' ? 1 : 2 });
+    const form = entry.render();
+    form('Account name').onChangeText('Travel');
+    if (platform === 'web') form(props => props['aria-hidden'] && props.onLayout).onLayout(layout(32));
+    entry.render()(props => props.accessibilityRole === 'radiogroup').onLayout(layout(262));
+    const narrow = entry.render();
+    assert.equal(narrow('Account name').compact, true);
+    assert.equal(narrow('Balance held (USD)').compact, true);
+    assert.equal(narrow('Account name').value, 'Travel');
+    assert.equal(narrow('Only me').value, 'private');
+    for (const label of ['Investment', 'Credit card', 'Cash or bank', 'Loan', 'Other debt', 'Other asset']) {
+      const radio = narrow(props => props.accessibilityRole === 'radio' && props.accessibilityLabel === label);
+      assert.equal(radio.style.flexBasis, '100%');
+      assert.match(radio.className, /p-\[10px\]/);
+    }
+    narrow('Credit card').onPress();
+    const card = entry.render();
+    assert.equal(card('Credit card')['aria-checked'], true);
+    assert.equal(card('Amount owed (USD)').compact, true);
+    assert.equal(card('Account name').value, 'Travel');
+    assert.deepEqual(entry.writes, []);
+  }
+});
+
 test('opening balance choices reflow with the actual form and text size without resetting the draft', () => {
   const layout = (width) => ({ nativeEvent: { layout: { width } } });
   for (const platform of ['web', 'ios', 'android']) {

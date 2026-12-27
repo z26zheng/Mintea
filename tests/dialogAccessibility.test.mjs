@@ -241,6 +241,48 @@ test('a picker backdrop stays pointer-dismissable without taking keyboard or ini
   assert.equal(dismissed, 2);
 });
 
+test('editable sheets opt into Android modal keyboard padding and scroll with the keyboard open', () => {
+  const Platform = { OS: 'android' };
+  const { PickerModal } = load('components/PickerModal.tsx', {
+    'react-native': { Platform, KeyboardAvoidingView: 'keyboard' },
+    'react-native-safe-area-context': { SafeAreaView: 'safe-area', SafeAreaProvider: 'provider' },
+    '../lib/breakpoints': { BREAKPOINTS: { md: 768 } },
+    '../lib/useWebVisualViewport': {},
+    '../lib/modalRouteFocus': {},
+    './SceneModal': { SceneModal: 'modal' },
+  });
+  const { BudgetDialog } = load('components/budget/BudgetDialog.tsx', {
+    react: { useCallback: (callback) => callback, useEffect() {}, useId: () => 'id', useRef: () => ({}),
+      useState: (initial) => [initial, () => {}] },
+    'react-native': { Platform, Text: 'text', View: 'view', ScrollView: 'scroll',
+      useWindowDimensions: () => ({ height: 520, fontScale: 2 }) },
+    '../../lib/formKeyboard': { formKeyboardDismissMode },
+    '../../lib/householdCalendar': { useHouseholdCalendarReady: () => true },
+    '../PickerModal': { PickerModal },
+    '../ui': { IconButton: 'icon' },
+    './budgetDialogFocus': {},
+  });
+  for (const [platform, optIn, behavior, dismissMode] of [
+    ['android', false, undefined, 'on-drag'],
+    ['android', true, 'padding', 'none'],
+    ['ios', false, 'padding', 'interactive'],
+    ['ios', true, 'padding', 'interactive'],
+    ['web', false, undefined, 'none'],
+    ['web', true, undefined, 'none'],
+  ]) {
+    Platform.OS = platform;
+    const dialog = BudgetDialog({ title: 'Editable sheet', close() {}, avoidAndroidKeyboard: optIn, children: 'Bill terms' });
+    const modal = dialog.type(dialog.props);
+    const { children } = modal.props;
+    const keyboard = platform === 'web' ? undefined : children.props.children.props.children;
+    if (keyboard) assert.equal(keyboard.type, 'keyboard');
+    else assert.equal(children.type, 'view');
+    assert.equal(keyboard?.props.behavior, behavior, `${platform} / ${optIn}`);
+    const scroll = find(children, (props) => props.keyboardShouldPersistTaps === 'handled');
+    assert.equal(scroll.keyboardDismissMode, dismissMode, `${platform} / ${optIn}`);
+  }
+});
+
 function filterPickers(OS, focused = []) {
   const Platform = { OS };
   const mocks = {
@@ -816,6 +858,9 @@ test('scrolling forms keep the close header above the scroll and handle action t
     ['ios', 'interactive', true], ['android', 'on-drag', false], ['web', 'none', false],
   ]) {
     platform.OS = os;
+    assert.deepEqual(Screen({ children, standalone: true }).props.edges,
+      os === 'web' ? ['top'] : ['top', 'right', 'bottom', 'left']);
+    assert.deepEqual(Screen({ children }).props.edges, os === 'web' ? ['top'] : ['top', 'right']);
     const [fixed, scroll] = Screen({ children, header, scroll: 'form' }).props.children.props.children;
     assert.equal(fixed, header);
     assert.equal(scroll.type, 'scroll');

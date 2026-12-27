@@ -2,6 +2,7 @@ import type { ComponentProps } from 'react';
 import type Ionicons from '@expo/vector-icons/Ionicons';
 import type { Href } from 'expo-router';
 import { serviceSearch } from './serviceSearch.js';
+import { sessionSearch } from './sessionSearch.js';
 
 export type WorkspaceCommand = {
   id: string;
@@ -126,24 +127,11 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'session', label: 'Sign out or switch account',
     detail: 'Review sign-out for this app or browser. Tabs sharing the browser sign-in sign out together.',
     icon: 'log-out-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'session' } },
-    keywords: 'logout log off signout logoff change accounts user users another different profile session end sign in mintea shared computer browser this device here',
-    exactAliases: ['sign out here', 'log out here', 'sign out on this device', 'log out on this device',
-      'sign out on this computer', 'log out on this computer', 'sign out on this browser', 'log out on this browser',
-      'sign out this device', 'log out this device', 'sign out this browser', 'log out this browser',
-      'sign out on this phone', 'log out on this phone', 'logout on this phone',
-      'sign out this phone', 'log out this phone',
-      'sign out all tabs', 'log out all tabs', 'logout all tabs', 'log off all tabs',
-      'sign out all browser tabs', 'log out all browser tabs', 'logout all browser tabs',
-      'sign out all tabs in this browser', 'log out all tabs in this browser'], quick: true },
+    keywords: 'logout log off signout logoff change accounts user users another different profile session end sign in mintea shared computer browser this device here', quick: true },
   { id: 'other-sessions', label: 'Sign out other devices',
     detail: 'Review sign-out for other devices. This sign-in and any tabs sharing it stay active.',
     icon: 'shield-checkmark-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'other-sessions' } },
-    keywords: 'logout logoff sessions revoke lost stolen phone shared computer everywhere remote forgot left',
-    exactAliases: ['sign out on another device', 'log out on another device', 'logout on another device',
-      'sign out another device', 'log out another device', 'logout another device',
-      'sign out all devices', 'log out all devices', 'logout all devices',
-      'sign out on all devices', 'log out on all devices', 'logout on all devices',
-      'sign out everywhere', 'log out everywhere', 'logout everywhere'] },
+    keywords: 'logout logoff sessions revoke lost stolen phone shared computer everywhere remote forgot left' },
   { id: 'bank-settings', label: 'Bank connections', detail: 'Settings → Banks', icon: 'business-outline', href: { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } }, keywords: 'manage bank plaid connections sync refresh institution edit change phone number disconnect reconnect' },
   { id: 'tool-settings', label: 'Organization and data tools', detail: 'Settings → Tools', icon: 'options-outline', href: { pathname: '/(tabs)/settings', params: { section: 'tools', task: 'section' } }, keywords: 'organize settings tool files categories rules import export' },
   { id: 'access-settings', label: 'Security and device access', detail: 'Settings → Access', icon: 'shield-checkmark-outline', href: { pathname: '/(tabs)/settings', params: { section: 'access', task: 'section' } }, keywords: 'device lock account security access privacy' },
@@ -172,6 +160,10 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'tags', label: 'Tags', detail: 'Manage tags for activity', icon: 'pricetags-outline', href: '/tags', keywords: 'label tags organize annotate trip project' },
   { id: 'holdings', label: 'Investment holdings', detail: 'Track quantities, prices and cost basis', icon: 'bar-chart-outline', href: '/holdings', keywords: 'stocks investments portfolio positions shares securities returns performance time weighted dietz external cash flows lot lots purchases cost basis allocation gains' },
   { id: 'duplicates', label: 'Review duplicate accounts', detail: 'Compare possible matches and review merge history', icon: 'copy-outline', href: '/account/duplicates', keywords: 'duplicate merge history compare accounts' },
+  { id: 'bank-alternatives-guide', label: 'Ways to add activity without Plaid', detail: 'Help for free statement import and other options',
+    icon: 'help-circle-outline', href: { pathname: '/help', params: { topic: 'unsupported-bank' } }, keywords: '', exactMatchOnly: true },
+  { id: 'simplefin-access', label: 'Check SimpleFIN access', detail: 'Review availability or manage saved SimpleFIN access',
+    icon: 'link-outline', href: { pathname: '/import', params: { source: 'simplefin' } }, keywords: '', exactMatchOnly: true },
   { id: 'import', label: 'Import transactions', detail: 'Review a statement file or check SimpleFIN availability',
     icon: 'cloud-upload-outline', href: '/import',
     keywords: 'import csv ofx qfx qbo quickbooks quick books web connect camt camt053 camt.053.001.08 camt.053.001.10 iso 20022 xml simplefin simple fin bridge bank feed bank statement bank file upload statement file spreadsheet transactions switch from monarch money rocket rocketmoney mint apple card wallet monthly statement',
@@ -203,11 +195,15 @@ export function searchWorkspaceCommands(query: string, native = false): Workspac
   if (!words.length) return [];
   const phrase = words.join(' ');
   const preferred = serviceSearch(text)?.command;
+  const signOut = sessionSearch(phrase);
   const matches = (words: string[], terms: string[]) =>
     words.every((word) => terms.some((term) => term.startsWith(word)));
   return indexed.flatMap(({ command, title, terms }) => {
     if (!supported(command)) return [];
     if (command.id === preferred) return [{ command, rank: -1 }];
+    if (signOut && (command.id === 'session' || command.id === 'other-sessions')) {
+      return command.id === signOut ? [{ command, rank: -1 }] : [];
+    }
     if (command.exactAliases?.includes(phrase)) return [{ command, rank: 1 }];
     // Require an explicit entry request so searches for existing activity or
     // managing savings transfers do not offer a new entry by default.

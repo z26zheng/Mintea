@@ -492,6 +492,16 @@ from one day before to one day after the selected date span. It runs again
 just before saving. Activity in another account can change during the save.
 The destination’s own duplicate checks still apply when Mintea writes the rows.
 
+SimpleFIN defers possible matches to pending Plaid holds on compatible
+accounts you own. Mintea uses the hold amount and date received from the
+bank, so changes you make in Activity leave the overlap check intact. For
+an older edited hold with no bank amount saved, a matching bank payee and
+exact bank day can still defer the row. For an older hold with an edited
+date, Mintea can still use its authorization date if the bank supplied one.
+A zero-amount authorization replaces the earlier hold amount. After the
+hold settles, refresh the preview to review the possible posted match
+before importing.
+
 After submitting one account, selecting another source from the same
 preview for that destination requires an extra confirmation before review.
 Check Activity if the first submission lost its reply. Returning to the
@@ -661,7 +671,11 @@ otherwise readable transactions that match the selected destination currency.
 An out-of-currency transaction or a statement subtotal can leave the date
 order ambiguous, in which case choose the order before previewing.
 If a file provides both transaction and clearing dates, check the mapped
-date against the dates in the destination account before importing.
+date against the dates in the destination account before importing. CSV
+posting timestamps can separate `YYYY-MM-DD` and `HH:mm:ss` with a `T` or
+a space. Fractional seconds and a time-zone offset are optional. Mintea
+uses the calendar date written in the statement, including when the time
+falls on a different day in UTC.
 
 For Monarch-style exports, a blank merchant can fall back to the original
 statement text. Detailed Rocket Money-style headers can preserve the custom
@@ -999,6 +1013,18 @@ transaction count and contributes to the outside-window count. Offsets
 can shift between pages, even when totals stay the same.
 Verify known purchases, credits and a page boundary before relying on this
 result. The check writes no data and starts no automatic feed.
+
+The internal reader keeps exact signed cents, a masked description and the
+UTC posting day. It also keeps the transaction day when Mastercard supplies
+it. When that day is absent, the posting day still determines whether the
+row belongs in the requested cohort. The command prints counts only.
+
+The [fictional replay test](../../tests/observedBankFeedReplay.test.mjs)
+uses mock MX and Finicity responses and separately specified expected
+postings. It requires matching provider, account, date and amount evidence
+before opening the private ledger preview. The tested fixture checkpoint
+comes from the expected posting window. The provider's transaction window,
+including an apparently complete offset read, supplies no checkpoint.
 
 ### Teller access
 

@@ -2022,9 +2022,10 @@ test('a signed-out recovery retains email entry, invitation context, public guid
   const invite = 'f'.repeat(64);
   const calls = [];
   const route = view('app/(auth)/reset-password.tsx', { auth: {
-    authReturn: { flow: 'recovery', outcome: 'failed', invite }, resumeInvite: (token) => calls.push(token),
+    authReturn: { flow: 'recovery', outcome: 'failed', invite }, linkError: authFlow.authReturnFailureMessage('recovery'),
+    resumeInvite: (token) => calls.push(token),
   } });
-  route.render();
+  assert.match(route.render(), /Get a new reset link.*Request a new link and open it on this device/);
   assertAuthResources(route);
   route.actions.get('Request a reset link').onPress();
   assert.deepEqual(calls, [invite]);

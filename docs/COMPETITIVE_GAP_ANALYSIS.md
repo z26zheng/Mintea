@@ -1,6 +1,6 @@
 # Competitive Gap Analysis: Monarch and Rocket Money
 
-Updated December 26, 2026. The local checks include the populated
+Updated December 27, 2026. The local checks include the populated
 backend at `663448b1`, mobile Release builds at `1448b110`, browser
 workflows at `406ca907` and `fe9c4e46`, and local Supabase Auth at
 `a39557c8`.
@@ -17,7 +17,8 @@ plan. A missing competitor feature here means it was absent from the reviewed
 evidence. The [product review](PRODUCT_REVIEW.md) lists concrete test cases.
 
 - **Everyday tasks come first.** In the development build a reader can
-  switch from Profile, recover a failed email confirmation, start a budget
+  switch from Profile, find the sign-out review for another device,
+  recover a failed email confirmation, start a budget
   before connecting a bank, correct a refund, review uncategorized money in,
   confirm a paused savings balance and check an interrupted save. Search
   opens the specific Income, Refund or Transfer form on an explicit request.

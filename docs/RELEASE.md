@@ -8,9 +8,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261226231500` and the exact build
-revision on the schema and Edge Functions. A clean database has 278 migration
-records. A project with the [Family preview](#family-preview-history) has 281.
+The current candidate requires contract `20261227010000` and the exact build
+revision on the schema and Edge Functions. A clean database has 283 migration
+records. A project with the [Family preview](#family-preview-history) has 286.
 
 ## Backend deployment credentials
 
@@ -229,7 +229,7 @@ corrupt file and a revoked Storage grant.
 
 The final restore checks the owner's Auth identity link, owner and Family
 visibility, denial for an unrelated reader and the bytes behind the Storage
-metadata. The upgrade to 281 records must preserve the original migration
+metadata. The upgrade to 286 records must preserve the original migration
 versions, names and SQL. Each fixture migration uses one statement array
 entry containing the full SQL file. Use the CLI rehearsal to check its own
 statement splitting. The test discards both clusters, files, archives and
@@ -598,9 +598,10 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    Apply [reviewed category suggestions](../supabase/migrations/20261226193000_review_private_purchase_suggestions.sql).
    While a private suggestion is open, replace one correction with another
    for the same category. The old choice must fail even when the count is
-   unchanged. Hold a category rename open while a second session saves.
-   Verify that the save waits, declines the outdated suggestion and leaves
-   the purchase untouched. Confirm that a fresh review and Undo preserve
+   unchanged. With [category suggestion lock handling](../supabase/migrations/20261227001000_reject_busy_category_suggestions.sql),
+   hold a category rename or group removal open while a second session saves.
+   Verify that the save returns a refresh error while the lock is held and
+   leaves the purchase untouched. Confirm that a fresh review and Undo preserve
    the original correction history. Check the read and write functions,
    their permissions and the private evidence helper in the release probe.
    Apply [checking and savings overlap review](../supabase/migrations/20261226212000_review_late_depository_credits.sql).
@@ -624,7 +625,23 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    keeps device saving paused. Updated native builds can recover a marker
    saved by an earlier build. Earlier native builds still use a read-only
    status check.
-   Require `20261226231500` and a cleared deployment revision before
+   Apply [subscription transfer exclusions](../supabase/migrations/20261226233000_exclude_transfers_from_subscription_evidence.sql)
+   and then [category lock handling](../supabase/migrations/20261227001000_reject_busy_category_suggestions.sql).
+   Verify that an earlier transfer cannot identify a new subscription payment.
+   Keep ordinary bill matches intact and recheck the two concurrent category
+   edits above.
+   Apply [SimpleFIN linked account hold review](../supabase/migrations/20261227003000_review_simplefin_linked_account_holds.sql).
+   Verify a SimpleFIN preview defers a matching hold on the reader’s linked
+   account and a stale approval is rejected after the hold settles. Confirm
+   the unrelated rows can be imported without adding a second copy.
+   Apply [final savings return verification](../supabase/migrations/20261227004500_confirm_final_savings_return_check.sql).
+   Verify an inconclusive final Dwolla Sandbox check leaves a read-only
+   recheck scheduled and the goal protected until the outcome is confirmed.
+   Apply [SimpleFIN pending bank observations](../supabase/migrations/20261227010000_preserve_simplefin_pending_bank_facts.sql).
+   Change a linked hold’s amount and date in Activity and confirm the bank
+   values still defer its SimpleFIN match. Verify that a repeat provider add
+   preserves the original observation and settlement uses the posted evidence.
+   Require `20261227010000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -838,7 +855,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    The readiness probe checks the anonymous version RPC before and after
    15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261226231500@<full commit SHA>` for the exact build.
+   `20261227010000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -1543,14 +1560,14 @@ https://mintea.example.com/auth/callback[?]flow=oauth&attempt=????????-????-4???
 https://mintea.example.com/auth/email-change
 ```
 
-For signed Android and iOS builds, Expo Linking generates three slashes for
-signup and recovery. The native provider callback and verified email change
-use two slashes. Use the last two lines only for enabled features.
+For signed Android and iOS builds, paste the native rules with two slashes
+after `mintea:`. Supabase Dashboard rejects the three-slash forms for these
+signup and recovery globs. Use the last two lines only for enabled features.
 
 ```text
-mintea:///auth/callback[?]flow=signup&attempt=mail.????????-????-4???-[89ab]???-????????????
-mintea:///reset-password[?]flow=recovery&attempt=mail.????????-????-4???-[89ab]???-????????????
-mintea:///reset-password[?]flow=recovery&attempt=signed-in.????????-????-4???-[89ab]???-????????????
+mintea://auth/callback[?]flow=signup&attempt=mail.????????-????-4???-[89ab]???-????????????
+mintea://reset-password[?]flow=recovery&attempt=mail.????????-????-4???-[89ab]???-????????????
+mintea://reset-password[?]flow=recovery&attempt=signed-in.????????-????-4???-[89ab]???-????????????
 mintea://auth/native-callback[?]flow=oauth&attempt=????????-????-4???-[89ab]???-????????????
 mintea://auth/email-change
 ```
@@ -1558,6 +1575,18 @@ mintea://auth/email-change
 Save the entries and reload URL Configuration. Check that the literal
 brackets, the dots in the attempt prefixes and the exact origin survived.
 Verify a sample link from each enabled flow before retiring an older rule.
+Install a build that sends these two-slash redirects before requesting a test
+email. The app can still receive earlier three-slash links with a valid
+pending attempt and PKCE verifier.
+
+On December 26, the hosted project kept the first three native rules above
+after reload, alongside the six existing web entries. The optional native
+provider and email-change rules were left out. With a local GoTrue server and captured synthetic mail, an Android API 36
+emulator opened a signup link in a stopped Release app. The app exchanged
+the code, signed out through Profile and opened the password reset screen
+from a second link while running. The test stopped with both new-password
+fields empty. Repeat with the store-signed apps and hosted mail. For the
+scope and remaining checks see the [native test record](IOS_ANDROID_PLAN.md#current-state).
 
 Keep the applicable web rules on the former published origin while it serves
 supported clients or unexpired links. Earlier clients also used these forms.

@@ -35,8 +35,10 @@ test('native launch routing keeps auth callbacks and ordinary links intact while
   const { inbox, route } = routing(settings);
   for (const url of [
     'mintea://auth/callback?flow=oauth&attempt=sample&code=example',
+    'mintea://auth/callback?flow=signup&code=example',
     'mintea:///auth/callback?flow=signup&code=example',
     'mintea://reset-password?flow=recovery&code=example',
+    'mintea:///reset-password?flow=recovery&code=example',
     'mintea://family/accept?token=example',
     'mintea://transactions?q=coffee',
     'mintea://account/example',

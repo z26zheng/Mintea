@@ -1,3 +1,4 @@
+import { exactFeedCents, observedPostingDescription, type ObservedBankActivity, type ObservedPosting } from './observed-activity.ts';
 import { withFeedReader, type FeedTransport, type ReadJson } from './read.ts';
 
 export const mxIntegrationOrigin = 'https://int-api.mx.com';
@@ -313,17 +314,13 @@ function timestamp(value: unknown) {
   return Date.parse(value);
 }
 
-const exactZero = Symbol('exact zero USD amount');
-const exactNonzero = Symbol('exact nonzero USD amount');
-
 function parseActivity(text: string): unknown {
   // Node 22 provides the original JSON token. Do not let rounding turn a
   // fractional cent into an eligible amount or underflow turn it into zero.
   return JSON.parse(text, (key, value: unknown, context?: { source?: string }) => {
     if (key !== 'amount' || typeof value !== 'number') return value;
     const source = context?.source;
-    if (!source || source.length > 32 || !/^-?(?:0|[1-9]\d{0,12})(?:\.\d{1,2}0*)?$/.test(source)) return value;
-    return /^-?0(?:\.0+)?$/.test(source) ? exactZero : exactNonzero;
+    return source && source.length <= 32 ? exactFeedCents(source) : null;
   });
 }
 
@@ -344,9 +341,10 @@ async function verifyCheckingAccount(read: ReadJson, scope: TransactionScope, in
   return details.imported_at;
 }
 
-/** Count observed postings for one fictional checking account's transaction-date window. */
-export async function readMxIntegrationTransactions({ transport, signal, timeoutMs = maxTimeoutMs, ...scope }:
-  TransactionScope & Pick<FixtureRead, 'transport' | 'signal' | 'timeoutMs'>) {
+type TransactionRead = TransactionScope & Pick<FixtureRead, 'transport' | 'signal' | 'timeoutMs'>;
+
+/** Retain qualifying postings in memory for one fictional checking account. */
+export async function observeMxIntegrationTransactions({ transport, signal, timeoutMs = maxTimeoutMs, ...scope }: TransactionRead) {
   const now = Date.now();
   const window = datedWindow(scope.firstDate, scope.throughDate, now);
   if (!validFixture(scope, timeoutMs) || !isResourceGuid(scope.accountGuid, 'ACT') || !window) fail('invalid_activity');
@@ -358,6 +356,7 @@ export async function readMxIntegrationTransactions({ transport, signal, timeout
     const institutionGuid = await verifyMember(read, scope);
     const importedAt = await verifyCheckingAccount(read, scope, institutionGuid, now);
     const seen = new Set<string>();
+    const postings: ObservedPosting[] = [];
     let total: number | undefined;
     let pages = 1;
     let credits = 0;
@@ -407,23 +406,41 @@ export async function readMxIntegrationTransactions({ transport, signal, timeout
         }
         if (transaction.status === 'PENDING') { pending++; continue; }
         const postedAt = timestamp(details.posted_at);
+        const amount = transaction.amount;
         if (transaction.status !== 'POSTED' || !Number.isFinite(postedAt) || postedAt > now ||
-            (transaction.type !== 'CREDIT' && transaction.type !== 'DEBIT' && !(transaction.type === null && transaction.amount === exactZero))) {
+            typeof amount !== 'number' || !Number.isSafeInteger(amount) ||
+            (transaction.type !== 'CREDIT' && transaction.type !== 'DEBIT' && !(transaction.type === null && amount === 0))) {
           unsupported++;
           continue;
         }
-        if (transaction.amount === exactZero) zeroAmounts++;
-        else if (transaction.amount === exactNonzero && transaction.type === 'CREDIT') credits++;
-        else if (transaction.amount === exactNonzero && transaction.type === 'DEBIT') debits++;
-        else { unsupported++; continue; }
+        if (amount === 0) {
+          zeroAmounts++;
+        } else {
+          const description = observedPostingDescription(transaction.description);
+          if (!description) { unsupported++; continue; }
+          const credit = transaction.type === 'CREDIT';
+          if (credit) credits++;
+          else debits++;
+          postings.push({ id: guid, transactionDate: new Date(day).toISOString().slice(0, 10),
+            date: new Date(postedAt).toISOString().slice(0, 10), amountCents: credit ? Math.abs(amount) : -Math.abs(amount),
+            currency: 'USD', description, posted: true });
+        }
         if (postedAt < window.from || postedAt >= window.until) postedOutsideWindow++;
       }
     }
 
     await verifyMember(read, { ...scope, expectedGuid: institutionGuid });
     if (await verifyCheckingAccount(read, scope, institutionGuid, now) !== importedAt) fail('account_changed');
-    return { result: 'observed' as const, environment: 'integration' as const, scope: 'fictional_checking_history' as const,
+    const observation: ObservedBankActivity = { coverage: 'observed', source: { provider: 'mx', environment: 'integration',
+      ownerId: scope.userGuid, connectionId: scope.memberGuid, accountId: scope.accountGuid, institutionId: institutionGuid, currency: 'USD' },
+      transactionStart: scope.firstDate, transactionThrough: scope.throughDate, postings, pending, shadows: null, unsupported };
+    return { observation, summary: { result: 'observed' as const, environment: 'integration' as const, scope: 'fictional_checking_history' as const,
       observedRows: seen.size, posted: credits + debits + zeroAmounts, credits, debits, zeroAmounts, pending,
-      unsupported, endBoundaryRows, postedOutsideWindow };
+      unsupported, endBoundaryRows, postedOutsideWindow } };
   });
+}
+
+/** Keep the operator check's output limited to counts. */
+export async function readMxIntegrationTransactions(options: TransactionRead) {
+  return (await observeMxIntegrationTransactions(options)).summary;
 }

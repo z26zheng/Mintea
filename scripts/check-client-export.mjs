@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Use the same client environment as the export. Never print either value.
 import { createHash } from 'node:crypto';
-import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readFileSync, readdirSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs, parseEnv } from 'node:util';
@@ -229,7 +229,7 @@ export function checkWebStyles(directory, html = readFileSync(join(directory, 'i
 
 export function checkClientExport(platform, directory, env, { productionWeb = false, storeWeb = false } = {}) {
   if (!directory || !['web', 'ios', 'android'].includes(platform)) {
-    throw new Error(`Usage: node scripts/check-client-export.mjs <web|web-styles|ios|android|production-web|built-web-revision|store-web> <export-directory> [--vercel-env], production-web-revision <full-git-sha>, production-target, store-target, store-contact, or ${storeSiteUsage}`);
+    throw new Error(`Usage: node scripts/check-client-export.mjs <web|web-styles|demo-web|ios|android|production-web|built-web-revision|store-web> <export-directory> [--vercel-env], production-web-revision <full-git-sha>, production-target, store-target, store-contact, or ${storeSiteUsage}`);
   }
   const url = env.EXPO_PUBLIC_SUPABASE_URL;
   const key = env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
@@ -742,6 +742,90 @@ function publicPageFingerprint(html, route, page) {
   return createHash('sha256').update(JSON.stringify([...metadata, ...fallbacks].map((node) => serializeOuter(node)))).digest('hex');
 }
 
+// Match emitted values, not references to environment variables or public
+// service names. Expo can retain those references in an unconfigured bundle.
+const demoProviderSettings = [
+  /\bsb_(?:publishable|secret)_[A-Za-z0-9_-]{8,}/,
+  /https?:\/\/[a-z0-9]{20}\.supabase\.co\b/i,
+  /\b(?:access|link|public)-(?:sandbox|development|production)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/i,
+  /\b[0-9][\w-]*\.apps\.googleusercontent\.com\b/,
+  /\bAIza[A-Za-z0-9_-]{35}\b/,
+  /\b(?:nativeSimplefin|iosGoogleAndApple|androidGoogle)["']?\s*:\s*(?:true|!0)(?=[\s,}])/,
+  /\b(?:nativePushProjectId|plaidIosLink)["']?\s*:\s*["'][^"']+/,
+];
+const demoPrivateDestinations = new Set([
+  '/dashboard', '/accounts', '/import', '/settings', '/forgot-password',
+  ...publishedRevisionPages.filter(({ privateReturn }) => privateReturn).map(({ path }) => path),
+  deletionReviewPath,
+]);
+
+function hasDemoProviderSettings(source) {
+  if (demoProviderSettings.some((pattern) => pattern.test(source))) return true;
+  // Supabase's legacy credentials and user sessions are JWTs. Inspect the
+  // role to avoid treating arbitrary dotted asset names as credentials.
+  for (const [, payload] of source.matchAll(/\beyJ[A-Za-z0-9_-]+\.(eyJ[A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+/g)) {
+    try {
+      const { role } = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+      if (['anon', 'authenticated', 'service_role'].includes(role)) return true;
+    } catch { /* Not a Supabase JWT. */ }
+  }
+  return false;
+}
+
+export function checkDemoWebFiles(directory) {
+  // Include lazy chunks and unused public files. They can still be downloaded
+  // even when the entry's router never renders them.
+  for (const entry of readdirSync(directory, { recursive: true, withFileTypes: true })) {
+    if (entry.isSymbolicLink()) throw new Error('The demo export must not contain symbolic links.');
+    if (entry.isDirectory()) continue;
+    if (!entry.isFile()) throw new Error('The demo export must contain only regular files and directories.');
+    if (!/\.(?:html|css|[cm]?js|json|map)$/i.test(entry.name)) continue;
+    const source = readFileSync(join(entry.parentPath, entry.name), 'utf8');
+    if (hasDemoProviderSettings(source)) {
+      throw new Error('The demo export contains a provider credential or enabled native configuration.');
+    }
+  }
+  checkIosAssociation(directory, {});
+}
+
+export function checkDemoWebExport(directory, config = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'))) {
+  checkDemoWebFiles(directory);
+  const pages = [
+    { path: '/preview', file: 'index.html' },
+    ...publishedRevisionPages.filter(({ route }) => route),
+  ];
+  const demoOrigin = 'https://demo.invalid';
+  let mainScripts;
+  for (const { path, route, file } of pages) {
+    const rewrite = config.rewrites?.find(({ source, has, missing }) => !has && !missing && new RegExp('^(?:' + source + ')$').test(path));
+    if (rewrite?.destination !== '/' + file) throw new Error('The ' + path + ' demo route does not serve the expected export file.');
+    const html = readFileSync(join(directory, file), 'utf8');
+    const { scripts } = activeWebRevisionAssets(html, new URL(path, demoOrigin), path);
+    checkWebStyles(directory, html);
+    const names = scripts.map(({ url }) => new URL(url).pathname.slice(1));
+    if (!mainScripts) {
+      mainScripts = names;
+      if (names.some((name) => !readFileSync(join(directory, name), 'utf8').trim())) {
+        throw new Error('The demo entry must contain executable JavaScript.');
+      }
+    } else if (names.length !== mainScripts.length || names.some((name, index) => name !== mainScripts[index])) {
+      throw new Error('The ' + path + ' page does not load the demo entry.');
+    }
+
+    const document = parsePage(html, false);
+    const elements = [...htmlElements(document, true)];
+    const modes = elements.filter(({ tag, attributes }) => tag === 'meta' && attributes.get('name') === 'mintea-build-mode');
+    if (modes.length !== 1 || modes[0].attributes.get('content') !== 'demo' || elements.some(({ tag, attributes }) =>
+      tag === 'base' ||
+      (tag === 'meta' && attributes.get('http-equiv')?.trim().toLowerCase() === 'refresh') ||
+      (tag === 'link' && linkRelations(attributes).includes('canonical')) ||
+      (tag === 'a' && demoPrivateDestinations.has(URL.parse(attributes.get('href') ?? '', demoOrigin)?.pathname)))) {
+      throw new Error('The ' + path + ' page does not declare a public-only demo shell.');
+    }
+    if (route) publicPageFingerprint(html, route, path);
+  }
+}
+
 export function checkBuiltWebRevision(directory, env) {
   const revision = webBuildRevision(env);
   const pages = {};
@@ -1029,6 +1113,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (mode === 'web-styles' && directory) {
       checkWebStyles(directory);
       console.log('Verified the compiled styles linked from the web export.');
+    } else if (mode === 'demo-web' && directory) {
+      checkDemoWebExport(directory);
+      console.log('Verified the offline demo artifact and public routes.');
     } else if (mode === 'built-web-revision' && directory) {
       const manifest = checkBuiltWebRevision(directory, env);
       if (outputManifest) console.log(JSON.stringify(manifest));

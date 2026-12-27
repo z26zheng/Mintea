@@ -1,6 +1,6 @@
 # Mintea product roadmap
 
-Updated December 26, 2026. [Product and design review](PRODUCT_REVIEW.md) · [Competitive comparison](COMPETITIVE_GAP_ANALYSIS.md) · [Delivery order](CAPABILITY_SEQUENCE.md)
+Updated December 27, 2026. [Product and design review](PRODUCT_REVIEW.md) · [Competitive comparison](COMPETITIVE_GAP_ANALYSIS.md) · [Delivery order](CAPABILITY_SEQUENCE.md)
 
 ## What a household should be able to do
 
@@ -17,6 +17,16 @@ review. The development site has separate public guides. A successful
 HTTP response alone can still open the wrong page.
 [Public listing checks](STORE_SUBMISSION.md#public-urls)
 
+**Where do I start without linking a bank?** In the updated Overview,
+choose **Add manual account** to enter a balance or **Import statements**
+to bring in activity. You can add a destination even before choosing a
+file. On wide screens, you can start a budget alongside account setup.
+Look for **Download transactions** or **Export** at your bank. A PDF
+statement requires manual entry in Activity.
+Search for “alternative to Plaid” to compare the free file options with
+SimpleFIN Bridge, a separate paid service for existing subscribers.
+[Bank coverage](INSTITUTION_COVERAGE.md)
+
 **Where do I sign out?** In the earlier public build, open **Settings →
 Session**. In the development build, the compact shortcut reads **Profile
 & sign out**. Open Profile from a main tab or the sidebar, check the email,
@@ -25,6 +35,15 @@ before handing over the device. A browser signs out all Mintea tabs at
 that web address. If you also signed in at another address, sign out there
 separately. If the browser stalls at **Opening Google…**, choose
 **Cancel sign-in** to return to the sign-in form.
+
+**What about my old phone?** Search for “sign out on another phone” to
+review other sessions. Confirming keeps this session open. Search for
+“log out just this phone” to sign out here. Search alone never revokes access.
+
+**Can I try a different monthly plan?** Open Plan → Cash flow → Monthly
+scenarios. Enter usual income and spending, then choose a time frame.
+Add changes or a one-time cost to see the effect on the projected total.
+[Monthly scenarios](roadmap/P9-advanced-planning.md#monthly-scenarios-and-debt)
 
 **Does recording an expense change the balance I typed?** A manual
 balance is the amount you last checked with your bank. Adding a purchase
@@ -38,9 +57,9 @@ default is to clear saved copies on this phone after Mintea confirms
 account deletion. If the reply is lost, those copies can remain. Turn on
 **Remove device copies first** to clear them before sending the request.
 They stay removed even if account deletion fails. Changing this choice
-clears the typed confirmation. After a lost reply, use **Check deletion
-status**. If you chose to remove device copies first, the updated app
-remembers that it needs to check even after you restart the phone.
+clears the typed confirmation. After a lost reply, connect to the internet
+and choose **Check deletion status**. If you chose to remove device copies
+first, Mintea remembers the pending check across a restart.
 If deletion has not started, the check stops the old request from
 starting later and lets you save plans again. If it has started, follow
 the recovery steps before saving. Other people who use the phone can still save their plans.
@@ -173,7 +192,11 @@ ordinary manual deposit.
 switch tabs briefly and come back within two minutes. Mintea checks
 your access and history before showing unfinished fields again. Each
 score with a prior entry shows the point change and the earlier score
-and date for that bureau and model. Choose **Compare scores** for the
+and date for that bureau and model. **Add another score** keeps that
+bureau and model and clears the score and date. **Add for another bureau
+or model** starts with all fields blank. **Other or unknown** prevents
+saving a score under an incompatible model and keeps the open draft.
+Choose **Compare scores** for the
 latest pair or select any two dates in that history. Reloading
 or switching accounts clears unfinished fields. **Today** updates with the reporting
 time zone while the editor keeps your chosen date. [Credit center](CREDIT_CENTER.md)
@@ -485,7 +508,7 @@ before importing again.
 The [Teller rehearsal](roadmap/P8-connectivity.md) now separates preview,
 confirmation and read-only recovery. It uses fictional responses.
 
-The release contains 278 migrations plus three earlier records on a Family
+The release contains 283 migrations plus three earlier records on a Family
 preview installation. In an earlier rehearsal, a local database restored an encrypted
 22-record Family fixture and upgraded it to 272 records. The local checks
 passed 35 ledger and six account-deletion scenarios. Both preview and

@@ -16,7 +16,41 @@ import {
   planningMonthEnd,
   projectCashFlow,
   readCashFlowScenarios,
+  reviewPurchasePlan,
 } from '../packages/core/src/domain/planning.ts';
+
+test('a purchase plan distributes every cent without overstating what is left', () => {
+  for (const months of [1, 3, 6, 12]) {
+    for (const price of [1, 2, 100_001, 10_000_000_000]) {
+      const estimate = reviewPurchasePlan({ incomeCents: 420_000, spendingCents: 365_000 }, price, months);
+      assert.equal(estimate.baselineCents, 55_000);
+      assert.equal(estimate.firstMonthCents, Math.ceil(price / months));
+      assert.equal(estimate.leftCents, 55_000 - estimate.firstMonthCents);
+      assert.equal(estimate.firstMonthCents * months - estimate.lighterMonths, price);
+      assert.equal(estimate.earliestMonths, Math.ceil(price / 55_000));
+    }
+  }
+});
+
+test('a balanced or overdrawn month offers no purchase timeline, and exact matches keep zero', () => {
+  assert.deepEqual(reviewPurchasePlan({ incomeCents: 100, spendingCents: 100 }, 13, 3),
+    { baselineCents: 0, firstMonthCents: 5, lighterMonths: 2, leftCents: -5, earliestMonths: null });
+  assert.deepEqual(reviewPurchasePlan({ incomeCents: 0, spendingCents: 300 }, 12, 12),
+    { baselineCents: -300, firstMonthCents: 1, lighterMonths: 0, leftCents: -301, earliestMonths: null });
+  assert.deepEqual(reviewPurchasePlan({ incomeCents: 50_000, spendingCents: 49_900 }, 600, 6),
+    { baselineCents: 100, firstMonthCents: 100, lighterMonths: 0, leftCents: 0, earliestMonths: 6 });
+});
+
+test('purchase estimates require supported plan amounts and whole months in the next year', () => {
+  const baseline = { incomeCents: 800_000, spendingCents: 700_000 };
+  for (const bad of [NaN, Infinity, -1, 1.5, 10_000_000_001]) {
+    assert.equal(reviewPurchasePlan({ ...baseline, incomeCents: bad }, 1, 3), null);
+    assert.equal(reviewPurchasePlan({ ...baseline, spendingCents: bad }, 1, 3), null);
+    assert.equal(reviewPurchasePlan(baseline, bad, 3), null);
+  }
+  assert.equal(reviewPurchasePlan(baseline, 0, 3), null);
+  for (const months of [NaN, -1, 0, 1.2, 13]) assert.equal(reviewPurchasePlan(baseline, 100, months), null);
+});
 
 const goal = {
   id: 'goal-1',

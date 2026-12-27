@@ -125,7 +125,7 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
   const columns = accountTypeColumns(typeWidth, textScale);
   const firstAccountSetup = recordActivity === '1' && !transferSetup && !statementCreation;
   const compactFirstSetup = firstAccountSetup && width / textScale < BREAKPOINTS.md;
-  const sideBySide = isLarge && !compactFirstSetup;
+  const sideBySide = isLarge && width / textScale >= BREAKPOINTS.md;
   const profile = useQuery(profileQuery(client));
   const householdId = profile.data?.id === session?.user.id ? profile.data?.household_id : undefined;
   const creationScope = householdId && queryViewer && queryViewer === session?.user.id && profile.isSuccess && !profile.isPaused &&
@@ -190,7 +190,10 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
   const balanceReady = canUseCurrency && !needsDestinationType;
   const statementMismatch = Boolean(statement && (currency !== statement.currency || (statement.type && kind.type !== statement.type)));
   const summarizeDetails = Boolean(statement?.type) || compactFirstSetup;
-  const compactForm = Boolean(statement) || compactFirstSetup;
+  // Adding an account before selecting a statement supplies no suggestion.
+  // Keep all six choices open, but reserve the same space for their labels.
+  const compactForm = Boolean(statement) || compactFirstSetup || width / textScale < 360;
+  const tightTypes = columns === 1 && typeWidth / textScale < 180;
   const detailSelection = statement
     ? `${currency} ${kind.type === 'depository' ? 'bank account' : kind.name.toLowerCase()}`
     : [kind.name, currency].filter(Boolean).join(' · ');
@@ -764,8 +767,9 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
                 tabIndex={Platform.OS === 'web' ? (tabbable && !formInputsLocked ? 0 : -1) : undefined} aria-checked={selected} accessibilityState={{ checked: selected, disabled: formInputsLocked }}
                 disabled={formInputsLocked} onPress={() => changeKind(option)}
                 style={{ flexBasis: columns === 3 ? '30%' : columns === 2 ? '45%' : '100%' }}
-                className={`min-w-0 grow gap-2 rounded-xl border p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 ${columns === 1 ? 'min-h-12 flex-row items-center' : 'min-h-20 justify-center'} ${selected ? 'border-mint-700 bg-mint-50 dark:border-mint-300 dark:bg-mint-950' : 'border-ink-200 bg-ink-50 dark:border-ink-800 dark:bg-ink-950'}`}>
-                <Ionicons name={option.icon} size={20} color={colors.accent} accessible={false} aria-hidden />
+                className={`min-w-0 grow rounded-xl border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600
+                  ${tightTypes ? 'gap-[8px] p-[10px]' : 'gap-2 p-3'} ${columns === 1 ? 'min-h-12 flex-row items-center' : 'min-h-20 justify-center'} ${selected ? 'border-mint-700 bg-mint-50 dark:border-mint-300 dark:bg-mint-950' : 'border-ink-200 bg-ink-50 dark:border-ink-800 dark:bg-ink-950'}`}>
+                {!tightTypes ? <Ionicons name={option.icon} size={20} color={colors.accent} accessible={false} aria-hidden /> : null}
                 <Text className="min-w-0 shrink text-sm font-semibold text-ink-900 dark:text-ink-50">{option.name}</Text>
               </Pressable>
             );
@@ -791,7 +795,8 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
   );
   const nameField = <Field ref={nameInput} label="Account name" value={name} onChangeText={setName} onBlur={() => setNameTouched(true)}
     compact={compactForm} editable={!formInputsLocked}
-    placeholder={statement ? kind.type === 'credit' ? 'Travel card' : 'Checking account' : 'Emergency fund'}
+    placeholder={choiceWidth < 156 ? 'My account'
+      : statement ? kind.type === 'credit' ? 'Travel card' : 'Checking account' : 'Emergency fund'}
     returnKeyType="next" submitBehavior="submit"
     onSubmitEditing={() => {
       setNameTouched(true);
@@ -869,7 +874,8 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
                 value={direction} compact={compactForm} disabled={formInputsLocked || !balanceReady}
                 onChange={(value) => { if (!saving.current && !completed && balanceReady && direction !== value) updateBalance({ direction: value }); }} />
               <Field ref={balanceInput} label={`${direction === 'reverse' ? reverseLabel : usualLabel}${currency ? ` (${currency})` : ''}`}
-                value={balance} onChangeText={(amount) => updateBalance({ amount })} onBlur={() => updateBalance({ touched: true })} placeholder="Enter amount"
+                value={balance} onChangeText={(amount) => updateBalance({ amount })} onBlur={() => updateBalance({ touched: true })}
+                placeholder={choiceWidth < 156 ? 'Amount' : 'Enter amount'}
                 returnKeyType="next" submitBehavior="submit" onSubmitEditing={reviewVisibility}
                 inputMode="decimal" keyboardType="decimal-pad" compact={compactForm} editable={!formInputsLocked && balanceReady}
                 error={balanceTouched && !balanceValid ? 'Enter 0 or a positive amount with up to two decimal places.' : undefined}

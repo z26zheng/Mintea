@@ -102,6 +102,23 @@ test('an unsupported bank leads to free statement import across Help and Search'
   }
 });
 
+test('bank alternative searches show public guidance and explicit SimpleFIN searches find the matching help', () => {
+  for (const allowsActivity of [true, false]) {
+    for (const phrase of ['alternative to Plaid', 'Plaid alternative', 'other bank provider', 'another bank connection method',
+      'How can I link my bank without Plaid?']) {
+      const topic = guideResults('help', phrase, allowsActivity)[0];
+      assert.equal(topic?.id, 'unsupported-bank', phrase);
+      assert.match(topic.paragraphs.join(' '), /Download or Export transactions.*File imports are free.*only offers PDFs.*record transactions by hand in Activity/);
+      if (!allowsActivity) assert.doesNotMatch(topic.paragraphs.join(' '), /subscribe|setup token|preview with SimpleFIN/i);
+    }
+    for (const phrase of ['Open SimpleFIN', 'check my SimpleFIN access', 'manage SimpleFIN connection']) {
+      const topic = guideResults('help', phrase, allowsActivity)[0];
+      assert.equal(topic?.id, 'simplefin', phrase);
+      if (!allowsActivity) assert.match(topic.paragraphs.join(' '), /Manage SimpleFIN connection/);
+    }
+  }
+});
+
 test('Settings and Help distinguish sign-out at one web address from sign-out on other devices', () => {
   for (const [topic, queries] of [
     ['session', [
@@ -427,8 +444,11 @@ test('native management-only Help retains free imports and existing access contr
   assert.equal(guideResults('privacy', 'SimpleFIN Bridge', false)[0], privacy);
   assert.equal(guideResults('help', 'OFX', false)[0].id, 'import');
   assert.equal(bank.command, 'import');
-  assert.match(bank.paragraphs.join(' '), /CSV, OFX, QFX, QBO or CAMT\.053.*File imports are free/);
-  assert.match(bank.paragraphs.join(' '), /support address is configured.*Prepare bank coverage email/);
+  const guidance = bank.paragraphs.join(' ');
+  assert.match(guidance, /CSV, OFX, QFX, QBO or CAMT\.053/);
+  assert.match(guidance, /File imports are free/);
+  assert.match(guidance, /only offers PDFs, record transactions by hand in Activity/);
+  assert.match(guidance, /support address is configured.*Prepare bank coverage email/);
   assert.match(help.paragraphs.join(' '), /Manage SimpleFIN connection.*Forget SimpleFIN connection.*imported transactions and private import receipts stay/);
   assert.match(privacy.paragraphs.join(' '), /Previously imported transactions stay.*check or forget access/);
   assert.match(privacy.paragraphs.join(' '), /receipt stays after you delete the transaction or forget the connection.*removes the receipt when your membership in that household ends/);

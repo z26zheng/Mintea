@@ -1790,7 +1790,7 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   const { unwrap } = await source('client');
   const { createManualAccount, fetchAccounts } = await source('accounts');
   const { captureManualTransaction } = await source('manualCapture');
-  const { createCategory, fetchCategoryGroups } = await source('categories');
+  const { createCategory, createCategoryGroup, deleteCategoryGroup, fetchCategoryGroups } = await source('categories');
   const { createFamilyInvitation, previewFamilyInvitation, acceptReviewedFamilyInvitation, previewFamilyVisibility, applyFamilyVisibility } = await source('family');
   const { fetchFamilyReportRecipients } = await source('familyReports');
   const { fetchTransaction, applyReversibleLedgerBulkAction, checkLedgerCategoryUpdate, undoLedgerBulkChange } = await source('transactions');
@@ -1828,7 +1828,7 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   await expectAccounts(newcomer, 'Invited reader before joining', []);
   const group = (await fetchCategoryGroups(owner)).find(({ household_id, type }) => household_id === householdId && type === 'expense');
   assert.ok(group);
-  const category = (name) => createCategory(owner, { householdId, groupId: group.id, name });
+  const category = (name, groupId = group.id) => createCategory(owner, { householdId, groupId, name });
   const before = await category('Fixture original category');
   const after = await category('Fixture changed category');
   const choice = { id: after.id, name: after.name, system_key: after.system_key, exclude_from_budget: after.exclude_from_budget,
@@ -2299,7 +2299,7 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   await assert.rejects(saveEditor(member, reversed, { notes: 'Fixture stale member update' }), stale);
   assert.deepEqual((await readEditor(owner, editedId)).transaction, reversed.transaction);
   console.log('Passed reviewed editor audience changes on join, ordinary Save and Undo, lost replies, stale retries and Family access loss.');
-  await checkReviewedCategorySuggestions({ client, readers, service, householdId, category, readEditor, saveEditor,
+  await checkReviewedCategorySuggestions({ client, readers, service, householdId, category, createCategoryGroup, deleteCategoryGroup, readEditor, saveEditor,
     setGate: setVisibilityGate, waitForLock: waitForVisibilityLock, signal });
   await checkContributionReceipts({ client, readers, householdId, signal });
   await checkPlannedContributionUndo({ client, readers, householdId, signal });

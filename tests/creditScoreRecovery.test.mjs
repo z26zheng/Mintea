@@ -249,20 +249,24 @@ test('report edits keep their reviewed revision and require a new confirmation a
 test('credit option groups have one tab stop only while enabled on web', () => {
   const node = (type, props) => ({ type, props });
   const options = [{ id: 'weekly', name: 'Weekly' }, { id: 'monthly', name: 'Monthly' }];
-  for (const platform of ['web', 'ios']) {
+  const instructions = 'Choose how often you want to check.';
+  for (const platform of ['web', 'ios', 'android']) {
     const { CreditOptions } = load('../apps/mintea/components/credit/CreditParts.tsx', {
-      react: {}, 'react/jsx-runtime': { jsx: node, jsxs: node },
+      react: { useId: () => 'credit-options-instructions' }, 'react/jsx-runtime': { jsx: node, jsxs: node },
       'react-native': { Platform: { OS: platform }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
       'react-native-svg': {}, 'expo-router': {}, '@mintea/core': {},
       '../../lib/choiceKeyboard': { moveInlineRadio }, '../../lib/useMotionAllowed': {}, '../ui': {},
     });
     for (const current of [null, 'monthly']) {
       for (const disabled of [false, true]) {
-        const picker = CreditOptions({ label: 'Credit reminder', options, current, disabled, change() {} });
+        const picker = CreditOptions({ label: 'Credit reminder', options, current, disabled, instructions, change() {} });
         const group = findProps(picker, ({ props }) => props.accessibilityRole === 'radiogroup');
         const choices = group.children.map(({ props }) => props);
+        const help = findProps(picker, ({ props }) => props.children === instructions);
         assert.equal(group.onKeyDown, platform === 'web' ? moveInlineRadio : undefined);
-        assert.deepEqual(choices.map(({ tabIndex }) => tabIndex), platform === 'ios' ? [undefined, undefined]
+        assert.equal(group['aria-describedby'], platform === 'web' ? help.nativeID : undefined);
+        assert.equal(group.accessibilityHint, platform === 'web' ? undefined : instructions);
+        assert.deepEqual(choices.map(({ tabIndex }) => tabIndex), platform !== 'web' ? [undefined, undefined]
           : disabled ? [-1, -1] : current ? [-1, 0] : [0, -1]);
         assert.deepEqual(choices.map((choice) => choice['aria-checked']), [false, current === 'monthly']);
       }
@@ -1171,7 +1175,7 @@ test('a reporting zone change updates both date limits and keeps the dates the u
   const { refetchOnMount, refetchOnWindowFocus, refetchOnReconnect, refetchInterval } = route.profileOptions.at(-1);
   assert.deepEqual([refetchOnMount, refetchOnWindowFocus, refetchOnReconnect, refetchInterval], ['always', 'always', 'always', 300_000]);
   const scores = workspace(route.scores().journal);
-  await scores.press('Pressable', 'Add a score');
+  await scores.press('Pressable', 'Add for another bureau or model');
   scores.query('DateInput', 'Score date').onChange('2026-12-22');
   scores.query('Field', 'Credit score').onChangeText('732');
   const reports = reportWorkspace();
@@ -1284,9 +1288,7 @@ test('a score selected with Today just before the first midnight check stays in 
   t.after(route.close);
   const score = workspace();
   Object.assign(score.props, route.scores());
-  await score.press('Pressable', 'Add a score');
-  score.query('CreditOptions', 'Credit bureau').change('Experian');
-  score.query('CreditOptions', 'Scoring model').change('FICO_SCORE_8');
+  await score.press('Pressable', 'Add another score for Experian · FICO Score 8');
   score.query('Field', 'Credit score').onChangeText('735');
 
   t.mock.timers.tick(11_000);
@@ -1311,6 +1313,108 @@ test('a score selected with Today just before the first midnight check stays in 
   assert.deepEqual(route.scores().restored, { kind: 'score', original: null,
     fields: { bureau: 'Experian', model: 'FICO_SCORE_8', date: '2026-12-24', score: '735', usesToday: true } });
   assert.deepEqual(route.writes, []);
+});
+
+async function enterTodayFollowUp(screen, score) {
+  await screen.press('Pressable', 'Add another score for Experian · FICO Score 8');
+  screen.query('Field', 'Credit score').onChangeText(String(score));
+  const date = screen.query('DateInput', 'Score date');
+  date.onChooseToday(date.today);
+  await screen.press('Button', 'Save score');
+}
+
+test('a lost Today score reply is recognized after midnight without another write', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-12-24T23:59:50Z') });
+  const route = await creditRoute({ platform: 'web', timezone: 'UTC' });
+  t.after(route.close);
+  const saved = { ...original, id: 'saved-follow-up', score: 735, asOf: initial.today };
+  route.reader.write = async () => {
+    route.reader.journal = { ...initial, entries: [...initial.entries, saved] };
+    throw new Error('The score save reply was lost');
+  };
+
+  const form = workspace();
+  Object.assign(form.props, route.scores());
+  await enterTodayFollowUp(form, saved.score);
+  assert.ok(form.query('Button', 'Check latest'));
+  assert.deepEqual(route.writes, [['save_credit_entry', { p_viewer: 'reader', p_bureau: 'Experian', p_model: 'FICO_SCORE_8',
+    p_score: saved.score, p_as_of: saved.asOf, p_id: null, p_revision: null }]]);
+
+  t.mock.timers.tick(11_000);
+  route.reader.journal = { ...route.reader.journal, today: '2026-12-25' };
+  await form.press('Button', 'Check latest');
+  Object.assign(form.props, route.scores());
+  assert.equal(form.query('BudgetDialog', undefined).title, 'Review saved score');
+  assert.ok(form.query('Text', 'You already recorded this score for the selected bureau, model and date.'));
+  assert.ok(form.query('Text', 'Experian · FICO Score 8 · 2026-12-24'));
+  assert.ok(form.query('Text', 'Saved score 735'));
+  assert.equal(form.query('Button', 'Save score'), undefined);
+  await form.press('Button', 'Done');
+  assert.equal(form.query('BudgetDialog', undefined), undefined);
+  assert.deepEqual(route.reads, ['reader', 'reader', 'reader']);
+  assert.equal(route.writes.length, 1);
+});
+
+test('a delayed midnight score check cannot restore a result into another sign-in', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-12-24T23:59:50Z') });
+  const route = await creditRoute({ platform: 'web', timezone: 'UTC' });
+  t.after(route.close);
+  const saved = { ...original, id: 'saved-follow-up', score: 735, asOf: initial.today };
+  route.reader.write = async () => { throw new Error('The score save reply was lost'); };
+  const form = workspace();
+  Object.assign(form.props, route.scores());
+  await enterTodayFollowUp(form, saved.score);
+  t.mock.timers.tick(11_000);
+  const reply = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  route.reader.read = (signal) => { started.resolve(signal); return reply.promise; };
+  const checking = form.press('Button', 'Check latest');
+  const signal = await started.promise;
+
+  const oldScene = route.scene().key;
+  const replacementJournal = { ...initial, today: '2026-12-25' };
+  route.reader.read = undefined;
+  route.reader.journal = replacementJournal;
+  route.reader.scope = {};
+  assert.equal(route.scores(), undefined);
+  assert.notEqual(route.scene().key, oldScene);
+  assert.equal(signal.aborted, true);
+  reply.resolve({ status: 200, error: null, data: { ...replacementJournal, entries: [...initial.entries, saved] } });
+  await checking;
+
+  assert.equal(route.scores().restored, undefined);
+  assert.deepEqual(route.scores().journal, replacementJournal);
+  assert.ok(form.query('Button', 'Check latest'));
+  assert.equal(form.query('Button', 'Done'), undefined);
+  assert.equal(route.writes.length, 1);
+});
+
+test('midnight recovery keeps a conflicting Today entry and a changed original in review', async () => {
+  const conflict = { ...original, id: 'occupied-follow-up', asOf: initial.today, score: 710 };
+  const added = workspace();
+  await enterTodayFollowUp(added, 735);
+  added.fresh.data = { ...initial, today: '2026-12-25', entries: [original, conflict] };
+  await added.press('Button', 'Check latest');
+
+  assert.equal(added.query('BudgetDialog', undefined).title, 'Review saved score');
+  assert.ok(added.query('Text', 'Saved score 710'));
+  assert.ok(added.query('Text', 'Entered score 735'));
+  assert.equal(added.query('Button', 'Save score'), undefined);
+  assert.equal(added.writes.length, 1);
+
+  const edited = workspace();
+  await edited.press('Pressable', 'Edit score 700 on 2026-12-01');
+  edited.query('Field', 'Credit score').onChangeText('735');
+  const date = edited.query('DateInput', 'Score date');
+  date.onChooseToday(date.today);
+  await edited.press('Button', 'Save changes');
+  edited.fresh.data = { ...initial, today: '2026-12-25', entries: [{ ...original, revision: 2, score: 715 }] };
+  await edited.press('Button', 'Check latest');
+  assert.ok(edited.query('Button', 'Keep my score draft'));
+  assert.equal(edited.query('Button', 'Save changes').disabled, true);
+  assert.equal(edited.query('Field', 'Credit score').value, '735');
+  assert.equal(edited.query('DateInput', 'Score date').value, initial.today);
+  assert.equal(edited.writes.length, 1);
 });
 
 test('a historical score saves the selected date when the reporting day rolls over', async (t) => {
@@ -1338,9 +1442,7 @@ test('Today rechecks the server during the polling backoff while the same explic
 
   const form = workspace();
   Object.assign(form.props, route.scores());
-  await form.press('Pressable', 'Add a score');
-  form.query('CreditOptions', 'Credit bureau').change('Experian');
-  form.query('CreditOptions', 'Scoring model').change('FICO_SCORE_8');
+  await form.press('Pressable', 'Add another score for Experian · FICO Score 8');
   form.query('Field', 'Credit score').onChangeText('736');
   const date = form.query('DateInput', 'Score date');
   date.onChooseToday(date.today);
@@ -1428,7 +1530,7 @@ test('native score entry explains app switching and clears unsaved fields while 
     const scores = workspace(screen.scores().journal, { rememberDraft: screen.scores().rememberDraft }, platform);
     assert.ok(scores.query('Text', notice));
     assert.equal(scores.query('Field', 'Credit score'), undefined);
-    await scores.press('Pressable', 'Add a score');
+    await scores.press('Pressable', 'Add another score for Experian · FICO Score 8');
     scores.query('Field', 'Credit score').onChangeText('735');
     assert.equal(scores.query('Field', 'Credit score').value, '735');
 
@@ -1439,7 +1541,7 @@ test('native score entry explains app switching and clears unsaved fields while 
     await screen.refresh();
     assert.equal(screen.scores().restored, undefined);
     const reopened = workspace(screen.scores().journal, {}, platform);
-    await reopened.press('Pressable', 'Add a score');
+    await reopened.press('Pressable', 'Add for another bureau or model');
     assert.equal(reopened.query('Field', 'Credit score').value, '');
     assert.deepEqual(screen.writes, []);
     screen.close();
@@ -1939,7 +2041,7 @@ test('score history choices next to the chart identify each source and the age o
   const label = 'Score history by bureau and model';
   const choices = screen.query('CreditOptions', label);
   assert.equal(choices.current, 'Equifax/FICO_SCORE_8');
-  assert.ok(screen.query('Text', 'Scores can differ by bureau or model, even on the same date. Point changes use scores from the same history.'));
+  assert.ok(screen.query('Text', 'Scores with the same bureau and model share one history, even when they come from different lenders.'));
   assert.deepEqual(choices.options, [
     { id: 'Equifax/FICO_SCORE_8', name: 'Equifax · FICO Score 8', description: 'Latest score 734 · 2026-12-24 · today' },
     { id: 'Experian/VANTAGE_SCORE_4_0', name: 'Experian · VantageScore 4.0', description: 'Latest score 712 · 2026-12-23 · 1 day old' },
@@ -2259,7 +2361,11 @@ test('refresh saved history reloads the signed-in journal without writing', asyn
 test('new entries stay independent of the selected score history', async () => {
   for (const journal of [initial, { ...initial, entries: [] }]) {
     const screen = workspace(journal);
-    await screen.press('Pressable', 'Add a score');
+    const addLabel = journal.entries.length ? 'Add for another bureau or model' : 'Add a score';
+    const opener = screen.query('Pressable', addLabel);
+    assert.equal(screen.query('Pressable', journal.entries.length ? 'Add a score' : 'Add for another bureau or model'), undefined);
+    await screen.press('Pressable', addLabel);
+    assert.equal(screen.query('DialogFocusReturn', undefined).fallback, opener.ref);
     assert.equal(screen.query('CreditOptions', 'Credit bureau').current, null);
     assert.equal(screen.query('CreditOptions', 'Scoring model').current, null);
     assert.equal(screen.query('DateInput', 'Score date').value, '');
@@ -2279,8 +2385,146 @@ test('new entries stay independent of the selected score history', async () => {
   }
 });
 
+test('a clearly named follow-up at phone widths fills only the current bureau and model', async () => {
+  const other = { ...original, id: 'different-source', bureau: 'Equifax', model: 'VANTAGE_SCORE_4_0', asOf: '2026-12-22' };
+  const sourceChoices = 'Score history by bureau and model';
+  const addAnother = 'Add another score for Experian · FICO Score 8';
+  for (const platform of ['web', 'ios', 'android']) {
+    for (const [width, scale] of [[320, 2], [390, 1]]) {
+      const screen = workspace({ ...initial, entries: [original, other] }, {}, platform, scale, width);
+      screen.query('CreditOptions', sourceChoices).change('Experian/FICO_SCORE_8');
+      const contextual = screen.query('Pressable', addAnother);
+      const blank = screen.query('Pressable', 'Add for another bureau or model');
+      assert.ok(contextual && blank);
+      for (const action of [contextual, blank]) {
+        assert.match(action.className, /min-h-\[48px\] min-w-\[48px\] max-w-full/);
+        assert.equal(action.accessibilityRole, 'button');
+      }
+      for (const label of ['Add another score', 'Add for another bureau or model']) {
+        assert.match(screen.query('Text', label).className, /overflow-wrap:anywhere/);
+        assert.equal(screen.query('Text', label).numberOfLines, undefined);
+      }
+      await screen.press('Pressable', addAnother);
+      const editor = screen.query('BudgetDialog', undefined);
+      assert.equal(editor.title, 'Add a score');
+      assert.equal(editor.focusTarget, screen.query('Field', 'Credit score').ref);
+      assert.equal(screen.query('DialogFocusReturn', undefined).fallback, contextual.ref);
+      assert.equal(screen.query('Field', 'Credit score').value, '');
+      assert.equal(screen.query('DateInput', 'Score date').value, '');
+      assert.equal(screen.query('CreditOptions', 'Credit bureau').current, 'Experian');
+      assert.equal(screen.query('CreditOptions', 'Scoring model').current, 'FICO_SCORE_8');
+      assert.equal(screen.query('CreditOptions', 'Credit bureau').disabled, false);
+      assert.equal(screen.query('CreditOptions', 'Scoring model').disabled, false);
+      assert.deepEqual(screen.writes, []);
+      await screen.press('Button', 'Cancel');
+      assert.equal(screen.query('BudgetDialog', undefined), undefined);
+      const independent = workspace({ ...initial, entries: [original, other] }, {}, platform, scale, width);
+      const independentOpener = independent.query('Pressable', 'Add for another bureau or model');
+      await independent.press('Pressable', 'Add for another bureau or model');
+      assert.equal(independent.query('DialogFocusReturn', undefined).fallback, independentOpener.ref);
+      assert.equal(independent.query('CreditOptions', 'Credit bureau').current, null);
+      assert.equal(independent.query('CreditOptions', 'Scoring model').current, null);
+      assert.deepEqual(independent.writes, []);
+    }
+  }
+});
+
+test('an unsupported or unknown model clears the preselection and keeps the score draft editable', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const drafts = [];
+    const screen = workspace(initial, { rememberDraft: draft => drafts.push(draft) }, platform);
+    screen.props.commit = async change => { screen.writes.push(change); };
+    await screen.press('Pressable', 'Add another score for Experian · FICO Score 8');
+    screen.query('Field', 'Credit score').onChangeText('744');
+    screen.query('DateInput', 'Score date').onChange('2026-12-19');
+
+    const models = screen.query('CreditOptions', 'Scoring model');
+    assert.equal(models.current, 'FICO_SCORE_8');
+    assert.deepEqual(models.options.map(({ id }) => id), [...Object.keys(journalDomain.creditModels), 'other']);
+    assert.deepEqual(models.options.filter(({ id }) => id.startsWith('FICO_')).map(({ name }) => name),
+      ['FICO Score 8 (base)', 'FICO Score 9 (base)', 'FICO Score 10 (base)']);
+    assert.match(models.instructions, /FICO Bankcard, FICO Auto, FICO Score 10 T, or a range other than 300–850/);
+    models.change('other');
+    assert.equal(screen.query('CreditOptions', 'Scoring model').current, 'other');
+    const help = screen.query('Text',
+      'Check the score details on your statement or on another device. If the exact model or range is missing, ask the provider that showed you the score.');
+    assert.equal(help.accessibilityLiveRegion, 'polite');
+    assert.equal(help['aria-live'], 'polite');
+    assert.equal(screen.query('Button', 'Save score').disabled, true);
+    await screen.press('Button', 'Save score');
+    assert.deepEqual(screen.writes, []);
+    assert.deepEqual(drafts.at(-1), { kind: 'score', original: null,
+      fields: { bureau: 'Experian', model: null, date: '2026-12-19', score: '744' } });
+    assert.equal(screen.query('Field', 'Credit score').value, '744');
+    assert.equal(screen.query('DateInput', 'Score date').value, '2026-12-19');
+
+    screen.query('CreditOptions', 'Scoring model').change('VANTAGE_SCORE_4_0');
+    assert.equal(screen.query('Button', 'Save score').disabled, false);
+    screen.query('Field', 'Credit score').onChangeText('900');
+    await screen.press('Button', 'Save score');
+    assert.deepEqual(screen.writes, []);
+    assert.equal(screen.query('Field', 'Credit score').value, '900');
+    screen.query('Field', 'Credit score').onChangeText('744');
+    await screen.press('Button', 'Save score');
+    assert.deepEqual(screen.writes, [{ action: 'save', original: null,
+      input: { bureau: 'Experian', model: 'VANTAGE_SCORE_4_0', asOf: '2026-12-19', score: 744 } }]);
+  }
+});
+
+test('both entry actions stay disabled until a fresh credit history read', async () => {
+  const screen = workspace(initial, { refreshNeeded: { pending: true, retry() {} } });
+  for (const label of ['Add another score for Experian · FICO Score 8', 'Add for another bureau or model']) {
+    const action = screen.query('Pressable', label);
+    assert.equal(action.disabled, true);
+    assert.equal(action.accessibilityState.disabled, true);
+    await screen.press('Pressable', label);
+    assert.equal(screen.query('BudgetDialog', undefined), undefined);
+  }
+  assert.deepEqual(screen.writes, []);
+});
+
+test('a follow-up backfills the current history and can be edited to start an independent history', async () => {
+  const drafts = [];
+  const screen = workspace(initial, { rememberDraft: (draft) => drafts.push(draft) });
+  screen.props.commit = async (change) => {
+    screen.writes.push(change);
+    screen.props.journal = { ...screen.props.journal, entries: [...screen.props.journal.entries,
+      { ...change.input, revision: 1, id: 'score-' + (screen.writes.length + 1) }] };
+  };
+  const addAnother = 'Add another score for Experian · FICO Score 8';
+  await screen.press('Pressable', addAnother);
+  screen.query('Field', 'Credit score').onChangeText('680');
+  screen.query('DateInput', 'Score date').onChange('2026-11-01');
+  assert.deepEqual(drafts.at(-1), { kind: 'score', original: null, fields: {
+    bureau: 'Experian', model: 'FICO_SCORE_8', score: '680', date: '2026-11-01',
+  } });
+  assert.deepEqual(screen.writes, []);
+  await screen.press('Button', 'Save score');
+  assert.deepEqual(screen.writes, [{ action: 'save', original: null, input: {
+    bureau: 'Experian', model: 'FICO_SCORE_8', score: 680, asOf: '2026-11-01',
+  } }]);
+  assert.ok(screen.query('Text', 'Up 20 points'));
+  assert.ok(screen.query('Text', 'From 680 on 2026-11-01'));
+  assert.ok(screen.query('Text', 'Entered by you · Score dated 2026-12-01 · 23 days old'));
+
+  await screen.press('Pressable', addAnother);
+  screen.query('CreditOptions', 'Credit bureau').change('TransUnion');
+  screen.query('CreditOptions', 'Scoring model').change('VANTAGE_SCORE_3_0');
+  screen.query('Field', 'Credit score').onChangeText('745');
+  screen.query('DateInput', 'Score date').onChange('2026-11-20');
+  await screen.press('Button', 'Save score');
+  assert.deepEqual(screen.writes[1], { action: 'save', original: null, input: {
+    bureau: 'TransUnion', model: 'VANTAGE_SCORE_3_0', score: 745, asOf: '2026-11-20',
+  } });
+  assert.equal(screen.query('CreditOptions', 'Score history by bureau and model').current, 'TransUnion/VANTAGE_SCORE_3_0');
+  assert.equal(screen.query('Button', 'Compare scores'), undefined);
+  assert.equal(screen.query('Text', 'Up 20 points'), undefined);
+  screen.query('CreditOptions', 'Score history by bureau and model').change('Experian/FICO_SCORE_8');
+  assert.ok(screen.query('Text', 'Up 20 points'));
+});
+
 async function enterExistingDate(screen, score) {
-  await screen.press('Pressable', 'Add a score');
+  await screen.press('Pressable', screen.props.journal.entries.length ? 'Add for another bureau or model' : 'Add a score');
   screen.query('Field', 'Credit score').onChangeText(String(score));
   screen.query('CreditOptions', 'Credit bureau').change(original.bureau);
   screen.query('CreditOptions', 'Scoring model').change(original.model);

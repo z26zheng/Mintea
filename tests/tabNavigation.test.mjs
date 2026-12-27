@@ -9,6 +9,7 @@ import ts from 'typescript';
 import { dismissalHarness } from './support/iosDismissal.mjs';
 
 import * as appDestinations from '../apps/mintea/lib/appDestinations.ts';
+import { simplefinImportHref } from '../apps/mintea/lib/bankConnectionNavigation.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as publicResources from '../apps/mintea/lib/publicResources.ts';
 import * as searchStyles from '../apps/mintea/lib/searchFieldStyles.ts';
@@ -946,7 +947,7 @@ test('the skip link precedes the workspace, respects access checks, and avoids a
     'react-native': { Platform: platform }, '@expo/vector-icons/Ionicons': {},
     '../../lib/modalRouteFocus': modalRouteFocus,
     '../../lib/routeModal': { useRememberRouteModal: () => () => {} },
-    '../../lib/theme': {}, '../../lib/accountAccessBoundary': { useTabAccess: () => ({ blocked }) },
+    '../../lib/theme': {}, '../../lib/accountAccessBoundary': { useTabAccess: () => ({ blocked }), useAccountAccess: () => null },
     '../../lib/workspaceCommands': {}, './WorkspaceSearchPanel': {},
     'react/jsx-runtime': { ...runtime, jsx(type, props, key) {
       if (type === 'a') skip = props;
@@ -972,6 +973,10 @@ function workspaceSearch(platform, placement = 'sidebar', short = false, horizon
   let sessionScope = {};
   let blocked = false;
   let revision = 0;
+  let householdScope;
+  let verifiedRevision;
+  let currentSession = true;
+  const monitor = { verifiedScope: () => householdScope, getSnapshot: () => ({ revision: verifiedRevision ?? revision }) };
   let phase = 'closed';
   let slot = 0;
   let layout;
@@ -1008,7 +1013,7 @@ function workspaceSearch(platform, placement = 'sidebar', short = false, horizon
     querySelectorAll: () => dialog ? [dialog] : [],
   };
   const { WorkspaceSearchButton, WorkspaceSearchProvider, useWorkspaceActivitySearch } = load('navigation/WorkspaceSearch.tsx', {
-    '../../lib/auth': { useAuth: () => ({ sessionScope }) },
+    '../../lib/auth': { useAuth: () => ({ sessionScope, isCurrentSession: () => currentSession }) },
     '../../lib/useIosDismissalRecovery': dismissal.hook,
     react: {
       ...require('react'),
@@ -1029,7 +1034,10 @@ function workspaceSearch(platform, placement = 'sidebar', short = false, horizon
     '../../lib/modalRouteFocus': modalRouteFocus,
     '../../lib/routeModal': { useRememberRouteModal: () => (...target) => remembered.push(target) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
-    '../../lib/accountAccessBoundary': { useTabAccess: () => ({ blocked, revision }), TabContent: ({ children }) => blocked ? null : children },
+    '../../lib/accountAccessBoundary': {
+      useTabAccess: () => ({ blocked, revision }), useAccountAccess: () => ({ managed: true, revision, monitor }),
+      TabContent: ({ children }) => blocked ? null : children,
+    },
     '../../lib/workspaceCommands': workspaceCommands,
     './WorkspaceSearchPanel': { WorkspaceSearchPanel: (props) => { panel = props; return null; } },
   }, document, {
@@ -1070,6 +1078,8 @@ function workspaceSearch(platform, placement = 'sidebar', short = false, horizon
 
   return {
     visit: () => visits, render, setBlocked, flush, nextFrame,
+    setHouseholdScope(scope, liveRevision) { householdScope = scope; verifiedRevision = liveRevision; },
+    retireSession() { currentSession = false; },
     consumeActivitySearch: (id) => consumeActivitySearch(id),
     changeSession() { sessionScope = {}; setBlocked(blocked); },
     focusChanges, remembered, document,
@@ -1213,6 +1223,51 @@ test('opening Help from keyboard Search records the opener for return focus', ()
   const [[href, returnFocus]] = search.remembered;
   assert.equal(href, '/help');
   assert.equal(returnFocus, opener);
+});
+
+test('explicit SimpleFIN Search opens only the access panel while the household and session remain current', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const [command] = workspaceCommands.searchWorkspaceCommands('Open SimpleFIN', platform !== 'web');
+    const select = search => {
+      search.setBlocked(false);
+      search.open();
+      search.render();
+      search.panel().select(command);
+      search.render();
+    };
+    const dismiss = search => {
+      if (platform === 'android') search.commitEffects();
+      else search.panel().dismissed();
+    };
+
+    const unavailable = workspaceSearch(platform);
+    select(unavailable);
+    assert.equal(unavailable.panel().visible, true);
+    dismiss(unavailable);
+    unavailable.flush();
+    assert.deepEqual(unavailable.visit(), []);
+
+    for (const loseAccess of [
+      (search) => search.setHouseholdScope(undefined),
+      (search) => search.setHouseholdScope('different-household', 1),
+      (search) => search.retireSession(),
+    ]) {
+      const search = workspaceSearch(platform);
+      search.setHouseholdScope('verified-household');
+      select(search);
+      dismiss(search);
+      loseAccess(search);
+      search.flush();
+      assert.deepEqual(search.visit(), []);
+    }
+
+    const verified = workspaceSearch(platform);
+    verified.setHouseholdScope('verified-household');
+    select(verified);
+    dismiss(verified);
+    verified.flush();
+    assert.deepEqual(verified.visit(), [simplefinImportHref]);
+  }
 });
 
 function selectWorkspaceCommand(search, id) {
@@ -1551,8 +1606,11 @@ test('workspace sign-out phrases open the correct Access review instead of searc
     for (const [text, task, label] of [
       ['sign out all tabs', 'session', 'Sign out or switch account'],
       ['log out of all tabs', 'session', 'Sign out or switch account'],
+      ['log out just this phone', 'session', 'Sign out or switch account'],
       ['sign out on another device', 'other-sessions', 'Sign out other devices'],
+      ['sign out of another browser', 'other-sessions', 'Sign out other devices'],
       ['logout all devices', 'other-sessions', 'Sign out other devices'],
+      ['sign out everywhere except here', 'other-sessions', 'Sign out other devices'],
     ]) {
       const panel = searchPanel(platform);
       panel.render().input.onChangeText(text);

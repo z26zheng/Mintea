@@ -1,6 +1,6 @@
 # Product, bug and design review
 
-December 26, 2026 · Baseline [f19c439](https://github.com/z26zheng/Mintea/commit/f19c439) · [Delivery plan](PRODUCT_ROADMAP.md)
+December 27, 2026 · Baseline [f19c439](https://github.com/z26zheng/Mintea/commit/f19c439) · [Delivery plan](PRODUCT_ROADMAP.md)
 
 ## Scope and method
 
@@ -12,6 +12,65 @@ The baseline passed both workspace typechecks and 297 tests. A local staging ins
 
 Unless stated otherwise, these results came from synthetic fixtures in a local
 development environment. Hosted release checks remain separate.
+
+### Session search, device storage and monthly plans
+
+A search for “sign out of another browser” used to select this browser.
+Workspace and Settings tests now distinguish the current sign-in from
+other devices. Both destinations still open a review.
+
+On the iPhone 17e simulator at `c3cb02c6`, a fictional reader saved a local
+goal and monthly scenario. Both survived a restart. Canceling deletion or
+changing the device cleanup choice cleared the typed confirmation. The
+local server simulated a lost reply. Saving stayed paused across a restart
+and pending, malformed and failed status checks. A verified check let the
+reader save a new goal. Switching readers exposed neither the first
+reader’s goals nor their scenario. The server recorded one simulated
+request, four recovery checks, zero repeats and zero real deletions.
+
+The phone keyboard could obscure the first amount after typing a
+scenario name. The revised editor advances from the name to income
+and keeps adjustments out of the initial form. A component test projects
+a six-month surplus of $1,200 on $800 monthly income and $600 spending.
+A $25 monthly pay cut, $10 more spending each month and a $90 one-time
+expense reduce that to $900. The test checks the closed summary,
+invalid dates, saved values, reopening and starting a fresh plan.
+
+### First visit, statements and credit entries
+
+The updated Overview pairs account setup with Budget on a wide display.
+At 667 pixels in landscape, both setup choices fit above the bottom tabs.
+At 320 pixels and 200% text, **Import statements** previously broke inside
+words. Its label, the statement instructions and **Destination account** now
+wrap at spaces. Opening the manual form from Import and pressing Escape
+returned focus to **Add manual account**. A second Escape focused
+**Import statements**. Signing out cleared open forms across three views.
+
+Opening **Add manual account** before selecting a file exposed another
+layout issue. At 320 pixels and twice the default text size, “Investment”
+and “Credit card” split in the middle. The updated form kept all six
+account types readable. Right Arrow moved from Credit card to Loan.
+Tab reached the currency control. **Keep editing** restored that control
+and preserved the selection and **Only me** privacy setting.
+
+In a fictional credit history, entering 713 on December 24 and 729 on
+December 25 for the same bureau and model showed a 16-point increase.
+**Add another score** kept that source and started with no score or date.
+The separate blank form cleared the source as well. Signing out closed
+an unfinished third entry in all three views. The test used manual entries
+and did not request a credit report.
+
+The blank form action is now **Add for another bureau or model**.
+Component tests cover **Other or unknown**, which prevents saving until a
+supported model is selected, preserves the remaining draft fields and keeps
+unlike score models out of the selected history. A test also moved the
+reporting day past midnight while saving. A manually entered date stays
+fixed, while **Today** requires the current reporting date.
+
+In Search, pressing Enter for “alternative to Plaid” focused the bank
+coverage guide. **Check SimpleFIN** opened the correct section in Import.
+The local server omitted the optional service, so the app offered Retry.
+No provider session started.
 
 ### Switching accounts and recovering a budget
 

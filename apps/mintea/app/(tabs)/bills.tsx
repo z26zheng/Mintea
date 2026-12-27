@@ -2481,7 +2481,7 @@ export default function Bills() {
                 </BillDialog>
               ) : null}
               {dialog.kind === 'move' ? (
-                <BillDialog title="Move due date" onClose={closeDialog} visible={visible} busy={recurring.isSaving}>
+                <BillDialog title="Move due date" onClose={closeDialog} visible={visible} busy={recurring.isSaving} avoidAndroidKeyboard>
                   <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">
                     This moves the payment originally due {formatFullDate(dialog.event.nominalDate)}. Later dates keep their original schedule.
                   </Text>

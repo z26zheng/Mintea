@@ -291,3 +291,170 @@ test('SimpleFIN posts each verified source identity once while preserving edits,
     await db.query('update household_members set membership_token = gen_random_uuid() where household_id = $1 and user_id = $2', [home, owner]);
     assert.equal(await checkReceipt(newApproval.id, { assurance: 'aal2' }), null);
   }, { deferFrom: receiptMigration }));
+
+test('SimpleFIN defers matching holds on the reader’s linked cards and rechecks settlement before saving', () =>
+  scenario(async (db) => {
+    const [session, connection, destination, linkedAccount, otherCard, item, otherItem] =
+      Array.from({ length: 7 }, () => randomUUID());
+    await db.query("insert into auth.sessions values ($1,$2,'aal1')", [session, owner]);
+    await db.query(`insert into mintea_bridge.connections(owner_id,household_id,connection_id,envelope,refresh_after)
+      values ($1,$2,$3,$4,now() + interval '1 hour')`, [owner, home, connection, envelope]);
+    await db.query(`insert into plaid_items(id,household_id,owner_user_id,plaid_item_id,plaid_institution_id)
+      values ($1,$3,$4,'our-item','fixture-bank'),($2,$3,$5,'other-item','fixture-bank')`,
+    [item, otherItem, home, owner, member]);
+    await db.query(`insert into accounts(id,household_id,owner_user_id,name,type,is_manual,visibility,currency,plaid_item_id,plaid_account_id)
+      values ($1,$4,$5,'Manual card','credit',true,'private','CAD',null,null),
+        ($2,$4,$5,'Linked card','credit',false,'private','CAD',$7,'linked-card'),
+        ($3,$4,$6,'Member card','credit',false,'private','CAD',$8,'member-card')`,
+    [destination, linkedAccount, otherCard, home, owner, member, item, otherItem]);
+    const date = '2026-12-22';
+    const batch = [
+      { line: 2, date, amount_cents: -4317, description: 'Corner store ••••' },
+      { line: 3, date, amount_cents: -4317, description: 'Bakery' },
+      { line: 4, date, amount_cents: -4200, description: 'Dinner' },
+      { line: 5, date, amount_cents: -6000, description: 'Hardware' },
+      { line: 6, date, amount_cents: -2200, description: 'Newsstand' },
+      { line: 7, date, amount_cents: -500, description: 'Pharmacy' },
+      { line: 8, date, amount_cents: -9000, description: 'Dinner' },
+      { line: 9, date, amount_cents: -1500, description: 'Bookshop' },
+    ];
+    const legacyBatch = [
+      { line: 10, date, amount_cents: -1010, description: 'Fixture studio' },
+      { line: 11, date, amount_cents: -1110, description: 'Fixture grocer' },
+      { line: 12, date, amount_cents: -1210, description: 'Fixture cafe' },
+      { line: 13, date, amount_cents: -1310, description: 'Fixture theatre' },
+      { line: 14, date, amount_cents: -1410, description: 'Fixture clinic' },
+    ];
+    const destinationFacts = { name: 'Manual card', owner_user_id: owner, household_id: home,
+      visibility: 'private', type: 'credit', is_manual: true, plaid_item_id: null, plaid_account_id: null };
+    await db.query(`select set_config('request.jwt.claim.sub',$1,false), set_config('request.jwt.claims',$2,false)`,
+      [owner, JSON.stringify({ session_id: session, aal: 'aal1' })]);
+    async function asRole(role, work) {
+      await db.exec('set role ' + role);
+      try { return await work(); } finally { await db.exec('reset role'); }
+    }
+    const review = await asRole('service_role', async () => {
+      const postings = [...batch, ...legacyBatch].map((row) => ({ ...row, posted: Date.parse(row.date) / 1000 + 25 * 3600,
+        posting_digest: String(row.line).padStart(64, '0') }));
+      const [{ status }] = await rows(db, 'select public.stage_simplefin_posting_reviews($1,$2,$3,$4,$5,$6,$7) as status',
+        [owner, home, session, 'aal1', connection, 'Etc/GMT+12',
+          JSON.stringify([{ currency: 'CAD', source_digest: 'a'.repeat(64), postings }])]);
+      return status.reviewIds[0];
+    });
+    const request = (approved = null, pending = null, possible = null,
+      { id = randomUUID(), display = batch, overrides = approved ? [] : null } = {}) => asRole('authenticated', async () => (
+      await rows(db, 'select * from public.import_reviewed_simplefin_statement($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
+        [destination, 'CAD', JSON.stringify(display), owner, id, JSON.stringify(destinationFacts), review,
+          approved, possible, overrides, pending]))[0]);
+    await db.query(`insert into transactions (household_id,account_id,date,amount_cents,currency,description)
+      values ($1,$2,$3,-1500,'CAD','Unrelated market')`, [home, destination, date]);
+    assert.deepEqual((await request()).new_lines, [2, 3, 4, 5, 6, 7, 8]);
+    const pendingCorner = {
+      operation: 'added', plaid_transaction_id: 'corner-hold', plaid_account_id: 'linked-card',
+      date: '2026-12-20', authorized_date: '2026-12-21', amount_cents: -4317, currency: 'CAD',
+      original_description: 'CORNER STORE 123456789', merchant_name: 'Corner Store', is_pending: true,
+    };
+    await db.query('select * from public.apply_plaid_transaction_sync($1,$2,null,$3,now(),$4,$5,$6)',
+      [item, home, 'holds-cursor', '[]', JSON.stringify([pendingCorner]), []]);
+    const [{ id: cornerHold }] = await rows(db, 'select id from transactions where account_id=$1 and plaid_transaction_id=$2',
+      [linkedAccount, pendingCorner.plaid_transaction_id]);
+    await db.query(`insert into transactions
+      (household_id,account_id,date,authorized_date,amount_cents,currency,description,is_pending,plaid_transaction_id,deleted_at,plaid_pending_removed_at)
+      values ($1,$2,$4::date - 1,$4::date - 1,-3500,'CAD','Dinner',true,'dinner-hold',null,null),
+        ($1,$2,$4,$4,-6000,'CAD','Hardware',true,'removed-hold',now() - interval '1 day',now() - interval '1 day'),
+        ($1,$2,$4,$4,-2200,'CAD','Newsstand',true,'expired-hold',now() - interval '8 days',now() - interval '8 days'),
+        ($1,$3,$4,$4,-500,'CAD','Pharmacy',true,'member-hold',null,null)`, [home, linkedAccount, otherCard, date]);
+    const heldPreview = await request();
+    assert.deepEqual(heldPreview.pending_match_lines, [2, 4, 5]);
+    assert.deepEqual(heldPreview.new_lines, [3, 6, 7, 8]);
+    assert.equal(heldPreview.inserted_count, 0);
+    const stale = await request([2, 3, 4, 5, 6, 7, 8], [], [9]);
+    assert.equal(stale.preview_changed, true);
+    assert.equal(stale.inserted_count, 0);
+    assert.deepEqual(stale.pending_match_lines, [2, 4, 5]);
+    assert.deepEqual(stale.new_lines, [3, 6, 7, 8],
+      'unrelated payees, expired holds, another member’s holds and large amounts remain importable');
+    assert.deepEqual(Object.keys(stale.pending_match_deadlines), ['5']);
+    await db.query(`update transactions set date = '2026-12-10', date_overridden = true,
+      amount_cents = -4318, amount_overridden = true where id = $1`, [cornerHold]);
+    await db.query(`update transactions set amount_cents = -6001, amount_overridden = true
+      where account_id = $1 and plaid_transaction_id = 'removed-hold'`, [linkedAccount]);
+    const edited = await request();
+    assert.deepEqual(edited.pending_match_lines, [2, 4, 5]);
+    assert.deepEqual(edited.new_lines, [3, 6, 7, 8]);
+    const invalidApproval = await request([2, 3, 6, 7, 8], [4, 5], [9]);
+    assert.equal(invalidApproval.preview_changed, true);
+    assert.equal(invalidApproval.inserted_count, 0);
+    await db.query('select * from public.apply_plaid_transaction_sync($1,$2,$3,$4,now(),$5,$6,$7)',
+      [item, home, 'holds-cursor', 'replay-cursor', '[]', JSON.stringify([{ ...pendingCorner, amount_cents: -9000 }]), []]);
+    assert.deepEqual((await request()).pending_match_lines, [2, 4, 5], 'a repeated add cannot replace bank hold evidence');
+    assert.deepEqual(await rows(db, 'select amount_cents::int, date::text from transactions where id=$1', [cornerHold]),
+      [{ amount_cents: -4318, date: '2026-12-10' }]);
+
+    // A zero authorization supersedes the old amount without changing the
+    // reader's ledger override or allowing an old replay to restore the hold.
+    await db.query('select * from public.apply_plaid_transaction_sync($1,$2,$3,$4,now(),$5,$6,$7)',
+      [item, home, 'replay-cursor', 'zero-cursor', '[]', JSON.stringify([{ ...pendingCorner, operation: 'modified', amount_cents: 0 }]), []]);
+    assert.deepEqual((await request()).pending_match_lines, [4, 5]);
+    assert.deepEqual(await rows(db, 'select amount_cents::int, date::text from transactions where id=$1', [cornerHold]),
+      [{ amount_cents: -4318, date: '2026-12-10' }]);
+    await db.query('select * from public.apply_plaid_transaction_sync($1,$2,$3,$4,now(),$5,$6,$7)',
+      [item, home, 'zero-cursor', 'nonzero-cursor', '[]', JSON.stringify([{ ...pendingCorner, operation: 'modified' }]), []]);
+    assert.deepEqual((await request()).pending_match_lines, [2, 4, 5]);
+
+    // Holds written before the observation migration may have an edited date
+    // and amount. Only the original authorization day is usable here.
+    await db.query(`insert into transactions (household_id,account_id,date,authorized_date,amount_cents,currency,
+      description,is_pending,plaid_transaction_id,date_overridden,amount_overridden)
+      values ($1,$2,$3,null,-1010,'CAD','Fixture studio',true,'legacy-both-no-day',true,true),
+        ($1,$2,$3,null,-1110,'CAD','Fixture grocer',true,'legacy-date-no-day',true,false),
+        ($1,$2,$3::date - 15,$3,-1199,'CAD','Fixture cafe',true,'legacy-both-known-day',true,true),
+        ($1,$2,$3::date - 15,$3::date - 1,-1310,'CAD','Fixture theatre',true,'legacy-date-known-day',true,false),
+        ($1,$2,$3,$3::date - 2,-1410,'CAD','Fixture clinic',true,'legacy-both-other-day',true,true)`, [home, linkedAccount, date]);
+    const legacy = await request(null, null, null, { display: legacyBatch });
+    assert.deepEqual(legacy.pending_match_lines, [12, 13]);
+    assert.deepEqual(legacy.new_lines, [10, 11, 14]);
+
+    await db.query('select * from public.apply_plaid_transaction_sync($1,$2,$3,$4,now(),$5,$6,$7)',
+      [item, home, 'nonzero-cursor', 'settled-cursor', '[]', JSON.stringify([{
+        operation: 'added', plaid_transaction_id: 'corner-posting', pending_transaction_id: 'corner-hold',
+        plaid_account_id: 'linked-card', date: '2026-12-24', authorized_date: '2026-12-20', amount_cents: -4317,
+        currency: 'CAD', original_description: 'CORNER STORE 123456789', merchant_name: 'Corner Store', is_pending: false,
+      }]), []]);
+    const afterSettlement = await request([3, 6, 7, 8], [2, 4, 5], [9]);
+    assert.equal(afterSettlement.preview_changed, true);
+    assert.equal(afterSettlement.inserted_count, 0);
+    assert.deepEqual(afterSettlement.possible_match_lines, [2, 9]);
+    assert.deepEqual(afterSettlement.pending_match_lines, [4, 5]);
+    assert.deepEqual(await rows(db, 'select transaction_id from mintea_bank.pending_transaction_observations where transaction_id=$1',
+      [cornerHold]), []);
+    for (const role of ['anon', 'authenticated', 'service_role']) {
+      await assert.rejects(asRole(role, () => db.exec('select * from mintea_bank.pending_transaction_observations')), denied);
+    }
+    const approved = await request([3, 6, 7, 8], [4, 5], [2, 9]);
+    assert.equal(approved.preview_changed, false);
+    assert.equal(approved.inserted_count, 4);
+    assert.deepEqual(await rows(db, `select id,account_id,is_pending,date::text,amount_cents::int
+      from transactions where plaid_transaction_id=$1`, ['corner-posting']),
+    [{ id: cornerHold, account_id: linkedAccount, is_pending: false, date: '2026-12-10', amount_cents: -4318 }]);
+    assert.deepEqual(await rows(db, 'select description from transactions where account_id=$1 order by description', [destination]),
+      [{ description: 'Bakery' }, { description: 'Dinner' }, { description: 'Newsstand' }, { description: 'Pharmacy' },
+        { description: 'Unrelated market' }]);
+
+    const race = { id: randomUUID(), display: batch.slice(-1), overrides: [9] };
+    assert.deepEqual((await request(null, null, null, race)).possible_match_lines, [9]);
+    await db.query('select * from public.apply_plaid_transaction_sync($1,$2,$3,$4,now(),$5,$6,$7)',
+      [item, home, 'settled-cursor', 'bookshop-cursor', '[]', JSON.stringify([{
+        operation: 'added', plaid_transaction_id: 'bookshop-posting', plaid_account_id: 'linked-card',
+        date, authorized_date: date, amount_cents: -1500, currency: 'CAD',
+        original_description: 'Bookshop', merchant_name: 'Bookshop', is_pending: false,
+      }]), []]);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await assert.rejects(request([9], [], [9], race), /Linked account matches changed/);
+    }
+    assert.deepEqual(await rows(db, 'select id from transactions where account_id=$1 and description=$2',
+      [destination, 'Bookshop']), []);
+    assert.deepEqual((await request(null, null, null, race)).possible_match_lines, [9]);
+    await assert.rejects(asRole('authenticated', () => db.exec('select * from mintea_bridge.linked_overlap_previews')), denied);
+    assert.equal((await request([9], [], [9], race)).inserted_count, 1, 'a fresh preview permits an explicit override');
+  }));

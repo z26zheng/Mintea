@@ -202,9 +202,10 @@ account ID. Never print captured links or use a hosted mail service.
 
 For the native email-return rehearsal, require signup confirmation with
 email autoconfirm off, start with an empty SMTP capture queue, and set the
-fixture's minimum SMTP interval to one second or less. Add the native signup
-and recovery rules from the [Auth return allowlist](docs/RELEASE.md#auth-return-allowlist)
-to the disposable GoTrue instance. Run from the repository root with the
+fixture's minimum SMTP interval to one second or less. Add the two-slash
+native signup and recovery rules from the
+[Auth return allowlist](docs/RELEASE.md#auth-return-allowlist) to the
+disposable GoTrue instance. Run from the repository root with the
 existing Node workspace dependencies installed:
 
 ```sh
@@ -220,9 +221,10 @@ The Node harness uses the real Supabase SDK, Expo's standalone URL builder
 and the native provider and session storage adapters. It supplies in-memory
 keystore and legacy storage and delivers the captured return URL through
 simulated iOS and Android launch and live-link events. It verifies signup,
-confirmation resend, password recovery, rejecting stale and reused links,
-and preserving a deletion review for the verified reader. The review check
-does not delete accounts. The harness verifies the application logic in Node.
+confirmation resend, signed-out and signed-in password recovery, rejection of
+stale and reused links, and continuation of a deletion review for the verified
+reader. The review check does not delete accounts. The harness verifies the
+application logic in Node.
 Use a simulator or emulator separately to exercise OS link dispatch and secure
 storage, and repeat on signed physical devices with the intended hosted Auth
 configuration before release.

@@ -1,6 +1,7 @@
 // Mastercard Open Finance US (Finicity) uses a common API origin. Require
 // a verified testing customer before requesting any account or transaction.
-import { maskFeedDescription, withFeedReader, type FeedTransport, type ReadJson } from './read.ts';
+import { exactFeedCents, observedPostingDescription, type ObservedBankActivity, type ObservedPosting } from './observed-activity.ts';
+import { withFeedReader, type FeedTransport, type ReadJson } from './read.ts';
 
 const origin = 'https://api.finicity.com';
 const secondsPerDay = 86_400;
@@ -42,7 +43,6 @@ type Review = {
   firstDate: string; throughDate: string; pageSize?: number;
 };
 type Options = Review & { transport: FeedTransport; signal?: AbortSignal; timeoutMs?: number };
-type Posting = { id: string; date: string; amountCents: number; currency: 'USD'; description: string; posted: true };
 
 function asRecord(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail('invalid_response');
@@ -69,11 +69,9 @@ function dayStart(day: string) {
 function parse(text: string): unknown {
   return JSON.parse(text, (key, value: unknown, context?: { source?: string }) => {
     if (key !== 'amount' || typeof value !== 'number') return value;
-    const match = /^(-?)(0|[1-9]\d{0,10})(?:\.(\d{1,2})0*)?$/.exec(context?.source ?? '');
-    if (!match) fail('invalid_response');
-    const cents = Number(match[2]) * 100 + Number((match[3] ?? '').padEnd(2, '0'));
-    if (cents > 1_000_000_000_000) fail('invalid_response');
-    return match[1] ? -cents : cents;
+    const cents = exactFeedCents(context?.source);
+    if (cents === null) fail('invalid_response');
+    return cents;
   });
 }
 
@@ -125,7 +123,7 @@ export async function readFinicitySandboxTransactions(options: Options) {
     if (customer.id !== customerId || customer.username !== testUsername || customer.type !== 'testing') fail('wrong_environment');
     const version = await accountVersion(read, request);
     if (version.refreshed < to) fail('account_changed');
-    const postings: Posting[] = [];
+    const postings: ObservedPosting[] = [];
     const seen = new Set<number>();
     let shadows = 0;
     let zeroAmounts = 0;
@@ -155,22 +153,24 @@ export async function readFinicitySandboxTransactions(options: Options) {
         previous = sortTime;
         if (entry.status === 'shadow') { shadows++; continue; }
         if (entry.status !== 'active' || !integer(entry.postedDate) || entry.postedDate > Date.now() / 1000 ||
-            typeof entry.description !== 'string' || entry.description.length > 512 || /[\p{Cc}\p{Cs}]/u.test(entry.description) ||
             typeof entry.amount !== 'number' || !Number.isSafeInteger(entry.amount)) fail('invalid_response');
-        const description = maskFeedDescription(entry.description);
+        const description = observedPostingDescription(entry.description);
         if (!description) fail('invalid_response');
         if (entry.amount === 0) { zeroAmounts++; continue; }
         // Filtering by the posting day a second time would lose a purchase
         // made in February but settled in March from both monthly reads.
         if (entry.postedDate < from || entry.postedDate > to) outsideWindow++;
-        postings.push({ id: String(entry.id), date: new Date(entry.postedDate * 1000).toISOString().slice(0, 10),
+        postings.push({ id: String(entry.id), transactionDate: entry.transactionDate === undefined ? null
+          : new Date(sortTime * 1000).toISOString().slice(0, 10), date: new Date(entry.postedDate * 1000).toISOString().slice(0, 10),
           amountCents: entry.amount, currency: 'USD', description, posted: true });
       }
       if (seen.size === found) {
         const after = await accountVersion(read, request);
         if (after.refreshed !== version.refreshed || after.start !== version.start || after.end !== version.end) fail('account_changed');
-        return { coverage: 'observed' as const, externalAccountId: accountId, currency: 'USD' as const,
-          transactionStart: firstDate, transactionThrough: throughDate, postings, shadows, zeroAmounts, outsideWindow };
+        return { coverage: 'observed', source: { provider: 'finicity', environment: 'sandbox', ownerId: customerId,
+          connectionId: institutionLoginId, accountId, institutionId, currency: 'USD' }, transactionStart: firstDate,
+          transactionThrough: throughDate, postings, pending: null, shadows, unsupported: 0, zeroAmounts, outsideWindow
+        } satisfies ObservedBankActivity & { zeroAmounts: number; outsideWindow: number };
       }
     }
     return fail('incomplete');

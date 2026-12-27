@@ -797,19 +797,130 @@ test('replacing the login before queued removal prevents cleanup and account del
   assert.equal(screen.render()('Field').value, '');
 });
 
-test('a server rejection after device removal leaves the local result visible to the original login', async () => {
+test('a failed receipt cleanup preserves the instruction and local removal result for the original login', async () => {
   const screen = await nativePlanReview();
-  screen.setDeleteReply(() => { throw new Error('The server rejected this deletion.'); });
+  screen.setDeleteReply(() => { throw new Error('Receipt cleanup is pending. Retry deletion.'); });
   screen.render()('Button', beforeDelete).onPress();
   await screen.mutation();
   await screen.read();
   assert.equal(screen.writes.length, 1);
   assert.ok(screen.render()('Text', ({ children }) => String(children).includes('were removed from this device')));
-  assert.match(screen.render()('ErrorNotice').message, /server rejected/);
+  assert.equal(screen.render()('ErrorNotice').message, 'Receipt cleanup is pending. Retry deletion.');
   assert.equal(screen.render()('Field').value, '');
   screen.replaceStorage();
   screen.publishReplacement();
   assert.equal(screen.render()('Text', ({ children }) => String(children).includes('were removed from this device')), undefined);
+});
+
+test('a lost Android reply offers one status check, hides transport errors and requires no new deletion', async () => {
+  for (const removeFirst of [false, true]) {
+    const screen = deletionScreen({ platform: 'android', profile: { id: 'reader', household_id: planHousehold } });
+    screen.render();
+    await screen.read();
+    if (removeFirst) screen.render()('Switch').onValueChange(true);
+    screen.confirm();
+    const broken = () => { throw new Error('Edge Function returned a non-2xx status code'); };
+    screen.setDeleteReply(() => {
+      screen.replies.push(broken);
+      return broken();
+    });
+    screen.render()('Button', removeFirst ? beforeDelete : 'Delete permanently').onPress();
+    await screen.mutation();
+    await screen.read();
+    const failed = screen.render();
+    assert.equal(failed('Screen').standalone, true);
+    assert.equal(failed('ErrorNotice'), undefined);
+    assert.ok(failed('Text', ({ children }) => String(children).includes('couldn’t confirm account deletion')));
+    assert.ok(failed('Button', 'Get help with deletion'));
+    assert.equal(failed('Field'), undefined);
+    (removeFirst ? screen.recoveryReplies : screen.replies).push(broken);
+    failed('Button', 'Check deletion status').onPress();
+    await screen.checkedStatus();
+    await screen.read();
+    const retry = screen.render();
+    assert.equal(retry('ErrorNotice').message, removeFirst
+      ? 'Device plan saving is still paused. Check deletion status again.'
+      : 'Mintea couldn’t verify the result. Check deletion status again.');
+    assert.equal(retry('ErrorNotice', (props) => Boolean(props.onRetry)), undefined);
+    retry('Button', 'Check deletion status').onPress();
+    await screen.checkedStatus();
+    await screen.read();
+    assert.equal(screen.render()('Button', 'Check deletion status'), undefined);
+    assert.equal(screen.render()('Field').value, '');
+    assert.equal(screen.writes.length, 1);
+  }
+});
+
+test('offline native deletion status tells the reader to reconnect and preserves any device-plan pause', async () => {
+  const wasOnline = onlineManager.isOnline();
+  const reconnectMessage = 'Connect to the internet to check your deletion status.';
+  try {
+    for (const platform of ['ios', 'android']) {
+      for (const removeFirst of [false, true]) {
+        onlineManager.setOnline(true);
+        const screen = deletionScreen({ platform, profile: { id: 'reader', household_id: planHousehold } });
+        screen.render();
+        await screen.read();
+        if (removeFirst) screen.render()('Switch').onValueChange(true);
+        screen.confirm();
+        screen.setDeleteReply(() => { throw new Error('Lost reply'); });
+        screen.render()('Button', removeFirst ? beforeDelete : 'Delete permanently').onPress();
+        await screen.mutation();
+        await screen.read();
+        const requests = screen.requests.length;
+
+        onlineManager.setOnline(false);
+        screen.render()('Button', 'Check deletion status').onPress();
+        await screen.checkedStatus();
+        assert.equal(screen.render()('ErrorNotice').message, reconnectMessage);
+        assert.equal(screen.requests.length, requests);
+        assert.deepEqual(screen.clearedGenerations, []);
+
+        onlineManager.setOnline(true);
+        screen.render()('Button', 'Check deletion status').onPress();
+        await screen.checkedStatus();
+        assert.equal(screen.render()('ErrorNotice'), undefined);
+        assert.equal(screen.render()('Button', 'Check deletion status'), undefined);
+        assert.deepEqual(screen.clearedGenerations, removeFirst ? ['reader'] : []);
+        assert.equal(screen.writes.length, 1);
+      }
+    }
+  } finally {
+    onlineManager.setOnline(wasOnline);
+  }
+});
+
+test('reopening a paused native deletion review while offline gives reconnect guidance immediately', async () => {
+  const wasOnline = onlineManager.isOnline();
+  try {
+    onlineManager.setOnline(false);
+    const screen = deletionScreen({ platform: 'android' });
+    screen.setRestorePause(async (publish) => publish(true));
+    screen.render();
+    await screen.read();
+    const paused = screen.render();
+    assert.equal(paused('ErrorNotice').message, 'Connect to the internet to check your deletion status.');
+    assert.ok(paused('Button', 'Check deletion status'));
+    assert.deepEqual(screen.requests, []);
+    assert.deepEqual(screen.clearedGenerations, []);
+  } finally {
+    onlineManager.setOnline(wasOnline);
+  }
+});
+
+test('web does not display private error details after an unconfirmed deletion', async () => {
+  const screen = deletionScreen();
+  screen.render();
+  await screen.read();
+  screen.confirm();
+  screen.setDeleteReply(() => { throw new Error('Unexpected input at private-fixture.invalid'); });
+  screen.render()('Button', 'Delete permanently').onPress();
+  await screen.mutation();
+  await screen.read();
+  assert.equal(screen.render()('ErrorNotice').message,
+    'Mintea couldn’t verify the result. Review your deletion status before trying again.');
+  assert.equal(screen.render()('Field').value, '');
+  assert.equal(screen.writes.length, 1);
 });
 
 test('a stalled deletion reply reports the local result and keeps account deletion unconfirmed', async (t) => {

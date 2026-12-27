@@ -36,10 +36,10 @@ import {
   SIGNED_IN_RESET_PREFIX,
   WEB_TASK_TTL_MS,
   authReturnFailureMessage,
-  authReturnPath,
   browserAuthReturnUrl,
   createAuthTask,
   matchesSignedInReset,
+  nativeAuthReturnUrl,
   normalizeInviteToken,
   readAuthIntent,
   readAuthReturn,
@@ -371,8 +371,6 @@ function prepareAuthRedirect(flow: AuthFlow, invite: string | null, task: Return
     : null;
   const inviteRecord = intent && JSON.stringify(intent);
   const emailRecord = JSON.stringify({ flow, attempt, sessionId: resetSessionId, expiresAt: Date.now() + AUTH_INTENT_TTL_MS });
-  const path = authReturnPath(flow, attempt);
-  const [route = '', search] = path.split('?');
   const redirectTo = Platform.OS === 'web'
     ? typeof window !== 'undefined'
       ? browserAuthReturnUrl(flow, attempt, window.location.origin, {
@@ -381,7 +379,8 @@ function prepareAuthRedirect(flow: AuthFlow, invite: string | null, task: Return
         previewOrigin: process.env.EXPO_PUBLIC_MINTEA_WEB_ORIGIN,
       })
       : null
-    : Linking.createURL(route, { queryParams: Object.fromEntries(new URLSearchParams(search)) });
+    : nativeAuthReturnUrl(flow, attempt, Linking.createURL,
+      Constants.executionEnvironment === 'storeClient' || Boolean(Constants.expoConfig?.hostUri));
   if (!redirectTo) throw new AuthActionError('Open the published Mintea site to continue signing in.');
   return { redirectTo, inviteRecord, emailRecord, taskIntent };
 }
@@ -877,6 +876,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       // A second tab may have already taken this verifier. Do not change
       // its in-flight reservation or send a request with an empty proof.
       if (!verifier) return null;
+      // Consume the verifier before sending the code. An interrupted response
+      // can follow a successful exchange, so never restore it for another try.
       if (!await sessionStorage.updateIfCurrent(authSessionKey, matches, [[NATIVE_VERIFIER_KEY, null], ...reservation],
         [[NATIVE_VERIFIER_KEY, verifier], ...expectations])) return null;
       return { verifier };
@@ -1006,7 +1007,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
 
     const info = readAuthReturn(url);
     if (info.flow === 'oauth') return;
+    const signedInReset = info.flow === 'recovery' && Boolean(info.attempt?.startsWith(SIGNED_IN_RESET_PREFIX));
     const linkSession = nativeLinkSession.current;
+    const start = boundary.snapshot();
     // Only a code bound to a verifier on this device may start a new session.
     // Accepting tokens supplied by another app could switch the active reader.
     return nativeReturns.run(null, (signal) => {
@@ -1017,19 +1020,27 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         async () => {
           if (await sessionStorage.getItem(NATIVE_OAUTH_KEY) || !queued()) return false;
           const taskEpoch = authTask.getEpoch();
-          const expected = link.kind === 'code' && !info.hasError && !info.hasTokens ? await sessionForReturn(client, info) : false;
-          if (!queued()) return false;
+          const expected = link.kind === 'code' && !info.hasError && !info.hasTokens
+            ? await sessionForReturn(client, info).catch<false>(() => false) : false;
+          const isCurrent = () => {
+            if (!queued()) return false;
+            const current = boundary.snapshot();
+            // Startup can publish the saved credential while a live return
+            // reads it. Keep the return only for that same verified login.
+            return current.scope === start.scope || (signedInReset && !start.session && expected !== false &&
+              !!expected.session && !!current.session && !current.recovering &&
+              matchesStoredSession(JSON.stringify(current.session), expected.session));
+          };
+          if (!isCurrent()) return false;
           if (link.kind !== 'code' || expected === false) {
             await finishLink(info, null, taskEpoch, expectedCallback);
             return false;
           }
-          const { scope } = boundary.snapshot();
-          const result = await exchangeStoredCode(link.code, expected.session,
-            () => active() && scope === boundary.snapshot().scope,
-            { requireRecovery: info.flow === 'recovery', emailRecord: expected.emailRecord, signal });
-          if (!active()) return false;
+          const result = await exchangeStoredCode(link.code, expected.session, isCurrent,
+            { requireRecovery: info.flow === 'recovery', emailRecord: expected.emailRecord, signal }).catch(() => null);
           const linked = result?.data.session ?? null;
           const current = boundary.snapshot();
+          if (!active() || (linked ? current.session?.access_token !== linked.access_token : !isCurrent())) return false;
           const recovering = current.recovering && current.session?.access_token === linked?.access_token;
           const flow = recovering ? 'recovery' : info.flow;
           const next = flow === 'recovery' && !recovering ? null : linked;
@@ -2097,7 +2108,14 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         if (!isCurrent()) throw new AuthActionError('Your sign-in changed. Try again.');
         await clearNativeOAuth();
         const credentials = { email: normalizeEmail(email), password };
-        const publish = (next: Session) => receiveSession.current?.('SIGNED_IN', next);
+        const publish = (next: Session) => {
+          if (Platform.OS !== 'web') {
+            setAuthReturn(null);
+            setLinkError(null);
+            setPasswordResetDraft('');
+          }
+          receiveSession.current?.('SIGNED_IN', next);
+        };
         const { data, error } = attempt ? await requestWebPasswordSignIn(credentials, attempt.isCurrent, publish, signal)
           : await requestNativePasswordSignIn(credentials, isCurrent, publish, signal);
         if (error) {

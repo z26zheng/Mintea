@@ -41,7 +41,7 @@ export function statementFileFormat(name: string): 'csv' | BankStatementFileForm
     if (extension === 'xml' || extension === 'camt') return 'camt';
     if (extension === 'csv' || extension === 'ofx' || extension === 'qfx' || extension === 'qbo') return extension;
   }
-  throw new Error('Choose a CSV, OFX, QFX, QBO or CAMT.053 bank statement file.');
+  throw new Error('Choose a CSV, OFX, QFX, QBO or CAMT.053 transaction file. Look for Download or Export transactions in your bank’s app or website.');
 }
 
 const windows1252 = '€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ';

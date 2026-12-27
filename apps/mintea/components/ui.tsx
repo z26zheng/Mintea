@@ -43,12 +43,15 @@ const AnimatedView = cssInterop(Animated.View, { className: 'style' });
 export function Screen({
   children,
   header,
+  standalone = false,
   scroll = false,
   className = '',
   maxWidth = '3xl',
 }: {
   children: ReactNode;
   header?: ReactNode;
+  /** Full-screen routes without the tab bar or workspace sidebar own all native insets. */
+  standalone?: boolean;
   scroll?: boolean | 'form';
   className?: string;
   maxWidth?: '3xl' | '5xl' | '6xl' | 'workspace';
@@ -77,11 +80,10 @@ export function Screen({
     <View className="flex-1">{children}</View>
   );
 
-  // The native workspace sidebar reserves the left inset. The content
-  // still owns the trailing window edge.
+  // The workspace already reserves the navigation insets for its children.
   return (
     <SafeAreaView
-      edges={Platform.OS === 'web' ? ['top'] : ['top', 'right']}
+      edges={Platform.OS === 'web' ? ['top'] : standalone ? ['top', 'right', 'bottom', 'left'] : ['top', 'right']}
       className={`flex-1 bg-ink-50 dark:bg-ink-950 ${className}`}
     >
       {/* Wide screens get a centred column; phones fill the width. */}

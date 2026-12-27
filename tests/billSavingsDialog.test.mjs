@@ -41,6 +41,7 @@ function dialog(latestPayment = { date: '2027-03-02', amountCents: 2_550 }, widt
     today: '2027-03-20', visible: true, onDraft: (draft) => { props.draft = draft; }, onClose: empty, onRetry: empty,
   };
   let cursor = 0;
+  let dialogOptions;
   const modules = {
     react: {
       useId, useRef: (current) => ({ current }),
@@ -65,7 +66,10 @@ function dialog(latestPayment = { date: '2027-03-02', amountCents: 2_550 }, widt
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@mintea/core': { ...budget, ...dates, ...money, ...savings, addBillDays, billScheduleDates, isCalendarBillCadence },
     '../lib/formKeyboard': keyboard,
-    './budget/BudgetDialog': { BudgetDialog: ({ children, title, visible }) => visible ? createElement('section', { 'aria-label': title }, children) : null },
+    './budget/BudgetDialog': { BudgetDialog: (options) => {
+      dialogOptions = options;
+      return options.visible ? createElement('section', { 'aria-label': options.title }, options.children) : null;
+    } },
     './BillProviderDirectory': { BillProviderDirectory: ({ kind }) => 'Official provider directory for ' + kind },
     './BillPrivateRequest': { BillPrivateRequest: ({ kind }) => 'Request template for ' + kind },
     './BillCancellationDialog': { BILL_CANCELLATION_CHANNELS: [{ label: 'Provider', steps: 'Check your billing settings.' }] },
@@ -91,7 +95,7 @@ function dialog(latestPayment = { date: '2027-03-02', amountCents: 2_550 }, widt
   new Function('require', 'exports', summary)(resolve, modules['./BillSheetSummary']);
   new Function('require', 'exports', outputText)(resolve, exports);
   return {
-    props, actions, focused,
+    props, actions, focused, get dialogOptions() { return dialogOptions; },
     render() {
       cursor = 0;
       actions.clear();
@@ -641,6 +645,7 @@ test('comparison leads with the negotiation guide and keeps optional concierge a
     screen.props.onConcierge = () => requests++;
     const initial = screen.render();
     assert.match(initial, /Fixture account 12345.*\$24\.00.*Monthly.*Next scheduled charge.*Mar 31, 2027.*Prepare to negotiate.*Optional concierge help.*Current terms.*Offer terms/s);
+    assert.equal(screen.dialogOptions.avoidAndroidKeyboard, true);
     const targetButton = initial.match(/<button class="([^"]+)" data-variant="ghost">Optional concierge help<\/button>/)?.[1];
     assert.match(targetButton, stacked ? /w-full/ : /flex-1/);
     screen.press('Optional concierge help');
@@ -649,6 +654,7 @@ test('comparison leads with the negotiation guide and keeps optional concierge a
 
     screen.press('Prepare to negotiate');
     assert.match(screen.render(), /Negotiation script.*Official provider directory for negotiate.*Request template for negotiate.*Optional concierge help/s);
+    assert.equal(screen.dialogOptions.avoidAndroidKeyboard, true);
     screen.press('Optional concierge help');
     assert.equal(requests, 2);
     assert.equal(screen.props.draft, undefined);

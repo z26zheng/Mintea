@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Linking, Platform, Pressable, Text, View } from 'react-native';
+import { Keyboard, Linking, Platform, Pressable, Text, View } from 'react-native';
 import {
   BILL_PROVIDER_GUIDE_GROUPS,
   billProviderGuide,
@@ -10,11 +10,13 @@ import {
 
 import { moveInlineRadio } from '../lib/choiceKeyboard';
 import { useTheme } from '../lib/theme';
+import { useInlineFocus } from '../lib/useInlineFocus';
 import { Button, DecorativeIcon, ErrorNotice, Field } from './ui';
 
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const strong = 'text-sm font-semibold text-ink-900 dark:text-ink-100 web:[overflow-wrap:anywhere]';
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500';
+const targetHeight = 'min-h-11 ios:min-h-[44px] android:min-h-[48px]';
 const pageSize = 6;
 
 export function PublicBillGuideLink({ providerId, kind }: { providerId: string; kind: AssistedBillKind }) {
@@ -29,7 +31,7 @@ export function PublicBillGuideLink({ providerId, kind }: { providerId: string; 
   return (
     <View className="min-w-0 max-w-full items-start gap-1">
       <Pressable accessibilityRole="link" accessibilityLabel={`Official help · ${guide.title}`}
-        className={`min-h-11 android:min-h-[48px] min-w-0 max-w-full flex-row items-center gap-[6px] rounded-lg px-[8px] py-[8px] ${focus}`}
+        className={`min-w-0 max-w-full flex-row items-center gap-[6px] rounded-lg px-[8px] py-[8px] ${targetHeight} ${focus}`}
         {...(Platform.OS === 'web' ? { href: guide.url, hrefAttrs: { target: '_blank', rel: 'noopener noreferrer' } } : { onPress: openGuide })}>
         <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-300 web:[overflow-wrap:anywhere]">{guide.title}</Text>
         <DecorativeIcon name="open-outline" size={16} color={colors.accent} />
@@ -46,24 +48,34 @@ export function BillProviderDirectory({ kind, fullWidth = false }: { kind: Assis
   const [group, setGroup] = useState<BillProviderGuideGroup>();
   const [selected, setSelected] = useState<string>();
   const [limit, setLimit] = useState(pageSize);
+  const resultFocus = useInlineFocus();
 
   const all = open ? searchBillProviderGuides(kind) : [];
   const groups = BILL_PROVIDER_GUIDE_GROUPS.filter(({ id }) => all.some((item) => item.group === id));
-  const matches = open ? searchBillProviderGuides(kind, search, group) : [];
+  const allMatches = open ? searchBillProviderGuides(kind, search) : [];
+  const matches = group ? allMatches.filter((entry) => entry.group === group) : allMatches;
   const visible = matches.slice(0, limit);
+  const outsideCategory = group && !matches.length ? allMatches[0] : undefined;
+  const nextGuide = matches[limit];
   const cancellation = kind === 'cancel';
 
   function selectGroup(next?: BillProviderGuideGroup) {
+    resultFocus.cancel();
     setGroup(next);
     setSelected(undefined);
     setLimit(pageSize);
   }
 
+  function focusResult(id: string) {
+    resultFocus.request(id);
+    if (Platform.OS !== 'web') Keyboard.dismiss();
+  }
+
   return (
     <View className={`gap-2 ${fullWidth ? 'w-full' : 'items-start'}`}>
       <Pressable accessibilityRole="button" aria-expanded={open} accessibilityState={{ expanded: open }}
-        className={`min-h-11 max-w-full flex-row items-center gap-2 rounded-xl border border-ink-200 px-3 py-2 dark:border-ink-800 ${focus}`}
-        onPress={() => setOpen(!open)}>
+        className={`max-w-full flex-row items-center gap-2 rounded-xl border border-ink-200 px-3 py-2 dark:border-ink-800 ${targetHeight} ${focus}`}
+        onPress={() => { resultFocus.cancel(); setOpen(!open); }}>
         <Text className={`min-w-0 ${fullWidth ? 'flex-1' : 'shrink'} ${strong}`}>{open ? 'Hide provider guides' : cancellation ? 'Find official cancellation guides' : 'Find official billing support'}</Text>
         <DecorativeIcon name={open ? 'chevron-up' : 'chevron-down'} size={16} color={colors.accent} />
       </Pressable>
@@ -72,22 +84,28 @@ export function BillProviderDirectory({ kind, fullWidth = false }: { kind: Assis
           <Text className={detail}>Choose the company or app store named on your receipt. These public guides cover US services.</Text>
           {!cancellation ? <Text className={detail}>Use official billing support to ask about your current price and available plans.</Text> : null}
           <Field label="Search billers" inputMode="search" value={search} autoCorrect={false} autoCapitalize="none" maxLength={100}
-            onChangeText={(text) => { setSearch(text); setSelected(undefined); setLimit(pageSize); }} />
+            onChangeText={(text) => {
+              resultFocus.cancel();
+              setSearch(text);
+              setSelected(undefined);
+              setLimit(pageSize);
+            }} />
           <View accessibilityRole="radiogroup" accessibilityLabel="Provider category" className="flex-row flex-wrap gap-2"
             {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
             {[{ id: undefined, label: 'All categories' }, ...groups].map(({ id, label }) => (
               <Pressable key={id ?? 'all'} accessibilityRole="radio" aria-checked={id === group} accessibilityState={{ checked: id === group }}
                 tabIndex={Platform.OS === 'web' ? (id === group ? 0 : -1) : undefined}
-                className={`min-h-11 max-w-full justify-center rounded-lg border px-3 py-2 ${focus} ${id === group
+                className={`max-w-full justify-center rounded-lg border px-3 py-2 ${targetHeight} ${focus} ${id === group
                   ? 'border-mint-500 bg-mint-50 dark:bg-mint-950' : 'border-ink-200 dark:border-ink-800'}`}
                 onPress={() => selectGroup(id)}>
                 <Text className={strong}>{label}</Text>
               </Pressable>
             ))}
           </View>
-          {search.trim() ? (
+          {matches.length && (search.trim() || limit > pageSize) ? (
             <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>
-              {matches.length} {matches.length === 1 ? 'biller' : 'billers'} found
+              {matches.length} {matches.length === 1 ? 'biller' : 'billers'} found.
+              {nextGuide ? ` Showing the first ${visible.length}.` : null}
             </Text>
           ) : null}
           {groups.map(({ id, label }) => {
@@ -98,8 +116,9 @@ export function BillProviderDirectory({ kind, fullWidth = false }: { kind: Assis
                 <Text accessibilityRole="header" aria-level={3} className={strong}>{label}</Text>
                 {entries.map((entry) => (
                   <View key={entry.id} className="gap-1 rounded-xl border border-ink-200 dark:border-ink-800">
-                    <Pressable accessibilityRole="button" aria-expanded={selected === entry.id} accessibilityState={{ expanded: selected === entry.id }}
-                      className={`min-h-11 flex-row items-center gap-2 rounded-xl px-3 ${focus}`}
+                    <Pressable ref={resultFocus.target(entry.id)} accessibilityRole="button" aria-expanded={selected === entry.id}
+                      accessibilityState={{ expanded: selected === entry.id }}
+                      className={`flex-row items-center gap-2 rounded-xl px-3 ${targetHeight} ${focus}`}
                       onPress={() => setSelected(selected === entry.id ? undefined : entry.id)}>
                       <Text className={`min-w-0 flex-1 ${strong}`}>{entry.name}</Text>
                       <DecorativeIcon name={selected === entry.id ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textMuted} />
@@ -115,8 +134,23 @@ export function BillProviderDirectory({ kind, fullWidth = false }: { kind: Assis
               </View>
             );
           })}
-          {!matches.length ? <Text className={detail}>No verified guide found. Use the help center named on your bill or in the billing app store.</Text> : null}
-          {matches.length > limit ? <Button label="Show more guides" variant="secondary" className="self-start" onPress={() => setLimit(limit + pageSize)} /> : null}
+          {!matches.length ? (
+            <View className="items-start gap-2">
+              <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>{outsideCategory
+                ? 'No guides in this category. There are matching guides in other categories.'
+                : cancellation
+                  ? 'No verified guide found. Use the provider’s official help center or the app store that billed you.'
+                  : 'No verified guide found. Look for billing or retention support in the provider’s official app or website.'}</Text>
+              {outsideCategory ? <Button label="Search all categories" variant="secondary" onPress={() => {
+                selectGroup();
+                focusResult(outsideCategory.id);
+              }} /> : null}
+            </View>
+          ) : null}
+          {nextGuide ? <Button label="Show more guides" variant="secondary" className="self-start" onPress={() => {
+            focusResult(nextGuide.id);
+            setLimit(limit + pageSize);
+          }} /> : null}
         </View>
       ) : null}
     </View>

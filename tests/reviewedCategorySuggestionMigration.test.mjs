@@ -175,6 +175,24 @@ test('reviewed purchase suggestions bind private scope, exact corrections, and c
       assert.equal((await rows(db, 'select category_id from transactions where id = $1', [target]))[0].category_id, alternate);
     });
 
+    await t.test('a reviewed group removal preserves categories and requires fresh suggestion consent', async () => {
+      const destination = id(22);
+      await db.query("insert into category_groups (id,household_id,name,type) values ($1,$2,'Other purchases','expense')",
+        [destination, household]);
+      const [before] = await read();
+      const remove = () => rows(db, 'select delete_reviewed_category_group($1,$2,$3,$4,$5) as moved',
+        [group, destination, 'Daily purchases', 'expense', 2]);
+      await asReader(db, outside, () => assert.rejects(remove(), /Group not found/));
+      assert.deepEqual(await asReader(db, owner, remove), [{ moved: 2 }]);
+      assert.deepEqual(await rows(db, 'select group_id from categories where id = $1', [category]), [{ group_id: destination }]);
+      assert.equal((await rows(db, 'select category_id from transactions where id = $1', [target]))[0].category_id, alternate);
+      await assert.rejects(apply(before), { code: '40001', message: /category suggestion changed/ });
+      const [after] = await read();
+      assert.equal(after.category_id, before.category_id);
+      assert.equal(after.correction_count, before.correction_count);
+      assert.notEqual(after.review_stamp, before.review_stamp);
+    });
+
     await t.test('saves only the reviewed category and does not train on acceptance or Undo', async () => {
       const [review] = await read();
       const patch = acceptPatch(review);

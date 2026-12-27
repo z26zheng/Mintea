@@ -83,7 +83,7 @@ export function BillCancellationDialog({
   return (
     <BillDialog title={guidanceOnly ? 'Find cancellation steps' : recordedDate ? 'Cancellation recorded'
       : recovery ? 'Check cancellation status' : recording ? 'Record cancellation' : 'Cancellation options'}
-      onClose={onClose} visible={visible} busy={busy || checking} focusKey={recordedDate ?? recovery}>
+      onClose={onClose} visible={visible} busy={busy || checking} focusKey={recordedDate ?? recovery} avoidAndroidKeyboard>
       {showSummary ? guidanceOnly ? (
         <View className="gap-1.5 rounded-2xl bg-ink-50 p-4 dark:bg-ink-800">
           <Text accessibilityRole="header" aria-level={3}

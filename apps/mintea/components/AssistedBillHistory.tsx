@@ -632,7 +632,7 @@ export function AssistedBillHistory({ initialId, initialFollowUp = false, close,
     <BudgetDialog title={action ? decisionTitles[action] : item
       ? item.kind === 'cancel' ? 'Cancellation request' : 'Negotiation request' : listTitle}
       close={close} busy={updating} visible={visible} focusKey={action ?? item?.id ?? (onlyFollowUp ? 'follow-up' : 'list')}
-      focusTarget={!selectedId && returnId ? requestRow : undefined}>
+      focusTarget={!selectedId && returnId ? requestRow : undefined} avoidAndroidKeyboard>
       {(!selectedId && history.isPending) || (unlisted && detailQuery.isPending) ? <Loading label="Loading private bill requests…" /> : null}
       {(history.isError || history.isPaused) && !unlisted ? <ErrorNotice message={requestsUnavailable} onRetry={() => void history.refetch()} /> : null}
       {detailError ? <ErrorNotice message={requestUnavailable} onRetry={() => void detailQuery.refetch()} /> : null}

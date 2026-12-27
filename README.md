@@ -20,8 +20,8 @@ and JSON exports are included in the development branch.
 
 ## What the development candidate includes
 
-The current development candidate requires schema contract `20261225213500`
-after 251 migrations and the matching Edge revision before publication.
+The current development candidate requires schema contract `20261227010000`
+after 283 migrations and the matching Edge revision before publication.
 The [Activity search migration](supabase/migrations/20261225060000_find_activity_by_words.sql)
 uses PostgreSQL 17's built-in Unicode support. Hosted verification,
 physical-device checks and signed store distribution are pending.
@@ -150,8 +150,9 @@ Check [email delivery](#transactional-email) for your test inbox. Restart Expo
 after changing the local settings, and open confirmation and recovery links
 in the same browser profile and origin that started the request.
 
-Without the public Supabase settings, `npm run web` opens the welcome screen
-and an interactive demo with fictional records.
+Without the public Supabase settings, `npm run web` offers an interactive demo
+with fictional records on the developer setup screen. For the full web homepage,
+[serve the exported demo](#try-the-web-demo-locally).
 
 ### 5. Deploy the Edge Functions
 
@@ -504,6 +505,30 @@ and `MINTEA_APP_URL` in Edge Functions to the same approved HTTPS origin. For
 an independent deployment, set these values to that deployment's origin.
 Check sign-in, password recovery, email change, Family invitations and
 email links on that domain before promotion. [Release procedure](docs/RELEASE.md)
+
+## Try the web demo locally
+
+Download `web-dist` from a trusted Mintea pull request's **Typecheck and build
+web** CI job. Extract the artifact, then point the script at the directory that
+contains `index.html`, `_expo` and `static`. With Node 22.15 or later, the
+downloaded build can run without installing npm dependencies.
+
+```sh
+node scripts/serve-web-demo.mjs /path/to/extracted/web-dist
+```
+
+To build the demo yourself, start in your development worktree with the
+workspace dependencies installed.
+
+```sh
+sh scripts/build-web-demo.sh
+node scripts/serve-web-demo.mjs
+```
+
+Open the printed loopback URL for the homepage, or add `/preview` for the
+interactive sample. `/help`, `/privacy` and `/delete-account` also open directly.
+The demo uses fictional records and the purchase planner keeps inputs in the
+open page. Stop the server with Ctrl+C.
 
 ## Commands
 

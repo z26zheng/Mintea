@@ -75,7 +75,7 @@ export type AuthFlow = 'signup' | 'oauth' | 'recovery';
 
 export function authReturnFailureMessage(flow: AuthFlow | null): string {
   return flow === 'oauth' ? 'You can return to sign in and try Google again.'
-    : 'This link has expired, was already used, or was opened on a different device.';
+    : 'Mintea couldn’t finish opening this link. It may have expired, been used already, or been opened on another device.';
 }
 
 /** The reset screen can reuse a valid sign-in email without putting it in a URL. */
@@ -525,6 +525,17 @@ export function browserAuthReturnUrl(flow: AuthFlow, attempt: string, webOrigin:
   // PKCE and local continuation data belong to the browser that initiated
   // the request. Each approved hosted origin finishes its own attempts.
   return origin ? `${origin}${authReturnPath(flow, attempt)}` : null;
+}
+
+export function nativeAuthReturnUrl(
+  flow: AuthFlow, attempt: string, createURL: typeof import('expo-linking').createURL, usesDevelopmentHost: boolean,
+): string {
+  const [route = '', search] = authReturnPath(flow, attempt).split('?');
+  // Keep the separator for Expo's development host. For a standalone app,
+  // omitting it produces mintea://auth/callback or mintea://reset-password.
+  return createURL(usesDevelopmentHost ? route : route.slice(1), {
+    queryParams: Object.fromEntries(new URLSearchParams(search)),
+  });
 }
 
 const authResponseParameters = [

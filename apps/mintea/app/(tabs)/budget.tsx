@@ -48,6 +48,7 @@ import { useBreakpoint } from '../../lib/breakpoints';
 import { stageBudgetPurchase } from '../../lib/budgetPurchaseHandoff';
 import { decimalFormAmount, formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { HouseholdCalendar, useRequireHouseholdCalendar, type Calendar } from '../../lib/householdCalendar';
+import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { withRequestDeadline } from '../../lib/requestDeadline';
 import { useTheme } from '../../lib/theme';
 import { reportingProfileRefresh, useReportingDate } from '../../lib/useReportingDate';
@@ -130,7 +131,7 @@ function BudgetCalendar() {
 
 function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Calendar }) {
   const requireCalendar = useRequireHouseholdCalendar();
-  const { client, session, mfaStatus, credentialScope, isCurrentSession } = useAuth();
+  const { client, session, sessionScope, mfaStatus, credentialScope, isCurrentSession } = useAuth();
   const focused = useIsFocused();
   const online = useSyncExternalStore(subscribeOnline, readOnline, readOnline);
   const queryClient = useQueryClient();
@@ -186,6 +187,9 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   const categoryLimitTrigger = useRef<View>(null);
   const savingsTrigger = useRef<View>(null);
   const outsideTrigger = useRef<View>(null);
+  const retrySpendingTrigger = useRef<View>(null);
+  const retrySpendingScope = useRef<object | null>(null);
+  const [retrySpendingFocus, setRetrySpendingFocus] = useState<object | null>(null);
   const budgetHeading = useRef<Text>(null);
   const scroll = useRef<ScrollView>(null);
   const scrollContent = useRef<View>(null);
@@ -674,6 +678,34 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
       recoveryPlanIsCurrent();
   }, [isCurrentSession, profile.data.timezone, queryClient, recoveryPlanIsCurrent, recoveryScope, requireCalendar,
     spending.error, spendingKey, today]);
+  // A retry can remove its focused button while React Query checks spending.
+  useLayoutEffect(() => {
+    retrySpendingScope.current = targetAccessReady ? {} : null;
+    return () => { retrySpendingScope.current = null; };
+  }, [month, savingsScope, sessionScope, targetAccessReady, today]);
+  useLayoutEffect(() => {
+    if (!retrySpendingFocus) return;
+    if (retrySpendingFocus !== retrySpendingScope.current || spendingAccessFailed || !isCurrentSession()) {
+      setRetrySpendingFocus(null);
+      return;
+    }
+    if (spending.isFetching || (spending.isPending && !spending.isPaused)) return;
+    setRetrySpendingFocus(null);
+    focusReturnedControl({ opener: retrySpendingTrigger.current, fallback: () => budgetHeading.current }, document);
+  }, [isCurrentSession, retrySpendingFocus, spending.isFetching, spending.isPaused, spending.isPending, spendingAccessFailed]);
+
+  async function retrySpending() {
+    if (!canOpenPlanWithoutSpending()) return;
+    const scope = retrySpendingScope.current;
+    const opener = retrySpendingTrigger.current;
+    const restoreFocus = opener !== null && Platform.OS === 'web' && typeof document !== 'undefined' &&
+      (opener as unknown) === document.activeElement;
+    await spending.refetch({ cancelRefetch: false });
+    if (scope && restoreFocus && scope === retrySpendingScope.current && isCurrentSession()) {
+      setRetrySpendingFocus(scope);
+    }
+  }
+
   const checkingStarter = openingStarter && online && budgetReads.some((read) => !read.isPaused && (read.isPending || read.isFetching));
   useEffect(() => {
     if (!openingOverview || !focused || !calendarReady || budgetBusy || checkingStarter) return;
@@ -829,8 +861,8 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
                         onPress={() => { if (canOpenPlanWithoutSpending()) addLimit(); }} /> : null}
                     </>
                   ) : null}
-                  <Button label="Retry spending" variant="ghost" disabled={budgetBusy}
-                    onPress={() => { if (canOpenPlanWithoutSpending()) void spending.refetch(); }} />
+                  <Button ref={retrySpendingTrigger} label="Retry spending" variant="ghost" disabled={budgetBusy}
+                    onPress={() => { void retrySpending(); }} />
                 </View>
               </Card>
             </>

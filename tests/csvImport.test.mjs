@@ -1991,6 +1991,42 @@ test('a detailed Rocket Money file keeps incomplete rows separate even when only
   assert.deepEqual(blocked.unassignedProblems, selected.unassignedProblems);
 });
 
+test('verified Rocket Money rows keep normal validation and never use ambiguous source evidence', () => {
+  const header = 'Date,Original Date,Account Type,Account Name,Account Number,Institution Name,Name,Amount,Description,Currency,Status,Split Of,Hidden,Category';
+  const complete = '12/16/2026,12/14/2026,checking,Checking,9981,Harbor Bank,Market,19.27,MARKET,USD,Posted,,,Groceries';
+  const eligible = '12/17/2026,12/15/2026,checking,Checking,9981,,Refund,-4.70,REFUND,USD,Posted,,,';
+  const grid = parseCsv([
+    header, complete, eligible,
+    eligible.replace(',USD,', ',CAD,'),
+    eligible.replace(',Posted,', ',Pending,'),
+    eligible.replace(',Posted,,,', ',Posted,parent,,'),
+    eligible.replace(',Posted,,,', ',Posted,,true,'),
+    eligible + 'Transfer',
+    eligible.replace('checking,Checking,', 'credit,Checking,'),
+    eligible.replace('checking,Checking,', 'checking,Other,'),
+    eligible.replace('Checking,9981,', ',9981,'),
+    complete.replace('Harbor Bank', 'Maple Bank').replace('9981', '9920'),
+  ].join('\n'));
+  const columns = detectColumns(grid[0]);
+  const { groups } = csvSourceAccounts(grid, columns);
+  const options = { currency: 'USD', amountSign: 'positive-outflow', requireSourceAccount: true };
+  const scoped = { ...options, sourceAccountValue: groups[0].value };
+  const review = buildImportRows(grid, columns, { ...scoped, confirmedRocketLines: new Set() });
+  assert.deepEqual(review.rows.map(({ line }) => line), [2]);
+  assert.deepEqual(review.recoverableUnassignedRows, [{ line: 3, date: '2026-12-17', amountCents: 470,
+    description: 'Refund', originalDescription: 'REFUND' }]);
+  const confirmed = buildImportRows(grid, columns, { ...scoped, confirmedRocketLines: new Set([3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) });
+  assert.deepEqual(confirmed.rows.map(({ line }) => line), [2, 3]);
+  assert.deepEqual(confirmed.sourceScope, { selected: 2, unassigned: 8, otherAccounts: 1 });
+  assert.deepEqual(confirmed.unassignedProblems.map(({ line }) => line), [4, 5, 6, 7, 8, 9, 10, 11]);
+  const sameEnding = [...grid, complete.split(',').map((cell) => cell === 'Harbor Bank' ? 'Maple Bank' : cell)];
+  const ambiguous = buildImportRows(sameEnding, columns, { ...scoped, confirmedRocketLines: new Set([3]) });
+  assert.equal(ambiguous.recoverableUnassignedRows, undefined);
+  assert.deepEqual(ambiguous.rows.map(({ line }) => line), [2]);
+  const noCompleteSource = [grid[0], grid[2]];
+  assert.deepEqual(buildImportRows(noCompleteSource, columns, { ...scoped, confirmedRocketLines: new Set([2]) }).rows, []);
+});
+
 test('detailed Rocket Money account aliases split reused numbers and exclude missing details', () => {
   for (const institution of ['Institution', 'Bank Name']) {
     const grid = parseCsv([
@@ -2308,6 +2344,32 @@ test('bank statements default to the posted date when both transaction and post 
   ]);
   const withReviewedDateColumn = buildImportRows(grid, { ...columns, date: 0 }, { currency: 'USD', amountSign: 'positive-inflow' });
   assert.equal(withReviewedDateColumn.rows[0].date, '2026-12-19');
+});
+
+test('statement posting timestamps preserve the calendar date and keep pending rows out of totals', () => {
+  const file = [
+    'Statement period: 2026-07-01 to 2026-08-31',
+    'Transaction Date,Posted Date,Description,Amount,Currency,Status',
+    '2026-07-30,2026-07-31T23:45:00-07:00,Fixture kiosk,-12.30,USD,Posted',
+    '2026-07-31,2026-08-01 00:15:00.12+02:00,Fixture refund,6.00,USD,Posted',
+    '2026-08-01T10:11:12Z,,Fixture authorization,-500.00,USD,Pending',
+  ].join('\n');
+  const { grid, lines, headerLine } = parseTransactionCsvForReview(file);
+  assert.equal(headerLine, 2);
+  const result = buildImportRows(grid, detectColumns(grid[0]), { lines, currency: 'USD', amountSign: 'positive-inflow' });
+  assert.equal(result.dateOrder, 'iso');
+  assert.equal(result.dateOrderAssumed, false);
+  assert.deepEqual(result.rows.map(({ line, date, amountCents }) => [line, date, amountCents]), [
+    [3, '2026-07-31', -1230], [4, '2026-08-01', 600],
+  ]);
+  assert.deepEqual(sumImportAmounts(result.rows), { inflow: 600n, outflow: 1230n, net: -630n });
+  assert.deepEqual(result.problems.map(({ line }) => line), [5]);
+  assert.match(result.problems[0].reason, /Pending transaction/);
+
+  for (const timestamp of ['2026-02-30T13:00:00Z', '2026-07-31T24:00:00Z', '2026-07-31T13:00:00+14:01',
+    '2026-07-31T13:00:00Z trailing text', '07/31/2026 13:00:00']) {
+    assert.equal(parseCsvDate(timestamp, 'mdy'), null, timestamp);
+  }
 });
 
 test('card numbers printed in bank exports separate cards before any rows can import', () => {

@@ -193,6 +193,7 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
       buttons.clear();
       fields.clear();
       const markup = renderToStaticMarkup(createElement(exports[exportName], props));
+      browser?.commit?.();
       for (const { slot } of scheduled) layouts.get(slot)?.cleanup?.();
       for (const { slot, effect, deps } of scheduled.splice(0)) layouts.set(slot, { cleanup: effect(), deps });
       return markup;
@@ -3320,12 +3321,14 @@ test('the first paid date sets the estimate and renewal review is opt-in on new 
   const saves = [];
   const toggle = 'Flag upcoming renewals in Bills';
   let compact = false;
+  let modal;
   let view;
   view = budgetView('BillEditor', {
     '@mintea/core': { isCalendarBillCadence, isValidIsoDate, parseMoney, previewBillSchedule,
       SUBSCRIPTION_REVIEW_DAYS, formatMoney, formatCompactDate, formatFullDate, formatMonthLabel },
     '../lib/formKeyboard': frenchKeyboard,
-    './AccountPicker': { AccountPicker: empty }, './budget/BudgetDialog': { BudgetDialog: pass },
+    './AccountPicker': { AccountPicker: empty },
+    './budget/BudgetDialog': { BudgetDialog: (props) => { modal = props; return props.children; } },
     './BillDateInput': { BillDateInput: (props) => { view.fields.set(props.label, props); return null; } },
     './RecurringBills': { useCompactBillRows: () => compact, BILL_CADENCE_LABELS: { monthly: 'Monthly', weekly: 'Weekly', once: 'One time' } },
     './ui': { Button: ({ label, onPress, disabled }) => { view.buttons.set(label, { onPress, disabled }); return label; },
@@ -3335,6 +3338,7 @@ test('the first paid date sets the estimate and renewal review is opt-in on new 
     cadence: 'weekly', anchor_date: '2027-01-01', account_id: null, source_payment_id: null, evidence_ids: [], state: 'tracked' };
   const props = { initial, creating: true, accounts: [], today: '2026-12-21', visible: true, onSave: (draft) => saves.push(draft) };
   assert.match(view.render(props), /free trial.*12 months from the first scheduled charge.*\$529\.47.*53 scheduled charges.*January 1, 2027 – December 31, 2027/);
+  assert.equal(modal.avoidAndroidKeyboard, true);
   assert.match(view.render(props), /Bills flags your next unpaid charge for review when it’s due within 14 days/);
   assert.equal(view.fields.get('Subscription name').placeholder, 'Music or streaming');
   compact = true;
@@ -4408,7 +4412,8 @@ test('Budget plan controls keep their visible actions on compact screens and ada
   assert.equal(buttons.get('Tag plans')['aria-pressed'], true);
 });
 
-function categoryPlanView({ compact = false, params = {}, deleteBudgetPlan = () => assert.fail('unexpected budget limit removal') } = {}) {
+function categoryPlanView({ compact = false, params = {}, webFocus = false,
+  deleteBudgetPlan = () => assert.fail('unexpected budget limit removal') } = {}) {
   const grocery = { id: 'groceries', name: 'Groceries' };
   const excluded = { id: 'excluded', name: 'Excluded', exclude_from_budget: true };
   const group = { id: 'group', household_id: 'home', type: 'expense', name: 'Everyday' };
@@ -4434,6 +4439,35 @@ function categoryPlanView({ compact = false, params = {}, deleteBudgetPlan = () 
   let categoryPicker;
   const scrolls = [];
   const focus = [];
+  const webControls = new Map();
+  const renderedControls = new Set();
+  const document = { body: {}, visibilityState: 'visible', querySelectorAll: () => [] };
+  document.activeElement = document.body;
+  class WebControl {
+    ownerDocument = document;
+    isConnected = true;
+    closest() { return null; }
+    getClientRects() { return [{}]; }
+    focus() { document.activeElement = this; }
+    scrollIntoView() {}
+  }
+  document.defaultView = { HTMLElement: WebControl, getComputedStyle: () => ({ visibility: 'visible' }) };
+  function mountWebControl(label, ref) {
+    const existing = webControls.get(label);
+    const control = existing?.isConnected ? existing : new WebControl();
+    webControls.set(label, control);
+    renderedControls.add(control);
+    if (ref) ref.current = control;
+  }
+  const browser = webFocus ? { document, commit() {
+    for (const control of webControls.values()) {
+      if (!renderedControls.has(control)) {
+        control.isConnected = false;
+        if (document.activeElement === control) document.activeElement = document.body;
+      }
+    }
+    renderedControls.clear();
+  } } : undefined;
   const view = budgetView('budget', {
     ...Object.fromEntries(editors.map((name) => [`../../components/budget/${name}`, {}])),
     '@mintea/core': {
@@ -4456,7 +4490,8 @@ function categoryPlanView({ compact = false, params = {}, deleteBudgetPlan = () 
     'react-native': {
       AccessibilityInfo: { sendAccessibilityEvent: (node, action) => focus.push([node, action]) },
       Text: ({ ref, children }) => {
-        if (ref) ref.current = children;
+        if (webFocus && children === 'Budget') mountWebControl(children, ref);
+        else if (ref) ref.current = children;
         return children;
       },
       View: ({ onLayout, children }) => {
@@ -4522,6 +4557,7 @@ function categoryPlanView({ compact = false, params = {}, deleteBudgetPlan = () 
     '../../components/AppNavigation': { ProfileShortcut: empty },
     '../../components/ui': {
       Button: ({ label, accessibilityLabel, onPress, disabled, ref }) => {
+        if (webFocus && label === 'Retry spending') mountWebControl(label, ref);
         view.buttons.set(accessibilityLabel ?? label, { onPress, disabled, ref }); return label;
       }, Card: pass,
       ErrorNotice: ({ message }) => message,
@@ -4529,8 +4565,8 @@ function categoryPlanView({ compact = false, params = {}, deleteBudgetPlan = () 
       Money: ({ cents }) => formatMoney(cents), PageHeader: empty, SegmentedControl: empty, Skeleton: empty,
       Field: (props) => { view.fields.set(props.label, props); return props.label; },
     },
-  }, 'default', '../apps/mintea/app/(tabs)/');
-  return { ...view, group, excluded, queries, scrolls, focus, toolbar: () => toolbar, tools: () => tools,
+  }, 'default', '../apps/mintea/app/(tabs)/', browser);
+  return { ...view, group, excluded, queries, scrolls, focus, document, webControls, toolbar: () => toolbar, tools: () => tools,
     summary: () => summary, capEditor: () => capEditor, categoryPicker: () => categoryPicker,
     setOffline: () => { online = false; },
     setCalendarReady: (value) => { calendarReady = value; },
@@ -4581,6 +4617,74 @@ test('first Budget limits remain available when only posted spending fails', () 
     assert.equal(view.summary().starter, true);
     assert.equal(view.buttons.has('Retry spending'), false);
   }
+});
+
+test('retrying posted spending restores keyboard focus after failure and success', async () => {
+  const view = categoryPlanView({ webFocus: true });
+  const { spending } = view.queries;
+  for (const query of Object.values(view.queries)) Object.assign(query, { dataUpdatedAt: 1, isFetchedAfterMount: true });
+  function fail() {
+    Object.assign(spending, { isPending: false, isFetching: false, isError: true, isSuccess: false, error: new Error('Activity failed') });
+  }
+  fail();
+  let complete;
+  spending.refetch = () => {
+    Object.assign(spending, { isFetching: true, isPending: true, isError: false, error: null });
+    return new Promise((resolve) => { complete = () => resolve(spending); });
+  };
+
+  view.render();
+  view.webControls.get('Retry spending').focus();
+  view.buttons.get('Retry spending').onPress();
+  assert.doesNotMatch(view.render(), /Net posted|Calculation/);
+  fail();
+  complete();
+  await Promise.resolve();
+  assert.match(view.render(), /Retry spending/);
+  assert.equal(view.document.activeElement, view.webControls.get('Retry spending'));
+
+  view.buttons.get('Retry spending').onPress();
+  view.render();
+  Object.assign(spending, { isFetching: false, isPending: false, isSuccess: true,
+    data: { rows: [categoryActivity('groceries', 'Groceries', [3200])], truncated: false } });
+  complete();
+  await Promise.resolve();
+  assert.match(view.render(), /Net posted \$32\.00/);
+  assert.equal(view.document.activeElement, view.webControls.get('Budget'));
+
+  fail();
+  view.render();
+  view.webControls.get('Retry spending').focus();
+  view.buttons.get('Retry spending').onPress();
+  view.render();
+  view.webControls.get('Budget').focus();
+  fail();
+  complete();
+  await Promise.resolve();
+  view.render();
+  assert.equal(view.document.activeElement, view.webControls.get('Budget'));
+
+  view.webControls.get('Retry spending').focus();
+  view.buttons.get('Retry spending').onPress();
+  view.render();
+  view.setCalendarReady(false);
+  view.render();
+  view.setCalendarReady(true);
+  fail();
+  complete();
+  await Promise.resolve();
+  assert.match(view.render(), /Retry spending/);
+  assert.equal(view.document.activeElement, view.document.body);
+
+  view.webControls.get('Retry spending').focus();
+  view.buttons.get('Retry spending').onPress();
+  view.render();
+  fail();
+  spending.error = Object.assign(new Error('Permission denied'), { code: '42501' });
+  complete();
+  await Promise.resolve();
+  assert.doesNotMatch(view.render(), /Retry spending|Net posted|Calculation/);
+  assert.equal(view.document.activeElement, view.document.body);
 });
 
 test('saving the first cap keeps it editable while the spending read still fails', () => {

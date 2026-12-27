@@ -250,7 +250,7 @@ export function SubscriptionRateReviewDialog({ billId, plan, householdId, userId
     }
   }
 
-  return <BillDialog title={review ? 'Review confirmed rate' : 'Track a confirmed rate'} visible={canUse} busy={working}
+  return <BillDialog title={review ? 'Review confirmed rate' : 'Track a confirmed rate'} visible={canUse} busy={working} avoidAndroidKeyboard
     focusKey={choosing ? 'charges' : removing ? 'remove' : feedback || 'rate'}
     onClose={() => { if (!operation.current) close(); }}>
     {plan ? <Text accessibilityRole="header" aria-level={3} className="text-base font-semibold text-ink-950 dark:text-ink-50">{plan.name}</Text> : null}

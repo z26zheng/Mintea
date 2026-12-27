@@ -172,7 +172,13 @@ closing cash. A same-day bill can clear before the deposit arrives.
 
 - **Monthly cash flow.** Test a 3-, 6-, or 12-month USD scenario against a
   recent baseline or amounts you enter. The recent baseline needs three
-  completed months with usable posted activity. A one-time cost retains the
+  completed months with usable posted activity. For a quick plan, enter a
+  name, income and spending. **Next** from the name focuses income.
+  Choose **Add monthly changes or a one-time cost** for more detail.
+  **Hide adjustments** keeps the signed monthly changes, cost and cost
+  month visible in the summary. Fix invalid amounts and dates before
+  closing the editor. Reopening a saved plan with changes shows its inputs.
+  A one-time cost retains the
   calendar month you choose. Older relative costs keep their behavior until
   edited. Keep up to five named scenarios and compare two over shared dates.
   Open a month for income, spending, costs, and net cash flow. Local scenarios

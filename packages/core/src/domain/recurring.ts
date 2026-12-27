@@ -180,6 +180,12 @@ export function genericPayee(value: string): boolean {
   );
 }
 
+function isProviderTransfer(category: RecurringHistoryRow['plaid_category']) {
+  return typeof category === 'object' && category !== null && !Array.isArray(category) &&
+    (category.primary === 'TRANSFER_IN' || category.primary === 'TRANSFER_OUT' ||
+      category.detailed === 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT');
+}
+
 export function detectRecurringBills(
   rows: RecurringHistoryRow[],
   reference: RecurringReferenceData,
@@ -201,7 +207,7 @@ export function detectRecurringBills(
     const currency = row.currency.trim().toUpperCase();
     if (
       !account || row.deleted_at || row.is_hidden ||
-      row.is_pending || row.parent_id || row.has_splits || row.transfer_pair_id ||
+      row.is_pending || row.parent_id || row.has_splits || row.transfer_pair_id || isProviderTransfer(row.plaid_category) ||
       row.amount_cents >= 0 || !Number.isSafeInteger(row.amount_cents) || row.date > today ||
       !/^[A-Z]{3}$/.test(currency) || !Number.isFinite(calendarDay) ||
       (row.category_id && categoryType !== 'expense') || seen.has(row.id)
@@ -592,7 +598,7 @@ function matchesRatePayee(plan: BillPlanRow, debit: LedgerBillPayment, payments:
   if (!debit.payee || plan.cancellation_payee_key === debit.payee) return true;
   return plan.evidence_ids.some((id) => {
     const prior = payments.get(id);
-    return prior && !prior.splitParent && prior.accountId === debit.accountId && prior.date < debit.date &&
+    return prior && !prior.splitParent && !prior.providerTransfer && prior.accountId === debit.accountId && prior.date < debit.date &&
       isInBillCurrency(prior, plan.currency) && prior.payee === debit.payee;
   });
 }
@@ -856,10 +862,7 @@ export function collectBillPayments(
     const merchant = row.merchant_id ? merchants.get(row.merchant_id) : undefined;
     const name = normalizePayee(merchant || row.original_description?.trim() || row.description);
     if (!name || genericPayee(name)) return [];
-    const category = row.plaid_category;
-    const providerTransfer = category && typeof category === 'object' && !Array.isArray(category) &&
-      (category.primary === 'TRANSFER_IN' || category.primary === 'TRANSFER_OUT' ||
-        category.detailed === 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT');
+    const providerTransfer = isProviderTransfer(row.plaid_category);
     return [{
       id: row.id,
       date: row.date,
@@ -1012,7 +1015,7 @@ export function reviewOverdueBills(
     const expectedAmount = bill.plan ? occurrenceMatchAmount(bill.plan, nominalDate) : bill.estimatedAmountCents;
     if (bill.accountId && (earliestMatch < historyStart || nearbyPayments.some((payment) =>
         payment.accountId === bill.accountId && isInBillCurrency(payment, bill.currency) &&
-        !reviewedPayments.has(payment.id) &&
+        !reviewedPayments.has(payment.id) && (bill.plan?.classification !== 'subscription' || !payment.providerTransfer) &&
         (!payment.splitParent || payment.amountCents === expectedAmount) &&
         !override?.ignored_payment_ids?.includes(payment.id) &&
         payment.date >= earliestMatch && payment.date <= latestMatch &&
@@ -1131,6 +1134,7 @@ export function subscriptionSpendingHistory({ plans, overrides, reviewedPaymentM
     const mark = marks.get(`${plan.id}/${nominal}`);
     const due = mark?.moved_date ?? nominal;
     const live = payments.get(id);
+    if (plan.classification === 'subscription' && live?.providerTransfer) continue;
     if (!isReviewedBillPaymentAccount(plan, visible.get(plan.account_id!)) || match.plan_revision !== plan.updated_at ||
         (mark?.updated_at ?? null) !== match.occurrence_revision || (mark && mark.status !== 'expected') ||
         mark?.ignored_payment_ids.includes(id) || !isPosted(payment) ||
@@ -1151,6 +1155,7 @@ export function subscriptionSpendingHistory({ plans, overrides, reviewedPaymentM
     for (const id of ids) {
       if (ignored.get(plan.id)?.has(id) || reviewed.has(id)) continue;
       const payment = payments.get(id);
+      if (plan.classification === 'subscription' && payment?.providerTransfer) continue;
       if (!payment || payment.splitParent || payment.accountId !== plan.account_id || !isInBillCurrency(payment, plan.currency) ||
           !isPosted(payment) || (plan.cancellation_effective_date && payment.date >= plan.cancellation_effective_date)) {
         if (plan.classification === 'subscription') incomplete = true;
@@ -1387,6 +1392,7 @@ export function buildRecurringWorkspace({
             occurrence.nominalDate >= plan.cancellation_effective_date)) ||
           !(Math.abs(dayNumber(match.payment_date) - dayNumber(occurrence.date)) <= 7)) continue;
       const live = knownPayments.get(match.payment_id);
+      if (plan.classification === 'subscription' && live?.providerTransfer) continue;
       if (isDetectedSubscription(plan) && live?.splitParent) continue;
       if (live && (live.accountId !== plan.account_id || live.date !== match.payment_date || live.amountCents !== match.amount_cents ||
           !isInBillCurrency(live, plan.currency))) continue;
@@ -1408,7 +1414,8 @@ export function buildRecurringWorkspace({
   // debits may settle another date or be used for price review or estimates.
   const ledger = activeLedger.filter(({ id }) => !reviewedPlanByPayment.has(id));
   const historyById = new Map(activeLedger.filter((payment) => !payment.splitParent).map((payment) => [payment.id, payment]));
-  const detected = [...availableEstimates, ...expiredEstimates].filter(({ accountId }) => activeAccounts.has(accountId));
+  const detected = [...availableEstimates, ...expiredEstimates].filter(({ accountId, payments }) =>
+    activeAccounts.has(accountId) && !payments.some(({ id }) => providerTransferIds.has(id)));
   const postedStatements = new Map(statementPayments.map((payment) => [payment.bill_id, payment]));
   const detectedByPlan = new Map<string, RecurringBill>();
   const used = new Set<string>();
@@ -1438,6 +1445,7 @@ export function buildRecurringWorkspace({
     const evidence = [...ids].flatMap((id) => {
       const payment = historyById.get(id);
       return payment && (reviewedPlanByPayment.get(id) ?? plan.id) === plan.id &&
+        (plan.classification !== 'subscription' || !payment.providerTransfer) &&
         payment.accountId === plan.account_id && isInBillCurrency(payment, plan.currency) ? [payment] : [];
     });
     return [plan.id, evidence] as const;
@@ -1473,7 +1481,6 @@ export function buildRecurringWorkspace({
       currency: plan.currency,
       cadence: plan.cadence,
       payments: observedPayments.filter(({ id, amountCents }) => !ignored.has(id) && !reviewedPlanByPayment.has(id) &&
-        (plan.classification !== 'subscription' || !providerTransferIds.has(id)) &&
         (!isManualSubscription(plan) || (!plan.subscription_price_history?.length && amountCents === plan.amount_cents))
       ).sort((a, b) => b.date.localeCompare(a.date)),
       estimatedAmountCents: plan.amount_cents,
@@ -1813,7 +1820,7 @@ export function buildRecurringWorkspace({
       : addBillDays(cycleDate(nextDate, cadence, 1, monthAnchorDay), -tolerance);
     const latestPayment = bill.payments[0]?.date;
     const payee = bill.payeeKey ?? normalizePayee(bill.name);
-    const matches = ledger.filter((payment) => !payment.splitParent &&
+    const matches = ledger.filter((payment) => !payment.splitParent && !payment.providerTransfer &&
       payment.accountId === bill.accountId && isInBillCurrency(payment, bill.currency) &&
       payment.date >= earliest && payment.date <= today && (!latestPayment || payment.date > latestPayment) &&
       (!nextWindowStart || payment.date < nextWindowStart) &&

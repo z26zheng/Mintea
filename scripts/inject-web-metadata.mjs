@@ -7,7 +7,7 @@ import { checkBuiltWebRevision, stampWebRelease } from './check-client-export.mj
 import { escapeHtml } from './web-html.mjs';
 import { writeIosAssociation } from './plaid-ios-association.mjs';
 import { guides } from '../apps/mintea/lib/guideTopics.ts';
-import { publishedMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
+import { httpsSiteOrigin, legacyMinteaOrigin, publishedMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 import {
   deletionSections, getPublicSupportContact, landingSiteTitle, publicContactCopy, publicContactSafety,
   publicIssueScope, publicIssueTracker, publicResources,
@@ -25,8 +25,19 @@ const indexPath = path.resolve(process.cwd(), 'dist/index.html');
 await writeIosAssociation(path.dirname(indexPath), offlinePreview ? {} : process.env);
 const description =
   'Track net worth, plan a budget, spot recurring bills and set savings goals for free. Try Mintea with sample data before connecting an account.';
-const siteUrl = `${publishedMinteaOrigin(offlinePreview ? '' : undefined)}/`;
-const socialImage = `${siteUrl}og.png`;
+function demoPreviewOrigin(env) {
+  // Only use Vercel's deployment hostname in an explicit Preview environment.
+  // A local or independently hosted export has no approved sharing origin yet.
+  const host = env.VERCEL_URL;
+  const productionHost = env.VERCEL_PROJECT_PRODUCTION_URL?.toLowerCase();
+  if (env.VERCEL_ENV !== 'preview' || !productionHost || !/^[a-z0-9.-]+\.vercel\.app$/i.test(host ?? '')) return null;
+  const origin = httpsSiteOrigin('https://' + host);
+  return origin && origin !== legacyMinteaOrigin && origin !== 'https://' + productionHost ? origin : null;
+}
+
+const siteOrigin = offlinePreview ? demoPreviewOrigin(process.env) : publishedMinteaOrigin();
+const siteUrl = siteOrigin ? siteOrigin + '/' : null;
+const socialImage = siteUrl ? siteUrl + 'og.png' : null;
 const socialImageAlt = 'Mintea — Your whole financial life, in focus.';
 
 function pageMetadata(pageTitle, pageDescription, url = null) {
@@ -35,24 +46,27 @@ function pageMetadata(pageTitle, pageDescription, url = null) {
   const pageUrl = url ? `\n    <meta property="og:url" content="${escapeHtml(url)}" />` : '';
   const canonical = url && !offlinePreview ? `\n    <link rel="canonical" href="${escapeHtml(url)}" />` : '';
   const appName = escapeHtml(appConfig.expo.name);
+  const demoMode = offlinePreview ? '\n    <meta name="mintea-build-mode" content="demo" />' : '';
+  const imageMetadata = socialImage ? `
+    <meta property="og:image" content="${escapeHtml(socialImage)}" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="${socialImageAlt}" />` : '';
+  const twitterImage = socialImage ? `
+    <meta name="twitter:image" content="${escapeHtml(socialImage)}" />
+    <meta name="twitter:image:alt" content="${socialImageAlt}" />` : '';
   return `
-    <title>${title}</title>${canonical}
+    <title>${title}</title>${canonical}${demoMode}
     <meta name="description" content="${description}" />
     <meta name="application-name" content="${appName}" />
     <meta name="apple-mobile-web-app-title" content="${appName}" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="${appName}" />
     <meta property="og:title" content="${title}" />
-    <meta property="og:description" content="${description}" />${pageUrl}
-    <meta property="og:image" content="${socialImage}" />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="${socialImageAlt}" />
-    <meta name="twitter:card" content="summary_large_image" />
+    <meta property="og:description" content="${description}" />${pageUrl}${imageMetadata}
+    <meta name="twitter:card" content="${socialImage ? 'summary_large_image' : 'summary'}" />
     <meta name="twitter:title" content="${title}" />
-    <meta name="twitter:description" content="${description}" />
-    <meta name="twitter:image" content="${socialImage}" />
-    <meta name="twitter:image:alt" content="${socialImageAlt}" />`;
+    <meta name="twitter:description" content="${description}" />${twitterImage}`;
 }
 
 function isPageMetadata(tag) {
@@ -64,7 +78,7 @@ function isPageMetadata(tag) {
     const value = (doubleQuoted ?? singleQuoted ?? bare ?? '').trim().toLowerCase();
     if (link && /^rel$/i.test(name) && value.split(/\s+/).includes('canonical')) return true;
     if (!link && /^(name|property)$/i.test(name) &&
-        (value === 'description' || value === 'application-name' || value === 'apple-mobile-web-app-title' ||
+        (value === 'description' || value === 'mintea-build-mode' || value === 'application-name' || value === 'apple-mobile-web-app-title' ||
           value.startsWith('og:') || value.startsWith('twitter:'))) return true;
   }
   return false;
@@ -253,7 +267,7 @@ const publicHtml = html.replace(/<noscript>\s*You need to enable JavaScript to r
 const home = normalizeMetadata(publicHtml, pageMetadata(landingSiteTitle, description, siteUrl));
 await writeFile(path.join(resourceDir, 'home.html'), home.replace('<div id="root">', (root) => `${homeFallback()}\n    ${root}`));
 await Promise.all(Object.entries(publicResources).map(([route, page]) => {
-  const metadata = pageMetadata(`${page.title} · Mintea`, resourceDescription(route, page), new URL(route, siteUrl).href);
+  const metadata = pageMetadata(`${page.title} · Mintea`, resourceDescription(route, page), siteUrl ? new URL(route, siteUrl).href : null);
   const resource = normalizeMetadata(publicHtml, metadata).replace('<div id="root">', `${resourceFallback(route, page)}\n    <div id="root">`);
   return writeFile(path.join(resourceDir, `${route}.html`), resource);
 }));

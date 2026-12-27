@@ -85,7 +85,11 @@ reports posting and pending counts for one fictional USD account, with
 separate counts for unsupported rows and postings outside the selected dates.
 The [Finicity Sandbox reader](roadmap/P8-connectivity.md#mastercard-open-finance-us)
 checks posted activity for a previously authorized fictional FinBank account.
-These checks leave production account types unverified for this comparison.
+The offline replay compares signed cents, a transaction date and a
+separate UTC posting date against independent fictional evidence. An
+unrelated account, an incomplete read or an ambiguous posting cannot
+establish a match. The operator sees counts. These tests leave production
+account types and coverage unverified.
 
 The CLI and fixtures exercise the offline foundation. The app still uses Plaid
 for automatic connectivity and SimpleFIN for reviewed imports. A live second feed

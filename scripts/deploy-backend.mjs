@@ -256,11 +256,12 @@ function migrationDigest(filename, name, schema = 'public', transform = (body) =
 }
 const searchDigest = migrationDigest('20261225180000_normalize_activity_search.sql', 'ledger_matches_literal');
 const renewalMigration = '20261225164000_review_detected_subscription_payments.sql';
+const subscriptionTransferEvidenceMigration = '20261226233000_exclude_transfers_from_subscription_evidence.sql';
 const paymentAmountDigest = migrationDigest(renewalMigration, 'reviewed_bill_payment_amount');
-const paymentClaimDigest = migrationDigest(renewalMigration, 'reviewed_bill_payment_other_claim');
+const paymentClaimDigest = migrationDigest(subscriptionTransferEvidenceMigration, 'reviewed_bill_payment_other_claim');
 const paymentCandidatesDigest = migrationDigest('20261224070000_review_private_bill_payments.sql', 'list_reviewed_bill_payment_candidates');
 const paymentSaveDigest = migrationDigest(renewalMigration, 'save_reviewed_bill_payment_match');
-const paymentEvidenceDigest = migrationDigest(renewalMigration, 'reviewed_bill_payment_evidence');
+const paymentEvidenceDigest = migrationDigest(subscriptionTransferEvidenceMigration, 'reviewed_bill_payment_evidence');
 const paymentRetirementDigest = migrationDigest(renewalMigration, 'retire_reviewed_bill_payment_matches');
 const subscriptionPriceDigest = migrationDigest(renewalMigration, 'record_manual_subscription_price');
 const receiptUploadDigest = migrationDigest('20261225165000_signal_retired_receipt_upload.sql', 'reserve_transaction_receipt_upload_v2');
@@ -281,8 +282,35 @@ const simplefinLedgerLock = readFileSync(new URL('../supabase/migrations/' + sim
   .split('$ledger_lock$')[1]?.replaceAll('\r\n', '\n');
 if (!simplefinLedgerLock) throw new Error('Could not identify the SimpleFIN ledger lock in the release migration.');
 const simplefinLedgerMatch = '  select result.pending_match_lines, result.pending_match_deadlines into pending, deadlines';
+const simplefinOverlapMigration = '20261227003000_review_simplefin_linked_account_holds.sql';
+const simplefinOverlapSource = readFileSync(new URL('../supabase/migrations/' + simplefinOverlapMigration, import.meta.url), 'utf8')
+  .replaceAll('\r\n', '\n');
+const [overlapDeclarations, overlapLock, oldMatch, overlapMatch, overlapPossible] =
+  ['overlap_declarations', 'overlap_lock', 'old_match', 'overlap_match', 'overlap_possible']
+    .map((name) => simplefinOverlapSource.split('$' + name + '$')[1]);
+if (![overlapDeclarations, overlapLock, oldMatch, overlapMatch, overlapPossible].every(Boolean)) {
+  throw new Error('Could not identify the SimpleFIN overlap review in the release migration.');
+}
+const pendingFactsRelease = '20261227010000';
+const pendingFactsMigration = pendingFactsRelease + '_preserve_simplefin_pending_bank_facts.sql';
+const pendingFactsSource = readFileSync(new URL('../supabase/migrations/' + pendingFactsMigration, import.meta.url), 'utf8')
+  .replaceAll('\r\n', '\n');
+const [bankQuery, bankEvidence, oldFacts, newFacts, holdRank, rankedHold, holdFilter, verifiedHold, holdEnd, readPending, writePending] =
+  ['bank_query', 'bank_evidence', 'old_facts', 'new_facts', 'hold_rank', 'ranked_hold', 'hold_filter', 'verified_hold', 'hold_end',
+    'read_pending_revisions', 'write_pending_observations'].map((name) => pendingFactsSource.split('$' + name + '$')[1]);
+if (![bankQuery, bankEvidence, oldFacts, newFacts, holdRank, rankedHold, holdFilter, verifiedHold, holdEnd, readPending, writePending].every(Boolean)) {
+  throw new Error('Could not identify the pending bank observations in the release migration.');
+}
+const pendingFactsApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${pendingFactsRelease}')`;
+const transactionRevisionDigest = migrationDigest('20261221005900_guard_split_child_revisions.sql', 'advance_transaction_revision');
+const pendingFactsWriterDigest = migrationDigest('20261222147000_preserve_plaid_transaction_observations.sql',
+  'apply_plaid_transaction_delta_internal', 'public', (body) => body
+    .replace('  before_revisions jsonb;', '  before_revisions jsonb;\n  before_pending_revisions jsonb;')
+    .replace('  select * into result from public.apply_plaid_transaction_delta_ledger(', (call) => readPending + call)
+    .replace('  return query select result.applied, result.added, result.modified, result.removed, result.accounts_imported;',
+      (result) => writePending + result));
 const simplefinReviewDigest = migrationDigest(simplefinPostingMigration, 'stage_simplefin_posting_reviews');
-const simplefinImportDigest = migrationDigest(simplefinPostingMigration, 'import_reviewed_simplefin_statement', 'public', (body) =>
+const simplefinImportBody = (body) =>
   body.replace('changed_lines, pending_lines, pending_deadlines)',
     'changed_lines, pending_lines, pending_deadlines, destination_id, destination_visibility)')
     .replace('changed, pending, deadlines);', 'changed, pending, deadlines, destination.id, destination.visibility);')
@@ -291,10 +319,21 @@ const simplefinImportDigest = migrationDigest(simplefinPostingMigration, 'import
     .replace('  if p_approved_lines is null then', `  if review.expires_at <= clock_timestamp() then raise exception 'Refresh the SimpleFIN preview.' using errcode = '40001'; end if;
   perform public.simplefin_connection_action('verify', actor, active_home, caller_session, claims->>'aal', review.connection_id, null, review.calendar);
   if p_approved_lines is null then`)
-    .replace(simplefinLedgerMatch, simplefinLedgerLock + simplefinLedgerMatch));
+    .replace(simplefinLedgerMatch, simplefinLedgerLock + simplefinLedgerMatch)
+    .replace('  pending integer[];', overlapDeclarations)
+    .replace('  select * into destination from public.accounts account where account.id = p_account_id',
+      (lookup) => overlapLock + lookup)
+    .replace(oldMatch, overlapMatch)
+    .replace('  available := array(select unnest(requested_lines) as line except select unnest(exact || changed || possible || pending) order by line);',
+      (availability) => overlapPossible + availability);
+const simplefinImportDigest = migrationDigest(simplefinPostingMigration, 'import_reviewed_simplefin_statement', 'public', simplefinImportBody);
+const simplefinPendingFactsDigest = migrationDigest(simplefinPostingMigration, 'import_reviewed_simplefin_statement', 'public', (body) =>
+  simplefinImportBody(body).replace(bankQuery, bankEvidence).replace(oldFacts, newFacts)
+    .replace(holdRank, rankedHold).replace(holdFilter, verifiedHold).replace(holdEnd, holdEnd + '))'));
 const simplefinReceiptDigest = migrationDigest(simplefinReceiptMigration, 'check_simplefin_import_receipt');
 const savingsReviewQueueDigest = migrationDigest('20261222121000_automated_savings_recovery.sql', 'automated_savings_review_queue');
 const savingsReviewPageDigest = migrationDigest('20261226011000_page_sandbox_savings_recovery_queue.sql', 'automated_savings_review_queue_page');
+const savingsReturnCheckDigest = migrationDigest('20261227004500_confirm_final_savings_return_check.sql', 'record_automated_savings_observation');
 const savingsReadDigests = [
   '20261226101000_automated_savings_attention.sql',
   '20261222110200_verified_savings_sandbox_enrollment.sql',
@@ -808,6 +847,8 @@ export const releasedSchemaSql = `
       select 1 from supabase_migrations.schema_migrations where version = '20261224070000'
     ) and exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261225164000'
+    ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261226233000'
     ) and not exists (
       select 1 from (values
         ('public.reviewed_bill_payment_amount(public.recurring_bill_plans,date)',
@@ -1050,6 +1091,49 @@ export const releasedSchemaSql = `
     and exists (select 1 from supabase_migrations.schema_migrations where version = '20261226130500')
     and exists (select 1 from supabase_migrations.schema_migrations where version = '20261226145500')
     and exists (select 1 from supabase_migrations.schema_migrations where version = '20261226160000')
+    and exists (select 1 from supabase_migrations.schema_migrations where version = '20261227003000')
+    and (split_part(public.mintea_release_version(), '@', 1) < '${pendingFactsRelease}' or ${pendingFactsApplied})
+    and (not (${pendingFactsApplied}) or (
+      exists (
+        select 1 from pg_catalog.pg_proc rpc
+        where rpc.oid = to_regprocedure('public.apply_plaid_transaction_delta_internal(uuid,uuid,text,text,timestamptz,jsonb,jsonb,text[])')
+          and rpc.prosecdef and rpc.proconfig = array['search_path=""']
+          and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${pendingFactsWriterDigest}'
+          and not exists (select 1 from (values ('anon'), ('authenticated'), ('service_role')) api(role)
+            where has_function_privilege(api.role, rpc.oid, 'EXECUTE'))
+      ) and exists (
+        select 1 from pg_catalog.pg_trigger revision_trigger
+        join pg_catalog.pg_proc revision_writer on revision_writer.oid = revision_trigger.tgfoid
+        where revision_trigger.tgrelid = 'public.transactions'::regclass
+          and revision_trigger.tgname = 'transactions_updated_at' and not revision_trigger.tgisinternal
+          and revision_trigger.tgenabled in ('O', 'A') and revision_trigger.tgtype = 19
+          and revision_trigger.tgattr = ''::int2vector and revision_trigger.tgnargs = 0 and revision_trigger.tgqual is null
+          and revision_writer.oid = to_regprocedure('public.advance_transaction_revision()')
+          and revision_writer.proconfig = array['search_path=""']
+          and encode(sha256(convert_to(replace(revision_writer.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${transactionRevisionDigest}'
+      ) and exists (
+        select 1 from pg_catalog.pg_class relation
+        where relation.oid = to_regclass('mintea_bank.pending_transaction_observations')
+          and relation.relkind = 'r' and relation.relrowsecurity
+          and not exists (select 1 from pg_catalog.pg_policy policy where policy.polrelid = relation.oid)
+          and not exists (
+            select 1 from (values ('transaction_id', 'public.transactions'::regclass), ('item_id', 'public.plaid_items'::regclass))
+              as required(column_name, parent)
+            where not exists (
+              select 1 from pg_catalog.pg_constraint fk
+              join pg_catalog.pg_attribute child_key on child_key.attrelid = relation.oid and child_key.attname = required.column_name
+              join pg_catalog.pg_attribute parent_key on parent_key.attrelid = required.parent and parent_key.attname = 'id'
+              where fk.conrelid = relation.oid and fk.confrelid = required.parent
+                and fk.conkey = array[child_key.attnum] and fk.confkey = array[parent_key.attnum]
+                and fk.contype = 'f' and fk.confdeltype = 'c' and fk.convalidated
+            )
+          )
+          and not exists (select 1 from (values ('anon'), ('authenticated'), ('service_role')) api(role)
+            where has_schema_privilege(api.role, relation.relnamespace, 'USAGE, CREATE')
+              or has_table_privilege(api.role, relation.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+              or has_any_column_privilege(api.role, relation.oid, 'SELECT, INSERT, UPDATE, REFERENCES'))
+      )
+    ))
     and 3 = (
       select count(*) from (values
         ('public.stage_simplefin_posting_reviews(uuid,uuid,uuid,text,uuid,text,jsonb)', 'jsonb'::regtype, false, 0, false,
@@ -1059,7 +1143,8 @@ export const releasedSchemaSql = `
           array['p_account_id','p_currency','p_rows','p_reader_id','p_request_id','p_destination','p_simplefin_review_id',
             'p_approved_lines','p_reviewed_possible_lines','p_override_lines','p_reviewed_pending_lines','p_previous_request_id',
             'new_lines','exact_match_lines','possible_match_lines','changed_posting_lines','pending_match_lines',
-            'pending_match_deadlines','inserted_count','preview_changed','statement_saved'], '${simplefinImportDigest}'),
+            'pending_match_deadlines','inserted_count','preview_changed','statement_saved'],
+          case when ${pendingFactsApplied} then '${simplefinPendingFactsDigest}' else '${simplefinImportDigest}' end),
         ('public.check_simplefin_import_receipt(uuid,uuid)', 'integer'::regtype, false, 0, true,
           array['p_household_id','p_request_id'], '${simplefinReceiptDigest}')
       ) as expected(signature, return_type, returns_rows, defaults, reader, argument_names, digest)
@@ -1084,7 +1169,8 @@ export const releasedSchemaSql = `
       where guard.conrelid = to_regclass('mintea_bridge.posting_imports')
         and guard.conname = 'posting_imports_destination_scope' and guard.contype = 'c' and guard.convalidated
     ) and not exists (
-      select 1 from (values ('posting_reviews'), ('review_postings'), ('posting_receipts'), ('posting_imports')) as required(name)
+      select 1 from (values ('posting_reviews'), ('review_postings'), ('posting_receipts'), ('posting_imports'),
+        ('linked_overlap_previews')) as required(name)
       left join pg_catalog.pg_class relation on relation.oid = to_regclass('mintea_bridge.' || required.name)
       where relation.oid is null or relation.relkind <> 'r' or not relation.relrowsecurity
         or exists (select 1 from pg_catalog.pg_policy policy where policy.polrelid = relation.oid)
@@ -1510,6 +1596,20 @@ export const releasedSchemaSql = `
             and other.proname = rpc.proname and other.oid <> rpc.oid)
       )
     ) as savings_recovery_queue_guard,
+    exists (select 1 from supabase_migrations.schema_migrations where version = '20261227004500')
+    and exists (
+      select 1 from pg_catalog.pg_proc rpc
+      join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+      where rpc.oid = to_regprocedure('public.record_automated_savings_observation(uuid,uuid,text,text,boolean,boolean)')
+        and lang.lanname = 'plpgsql' and rpc.prokind = 'f' and rpc.provolatile = 'v'
+        and rpc.prosecdef and not rpc.proisstrict and not rpc.proretset and rpc.prorettype = 'boolean'::regtype
+        and rpc.proargnames = array['p_id','p_lease','p_status','p_transfer_id','p_requires_review','p_linked_credit_seen']
+        and rpc.pronargdefaults = 0 and rpc.proconfig = array['search_path=""']
+        and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${savingsReturnCheckDigest}'
+        and has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+        and not has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+        and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+    ) as savings_return_check_guard,
     exists (select 1 from supabase_migrations.schema_migrations where version = '20261226101000')
     and not exists (
       select 1 from (values
@@ -1767,6 +1867,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].savings_recovery_queue_guard !== true) {
     throw new DeploymentError('Could not verify the service-only Sandbox savings recovery queue. Keep the current workers in place.');
+  }
+  if (schema[0].savings_return_check_guard !== true) {
+    throw new DeploymentError('Could not verify the final Sandbox savings return check. Keep the current workers in place.');
   }
   if (schema[0].savings_attention_guard !== true) {
     throw new DeploymentError('Could not verify the owner-only savings transfer status read. Keep the current workers in place.');

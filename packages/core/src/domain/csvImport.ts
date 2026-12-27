@@ -426,13 +426,13 @@ function hasStatementDeclaration(cells: string[], tableHeader: boolean, datedRow
 }
 
 function hasCsvDate(cells: string[]) {
-  return cells.some(cell => csvDatePattern.test(cell.trim()));
+  return cells.some(cell => isCsvDateField(cell.trim()));
 }
 
 function hasStatementRowDate(row: string[], columns: ColumnMapping, headings: readonly string[]) {
   if (columns.date === undefined) return hasCsvDate(row);
   const date = row[columns.date]?.trim() ?? '';
-  if (date) return csvDatePattern.test(date);
+  if (date) return isCsvDateField(date);
   // A pending transaction may have a transaction date before it has a posted date.
   if (row.length !== headings.length || !POSTED_DATE_HEADERS.includes(normalizedHeader(headings[columns.date] ?? '')) ||
       !readCsvRowState(row, columns).pending) return false;
@@ -499,10 +499,10 @@ function isStatementSection(row: string[], columns?: ColumnMapping, headings?: r
         ? '' : field) : fields;
     if (hasStatementDeclaration(declaration, false)) return true;
   }
-  const leading = fields.findIndex((field) => field && !csvDatePattern.test(field));
+  const leading = fields.findIndex((field) => field && !isCsvDateField(field));
   const hasIndependentPurchase = (labelIndex: number) => dated && !mappedColumns.includes(labelIndex) &&
     memoColumns.some((index) => index !== undefined && Boolean(fields[index])) && hasMappedAmount();
-  const pairValue = (field: string) => Boolean(field) && !csvDatePattern.test(field) && !hasCsvAmount(field);
+  const pairValue = (field: string) => Boolean(field) && !isCsvDateField(field) && !hasCsvAmount(field);
   const currencyValue = (field: string) => /[\p{L}\p{Sc}]/u.test(field) && pairValue(field);
   const nextValueAfter = followingStatementValue(fields, pairValue);
   const nextCurrencyAfter = followingStatementValue(fields, currencyValue);
@@ -835,6 +835,7 @@ export function csvSourceAccounts(grid: string[][], mapping: ColumnMapping) {
   // agree with every available name, masked number and institution.
   const identityHeaders = new Set([...ACCOUNT_NAME_HEADERS, ...ACCOUNT_NUMBER_HEADERS, ...INSTITUTION_HEADERS]);
   const qualifiers = headings.flatMap((name, index) => identityHeaders.has(name) || isCardNumberHeader(name) ? [index] : []);
+  const reviewQualifiers = requiresRocketAccountDetails ? [...qualifiers, headings.indexOf('account type')] : qualifiers;
   const values = new Map<string, { labels: Map<number, Set<string>>; count: number }>();
   let unassigned = 0;
   let missingAccountDetails = 0;
@@ -846,7 +847,7 @@ export function csvSourceAccounts(grid: string[][], mapping: ColumnMapping) {
       continue;
     }
     const group = values.get(value) ?? { labels: new Map<number, Set<string>>(), count: 0 };
-    for (const qualifier of qualifiers) {
+    for (const qualifier of reviewQualifiers) {
       const raw = cells[qualifier] ?? '';
       const label = (isMinteaExport ? minteaExportText(raw) : raw).trim();
       if (!label) continue;
@@ -868,7 +869,32 @@ export function csvSourceAccounts(grid: string[][], mapping: ColumnMapping) {
       ...(institution ? { institution } : {}), ...(accountNumber ? { accountNumber } : {}),
       ...(ambiguous ? { ambiguous: true } : {}) };
   });
-  return { column, groups, unassigned, missingAccountDetails, sourceValue };
+  // Offer individual review only for an incomplete detailed Rocket row
+  // with two fields that agree with exactly one complete source in the file.
+  // A matching pair only makes a row eligible to verify against a statement.
+  const possibleSources = new Map<string, CsvSourceAccount | null>();
+  if (missingAccountDetails && !conflictingRocketHeaders && column === rocketNumberColumn) {
+    for (const group of groups) {
+      const details = [group.accountNumber?.trim(), group.label.trim(), group.institution?.trim()];
+      for (const missing of details.keys()) {
+        const key = JSON.stringify(details.map((value, index) => index === missing ? '' : value));
+        possibleSources.set(key, possibleSources.has(key) || group.ambiguous ? null : group);
+      }
+    }
+  }
+  function rocketReviewSource(cells: readonly string[]) {
+    if (!possibleSources.size || cells.length !== header!.length) return undefined;
+    const details = [cells[rocketNumberColumn]?.trim(), cells[nameColumn]?.trim(), cells[institutionColumn]?.trim()];
+    if (details.filter(Boolean).length !== 2) return undefined;
+    const group = possibleSources.get(JSON.stringify(details.map((value) => value ?? '')));
+    if (!group) return undefined;
+    // Preserve additional source evidence, such as a card column.
+    const labels = values.get(group.value)?.labels;
+    return reviewQualifiers.every((index) => index === rocketNumberColumn || index === nameColumn ||
+      index === institutionColumn || !cells[index]?.trim() || labels?.get(index)?.has(cells[index]!.trim()))
+      ? group.value : undefined;
+  }
+  return { column, groups, unassigned, missingAccountDetails, sourceValue, rocketReviewSource };
 }
 
 /** Only an unambiguous, fully assigned single-source statement may be selected automatically. */
@@ -1043,6 +1069,11 @@ function pad(value: number): string {
 }
 
 const csvDatePattern = /^(\d{1,2}|\d{4})([/\-.])(\d{1,2})\2(\d{1,2}|\d{4})$/;
+const csvTimestampPattern = /^(\d{4}-\d{2}-\d{2})[T ](?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))?$/i;
+
+function isCsvDateField(value: string) {
+  return csvDatePattern.test(value) || csvTimestampPattern.test(value);
+}
 
 function shortYearNeedsCorrection(raw: string, reportingYear: number | undefined) {
   if (reportingYear === undefined) return false;
@@ -1052,7 +1083,10 @@ function shortYearNeedsCorrection(raw: string, reportingYear: number | undefined
 
 /** An ISO date, or null if the text is not a date in the given order. */
 export function parseCsvDate(raw: string, order: DateOrder): string | null {
-  const match = csvDatePattern.exec(raw.trim());
+  const value = raw.trim();
+  // A posting timestamp's offset describes its clock. Keep the calendar
+  // date shown by the statement without converting it to UTC.
+  const match = csvDatePattern.exec(value) ?? csvDatePattern.exec(csvTimestampPattern.exec(value)?.[1] ?? '');
   if (!match) return null;
 
   const [, a, , b, c] = match as unknown as [string, string, string, string, string];
@@ -1107,6 +1141,7 @@ export type ParseResult = {
   rows: ParsedRow[];
   problems: RowProblem[];
   unassignedProblems?: RowProblem[];
+  recoverableUnassignedRows?: ParsedRow[];
   fileProblem?: string;
   dateOrder: DateOrder | null;
   /** True when the order had to be assumed because the data did not prove it. */
@@ -1229,6 +1264,7 @@ export function buildImportRows(
   options: {
     dateOrder?: DateOrder; hasHeader?: boolean; currency?: string; amountSign?: AmountSign; amountFormat?: CsvAmountFormat;
     lines?: number[]; sourceAccountValue?: string; requireSourceAccount?: boolean; reportingYear?: number;
+    confirmedRocketLines?: ReadonlySet<number>;
   } = {},
 ): ParseResult {
   const hasHeader = options.hasHeader ?? true;
@@ -1259,16 +1295,18 @@ export function buildImportRows(
   const unassignedProblems: RowProblem[] = [];
   const scopedRows = body.flatMap((cells, index) => {
     const line = options.lines?.[index + offset - 1] ?? index + offset;
-    if (!accountScope) return [{ cells, line }];
+    if (!accountScope) return [{ cells, line, rocketRecovery: false }];
     const rowSource = accountScope.sourceValue(cells);
     if (rowSource === undefined) {
       const reason = cells.length !== header?.length ? ROW_WIDTH_PROBLEM
         : cells[accountScope.column]?.trim() ? 'Missing account details needed to distinguish this source'
           : 'The mapped source account cell is blank';
       unassignedProblems.push({ line, reason });
-      return [];
+      return options.confirmedRocketLines && options.currency && options.sourceAccountValue &&
+        selectedSource && !selectedSource.ambiguous && accountScope.rocketReviewSource(cells) === sourceValue
+        ? [{ cells, line, rocketRecovery: true }] : [];
     }
-    return rowSource === sourceValue ? [{ cells, line }] : [];
+    return rowSource === sourceValue ? [{ cells, line, rocketRecovery: false }] : [];
   });
   if ((!accountScope && options.sourceAccountValue !== undefined) ||
     (accountScope && (!selectedSource || selectedSource.ambiguous))) {
@@ -1297,10 +1335,7 @@ export function buildImportRows(
       ? [{ column, field: sourceFieldHeaders[heading]! }] : []);
   const linkedTransferColumn = isMinteaExport ? normalized.indexOf('linked transfer') : -1;
   const sourceText = (raw: string) => (isMinteaExport ? minteaExportText(raw) : raw).trim();
-  const sourceScope = accountScope ? {
-    selected: scopedRows.length, otherAccounts: body.length - scopedRows.length - accountScope.unassigned,
-    unassigned: accountScope.unassigned,
-  } : undefined;
+  const assignedRows = scopedRows.filter(({ rocketRecovery }) => !rocketRecovery);
 
   const dateColumn = mapping.date!;
   const amountColumns = (mapping.amount === undefined ? [mapping.debit, mapping.credit] : [mapping.amount])
@@ -1359,13 +1394,13 @@ export function buildImportRows(
   const duplicateIds = new Set<string>();
   const idColumn = normalized.indexOf('id');
   const splitParentIds = idColumn !== -1 && mapping.splitOf !== undefined
-    ? new Set(scopedRows.map(({ cells }) => read(cells, mapping.splitOf).toLowerCase()).filter(Boolean))
+    ? new Set(assignedRows.map(({ cells }) => read(cells, mapping.splitOf).toLowerCase()).filter(Boolean))
     : new Set<string>();
   const sourceAmountColumn = normalized.indexOf('amount');
   const ledgerAmountColumn = normalized.indexOf('ledger amount');
   if (isMinteaExport) {
     const seenIds = new Set<string>();
-    for (const { cells } of scopedRows) {
+    for (const { cells } of assignedRows) {
       const id = read(cells, idColumn).toLowerCase();
       if (!id) continue;
       if (seenIds.has(id)) duplicateIds.add(id);
@@ -1404,7 +1439,7 @@ export function buildImportRows(
   const usesDirection = mapping.amount !== undefined && options.amountSign === 'direction-column' && !isMinteaExport;
   const sampleFormats: CsvAmountFormat[] = fixedFormat ? [fixedFormat] : ['decimal-point', 'decimal-comma'];
   const sampleOrders: DateOrder[] = options.dateOrder ? [options.dateOrder] : ['mdy', 'dmy'];
-  const formatSamples = scopedBody.filter(({ cells, skip }) => !skip && (!header || cells.length === header.length) &&
+  const formatSamples = scopedBody.filter(({ cells, skip, rocketRecovery }) => !rocketRecovery && !skip && (!header || cells.length === header.length) &&
     !currencyProblem(cells) && readDescription(cells).description &&
     (!usesDirection || csvDirection(read(cells, mapping.direction)) !== null) &&
     sampleOrders.some((order) => parseCsvDate(cells[dateColumn] ?? '', order)) &&
@@ -1424,42 +1459,45 @@ export function buildImportRows(
   const categoryByLine = new Map<number, string>();
   let skippedAllocations = 0;
 
-  scopedBody.forEach(({ cells, line, hidden, skip, allocation }) => {
+  const recoverableUnassignedRows: ParsedRow[] = [];
+  const confirmedRocketLines = new Set<number>();
+  scopedBody.forEach(({ cells, line, hidden, skip, allocation, rocketRecovery }) => {
+    const rowProblems = rocketRecovery ? undefined : problems;
     if (hasHeader && cells.length !== grid[0]?.length) {
-      problems.push({ line, reason: ROW_WIDTH_PROBLEM });
+      rowProblems?.push({ line, reason: ROW_WIDTH_PROBLEM });
       return;
     }
     if (skip) {
-      if (allocation) skippedAllocations++;
-      problems.push({ line, reason: skip });
+      if (allocation && !rocketRecovery) skippedAllocations++;
+      rowProblems?.push({ line, reason: skip });
       return;
     }
     const incompatibleCurrency = currencyProblem(cells);
     if (incompatibleCurrency) {
-      problems.push({ line, reason: incompatibleCurrency });
+      rowProblems?.push({ line, reason: incompatibleCurrency });
       return;
     }
     const date = parseCsvDate(cells[dateColumn] ?? '', dateOrder);
     if (!date) {
-      problems.push({ line, reason: `Could not read the date "${cells[dateColumn] ?? ''}"` });
+      rowProblems?.push({ line, reason: `Could not read the date "${cells[dateColumn] ?? ''}"` });
       return;
     }
 
     const { description, originalDescription } = readDescription(cells);
     if (!description) {
-      problems.push({ line, reason: 'No description' });
+      rowProblems?.push({ line, reason: 'No description' });
       return;
     }
 
     let amountCents = readAmount(cells, amountFormat);
     if (amountCents === null) {
-      problems.push({ line, reason: mapping.amount === undefined ? 'Expected one valid debit or credit amount' : 'Could not read the amount' });
+      rowProblems?.push({ line, reason: mapping.amount === undefined ? 'Expected one valid debit or credit amount' : 'Could not read the amount' });
       return;
     }
     if (usesDirection) {
       const sign = csvDirection(read(cells, mapping.direction));
       if (sign === null) {
-        problems.push({ line, reason: 'Could not read the direction. Use an explicit value such as debit or credit' });
+        rowProblems?.push({ line, reason: 'Could not read the direction. Use an explicit value such as debit or credit' });
         return;
       }
       amountCents = sign * Math.abs(amountCents);
@@ -1467,14 +1505,22 @@ export function buildImportRows(
       amountCents = -amountCents;
     }
     if (amountCents === 0) {
-      problems.push({ line, reason: 'Amount is zero' });
+      rowProblems?.push({ line, reason: 'Amount is zero' });
       return;
     }
 
     const transferCandidate = csvFlag(cells[linkedTransferColumn]) === true ||
       categoryColumns.some((column) => transferCategories.has(categoryKey(sourceText(cells[column] ?? ''))));
-    rows.push({ line, date, description, amountCents, ...(hidden ? { hidden: true } : {}),
-      ...(originalDescription ? { originalDescription } : {}), ...(transferCandidate ? { transferCandidate: true } : {}) });
+    const row: ParsedRow = { line, date, description, amountCents, ...(hidden ? { hidden: true } : {}),
+      ...(originalDescription ? { originalDescription } : {}), ...(transferCandidate ? { transferCandidate: true } : {}) };
+    if (rocketRecovery) {
+      if (hidden || transferCandidate || dateOrderAssumed || amountFormatAssumed ||
+          (mapping.amount !== undefined && options.amountSign === undefined)) return;
+      recoverableUnassignedRows.push(row);
+      if (!options.confirmedRocketLines?.has(line)) return;
+      confirmedRocketLines.add(line);
+    }
+    rows.push(row);
     const fields = new Set<CsvSourceField>();
     for (const { column, field } of sourceFields) {
       const value = read(cells, column);
@@ -1487,8 +1533,16 @@ export function buildImportRows(
     }
   });
 
+  const remainingUnassigned = unassignedProblems.filter(({ line }) => !confirmedRocketLines.has(line));
+  const sourceScope = accountScope ? {
+    selected: assignedRows.length + confirmedRocketLines.size,
+    otherAccounts: body.length - assignedRows.length - accountScope.unassigned,
+    unassigned: remainingUnassigned.length,
+  } : undefined;
+
   return { rows, problems, dateOrder, dateOrderAssumed, amountFormat, amountFormatAssumed, sourceScope,
-    ...(unassignedProblems.length ? { unassignedProblems } : {}),
+    ...(remainingUnassigned.length ? { unassignedProblems: remainingUnassigned } : {}),
+    ...(recoverableUnassignedRows.length ? { recoverableUnassignedRows } : {}),
     ...(declaredCurrency ? { declaredCurrency } : {}),
     ...(fieldsByLine.size || skippedAllocations ? { sourceReview: {
       fieldsByLine, skippedAllocations, ...(categoryByLine.size ? { categoryByLine } : {}),

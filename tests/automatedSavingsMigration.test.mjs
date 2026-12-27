@@ -572,7 +572,7 @@ test('the owner sees a revoked schedule’s unresolved transfer outside its firs
   });
 });
 
-test('goal removal waits for the last leased Dwolla return check and full account deletion remains available', async () => {
+test('goal removal waits for a verified final Dwolla return check and full account deletion remains available', async () => {
   await withDatabase(async (db, household) => {
     async function settledOccurrence(goal, owner, home, checkIn) {
       const { rows: [occurrence] } = await db.query(`
@@ -590,15 +590,15 @@ test('goal removal waits for the last leased Dwolla return check and full accoun
           id, rule_id, due_on, amount_cents, provider, source_id, status, authorized_at, provider_transfer_id,
           provider_id_verified, credit_leg_seen, check_after
         ) select gen_random_uuid(), rule.id, current_date - 65, 100, 'dwolla-sandbox', rule.source_id,
-          'settled', now() - interval '65 days', 'synthetic-debit-' || rule.id, true, true, now() + $4::interval
+          'settled', now() - interval '65 days 1 minute', 'synthetic-debit-' || rule.id, true, true, now() + $4::interval
           from rule returning id, provider_transfer_id`, [goal.id, home, owner, checkIn]);
       return occurrence;
     }
     const provider = 'dwolla-sandbox';
     const goal = await privateGoal(db, null, 'settled-last-check');
-    const occurrence = await settledOccurrence(goal, alice, household, '-1 second');
+    const occurrence = await settledOccurrence(goal, alice, household, '-2 minutes');
     const operator = (operation, ...args) => asRole(db, 'service_role', null, () => rpc(db, operation, ...args));
-    const claim = await operator('claim_automated_savings', provider);
+    let claim = await operator('claim_automated_savings', provider);
     assert.equal(claim.kind, 'reconcile');
     assert.equal(claim.checkAvailability, false);
     assert.equal(claim.intent.id, occurrence.id);
@@ -607,8 +607,34 @@ test('goal removal waits for the last leased Dwolla return check and full accoun
     await assert.rejects(remove(alice, goal), { code: 'MT423' });
     assert.equal(await operator('authorize_automated_savings_submission', occurrence.id, claim.leaseToken, 50000,
       new Date().toISOString()), null);
-    assert.equal(await operator('record_automated_savings_observation', occurrence.id, claim.leaseToken, 'settled',
-      occurrence.provider_transfer_id, false, true), true);
+    const observe = (status, transferId) => operator('record_automated_savings_observation', occurrence.id,
+      claim.leaseToken, status, transferId, false, false);
+    assert.equal(await observe('settled', occurrence.provider_transfer_id), true);
+    const { rows: [{ finalCheckDue }] } = await db.query(`
+      select check_after = authorized_at + interval '65 days' as "finalCheckDue"
+      from automated_savings_occurrences where id = $1`, [occurrence.id]);
+    assert.equal(finalCheckDue, true);
+    await assert.rejects(remove(alice, goal), { code: 'MT423' });
+    claim = await operator('claim_automated_savings', provider);
+    const observations = [
+      ['unknown', null, '00:05:00'],
+      ['pending', occurrence.provider_transfer_id, '00:10:00'],
+      ['settled', 'unrelated-debit', '00:20:00'],
+    ];
+    for (const [status, transferId, delay] of observations) {
+      assert.equal(await observe(status, transferId), true);
+      const { rows: [saved] } = await db.query(`
+        select status, provider_transfer_id, (check_after - updated_at)::text as delay
+        from automated_savings_occurrences where id = $1`, [occurrence.id]);
+      assert.deepEqual(saved, { status: 'settled', provider_transfer_id: occurrence.provider_transfer_id, delay });
+      await assert.rejects(remove(alice, goal), { code: 'MT423' });
+      assert.equal(await operator('claim_automated_savings', provider), null);
+      await db.query('update automated_savings_occurrences set check_after = clock_timestamp() where id = $1', [occurrence.id]);
+      claim = await operator('claim_automated_savings', provider);
+      assert.equal(claim.kind, 'reconcile');
+      assert.equal(claim.intent.id, occurrence.id);
+    }
+    assert.equal(await observe('settled', occurrence.provider_transfer_id), true);
     await remove(alice, goal);
     assert.deepEqual((await db.query('select id from automated_savings_occurrences where id = $1', [occurrence.id])).rows, []);
 

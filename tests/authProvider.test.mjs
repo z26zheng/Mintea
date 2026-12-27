@@ -232,7 +232,7 @@ function authProvider(path, first, callback, {
     'expo-constants': { __esModule: true, default: { expoConfig: { scheme: 'mintea', extra: { nativeSignIn: flags } } } },
     'expo-linking': {
       getLinkingURL: () => cachedUrl, getInitialURL,
-      createURL: (route, { queryParams }) => `mintea:///${route}?${new URLSearchParams(queryParams)}`,
+      createURL: (route, { queryParams }) => `mintea://${route}?${new URLSearchParams(queryParams)}`,
       addEventListener(_event, listener) { linkingListener = listener; return { remove() {} }; },
     },
     'expo-crypto': { randomUUID, CryptoDigestAlgorithm: { SHA256: 'sha256' },
@@ -2872,6 +2872,7 @@ function nativeStartupStorage() {
       },
       async setItem(name, value) { values.set(name, value); },
       async removeItem(name) { values.delete(name); },
+      activateSignIn(name, value) { values.set(name, value); },
     };
   }
   const nativeStorage = createNativeSessionStorage(storage(secure), storage(legacy));
@@ -4829,6 +4830,149 @@ test('a signed-in reset link cannot exchange under a different browser session',
 const ios = { platform: 'ios', flags: { iosGoogleAndApple: true } };
 const android = { platform: 'android', flags: { androidGoogle: true } };
 
+for (const [flowName, configuration] of [['signup', ios], ['recovery', android]]) {
+  test(`an interrupted native ${flowName} exchange retires its verifier and offers a fresh email or sign-in`, async () => {
+    const { nativeStorage } = nativeStartupStorage();
+    const exchange = Promise.withResolvers();
+    const redirects = [];
+    const emailResponse = async (url) => {
+      redirects.push(new URL(url).searchParams.get('redirect_to'));
+      return Response.json({});
+    };
+    const view = authProvider('/sign-in', null, null, {
+      ...configuration, nativeStorage, deferExchange: exchange.promise, confirmationHttp: emailResponse, resetHttp: emailResponse,
+    });
+    const invite = 'a'.repeat(64);
+    const draft = 'draft@example.test';
+    const address = 'mail@example.test';
+    const send = (auth, token) => flowName === 'signup'
+      ? auth.resendConfirmation(address, token)
+      : auth.requestPasswordReset(address, token);
+    view.render();
+    await tick();
+    view.render().setPasswordResetDraft(draft);
+    if (flowName === 'signup') await view.render().signUp(address, 'Fictional password', invite);
+    else await send(view.render(), invite);
+    const url = new URL(redirects.at(-1));
+    const route = flowName === 'signup' ? 'auth/callback' : 'reset-password';
+    assert.ok(url.href.startsWith(`mintea://${route}?flow=${flowName}&attempt=mail.`));
+    url.searchParams.set('code', 'interrupted-code');
+
+    const verifierKey = `${view.key}-code-verifier`;
+    const verifier = await nativeStorage.getItem(verifierKey);
+    assert.ok(verifier);
+    assert.equal(JSON.parse(verifier).endsWith('/recovery'), flowName === 'recovery');
+    view.link(url.href);
+    await tick();
+    assert.deepEqual(view.storedCodeExchanges, [['interrupted-code', verifier]]);
+    assert.equal(await nativeStorage.getItem(verifierKey), null, 'the exchange spends the local verifier before contacting Auth');
+    exchange.reject(new TypeError('fixture transport disconnected'));
+    await tick();
+    const failed = view.render();
+    assert.equal(failed.isLoading, false);
+    assert.equal(failed.session, null);
+    assert.equal(failed.isRecoveringPassword, false);
+    assert.equal(failed.passwordResetDraft, draft);
+    assert.deepEqual(failed.authReturn, { flow: flowName, outcome: 'failed', invite, userId: null });
+    assert.match(failed.linkError, /couldn’t finish opening this link/i);
+    assert.equal(await nativeStorage.getItem(verifierKey), null);
+
+    view.link(url.href);
+    await tick();
+    assert.deepEqual(view.storedCodeExchanges, [['interrupted-code', verifier]]);
+    assert.equal(await nativeStorage.getItem(verifierKey), null);
+
+    await send(view.render(), invite);
+    const fresh = new URL(redirects.at(-1));
+    assert.notEqual(fresh.searchParams.get('attempt'), url.searchParams.get('attempt'));
+    const freshVerifier = await nativeStorage.getItem(verifierKey);
+    assert.ok(freshVerifier);
+    assert.notEqual(freshVerifier, verifier);
+    view.link(url.href);
+    await tick();
+    assert.deepEqual(view.storedCodeExchanges, [['interrupted-code', verifier]]);
+    assert.equal(await nativeStorage.getItem(verifierKey), freshVerifier);
+    assert.equal(view.render().authReturn.invite, null);
+
+    const replacement = knownSession('password-reader');
+    view.setPasswordSession(replacement);
+    await view.render().signIn(replacement.user.email, 'Fictional password');
+    view.render();
+    await tick();
+    const signedIn = view.render();
+    assert.deepEqual(signedIn.session, replacement);
+    assert.equal(signedIn.queryViewer, replacement.user.id);
+    assert.equal(signedIn.authReturn, null);
+    assert.equal(signedIn.linkError, null);
+    assert.equal(signedIn.passwordResetDraft, '');
+    assert.deepEqual(JSON.parse(await nativeStorage.getItem(view.key)), replacement);
+  });
+}
+
+test('a late native email failure cannot attach its invitation or draft to a replacement login', async () => {
+  const { nativeStorage } = nativeStartupStorage();
+  const exchange = Promise.withResolvers();
+  const view = authProvider('/sign-in', null, null, { ...ios, nativeStorage, deferExchange: exchange.promise });
+  const invite = 'b'.repeat(64);
+  view.render();
+  await tick();
+  view.render().setPasswordResetDraft('previous@example.test');
+  await view.render().signUp('mail@example.test', 'Fictional password', invite);
+  const url = new URL(view.calls.at(-1)[1]);
+  url.searchParams.set('code', 'late-code');
+  view.link(url.href);
+  await tick();
+  assert.equal(view.storedCodeExchanges.length, 1);
+
+  const replacement = knownSession('replacement-reader');
+  await nativeStorage.setItem(view.key, JSON.stringify(replacement));
+  view.notify('SIGNED_IN', replacement);
+  view.render().setPasswordResetDraft('replacement-draft@example.test');
+  exchange.reject(new TypeError('fixture transport disconnected'));
+  await tick();
+  const signedIn = view.render();
+  assert.deepEqual(signedIn.session, replacement);
+  assert.equal(signedIn.queryViewer, replacement.user.id);
+  assert.equal(signedIn.authReturn, null);
+  assert.equal(signedIn.linkError, null);
+  assert.equal(signedIn.passwordResetDraft, 'replacement-draft@example.test');
+  assert.equal(await nativeStorage.getItem(`${view.key}-code-verifier`), null);
+  assert.deepEqual(JSON.parse(await nativeStorage.getItem(view.key)), replacement);
+});
+
+test('a failed native settings recovery leaves the original device login intact', async () => {
+  const { key, nativeStorage } = nativeStartupStorage();
+  const original = knownSession('original-reader');
+  await nativeStorage.setItem(key, JSON.stringify(original));
+  const exchange = Promise.withResolvers();
+  const view = authProvider('/settings', null, null, {
+    ...android, nativeStorage, deferExchange: exchange.promise, resetVerifier: 'fixture-verifier/recovery',
+  });
+  view.render();
+  await tick();
+  view.render();
+  await tick();
+  const signedIn = view.render();
+  assert.equal(signedIn.queryViewer, original.user.id);
+  await signedIn.requestPasswordReset(original.user.email);
+  const url = new URL(view.calls.at(-1)[1]);
+  assert.match(url.href, /^mintea:\/\/reset-password\?flow=recovery&attempt=signed-in\./);
+  url.searchParams.set('code', 'interrupted-settings-code');
+  view.link(url.href);
+  await tick();
+  assert.deepEqual(view.storedCodeExchanges, [['interrupted-settings-code', 'fixture-verifier/recovery']]);
+  exchange.reject(new TypeError('fixture transport disconnected'));
+  await tick();
+  const failed = view.render();
+  assert.deepEqual(failed.authReturn, { flow: 'recovery', outcome: 'failed', invite: null, userId: null });
+  assert.deepEqual(failed.session, original);
+  assert.equal(failed.queryViewer, original.user.id);
+  assert.equal(failed.isRecoveringPassword, false);
+  assert.equal(await nativeStorage.getItem(`${view.key}-code-verifier`), null);
+  assert.equal(await nativeStorage.getItem('mintea.auth-recovery'), null);
+  assert.deepEqual(JSON.parse(await nativeStorage.getItem(view.key)), original);
+});
+
 test('a cold native reset can exchange before the initial session notification arrives', async () => {
   const attempt = `${flow.SIGNED_IN_RESET_PREFIX}fixture`;
   const reader = knownSession('first');
@@ -4846,6 +4990,52 @@ test('a cold native reset can exchange before the initial session notification a
   assert.equal(view.items.has(`${view.key}-code-verifier`), false);
 });
 
+test('a live native settings reset can follow only its verified saved login during startup', async () => {
+  for (const configuration of [ios, android]) {
+    for (const change of ['restore', 'refresh', 'switch']) {
+      const reader = knownSession('first');
+      const recovered = knownSession('first', 1, 'recovery-session');
+      const startupRead = Promise.withResolvers();
+      const startupReady = Promise.withResolvers();
+      const returnRead = Promise.withResolvers();
+      const returnReady = Promise.withResolvers();
+      let reads = 0;
+      const view = authProvider('/', reader, recovered, {
+        ...configuration,
+        afterSessionRead() {
+          if (++reads === 1) { startupRead.resolve(); return startupReady.promise; }
+          if (reads === 2) { returnRead.resolve(); return returnReady.promise; }
+        },
+      });
+      const attempt = `${flow.SIGNED_IN_RESET_PREFIX}fixture`;
+      view.items.set('mintea.auth-signed-in-reset', JSON.stringify({ attempt, sessionId: 'first-session', expiresAt: Date.now() + 60_000 }));
+      const verifierKey = `${view.key}-code-verifier`;
+      view.items.set(verifierKey, 'fixture-verifier/recovery');
+      view.render();
+      await startupRead.promise;
+      view.link(`mintea://reset-password?flow=recovery&attempt=${attempt}&code=fixture-code`);
+      await returnRead.promise;
+
+      startupReady.resolve();
+      await tick();
+      assert.equal(view.render().session?.access_token, reader.access_token);
+      const replacement = change === 'switch' ? knownSession('other') : null;
+      if (replacement) view.receive('SIGNED_IN', replacement);
+      else if (change === 'refresh') view.receive('TOKEN_REFRESHED', knownSession('first', 2));
+
+      returnReady.resolve();
+      await tick();
+      const auth = view.render();
+      assert.equal(auth.isRecoveringPassword, !replacement, `${configuration.platform} ${change}`);
+      assert.equal(auth.session.access_token, (replacement ?? recovered).access_token);
+      assert.deepEqual(view.storedCodeExchanges, replacement ? [] : [['fixture-code', 'fixture-verifier/recovery']]);
+      assert.equal(auth.authReturn?.flow ?? null, replacement ? null : 'recovery');
+      assert.equal(auth.linkError, null);
+      assert.equal(view.items.has(verifierKey), Boolean(replacement));
+    }
+  }
+});
+
 test('a native recovery return accepts a refreshed reader and rejects a different returned user', async () => {
   const attempt = `${flow.SIGNED_IN_RESET_PREFIX}fixture`;
   const reader = knownSession('first');
@@ -4858,7 +5048,7 @@ test('a native recovery return accepts a refreshed reader and rejects a differen
     view.items.set(`${view.key}-code-verifier`, 'fixture-verifier/recovery');
     view.render();
     await tick();
-    view.link(`mintea:///reset-password?flow=recovery&attempt=${attempt}&code=fixture-code`);
+    view.link(`mintea://reset-password?flow=recovery&attempt=${attempt}&code=fixture-code`);
     await tick();
     assert.deepEqual(view.storedCodeExchanges, [['fixture-code', 'fixture-verifier/recovery']]);
     view.receive('TOKEN_REFRESHED', refreshed);

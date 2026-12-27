@@ -664,9 +664,31 @@ test('the outer Vercel verification uses only allowlisted production settings an
 test('Vercel checks production and builds previews offline even with production settings', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'mintea-vercel-build-'));
   try {
+    const nativeSettings = {
+      EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN: 'true',
+      EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN: 'true',
+      MINTEA_WALLET_PICKER: 'invalid',
+      MINTEA_NATIVE_SIMPLEFIN: 'invalid',
+      MINTEA_EAS_PROJECT_ID: 'invalid',
+      EXPO_PUBLIC_MINTEA_NATIVE_PUSH: 'true',
+      EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID: '00000000-0000-0000-0000-000000000001',
+      MINTEA_PUSH_GOOGLE_SERVICES_FILE: 'fixture-google-services.json',
+      MINTEA_PUSH_APNS_ENV: 'production',
+    };
+    const hostedSettings = {
+      ...storePublicConfig,
+      EXPO_PUBLIC_MINTEA_WEB_ORIGIN: 'https://returns.example.test',
+      EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN: 'invalid',
+      EXPO_PUBLIC_MINTEA_LOCAL_EMAIL_CHANGE: 'true',
+      EXPO_PUBLIC_MINTEA_VERIFIED_EMAIL_CHANGE: 'true',
+      EXPO_PUBLIC_MINTEA_SITE_MODE: 'mintea-publisher-site-v1',
+    };
     const scripts = join(cwd, 'scripts');
     const bin = join(cwd, 'bin');
     copyPublicVerifier(cwd, storePublicConfig);
+    for (const filename of ['apps/mintea/app.config.js', 'scripts/android-firebase.cjs', 'vercel.json']) {
+      copyFileSync(new URL(`../${filename}`, import.meta.url), join(cwd, filename));
+    }
     mkdirSync(bin);
     for (const filename of ['build-vercel.sh', 'build-production-web.sh', 'build-web-demo.sh']) {
       copyFileSync(new URL(`../scripts/${filename}`, import.meta.url), join(scripts, filename));
@@ -679,7 +701,9 @@ test('Vercel checks production and builds previews offline even with production 
     writeFileSync(join(bin, 'npm'), '#!/bin/sh\nnode scripts/fake-web-build.mjs "$@"\n', { mode: 0o755 });
     writeFileSync(join(cwd, 'apps/mintea/.env.local'), Object.entries(production).map(([key, value]) => `${key}=${value}`).join('\n'));
     writeFileSync(join(scripts, 'fake-web-build.mjs'), `
-      import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+      import { spawnSync } from 'node:child_process';
+      import { appendFileSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
+      import { createRequire } from 'node:module';
       import assert from 'node:assert/strict';
       assert.deepEqual(process.argv.slice(2), ['run', 'build:web', '--workspace=@mintea/app']);
       if (process.env.FIXTURE_EXPECT_DEMO) {
@@ -694,12 +718,34 @@ test('Vercel checks production and builds previews offline even with production 
       }
       if (process.env.EXPO_NO_DOTENV !== '1') process.loadEnvFile('apps/mintea/.env.local');
       appendFileSync('trace', 'build\\n');
+      const require = createRequire(import.meta.url);
+      const { expo } = require('../apps/mintea/app.json');
+      const config = require('../apps/mintea/app.config.js')({ config: expo });
+      if (process.env.FIXTURE_EXPECT_DEMO) {
+        for (const variable of ${JSON.stringify(Object.keys({ ...nativeSettings, ...hostedSettings }))}) {
+          assert.equal(process.env[variable], undefined, variable);
+        }
+        assert.deepEqual(config, expo);
+      }
       const root = 'apps/mintea/dist', js = '_expo/static/js/web/entry.js';
       mkdirSync(root + '/_expo/static/js/web', { recursive: true });
       mkdirSync(root + '/_expo/static/css', { recursive: true });
       writeFileSync(root + '/_expo/static/css/web-fixture.css', ${JSON.stringify(utilities)});
       const script = ${JSON.stringify(styleLink)} + '<script src="/' + js + '"></script>';
       writeFileSync(root + '/index.html', script);
+      if (process.env.FIXTURE_EXPECT_DEMO) {
+        writeFileSync(root + '/index.html', '<html><head>' + script + '</head><body><div id="root"></div></body></html>');
+        writeFileSync(root + '/' + js, 'const offline = !process.env.EXPO_PUBLIC_SUPABASE_URL;');
+        const metadata = spawnSync(process.execPath, [
+          '--experimental-strip-types', ${JSON.stringify(fileURLToPath(new URL('../scripts/inject-web-metadata.mjs', import.meta.url)))},
+        ], { cwd: 'apps/mintea', encoding: 'utf8', env: process.env });
+        assert.equal(metadata.status, 0, metadata.stderr);
+        if (process.env.FIXTURE_DEMO_CHUNK) {
+          writeFileSync(root + '/_expo/static/js/web/fixture-route.js', process.env.FIXTURE_DEMO_CHUNK);
+        }
+        if (process.env.FIXTURE_MISSING_HELP) unlinkSync(root + '/static/resources/help.html');
+        process.exit(0);
+      }
       writeFileSync(root + '/' + js, process.env.FIXTURE_DEMO_EXPORT ? '' :
         JSON.stringify([process.env.EXPO_PUBLIC_SUPABASE_URL, process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY,
           process.env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME, process.env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL,
@@ -730,29 +776,60 @@ test('Vercel checks production and builds previews offline even with production 
         }
       }
     `);
-    const { buildCommand } = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
+    const config = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
+    const { buildCommand } = config;
+    let diagnostics;
     const run = (vars, command = buildCommand) => {
+      rmSync(join(cwd, 'apps/mintea/dist'), { recursive: true, force: true });
       writeFileSync(join(cwd, 'trace'), '');
       const result = spawnSync('sh', ['-c', command], {
         cwd, encoding: 'utf8', env: { PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, ...vars },
       });
+      diagnostics = result.stderr;
       return [result.status, readFileSync(join(cwd, 'trace'), 'utf8')];
     };
 
     assert.deepEqual(run(production), [1, '']);
     assert.deepEqual(run({ ...production, VERCEL_ENV: 'unknown' }), [1, '']);
-    const demo = { ...production, FIXTURE_EXPECT_DEMO: '1', MINTEA_STORE_BUILD: '1', EAS_BUILD_PROFILE: 'production',
-      MINTEA_PLAID_IOS_TEAM_ID: 'AB12CD34EF', EXPO_PUBLIC_MINTEA_PLAID_WEB_OAUTH: 'true' };
+    const demo = { ...production, ...nativeSettings, ...hostedSettings, FIXTURE_EXPECT_DEMO: '1',
+      MINTEA_STORE_BUILD: '1', EAS_BUILD_PROFILE: 'production', MINTEA_PLAID_IOS_TEAM_ID: 'AB12CD34EF',
+      EXPO_PUBLIC_MINTEA_PLAID_WEB_OAUTH: 'true' };
+    const preview = { ...demo, VERCEL_ENV: 'preview', VERCEL_URL: 'mintea-review-fixture.vercel.app',
+      VERCEL_PROJECT_PRODUCTION_URL: 'mintea-seven.vercel.app' };
+    const resource = (page) => readFileSync(join(cwd, 'apps/mintea/dist/static/resources', page + '.html'), 'utf8');
     for (const vercelEnv of ['preview', 'development']) {
-      assert.deepEqual(run({ ...demo, VERCEL_ENV: vercelEnv }), [0, 'build\n']);
+      assert.deepEqual(run({ ...demo, VERCEL_ENV: vercelEnv }), [0, 'build\n'], diagnostics);
+      assert.doesNotMatch(resource('help'), /name="canonical"|property="og:(url|image)"|mailto:support@example\.test/);
     }
-    assert.deepEqual(run(demo, 'sh scripts/build-web-demo.sh'), [0, 'build\n']);
+    assert.deepEqual(run(demo, 'sh scripts/build-web-demo.sh'), [0, 'build\n'], diagnostics);
+    assert.deepEqual(run(preview), [0, 'build\n'], diagnostics);
+    assert.match(resource('help'), /property="og:url" content="https:\/\/mintea-review-fixture\.vercel\.app\/help"/);
+    assert.match(resource('home'), /property="og:image" content="https:\/\/mintea-review-fixture\.vercel\.app\/og\.png"/);
+    assert.doesNotMatch(resource('help'), /rel="canonical"/);
+    assert.deepEqual(run({ ...preview, VERCEL_URL: preview.VERCEL_PROJECT_PRODUCTION_URL }), [0, 'build\n'], diagnostics);
+    assert.doesNotMatch(resource('help'), /property="og:(url|image)"/);
     assert.doesNotMatch(readFileSync(join(cwd, 'apps/mintea/dist/_expo/static/js/web/entry.js'), 'utf8'),
       /supabase\.co|production-fixture-key/);
+    const syntheticKey = 'sb_publishable_late-route-fixture';
+    const fakeJwt = Buffer.from('{"alg":"HS256"}').toString('base64url') + '.' +
+      Buffer.from('{"role":"service_role"}').toString('base64url') + '.fixture';
+    for (const credential of [syntheticKey, fakeJwt, production.EXPO_PUBLIC_SUPABASE_URL, 'nativeSimplefin:!0,']) {
+      assert.deepEqual(run({ ...preview, FIXTURE_DEMO_CHUNK: credential }), [1, 'build\n']);
+      assert.match(diagnostics, /provider credential or enabled native configuration/);
+      assert.ok(!diagnostics.includes(credential));
+    }
+    assert.deepEqual(run({ ...demo, VERCEL_ENV: 'preview', FIXTURE_MISSING_HELP: '1' }), [1, 'build\n']);
+    assert.match(diagnostics, /help\.html/);
+    const wrongRoute = { ...config, rewrites: config.rewrites.filter(({ source }) => source !== '/help') };
+    writeFileSync(join(cwd, 'vercel.json'), JSON.stringify(wrongRoute));
+    assert.deepEqual(run(preview), [1, 'build\n']);
+    assert.match(diagnostics, /\/help demo route/);
+    writeFileSync(join(cwd, 'vercel.json'), JSON.stringify(config));
     assert.deepEqual(run({ VERCEL_ENV: 'production' }), [1, '']);
     assert.deepEqual(run({ VERCEL_ENV: 'production', ...production, FIXTURE_UNREADY: '1' }), [1, 'build\nreadiness\n']);
     assert.deepEqual(run({ VERCEL_ENV: 'production', ...production, FIXTURE_DEMO_EXPORT: '1' }), [1, 'build\n']);
     assert.deepEqual(run({ VERCEL_ENV: 'production', ...production }), [0, 'build\nreadiness\n']);
+    assert.deepEqual(run({ VERCEL_ENV: 'production', ...production, MINTEA_WALLET_PICKER: 'invalid' }), [1, 'build\n']);
     const store = { VERCEL_ENV: 'production', ...production, MINTEA_STORE_BUILD: '1' };
     assert.deepEqual(run(store), [1, '']);
     assert.deepEqual(run({ ...store, ...storeContact }), [1, '']);

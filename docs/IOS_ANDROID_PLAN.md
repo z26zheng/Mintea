@@ -1,8 +1,28 @@
 # Mintea on iOS and Android
 
-Updated December 26, 2026 · [Product roadmap](PRODUCT_ROADMAP.md) · [Verification record](PRODUCT_REVIEW.md) · [August build notes](https://github.com/z26zheng/Mintea/blob/f19c439/docs/IOS_ANDROID_PLAN.md)
+Updated December 27, 2026 · [Product roadmap](PRODUCT_ROADMAP.md) · [Verification record](PRODUCT_REVIEW.md) · [August build notes](https://github.com/z26zheng/Mintea/blob/f19c439/docs/IOS_ANDROID_PLAN.md)
 
 ## Current state
+
+Local iOS and Android release builds kept device plans private when switching
+readers. A lost account deletion reply paused device saving across a cold
+launch. Pending, malformed and failed status checks kept it paused. Both
+clients resumed saving after verification without repeating the deletion.
+These checks used a simulator, an emulator and fictional accounts.
+[Recovery test](PRODUCT_REVIEW.md#session-search-device-storage-and-monthly-plans)
+
+A local Android 16 Release test exercised both native email returns against
+a disposable GoTrue and PostgREST installation. With the app stopped, the
+OS opened the signup link and the app exchanged the one-time code with
+PKCE. Profile signed out through the local auth service. With Mintea open,
+a reset link reached the new-password form with both fields blank. The
+test used a local mail capture and finished before changing a password.
+Verify hosted email and the exact store-signed builds separately.
+[Return rules](RELEASE.md#auth-return-allowlist)
+
+Component tests for both platforms open a reset link while Mintea restores
+a saved sign-in. The reset can finish for that same login, including after
+a credential refresh. Switching accounts retires the earlier return.
 
 The optional [Wallet selection review](roadmap/P8-connectivity.md#review-a-wallet-selection-on-iphone)
 is limited to eligible iPhones running iOS 18 or later. The picker is
@@ -45,10 +65,20 @@ Check the merged manifest and Play device catalog before publication.
 Keep the system picker and manual entry available on devices without
 a camera. [Store build checks](STORE_BUILDS.md#verify-before-upload)
 
-On December 26, the three native signup and recovery rules were prepared
-for Supabase. Saving them and checking the returns from a signed client
-remain open. Keep provider sign-in and verified email changes off on
-native until their separate return paths are ready.
+The updated clients use two-slash redirects for signup, confirmation
+resend and both password reset flows. On December 26, the three
+[native Supabase rules](RELEASE.md#auth-return-allowlist) were verified
+after saving on the hosted project. The local Auth rehearsal used the
+real client code and simulated link delivery. Check dispatch on signed
+builds and verify the destination of each hosted email before distribution.
+Keep native provider sign-in and email changes off until their separate
+return paths are ready.
+
+The Mintea Expo project exists. Its production environment now has the
+project ID used to check the build target. No store package was uploaded
+during setup. Apple is reviewing the organization enrollment. Google
+matched the organization record. The Play developer account still needs
+a verified public contact number. See [publisher setup](STORE_SUBMISSION.md#publisher-setup-and-remaining-gates).
 
 The development candidate includes Apple Card and other CSV files, OFX,
 QFX, QBO and CAMT.053 statement pickers, private Credit center scores and review dates, and

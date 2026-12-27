@@ -9,7 +9,7 @@ import { budgetFieldHasFocus, focusBudgetDialogTarget } from './budgetDialogFocu
 
 export function BudgetDialog({
   title, subtitle, close, busy = false, dismissOnBackdrop = false, children, footer, focusTarget, focusTargetId, focusKey,
-  visible: requestedVisible = true, onDismiss, headingLevel = 2, refocusOnTitleChange = true,
+  visible: requestedVisible = true, onDismiss, headingLevel = 2, refocusOnTitleChange = true, avoidAndroidKeyboard = false,
 }: {
   title: string;
   subtitle?: string;
@@ -25,10 +25,13 @@ export function BudgetDialog({
   onDismiss?: (() => void) | undefined;
   headingLevel?: 2 | 3;
   refocusOnTitleChange?: boolean;
+  avoidAndroidKeyboard?: boolean;
 }) {
   const calendarReady = useHouseholdCalendarReady();
   const { height, fontScale } = useWindowDimensions();
   const compactFooter = Boolean(footer) && height / Math.max(1, fontScale) < 320;
+  const keyboardDismissMode = Platform.OS === 'android' && avoidAndroidKeyboard
+    ? 'none' : formKeyboardDismissMode(Platform.OS);
   // Native presents a separate window, outside the Activity's hidden host view.
   const visible = requestedVisible && calendarReady;
   const heading = useRef<Text>(null);
@@ -86,6 +89,7 @@ export function BudgetDialog({
 
   return (
     <PickerModal visible={visible} transparent surface="bg-black/40" accessibilityLabel={title}
+      avoidAndroidKeyboard={avoidAndroidKeyboard}
       animationType={Platform.OS === 'web' || !calendarReady ? 'none' : 'fade'} onShow={didShow} onDismiss={onDismiss}
       onRequestClose={() => { if (visible && !busy) close(); }}>
       <View className={`min-h-0 flex-1 justify-end p-2 sm:justify-center ${compactFooter ? '' : 'sm:p-4'} ${Platform.OS === 'web' ? 'bg-black/40' : ''}`}>
@@ -100,7 +104,7 @@ export function BudgetDialog({
           ) : null}
           <ScrollView ref={scroll} style={{ flexGrow: 0, flexShrink: 1 }}
             keyboardShouldPersistTaps="handled"
-            keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}
+            keyboardDismissMode={keyboardDismissMode}
             contentContainerClassName={compactFooter ? 'gap-2 px-4 py-2' : 'gap-4 p-4 sm:p-6'}>
             {compactFooter ? <View className="flex-row flex-wrap items-baseline gap-x-3 gap-y-1">{headingText}{subtitleText}</View> : null}
             {children}
