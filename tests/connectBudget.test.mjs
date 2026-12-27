@@ -3,23 +3,28 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { checkConnectBudget, connectBudgetExample, connectBudgetSnapshotSql, connectBudgetSql } from '../scripts/pricing/connect-budget.mjs';
 import { reviewExample, scenarioId } from '../scripts/pricing/decision.mjs';
+import { operatingExample, projectOperations } from '../scripts/pricing/operations.mjs';
 import { fixtureOperations } from './support/pricingOperations.mjs';
 import { connectPilot, connectionCapacity, example } from '../scripts/pricing/households.mjs';
 import { randomUUID } from 'node:crypto';
 import { reviewFixtureConnectRenewal } from '../scripts/local-ledger-connect-opening.mjs';
 import { home, otherHome, outsider, owner, rows, scenario as withDatabase } from './support/household.mjs';
 
-const now = new Date('2026-12-27T18:00:00Z');
+const now = new Date('2027-01-02T18:00:00Z');
 const backendRelease = '20261228060000@' + 'b'.repeat(40);
 const iso = date => date.toISOString().split('.')[0] + 'Z';
 const asDay = date => date.toISOString().slice(0, 10);
 const asOf = 60000;
 const dayMs = 86400000;
+const monthNumber = stamp => 12 * stamp.getUTCFullYear() + stamp.getUTCMonth();
 
 function launch(at = now) {
+  const windowStart = new Date(at.getTime() - dayMs);
+  const windowEnd = new Date(at.getTime() + 29 * dayMs);
+  const openingUtcBuckets = monthNumber(new Date(windowEnd.getTime() - 1)) - monthNumber(windowStart) + 1;
   const scenario = { ...example, ...connectPilot, households: 3, paying: 1, unsettledItemCap: 2,
     iosFeePct: 15, itemUsd: 0.05, callUsd: 0.01, fixedUsd: 0.10, paidServiceUsd: 0.10, extraSupportUsd: 0.02,
-    acquisitionUsd: 0.05, reserveBudgetUsd: 100 };
+    acquisitionUsd: 0.05, reserveBudgetUsd: 100, extraCalls: 2 * (openingUtcBuckets - 1) };
   const opening = { minimumPaidServiceDays: 28, otherUnsettledItems: 0 };
   const day = asDay(at);
   const evidence = Object.fromEntries(Object.keys(reviewExample).map(key => [key, day]));
@@ -29,18 +34,18 @@ function launch(at = now) {
     plan: {
       checkoutLimit: 1, otherMonthlyUsd: 0, otherUnpaidUsd: 0, additionalHouseholds: 0, providerExistingItems: 0, providerUnresolvedItems: 0,
       providerNewItemCapacity: 4, otherProjectBalanceCalls: 0, otherServiceBalanceCalls: 0,
-      salesThrough: iso(new Date(at.getTime() + dayMs / 2)), lateApprovalReserveUsd: 1, billableUtcBuckets: 1,
+      salesThrough: iso(new Date(at.getTime() + dayMs / 2)), lateApprovalReserveUsd: 1, billableUtcBuckets: openingUtcBuckets,
       feesPct: { appleMonthly: 15, appleAnnual: 15, googleMonthly: 15, googleAnnual: 15, stripeMonthly: 11, stripeAnnual: 6 },
     },
     approval: { kind: 'approved-private-evidence', approvedOn: day,
       sources: Object.fromEntries(Object.keys(connectBudgetExample.approval.sources).map(key => [key, 'fixture-' + key])) },
     snapshot: {
-      schema: 2, snapshotUtc: iso(new Date(at.getTime() - asOf)),
+      schema: 3, snapshotUtc: iso(new Date(at.getTime() - asOf)),
       state: {
         backendRelease, checkoutLimit: null, hasBudgetReview: false, issued: 0, checkouts: 0, subscriptions: 0,
         balanceAttempts: 0, enabledSalesPolicies: 0, readyHouseholds: 1,
         coverageThrough: iso(new Date(at.getTime() + 730 * dayMs)), coverageFingerprint: 'f'.repeat(64),
-        openingProviderThrough: iso(new Date(at.getTime() + 29 * dayMs)),
+        openingProviderThrough: iso(windowEnd), openingUtcBuckets,
         households: 2, familySeparationSlots: 1, legacyItems: 0, unresolvedItems: 0,
         pilotEnabled: true, pilotSpent: 0, pilotReceipts: 0, pilotLimit: 4, legacyDispatchHeadroom: 0,
         paidReservedDispatches: 4, balanceEnabled: false, balanceHouseholdLimit: 2, balanceServiceLimit: 2,
@@ -84,6 +89,8 @@ test('the initial checkout budget requires a separate approved fingerprint for t
   assert.match(sql, new RegExp("reviewed_model = '" + result.id + "'"));
   assert.doesNotMatch(sql, /fixture-approval|update mintea_billing\.policy|update mintea_plaid|\bcommit\b/i);
   assert.match(sql, /rollback;\n$/);
+  assert.deepEqual(checkConnectBudget({ ...input, snapshot: { ...input.snapshot, schema: 2 } }, now).blockers,
+    ['missing_or_invalid_launch_inputs']);
 });
 
 test('a healthy opening does not cover a losing run-off after the initial sales window', () => {
@@ -120,11 +127,11 @@ test('fresh private inputs cannot bypass approved contract, usage and funding ev
     [input => { input.approval.sources.loadTest = null; }, 'unapproved_launch_evidence'],
     [input => { input.approval.kind = 'hypothetical'; }, 'unapproved_launch_evidence'],
     [input => { input.approval.sources.rates = null; }, 'unapproved_launch_evidence'],
-    [input => { input.approval.approvedOn = '2026-12-28'; }, 'unapproved_launch_evidence'],
+    [input => { input.approval.approvedOn = '2027-01-03'; }, 'unapproved_launch_evidence'],
     [input => { input.evidence.fundingReviewedOn = '2026-10-25'; }, 'fundingReviewedOn'],
-    [input => { input.evidence.inventoryReconciledOn = '2026-12-28'; }, 'unapproved_launch_evidence'],
-    [input => { input.snapshot.snapshotUtc = '2026-12-27T17:45:00Z'; }, 'stale_launch_snapshot'],
-    [input => { input.snapshot.snapshotUtc = '2026-12-27T18:01:00Z'; }, 'stale_launch_snapshot'],
+    [input => { input.evidence.inventoryReconciledOn = '2027-01-03'; }, 'unapproved_launch_evidence'],
+    [input => { input.snapshot.snapshotUtc = '2027-01-02T17:45:00Z'; }, 'stale_launch_snapshot'],
+    [input => { input.snapshot.snapshotUtc = '2027-01-02T18:01:00Z'; }, 'stale_launch_snapshot'],
     [input => { input.expectedRelease = input.snapshot.state.backendRelease = '20261228050000@' + 'b'.repeat(40); }, 'unverified_backend_release'],
     [input => { input.snapshot.state.backendRelease = '20261228033000@' + 'b'.repeat(40); }, 'unverified_backend_release'],
     [input => { input.plan.feesPct.stripeMonthly = 80; }, 'unfunded_monthly_cohort'],
@@ -146,11 +153,11 @@ test('paused work, paid commitments, and outstanding service capacity are counte
     [input => { input.snapshot.state.enabledSalesPolicies = 1; }, 'existing_checkout_budget_or_commitments'],
     [input => { input.snapshot.state.subscriptions = 1; }, 'existing_checkout_budget_or_commitments'],
     [input => { input.snapshot.state.coverageThrough = '2027-12-28T06:00:00Z'; }, 'unfunded_paid_coverage'],
-    [input => { input.plan.salesThrough = '2026-12-27T19:00:00Z'; }, 'unfunded_paid_coverage'],
-    [input => { input.plan.salesThrough = '2027-01-27T00:00:00Z'; }, 'unfunded_paid_coverage'],
+    [input => { input.plan.salesThrough = '2027-01-02T19:00:00Z'; }, 'unfunded_paid_coverage'],
+    [input => { input.plan.salesThrough = '2027-02-03T00:00:00Z'; }, 'unfunded_paid_coverage'],
     [input => { input.snapshot.state.openingProviderThrough = null; }, 'unfunded_provider_opening_window'],
     [input => { input.plan.additionalHouseholds = 1; }, 'uncovered_household_cohort'],
-    [input => { input.snapshot.state.readyHouseholds = 0; }, 'unfunded_paid_coverage'],
+    [input => { Object.assign(input.snapshot.state, { readyHouseholds: 0, openingUtcBuckets: 0 }); }, 'unfunded_paid_coverage'],
     [input => { input.snapshot.state.paidReservedDispatches = 5; }, 'unfunded_provider_dispatches'],
     [input => { input.snapshot.state.legacyDispatchHeadroom = 1; }, 'unfunded_provider_dispatches'],
     [input => { input.snapshot.state.pilotSpent = 1; }, 'unfunded_provider_dispatches'],
@@ -171,8 +178,11 @@ test('paused work, paid commitments, and outstanding service capacity are counte
 
 test('a short provider period must clear the opening test at the earned days that can actually be sold', () => {
   const input = launch();
-  input.plan.salesThrough = '2026-12-27T23:00:00Z';
-  input.snapshot.state.openingProviderThrough = '2027-01-01T00:00:00Z';
+  input.plan.salesThrough = '2027-01-02T23:00:00Z';
+  Object.assign(input.snapshot.state, { openingProviderThrough: '2027-01-07T00:00:00Z', openingUtcBuckets: 2 });
+  input.plan.billableUtcBuckets = 2;
+  input.scenario.extraCalls = 2;
+  input.evidence.reviewedScenario = scenarioId(input.scenario, input.opening);
   assert.ok(checkConnectBudget(input, now).blockers.includes('unfunded_provider_opening_window'));
 
   input.opening.minimumPaidServiceDays = 4;
@@ -183,8 +193,26 @@ test('a short provider period must clear the opening test at the earned days tha
   input.scenario.callUsd = 0.005;
   input.evidence.reviewedScenario = scenarioId(input.scenario, input.opening);
   assert.equal(checkConnectBudget(input, now).pass, true);
-  input.snapshot.state.openingProviderThrough = '2026-12-31T22:59:59Z';
+  input.snapshot.state.openingProviderThrough = '2027-01-06T22:59:59Z';
   assert.ok(checkConnectBudget(input, now).blockers.includes('unfunded_provider_opening_window'));
+});
+
+test('the operating budget includes potentially syncing legacy logins at the paid cap', () => {
+  const input = marketLaunch({ checkoutLimit: 1000, monthlyReplacementPct: 0 });
+  Object.assign(input.scenario, { paying: 1000, itemUsd: 0.05, legacyItems: 5000 });
+  input.snapshot.state.legacyItems = 5000;
+  input.operations = operatingExample;
+  const includeOperationsAt = checkoutLimit => {
+    const { busy } = projectOperations(input.operations, { ...input.scenario, checkoutLimit });
+    Object.assign(input.scenario, { fixedUsd: busy.fixedUsd, otherProviderUsd: busy.receiptUsd, pendingCostsUsd: busy.pendingCostsUsd });
+    input.evidence.reviewedScenario = scenarioId(input.scenario, input.opening);
+  };
+  includeOperationsAt(1000);
+  assert.deepEqual(checkConnectBudget(input, now).blockers, ['underfunded_operations']);
+  includeOperationsAt(6000);
+  assert.equal(checkConnectBudget(input, now).pass, true);
+  input.snapshot.state.legacyItems++;
+  assert.deepEqual(checkConnectBudget(input, now).blockers, ['uncovered_item_exposure']);
 });
 
 test('late native approvals need a distinct provision from the same verified cash total', () => {
@@ -254,14 +282,65 @@ test('the owner review transaction runs on the schema and rejects changed commit
     await db.query(`insert into mintea_billing.policy (household_id, funded_through)
       values ($1, date_trunc('second', clock_timestamp()) + interval '2 years')`, [home]);
     await db.query('insert into mintea_connect.policy (household_id) values ($1)', [home]);
+    await db.exec('update mintea_plaid_balance.policy set household_monthly_limit = 2, service_monthly_limit = 2 where singleton');
+
+    // Probe real provider windows independently of the machine's date and zone.
+    for (const [starts, ends, buckets] of [
+      ['2024-01-02', '2024-02-01T00:00:00Z', 1],
+      ['2024-01-02', '2024-02-01T00:00:00.000001Z', 2],
+      ['2024-01-31', '2024-03-01T00:00:00.000001Z', 3],
+    ]) {
+      const reviewTime = starts + 'T01:00:00Z';
+      const readAt = connectBudgetSnapshotSql().replace('begin read only;\n', '').replace(/rollback;\n$/, '')
+        .replaceAll('statement_timestamp()', `'${reviewTime}'::timestamptz`);
+      await db.exec("begin; set local time zone 'America/Los_Angeles';");
+      try {
+        await db.query(`insert into mintea_connect.provider_windows (household_id, starts_at, ends_at, carried_slots)
+          values ($1, $2, $3, 0)`, [home, starts + 'T00:00:00Z', ends]);
+        await db.query('update mintea_connect.policy set enabled = true where household_id = $1', [home]);
+        const [{ connect_budget_snapshot: snapshot }] = (await db.exec(readAt)).flatMap(result => result.rows);
+        assert.equal(snapshot.state.openingUtcBuckets, buckets);
+
+        const at = new Date(reviewTime);
+        const input = { ...launch(at), snapshot };
+        const review = (billableUtcBuckets, extraCalls) => {
+          input.plan.billableUtcBuckets = billableUtcBuckets;
+          input.scenario.extraCalls = extraCalls;
+          input.evidence.reviewedScenario = scenarioId(input.scenario, input.opening);
+          return checkConnectBudget(input, at);
+        };
+        assert.deepEqual(review(1, 0).blockers, buckets === 1 ? [] : ['unfunded_opening_utc_buckets']);
+        if (buckets > 1) assert.deepEqual(review(buckets, 0).blockers, ['unfunded_balance_attempts']);
+        assert.equal(review(buckets, 2 * (buckets - 1)).pass, true);
+
+        if (buckets === 3) {
+          await db.query("update public.households set plaid_environment = 'production' where id = $1", [otherHome]);
+          await db.query(`insert into mintea_billing.policy (household_id, funded_through)
+            select $1, funded_through from mintea_billing.policy where household_id = $2`, [otherHome, home]);
+          await db.query('insert into mintea_connect.policy (household_id) values ($1)', [otherHome]);
+          await db.query(`insert into mintea_connect.provider_windows (household_id, starts_at, ends_at, carried_slots)
+            values ($1, '2024-01-10T00:00:00Z', '2024-02-09T00:00:00Z', 0)`, [otherHome]);
+          await db.query('update mintea_connect.policy set enabled = true where household_id = $1', [otherHome]);
+          const [{ connect_budget_snapshot: { state } }] = (await db.exec(readAt)).flatMap(result => result.rows);
+          assert.equal(state.readyHouseholds, 2);
+          assert.equal(state.openingProviderThrough, '2024-02-09T00:00:00Z');
+          assert.equal(state.openingUtcBuckets, 3);
+        }
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+
     await db.query(`insert into mintea_connect.provider_windows (household_id, starts_at, ends_at, carried_slots)
       values ($1, clock_timestamp() - interval '1 day', clock_timestamp() + interval '29 days', 0)`, [home]);
     await db.query('update mintea_connect.policy set enabled = true where household_id = $1', [home]);
-    await db.exec('update mintea_plaid_balance.policy set household_monthly_limit = 2, service_monthly_limit = 2 where singleton');
     const snapshotResults = await db.exec(connectBudgetSnapshotSql());
     const [{ connect_budget_snapshot: snapshot }] = snapshotResults.flatMap(result => result.rows);
     const at = new Date();
     const input = { ...launch(at), snapshot };
+    input.plan.billableUtcBuckets = snapshot.state.openingUtcBuckets;
+    input.scenario.extraCalls = 2 * (snapshot.state.openingUtcBuckets - 1);
+    input.evidence.reviewedScenario = scenarioId(input.scenario, input.opening);
     const { pass, blockers, id } = checkConnectBudget(input, at);
     assert.ok(pass, JSON.stringify(blockers));
     const { sql } = connectBudgetSql(input, id, at);

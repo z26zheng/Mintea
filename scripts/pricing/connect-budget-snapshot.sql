@@ -42,6 +42,13 @@ balance_usage as (
     'readyHouseholds', (select count(*) from ready_households),
     'coverageThrough', (select to_char(min(funded_through) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from ready_households),
     'openingProviderThrough', (select to_char(min(ends_at) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from ready_households),
+    -- Each quota bucket with time inside an opening invoice can incur its
+    -- own calls. A cutoff at the start of a UTC month excludes that month.
+    'openingUtcBuckets', (select coalesce(max(buckets.months), 0) from ready_households
+      cross join lateral (select count(*) as months from generate_series(
+        date_trunc('month', starts_at at time zone 'UTC'),
+        (ends_at at time zone 'UTC') - interval '1 microsecond', interval '1 month'
+      )) buckets),
     'coverageFingerprint', (select encode(sha256(convert_to(coalesce(jsonb_agg(jsonb_build_array(
       household_id, extract(epoch from funded_through), extract(epoch from starts_at), extract(epoch from ends_at),
       carried_slots, starts, exchanges) order by household_id)::text, '[]'), 'UTF8')), 'hex') from ready_households),

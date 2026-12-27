@@ -190,21 +190,29 @@ release, reviewers, gates, evidence references and the decision.
    shared deductions. Include the [itemized operating worksheet](OPERATING_COSTS.md),
    references for `approval.sources.operations` and `approval.sources.loadTest`,
    and the additional amounts in `plan.otherMonthlyUsd` and `plan.otherUnpaidUsd`.
-   The opening check reprices shared usage at the approved checkout limit.
+   The opening check reprices shared usage at the approved checkout limit
+   plus the modeled legacy Items that may still generate sync traffic,
+   capped at the total household count.
 4. Allow at least 60 minutes per new checkout and the modeled paid days
-   before the earliest provider cutoff. Fund at least 368 full days after
-   the latest allowed checkout expiry. The daily review also includes a
-   potential renewal and the operator's lead time. Reserve a separate
-   `lateApprovalReserveUsd` **within** verified cash for a full-cohort
-   opening invoice with zero earnings. The remainder must cover the
-   normal opening and payout delay. Use `approved-private-evidence` only
+   before the earliest provider cutoff. Use a fresh schema 3 snapshot.
+   Set `plan.billableUtcBuckets` to at least the snapshot's
+   `state.openingUtcBuckets`, the largest number of UTC months intersecting
+   any reviewed opening window. A cutoff exactly at the start of a UTC month
+   excludes that month. Add any further overlap verified on the provider
+   invoice and cover the extra attempts in `scenario.extraCalls`. Fund at
+   least 368 full days after the latest allowed checkout expiry. Review
+   subsequent windows at their actual billing dates and rates. The daily
+   review also includes a potential renewal and the operator's lead time.
+   Reserve a separate `lateApprovalReserveUsd` **within** verified cash
+   for a full-cohort opening invoice with zero earnings. The remainder must
+   cover the normal opening and payout delay. Use `approved-private-evidence` only
    after independent approval with dated source references.
 5. Within 15 minutes of capture and in the same UTC month, check
    `node scripts/pricing.mjs --report-connect-budget < private-budget.json`.
    It reports the late approval provision and projected payer count without
    replacements. The `unfunded_monthly_runoff` and `unfunded_annual_runoff`
    holds require a new plan or stronger evidence before opening.
-   Generate the current v5 approval digest with
+   Generate the current v6 approval digest with
    `node scripts/pricing.mjs --id-connect-budget < private-budget.json`.
    Earlier digests are invalid.
    Review the resulting digest against the approved input. Use

@@ -8,6 +8,7 @@ import { budgetIssues, connectPilotCode, connectionCapacity, evaluate, openingCo
 const maxSnapshotAge = 15 * 60 * 1000;
 const dayMs = 24 * 60 * 60 * 1000;
 const checkoutMs = 60 * 60 * 1000;
+const snapshotSchema = 3;
 const minimumRelease = '20261228060000';
 const digestPattern = /^[a-f0-9]{64}$/;
 const releasePattern = /^([0-9]{14})@(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
@@ -53,14 +54,14 @@ function sorted(value) {
 }
 
 function reviewId(input) {
-  return createHash('sha256').update(JSON.stringify(['mintea-initial-connect-budget-v5', operatingVersion, connectPilotCode, sorted(input)])).digest('hex');
+  return createHash('sha256').update(JSON.stringify(['mintea-initial-connect-budget-v6', operatingVersion, connectPilotCode, sorted(input)])).digest('hex');
 }
 
 function validSnapshot(snapshot) {
-  return hasFields(snapshot, ['schema', 'snapshotUtc', 'state']) && snapshot.schema === 2 &&
+  return hasFields(snapshot, ['schema', 'snapshotUtc', 'state']) && snapshot.schema === snapshotSchema &&
     Number.isFinite(utcStamp(snapshot.snapshotUtc)) &&
     hasFields(snapshot.state, ['backendRelease', 'coverageThrough', 'openingProviderThrough', 'coverageFingerprint',
-      'balanceUsage', ...stateCounts, ...stateCaps, ...stateFlags]) &&
+      'openingUtcBuckets', 'balanceUsage', ...stateCounts, ...stateCaps, ...stateFlags]) &&
     (snapshot.state.backendRelease === null || typeof snapshot.state.backendRelease === 'string') &&
     matching(digestPattern, snapshot.state.coverageFingerprint) &&
     (snapshot.state.coverageThrough === null || Number.isFinite(utcStamp(snapshot.state.coverageThrough))) &&
@@ -68,6 +69,7 @@ function validSnapshot(snapshot) {
     stateCaps.every(key => snapshot.state[key] === null || cap(snapshot.state[key])) &&
     stateCounts.every(key => count(snapshot.state[key])) &&
     stateFlags.every(key => typeof snapshot.state[key] === 'boolean') &&
+    (snapshot.state.readyHouseholds ? [1, 2, 3].includes(snapshot.state.openingUtcBuckets) : snapshot.state.openingUtcBuckets === 0) &&
     Array.isArray(snapshot.state.balanceUsage) && snapshot.state.balanceUsage.length === 3 &&
     snapshot.state.balanceUsage.every(row => Array.isArray(row) && row.length === 2 && row.every(count));
 }
@@ -142,6 +144,7 @@ function commitmentIssues({ scenario, opening, plan, approval, evidence, snapsho
   const [currentUsage] = state.balanceUsage;
   const paidAttempts = 2 * plan.checkoutLimit;
   const nonPaid = Math.max(currentUsage[0], plan.otherServiceBalanceCalls);
+  if (plan.billableUtcBuckets < state.openingUtcBuckets) issues.push('unfunded_opening_utc_buckets');
   // A provider period can include already-used prior UTC buckets. Budget the
   // larger of recorded usage and the cap in every potentially billed bucket.
   const maxUsage = Math.max(balanceLimit, ...state.balanceUsage.map(([reserved]) => reserved));
@@ -202,7 +205,10 @@ export function checkConnectBudget(input, now = new Date(), approvedId) {
   if (!matching(releasePattern, expectedRelease) || expectedRelease.slice(0, 14) < minimumRelease ||
       snapshot.state.backendRelease !== expectedRelease) blockers.push('unverified_backend_release');
   const cost = checkConnectPilot(scenario, evidence, now, opening);
-  blockers.push(...cost.blockers, ...operatingCoverage(input.operations, scenario, input.plan.checkoutLimit,
+  // Existing Items can keep syncing during commissioning. Budget one
+  // household's traffic per legacy Item until verified overlap is known.
+  const bankHouseholds = Math.min(scenario.households, input.plan.checkoutLimit + scenario.legacyItems);
+  blockers.push(...cost.blockers, ...operatingCoverage(input.operations, scenario, bankHouseholds,
     input.plan.otherMonthlyUsd, input.plan.otherUnpaidUsd));
   if (!approved(approval, now, evidence, snapshot)) blockers.push('unapproved_launch_evidence');
   blockers.push(...commitmentIssues(input, now));
@@ -246,7 +252,7 @@ function operatorTransaction(mode) {
 
 export function connectBudgetSnapshotSql() {
   return operatorTransaction(' read only') + stateQuery() + `select jsonb_build_object(
-  'schema', 2, 'snapshotUtc', to_char(statement_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+  'schema', ${snapshotSchema}, 'snapshotUtc', to_char(statement_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
   'state', state
 ) as connect_budget_snapshot from rollout_state;
 rollback;
