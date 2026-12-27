@@ -7,6 +7,34 @@ import { plaidTransactionCurrency } from '../supabase/functions/_shared/plaidTra
 import { isPermanentPlaidCoverageError, readPlaidConsent, readPlaidItemErrorCode } from '../supabase/functions/_shared/plaidConsent.ts';
 import { plaidAccountRefreshFeedback, plaidConnectionRefreshFeedback, syncIssueNotice } from '../packages/core/src/domain/plaidSync.ts';
 
+test('deferred requests report no new bank update and keep warnings for skipped banks', () => {
+  const previous = plaidAccountRefreshFeedback({
+    connectionsAttempted: 2, unsupportedBalanceConnections: 1,
+    balanceObservations: [{ itemId: 'one', outcome: 'unsupported' }, { itemId: 'two', outcome: 'complete' }],
+  });
+  const deferred = plaidAccountRefreshFeedback({
+    connectionsAttempted: 0, errors: ['older client fallback'],
+    refreshDeferrals: [{ itemId: 'one', reason: 'in_progress', retryAfterSeconds: 300 },
+      { itemId: 'two', reason: 'recent', retryAfterSeconds: 35 }],
+    balanceObservations: [{ itemId: 'one', outcome: 'unchanged' }, { itemId: 'two', outcome: 'unchanged' }],
+  }, previous);
+  assert.deepEqual(deferred.balanceIssues, { one: 'unsupported' });
+  assert.equal(deferred.notice.severity, 'warning');
+  assert.equal(deferred.notice.action, null);
+  assert.match(deferred.notice.message, /started no bank updates.*already running.*last recorded amounts/);
+  assert.doesNotMatch(deferred.notice.message, /older client fallback|5 minutes/);
+
+  const partial = plaidAccountRefreshFeedback({
+    connectionsAttempted: 1, reconnectRequired: 1,
+    refreshDeferrals: [{ itemId: 'one', reason: 'retry_later', retryAfterSeconds: 10 }],
+    balanceObservations: [{ itemId: 'one', outcome: 'unchanged' }, { itemId: 'two', outcome: 'incomplete' }],
+  }, deferred);
+  assert.equal(partial.notice.action, 'connections');
+  assert.match(partial.notice.message, /One bank was skipped.*about 10 seconds.*reconnect the affected bank/);
+  assert.deepEqual(partial.balanceIssues, { one: 'unsupported', two: 'incomplete' });
+  assert.equal(partial.connectionsAttempted, 2);
+});
+
 const corePrefix = new URL('../packages/core/src/', import.meta.url).href;
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
   return nextResolve(

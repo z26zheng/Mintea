@@ -45,7 +45,7 @@ function groupedAmount(amount: string) {
 
 export function TrendPanel({
   data, summary, currency, currencies, onCurrency, preset, onPreset, error, retry, openAccounts, earlierBalances,
-  openCashFlow, openCombined, balanceDetails, display, onDisplay, historyScope, balancesStale = false,
+  openCashFlow, openCombined, balanceDetails, display, onDisplay, historyScope, balancesStale = false, includesBankBalances = false,
   noBalanceHistory = false, todayBalance, updateBalance, allowPreview = false, revealChart, summaryLayout = false, wideLayout = false,
 }: {
   data?: FinancialSeriesPoint[];
@@ -69,6 +69,7 @@ export function TrendPanel({
   onDisplay?: (display: TrendDisplay) => void;
   historyScope?: ReturnType<typeof overviewHistoryScope>;
   balancesStale?: boolean;
+  includesBankBalances?: boolean;
   allowPreview?: boolean;
   revealChart?: (toggle: View, plot: View, current: () => boolean) => void;
   summaryLayout?: boolean;
@@ -239,7 +240,7 @@ export function TrendPanel({
     ? formatShortDate(latest.date) : `${formatShortDate(latest.date)}, ${latest.date.slice(0, 4)}`);
   const carriedReading = preview && latestCoverage?.recordedAccounts === 0 ? recordedDate : undefined;
   const compactThrough = preview && latest
-    ? `${carriedReading ? 'last recorded' : 'as of'} ${showDate(carriedReading ?? latest.date)}` : null;
+    ? `${carriedReading ? 'last recorded' : includesBankBalances ? 'recorded' : 'as of'} ${showDate(carriedReading ?? latest.date)}` : null;
   const latestStatus = latest ? balancePointStatus(latest, recordedDate ? `Latest reading ${showDate(recordedDate)}` : undefined, false) : null;
   const context = [balance.scopeChanged ? 'Accounts in this trend changed' : null,
     !carriedReading && latestStatus !== 'Recorded' ? latestStatus : null].filter(Boolean).join(' · ');
@@ -431,7 +432,9 @@ export function TrendPanel({
         }} onCombined={openCombined} />
       {separateCurrentNetWorth ? (
         <View className="mx-3 mb-2 min-w-0 gap-0.5 border-b border-ink-100 px-1 pb-2 pt-1 dark:border-ink-800 sm:mx-4">
-          <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">Current net worth</Text>
+          <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">
+            {includesBankBalances ? 'Latest saved net worth' : 'Current net worth'}
+          </Text>
           <FittedAccountBalance cents={separateCurrentNetWorth.netCents} currency={currency} />
         </View>
       ) : null}
@@ -452,7 +455,7 @@ export function TrendPanel({
       ) : currentTotal || singleBalance || partialSingleBalance ? (
         <View className={`gap-1.5 px-4 pb-2 ${summaryLayout && startingHistory ? 'pt-3' : `grow justify-center ${conciseStart ? '' : 'pt-1 sm:pt-2'}`}`}>
           {!conciseStart ? <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">
-            {singleBalance ? `Recorded ${formatFullDate(singleBalance.date)}` : 'Current total'}
+            {singleBalance ? `Recorded ${formatFullDate(singleBalance.date)}` : includesBankBalances ? 'Latest saved total' : 'Current total'}
           </Text> : null}
           <FittedAccountBalance cents={singleBalance?.cents ?? summary?.netCents ?? null} currency={currency}
             size={separateCurrentNetWorth ? 'detail' : 'hero'} />
@@ -480,6 +483,9 @@ export function TrendPanel({
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{unverifiedNotice ?? definition.emptyMessage}</Text>
         </View>
       ) : plot}
+      {includesBankBalances && metric !== 'cashFlow' && !balancesStale && (summary || total !== null) ? (
+        <Text className="px-4 pb-2 text-xs leading-5 text-ink-600 dark:text-ink-300">Bank balance dates show when Mintea recorded the amounts.</Text>
+      ) : null}
       {!balancesStale && total !== null && unverifiedNotice ? (
         <Text className="px-4 pb-2 text-xs leading-5 text-ink-600 dark:text-ink-300">{unverifiedNotice}</Text>
       ) : null}

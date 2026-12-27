@@ -2032,7 +2032,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/SpendingTransactions': { SpendingEvidenceAccounts: ({ accounts, children }) => { evidenceAccounts = accounts; return children; } },
     '../../components/overview/Activity': actualActivity,
     '../../components/AccountRefresh': { useAccountRefresh: () => ({
-      refreshing, reload: () => { reloadCalls++; }, refresh: () => { bankSyncCalls++; },
+      refreshing, reloading: refreshing, syncingBanks: refreshing, reload: () => { reloadCalls++; }, refresh: () => { bankSyncCalls++; },
     }), RefreshFeedback: empty },
     '../../components/PlaidConnectOptions': { PlaidConnectionFeedback: empty }, '../../components/overview/Welcome': setup,
   }, { ...frames, document, HTMLElement: Control });
@@ -4164,6 +4164,8 @@ test('Overview shows one amount before and after the first balance date, with ra
   const recorded = (data, overrides = {}) => render({ data, noBalanceHistory: false, todayBalance: undefined, ...overrides });
   const withHistory = recorded([firstObservation]);
   assert.match(withHistory, /Up to five years of history.*Recorded December 21, 2026.*\$4,321\.98.*A second balance date starts the trend.*Add earlier balances.*View accounts/);
+  const fromBank = recorded([firstObservation], { includesBankBalances: true });
+  assert.match(fromBank, /Recorded December 21, 2026.*Bank balance dates show when Mintea recorded the amounts/);
   assert.equal(withHistory.match(/\$4,321\.98/g).length, 1);
   assert.doesNotMatch(withHistory, /Update today’s balance|Current total|Latest assets|data-chart/);
   assert.ok(actionKeys.get(todayTrigger));
