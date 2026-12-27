@@ -77,6 +77,10 @@ function nativeBillingKey(env, platform) {
 function assertPublicClient(env, requiredProject) {
   nativeBillingKey(env, 'ios');
   nativeBillingKey(env, 'android');
+  const connect = env.EXPO_PUBLIC_MINTEA_CONNECT;
+  if (connect && !['true', 'false'].includes(connect)) {
+    throw new Error('Set EXPO_PUBLIC_MINTEA_CONNECT to true or false.');
+  }
   const url = env.EXPO_PUBLIC_SUPABASE_URL;
   const key = env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
   const webGoogle = env.EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN;

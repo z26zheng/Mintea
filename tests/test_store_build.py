@@ -347,6 +347,7 @@ class TestStoreBuild(unittest.TestCase):
         ):
             with self.subTest(platform=platform):
                 self.assertFalse(check({b"unrelated"}, platform, {}))
+                self.assertFalse(check({b"unrelated"}, platform, {"EXPO_PUBLIC_MINTEA_CONNECT": "true"}))
                 self.assertTrue(check({key.encode()}, platform, {name: key}))
                 for strings, env in (
                     (set(), {name: key}),

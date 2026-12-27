@@ -32,12 +32,17 @@ They do not demonstrate authorization to sell or successful store settlement.
    restricted credentials where supported. Test key rotation and webhook
    redelivery before admitting purchases.
 4. Build the reviewed clients from [the public settings](../apps/mintea/.env.example).
-   Set `EXPO_PUBLIC_MINTEA_CONNECT=true` for billing discovery on reviewed
-   clients. Keep it on for access to status, recovery and management after
-   first sale. The two `EXPO_PUBLIC_REVENUECAT_*` values are platform-specific
-   public SDK keys. Never use the server key there. Inspect both signed
-   packages, the web return path, support links and sign-out on the intended
-   build. Verify Free with no purchase settings.
+   Set `EXPO_PUBLIC_MINTEA_CONNECT=true` in the custom site's Vercel project
+   under **Settings → Environment Variables → Production**, then rebuild.
+   For reviewed native store releases, set it separately in the EAS
+   `production` environment. Vercel preview and development demo exports
+   clear this setting. The Connect interface is off by default. Leave it on
+   after the first sale for plan status, recovery and management while the
+   server sales switches stay off during a pause. The native RevenueCat
+   public SDK key is for purchases and restores in the original store. Web
+   builds and native plan status for purchases made on another platform need
+   no SDK key. Inspect the web return path, both signed packages, support links
+   and sign-out on the intended builds. Verify Free with no purchase settings.
 
 ## Web checkout
 

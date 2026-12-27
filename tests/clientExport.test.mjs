@@ -76,6 +76,15 @@ test('the web Google switch rejects typos before generating a client', () => {
   }
 });
 
+test('Connect discovery invalidates Metro transforms and does not require a store key', () => {
+  const flag = 'EXPO_PUBLIC_MINTEA_CONNECT';
+  assert.notEqual(cacheVersion({ ...local, [flag]: 'false' }), cacheVersion({ ...local, [flag]: 'true' }));
+  assert.doesNotThrow(() => checkProductionClientTarget({ ...production, [flag]: 'true' }));
+  for (const value of ['TRUE', '1', ' true ']) {
+    assert.throws(() => cacheVersion({ ...local, [flag]: value }), /MINTEA_CONNECT to true or false/);
+  }
+});
+
 test('NativeWind transforms are reusable only within the same checkout and public environment', () => {
   const first = '/work/checkout-one/apps/mintea';
   const second = '/work/checkout-two/apps/mintea';
@@ -423,7 +432,9 @@ test('the export check inspects referenced web and Hermes entries, ignoring stal
       if (platform !== 'web') {
         const keyName = platform === 'ios' ? 'EXPO_PUBLIC_REVENUECAT_IOS_KEY' : 'EXPO_PUBLIC_REVENUECAT_ANDROID_KEY';
         const key = platform === 'ios' ? 'appl_mintea_fixture' : 'goog_mintea_fixture';
-        const billing = { ...hosted, [keyName]: key };
+        const discovery = { ...hosted, EXPO_PUBLIC_MINTEA_CONNECT: 'true' };
+        checkClientExport(platform, folder, discovery);
+        const billing = { ...discovery, [keyName]: key };
         assert.throws(() => checkClientExport(platform, folder, billing), /missing the configured RevenueCat/);
         writeFileSync(join(folder, entry), contents(billing));
         checkClientExport(platform, folder, billing);
@@ -558,6 +569,13 @@ test('the outer Vercel verification uses only allowlisted production settings an
   writePulled(supported);
   const verified = check();
   assert.equal(verified.status, 0, verified.stderr);
+  writePulled({ ...supported, EXPO_PUBLIC_MINTEA_CONNECT: 'true' });
+  assert.equal(check().status, 0);
+  assert.match(check({ EXPO_PUBLIC_MINTEA_CONNECT: 'false' }).stderr,
+    /MINTEA_CONNECT differs between the process and the pulled Vercel production environment/);
+  writePulled({ ...supported, EXPO_PUBLIC_MINTEA_CONNECT: 'TRUE' });
+  assert.match(check().stderr, /MINTEA_CONNECT to true or false/);
+  writePulled(supported);
   const deletionPage = join(artifact, 'static/resources/delete-account.html');
   const deletionHtml = readFileSync(deletionPage, 'utf8');
   const reviewLink = /<a href="\/security\/delete-account">[^<]+<\/a>/;
@@ -712,6 +730,7 @@ test('Vercel checks production and builds previews offline even with production 
     };
     const hostedSettings = {
       ...storePublicConfig,
+      EXPO_PUBLIC_MINTEA_CONNECT: 'true',
       EXPO_PUBLIC_MINTEA_WEB_ORIGIN: 'https://returns.example.test',
       EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN: 'invalid',
       EXPO_PUBLIC_MINTEA_LOCAL_EMAIL_CHANGE: 'true',
