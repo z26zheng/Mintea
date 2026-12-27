@@ -1053,8 +1053,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     return progress ? csvMappingUnfinished(progress) : formats.has(value);
   }).length : 0;
   const currentMappingUnfinished = multiSource && currentMapping && csvMappingUnfinished(currentMapping);
-  const appleUncertain = appleLocked && unconfirmed.current?.key === statementRequest.current?.key;
-  const ownDraft = !done && (appleUncertain || hasReviewChoices || (plan ? reviewEditable : mappingEdited || currentMappingUnfinished));
+  const importUncertain = !bridge && unconfirmed.current !== null;
+  const pendingImportCheck = unconfirmed.current?.key === reviewKey;
+  const ownDraft = !done && (importUncertain || hasReviewChoices || (plan ? reviewEditable : mappingEdited || currentMappingUnfinished));
   const otherDraftNotice = otherDraftCount === 1
     ? 'Another source in this file has unfinished mapping work.'
     : `${otherDraftCount.toLocaleString()} other sources in this file have unfinished mapping work.`;
@@ -1068,7 +1069,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     busy: exitBusy,
     dismiss,
     message: sourceChange ? 'Switching sources clears your row, category, and description choices for this review.'
-      : appleUncertain ? 'Mintea couldn’t confirm the import. Check Activity before importing this statement again.'
+      : importUncertain ? 'Mintea couldn’t confirm the import. Check Activity before importing this file again.'
         : otherDraftCount ? `${otherDraftNotice} Discarding clears your unfinished CSV mapping and review choices. Imported transactions stay in Activity.`
           : bankStatement ? 'Your statement and review choices for this import will be cleared.'
             : 'Your CSV mapping and review choices for this import will be lost.',
@@ -1174,7 +1175,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     if (previousDestination) recordMapping(resolvedSourceValue, previousDestination);
   }
 
-  function selectDestination(choice: AccountRow) {
+  function selectDestination(choice: AccountRow, focusHeading = false) {
     if (activeRequest.current || appleSelectionLocked() || currentReview.current !== reviewAttempt || !isCurrentSession()) return;
     const account = liveDestinationAccounts.current.find((candidate) => candidate.id === choice.id);
     if (!account || !sameStatementDestination(account, choice)) return;
@@ -1187,6 +1188,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     setAccountChoice(account);
     if (bankStatement) setConfirmedSingleAccount(false);
     resetPreview();
+    if (focusHeading) focus.request('destination');
   }
 
   function resetPreview() {
@@ -1523,8 +1525,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       if (currentReview.current !== attempt || !isCurrentSession()) return;
       const message = caught instanceof Error ? caught.message : 'Could not open the statement file.';
       if (source && !done) {
-        if (appleUncertain) {
-          setError(`${message} The previous file is still selected. Check for imported rows before trying again.`);
+        if (importUncertain) {
+          const nextStep = pendingImportCheck ? 'Check for imported rows' : 'Check Activity';
+          setError(`${message} The previous file is still selected. ${nextStep} before trying again.`);
         } else {
           // A failed replacement must never leave the old file one tap from posting.
           if (plan) invalidateCurrentOutcome();
@@ -1693,8 +1696,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         <View className={`gap-4 pb-8 pt-5 ${sidePadding}`}>
           {error ? <View ref={focus.target('response')} tabIndex={-1} className="gap-2">
             <ErrorNotice message={maskCsvAccountText(error, sourceNumber)} />
-            {run.isError && canPreview && !busy && !plan && !done && run.variables?.scope.key === reviewKey ? (
-              <Button label={unconfirmed.current?.key === reviewKey ? 'Check for imported rows' : 'Retry preview'} variant="secondary"
+            {canPreview && !busy && !plan && !done && (pendingImportCheck || (run.isError && run.variables?.scope.key === reviewKey)) ? (
+              <Button label={pendingImportCheck ? 'Check for imported rows' : 'Retry preview'} variant="secondary"
                 className="self-start" onPress={() => submit(false)} />
             ) : null}
           </View> : null}
@@ -1850,7 +1853,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                     </View>
                   )}
                   {reusableDestination ? <Button label={`Use previous destination: ${accountChoiceLabel(reusableDestination, accountQualifiers)}`} variant="ghost"
-                    disabled={busy || accounts.isFetching} onPress={() => selectDestination(reusableDestination)} /> : null}
+                    disabled={busy || accounts.isFetching} onPress={() => selectDestination(reusableDestination, true)} /> : null}
                   {suggestedAccount ? (
                     <Button label={`Use ${accountChoiceLabel(suggestedAccount, accountQualifiers)}${accountSuggestion?.repeat ? ' again' : ''}`}
                       variant="secondary" disabled={busy}
@@ -1858,7 +1861,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                         const current = monitor.getSnapshot();
                         if (!busy && navigation.isFocused() && isCurrentSession() && current.status === 'ready' &&
                             current.revision === revision && currentReview.current === reviewAttempt &&
-                            liveSuggestedAccount.current === suggestedAccount) selectDestination(suggestedAccount);
+                            liveSuggestedAccount.current === suggestedAccount) selectDestination(suggestedAccount, true);
                       }} />
                   ) : null}
                   {overlapKey ? (
@@ -2256,6 +2259,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         qualifiers={accountQualifiers}
         selectedId={selected?.id ?? null}
         subtitle="Where this statement’s transactions should post"
+        returnFocusRef={destinationTrigger}
         onClose={() => setPickingAccount(false)}
         onSelect={selectDestination}
       /> : null}
