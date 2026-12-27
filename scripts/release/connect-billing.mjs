@@ -52,6 +52,8 @@ const closures = [
   ['observe_departure', [], 'trigger', 'mintea_billing'],
   ['closure_sales_ready', [], 'boolean', 'mintea_billing'],
   ['renewal_review_scope', [], 'text', 'mintea_billing', 's'],
+  ['current_sales_review', [], 'text', 'mintea_billing'],
+  ['carryable_checkout', [['c', 'mintea_billing.checkouts']], 'boolean', 'mintea_billing', 's'],
   ['renewal_sales_ready', [], 'boolean', 'mintea_billing'],
   ['close_departure', [['p_checkout', 'uuid'], ['p_review_digest', 'text']], 'void', 'mintea_billing'],
   ['resolve_reviewed_checkout', [['p_checkout', 'uuid'], ['p_review_digest', 'text']], 'boolean', 'mintea_billing'],
