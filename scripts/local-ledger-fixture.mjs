@@ -143,7 +143,7 @@ function socketFetch(socketPath, runSignal) {
   };
 }
 
-export async function withLedgerFixture(run, signal, { fixtureSql = '', serviceAccess = false } = {}) {
+export async function withLedgerFixture(run, signal, { fixtureSql = '', serviceAccess = false, edgeAccess = false } = {}) {
   const temporary = mkdtempSync(join(tmpdir(), 'mt-ledger-'));
   const data = join(temporary, 'pg');
   const socket = join(temporary, 'rest.sock');
@@ -229,7 +229,10 @@ export async function withLedgerFixture(run, signal, { fixtureSql = '', serviceA
         if (!result.error && result.data === release) {
           console.log(`Applied ${names.length} migrations. Backend contract ${result.data}.`);
           const service = serviceAccess ? connect(null, 'service_role') : undefined;
-          return await run({ client, readers, memberAgain, service });
+          const edge = edgeAccess && serviceAccess ? {
+            origin, transport, token: (reader) => token(reader, 'authenticated'), serviceToken: token(null, 'service_role'),
+          } : undefined;
+          return await run({ client, readers, memberAgain, service, edge });
         }
       }
       await sleep(150, undefined, { signal });

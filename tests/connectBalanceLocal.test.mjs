@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
+import { withConnectBalanceWorker } from './support/connectBalanceWorker.mjs';
 
 const fixtureSql = `
   update public.households set plaid_environment = 'production';
@@ -68,33 +69,38 @@ const checked = (result) => {
   return result.data;
 };
 
-test('Connect applies one complete balance after verified paid claims and caps unsuccessful attempts', {
+const needsPostgres = {
   skip: !process.env.MINTEA_LOCAL_LEDGER_PG_BIN || !process.env.MINTEA_LOCAL_LEDGER_POSTGREST,
-}, async () => {
+};
+
+async function householdScope(service, reader) {
+  const { household_id } = checked(await service.from('profiles').select('household_id').eq('id', reader.id).single());
+  return { p_user_id: reader.id, p_household_id: household_id, p_session_id: reader.session, p_aal: 'aal1' };
+}
+
+async function addBank(service, caller) {
+  const suffix = randomUUID();
+  const { id } = checked(await service.from('plaid_items').insert({
+    owner_user_id: caller.p_user_id, household_id: caller.p_household_id,
+    plaid_item_id: `fixture-${suffix}`, plaid_environment: 'production',
+  }).select('id').single());
+  checked(await service.from('plaid_item_secrets').insert({ item_id: id, access_token: 'disposable-fixture' }));
+  const balances = [0, 1].map((index) => ({
+    plaid_account_id: `fixture-${suffix}-${index}`, currency: 'USD', current_cents: 400 + index,
+    available_cents: null, limit_cents: null,
+  }));
+  checked(await service.from('accounts').insert(balances.map((balance) => ({
+    owner_user_id: caller.p_user_id, household_id: caller.p_household_id, plaid_item_id: id,
+    plaid_account_id: balance.plaid_account_id, name: 'Bank fixture', currency: 'USD',
+  }))));
+  return { id, balances };
+}
+
+test('Connect applies one complete balance after verified paid claims and caps unsuccessful attempts', needsPostgres, async () => {
   await withLedgerFixture(async ({ service, client, readers }) => {
-    const scope = async (reader) => {
-      const { household_id } = checked(await service.from('profiles').select('household_id').eq('id', reader.id).single());
-      return { p_user_id: reader.id, p_household_id: household_id, p_session_id: reader.session, p_aal: 'aal1' };
-    };
-    const [owner, member, newcomer] = await Promise.all([readers.owner, readers.member, readers.newcomer].map(scope));
+    const [owner, member, newcomer] = await Promise.all([readers.owner, readers.member, readers.newcomer]
+      .map((reader) => householdScope(service, reader)));
     const rpc = (name, args) => service.rpc(name, args).single().then(checked);
-    const item = async (caller) => {
-      const suffix = randomUUID();
-      const { id } = checked(await service.from('plaid_items').insert({
-        owner_user_id: caller.p_user_id, household_id: caller.p_household_id,
-        plaid_item_id: `fixture-${suffix}`, plaid_environment: 'production',
-      }).select('id').single());
-      checked(await service.from('plaid_item_secrets').insert({ item_id: id, access_token: 'disposable-fixture' }));
-      const balances = [0, 1].map((index) => ({
-        plaid_account_id: `fixture-${suffix}-${index}`, currency: 'USD', current_cents: 400 + index,
-        available_cents: null, limit_cents: null,
-      }));
-      checked(await service.from('accounts').insert(balances.map((balance) => ({
-        owner_user_id: caller.p_user_id, household_id: caller.p_household_id, plaid_item_id: id,
-        plaid_account_id: balance.plaid_account_id, name: 'Bank fixture', currency: 'USD',
-      }))));
-      return { id, balances };
-    };
     const makePaid = ({ p_user_id, p_household_id }) => rpc('qa_balance_paid', { p_user_id, p_household_id });
     const change = (p_action, p_id) => rpc('qa_balance_change', { p_action, p_id });
     const usage = ({ p_household_id }) => rpc('qa_balance_provider_usage', { p_household_id });
@@ -111,7 +117,7 @@ test('Connect applies one complete balance after verified paid claims and caps u
     await makePaid(owner);
     await makePaid(newcomer);
     const [first, second, automatic, otherFirst, otherSecond, otherThird] =
-      await Promise.all([owner, member, owner, newcomer, newcomer, newcomer].map(item));
+      await Promise.all([owner, member, owner, newcomer, newcomer, newcomer].map((caller) => addBank(service, caller)));
     assert.equal((await quota(owner)).status, 'disabled');
     await change('enable', owner.p_household_id);
 
@@ -194,4 +200,45 @@ test('Connect applies one complete balance after verified paid claims and caps u
     assert.equal((await finish(newcomer, otherThird, newPeriod)).status, 'unavailable');
     assert.equal((await quota(newcomer)).attempts_remaining, 2);
   }, AbortSignal.timeout(120_000), { fixtureSql, serviceAccess: true });
+});
+
+test('the loopback Edge worker replays a lost success through PostgreSQL without a second provider call', {
+  skip: needsPostgres.skip || process.env.MINTEA_LOCAL_CONNECT_BALANCE_WORKER !== '1',
+}, async () => {
+  const signal = AbortSignal.timeout(120_000);
+  await withLedgerFixture(async ({ service, readers, edge }) => {
+    const owner = await householdScope(service, readers.owner);
+    const { p_household_id: householdId, p_user_id } = owner;
+    checked(await service.rpc('qa_balance_paid', { p_user_id, p_household_id: householdId }));
+    checked(await service.rpc('qa_balance_change', { p_action: 'enable', p_id: householdId }));
+    const bank = await addBank(service, owner);
+    const provider = bank.balances.map((balance) => ({
+      account_id: balance.plaid_account_id,
+      balances: { iso_currency_code: 'USD', current: balance.current_cents / 100 },
+    }));
+    await withConnectBalanceWorker({ edge, readers, provider, signal }, async ({ send, calls, lostReplies }) => {
+      const status = { action: 'status', householdId, itemId: bank.id };
+      const existing = await send(readers.owner, status);
+      assert.equal(existing.status, 'available');
+      assert.equal((await send(readers.member, status)).status, 'unavailable');
+      assert.deepEqual(calls, []);
+      const refresh = { ...status, action: 'refresh', requestId: randomUUID(), confirmed: true, expectedResetsAt: existing.resetsAt };
+      const uncertain = await send(readers.owner, refresh);
+      assert.deepEqual(uncertain, { status: 'unconfirmed', resetsAt: existing.resetsAt, retryAt: null, observedAt: null });
+      assert.ok(lostReplies() >= 2);
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].access_token, 'disposable-fixture');
+      const found = await send(readers.owner, { ...status, requestId: refresh.requestId });
+      assert.equal(found.status, 'completed');
+      assert.ok(found.observedAt);
+      assert.deepEqual(await send(readers.owner, refresh), found);
+      assert.equal((await send(readers.owner, { ...refresh, requestId: randomUUID() })).status, 'used');
+      assert.equal(calls.length, 1);
+      const usage = checked(await service.rpc('qa_balance_provider_usage', { p_household_id: householdId }));
+      assert.equal(usage, 1);
+      const amounts = checked(await service.from('accounts').select('current_balance_cents')
+        .eq('plaid_item_id', bank.id).order('current_balance_cents'));
+      assert.deepEqual(amounts.map((row) => row.current_balance_cents), [400, 401]);
+    });
+  }, signal, { fixtureSql, serviceAccess: true, edgeAccess: true });
 });
