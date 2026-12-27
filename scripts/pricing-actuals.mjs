@@ -2,7 +2,7 @@
 import { fileURLToPath } from 'node:url';
 import { checkEconomics } from './pricing/decision.mjs';
 import {
-  connectOffers, coversObservedAcquisitionReserve, matchesOffer, observedCostIssues, observedMarginIssues,
+  connectOffers, monthlyComparisonOffer, coversObservedAcquisitionReserve, matchesOffer, observedCostIssues, observedMarginIssues,
 } from './pricing/households.mjs';
 
 const minimumMarginPct = 20n;
@@ -16,9 +16,8 @@ const termFields = ['termSeconds', 'serviceSeconds'];
 // Plan codes identify fixed terms. An analysis-only offer stays outside the
 // proposal and is ineligible for the combined rollout check.
 const plans = new Map(connectOffers.map(({ code, terms }) => [code, terms]));
-const comparisonPlan = 'connect-us-449-4999-2-logins-1-call-comparison-v1';
-const reviewedTwoLoginOffer = connectOffers.find(({ code }) => code === 'connect-us-499-4999-2-logins-1-call');
-plans.set(comparisonPlan, Object.freeze({ ...reviewedTwoLoginOffer.terms, monthlyUsd: 4.49, annualUsd: 49.99 }));
+const comparisonPlan = monthlyComparisonOffer.code;
+plans.set(comparisonPlan, monthlyComparisonOffer.terms);
 const costs = [
   'storeFeesCents', 'lossesCents', 'providerCents', 'acquisitionCents', 'serviceCents', 'overheadCents',
 ];

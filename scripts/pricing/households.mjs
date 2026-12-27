@@ -20,6 +20,14 @@ export function matchesOffer(input, terms) {
 
 export const proposal = Object.freeze({ ...connectOffers.at(-1).terms, minimumMarginPct: 20 });
 
+// Price research only. Keep the terms fixed and outside the list of pilot
+// offers so a comparison cannot change recommendations or unlock rollout.
+export const monthlyComparisonOffer = Object.freeze({
+  code: 'connect-us-449-4999-2-logins-1-call-comparison-v1',
+  terms: Object.freeze({ monthlyUsd: 4.49, annualUsd: 49.99, includedItems: 2,
+    monthlyBillableItemsCap: 2, includedCalls: 1, monthlyBillableCallsCap: 1 }),
+});
+
 export const example = Object.freeze({
   households: 10000, paying: 1000, ...proposal,
   annualPct: 70, iosMonthlyPct: 60, iosAnnualPct: 60, iosFeePct: 30, androidFeePct: 15,
@@ -583,10 +591,13 @@ export function compareSmallerPlan(input, overrides) {
   const smaller = withMarginFloor({ ...input, ...overrides, monthlyBillableItemsCap });
   validateScenario(smaller);
   if (costIssues(input).length) return { reason: 'missing_costs' };
+  return { ...compareLaunch(input, smaller), monthlyBillableItemsCap };
+}
 
+function compareLaunch(input, alternative) {
   const current = scenarioModel(input);
-  const expected = scenarioModel(smaller);
-  const stress = stressScenario(smaller);
+  const expected = scenarioModel(alternative);
+  const stress = stressScenario(alternative);
   const expectedPaying = expected.result.targetPaying;
   const stressPaying = stress.targetPaying;
   // With positive operating costs, any applicable margin inequality starts
@@ -604,23 +615,59 @@ export function compareSmallerPlan(input, overrides) {
     stressProfitUsd: stress.profitUsd, stressMarginPct: stress.marginPct,
     meetsMargins: expected.result.meetsTarget && stress.meetsTarget,
     preservesProfit: profitChange >= 0n, launchReserveUsd: expected.result.launchReserveUsd,
-    monthlyBillableItemsCap,
   };
 }
 
-// Hold demand and store mix fixed. Search whole cents, checking the exact
-// operating result, including any binding provider minimum. At fixed usage
-// the expected-margin inequality is linear in the annual ticket. It can
-// slope down if annual buyers face unusually high fees. With positive
-// costs, the stress test can only pass if higher prices improve its result.
+// Changing just the monthly ticket may lower profit without changing the
+// stress result when the annual plan already earns less. Price the additional
+// sales needed to recover that profit, including the higher cash requirement.
+// The absolute limit on unresolved provider work stays in force.
+export function compareMonthlyPrice(input, monthlyUsd = monthlyComparisonOffer.terms.monthlyUsd) {
+  validateScenario(input);
+  const alternative = withMarginFloor({ ...input, monthlyUsd });
+  validateScenario(alternative);
+  if (costIssues(input).length) return { reason: 'missing_costs' };
+  if (!input.paying) return { reason: 'no_subscribers' };
+  if (monthlyUsd >= input.monthlyUsd) return { reason: 'no_discount' };
+  if (monthlyUsd >= monthlyCeiling || input.annualUsd >= annualCeiling ||
+      units(monthlyUsd) * 12n <= units(input.annualUsd)) return { reason: 'price_limits' };
+  const comparison = compareLaunch(input, alternative);
+  const parity = comparison.parityPaying === null ? null :
+    scenario({ ...alternative, paying: comparison.parityPaying });
+  return {
+    ...comparison, monthlyUsd, annualUsd: input.annualUsd,
+    parityReserveUsd: parity?.launchReserveUsd ?? null, parityReserveCovered: parity?.reserveCovered ?? null,
+    parityShortfallUsd: parity?.shortfallUsd ?? null,
+  };
+}
+
 export function annualPriceWindow(input) {
   validateScenario(input);
   if (costIssues(input).length) return { reason: 'missing_costs' };
   if (!input.paying) return { reason: 'no_subscribers' };
   if (input.monthlyUsd >= monthlyCeiling) return { reason: 'monthly_ceiling' };
   const highest = Math.min(annualCeiling * 100, 12 * Math.round(input.monthlyUsd * 100)) - 1;
+  return priceWindow(input, 'annualUsd', 1, highest);
+}
+
+export function monthlyPriceWindow(input) {
+  validateScenario(input);
+  if (costIssues(input).length) return { reason: 'missing_costs' };
+  if (!input.paying) return { reason: 'no_subscribers' };
+  if (input.annualUsd >= annualCeiling) return { reason: 'annual_ceiling' };
+  // A yearly purchase must save at least one cent over twelve monthly bills.
+  const lowest = Math.floor(Math.round(input.annualUsd * 100) / 12) + 1;
+  return priceWindow(input, 'monthlyUsd', lowest, monthlyCeiling * 100 - 1);
+}
+
+// Hold demand and store mix fixed. Search whole cents, checking the exact
+// operating result, including any binding provider minimum. At fixed usage
+// the expected-margin inequality is linear in either ticket. It can slope
+// down for a cadence with unusually high fees. With positive costs, the
+// stress test can only pass if a higher ticket helps or leaves it unchanged.
+function priceWindow(input, field, lowest, highest) {
   const { minimumMarginPct } = withMarginFloor(input);
-  const at = cents => ({ ...input, annualUsd: cents / 100, minimumMarginPct });
+  const at = cents => ({ ...input, [field]: cents / 100, minimumMarginPct });
   const covers = cents => stressScenario(at(cents)).meetsTarget;
   const meets = cents => scenario(at(cents)).meetsTarget;
   function first(low, high, passes) {
@@ -632,7 +679,7 @@ export function annualPriceWindow(input) {
     return low;
   }
   if (!covers(highest)) return { reason: 'stress_margin' };
-  const floor = first(1, highest, covers);
+  const floor = first(lowest, highest, covers);
   const lower = meets(floor);
   const upper = meets(highest);
   if (!lower && !upper) return { reason: 'base_margin' };

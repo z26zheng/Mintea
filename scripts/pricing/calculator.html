@@ -167,6 +167,7 @@ footer p+p { margin-top:9px }
 <a href="#freeTitle">Free launch</a>
 <a href="#offersTitle" id="offersLink">Bank limits</a>
 <a href="#connectionTitle" id="connectionLink">Simultaneous linking</a>
+<a href="#priceTitle" id="priceLink">Price test</a>
 <a href="#scaleTitle" id="scaleLink">Pilot size</a>
 <a href="#demandTitle" id="demandLink">Demand</a>
 <a href="#ratesTitle" id="ratesLink">Provider rates</a>
@@ -249,9 +250,27 @@ footer p+p { margin-top:9px }
 </div>
 <p class="note" id="sponsorship"></p>
 </div>
-<div class="panel"><h2>How low can the annual price go?</h2>
-<p id="annualWindow" class="note"></p>
-<p class="muted" style="margin-top:10px">Holds demand, bank use and store mix fixed. Check renewal prices and available store price points separately. This estimate leaves the cash reserve and launch review open.</p></div>
+<section class="panel" aria-labelledby="priceTitle">
+<h2 id="priceTitle">How low can we price Connect?</h2>
+<p class="muted" style="margin-top:5px">Vary one price at a time. Each range holds the other price, demand, bank usage and store mix fixed. Check actual store prices and funding separately.</p>
+<div class="insight">
+<div><small>Monthly price</small><b id="monthlyBand"></b><small id="monthlyWindow"></small></div>
+<div><small>Annual price</small><b id="annualBand"></b><small id="annualWindow"></small></div>
+</div>
+<h3>Would $4.49 a month pay off?</h3>
+<p class="muted" id="discountNote"></p>
+<div id="discountResults" hidden>
+<table class="compare-table" aria-label="Monthly discount compared with the current forecast">
+<tbody>
+<tr><th scope="row">Monthly profit at current demand</th><td><span id="discountProfit"></span><small id="discountDifference"></small></td></tr>
+<tr><th scope="row">Payers to meet both margins</th><td><span id="discountFloor"></span><small id="discountMargins"></small></td></tr>
+<tr><th scope="row">Payers to also keep current profit</th><td><span id="discountParity"></span><small id="discountDemand"></small></td></tr>
+<tr><th scope="row">Cash at that volume</th><td><span id="discountCash"></span><small id="discountFunding"></small></td></tr>
+</tbody>
+</table>
+<p id="discountDecision" class="note"></p>
+</div>
+</section>
 <div class="panel"><h2>Can we hold the price?</h2>
 <p id="allowance" class="note" tabindex="-1"></p>
 <button id="trial" type="button" hidden style="margin-top:12px"></button>

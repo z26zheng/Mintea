@@ -21,6 +21,12 @@ balance request per month. Compare demand for a second request and a third
 login before choosing an allowance. Keep existing purchases on their
 verified terms if a future offer changes.
 
+Before choosing the price, [compare $4.49 with $4.99 monthly](roadmap/P14-pricing.md#test-a-lower-monthly-price)
+at the same $49.99 annual price and bank limits. At the example costs, the
+lower price needs 56 more paying households per 10,000 to preserve profit.
+Verify conversion, annual billing share, support costs and cash at the new
+volume. Keep the comparison separate from the rollout decision.
+
 Before selling Connect, [fund uncertain bank charges](roadmap/P14-pricing.md#fund-new-bank-connections).
 Verify both logins can be completed and confirm the cost of starting and
 finishing a connection. At the example rates, 118 possible additional
