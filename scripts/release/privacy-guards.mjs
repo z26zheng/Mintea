@@ -47,7 +47,7 @@ function privateTable(relation, key, fields, references, checks) {
           where a.attrelid = t.oid and a.attname = spec.name and a.atttypid = spec.type
             and not a.attisdropped and a.attnotnull = spec.required and a.attidentity = '' and a.attgenerated = ''
             and pg_get_expr(d.adbin, d.adrelid) is not distinct from spec.initial))
-      and not exists (select 1 from (values ${checks.map(expression => `($check$${expression}$check$)`).join(', ')}) expected(expr)
+      and not exists (select 1 from (values ${checks.map(expression => `($privacy_check$${expression}$privacy_check$)`).join(', ')}) expected(expr)
         where not exists (select 1 from pg_constraint c where c.conrelid = t.oid and c.contype = 'c'
           and c.convalidated and pg_get_expr(c.conbin, c.conrelid) = expected.expr))
       and exists (select 1 from pg_constraint c join pg_attribute a on a.attrelid = t.oid
