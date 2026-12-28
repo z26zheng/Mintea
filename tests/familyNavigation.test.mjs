@@ -220,6 +220,31 @@ test('the account sharing task opens the visibility panel and can be used again'
   assert.deepEqual(malformed.params, []);
 });
 
+test('a Family sharing alert reopens Shared money from People while new sharing is paused', () => {
+  for (const platform of ['web', 'android', 'ios']) {
+    const screen = familyScreen({ platform, task: 'people', familyScope: familyLaunchScope });
+    let find = screen.render();
+    assert.equal(find('SegmentedControl').value, 'people');
+    assert.equal(find('FamilyPeople').section, 'people');
+    assert.equal(find('Button', 'Join a family'), undefined);
+
+    screen.openTask('shared-money');
+    screen.render();
+    find = screen.render();
+    assert.equal(find('SegmentedControl').value, 'money');
+    assert.ok(find('FamilyMoney'));
+    assert.equal(find('FamilyPeople'), undefined);
+    assert.deepEqual(screen.focused, ['people', 'money']);
+    assert.deepEqual(screen.params, [{ task: undefined }, { task: undefined }]);
+    assert.deepEqual(screen.pushed, []);
+  }
+
+  const ambiguous = familyScreen({ task: 'shared-money', extraParams: { account: 'ignored' }, familyScope: familyLaunchScope });
+  ambiguous.render();
+  assert.deepEqual(ambiguous.params, []);
+  assert.deepEqual(ambiguous.focused, []);
+});
+
 test('Family email opens People once, whether already signed in or returning after login', () => {
   for (const platform of ['web', 'ios', 'android']) {
     for (const route of [{ from: 'email' }, { task: 'people' }]) {

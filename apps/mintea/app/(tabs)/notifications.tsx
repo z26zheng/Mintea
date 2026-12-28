@@ -67,6 +67,10 @@ function destinationFor(notification: InAppNotification): AlertDestination | nul
     }
     return { href: { pathname: href, params: { fromOverview: 'calendar', billDay: inboxDueDate(notification) ?? undefined } } };
   }
+  if (href === '/family') {
+    if (kind === 'family-access' || kind === 'family-membership') return { href: { pathname: '/family', params: { task: 'people' } } };
+    if (kind === 'family-sharing') return { href: { pathname: '/family', params: { task: 'shared-money' } } };
+  }
   return { href: href as Href };
 }
 
@@ -364,7 +368,7 @@ export default function Notifications() {
             {loading ? <Loading label="Checking your alerts…" /> : null}
             {profileUnavailable ? <ErrorNotice message="Could not verify your household." onRetry={() => { void profile.refetch(); }} /> : null}
             {inboxUnavailable ? <ErrorNotice message="Could not load your alerts." onRetry={() => { void notifications.refetch(); }} /> : null}
-            {incomplete ? <ErrorNotice message="Some reminders could not be checked. Showing alerts Mintea could verify."
+            {incomplete ? <ErrorNotice message="Some alerts could not be checked. Showing alerts Mintea could verify."
               onRetry={() => { void notifications.refetch(); }} /> : null}
             {notifications.isSuccess && !unavailable && !checkingVisibility && !incomplete && !sections.length ? (
               <EmptyState icon="checkmark-circle-outline" title="You’re all caught up" message="New alerts will appear here." />

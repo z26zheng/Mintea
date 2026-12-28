@@ -61,6 +61,11 @@ test('product mail has fixed notification previews and equivalent actions and co
     } else {
       assert.doesNotMatch(email.text, /Unsubscribe/);
     }
+    if (path === '/settings?section=banks&task=connections') {
+      for (const copy of [email.text, email.html]) {
+        assert.match(copy, /Reconnecting live banks is paused\. You can disconnect a bank or import a statement\./);
+      }
+    }
     if (path === '/family?from=email') {
       assert.match(email.text, /Membership in your Family changed.*People.*Account sharing/);
     }

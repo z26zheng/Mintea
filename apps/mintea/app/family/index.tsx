@@ -32,10 +32,10 @@ const PANELS: { value: FamilyPanel; label: string }[] = [
 function FamilyScreen({ readerId }: { readerId: string }) {
   const params = useLocalSearchParams<{ task?: string | string[]; from?: string | string[] }>();
   const { task, from } = params;
-  // A signed-in reader opens the email directly. Sign-in replaces the email
-  // marker with a fixed task. Neither form should select a person or action.
-  const peopleTask = (from === 'email' || task === 'people') &&
-    Object.values(params).filter(value => value !== undefined).length === 1;
+  // Email and Alerts can open a section. No link selects a person or action.
+  const singleParam = Object.values(params).filter(value => value !== undefined).length === 1;
+  const peopleTask = singleParam && (from === 'email' || task === 'people');
+  const sharedMoneyTask = singleParam && task === 'shared-money';
   const focused = useIsFocused();
   const router = useRouter();
   const navigation = useNavigation();
@@ -81,12 +81,13 @@ function FamilyScreen({ readerId }: { readerId: string }) {
   const focus = useInlineFocus<FamilyPanel | 'separation'>();
   const openAccessTask = useEffectEvent(() => {
     if (peopleTask) selectPanel('people', 'people');
+    else if (sharedMoneyTask) selectPanel('money', 'money');
     else openAccountSharing();
     router.setParams(peopleTask && from === 'email' ? { from: undefined } : { task: undefined });
   });
   useEffect(() => {
-    if (focused && (task === 'account-sharing' || peopleTask)) openAccessTask();
-  }, [focused, task, peopleTask, from]);
+    if (focused && (task === 'account-sharing' || peopleTask || sharedMoneyTask)) openAccessTask();
+  }, [focused, task, peopleTask, sharedMoneyTask, from]);
   const verified = accountAccess.verified && !accountAccess.isError ? accountAccess.data : undefined;
   const [previousAccess, setPreviousAccess] = useState<typeof verified>(undefined);
   if (verified && verified !== previousAccess) setPreviousAccess(verified);

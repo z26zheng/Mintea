@@ -152,7 +152,7 @@ export function welcomeEmail(appUrl?: string) {
 // payloads, balances, people or institution names into inbox content.
 const alertCopy = {
   '/settings?section=banks&task=connections': {
-    body: 'Review the status of your connections before relying on the latest balances. Mintea will show you if you need to reconnect.',
+    body: 'Check your connections before relying on the latest balances. Reconnecting live banks is paused. You can disconnect a bank or import a statement.',
     label: 'Review connections',
   },
   '/budget': {

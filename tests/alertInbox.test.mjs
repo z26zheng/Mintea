@@ -246,12 +246,16 @@ test('a live critical reconnect does not inherit a read of its earlier warning',
   assert.deepEqual(await alerts(), []);
 });
 
-test('optional reminder failures leave only current alerts from verified sources', async () => {
+test('secondary source failures leave only current alerts from verified sources', async () => {
   const profile = { id: 'reader', household_id: 'home', timezone: 'UTC' };
   const now = new Date('2026-12-28T13:00:00Z');
   const read = '2026-12-28T12:00:00Z';
   let failure;
   let profileReads;
+  let accountReads;
+  let currentReader = profile;
+  const personalStarted = Promise.withResolvers();
+  const latePersonal = Promise.withResolvers();
   const event = (notification_key, notification_kind) => ({
     id: notification_key, notification_key, notification_kind,
     notification_class: 'event', severity: 'warning', title: notification_key,
@@ -259,8 +263,8 @@ test('optional reminder failures leave only current alerts from verified sources
   });
   const tables = {
     notification_preferences: [
-      { notification_kind: 'connection-health', in_app_enabled: false },
-      { notification_kind: 'duplicate-accounts', in_app_enabled: false },
+      { notification_kind: 'connection-health', in_app_enabled: true },
+      { notification_kind: 'duplicate-accounts', in_app_enabled: true },
       { notification_kind: 'family-access', in_app_enabled: false },
       { notification_kind: 'weekly-review', in_app_enabled: true },
       { notification_kind: 'budget-funding-due', in_app_enabled: true },
@@ -281,16 +285,36 @@ test('optional reminder failures leave only current alerts from verified sources
     },
     async rpc(name) {
       assert.ok(['refresh_my_weekly_review_notification', 'current_account_alert_details', 'current_irregular_budget_reminders'].includes(name));
+      if (name === 'current_account_alert_details') {
+        if (failure === 'late-personal') {
+          personalStarted.resolve();
+          return latePersonal.promise;
+        }
+        return result(name, [{ kind: 'large-transaction', source_id: 'fixture-debit' }]);
+      }
       return result(name, []);
     },
   };
   const modules = {
     './session': { fetchProfile: async () => {
       if (failure === 'scope' && ++profileReads === 2) return { ...profile, household_id: 'elsewhere' };
-      return profile;
+      return currentReader;
     } },
     './client': { unwrap: ({ data, error }) => { if (error) throw error; return data; } },
-    './accounts': { fetchAccounts: async () => [] },
+    './accounts': {
+      fetchAccounts: async () => {
+        if (++accountReads === 2 && failure === 'duplicate-accounts') throw new Error('Accounts unavailable');
+        return [];
+      },
+      fetchPlaidItems: async () => {
+        if (failure === 'plaid-items') throw new Error('Bank status unavailable');
+        return [{ id: 'fixture-bank', owner_user_id: profile.id, household_id: profile.household_id,
+          status: 'login_required', institution_name: 'Fictional Bank' }];
+      },
+      attachInstitutions: (accounts) => accounts,
+    },
+    '../domain/dataTrust': { findOwnedDuplicateAccountCandidates: () => [] },
+    '../domain/connectionHealth': { assessConnectionForLaunch },
     './recurring': { fetchBillTracking: async () => {
       if (failure === 'bills') throw new Error('Bills unavailable');
       return { plans: [] };
@@ -301,19 +325,34 @@ test('optional reminder failures leave only current alerts from verified sources
   };
   const store = {};
   new Function('require', 'exports', notificationStore)((module) => modules[module] ?? {}, store);
-  for (failure of ['refresh_my_weekly_review_notification', 'current_irregular_budget_reminders', 'bills', undefined]) {
+  for (failure of [
+    'refresh_my_weekly_review_notification', 'current_irregular_budget_reminders', 'bills',
+    'duplicate-accounts', 'plaid-items', 'current_account_alert_details', undefined,
+  ]) {
+    accountReads = 0;
     const { incomplete, notices, scope } = await store.fetchInAppNotificationInbox(client, now);
     assert.deepEqual(scope, { userId: profile.id, householdId: profile.household_id });
     assert.equal(incomplete, Boolean(failure));
-    assert.deepEqual(notices.map(({ key }) => key).sort(), failure === 'refresh_my_weekly_review_notification' ? ['role'] : ['role', 'weekly']);
+    const expected = ['role'];
+    if (failure !== 'refresh_my_weekly_review_notification') expected.push('weekly');
+    if (failure !== 'current_account_alert_details') expected.push('condition:large-transaction:fixture-debit');
+    if (failure !== 'plaid-items') expected.push('condition:connection-reconnect');
+    assert.deepEqual(notices.map(({ key }) => key).sort(), expected.sort());
     assert.equal(notices.find(({ key }) => key === 'role').readAt, read);
   }
-  for (failure of ['notification_states', 'notifications', 'notification_preferences', 'current_account_alert_details']) {
+  for (failure of ['notification_states', 'notifications', 'notification_preferences']) {
     await assert.rejects(store.fetchInAppNotificationInbox(client, now), { message: failure });
   }
   failure = 'scope';
   profileReads = 0;
   await assert.rejects(store.fetchInAppNotificationInbox(client, now), /scope changed/);
+
+  failure = 'late-personal';
+  const pending = store.fetchInAppNotificationInbox(client, now);
+  await personalStarted.promise;
+  currentReader = { ...profile, id: 'other-reader' };
+  latePersonal.resolve({ error: new Error('Personal alerts unavailable') });
+  await assert.rejects(pending, /scope changed/);
 });
 
 const route = new URL('../apps/mintea/app/(tabs)/notifications.tsx', import.meta.url);
@@ -492,7 +531,7 @@ test('the inbox shows a current security notice during a reminder failure and re
   ui.render();
   await settle();
   const partial = ui.render();
-  assert.match(partial.error, /Some reminders could not be checked/);
+  assert.match(partial.error, /Some alerts could not be checked/);
   assert.equal(partial.card(family.key).notification, family);
   partial.card(family.key).onOpen(family);
   await settle();
@@ -500,7 +539,7 @@ test('the inbox shows a current security notice during a reminder failure and re
   ui.writes[0].resolve({ read_at: readAt });
   await settle();
   const handled = ui.render();
-  assert.deepEqual(ui.destinations, ['/family']);
+  assert.deepEqual(ui.destinations, [{ pathname: '/family', params: { task: 'people' } }]);
   assert.equal(handled.card(family.key).notification.readAt, readAt);
   handled.retry();
   assert.deepEqual(ui.retries, [['notifications']]);
@@ -569,16 +608,17 @@ test('Open and Mark read use exact connection severity and leave newer alerts un
   assert.deepEqual(ui.destinations, ['/connections']);
 });
 
-test('active Family events open Family and use their own read state while resolved events stay hidden', async () => {
+test('active Family events open the matching read-only section and resolved events stay hidden', async () => {
   const access = notice('event:family-access:change', 'family-access', 'warning', { class: 'event', href: '/family', resolvedAt: null });
   const sharing = notice('event:family-sharing:change', 'family-sharing', 'info', { class: 'event', href: '/family', resolvedAt: null });
+  const roster = notice('event:family-member-left:change', 'family-membership', 'info', { class: 'event', href: '/family', resolvedAt: null });
   const resolved = { ...access, key: 'event:family-access:old', resolvedAt: readAt };
-  const ui = inboxScreen([sharing, access, resolved]);
+  const ui = inboxScreen([sharing, access, roster, resolved]);
   ui.render();
   await settle();
 
   assert.equal(ui.render().card(resolved.key), undefined);
-  for (const event of [access, sharing]) {
+  for (const event of [access, sharing, roster]) {
     ui.render().card(event.key).onOpen(event);
     await settle();
     const write = ui.writes.at(-1);
@@ -587,8 +627,12 @@ test('active Family events open Family and use their own read state while resolv
     await settle();
     assert.equal(ui.render().card(event.key).notification.isUnread, false);
   }
-  assert.equal(ui.writes.length, 2);
-  assert.deepEqual(ui.destinations, ['/family', '/family']);
+  assert.equal(ui.writes.length, 3);
+  assert.deepEqual(ui.destinations, [
+    { pathname: '/family', params: { task: 'people' } },
+    { pathname: '/family', params: { task: 'shared-money' } },
+    { pathname: '/family', params: { task: 'people' } },
+  ]);
 });
 
 test('opening an unread alert waits only for its write and disables only that card', async () => {

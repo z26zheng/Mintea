@@ -67,23 +67,23 @@ export function dispatchNotificationEmails(
 /** Only recipient interaction state is persisted; conditions are recomputed. */
 export async function fetchNotificationStates(
   client: MinteaClient,
+  scope?: NotificationStateScope,
 ): Promise<NotificationStateRow[]> {
-  return unwrap(
-    await client
-      .from('notification_states')
-      .select('*')
-      .order('updated_at', { ascending: false }),
-  );
+  const query = client.from('notification_states').select('*').order('updated_at', { ascending: false });
+  return unwrap(await (scope ? query.eq('user_id', scope.userId).eq('household_id', scope.householdId) : query));
 }
 
 /** Reads durable alerts visible in the recipient's current household. */
 export async function fetchStoredNotifications(
   client: MinteaClient,
   householdId?: string,
+  recipientId?: string,
 ): Promise<StoredNotification[]> {
-  const query = client.from('notifications').select('*').is('resolved_at', null)
+  let query = client.from('notifications').select('*').is('resolved_at', null)
     .order('occurred_at', { ascending: false });
-  const rows: NotificationRow[] = unwrap(await (householdId ? query.eq('household_id', householdId) : query));
+  if (householdId) query = query.eq('household_id', householdId);
+  if (recipientId) query = query.eq('recipient_user_id', recipientId);
+  const rows: NotificationRow[] = unwrap(await query);
 
   return rows.map((row) => ({
     id: row.id,
@@ -378,50 +378,59 @@ export async function fetchInAppNotificationInbox(
 ): Promise<InAppNotificationInbox> {
   const profile = await fetchProfile(client);
   const preferences = await fetchInAppAlertPreferences(client, profile.id);
-  // A failed reminder read must not hide current access notices. Suppress
-  // the affected reminder until its source has been verified again.
-  const weeklyReady = !isAlertEnabled('weekly-review', preferences) || await readOptionalAlerts(async () => {
-    const { error } = await client.rpc('refresh_my_weekly_review_notification', {});
-    return !error;
-  }) === true;
   const includeConnections = isAlertEnabled('connection-health', preferences);
   const includeDuplicates = isAlertEnabled('duplicate-accounts', preferences);
   const includeBills = isAlertEnabled('bill-due', preferences);
   const includeBudgetReminders = isAlertEnabled('budget-funding-due', preferences) || isAlertEnabled('budget-expense-due', preferences);
 
-  const proposedBills = includeBills ? await readOptionalAlerts(async () => {
-    const accounts = await fetchAccounts(client);
-    return findBillReminderCandidates(client, profile,
-      accounts.filter((account) => account.household_id === profile.household_id), now);
-  }) : null;
+  // Materialize the weekly reminder and collect bill candidates concurrently.
+  // Read the stored notices after refreshing the weekly reminder.
+  const [weeklyReady, proposedBills] = await Promise.all([
+    isAlertEnabled('weekly-review', preferences) ? readOptionalAlerts(async () => {
+      const { error } = await client.rpc('refresh_my_weekly_review_notification', {});
+      return !error;
+    }) : true,
+    includeBills ? readOptionalAlerts(async () => {
+      const accounts = await fetchAccounts(client);
+      return findBillReminderCandidates(client, profile,
+        accounts.filter((account) => account.household_id === profile.household_id), now);
+    }) : null,
+  ]);
 
-  // Account access can change while bill history is loading. Read these
-  // independent sources near the end and verify the original household below.
-  const [accounts, items, states, stored, personal, currentProfile, currentPreferences, bills, budgetReminders] = await Promise.all([
-    includeDuplicates ? fetchAccounts(client) : [],
-    includeConnections || includeDuplicates ? fetchPlaidItems(client, undefined, { includeEnvironment: true }) : [],
-    fetchNotificationStates(client),
-    fetchStoredNotifications(client, profile.household_id),
-    client.rpc('current_account_alert_details'),
-    fetchProfile(client),
-    fetchInAppAlertPreferences(client, profile.id),
+  // A source failure hides only the derived alerts that need that source.
+  // Keep durable alerts and their interaction state scoped to this reader.
+  const scope = { userId: profile.id, householdId: profile.household_id };
+  const [accounts, items, states, stored, personal, bills, budgetReminders] = await Promise.all([
+    includeDuplicates ? readOptionalAlerts(() => fetchAccounts(client)) : [],
+    includeConnections || includeDuplicates
+      ? readOptionalAlerts(() => fetchPlaidItems(client, undefined, { includeEnvironment: true })) : [],
+    fetchNotificationStates(client, scope),
+    fetchStoredNotifications(client, scope.householdId, scope.userId),
+    readOptionalAlerts(async () => unwrap(await client.rpc('current_account_alert_details'))),
     proposedBills ? readOptionalAlerts(() => confirmBillReminderAlerts(client, proposedBills)) : [],
     includeBudgetReminders ? readOptionalAlerts(() => fetchBudgetReminderAlerts(client, profile)) : [],
+  ]);
+  // A reader or household change while a secondary source was outstanding
+  // must retire the entire inbox, even when that source failed.
+  const [currentProfile, currentPreferences] = await Promise.all([
+    fetchProfile(client),
+    fetchInAppAlertPreferences(client, scope.userId),
   ]);
   if (currentProfile.id !== profile.id || currentProfile.household_id !== profile.household_id ||
       currentProfile.timezone !== profile.timezone) {
     throw new Error('Your alert scope changed. Refresh to check current alerts.');
   }
-  const ownedConnections = includeConnections
+  const ownedConnections = includeConnections && items
     ? items.filter((item) => item.owner_user_id === profile.id && item.household_id === profile.household_id).map((item) => ({
       id: item.id,
       institutionName: item.institution_name,
       health: assessConnectionForLaunch(item, now),
     }))
     : [];
-  const scopedAccounts = accounts.filter((account) => account.household_id === profile.household_id);
-  const duplicateCount = includeDuplicates
-    ? findOwnedDuplicateAccountCandidates(attachInstitutions(scopedAccounts, items), profile.id).length
+  const duplicateCount = includeDuplicates && accounts && items
+    ? findOwnedDuplicateAccountCandidates(
+      attachInstitutions(accounts.filter((account) => account.household_id === profile.household_id), items), profile.id,
+    ).length
     : 0;
   const derived = buildDerivedNotifications(ownedConnections, duplicateCount);
   // The live bank data can show an escalation before the email evaluator sees it.
@@ -435,14 +444,15 @@ export async function fetchInAppNotificationInbox(
     ...stored.filter((notice) => notice.kind !== 'connection-health' && !isBudgetReminderKind(notice.kind)
       && (weeklyReady || notice.kind !== 'weekly-review')),
     ...derived,
-    ...buildAccountAlerts(unwrap(personal)),
+    ...(personal ? buildAccountAlerts(personal) : []),
     ...(bills ?? []),
     ...(budgetReminders ?? []),
   ].filter((notice) => isAlertEnabled(notice.kind, currentPreferences)), currentStates, now);
   return {
-    scope: { userId: profile.id, householdId: profile.household_id },
+    scope,
     notices,
-    incomplete: !weeklyReady || (includeBills && (!proposedBills || bills === null)) || budgetReminders === null,
+    incomplete: !weeklyReady || accounts === null || items === null || personal === null ||
+      (includeBills && (!proposedBills || bills === null)) || budgetReminders === null,
   };
 }
 
