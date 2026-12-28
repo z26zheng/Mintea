@@ -32,9 +32,12 @@ use their existing flows. Address search uses a separate provider path.
 The [migration](../supabase/migrations/20261228074000_version_rentcast_monthly_consent.sql)
 clears legacy monthly timestamps and preserves saved valuations. Older
 clients can request one-time estimates and create or edit properties.
-Their unversioned monthly option cannot create a grant. Update the
-property UI to show the precise disclosure and verify success from the
-owner’s response before offering versioned opt-in.
+Their unversioned monthly option cannot create a grant. The current web,
+iOS and Android screens offer manual values and one-time estimates. They
+do not offer a new monthly opt-in. When an existing grant is shown, the
+owner can keep it during a refresh or stop it without requesting a new
+estimate. Keep new opt-in unavailable until the client can show the exact
+disclosure and confirm a successful grant from the owner’s response.
 
 ## Evidence and release dependencies
 
@@ -63,5 +66,6 @@ no provider access.
 
 ```sh
 node --experimental-strip-types --test --test-concurrency=1 \
-  tests/propertyMigration.test.mjs tests/propertyConsentRoutes.test.mjs
+  tests/propertyMigration.test.mjs tests/propertyConsentRoutes.test.mjs \
+  tests/propertyCardRecovery.test.mjs tests/propertyCreationRecovery.test.mjs
 ```

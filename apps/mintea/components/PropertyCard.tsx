@@ -91,7 +91,7 @@ export function PropertyCard({ account, disabled, onState, confirmReset }: {
 
   function submit(action: ValueAction) {
     if (!isOwner || disabled || changing.current || reloadInProgress.current) return;
-    if (action.type === 'estimate' && (!showConsent || !canEstimate || estimateBlocked ||
+    if (action.type === 'estimate' && (!showConsent || !canEstimate || estimateBlocked || (action.monthly && !monthly) ||
         action.version !== details?.updated_at)) return;
     changing.current = true;
     setFormError(null);
@@ -212,7 +212,8 @@ export function PropertyCard({ account, disabled, onState, confirmReset }: {
       ) : showConsent && isOwner ? (
         <View className="gap-3 rounded-xl bg-ink-50 p-3 dark:bg-ink-950">
           <Text className="text-sm leading-5 text-ink-700 dark:text-ink-300">
-            RentCast receives this address and any saved property measurements. A successful estimate becomes the current value.
+            RentCast receives this address and any saved property type and measurements. A successful estimate becomes the current value.
+            {!monthly ? ' You can request one estimate at a time. Monthly estimates are currently unavailable.' : null}
           </Text>
           {estimateChanged ? <Text accessibilityRole="alert" className="text-sm text-red-700 dark:text-red-300">
             The property changed. Close this request and review the current details.
@@ -220,9 +221,9 @@ export function PropertyCard({ account, disabled, onState, confirmReset }: {
           <Button label={monthly ? 'Send address once and stop monthly estimates' : 'Send address for one estimate'}
             variant="secondary" disabled={busy || !canEstimate || estimateBlocked}
             onPress={() => submit({ type: 'estimate', monthly: false, version: consent.version })} />
-          <Button label={monthly ? 'Send address and keep monthly estimates' : 'Send address and allow monthly estimates'}
+          {monthly ? <Button label="Send address and keep monthly estimates"
             variant="secondary" disabled={busy || !canEstimate || estimateBlocked}
-            onPress={() => submit({ type: 'estimate', monthly: true, version: consent.version })} />
+            onPress={() => submit({ type: 'estimate', monthly: true, version: consent.version })} /> : null}
           {canSetValue && change.isError ? <Button label="Set value manually" variant="secondary" disabled={busy} onPress={editValue} /> : null}
           <Button label="Cancel RentCast request" variant="ghost" disabled={busy} onPress={() => { setConsent(null); change.reset(); }} />
         </View>

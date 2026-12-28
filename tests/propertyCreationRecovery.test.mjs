@@ -166,7 +166,8 @@ function propertyForm(disk, { capture, read, invalidateQueries, preview } = {}) 
       visit(element.props.children);
     }
     visit(exports.default());
-    return { text: text.join(' '), get: (label) => elements.find(({ props }) => props.label === label)?.props };
+    return { text: text.join(' '), get: (label) => elements.find(({ props }) =>
+      props.label === label || props.accessibilityLabel === label)?.props };
   }
   return {
     calls, render, load: () => pendingRead(), settle: () => work(),
@@ -181,6 +182,27 @@ function fillProperty(form) {
   fields.get('Street address').onChangeText('Fictional test street');
   fields.get('Property value (USD)').onChangeText('250000');
 }
+
+test('a one-time RentCast preview saves its value without offering or requesting monthly access', async () => {
+  const estimate = { priceCents: 31_000_000, lowCents: null, highCents: null };
+  const form = propertyForm(storage(), { preview: async () => estimate });
+  form.render();
+  await form.load();
+  fillProperty(form);
+  form.render().get('Send address to RentCast').onPress();
+  await flush();
+  form.render().get('Use RentCast estimate').onPress();
+  const selected = form.render();
+  assert.match(selected.text, /Monthly estimates are unavailable for new properties/);
+  assert.equal(selected.get('Allow monthly RentCast estimates'), undefined);
+  selected.get('Add property').onPress();
+  await form.settle();
+  assert.equal(form.calls.previews.length, 1);
+  assert.equal(form.calls.saves.length, 1);
+  assert.equal(form.calls.saves[0].estimatedValueCents, estimate.priceCents);
+  assert.deepEqual(form.calls.saves[0].estimate, estimate);
+  assert.equal(form.calls.saves[0].monthly, false);
+});
 
 test('an unavailable estimate keeps the typed value and rapid presses use one request', async () => {
   const response = Promise.withResolvers();
