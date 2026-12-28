@@ -2004,7 +2004,7 @@ test('account details send an unsupported connection to import and keep sign-in 
     '../domain/connectionHealth': { isBalanceRefreshUnsupported, isPlaidSetupPending, isUnsupportedBankConnection },
   });
   const account = { is_manual: false, plaid_item_id: 'private-bank' };
-  const connection = { id: account.plaid_item_id, status: 'error', error_code: 'ITEM_NOT_SUPPORTED' };
+  const connection = { id: account.plaid_item_id, plaid_environment: 'sandbox', status: 'error', error_code: 'ITEM_NOT_SUPPORTED' };
   const [unsupported] = attachInstitutions([account], [connection]);
   assert.equal(unsupported.institution.unsupported, true);
   assert.equal(Object.hasOwn(unsupported.institution, 'errorCode'), false);
@@ -2031,6 +2031,18 @@ test('account details send an unsupported connection to import and keep sign-in 
   const ownerView = manualCardEditor('viewer', authError).render();
   assert.equal(ownerView('Import statements'), undefined);
   assert.equal(ownerView('Reconnect').itemId, account.plaid_item_id);
+
+  const [paused] = attachInstitutions([account], [{ ...connection, plaid_environment: 'production',
+    error_code: 'ITEM_LOGIN_REQUIRED', status: 'login_required' }]);
+  const pausedEditor = manualCardEditor('viewer', paused, 'web', [], undefined, { importAccess: {
+    managed: true, status: 'ready', revision: 4, statementDestination, monitor: { getSnapshot: () => ({ status: 'ready', revision: 4 }) },
+  } });
+  const pausedView = pausedEditor.render();
+  assert.equal(pausedView('Reconnect'), undefined);
+  assert.ok(pausedView('Reconnecting live banks is paused. You can still import a statement.'));
+  pausedView('Import statements').onPress({ currentTarget: {} });
+  pausedView('Review bank connection').onPress();
+  assert.deepEqual(pausedEditor.opened, ['/import', bankConnectionsHref]);
 
   const [limited] = attachInstitutions([account], [{ ...connection, error_code: 'BALANCE_REFRESH_UNSUPPORTED' }]);
   assert.equal(limited.institution.unsupported, false);
@@ -2078,7 +2090,7 @@ test('reconnect offers statement import only for the verified account and rechec
     const importAccess = { managed: true, status: 'ready', revision: 4, statementDestination,
       monitor: { getSnapshot: () => ({ status: 'ready', revision }) } };
     const account = { type, is_asset: type === 'depository', is_manual: false, plaid_item_id: 'saved-bank',
-      institution: { status: 'login_required' } };
+      institution: { environment: 'sandbox', status: 'login_required' } };
     const editor = manualCardEditor('viewer', account, platform, [], undefined, { importAccess });
     const reconnect = editor.render()('Reconnect');
     assert.equal(reconnect.itemId, 'saved-bank');

@@ -468,6 +468,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
     const maySend = () => {
       const lock = device?.getSnapshot();
       return Boolean(view && confirmationView.current === view && navigation.isFocused() && isCurrentSession() &&
+        !exchange?.isEnrollmentPaused() &&
         (!lock || (lock.appState === 'active' && !deviceLockCoversSession(lock, userId ?? null))));
     };
     if (!exchangeReview || !awaitingConfirmation || busy || checkingExchangeRef.current || !maySend()) return;
@@ -651,7 +652,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
           <SettingsHeading>Review the latest bank connection</SettingsHeading>
           {exchangeReview?.phase !== 'recovering' ? <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-600 dark:text-ink-300">
             {exchangeReview?.phase === 'exchanging' ? 'Mintea is checking the result with your bank.'
-              : exchangeReview?.phase === 'saved' ? 'The bank connection was saved. Find it above, then use Refresh banks to import available accounts and activity.'
+              : exchangeReview?.phase === 'saved' ? 'The bank connection was saved. Find it above to review its status.'
                 : reviewingIssuance ? (checked?.review === exchangeReview && checked.status === 'none'
                   ? 'This check found no unfinished authorization. The earlier attempt may still count toward your household connection limit.'
                   : 'The earlier Link attempt may have used a household connection slot. Check your saved connections before starting again.')
