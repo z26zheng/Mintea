@@ -251,7 +251,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     '../../components/auth/VerificationExit': { PendingVerification: ({ label }) => label },
     '../../components/auth/useClearOnLeave': { useClearOnLeave: empty },
     '../../components/auth/useEmailCooldown': {
-      useEmailCooldown: () => emailCooldown ?? { seconds: 0, clear: empty, start: empty, canResend: () => true },
+      useEmailCooldown: () => Object.assign(emailCooldown ?? { seconds: 0, clear: empty, start: empty, canResend: () => true },
+        { applyThrottle: () => false }),
     },
     '../../components/ui': { Field: field, Loading: empty },
     '../../assets/welcome-mint.jpg': 1, '../BrandMark': { MinteaLockup: empty, MinteaMark: empty },

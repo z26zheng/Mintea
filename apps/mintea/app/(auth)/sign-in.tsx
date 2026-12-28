@@ -399,7 +399,7 @@ export default function SignIn() {
   }
 
   async function submit() {
-    if (activeAction.current || openingWebSignup || showPausedRegistration) return;
+    if (activeAction.current || openingWebSignup || showPausedRegistration || (isSignUp && !cooldown.canResend())) return;
     setEmailTouched(true);
     setPasswordTouched(true);
     if (validateAuthEmail(email)) {
@@ -429,6 +429,7 @@ export default function SignIn() {
       if (activeAction.current !== action) return;
       if (caught instanceof AuthActionError && caught.needsConfirmation) showConfirmation(false);
       else if (isSignUp) {
+        cooldown.applyThrottle(caught);
         // The Auth response can hide a capacity rejection. Recheck only on a
         // generic rejection, without involving an email or other form data.
         const available = caught instanceof AuthActionError && caught.checkRegistration ? await checkRegistration() : null;
@@ -453,6 +454,7 @@ export default function SignIn() {
       setNotice('Confirmation requested. Check for the newest email.');
     } catch (caught) {
       if (activeAction.current === action) {
+        if (cooldown.applyThrottle(caught)) setConfirmation({ ...confirmation, requested: false });
         setError(caught instanceof Error ? caught.message : 'Could not send the email. Try again.');
       }
     } finally {
@@ -694,10 +696,10 @@ export default function SignIn() {
       {error ? <AuthNotice error>{error}</AuthNotice> : null}
       <AuthButton
         narrowWebForm={compactWebForm}
-        label={isSignUp ? 'Create account' : 'Sign in'}
+        label={isSignUp ? (cooldown.seconds > 0 ? `Try again in ${cooldown.seconds}s` : 'Create account') : 'Sign in'}
         onPress={submit}
         loading={busy === 'password'}
-        disabled={Boolean(busy && busy !== 'password')}
+        disabled={Boolean(busy && busy !== 'password') || (isSignUp && cooldown.seconds > 0)}
       />
       {busy === 'password' ? <AuthButton label={isSignUp ? 'Stop waiting' : 'Cancel sign-in'} secondary narrowWebForm={compactWebForm} onPress={cancelPasswordSignIn} /> : null}
       {compactWebForm ? providersAfterPassword : null}

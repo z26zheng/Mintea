@@ -42,7 +42,7 @@ function ResetRequest({ setup, fromAccountInvite }: { setup?: string | string[];
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const cooldown = useEmailCooldown();
+  const cooldown = useEmailCooldown(0, 'password-reset');
 
   useFocusEffect(useCallback(() => {
     if (!passwordResetDraft) return;
@@ -86,7 +86,7 @@ function ResetRequest({ setup, fromAccountInvite }: { setup?: string | string[];
   }, [backToSignIn]));
 
   async function submit() {
-    if (request.current || (sentTo && !cooldown.canResend())) return;
+    if (request.current || !cooldown.canResend()) return;
     setTouched(true);
     const address = sentTo ?? email.trim();
     if (validateAuthEmail(address)) {
@@ -106,7 +106,13 @@ function ResetRequest({ setup, fromAccountInvite }: { setup?: string | string[];
       if (sentTo) setNotice('If a Mintea account uses this address, a new link is on its way.');
       cooldown.start();
     } catch (caught) {
-      if (request.current === pending) setError(caught instanceof Error ? caught.message : 'Could not send a reset link. Try again.');
+      if (request.current === pending) {
+        if (cooldown.applyThrottle(caught)) {
+          setEmail(address);
+          setSentTo(null);
+        }
+        setError(caught instanceof Error ? caught.message : 'Could not send a reset link. Try again.');
+      }
     } finally {
       if (request.current === pending) {
         request.current = null;
@@ -172,7 +178,8 @@ function ResetRequest({ setup, fromAccountInvite }: { setup?: string | string[];
         {...(emailError ? { error: emailError } : {})}
       />
       {error ? <AuthNotice error>{error}</AuthNotice> : null}
-      <AuthButton label="Send reset link" onPress={submit} loading={busy} />
+      <AuthButton label={cooldown.seconds ? `Try again in ${cooldown.seconds}s` : 'Send reset link'}
+        onPress={submit} loading={busy} disabled={cooldown.seconds > 0} />
       <View className="items-center">
         <AuthTextButton label="Back to sign in" onPress={backToSignIn} />
       </View>

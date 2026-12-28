@@ -138,6 +138,7 @@ function setup(platform = 'web') {
     '../../lib/auth': { AuthActionError, useAuth: () => ({ session, sessionScope, authTask, client: {}, mfaStatus: 'ready', requestPasswordReset: async (email) => {
       events.push(email);
       await screen.resetWait;
+      if (screen.throttleReset) throw Object.assign(new AuthActionError('Try later'), { retryHint: 'email-cooldown' });
       if (screen.failReset) throw new Error('Private provider response');
     }, dismissExitWarning: () => { events.push('dismiss'); }, signOut: async () => {
       events.push('exit');
@@ -167,7 +168,9 @@ function setup(platform = 'web') {
     './PushNotificationSettings': { PushNotificationSettings: empty },
   };
   modules['../auth/useEmailCooldown'] = { useEmailCooldown: load('useEmailCooldown', {
-    react: { ...modules.react, useCallback: (callback) => callback, useEffect: (effect) => { if (screen.runCooldown) effect(); } },
+    react: { ...modules.react, useSyncExternalStore: (_subscribe, read) => read(),
+      useCallback: (callback) => callback, useEffect: (effect) => { if (screen.runCooldown) effect(); } },
+    '../../lib/auth': modules['../../lib/auth'],
     '../../lib/authFlow': { CONFIRMATION_RESEND_DELAY_MS },
   }, '../apps/mintea/components/auth/useEmailCooldown.ts') };
   modules['./PasswordSettings'] = { PasswordSettings: load('PasswordSettings', modules) };
@@ -335,6 +338,26 @@ test('a reset countdown reopened in its last second enables Resend without anoth
   // React skips a render if the state setter receives the same value.
   if (ui.screen.changed) render();
   assert.equal(ui.buttons.get('Resend reset link')?.disabled, false);
+  assert.deepEqual(ui.events, ['taylor@example.test']);
+});
+
+test('the last second of a rejected reset releases the button without claiming an email was sent', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: 1_000 });
+  const ui = setup();
+  ui.screen.throttleReset = true;
+  const render = () => ui.render({ access: true, topic: 'password' });
+  render();
+  ui.press('Email me a reset link');
+  await ui.settled();
+  t.mock.timers.tick(CONFIRMATION_RESEND_DELAY_MS - 250);
+  ui.remount();
+  ui.screen.runCooldown = true;
+  assert.doesNotMatch(render(), /Reset link requested/);
+  assert.equal(ui.buttons.get('Resend in 1s').disabled, true);
+  ui.screen.changed = false;
+  t.mock.timers.tick(1_000);
+  if (ui.screen.changed) render();
+  assert.equal(ui.buttons.get('Email me a reset link')?.disabled, false);
   assert.deepEqual(ui.events, ['taylor@example.test']);
 });
 

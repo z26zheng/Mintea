@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { Platform, Text, View } from 'react-native';
 import { onlineManager, useIsMutating, useMutation } from '@tanstack/react-query';
 
-import { AuthActionError, useAuth } from '../../lib/auth';
+import { AuthActionError, EMAIL_REQUEST_THROTTLED, useAuth } from '../../lib/auth';
 import { validateAuthEmail } from '../../lib/authFlow';
 import { useEmailCooldown } from '../auth/useEmailCooldown';
 import { Button, Card, ErrorNotice } from '../ui';
@@ -10,9 +10,8 @@ import { SettingsDisclosure, type SettingsPanelProps } from './SettingsLinks';
 import { settingsTopics } from './settingsCatalog';
 import { settingsAuthMailKey } from './settingsMutations';
 
-// The Access panel unmounts when leaving its section. Keep the resend window
-// in memory for that sign-in session so reopening the panel can't bypass it.
-const resendDeadlines = new WeakMap<object, number>();
+// Only a successful request can restore the inbox prompt for this sign-in.
+const sentDeadlines = new WeakMap<object, number>();
 
 export function PasswordSettings(props: SettingsPanelProps) {
   const { sessionScope } = useAuth();
@@ -28,8 +27,8 @@ function PasswordSettingsPanel({ topic, onTopic, targetRef }: SettingsPanelProps
   const { session, sessionScope, requestPasswordReset } = useAuth();
   const busy = useIsMutating({ mutationKey: ['settings'] }) > 0;
   const sending = useRef(false);
-  const lastDeadline = resendDeadlines.get(sessionScope);
-  const cooldown = useEmailCooldown(lastDeadline);
+  const lastDeadline = sentDeadlines.get(sessionScope);
+  const cooldown = useEmailCooldown(lastDeadline, 'password-reset');
   const user = session?.user;
   const email = user?.email?.trim() ?? '';
   const metadata = user?.app_metadata;
@@ -56,8 +55,11 @@ function PasswordSettingsPanel({ topic, onTopic, targetRef }: SettingsPanelProps
       // No user-supplied recipient, query parameter or mutation payload.
       await requestPasswordReset(email);
     },
-    onSuccess: () => { resendDeadlines.set(sessionScope, cooldown.start()); },
-    onError: () => { resendDeadlines.delete(sessionScope); },
+    onSuccess: () => { sentDeadlines.set(sessionScope, cooldown.start()); },
+    onError: (error) => {
+      sentDeadlines.delete(sessionScope);
+      cooldown.applyThrottle(error);
+    },
     onSettled: () => { sending.current = false; },
   });
   function send() {
@@ -105,6 +107,8 @@ function PasswordSettingsPanel({ topic, onTopic, targetRef }: SettingsPanelProps
             {reset.isError ? (
               <ErrorNotice message={reset.error instanceof AuthActionError ? reset.error.message
                 : 'Couldn’t send a reset link. Check for a new message in your inbox or spam before trying again.'} />
+            ) : canReset && cooldown.throttled ? (
+              <ErrorNotice message={EMAIL_REQUEST_THROTTLED} />
             ) : sent && !reset.isPending ? (
               <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm font-medium leading-5 text-mint-800 dark:text-mint-300">
                 Reset link requested. Check your inbox and spam folder.

@@ -60,11 +60,13 @@ import {
 } from './authFlow';
 
 export type SignUpResult = { status: 'signed-in' } | { status: 'confirmation-required' };
+export const EMAIL_REQUEST_THROTTLED = 'Too many attempts to send email. Request a new link later.';
 
 export class AuthActionError extends Error {
   readonly needsConfirmation: boolean;
 
-  constructor(message: string, needsConfirmation = false, readonly checkRegistration = false) {
+  constructor(message: string, needsConfirmation = false, readonly checkRegistration = false,
+    readonly retryHint?: 'email-cooldown') {
     super(message);
     this.needsConfirmation = needsConfirmation;
   }
@@ -438,8 +440,20 @@ async function requestNativePasswordSignIn(credentials: { email: string; passwor
   return result;
 }
 
-function emailRequestRejected(status: number | undefined) {
-  return status !== undefined && status >= 400 && status < 500 && status !== 408;
+type EmailRequestError = { status?: number; code?: string; message: string };
+
+function emailRequestThrottled({ status, code }: EmailRequestError) {
+  return status === 429 || code === 'over_email_send_rate_limit';
+}
+
+function emailRequestRejected(error: EmailRequestError) {
+  const { status } = error;
+  return emailRequestThrottled(error) || (status !== undefined && status >= 400 && status < 500 && status !== 408);
+}
+
+function accountEmailError(error: EmailRequestError, fallback: string, checkRegistration = false) {
+  if (emailRequestThrottled(error)) return new AuthActionError(EMAIL_REQUEST_THROTTLED, false, false, 'email-cooldown');
+  return friendlyAuthError(error, fallback, checkRegistration);
 }
 
 // Keep signup and resend writes private until we can publish the new request
@@ -482,6 +496,7 @@ async function requestConfirmation(email: string, password: string | null, invit
       throw changed();
     }
     let superseded = false;
+    let emailThrottled = false;
     async function verifyBeforeSend() {
       // The SDK derives the PKCE challenge after storing its verifier.
       if (!published || !await sessionStorage.updateIfCurrent(authSessionKey, vacant, [], matches())) {
@@ -491,19 +506,20 @@ async function requestConfirmation(email: string, password: string | null, invit
     }
     return withWebOAuthClient(null, async (auth): Promise<SignUpResult> => {
       const message = password === null ? 'Could not send the confirmation link. Try again.' : 'Could not create your account. Try again.';
-      const { data, error } = password === null
+      const { data, error: sdkError } = password === null
         ? await auth.resend({ type: 'signup', email, options: { emailRedirectTo: redirectTo } })
         : await auth.signUp({ email, password, options: { emailRedirectTo: redirectTo, data: { timezone: getDeviceTimeZone() } } });
       if (superseded) throw changed();
+      const error: EmailRequestError | null = emailThrottled ? { status: 429, message: EMAIL_REQUEST_THROTTLED } : sdkError;
       // Keep signup indistinguishable for existing and newly invited users.
-      if (error && (password === null || error.code !== 'user_already_exists')) {
+      if (error && (password === null || error.code !== 'user_already_exists' || emailRequestThrottled(error))) {
         // An ambiguous or abandoned request may already have sent its email.
-        if (emailRequestRejected(error.status) && published &&
+        if (emailRequestRejected(error) && published &&
             await sessionStorage.updateIfCurrent(authSessionKey, vacant,
               [[NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, null], [INTENT_KEY, null]], matches()).catch(() => false)) {
           await writeAuthTaskIntent(null, current);
         }
-        throw friendlyAuthError(error, message, password !== null);
+        throw accountEmailError(error, message, password !== null);
       }
       if (data.session) {
         const next = data.session;
@@ -514,7 +530,9 @@ async function requestConfirmation(email: string, password: string | null, invit
       }
       if (!published || !await sessionStorage.updateIfCurrent(authSessionKey, vacant, retireReturn, matches())) throw changed();
       return { status: 'confirmation-required' };
-    }, publish, controller.signal, verifyBeforeSend);
+    }, publish, controller.signal, verifyBeforeSend, {
+      endpoint: password === null ? 'resend' : 'signup', onThrottle: () => { emailThrottled = true; },
+    });
   }
   signal?.addEventListener('abort', stop, { once: true });
   try {
@@ -2419,7 +2437,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         }
         // The isolated client awaits the local verifier write before sending
         // the email. Only the local preparation needs the auth command lock.
-        const { error } = await withWebOAuthClient(null, (auth) => auth.resetPasswordForEmail(address, { redirectTo }),
+        let emailThrottled = false;
+        const { error: sdkError } = await withWebOAuthClient(null, (auth) => auth.resetPasswordForEmail(address, { redirectTo }),
           (verifier) => runAuthCommand(async () => {
             const updates = [[returnKey, null], [NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_KEY, emailRecord],
               [INTENT_KEY, inviteRecord], [NATIVE_VERIFIER_KEY, verifier]] as const;
@@ -2433,10 +2452,13 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
             } else nativeReturns.cancel();
             await writeAuthTaskIntent(taskIntent, isCurrent);
             if (!isCurrent()) throw changed();
-          }), controller.signal, verifyBeforeSend).catch(async (error: unknown) => {
+          }), controller.signal, verifyBeforeSend, {
+            endpoint: 'recover', onThrottle: () => { emailThrottled = true; },
+          }).catch(async (error: unknown) => {
           await clearFailedAttempt();
           throw error;
         });
+        const error = emailThrottled ? { status: 429, message: EMAIL_REQUEST_THROTTLED } : sdkError;
         if (error) {
           if (!isCurrent()) throw changed();
           // The SDK reports a failed preflight as a fetch error. No request was sent.
@@ -2445,9 +2467,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
             throw changedRequest();
           }
           // The service can send the email before the response is lost.
-          if (!emailRequestRejected(error.status)) throw unconfirmed();
+          if (!emailRequestRejected(error)) throw unconfirmed();
           await clearFailedAttempt();
-          throw friendlyAuthError(error, 'Could not send the reset link. Try again.');
+          throw accountEmailError(error, 'Could not send the reset link. Try again.');
         }
         await verifyReader();
         return true;
@@ -2625,7 +2647,7 @@ function friendlyAuthError({ code, message }: { code?: string; message: string }
     return new AuthActionError('New accounts are unavailable. If you already have an account, sign in instead.');
   }
   if (code === 'over_email_send_rate_limit') {
-    return new AuthActionError('Too many attempts to send email. Request a new link later.');
+    return new AuthActionError(EMAIL_REQUEST_THROTTLED);
   }
   if (code === 'same_password') return new AuthActionError('Choose a password different from your current one.');
   if (code === 'weak_password' || lower.includes('password should be at least')) {

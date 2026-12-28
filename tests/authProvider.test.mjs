@@ -132,10 +132,15 @@ function authProvider(path, first, callback, {
     try { return await send(auth); }
     finally { await auth.dispose(); }
   }
-  function sendSdkConfirmation(method, credentials, publishVerifier, signal, beforeRequest) {
+  async function reportEmailThrottle(response, emailThrottle) {
+    const reply = await response;
+    if (reply.status === 429) emailThrottle?.onThrottle();
+    return reply;
+  }
+  function sendSdkConfirmation(method, credentials, publishVerifier, signal, beforeRequest, emailThrottle) {
     return sendSdkEmail(publishVerifier, async (url, init) => {
       await beforeRequest();
-      return confirmationHttp(url, init, signal);
+      return reportEmailThrottle(confirmationHttp(url, init, signal), emailThrottle);
     }, (auth) => auth[method](credentials));
   }
   async function passwordResponse() {
@@ -271,11 +276,11 @@ function authProvider(path, first, callback, {
       withSignInEmailClient: emailChange?.client,
       withSignInMfaClient: mfaClient,
       sessionDataClient: (_client, accessToken) => ({ accessToken }),
-      withWebOAuthClient: (verifier, run, publishVerifier, signal, beforeRequest) => run({
+      withWebOAuthClient: (verifier, run, publishVerifier, signal, beforeRequest, emailThrottle) => run({
         signInWithPassword: passwordResponse,
-        signUp: (credentials) => confirmationHttp ? sendSdkConfirmation('signUp', credentials, publishVerifier, signal, beforeRequest)
+        signUp: (credentials) => confirmationHttp ? sendSdkConfirmation('signUp', credentials, publishVerifier, signal, beforeRequest, emailThrottle)
           : sendConfirmation(credentials.email, credentials.options, publishVerifier, signal, beforeRequest, signupSession),
-        resend: (credentials) => confirmationHttp ? sendSdkConfirmation('resend', credentials, publishVerifier, signal, beforeRequest)
+        resend: (credentials) => confirmationHttp ? sendSdkConfirmation('resend', credentials, publishVerifier, signal, beforeRequest, emailThrottle)
           : sendConfirmation(credentials.email, credentials.options, publishVerifier, signal, beforeRequest),
         signInWithOAuth: async (credentials) => {
           await beforeOAuthAuthorize?.(signal);
@@ -300,7 +305,7 @@ function authProvider(path, first, callback, {
           if (resetHttp) return sendSdkEmail(publishVerifier, async (url, init) => {
             await beforeResetSend?.();
             await beforeRequest?.();
-            return resetHttp(url, init, signal);
+            return reportEmailThrottle(resetHttp(url, init, signal), emailThrottle);
           }, (auth) => auth.resetPasswordForEmail(email, options));
           await beforeResetVerifier?.();
           verifier = resetVerifier;
@@ -6106,6 +6111,95 @@ test('account and email restrictions avoid repeating a blocked action', async ()
     await assert.rejects(view.render().signUp('reader@example.test', 'Fictional password'), expected);
     assert.equal(view.items.has(`${view.key}-code-verifier`), false);
   }
+});
+
+test('account email throttles report a cooldown hint for bare and generic 429s and the documented email limit', async () => {
+  for (const [status, code, bare] of [[429, undefined, true], [429, undefined, false], [422, 'over_email_send_rate_limit', false]]) {
+    for (const flow of ['signup', 'resend', 'reset']) {
+      const email = 'reader@example.test';
+      const requests = [];
+      const response = (url, options) => {
+        requests.push(new URL(url).pathname);
+        assert.equal(options.method, 'POST');
+        if (bare) return new Response('Upstream limit', { status });
+        return Response.json({ code, message: 'Private SMTP response for reader@example.test' }, {
+          status, headers: { 'X-Supabase-Api-Version': '2024-01-01' },
+        });
+      };
+      const session = flow === 'reset' ? knownSession('reader') : null;
+      const view = authProvider(session ? '/settings' : '/sign-in', session, null, {
+        confirmationHttp: response, resetHttp: response,
+      });
+      view.render();
+      await tick();
+      view.render();
+      await tick();
+      const auth = view.render();
+      const request = flow === 'signup' ? auth.signUp(email, 'Fictional password')
+        : flow === 'resend' ? auth.resendConfirmation(email) : auth.requestPasswordReset(email);
+      await assert.rejects(request, (error) => {
+        assert.equal(error.retryHint, 'email-cooldown', `${flow}: ${error.message}`);
+        assert.equal(error.needsConfirmation, false);
+        assert.equal(error.checkRegistration, false);
+        assert.match(error.message, /Too many attempts to send email/);
+        assert.doesNotMatch(error.message, /SMTP|reader@/);
+        return true;
+      });
+      assert.deepEqual(requests, [`/auth/v1/${flow === 'reset' ? 'recover' : flow}`]);
+      assert.equal(view.items.has(`${view.key}-code-verifier`), false);
+      assert.equal(view.items.has('mintea.auth-signed-in-reset'), false);
+      assert.equal(view.items.get(view.key), session ? JSON.stringify(session) : undefined);
+      assert.deepEqual(view.revocations, []);
+    }
+  }
+});
+
+test('an isolated Auth transport reports 429 only for its email POST, not unrelated or parallel requests', async () => {
+  const path = new URL('../apps/mintea/lib/supabase.ts', import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(path, 'utf8'), {
+    fileName: path.pathname, compilerOptions: { module: ts.ModuleKind.CommonJS },
+  });
+  const reached = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  const bareThrottle = () => new Response('Upstream limit', { status: 429 });
+  const fakeGlobal = { fetch: (input) => {
+    if (String(input).endsWith('?fixture=pending')) {
+      reached.resolve();
+      return reply.promise;
+    }
+    return Promise.resolve(bareThrottle());
+  } };
+  const modules = {
+    'react-native-url-polyfill/auto': {}, 'react-native': { Platform: { OS: 'web' } },
+    'expo-crypto': { randomUUID }, '@mintea/core': { createMinteaClient: () => ({}) },
+    '@supabase/supabase-js': { AuthClient: class {
+      constructor({ fetch }) { this.request = fetch; }
+      async dispose() {}
+    } },
+    './sessionStorage': { authSessionKey: 'fixture', sdkSessionStorage: {} }, './nativeAuth': {},
+  };
+  const exports = {};
+  const origin = 'https://fixture-auth.example.test';
+  new Function('require', 'exports', 'globalThis', 'process', outputText)(
+    name => modules[name], exports, fakeGlobal,
+    { env: { EXPO_PUBLIC_SUPABASE_URL: origin, EXPO_PUBLIC_SUPABASE_ANON_KEY: 'fixture' } },
+  );
+  const { withWebOAuthClient } = exports;
+  const throttles = [];
+
+  const first = withWebOAuthClient(null, async auth => {
+    await auth.request(`${origin}/auth/v1/user`, { method: 'POST' });
+    await auth.request(`${origin}/auth/v1/recover`, { method: 'GET' });
+    await auth.request('https://other.example.test/auth/v1/recover', { method: 'POST' });
+    return auth.request(`${origin}/auth/v1/recover?fixture=pending`, { method: 'POST' });
+  }, undefined, undefined, undefined, { endpoint: 'recover', onThrottle: () => throttles.push('reset') });
+  await reached.promise;
+  await withWebOAuthClient(null, auth => auth.request(`${origin}/auth/v1/resend`, { method: 'POST' }),
+    undefined, undefined, undefined, { endpoint: 'resend', onThrottle: () => throttles.push('resend') });
+  assert.deepEqual(throttles, ['resend']);
+  reply.resolve(bareThrottle());
+  assert.equal((await first).status, 429);
+  assert.deepEqual(throttles, ['resend', 'reset']);
 });
 
 test('real SDK signup and resend both send PKCE only while the matching verifier is published', async () => {

@@ -78,7 +78,10 @@ export function RequestConfirmationLink({ linkError, initialEmail = '', nativeHo
         setSent(true);
       }
     } catch (caught) {
-      if (submitting.current === pending) setError(caught instanceof AuthActionError ? caught.message : 'Could not send the confirmation email. Try again.');
+      if (submitting.current === pending) {
+        cooldown.applyThrottle(caught);
+        setError(caught instanceof AuthActionError ? caught.message : 'Could not send the confirmation email. Try again.');
+      }
     } finally {
       if (submitting.current === pending) {
         submitting.current = null;
