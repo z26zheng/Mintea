@@ -20,6 +20,7 @@ import {
   queryKeys,
   toIsoDateInTimeZone,
   type BillReminderTarget,
+  type ConnectionNotificationSeverity,
   type InAppNotification,
   type NotificationStateScope,
 } from '@mintea/core';
@@ -66,6 +67,12 @@ function destinationFor(notification: InAppNotification): AlertDestination | nul
     return { href: { pathname: href, params: { fromOverview: 'calendar', billDay: inboxDueDate(notification) ?? undefined } } };
   }
   return { href: href as Href };
+}
+
+function connectionSeverity({ key, severity }: InAppNotification): ConnectionNotificationSeverity | undefined {
+  if ((key === 'condition:connection-reconnect' || key === 'condition:connection-stale') &&
+      (severity === 'warning' || severity === 'critical')) return severity;
+  return undefined;
 }
 
 export default function Notifications() {
@@ -158,12 +165,13 @@ export default function Notifications() {
       currentProfile.data?.id === accountScope.userId && currentProfile.data?.household_id === accountScope.householdId;
   };
   const stateMutation = useMutation({
-    mutationFn: ({ key, action, scope, allowed }: {
-      key: string; action: NotificationAction; scope: NotificationStateScope; allowed: () => boolean;
+    mutationFn: ({ key, action, scope, severity, allowed }: {
+      key: string; action: NotificationAction; scope: NotificationStateScope;
+      severity?: ConnectionNotificationSeverity; allowed: () => boolean;
     }) => {
       if (!allowed()) throw new Error('Your alert workspace changed. Open Alerts again.');
       const now = new Date();
-      if (action === 'read') return markNotificationRead(client, key, now, scope);
+      if (action === 'read') return markNotificationRead(client, key, now, scope, severity);
       if (action === 'unread') return markNotificationUnread(client, key, scope);
       if (action === 'dismiss') return dismissNotificationEvent(client, key, now, scope);
       return dismissNotification(client, key, now, scope);
@@ -173,6 +181,10 @@ export default function Notifications() {
     pane === 'inbox' && !loading && !unavailable, heading, nativeControl);
   const cachedNotices = () => queryClient.getQueryData<InAppNotification[]>(queryKeys.notifications) ?? noNotices;
   const refreshInbox = () => { void queryClient.invalidateQueries({ queryKey: queryKeys.notifications, exact: true }); };
+  const refreshChangedConnection = () => {
+    setActionError({ scope: inboxScope, message: 'This bank alert changed. Review your alerts and try again.' });
+    refreshInbox();
+  };
   const currentNotice = (key: string) => {
     const inbox = queryClient.getQueryState<InAppNotification[]>(queryKeys.notifications);
     if (inbox?.status !== 'success' || inbox.fetchStatus === 'paused') return undefined;
@@ -180,14 +192,20 @@ export default function Notifications() {
       (!('resolvedAt' in notice) || notice.resolvedAt === null));
   };
 
-  const saveAction = async (key: string, action: NotificationAction, scope: NotificationStateScope) => {
+  const saveAction = async (key: string, action: NotificationAction, scope: NotificationStateScope,
+    severity?: ConnectionNotificationSeverity) => {
     inboxScope.pending.add(key);
     setPending({ scope: inboxScope, keys: new Set(inboxScope.pending) });
     try {
-      const saved = await stateMutation.mutateAsync({ key, action, scope, allowed: canAct });
+      const saved = await stateMutation.mutateAsync({ key, action, scope, severity, allowed: canAct });
       if (!canAct()) return false;
+      const current = currentNotice(key);
+      if (severity && current?.severity !== severity) {
+        refreshChangedConnection();
+        return false;
+      }
       // Use the confirmed write for the card and focus target while the inbox refreshes.
-      if (currentNotice(key)) {
+      if (current) {
         queryClient.setQueryData<InAppNotification[]>(queryKeys.notifications, (current) => current?.flatMap((notice) => {
           if (notice.key !== key) return [notice];
           if (action === 'snooze' || action === 'dismiss') return [];
@@ -196,10 +214,13 @@ export default function Notifications() {
       }
       return true;
     } catch (caught) {
-      if (canAct()) setActionError({
-        scope: inboxScope,
-        message: caught instanceof Error ? caught.message : 'Could not update this notification',
-      });
+      if (canAct()) {
+        setActionError({
+          scope: inboxScope,
+          message: caught instanceof Error ? caught.message : 'Could not update this notification',
+        });
+        if (severity) refreshInbox();
+      }
       return false;
     } finally {
       inboxScope.pending.delete(key);
@@ -222,17 +243,23 @@ export default function Notifications() {
     const destination = destinationFor(notification);
     const reviewed = JSON.stringify(destination);
     const before = currentNotice(key);
+    const severity = connectionSeverity(notification);
+    if (severity && before?.severity !== severity) {
+      refreshChangedConnection();
+      return;
+    }
     if (!destination || before?.kind !== kind || JSON.stringify(destinationFor(before)) !== reviewed) {
       unavailableTarget();
       return;
     }
-    if (before.isUnread && !await saveAction(key, 'read', accountScope)) return;
+    const needsRead = before.isUnread || severity !== undefined;
+    if (needsRead && !await saveAction(key, 'read', accountScope, severity)) return;
     if (!canAct()) return;
     try {
       const latest = latestInbox.current;
       if (request !== openRequest.current || !latest || !navigation.isFocused()) return;
       const after = currentNotice(key);
-      if (after?.kind !== kind || JSON.stringify(destinationFor(after)) !== reviewed) {
+      if (after?.kind !== kind || (severity && after.severity !== severity) || JSON.stringify(destinationFor(after)) !== reviewed) {
         unavailableTarget();
         return;
       }
@@ -244,15 +271,23 @@ export default function Notifications() {
         router.push(destination.href);
       }
     } finally {
-      if (before.isUnread && isCurrentSession()) refreshInbox();
+      if (needsRead && isCurrentSession()) refreshInbox();
     }
   };
 
-  const changeNotification = async ({ key }: InAppNotification, action: NotificationAction) => {
-    if (!accountScope || !canAct() || !navigation.isFocused() || inboxScope.pending.has(key) || !currentNotice(key)) return;
+  const changeNotification = async (notification: InAppNotification, action: NotificationAction) => {
+    const { key } = notification;
+    if (!accountScope || !canAct() || !navigation.isFocused() || inboxScope.pending.has(key)) return;
+    const before = currentNotice(key);
+    if (!before) return;
     const request = ++openRequest.current;
     setActionError(undefined);
-    if (!await saveAction(key, action, accountScope) || !canAct()) return;
+    const severity = action === 'read' ? connectionSeverity(notification) : undefined;
+    if (severity && before.severity !== severity) {
+      refreshChangedConnection();
+      return;
+    }
+    if (!await saveAction(key, action, accountScope, severity) || !canAct()) return;
     const latest = latestInbox.current;
     if (request === openRequest.current && latest && navigation.isFocused()) {
       restoreAfterUpdate(inboxFocusAfterAction(sections, buildAlertInbox(cachedNotices()), latest.expanded, key));

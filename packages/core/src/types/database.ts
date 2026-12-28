@@ -1165,6 +1165,7 @@ export type NotificationStateRow = {
   notification_key: string;
   notification_id: string | null;
   read_at: string | null;
+  connection_read_severity: 'warning' | 'critical' | null;
   dismissed_until: string | null;
   dismissed_at: string | null;
   created_at: string;
@@ -1407,7 +1408,7 @@ export type Database = {
       budget_tag_plans: TableDef<BudgetTagPlanRow, 'id' | 'tag_id' | 'revision' | Timestamps>;
       notification_states: TableDef<
         NotificationStateRow,
-        'id' | 'notification_id' | 'dismissed_at' | 'created_at' | 'updated_at'
+        'id' | 'notification_id' | 'connection_read_severity' | 'dismissed_at' | 'created_at' | 'updated_at'
       >;
       notifications: TableDef<
         NotificationRow,
@@ -1641,6 +1642,10 @@ export type Database = {
       open_native_push_delivery: {
         Args: { p_id: string; p_device_id: string };
         Returns: 'alerts' | 'review' | null;
+      };
+      mark_connection_notification_read: {
+        Args: { p_user_id: string; p_household_id: string; p_key: string; p_severity: 'warning' | 'critical' };
+        Returns: NotificationStateRow;
       };
       set_weekly_review_preference: {
         Args: { p_in_app_enabled: boolean | null; p_email_enabled: boolean | null };

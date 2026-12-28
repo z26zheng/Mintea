@@ -2,6 +2,7 @@ import {
   createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore,
   type PropsWithChildren,
 } from 'react';
+import { queryKeys } from '@mintea/core';
 import { onlineManager } from '@tanstack/react-query';
 import * as Notifications from 'expo-notifications';
 import { useNavigationContainerRef, usePathname, useRootNavigationState, useRouter, useSegments } from 'expo-router';
@@ -187,7 +188,13 @@ export function NativePushProvider({ children }: PropsWithChildren) {
       latestTap.current = null;
       setTap(null);
       if (error) return;
-      if (data === 'review') router.navigate('/review');
+      if (data === 'review') {
+        // The server marked this review as read. Refresh the inbox and badge
+        // in the verified reader's cache without waiting to open the review.
+        const { cache } = monitor.getSnapshot();
+        router.navigate('/review');
+        void cache.invalidateQueries({ queryKey: queryKeys.notifications, exact: true }).catch(() => {});
+      }
       if (data === 'alerts' && revision !== undefined && navigationRef.isReady()) {
         nativeTabHandoff.open(router, navigationRef.getRootState(), '/(tabs)/notifications',
           { userId: reader.userId, monitor, revision }, tap.expiresAt);

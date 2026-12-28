@@ -23,27 +23,6 @@ function fail(error: { message?: string } | null, fallback: string): never {
   throw new Error(error?.message ?? fallback);
 }
 
-/** The database versions recurring connection conditions and reopens delivery. */
-export async function upsertConditionNotification(admin: SupabaseClient, input: NotificationInput): Promise<void> {
-  const { error } = await admin.from('notifications').upsert({
-    household_id: input.householdId,
-    recipient_user_id: input.recipientUserId,
-    notification_key: input.notificationKey,
-    notification_class: input.notificationClass,
-    notification_kind: input.notificationKind,
-    severity: input.severity,
-    icon: input.icon,
-    title: input.title,
-    message: input.message,
-    action_label: input.actionLabel,
-    href: input.href,
-    payload: input.payload ?? {},
-    occurred_at: input.occurredAt ?? new Date().toISOString(),
-    resolved_at: null,
-  }, { onConflict: 'recipient_user_id,notification_key' });
-  if (error) fail(error, 'Could not save notification');
-}
-
 /** Inserts a discrete event once; the database trigger creates its outbox row. */
 export async function insertEventNotification(
   admin: SupabaseClient,

@@ -317,17 +317,25 @@ export async function fetchInAppNotifications(
   const duplicateCount = includeDuplicates
     ? findOwnedDuplicateAccountCandidates(attachInstitutions(scopedAccounts, items), profile.id).length
     : 0;
+  const derived = buildDerivedNotifications(ownedConnections, duplicateCount);
+  // The live bank data can show an escalation before the email evaluator sees it.
+  const criticalReconnect = derived.some((notice) => notice.key === 'condition:connection-reconnect' && notice.severity === 'critical');
+  const currentStates = states.filter((state) => state.household_id === profile.household_id).map((state) =>
+    criticalReconnect && state.notification_key === 'condition:connection-reconnect' && state.connection_read_severity === 'warning'
+      ? { ...state, read_at: null }
+      : state);
 
   return applyNotificationStates([
     ...stored.filter((notice) => notice.kind !== 'connection-health' && !isBudgetReminderKind(notice.kind)),
-    ...buildDerivedNotifications(ownedConnections, duplicateCount),
+    ...derived,
     ...buildAccountAlerts(unwrap(personal)),
     ...bills,
     ...budgetReminders,
-  ].filter((notice) => isAlertEnabled(notice.kind, currentPreferences)), states.filter((state) => state.household_id === profile.household_id), now);
+  ].filter((notice) => isAlertEnabled(notice.kind, currentPreferences)), currentStates, now);
 }
 
 export type NotificationStateScope = { userId: string; householdId: string };
+export type ConnectionNotificationSeverity = NonNullable<NotificationStateRow['connection_read_severity']>;
 
 async function saveNotificationState(
   client: MinteaClient,
@@ -368,12 +376,24 @@ async function saveNotificationState(
   );
 }
 
-export function markNotificationRead(
+export async function markNotificationRead(
   client: MinteaClient,
   notificationKey: string,
   now = new Date(),
   scope?: NotificationStateScope,
+  severity?: ConnectionNotificationSeverity,
 ): Promise<NotificationStateRow> {
+  if (severity && (notificationKey === 'condition:connection-reconnect' || notificationKey === 'condition:connection-stale')) {
+    if (!scope) throw new Error('Your alert workspace changed. Open Alerts again.');
+    const { data, error } = await client.rpc('mark_connection_notification_read', {
+      p_user_id: scope.userId,
+      p_household_id: scope.householdId,
+      p_key: notificationKey,
+      p_severity: severity,
+    });
+    if (error || !data) throw new Error('Could not confirm this bank alert. Review your alerts and try again.');
+    return data;
+  }
   return saveNotificationState(client, {
     notificationKey,
     readAt: now.toISOString(),

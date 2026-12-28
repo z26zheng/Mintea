@@ -148,6 +148,9 @@ const accessNoticeRelease = '20261228067000';
 const accessNoticeMigration = 'supabase/migrations/20261228067000_confirm_family_access_changes.sql';
 const accessGroupingRelease = '20261228068000';
 const accessGroupingMigration = 'supabase/migrations/20261228068000_coalesce_unsent_family_notices.sql';
+const coordinationRelease = '20261228071000';
+const coordinationMigration = 'supabase/migrations/20261228071000_coordinate_alert_delivery.sql';
+const pushTapRpc = 'public.open_native_push_delivery(uuid,uuid)';
 const quietRelease = '20261228070000';
 const quietMigration = 'supabase/migrations/20261228070000_set_alert_quiet_hours.sql';
 const quietRpc = 'public.set_alert_quiet_hours(uuid,uuid,text,text,text,jsonb)';
@@ -1272,7 +1275,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         receiptBudgetRelease, adjacentCsvRelease, connectSeatsRelease, csvOverrideRelease, linkPreviewRelease, incompleteCoverageRelease,
         csvPostingLockRelease, privatePlaidItemsRelease, manualRefreshRelease, connectBillingRelease, connectBalanceRelease,
         initialHistoryRelease, closureRelease, retirementRelease, automationRelease, creditConsentRelease, storeRetirementsRelease,
-        mailRelease, deletionReceiptRelease, familyVisibilityRelease, familyRoleRelease, accessNoticeRelease, accessGroupingRelease, quietRelease]) {
+        mailRelease, deletionReceiptRelease, familyVisibilityRelease, familyRoleRelease, accessNoticeRelease, accessGroupingRelease, quietRelease, coordinationRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1902,7 +1905,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= quietRelease ? quietRelease
+        const expected = step >= coordinationRelease ? coordinationRelease
+          : step >= quietRelease ? quietRelease
           : step >= accessGroupingRelease ? accessGroupingRelease
           : step >= accessNoticeRelease ? accessNoticeRelease
           : step >= familyRoleRelease ? familyRoleRelease
@@ -2156,6 +2160,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [familyRoleRelease, accessNoticeMigration, familyVisibilityRelease],
           [accessNoticeRelease, accessGroupingMigration, familyRoleRelease],
           [accessGroupingRelease, quietMigration, accessNoticeRelease],
+          [quietRelease, coordinationMigration, accessGroupingRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -2638,6 +2643,27 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${mailRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${quietRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${coordinationRelease}'`,
+      `grant execute on function ${pushTapRpc} to anon`,
+      `grant execute on function ${pushTapRpc} to service_role`,
+      `revoke execute on function ${pushTapRpc} from authenticated`,
+      `alter function ${pushTapRpc} stable`,
+      `alter function ${pushTapRpc} security invoker`,
+      'grant select (weekly_opened_at) on public.native_push_deliveries to authenticated',
+      'alter table public.native_push_deliveries alter column weekly_opened_at set default now()',
+      'alter table public.notifications disable trigger notifications_version_connection_condition',
+      'alter table public.notifications disable trigger notifications_reopen_connection_condition',
+      'grant execute on function public.version_connection_notification() to authenticated',
+      'alter function public.version_connection_notification() security invoker',
+      'grant execute on function mintea_mail.reader_current(uuid,uuid,timestamptz) to service_role',
+      'alter table public.notification_states disable trigger notification_states_bind_connection_read',
+      "alter table public.notification_states alter column connection_read_severity set default 'warning'",
+      'grant execute on function public.refresh_connection_notifications(uuid,uuid) to authenticated',
+      'grant execute on function public.mark_connection_notification_read(uuid,uuid,text,text) to service_role',
+      'grant execute on function public.notification_connection_conditions(uuid,uuid,timestamptz) to authenticated',
+      'alter function public.reopen_connection_notification() security invoker',
+      `create or replace function public.open_native_push_delivery(p_id uuid,p_device_id uuid)
+        returns text language plpgsql volatile security definer set search_path = '' as $$ begin return 'alerts'; end; $$`,
       `grant execute on function ${quietRpc} to anon`,
       `grant execute on function ${quietRpc} to service_role`,
       `revoke execute on function ${quietRpc} from authenticated`,

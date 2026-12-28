@@ -7,7 +7,7 @@ import { resolveMissingConditions } from '../supabase/functions/_shared/notifica
 const now = new Date('2026-12-21T15:00:00Z');
 const scope = { userId: 'viewer', householdId: 'household' };
 
-test('email-only budget and connection topics still refresh, and topics with both switches off are skipped', async () => {
+test('email-only budgets refresh and the server evaluates bank preferences with current bank health', async () => {
   for (const emailEnabled of [true, false]) {
     const calls = [];
     const preference = (kind) => ({ notification_kind: kind, in_app_enabled: false, email_enabled: emailEnabled });
@@ -34,9 +34,9 @@ test('email-only budget and connection topics still refresh, and topics with bot
       rpc(name, args) {
         calls.push(name);
         if (name === 'refresh_budget_notifications') return { single: async () => ({ data: budget, error: null }) };
-        if (name === 'notification_connection_conditions') {
-          assert.deepEqual(args, { p_user_id: scope.userId, p_household_id: scope.householdId, p_as_of: now.toISOString() });
-          return { single: async () => ({ data: { reconnect: true, stale: true, critical: true }, error: null }) };
+        if (name === 'refresh_connection_notifications') {
+          assert.deepEqual(args, { p_user_id: scope.userId, p_household_id: scope.householdId });
+          return { data: { upserted: emailEnabled ? 2 : 0, resolved: emailEnabled ? 0 : 1 }, error: null };
         }
         if (name === 'refresh_weekly_review_notification') return Promise.resolve({ data: 0, error: null });
         assert.fail(`Unexpected RPC: ${name}`);
@@ -47,13 +47,9 @@ test('email-only budget and connection topics still refresh, and topics with bot
     assert.equal(result.month, budget.month);
     assert.equal(result.notificationsUpserted, emailEnabled ? 3 : 0);
     assert.equal(calls.includes('refresh_budget_notifications'), emailEnabled);
-    assert.equal(calls.includes('notification_connection_conditions'), emailEnabled);
-    assert.deepEqual(calls.filter((value) => typeof value === 'object').map(({ notification_key, severity }) => ({
-      notification_key, severity,
-    })), emailEnabled ? [
-      { notification_key: 'condition:connection-reconnect', severity: 'critical' },
-      { notification_key: 'condition:connection-stale', severity: 'warning' },
-    ] : []);
+    assert.equal(result.conditionsResolved, emailEnabled ? 0 : 1);
+    assert.equal(calls.filter(value => value === 'refresh_connection_notifications').length, 1);
+    assert.deepEqual(calls.filter(value => typeof value === 'object'), [], 'no independent worker upserts');
   }
 });
 

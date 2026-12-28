@@ -131,10 +131,14 @@ export function assessConnection(
   now: Date,
   canManage = true,
 ): ConnectionHealth {
+  const remaining = item.consent_expires_at ? Date.parse(item.consent_expires_at) - now.getTime() : null;
+  const consentExpired = remaining !== null && remaining <= 0;
+  const pendingExpiration = item.status === 'pending_expiration';
+
   // A shared account exposes the connection status but can omit the reason.
   // Avoid prescribing a reconnect that only the owner could attempt.
   if (!canManage && item.status !== 'good') {
-    const expiring = item.status === 'pending_expiration';
+    const expiring = pendingExpiration && !consentExpired;
     return {
       severity: expiring ? 'warning' : 'critical',
       label: expiring ? 'Expiring soon' : 'Needs attention',
@@ -153,18 +157,20 @@ export function assessConnection(
 
   const balanceRefreshUnsupported = isBalanceRefreshUnsupported(item);
   const setupPending = isPlaidSetupPending(item);
-  if (item.status !== 'good' && !balanceRefreshUnsupported && !setupPending) {
+  // The pending status can outlast the bank's known consent deadline.
+  if (item.status !== 'good' && !balanceRefreshUnsupported && !setupPending &&
+      !(pendingExpiration && consentExpired)) {
     const copy =
       (item.error_code ? ERROR_COPY[item.error_code] : undefined) ??
       item.error_message ??
       'This connection stopped working. Reconnect to restore it.';
 
     return {
-      severity: item.status === 'pending_expiration' ? 'warning' : 'critical',
+      severity: pendingExpiration ? 'warning' : 'critical',
       label:
         item.status === 'login_required'
           ? 'Needs sign-in'
-          : item.status === 'pending_expiration'
+          : pendingExpiration
             ? 'Expiring soon'
             : item.status === 'revoked'
               ? 'Revoked'
@@ -175,12 +181,11 @@ export function assessConnection(
   }
 
   // Consent applies to transaction access independently of balance coverage.
-  if (item.consent_expires_at) {
-    const remaining = Date.parse(item.consent_expires_at) - now.getTime();
+  if (remaining !== null) {
     const days = Math.ceil(remaining / DAY_MS);
     const balanceLimitation = balanceRefreshUnsupported ? ` ${BALANCE_REFRESH_LIMITATION} ${CHECK_CURRENT_BALANCES}` : '';
 
-    if (remaining <= 0) {
+    if (consentExpired) {
       return {
         severity: 'critical',
         label: 'Access expired',
