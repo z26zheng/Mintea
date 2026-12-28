@@ -55,11 +55,15 @@ a deliberate confirmation. Test a rejected signup resend, a lost reply
 after signup or resend and a reset retry after reloading. Confirm that
 each original link still works and that a retry creates no duplicate mail.
 Verify that both email-change inboxes reach Help without confirming a
-change. After the change, only the new address can request a reset from Settings. Authorize time-limited Family capacity before
+change. After the change, only the new address can request a reset from
+Settings. Authorize time-limited Family capacity before
 enabling Family dispatch. Start optional mail at zero. After verifying
 Auth headroom and the support response, rehearse a final-slot race,
-a provider pause and a retry with the same key. Verify both queues again
-before raising any limit. Keep delivery evidence private.
+a [provider pause](roadmap/P11-notifications.md#recover-from-a-dispatch-429)
+and a retry with the same key. Confirm both queues respect daily and
+monthly limits. Check each channel's encrypted delivery, sender
+authentication and test inbox before raising any limit. Keep delivery
+evidence private.
 
 Before release, repeat these interruption checks.
 
@@ -70,6 +74,9 @@ Before release, repeat these interruption checks.
   handoff. Never redirect an uncertain delivery.
 - Turning off all email topics blocks an older opt-in from another device.
   Repeat with a previously absent topic and an installed older client.
+- Opening a one-click link in a browser offers Preferences and leaves
+  consent intact. Verify that an inbox's explicit unsubscribe stops the
+  eligible topics and a replay leaves any later opt-in intact.
 - Clear a budget alert with a refund while the dispatcher waits for the
   address or for capacity. Keep the slot for a still-current warning.
 - A reader leaving a Family or entering quiet hours during a capacity wait

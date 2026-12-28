@@ -2102,8 +2102,10 @@ independent `MINTEA_ALERT_UNSUBSCRIBE_SECRET` of 32 random bytes encoded
 as 64 hex characters. Keep these settings out of clients and logs.
 Verify that `SUPABASE_URL` is the same project's public HTTPS origin and
 that the [unsubscribe checks](roadmap/P11-notifications.md#optional-mail-budget)
-pass. Test both signed headers in a received optional message. Keep
-tracking off. Verify the original recipient and delivery tag on signed
+pass. Test both signed headers in a received optional message. Open the
+link in a browser and verify it leads to Preferences without changing
+consent. Require an empty 200 for one-click POST and no redirect.
+Keep tracking off. Verify the original recipient and delivery tag on signed
 feedback, including after an interrupted send. Both paths require
 `EMAIL_DELIVERY_MODE=send`, their own switch and a current [approved
 capacity policy](roadmap/P11-notifications.md#protect-sign-in-and-recovery-capacity).
@@ -2119,7 +2121,9 @@ With sending enabled, stop on `deferred` or `rateLimited`. Follow the
 [429 instructions](roadmap/P11-notifications.md#recover-from-a-dispatch-429),
 respect `retryAfterSeconds` and retain the incoming optional cursor.
 The first count means the database declined a new attempt. The second
-means the provider received a request and rate limited it.
+means the provider declined the request for rate or quota reasons. Check
+the private team meters for both daily and monthly exhaustion. Keep the
+senders paused until capacity is confirmed.
 
 A disabled or log-only authorized dispatch returns HTTP 503 with a 60-second
 retry interval and leaves queued messages untouched. Inspect pending jobs

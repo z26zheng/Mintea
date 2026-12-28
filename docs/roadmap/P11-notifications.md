@@ -188,8 +188,14 @@ original opaque query token and one-click marker. Exclude query strings
 from gateway and proxy logs. The link works for 45 days from the last
 handoff while the receiving address is still the sign-in address. It stops
 topics that have stayed on since issuance. Replays preserve subsequent choices.
-GET and OPTIONS never change consent. A generic response to an expired or
-used link keeps the account private. Verify current choices in Preferences.
+The [one-click POST](https://resend.com/docs/dashboard/emails/add-unsubscribe-to-transactional-emails)
+returns an empty 200 without redirecting. A used or expired credential
+gets the same response. An unavailable store returns 503 so the inbox can
+retry. GET and HEAD direct the browser to the same Alerts preferences as
+the visible footer link, without reading or changing consent. OPTIONS
+only checks availability. Test a scanner visit and a signed-out visit.
+Verify the redirect omits the credential, incoming fragment and referrer
+and that signing in opens Preferences. Confirm the saved choices there.
 Check that the sender's DKIM signature covers both List-Unsubscribe headers
 in received mail, and keep the route available when sending is paused.
 The visible preference link works independently of inbox support.
@@ -390,9 +396,12 @@ Recovery reused the same key and content.
 #### Size a free pilot
 
 The December 28 UTC [Resend Free](https://resend.com/pricing) check showed
-100 transactional emails per day and 3,000 per month, with paid overages
-off. The team request limit was 10 per second. Confirm the limits and
-remaining usage again at release. The
+100 transactional emails per UTC calendar day and 3,000 per month, with
+paid overages off. The team shared 10 API requests per second across all
+keys. [Usage limits](https://resend.com/docs/api-reference/rate-limit)
+count both sent and received mail handled by Resend, including tests.
+Mintea's inbound forwarding uses ImprovMX separately. Confirm the limits
+and remaining usage again at release. The
 [operating budget](../OPERATING_COSTS.md#where-the-amounts-come-from) models
 a separate paid plan for a larger population.
 
@@ -498,17 +507,28 @@ scheduling or pricing change. Pause optional mail first if headroom shrinks.
 - **`rateLimited`** counts an admitted request that received HTTP 429 from
   Resend. The worker keeps the original key, address, content and attempt,
   records normal retry handling and separately requests a shared pause for
-  both product senders. The retry delay uses the provider hint, with a
-  60-second minimum and fallback and a 24-hour maximum. Preserve successful
-  counts from that page and keep its incoming cursor. An `uncertain` count
+  both product senders. Preserve successful counts from that page and
+  keep its incoming cursor. An `uncertain` count
   calls for checking the pause and original attempt before any replay.
   Already admitted calls can still finish.
 
+| Resend response | Shared pause for Family and optional mail |
+|---|---|
+| Ordinary throttle or unrecognized response | Use `Retry-After` between 60 seconds and 24 hours. Use 60 seconds if unavailable. |
+| `daily_quota_exceeded` | Wait until at least midnight UTC, or longer if the bounded retry hint or 60-second minimum requires it. |
+| `monthly_quota_exceeded` | Pause for the maximum 24 hours. Check the actual billing period and keep delivery off until allowance returns. |
+
+The worker checks only a short, bounded error response. It never returns
+the provider's diagnostic text. Confirm the reason in the private usage
+dashboard. A database pause expiring does not mean more mail is funded.
 After a provider 429, pause both send switches and schedules while checking
 Auth delivery, Family queue age and team usage. Wait until the recorded
 pause ends, confirm the original handoff and current eligibility, and have
 the capacity owner approve resumption. Keep original backoff and retry
-deadlines. Escalate aging Family jobs to support before they expire.
+deadlines. Only still-eligible work can resume. A 24-hour pause outlasts
+the 23-hour retry window. Family notices can reach their 24-hour cutoff
+without a first attempt. Escalate aging jobs to support before expiry.
+Never mint a new delivery key to replay an uncertain send.
 
 ### Follow a bill reminder
 
@@ -797,6 +817,24 @@ essential Family mail to that address and leaves delivery choices intact.
 Rehearse out-of-order and duplicate callbacks, recipient changes, opt-out,
 lost acceptance and provider failure. Verify real inbox receipt separately.
 [Local callback tests](../../tests/notificationWorkersLocal.test.mjs)
+
+Use [provider test recipients](https://resend.com/docs/dashboard/emails/send-test-emails)
+for the delivered, bounced, complained and suppressed cases. Budget these
+messages. Use controlled inboxes for layout, actual delivery and the
+two signed unsubscribe headers. Test [Enforced TLS](https://resend.com/docs/dashboard/domains/tls)
+with a controlled destination that cannot negotiate encryption. Do this
+separately for Family, optional alerts and [Auth SMTP](../AUTH_EMAIL.md#check-the-sending-domain).
+Check the rejection in Resend and determine which events arrive. Compare
+delayed messages with [the provider's final status](https://resend.com/docs/dashboard/emails/manage-emails#understand-email-events)
+after retries end. Investigate a pending receipt even if the webhook
+returned 200. A temporary bounce never creates a permanent local block.
+
+[Team suppressions](https://resend.com/docs/dashboard/emails/email-suppressions)
+can start with an Auth message or a manual entry. Mintea tracks
+`email.suppressed` against the original handoff and does not mirror the
+team list. Review both lists before retrying a missed notice. Keep
+support available while signed out. A product delivery report cannot
+confirm receipt of an Auth message.
 
 The [daily cleanup](#optional-mail-budget) removes Family email jobs 45 days
 after creation and unconfirmed receipts 45 days after the last handoff.
