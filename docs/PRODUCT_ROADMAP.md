@@ -1,6 +1,6 @@
 # Mintea product roadmap
 
-Updated December 27, 2026. [Product and design review](PRODUCT_REVIEW.md) · [Competitive comparison](COMPETITIVE_GAP_ANALYSIS.md) · [Delivery order](CAPABILITY_SEQUENCE.md) · [Production integrations](PRODUCTION_INTEGRATIONS.md)
+Updated December 28, 2026 UTC. [Product and design review](PRODUCT_REVIEW.md) · [Competitive comparison](COMPETITIVE_GAP_ANALYSIS.md) · [Delivery order](CAPABILITY_SEQUENCE.md) · [Production integrations](PRODUCTION_INTEGRATIONS.md)
 
 ## What a household should be able to do
 
@@ -40,6 +40,15 @@ never generate an email for every purchase.
 | Before opening Free signup | Verify sign-in, recovery, account changes, invitations, deletion and support. Review role changes and new readers of shared Family accounts separately from ordinary membership alerts. | Use controlled inboxes to prove each required notice reaches the right person. Check signed-in recovery, permanent bounce handling, receipt cleanup, the protected Family schedule and in-app history with routine emails off. |
 | Before enabling optional delivery | Verify fresh opt-in, weekly timing, [personal Quiet hours](roadmap/P11-notifications.md#personal-quiet-hours), expiry, one-click unsubscribe, complaints and delayed provider replies. [Reserve recovery and security capacity](roadmap/P11-notifications.md#protect-sign-in-and-recovery-capacity) before enabling alerts or adding seats. | Verify that handled items stop pending reminders, a bank warning can become urgent once and the queue cannot cause a burst. Check the [mail health report](roadmap/P11-notifications.md#check-mail-volume) daily during the first week. Keep product sending paused until these checks pass. |
 | Before each paid or financial service opens | Assign one sender and a support owner per required notice for Stripe, Apple, Google, transfers, credit and assisted bills. | [Reconcile actual deliveries](FINANCIAL_NOTICES.md) to authoritative events and recipients. For each seller, pair receipts with sales, refunds and settlement. All six examples correctly block release without real evidence. |
+
+The first release must also pass three interruption checks. A completed
+[direct review](roadmap/P11-notifications.md#weekly-review-reminders)
+stops a redundant reminder. A [bank permission change](PLAID_PERMISSIONS.md)
+uses the same priority in Alerts, email and push, including during a
+snooze. A verified address change during lookup permits a fresh lookup
+only before the first handoff. Never redirect an uncertain delivery.
+Test [Help while signed out](PUBLIC_PRIVACY_RELEASE_CHECKS.md) on both
+published hosts and confirm a support reply from the approved mailbox.
 
 See the [message inventory, frequency policy and acceptance tests](roadmap/P11-notifications.md#customer-email-release-plan).
 Verify [Auth delivery](AUTH_EMAIL.md), the [Family access schedule](roadmap/P11-notifications.md#family-access-notices)

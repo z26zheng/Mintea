@@ -94,7 +94,17 @@ responses. Recheck the exact membership, confirmed address, pending
 deletion and suppression at handoff. A lost worker has a 15-minute lease.
 Retry only the same destination, content and key within 23 hours of
 the first handoff. Hold jobs at five attempts or 24 hours from the event.
-Investigate holds with support. Never move a stale job to a new inbox.
+Before the first handoff, a [confirmed address change](../../supabase/migrations/20261228076000_recheck_family_notice_address.sql)
+during lookup triggers the same bounded retry as a failed lookup. This uses
+no provider request. An earlier admission fixes the destination and content.
+Investigate holds with support. Never redirect an uncertain request.
+
+Each Auth lookup, claim and receipt wait has a four-second limit. The
+worker continues to later jobs when a response is missing. A nonzero
+`uncertain` count can mean a claim or receipt committed without a reply,
+even when the worker reports zero sends. Reconcile the original key and
+lease. Monitor repeated access changes across scheduler calls. Preserve a
+separate record of every change in Alerts.
 
 ### Optional mail budget
 
@@ -129,6 +139,9 @@ must reuse the same key and identical content within 23 hours of that
 handoff. The latest attempt counts against both rolling limits. A new
 template, origin, sender or unsubscribe secret can block a pending retry.
 Reconcile any ambiguous handoff before changing these settings.
+A confirmed address change during the first lookup results in a fresh
+lookup with backoff. No email slot is reserved until admission. A change
+after admission stops a retry to a different inbox.
 
 The optional alert headers use [RFC 8058](https://www.rfc-editor.org/rfc/rfc8058).
 A POST to `/functions/v1/notification-email-feedback/unsubscribe` must carry
@@ -357,6 +370,17 @@ second reminder. Test an old card, two simultaneous workers, a recovery,
 a fresh failure and a snooze. Compare what the Inbox shows with what
 the email and native workers consider eligible.
 
+The [priority check](../../supabase/migrations/20261228077000_recheck_alert_priority.sql)
+uses the same [bank permission evidence](../PLAID_PERMISSIONS.md) as the
+owner’s connection screen. A blocked permission check needs attention.
+A partial withdrawal can produce one warning instead of a second stale
+card. A failure during a snooze gets its own event time, delivery consent
+and version immediately. The snooze still postpones contact. A later
+opt-in or newly enrolled phone cannot inherit the older event. When
+severity changes during email preparation, re-evaluate the queue before
+consuming the shared allowance. A blocked push claim rechecks its source,
+device and login after waiting. A stale claim yields no token.
+
 ### Weekly review reminders
 
 After `20261221012100`, a member can opt into a weekly alert and email.
@@ -368,6 +392,15 @@ precede the financial details. In the review, closing a supporting
 transaction returns focus to that evidence after access is verified.
 Check quiet hours, an address change and opt-out while a delivery is
 queued. Hosted scheduling and delivery still need verification.
+
+A [direct visit](../../supabase/migrations/20261228075000_acknowledge_weekly_review.sql)
+can also handle this week’s reminder. The signed-in reader must have
+opted in to a weekly topic. Wait for a current, visible review after the
+account and bill checks. A visit before Monday at 9 a.m. can prevent the
+same week’s reminder even before generation. Preserve previous choices,
+including **Mark unread** and snooze. The server records no report data.
+A changed login, household, reporting day or time zone prevents a stale
+acknowledgement.
 
 Opening the review from a valid push records a read and stops its pending
 email. A retry after a lost reply can reopen the same review for the

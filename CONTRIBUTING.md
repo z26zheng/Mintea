@@ -297,15 +297,22 @@ cached dependencies and network access limited to loopback.
 ```sh
 deno cache --no-lock --node-modules-dir=none supabase/functions/notification-dispatch/index.ts supabase/functions/notification-email-feedback/index.ts
 MINTEA_LOCAL_LEDGER_QA=1 MINTEA_LOCAL_MAIL_WORKERS=1 node --experimental-strip-types --test --test-concurrency=1 \
-  tests/notificationDispatchLocal.test.mjs tests/accessNoticesLocal.test.mjs tests/notificationWorkersLocal.test.mjs tests/alertQuietHoursLocal.test.mjs
+  tests/notificationDispatchLocal.test.mjs tests/accessNoticesLocal.test.mjs tests/notificationWorkersLocal.test.mjs \
+  tests/alertQuietHoursLocal.test.mjs tests/connectionDeliveryLocal.test.mjs tests/optionalAddressLocal.test.mjs \
+  tests/nativePushHandoffLocal.test.mjs
 ```
 
 The fixtures exercise the actual dispatch and feedback handlers with
 fictional Auth and Resend responses. They cover competing claims, limits,
 membership and consent changes, personal quiet hours, one-click unsubscribe,
 lost replies, delayed signed complaints and bounces. They also race a bank
-warning against a login failure and a weekly push tap against login expiry.
-No external inbox or key is needed.
+warning against a login failure, an address change against a first send
+and login expiry against a push claim or weekly review. Check the
+[bank permission fixtures](docs/PLAID_PERMISSIONS.md),
+[invitation cleanup](docs/FAMILY_INVITATION_RETENTION.md),
+[monthly consent](docs/PROPERTY_ESTIMATE_CONSENT.md) and
+[signed-out Help and Privacy routes](docs/PUBLIC_PRIVACY_RELEASE_CHECKS.md)
+before release. No external inbox or key is needed.
 See [Auth email](docs/AUTH_EMAIL.md) for the preview gallery and
 [delivery checks](docs/roadmap/P11-notifications.md#customer-email-release-plan)
 for the separate hosted rehearsal.
