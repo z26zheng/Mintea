@@ -312,6 +312,10 @@ test('Auth confirmation and recovery use readable branded actions and explain wh
   }
   assert.match(patch.mailer_templates_confirmation_content, /device you want to use.*Resend confirmation/);
   assert.match(patch.mailer_templates_invite_content, /Set a Mintea password.*this email address.*Forgot your password\?/);
+  assert.equal(patch.mailer_subjects_recovery, 'Set or reset your Mintea password');
+  assert.match(patch.mailer_templates_recovery_content, /Set your first Mintea password or replace your current one/);
+  assert.match(patch.mailer_templates_recovery_content, /your Google password stays the same/);
+  assert.match(patch.mailer_templates_recovery_content, />Choose a password<\/a>/);
   assert.match(patch.mailer_templates_recovery_content, /If you requested the reset in Settings, stay signed in until you finish\./);
 
   const selfHosted = await authEmailTemplatePatch('https://budget.example.com');

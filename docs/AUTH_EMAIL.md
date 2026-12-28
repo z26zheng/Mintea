@@ -28,7 +28,7 @@ for the delivery schedule, limits and required financial notices.
 
 The December 28 UTC candidate rendered all 19 examples in WebKit. The
 209 layout checks included light and dark mode, 280-pixel inboxes with
-doubled text and embedded stylesheets removed. All 29 message links
+doubled text and embedded stylesheets removed. All 39 message links
 were reachable in keyboard order in each appearance. Text contrast was
 at least 4.5:1 and primary actions were at least 44 pixels tall.
 The same week showed two messages with optional
@@ -74,6 +74,7 @@ Append one or more scenario names to narrow a local investigation.
 | Scenario | Messages | What it checks |
 |---|---:|---|
 | `HELD_RETURN` | 3 | Pause signup with a confirmation already in flight. Preserve an existing login and renewal without mail. Complete the pending confirmation and requested recovery. |
+| `HELD_PROVIDER` | 2 | Preserve one existing provider-only account across the signup pause. Request a recovery link, set a password and return with either method. Reject a new identity. |
 | `RESET` | 6 | Separate accounts, four reset requests and two actual password changes |
 | `CONFIRM_RESEND` | 2 | Explicit resend on another device without continuing a paused Family invitation |
 | `THROTTLE` | 2 | A rejected signup resend and a locally stopped reset retry after a reload, with both original links still usable |
@@ -85,11 +86,19 @@ Append one or more scenario names to narrow a local investigation.
 | `IDENTITY` | 3 | Signup, linking and unlinking a local identity provider |
 | `EXPIRY` | 2 | An expired signup link and its working replacement |
 
-The December 28 UTC rehearsal verified all 53 messages across eleven
-scenarios with fictional recipients. In the pause scenario, Auth refused
+The December 28 UTC rehearsal verified all 55 messages across twelve
+scenarios with fictional recipients. In `HELD_RETURN`, Auth refused
 new users and both signup checks were closed. Only the pending address
 received mail, in the order confirmation, requested recovery and password
-change notice. A two-second lifetime on an isolated instance confirmed that an
+change notice.
+
+In `HELD_PROVIDER`, the local OAuth provider used a fictional alias. The
+same existing user and household remained accessible before and after
+password setup. Only the requested link and the password-change notice
+were sent. The simulation cannot prove Google account eligibility, Apple
+private relay forwarding, delivery to a real mailbox or signed-app returns.
+
+A two-second lifetime on an isolated instance confirmed that an
 expired signup link could not create a session. Accepting an invitation
 led to instructions for a fresh password reset. Reusing the invitation
 failed. Check hosted domain authentication, inbox placement, real provider

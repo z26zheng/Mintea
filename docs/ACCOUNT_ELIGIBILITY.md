@@ -155,7 +155,11 @@ before the upgrade. It changes the upstream Auth configuration while
 keeping the database and signing key. It checks session continuity,
 renewal, a new password login without email and rejection of new signup.
 The existing confirmation and a requested reset must work for the original
-identity. `INVITATION` separately exercises a pre-upgrade Auth invitation.
+identity. `HELD_PROVIDER` starts with a provider-only account, refuses
+a new provider identity after the pause and verifies that both provider
+and password sign-in still reach the original user and household. Its
+local provider and mailbox do not establish real Google or relay delivery.
+`INVITATION` separately exercises a pre-upgrade Auth invitation.
 A separate dummy Auth schema gives fictional readers explicit preflights
 for ledger tests only. It refuses to install on a real Auth schema.
 

@@ -40,7 +40,9 @@ test('the offline gallery includes every message and disables email actions', as
     assert.ok(html.includes(label), label);
   }
   assert.match(html, /<h2 id="email-3-title">Mintea account invitation<\/h2>/);
-  assert.match(html, /Account invitations.*use Mintea account email\. Family owners share their invitation links directly\./);
+  assert.match(html, /Set or reset a password/);
+  assert.match(html, /New signups, account invitations and Family invitations are paused/);
+  assert.doesNotMatch(html, /Family owners share their invitation links directly/);
   assert.match(html, /name="width" value="desktop" checked/);
   assert.match(html, /name="width" value="phone" id="phone"/);
   assert.match(html, /frame-src about:/);

@@ -22,7 +22,7 @@ const usage = 'Usage: node --experimental-strip-types scripts/preview-email.mjs 
 
 const authMessages = [
   ['confirmation', 'Signup confirmation'],
-  ['recovery', 'Password reset'],
+  ['recovery', 'Set or reset a password'],
   ['invite', 'Mintea account invitation'],
   ['email_change', 'Email change · Current address'],
   ['email_change', 'Email change · New address'],
@@ -268,7 +268,7 @@ export async function renderEmailGallery() {
   <h1>Mintea email previews</h1>
   <p>These messages use fictional data. Email links are inactive. This review sends nothing.</p>
   <section class="policy" aria-label="When Mintea emails you">
-    <p><strong>Account and security</strong>Account invitations, signup confirmations, password resets and address changes use Mintea account email. Family owners share their invitation links directly. Account security and Family access changes have separate notices.</p>
+    <p><strong>Account and security</strong>Existing readers can request a password link or confirm an address change. Account security and Family access changes have separate notices. New signups, account invitations and Family invitations are paused. The signup and invitation previews show how those messages look when available.</p>
     <p><strong>Only if you opt in</strong>Four optional topics share a limit of one email in 24 hours and three in seven days. Weekly review can start Monday at 9 AM in your household’s time zone. Turn off optional email for free without signing in. Live optional sends require sender and delivery approval.</p>
     <p><strong>In the app</strong>Everyday purchases, imports and balance changes stay out of your inbox. The welcome example is for design review. Standalone welcome mail is off for launch.</p>
   </section>

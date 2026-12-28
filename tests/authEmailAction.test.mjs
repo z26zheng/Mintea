@@ -20,8 +20,8 @@ const action = (type = 'signup', target = first, value = type === 'invite' ? tok
   verificationEndpoint + '?' + new URLSearchParams({ token: value, type, redirect_to: target });
 const read = value => readAuthAction(value, verificationEndpoint, sites);
 const tasks = [
-  ['signup', signup, 'Confirm email'], ['recovery', recovery, 'Continue to reset'],
-  ['recovery', signedIn, 'Continue to reset'], ['email_change', change, 'Confirm email change'],
+  ['signup', signup, 'Confirm email'], ['recovery', recovery, 'Continue to Mintea'],
+  ['recovery', signedIn, 'Continue to Mintea'], ['email_change', change, 'Confirm email change'],
 ];
 
 test('scoped Auth actions retain the issuing login attempt across web and native destinations', () => {
@@ -174,7 +174,7 @@ for (const [name, enabled, executablePath] of [
         await previous.focus();
         const firstDocument = loaded;
         await openHash(replacement);
-        const next = page.getByRole('button', { name: 'Continue to reset', exact: true });
+        const next = page.getByRole('button', { name: 'Continue to Mintea', exact: true });
         await next.waitFor();
         assert.equal(loaded, firstDocument, 'a pasted link can reuse the scrubbed document');
         assert.equal(await previous.evaluate(button => button.isConnected), false);
