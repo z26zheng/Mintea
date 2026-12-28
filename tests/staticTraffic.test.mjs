@@ -5,10 +5,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import test from 'node:test';
+import { authActionHtml } from '../scripts/auth-email-action.mjs';
 import { estimateStaticTraffic } from '../scripts/static-traffic.mjs';
 import { canonicalMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 
 const home = 'static/resources/home.html';
+const authConfirmation = 'static/auth/confirm.html';
 const script = '_expo/static/js/web/entry.js';
 const css = '_expo/static/css/entry.css';
 const importedCss = '_expo/static/css/import.css';
@@ -30,7 +32,7 @@ function fixture(t) {
     writeFileSync(path, bytes);
     source.set(file, bytes);
   }
-  write('_redirects', '/ /static/resources/home.html 200!\n');
+  write('_redirects', '/ /static/resources/home.html 200!\n/auth/confirm /static/auth/confirm.html 200!\n');
   write('_headers', '/*\n  Cache-Control: no-store\n');
   write(home, `<!doctype html><html><head>
     <link rel="canonical" href="https://example.test/ignored">
@@ -41,6 +43,7 @@ function fixture(t) {
     <script src="https://example.test/ignored.js"></script>
     </head><body><img src="/${image}"><noscript><img src="/fallback-not-included"></noscript></body></html>`);
   write('index.html', `<script src="/${script}"></script>`);
+  write(authConfirmation, authActionHtml());
   write(script, 'export const example = true;\n'.repeat(300));
   write(css, `/* url('/ignore-comment') */ @import './import.css'; .a { background: url("data:image/svg+xml,%3Csvg%3E"); content: 'url(/ignore-string)' }`);
   write(importedCss, `@import url("./entry.css"); @font-face {src:url('../../../${font}')} .b {background-image: url('/${image}#svg')}`);

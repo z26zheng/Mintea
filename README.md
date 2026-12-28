@@ -198,8 +198,10 @@ external addresses before opening signup to the public. Product alerts and
    and a Resend API key as the password). Set the sender name to **Mintea**
    and use a verified address on the sending domain. Template sync leaves
    these settings unchanged.
-3. Publish the version-controlled templates to hosted Supabase. The paths in
-   `supabase/config.toml` apply the same templates to local Supabase/Inbucket:
+3. Publish the [protected confirmation page](docs/AUTH_EMAIL.md#protect-one-time-links)
+   before syncing production templates. A normal mail preview cannot consume
+   the action. The page waits for a deliberate confirmation. Local Supabase
+   and Inbucket load the original links from `supabase/config.toml`.
 
 ```bash
 SUPABASE_PROJECT_REF=YOUR_PROJECT_REF npm run email:templates:push

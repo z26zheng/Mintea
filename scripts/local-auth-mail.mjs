@@ -3,6 +3,7 @@
 // The Python standard library receives bytes on stdin, never in command args.
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
+import { authActionUrl, readAuthAction } from './auth-email-action.mjs';
 
 const parse = String.raw`
 import email, email.policy, html.parser, json, sys
@@ -55,23 +56,12 @@ export function checkMail(message, envelope, { templates, origin, help }) {
     requireMail(link === help);
     return { kind, to: envelope };
   }
-  let url;
-  try { url = new URL(link); } catch { requireMail(false); }
-  requireMail(Object.hasOwn(types, kind) && url.origin === origin && !url.username && !url.password &&
-    ['/auth/v1/verify', '/verify'].includes(url.pathname) && !url.hash &&
-    url.searchParams.getAll('type').length === 1 && url.searchParams.get('type') === types[kind] &&
-    url.searchParams.getAll('token').length === 1 && url.searchParams.get('token'));
-  const targets = url.searchParams.getAll('redirect_to');
-  requireMail(targets.length <= 1);
-  if (targets.length) {
-    let target;
-    try { target = new URL(targets[0]); } catch { requireMail(false); }
-    requireMail(!target.username && !target.password && !target.hash &&
-      (target.origin === origin || (target.protocol === 'mintea:' && !target.port &&
-        ((target.host === 'auth' && target.pathname === '/callback') ||
-          (target.host === 'reset-password' && !target.pathname)))));
-  }
-  return { kind, to: envelope, link };
+  // Never fetch the public wrapper. Use the exact browser parser with a
+  // loopback-only endpoint, then hand its reconstructed request to the client.
+  requireMail(typeof link === 'string' && link.startsWith(authActionUrl + '#'));
+  const action = readAuthAction(link.slice(authActionUrl.length), origin + '/auth/v1/verify', [origin]);
+  requireMail(Object.hasOwn(types, kind) && action?.type === types[kind]);
+  return { kind, to: envelope, link: action.url };
 }
 
 export function captureMail(options) {

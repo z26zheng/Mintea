@@ -55,8 +55,9 @@ node --experimental-strip-types scripts/test-local-auth-email.mjs
 ```
 
 Each scenario gets a separate local database, signing key, Auth instance
-and loopback SMTP capture. The client consumes the action links and checks
-the account that signed in. The capture checks the SMTP recipient against
+and loopback SMTP capture. The harness decodes the protected fragment with
+the [browser parser](../scripts/auth-email-action.mjs), exercises the local
+Auth action and checks which account signed in. The capture checks the SMTP recipient against
 the headers, validates the subject, template and link, and compares the
 exact message mix per address. It discards links and removes temporary
 credentials after the run. The support link is checked without following it.
@@ -79,6 +80,41 @@ expired signup link could not create a session. Accepting an invitation
 led to instructions for a fresh password reset. Reusing the invitation
 failed. Check hosted domain authentication, inbox placement, real provider
 callbacks and signed-device behavior separately.
+
+### Protect one-time links
+
+Deploy the isolated `https://mintea-ai.app/auth/confirm` page **before**
+publishing production templates. Four action emails place the encoded
+verification URL after `#`. A normal HTTP preview fetches only the page.
+The browser clears the fragment, checks the pinned Auth endpoint, action
+and return path, then waits for a deliberate button press. A signup or
+recovery must finish in the requesting browser or app with its original
+PKCE verifier. Invitations instead lead to password setup through recovery.
+The six security notices link directly to Help.
+
+The page rejects framing, has no tracking or remote assets and only runs
+the scripts and styles whose hashes match the document. Check the exact
+HTML and the `no-store`, `no-referrer`, `nosniff`, `DENY` and
+`frame-ancestors 'none'` responses. Keep host-side rewriting, analytics
+and click tracking off. The page works only on its canonical URL. A
+preview host, missing JavaScript or a damaged link should offer guidance
+without consuming the action. Leave the page available through the full
+lifetime of every issued link, including on rollback.
+
+Run [the action checks](../tests/authEmailAction.test.mjs) with the
+WebKit settings above and `MINTEA_PRIVACY_CHROMIUM` set to an installed
+Chromium executable. They intercept every request and exercise keyboard
+activation, same-tab replacement, invalid links and history traversal.
+Test the actual receiving clients separately. A scanner can still read the
+message itself or activate a button in a browser. Never capture an actual
+action link in a screenshot, request log, ticket or chat.
+
+On web, iOS and Android an explicit rate limit on signup, confirmation
+resend or password reset starts a 60-second wait for that action. The app
+keeps only the deadline in memory across screen changes. It never retries
+automatically or promises an email after rejection. Check both the
+keyboard and button paths and a reset requested from Settings. Continue
+to enforce the provider's own request limits independently.
 
 ### Check the sending domain
 
@@ -116,9 +152,10 @@ Keep the Management API token out of shell history and deployment logs.
 node scripts/sync-auth-email-templates.mjs --check-production
 ```
 
-The command makes two GET requests. It reads the pinned project's Auth
-configuration from the Supabase Management API and its public Auth settings
-from the pinned Auth endpoint. The output compares the ten subjects and
+The command makes three GET requests. It compares the public confirmation
+page and privacy headers without credentials, reads the pinned project's Auth
+configuration from the Supabase Management API and checks its public Auth
+settings. Require `protectedActionPage` to be true. The output compares the ten subjects and
 HTML bodies and reports all six security notice flags, the planned Resend SMTP
 host, port and username, the Mintea sender identity, the canonical Site URL,
 and the signup and recovery return rules for web and signed apps. When
@@ -172,8 +209,10 @@ That message covers both cases and makes no claim about whether a second
 factor remains. Exercise both cases separately. These notices contain a
 static support link and no provider, address, device or financial details.
 
-The existing sync remains `npm run email:templates:push`. It accepts valid
-custom Supabase project references and uses the selected public site origin.
+Run `npm run email:templates:push` only after the page is verified. For
+production, the command rejects a different public origin or a mismatched
+page before writing. Other projects and directly loaded HTML templates keep
+the standard Auth verification URL. Use the selected project's own origin.
 Append `-- --dry-run` to validate the local templates without credentials or
 network access. Sync writes the template fields and six notice flags. If a
 sync response is unconfirmed, recheck the current templates before repeating

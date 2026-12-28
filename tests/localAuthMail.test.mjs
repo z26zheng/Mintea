@@ -5,32 +5,36 @@ import test from 'node:test';
 import { checkMail } from '../scripts/local-auth-mail.mjs';
 import { verifyHistory } from '../scripts/test-local-auth-email.mjs';
 import { authEmailTemplatePatch } from '../scripts/sync-auth-email-templates.mjs';
+import { authActionUrl } from '../scripts/auth-email-action.mjs';
 
 const recipient = 'test@example.test';
 const origin = 'http://127.0.0.1:8001';
 const help = 'https://mintea-ai.app/help';
 const templates = await authEmailTemplatePatch('https://mintea-ai.app');
 const options = { origin, help, templates };
-const link = origin + '/auth/v1/verify?type=signup&token=fictional-action';
+const signup = 'auth/callback?flow=signup&attempt=mail.00000000-0000-4000-8000-000000000000';
+const raw = origin + '/auth/v1/verify?token=pkce_' + 'a'.repeat(56) + '&type=signup';
+const link = raw + '&redirect_to=' + encodeURIComponent(origin + '/' + signup);
+const wrap = value => authActionUrl + '#' + encodeURIComponent(value);
 const confirmation = {
   to: [recipient], from: ['auth@example.test'], private: true, presentation: true,
-  subject: templates.mailer_subjects_confirmation, links: [link],
+  subject: templates.mailer_subjects_confirmation, links: [wrap(link)],
 };
 
 test('local Auth mail requires a single matching inbox, rendered template and one loopback action', () => {
   const message = (patch, address = recipient) => checkMail({ ...confirmation, ...patch }, address, options);
   assert.deepEqual(message({}), { to: recipient, kind: 'confirmation', link });
-  for (const target of [origin + '/auth/callback', 'mintea://auth/callback?flow=signup&attempt=mail.test']) {
-    assert.equal(message({ links: [link + '&redirect_to=' + encodeURIComponent(target)] }).kind, 'confirmation');
+  for (const target of [origin + '/' + signup, 'mintea://' + signup]) {
+    assert.equal(message({ links: [wrap(raw + '&redirect_to=' + encodeURIComponent(target))] }).kind, 'confirmation');
   }
   const invalid = [
     { private: false }, { presentation: false }, { subject: 'Generic sign in' },
     { from: ['sender@example.test'] }, { to: [recipient, 'second@example.test'] },
-    { links: [link, help] }, { links: [] }, { links: [help] }, { links: [link.replace('signup', 'recovery')] },
-    { links: [link.replace('127.0.0.1', 'example.test')] }, { links: [link.replace('127.0.0.1', 'user@127.0.0.1')] },
-    { links: [link + '&token=second'] }, { links: [link + '&redirect_to=https://example.test'] },
-    { links: [link + '&redirect_to=mintea://other'] }, { links: [link + '#sensitive'] },
-    { links: ['not a URL'] },
+    { links: [wrap(link), help] }, { links: [] }, { links: [help] }, { links: [wrap(link.replace('signup', 'recovery'))] },
+    { links: [wrap(link.replace('127.0.0.1', 'example.test'))] }, { links: [wrap(link.replace('127.0.0.1', 'user@127.0.0.1'))] },
+    { links: [wrap(link + '&token=second')] }, { links: [wrap(raw + '&redirect_to=https://example.test')] },
+    { links: [wrap(raw + '&redirect_to=mintea://other')] }, { links: [wrap(link + '#sensitive')] },
+    { links: ['not a URL'] }, { links: [link] }, { links: [wrap(link).replace('/auth/confirm', '/auth/callback')] },
   ];
   for (const patch of invalid) assert.throws(() => message(patch), { message: 'Unexpected Auth email content or recipient.' });
   assert.throws(() => message({}, 'other@example.test'));

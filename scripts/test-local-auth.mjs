@@ -697,7 +697,7 @@ async function run() {
     const verifier = `${storageKey}-code-verifier`;
     const mount = (device, href) => mountProvider({ ...device, storageKey, href, makeSdk,
       env: { ...env, EXPO_PUBLIC_MINTEA_LOCAL_EMAIL_CHANGE: 'true' } });
-    const signup = await device.client.auth.signUp({ ...user, options: { emailRedirectTo: `${base}/auth/callback` } });
+    const signup = await device.client.auth.signUp({ ...user, options: { emailRedirectTo: `${base}/auth/callback?flow=signup&attempt=mail.${randomUUID()}` } });
     check(!signup.error && !signup.data.session, 'The email-change fixture must require signup confirmation.');
     const confirmation = await verifyEmail(await captureEmail(user.email));
     const initial = await device.client.auth.exchangeCodeForSession(confirmation.searchParams.get('code'));
@@ -804,7 +804,7 @@ async function run() {
   if (process.env.MINTEA_LOCAL_AUTH_MFA === '1') {
     const user = fixtureUser();
     const enrollment = createDevice();
-    const signup = await enrollment.client.auth.signUp({ ...user, options: { emailRedirectTo: base + '/auth/callback' } });
+    const signup = await enrollment.client.auth.signUp({ ...user, options: { emailRedirectTo: `${base}/auth/callback?flow=signup&attempt=mail.${randomUUID()}` } });
     check(!signup.error && !signup.data.session, 'Use a local fixture that requires signup confirmation.');
     const confirmation = await verifyEmail(await captureEmail(user.email));
     const initial = await enrollment.client.auth.exchangeCodeForSession(confirmation.searchParams.get('code'));

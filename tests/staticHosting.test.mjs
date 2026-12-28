@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test, { after } from 'node:test';
 import vercel from '../vercel.json' with { type: 'json' };
+import { authActionHtml } from '../scripts/auth-email-action.mjs';
 import project from '../scripts/production-supabase.json' with { type: 'json' };
 import { writeIosAssociation } from '../scripts/plaid-ios-association.mjs';
 import { copyPublicVerifier } from './publicIdentityFixture.mjs';
@@ -37,8 +38,14 @@ const appRoutes = ['/accounts', '/security/delete-account', '/verify-mfa', '/sig
 const assetPaths = [entry, css, '/_expo/static/js/web/%5Bid%5D-fixture.js', '/assets/__node_modules/@expo/image@2x.png',
   '/static/pdfjs/6.5.438/wasm/LICENSE_OPENJPEG', '/.well-known/apple-app-site-association'];
 const associationPath = '/.well-known/apple-app-site-association';
-const headersWithAssociation = '/*\n  Cache-Control: no-store\n  Referrer-Policy: no-referrer\n' +
-  `  X-Content-Type-Options: nosniff\n${associationPath}\n  Content-Type: application/json\n`;
+const authConfirmationPath = '/auth/confirm';
+const authConfirmationAsset = '/static/auth/confirm';
+const authConfirmationFile = `${authConfirmationAsset}.html`;
+const authConfirmationRequest = `${authConfirmationPath}?flow=signup#fixture`;
+const confirmationHeaders = [authConfirmationPath, authConfirmationAsset, authConfirmationFile]
+  .map(path => `${path}\n  X-Frame-Options: DENY\n  Content-Security-Policy: frame-ancestors 'none'\n`).join('');
+const headersWithAssociation = '/*\n  Cache-Control: no-store\n  Referrer-Policy: no-referrer\n  X-Content-Type-Options: nosniff\n' +
+  confirmationHeaders + `${associationPath}\n  Content-Type: application/json\n`;
 const resourcePages = {
   '/': ['home', 'Mintea — Free budgeting and personal finance'],
   '/help': ['help', 'Help · Mintea'],
@@ -67,6 +74,7 @@ function fixture(t, { entryPath = entry, deletionLink = true } = {}) {
   write('/_expo/static/js/web/[id]-fixture.js', 'console.log("lazy route");');
   write('/metadata.json', '{}');
   write('/index.html', html());
+  write(authConfirmationFile, authActionHtml());
   for (const [path, [name, title]] of Object.entries(resourcePages)) {
     const heading = `<title>${title}</title><link rel="canonical" href="${site + path}">` +
       '<meta name="application-name" content="Mintea"><meta name="apple-mobile-web-app-title" content="Mintea">' +
@@ -96,8 +104,10 @@ test('the Pages package preserves the public documents, Expo assets, and private
   assert.deepEqual(packageCloudflarePages(source, output, appEnv), { revision: env.GITHUB_SHA });
 
   const rewrites = readFileSync(join(output, '_redirects'), 'utf8').trim().split('\n').map((line) => line.split(' '));
-  assert.deepEqual(rewrites.toSorted(), publicRewrites
-    .map(({ source, destination }) => [source, destination.slice(0, -5), '200']).toSorted());
+  assert.deepEqual(rewrites.toSorted(), [
+    ...publicRewrites.map(({ source, destination }) => [source, destination.slice(0, -5), '200']),
+    [authConfirmationPath, authConfirmationAsset, '200'],
+  ].toSorted());
   assert.equal(readFileSync(join(output, '_headers'), 'utf8'), headersWithAssociation);
   assert.equal(existsSync(join(output, '404.html')), false);
   assert.equal(existsSync(join(output, 'metadata.json')), false);
@@ -123,6 +133,10 @@ test('the Pages package preserves the public documents, Expo assets, and private
   const legacy = serve('/?code=fixture&error=access_denied');
   assert.equal(legacy.file, '/static/resources/home.html');
   assert.equal(legacy.address.search, '?code=fixture&error=access_denied');
+  const confirmation = serve(authConfirmationRequest);
+  assert.equal(confirmation.file, authConfirmationFile);
+  assert.equal(confirmation.address.href, site + authConfirmationRequest);
+  assert.ok(confirmation.body.equals(Buffer.from(authActionHtml())), 'Pages serves the exact confirmation document');
   for (const path of appRoutes) {
     const { file, body, address } = serve(path);
     assert.equal(file, '/index.html', path);
@@ -152,7 +166,8 @@ test('the Netlify command produces internal rewrites, asset shadowing, and a pri
   const publicCount = Object.keys(resourcePages).length;
   assert.deepEqual(rewrites.slice(0, publicCount).toSorted(), publicRewrites
     .map(({ source, destination }) => [source, destination, '200!']).toSorted());
-  assert.deepEqual(rewrites.slice(publicCount, publicCount + 3), [
+  assert.deepEqual(rewrites.slice(publicCount, publicCount + 4), [
+    [authConfirmationPath, authConfirmationFile, '200!'],
     ['/security/delete-account', '/index.html', '200'], ['/auth/*', '/index.html', '200'], ['/link/*', '/index.html', '200'],
   ]);
   assert.deepEqual(rewrites.at(-1), ['/*', '/index.html', '200']);
@@ -186,6 +201,11 @@ test('the Netlify command produces internal rewrites, asset shadowing, and a pri
   assert.equal(legacy.file, '/static/resources/home.html');
   assert.equal(legacy.address.search, '?code=fixture&next=https://foreign.example/');
   assert.equal(legacy.address.origin, site);
+  const confirmation = serve(authConfirmationRequest);
+  assert.equal(confirmation.status, 200);
+  assert.equal(confirmation.file, authConfirmationFile);
+  assert.equal(confirmation.address.href, site + authConfirmationRequest);
+  assert.ok(confirmation.body.equals(Buffer.from(authActionHtml())), 'Netlify serves the exact confirmation document');
   for (const path of appRoutes) {
     const { file, body, address, status } = serve(path);
     assert.equal(file, '/index.html', path);
@@ -215,6 +235,15 @@ test('the landing illustration can include Three.js shader functions in the pack
     write(file, shader);
     packageExport(source, output, env);
     assert.equal(readFileSync(join(output, file), 'utf8'), shader);
+  }
+});
+
+test('both hosting packages require the standalone email confirmation document', (t) => {
+  const { source, output } = fixture(t);
+  rmSync(join(source, authConfirmationFile));
+  for (const packageExport of [packageCloudflarePages, packageNetlify]) {
+    assert.throws(() => packageExport(source, output, env), /missing the standalone email confirmation page/);
+    assert.equal(existsSync(output), false);
   }
 });
 

@@ -8,6 +8,7 @@ import { parseArgs, parseEnv } from 'node:util';
 import { assertPublicClient, checkProductionClientTarget, checkReleaseIdentity, checkStorePublicConfig, checkStoreSupportContact, isStoreBuild, nativeBillingKey } from './public-client.cjs';
 import { createRequire } from 'node:module';
 import { landingImagePins, maximumLandingImageBytes } from './landing-webp.mjs';
+import { authActionFile, authActionHtml, authActionPath, authActionUrl } from './auth-email-action.mjs';
 import { checkIosAssociation } from './plaid-ios-association.mjs';
 import { configuredPlaidIosLink, PLAID_IOS_CALLBACK_PATH } from './plaid-ios-link.cjs';
 import appConfig from '../apps/mintea/app.json' with { type: 'json' };
@@ -810,6 +811,12 @@ export function checkDemoWebFiles(directory) {
 
 export function checkDemoWebExport(directory, config = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'))) {
   checkDemoWebFiles(directory);
+  const confirmation = config.rewrites?.find(({ source, has, missing }) =>
+    !has && !missing && new RegExp('^(?:' + source + ')$').test(authActionPath));
+  if (confirmation?.destination !== '/' + authActionFile ||
+      readFileSync(join(directory, authActionFile), 'utf8') !== authActionHtml({ preview: true })) {
+    throw new Error('The demo must serve an inert confirmation page.');
+  }
   const pages = [
     { path: '/preview', file: 'index.html' },
     ...publishedRevisionPages.filter(({ route }) => route),
@@ -867,6 +874,8 @@ export function checkBuiltWebRevision(directory, env) {
   }
   const landingImages = requiredLandingImages.map(([path, integrity]) =>
     [path, builtLandingImageIntegrity(directory, path, integrity)]);
+  const confirmation = readFileSync(join(directory, authActionFile), { encoding: 'utf8', flag: constants.O_RDONLY | constants.O_NOFOLLOW });
+  if (confirmation !== authActionHtml()) throw new Error('Rebuild the protected email confirmation page before publishing.');
   return { revision, pages, stylesheets, publicPages, landingImages };
 }
 
@@ -939,6 +948,20 @@ export async function checkPublishedWebRevision(revision, request = fetch, { man
       ...landingImages.map((entry) => checkPublishedAsset(entry, request, signal)),
     ]);
   }));
+  await checkPublishedAuthAction(request, signal);
+}
+
+// The isolated document cannot use the Expo entry or inject analytics. The
+// exact HTML includes the inline code and its matching script/style CSP pins.
+export async function checkPublishedAuthAction(request = fetch, signal = AbortSignal.timeout(10_000)) {
+  const { html, headers } = await readPublishedPage(new URL(authActionUrl), authActionPath, request, signal);
+  signal.throwIfAborted();
+  if (html !== authActionHtml() || !privateReturnHeaders(headers) ||
+      headers.get('x-content-type-options')?.toLowerCase() !== 'nosniff' ||
+      headers.get('x-frame-options')?.toUpperCase() !== 'DENY' ||
+      !/^frame-ancestors\s+'none';?$/i.test(headers.get('content-security-policy') ?? '')) {
+    throw new Error('The protected email confirmation page or its privacy headers do not match the approved build.');
+  }
 }
 
 function privateReturnHeaders(headers) {
@@ -1112,6 +1135,7 @@ export async function checkPublishedStorePages(env, request = fetch, { iosBankRe
       throw new Error(`The published ${page} page does not load the expected public Supabase configuration.`);
     }
   }
+  if (checkLegacy) await checkPublishedAuthAction(request, signal);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -4,7 +4,7 @@
  * See docs/AUTH_EMAIL.md. Never log HTTP replies, SMTP bodies or action URLs.
  */
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request } from 'node:http';
@@ -121,7 +121,7 @@ function mailEnvironment({ mode, origin, templates }, port) {
     GOTRUE_EXTERNAL_GITLAB_SECRET: randomUUID(), GOTRUE_EXTERNAL_GITLAB_URL: origin,
     GOTRUE_EXTERNAL_GITLAB_REDIRECT_URI: origin + '/auth/v1/callback', GOTRUE_SECURITY_MANUAL_LINKING_ENABLED: 'true',
   });
-  for (const key of ['CONFIRMATION', 'RECOVERY', 'INVITE', 'EMAIL_CHANGE']) mail['GOTRUE_MAILER_URLPATHS_' + key] = '/verify';
+  for (const key of ['CONFIRMATION', 'RECOVERY', 'INVITE', 'EMAIL_CHANGE']) mail['GOTRUE_MAILER_URLPATHS_' + key] = '/auth/v1/verify';
   for (const [key, value] of Object.entries(templates)) {
     if (key.endsWith('_content')) mail['GOTRUE_' + key.slice(0, -8).toUpperCase()] = origin + '/template/' + key;
     else mail['GOTRUE_' + key.toUpperCase()] = String(value);
@@ -166,7 +166,19 @@ async function runScenario(fixture, edge, signal) {
   };
   const fields = url => new URLSearchParams(url.hash.slice(1));
   if (['IDENTITY', 'EXPIRY'].includes(mode)) {
-    const result = await requestLocal('signup', { method: 'POST', body: { email: address, password: 'Test-' + randomUUID() } });
+    // Use the same PKCE-only return format required by the published page,
+    // including for a resend after a deliberately expired verification.
+    const attempt = () => {
+      const verifier = randomBytes(48).toString('base64url');
+      return {
+        verifier,
+        redirect: '?redirect_to=' + encodeURIComponent(origin + '/auth/callback?flow=signup&attempt=mail.' + randomUUID()),
+        challenge: { code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 's256' },
+      };
+    };
+    let current = attempt();
+    const result = await requestLocal('signup' + current.redirect, { method: 'POST',
+      body: { email: address, password: 'Test-' + randomUUID(), ...current.challenge } });
     check(result.ok && mail.queue.length === 1);
     const { id } = await result.json();
     if (mode === 'EXPIRY') {
@@ -175,10 +187,17 @@ async function runScenario(fixture, edge, signal) {
       const expired = await follow(mail.queue.shift().link);
       check(!fields(expired).has('access_token') && !expired.searchParams.has('code') &&
         [fields(expired), expired.searchParams].some(params => params.get('error_code') === 'otp_expired'));
-      const resend = await requestLocal('resend', { method: 'POST', body: { type: 'signup', email: address } });
+      current = attempt();
+      const resend = await requestLocal('resend' + current.redirect, { method: 'POST',
+        body: { type: 'signup', email: address, ...current.challenge } });
       check(resend.ok && mail.queue.length === 1);
     }
-    const token = fields(await follow(mail.queue.shift().link)).get('access_token');
+    const signupReturn = await follow(mail.queue.shift().link);
+    check(signupReturn.searchParams.get('code') && !fields(signupReturn).has('access_token'));
+    const exchange = await requestLocal('token?grant_type=pkce', { method: 'POST',
+      body: { auth_code: signupReturn.searchParams.get('code'), code_verifier: current.verifier } });
+    check(exchange.ok);
+    const { access_token: token } = await exchange.json();
     check(token && (await (await requestLocal('user', { token })).json()).id === id);
     if (mode !== 'IDENTITY') return;
     const start = await requestLocal('user/identities/authorize?provider=gitlab&skip_http_redirect=true', { token });

@@ -8,6 +8,8 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkBuiltWebRevision, checkPublishedWebRevision as checkPublishedRelease, stampWebRelease } from '../scripts/check-client-export.mjs';
 import { verifyPublishedWeb } from '../scripts/verify-published-web.mjs';
+import { authActionFile, authActionHtml, authActionUrl } from '../scripts/auth-email-action.mjs';
+import { actionResponse } from './support/authActionFixture.mjs';
 
 const revision = 'a'.repeat(40);
 const previous = 'b'.repeat(40);
@@ -88,6 +90,8 @@ function writeExport(t, { contact = false } = {}) {
   writeAssets(directory);
   const resources = join(directory, 'static', 'resources');
   mkdirSync(resources, { recursive: true });
+  mkdirSync(dirname(join(directory, authActionFile)), { recursive: true });
+  writeFileSync(join(directory, authActionFile), authActionHtml());
   writeFileSync(join(directory, 'index.html'), stamped);
   for (const [path, [route]] of Object.entries(publicRoutes)) {
     writeFileSync(join(resources, `${route}.html`), pageDocument(path, stamped, contact));
@@ -153,6 +157,7 @@ function invalidLandingImages() {
 
 function checkPublishedWebRevision(expected, request, options) {
   return checkPublishedRelease(expected, (url, init) => {
+    if (url === authActionUrl) return actionResponse();
     const { origin, pathname } = new URL(url);
     const image = origins.includes(origin) && landingImages.get(pathname);
     return image ? webp(image) : request(url, init);
@@ -245,6 +250,7 @@ test('the public probe checks public and SPA pages and downloads each required a
     assert.equal(options.cache, 'no-store');
     assert.equal(options.referrerPolicy, 'no-referrer');
     assert.equal(options.headers.Authorization, undefined);
+    if (url === authActionUrl) return actionResponse();
     if (pageUrls.includes(url)) {
       assert.equal(options.redirect, 'error');
       return html(pageDocument(new URL(url).pathname));
@@ -258,7 +264,13 @@ test('the public probe checks public and SPA pages and downloads each required a
     }
     return url.endsWith(stylesheetPath) ? stylesheet() : javascript(entry);
   }, { manifest: verifiedManifest });
-  assert.deepEqual(calls.toSorted(), [...pageUrls, ...assetUrls].toSorted());
+  assert.deepEqual(calls.toSorted(), [...pageUrls, ...assetUrls, authActionUrl].toSorted());
+});
+
+test('the standalone confirmation page must match the reviewed bytes before promotion', (t) => {
+  const directory = writeExport(t);
+  writeFileSync(join(directory, authActionFile), index);
+  assert.throws(() => checkBuiltWebRevision(directory, { GITHUB_SHA: revision }), /protected email confirmation/);
 });
 
 test('the prebuilt manifest verifies the pinned WebP for each immutable URL', (t) => {
@@ -291,6 +303,7 @@ test('promotion rejects stale, redirected, mislabeled, and unbounded landing ima
   const manifest = checkBuiltWebRevision(writeExport(t), { GITHUB_SHA: revision });
   const target = origins[1] + teaImage;
   const get = (changed) => async (url) => {
+    if (url === authActionUrl) return actionResponse();
     if (url === target) return changed();
     const path = new URL(url).pathname;
     if (landingImages.has(path)) return webp(landingImages.get(path));

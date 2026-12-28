@@ -887,6 +887,9 @@ test('Vercel checks production and builds previews offline even with production 
     }
     assert.deepEqual(run(demo, 'sh scripts/build-web-demo.sh'), [0, 'build\n'], diagnostics);
     assert.deepEqual(run(preview), [0, 'build\n'], diagnostics);
+    const confirm = readFileSync(join(cwd, 'apps/mintea/dist/static/auth/confirm.html'), 'utf8');
+    assert.match(confirm, /This is a preview/);
+    assert.doesNotMatch(confirm, /supabase\.co|auth\/v1|location\.replace|redirect_to/);
     assert.match(resource('help'), /property="og:url" content="https:\/\/mintea-review-fixture\.vercel\.app\/help"/);
     assert.match(resource('home'), /property="og:image" content="https:\/\/mintea-review-fixture\.vercel\.app\/og\.png"/);
     assert.doesNotMatch(resource('help'), /rel="canonical"/);

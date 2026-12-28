@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import project from '../scripts/production-supabase.json' with { type: 'json' };
 import { authEmailTemplatePatch, runAuthEmailTemplates } from '../scripts/sync-auth-email-templates.mjs';
+import { authActionHtml, authActionUrl } from '../scripts/auth-email-action.mjs';
+import { actionHeaders, actionResponse } from './support/authActionFixture.mjs';
 
 const noticeNames = [
   'password_changed', 'email_changed', 'mfa_factor_enrolled', 'mfa_factor_unenrolled',
@@ -40,6 +42,7 @@ function publicAndManagement(overrides = {}, publicOverrides = {}) {
     request: async (url, init) => {
       calls.push({ url, init });
       if (url === managementUrl) return Response.json({ ...config, ...overrides });
+      if (url === authActionUrl) return actionResponse();
       assert.equal(url, publicUrl);
       return Response.json({ ...settings, ...publicOverrides });
     },
@@ -51,7 +54,7 @@ test('production verification reads pinned destinations and reports configuratio
   const result = await runAuthEmailTemplates(['--check-production'], fixture, request);
   assert.equal(result.exitCode, 0);
   assert.deepEqual(JSON.parse(result.output), {
-    configurationMatches: true,
+    configurationMatches: true, protectedActionPage: true,
     templates: { confirmation: true, recovery: true, email_change: true, invite: true,
       ...Object.fromEntries(noticeNames.map(name => [name + '_notification', true])) },
     securityNotices: Object.fromEntries(noticeNames.map(name => [name, true])),
@@ -61,7 +64,8 @@ test('production verification reads pinned destinations and reports configuratio
     emailConfirmationRequired: true, signupDisabled: true,
   });
   assert.doesNotMatch(result.output, /fixture|notify\.mintea|<html|[?]flow=/);
-  assert.deepEqual(calls.map(({ url, init }) => [url, init.method]), [[managementUrl, 'GET'], [publicUrl, 'GET']]);
+  assert.deepEqual(calls.map(({ url, init }) => [url, init.method ?? 'GET']),
+    [[managementUrl, 'GET'], [publicUrl, 'GET'], [authActionUrl, 'GET']]);
   for (const { init } of calls) {
     assert.equal(init.redirect, 'error');
     assert.equal(init.cache, 'no-store');
@@ -71,6 +75,41 @@ test('production verification reads pinned destinations and reports configuratio
   }
   assert.deepEqual(calls[0].init.headers, { Authorization: 'Bearer fixture-management-token', Accept: 'application/json' });
   assert.deepEqual(calls[1].init.headers, { apikey: 'sb_publishable_fixture_key', Accept: 'application/json' });
+  assert.deepEqual(calls[2].init.headers, { Accept: 'text/html' });
+});
+
+test('only the exact live first-party confirmation route permits production template publication', async () => {
+  for (const invalid of [
+    () => Response.redirect('https://unverified.example.test'),
+    () => new Response('<html>SPA Home</html>', { headers: actionHeaders }),
+    () => new Response(authActionHtml() + '<script>extra()</script>', { headers: actionHeaders }),
+    ...Object.keys(actionHeaders).map(key => () => new Response(authActionHtml(), {
+      headers: { ...actionHeaders, [key]: 'unconfirmed' },
+    })),
+  ]) {
+    const { request } = publicAndManagement();
+    const check = await runAuthEmailTemplates(['--check-production'], fixture, (url, init) =>
+      url === authActionUrl ? invalid() : request(url, init));
+    assert.equal(check.exitCode, 1);
+    assert.equal(JSON.parse(check.output).protectedActionPage, false);
+    const calls = [];
+    await assert.rejects(runAuthEmailTemplates([], fixture, async (url, init) => {
+      calls.push([url, init.method ?? 'GET', init.headers]);
+      return invalid();
+    }), /Verify the protected email/);
+    assert.deepEqual(calls, [[authActionUrl, 'GET', { Accept: 'text/html' }]]);
+  }
+  const calls = [];
+  const result = await runAuthEmailTemplates([], fixture, async (url, init) => {
+    calls.push([url, init.method ?? 'GET']);
+    if (url === authActionUrl) return actionResponse();
+    assert.deepEqual(JSON.parse(init.body), patch);
+    return new Response(null, { status: 204 });
+  });
+  assert.equal(result.exitCode, 0);
+  assert.deepEqual(calls, [[authActionUrl, 'GET'], [managementUrl, 'PATCH']]);
+  await assert.rejects(runAuthEmailTemplates([], { ...fixture, EXPO_PUBLIC_MINTEA_SITE_URL: 'https://another.example.com' },
+    () => assert.fail('The wrong site must never publish production templates')), /canonical Mintea site/);
 });
 
 test('drift in any subject or body fails verification without printing template contents', async () => {
@@ -175,7 +214,7 @@ test('HTTP redirects, API errors, unchecked reply bodies, and expired requests f
     () => new Response('x'.repeat(262145)),
     () => { throw new Error('fixture-sensitive-error'); },
   ]) {
-    const request = () => Promise.resolve(response());
+    const request = url => Promise.resolve(url === authActionUrl ? actionResponse() : response());
     await assert.rejects(runAuthEmailTemplates([], fixture, request), { message: 'Auth template sync could not be confirmed.' });
   }
   for (const response of [
@@ -195,6 +234,6 @@ test('HTTP redirects, API errors, unchecked reply bodies, and expired requests f
     assert.equal(milliseconds, 10_000);
     return AbortSignal.abort();
   });
-  await assert.rejects(runAuthEmailTemplates([], fixture, async () => new Response(null, { status: 204 })),
-    { message: 'Auth template sync could not be confirmed.' });
+  await assert.rejects(runAuthEmailTemplates([], fixture, async () => actionResponse()),
+    /Verify the protected email/);
 });
