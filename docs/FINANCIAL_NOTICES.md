@@ -16,6 +16,11 @@ take that purpose only with documented approval, a working delivery path
 and proof the other sender will not send it too. A delayed or uncertain
 provider response never authorizes a second message.
 
+For a web purchase, **Mintea via Stripe** means that Stripe processes
+the payment and may deliver a receipt on Mintea's behalf. Confirm the
+merchant identity and receipt settings privately. Apple and Google have
+their own store records. Check each purchase channel independently.
+
 | Channel | Proposed provider | Sole recipient | Evidence still needed |
 | --- | --- | --- | --- |
 | `stripe` | `stripe` | `payer` | Merchant receipt settings, tax, retry and cancellation behavior, refunds, dispute resolution and delivery records for both terms |

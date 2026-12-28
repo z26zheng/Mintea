@@ -5,12 +5,15 @@ Choose a new output path outside the checkout. The 19 previews cover all ten
 Auth templates, including separate previews for the two address-change inboxes,
 two Family access notices and six product examples.
 Switch between desktop and phone widths or expand a plain text version.
+The gallery follows the system appearance. Each email uses the same mint
+action color in dark mode and keeps a light layout for inboxes that
+remove embedded styles.
 In **Compare a week of email**, try the same nine events with optional mail
 off, weekly review only and all four topics. The example includes a requested
 reset link and an essential access notice in every view. Compare which
 alerts wait for quiet hours or stay in the app when a limit is reached.
 Expand **Financial notices** to review proposed timing, recipient, sender
-and copy for 50 events across six services. These are drafts pending
+and copy for 50 events across six delivery channels. These are drafts pending
 [delivery verification](FINANCIAL_NOTICES.md). The sample links are inert.
 No mail account, credentials or network required.
 
@@ -24,9 +27,11 @@ for the delivery schedule, limits and required financial notices.
 ### Local rehearsal
 
 The December 28 UTC candidate rendered all 19 examples in WebKit. The
-133 layout checks included 280-pixel inboxes with doubled text and
-embedded stylesheets removed. All 27 message links were reachable
-in keyboard order. The same week showed two messages with optional
+209 layout checks included light and dark mode, 280-pixel inboxes with
+doubled text and embedded stylesheets removed. All 29 message links
+were reachable in keyboard order in each appearance. Text contrast was
+at least 4.5:1 and primary actions were at least 44 pixels tall.
+The same week showed two messages with optional
 topics off, three with the weekly review and five with all four topics.
 
 Use an installed Playwright Core and its WebKit browser to repeat the
@@ -58,15 +63,19 @@ Each scenario gets a separate local database, signing key, Auth instance
 and loopback SMTP capture. The harness decodes the protected fragment with
 the [browser parser](../scripts/auth-email-action.mjs), exercises the local
 Auth action and checks which account signed in. The capture checks the SMTP recipient against
-the headers, validates the subject, template and link, and compares the
+the headers, validates the subject, template and links, and compares the
 exact message mix per address. It discards links and removes temporary
-credentials after the run. The support link is checked without following it.
+credentials after the run. In each email-change inbox the protected action
+comes first. An independent link goes directly to `/help` for someone who
+didn't request the change. The capture checks that exact destination
+without following it.
 Append one or more scenario names to narrow a local investigation.
 
 | Scenario | Messages | What it checks |
 |---|---:|---|
 | `RESET` | 6 | Separate accounts, four reset requests and two actual password changes |
 | `CONFIRM_RESEND` | 2 | Initial signup and an explicit resend |
+| `THROTTLE` | 2 | A rejected signup resend and a locally stopped reset retry after a reload, with both original links still usable |
 | `MFA` | 4 | Signup, discarded setup, verified enrollment and verified removal |
 | `INVITATION` | 3 | An Auth invitation, an intentional reset and one password change |
 | `EMAIL_CHANGE` | 8 | Two readers, both confirmation orders, one notice to each old address |
@@ -74,7 +83,7 @@ Append one or more scenario names to narrow a local investigation.
 | `IDENTITY` | 3 | Signup, linking and unlinking a local identity provider |
 | `EXPIRY` | 2 | An expired signup link and its working replacement |
 
-The December 28 UTC rehearsal verified all 44 messages with fictional
+The December 28 UTC rehearsal verified all 46 messages with fictional
 recipients. A two-second lifetime on an isolated instance confirmed that an
 expired signup link could not create a session. Accepting an invitation
 led to instructions for a fresh password reset. Reusing the invitation
@@ -88,8 +97,10 @@ publishing production templates. Four action emails place the encoded
 verification URL after `#`. A normal HTTP preview fetches only the page.
 The browser clears the fragment, checks the pinned Auth endpoint, action
 and return path, then waits for a deliberate button press. A signup or
-recovery must finish in the requesting browser or app with its original
-PKCE verifier. Invitations instead lead to password setup through recovery.
+recovery must finish with the original PKCE verifier. Use the same browser
+profile or private window on the web. For an app request, follow the link
+on the device where the request began. Stay signed in for a reset started
+from Settings. Invitations lead to password setup through recovery.
 The six security notices link directly to Help.
 
 The page rejects framing, has no tracking or remote assets and only runs
@@ -111,10 +122,27 @@ action link in a screenshot, request log, ticket or chat.
 
 On web, iOS and Android an explicit rate limit on signup, confirmation
 resend or password reset starts a 60-second wait for that action. The app
-keeps only the deadline in memory across screen changes. It never retries
-automatically or promises an email after rejection. Check both the
-keyboard and button paths and a reset requested from Settings. Continue
-to enforce the provider's own request limits independently.
+keeps this limit in memory across screen changes. It never retries
+automatically or promises an email after rejection.
+
+Password resets also have a local one-minute wait. The isolated GoTrue
+v2.200.0 rehearsal showed why. A duplicate reset returned HTTP 429 but
+still left the original link unable to complete verification. Mintea
+stops that repeat before it reaches Auth. A deadline and an opaque
+address check tied to the request survive reopening the app or a second
+tab. The check includes the initiating login for a Settings request.
+Changing the address does not start another wait. A new request from
+another device, a longer provider limit or lost local state can still
+require a fresh link.
+
+When a retry is definitively rejected, keep the earlier unexpired
+request and its Family invitation or return task only for the same
+action, address and applicable login. An earlier link opened during a
+matching retry waits at most 20 seconds for the result. Closing the
+requesting page can interrupt this step. A lost reply can mean the new
+message already left, so preserve its own verifier. Test the keyboard
+and button, a second tab and a reset from Settings. Verify the hosted
+Auth interval and enforce the provider's limits independently.
 
 ### Check the sending domain
 
@@ -157,7 +185,7 @@ page and privacy headers without credentials, reads the pinned project's Auth
 configuration from the Supabase Management API and checks its public Auth
 settings. Require `protectedActionPage` to be true. The output compares the ten subjects and
 HTML bodies and reports all six security notice flags, the planned Resend SMTP
-host, port and username, the Mintea sender identity, the canonical Site URL,
+host, port and username, the Mintea sender name and domain, the canonical Site URL,
 and the signup and recovery return rules for web and signed apps. When
 `EXPO_PUBLIC_MINTEA_VERIFIED_EMAIL_CHANGE=true`, it also requires the web and
 native email change rules. Secure Email Change is required even with the
@@ -169,8 +197,10 @@ Exit 0 means the observed configuration matches these checks. Exit 1 means a
 setting differs, required data is missing, or the check was unconfirmed.
 Requests reject redirects and have a 10-second deadline and bounded replies.
 The command prints only comparison results and fixed errors. SMTP credential
-validity, DNS, provider tracking, email links, and inbox delivery require the
-separate rehearsal below.
+validity, DNS, provider tracking, email links and inbox delivery require the
+separate rehearsal below. The sender check allows the Mintea domain or a
+subdomain. Verify the exact approved From address, the reply path and the
+monitored support inbox using a received message.
 
 ### Signed-out support and inbox delivery
 

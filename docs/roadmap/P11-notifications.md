@@ -4,7 +4,7 @@
 
 **Release status.** Alerts includes a private inbox, per-reader delivery
 preferences, bill reminders and free account thresholds. The candidate uses
-backend contract `20261228081000`. Keep both product email senders and their
+backend contract `20261228082000`. Keep both product email senders and their
 schedules off in production pending the separate delivery checks below.
 
 Routine email is opt-in. Eligibility, account visibility and the recipient's
@@ -43,7 +43,7 @@ each channel. [Customer email release sequence](../PRODUCT_ROADMAP.md#before-rel
 | Family invitation | The owner sends the private link directly. Mintea explains this at creation and confirms a verified join in the app. The Supabase Auth invite is a separate flow. | Check lost replies, expired and revoked links, session changes and the joined Family name. Never send another invitation from the alert queue. |
 | Account deletion requested or completed | Show the review and any outstanding cleanup in the app. Confirm completion only when the data cleanup and Auth removal both commit. Offer a [same-device receipt](../DELETION_RECEIPTS.md) for up to seven days. | Rehearse a lost reply, fresh sign-in, expiry and soft deletion. Never retain a deleted profile just to send a follow-up. |
 | Family role change or new reader of shared accounts | Record the change in Alerts. Queue a private notice to the affected member or sharing owner, independently of optional mail. Ordinary sharing edits stay in the app. | Before Free, verify [Family access notices](#family-access-notices), changed membership, suppression and cleanup. |
-| Purchase, renewal, payment failure, trial or price change if offered, cancellation, refund | Use the verified seller's receipt or notice from Stripe, Apple or Google. Add a Mintea notice only for a required event the seller does not cover. Send to the payer. | Before sales, verify delivery, amounts, tax, effective dates and remedy against each enabled provider. One failure notice per unresolved episode except required reminders. Test recovery, delayed approval, grace and charge reversals. |
+| Purchase, renewal, payment failure, trial or price change if offered, cancellation, refund | Check the payer's purchase channel. Use Mintea via Stripe on web or the applicable Apple or Google receipt. Assign one sender for any required event that lacks coverage. | Before sales, verify delivery, amounts, tax, effective dates and remedy against each enabled provider. One failure notice per unresolved episode except required reminders. Test recovery, delayed approval, grace and charge reversals. |
 | Transfer consent, scheduled debit or change, completion, failure, cancellation or return | The designated provider or Mintea confirms each required state transition to the authorized person. A submitted transfer has not settled. | Before transfers, verify required lead times, reversals and delivery evidence with the provider. Include mandated disclosures. |
 | Credit consent, report readiness, assistance authorization and service outcome | Use provider-required notices and one private status change when action is needed. Open the signed-in record for reports, terms and supporting evidence. | Before each service, test refusal, withdrawal, revocation, disputes and support. No score or financial details in a preview. |
 | Optional alert or weekly review | Mintea sends only for explicitly selected topics and within the shared limits below. | Verify the dispatcher, preferences, unsubscribe and feedback before enabling scheduling. |
@@ -57,11 +57,11 @@ never a reason by itself to email the customer. A ledger entry imported
 from a bank is different from a transfer Mintea initiated.
 
 The [financial notice review](../FINANCIAL_NOTICES.md) covers 50 purposes
-across the three sellers, transfers, credit and assisted bills. It checks
+across three purchase channels, transfers, credit and assisted bills. It checks
 who can send each message, who should receive it and when. The fictional
 histories contain 88 transitions and 66 deliveries. A restore, a replay or
 a read of an old status should never create a second receipt. The review
-runs offline. All six services still need real delivery evidence.
+runs offline. All six channels still need real delivery evidence.
 
 ### Continue from an email
 
@@ -97,6 +97,11 @@ If the provider may have received a message, keep its original key for
 reconciliation. A member rejoining stops further attempts to send that
 member’s earlier departure email in the same Family. Other members’
 changes stay eligible. Keep each in-app change visible.
+An optional join alert belongs to one continuous membership. Leaving
+stops the old join email and prevents a stale phone alert. Rejoining
+creates a fresh event, even when the two memberships share a timestamp.
+Older joins without a verifiable membership stay in Alerts. Essential
+notices still record the access that was granted.
 Use a generic subject and direct people to Family
 after sign-in. Do not name anyone or include account details. These
 notices have no unsubscribe link and use no optional allowance.
@@ -131,6 +136,29 @@ changes across scheduler calls, when separate access emails can still be sent.
 - Include a visible preferences link and a one-click unsubscribe for
   optional mail. Verify that link scanners cannot change consent with
   a GET. Never put unsubscribe controls on a password reset.
+
+The [email preference update](../../supabase/migrations/20261228082000_guard_alert_email_choices.sql)
+checks the version of the topic the reader saw. Turning all topics off
+updates all four versions, even when a topic was absent or already off.
+An earlier opt-in from another device can no longer undo that choice.
+To turn mail back on, review the saved preferences and choose a topic
+again. Quiet hours and in-app changes leave email consent intact.
+An older client can still turn off an enabled topic. Its all-off
+request also retires old versions for topics it did not display.
+When an older client tries to stop mail during an active change, the
+server returns a conflict. Reload and check the choices before retrying.
+If the server lacks the new preference column, the current app keeps
+the inbox, in-app controls and opt-out available. Enabling mail requires
+the current client and server.
+
+A handoff rechecks whether the weekly review became eligible during
+address lookup. Before committing either kind of email, the server also
+checks the confirmed address, suppression, household membership and the
+underlying alert after waiting for capacity. A newly recorded complaint,
+hard bounce or Family exit blocks the stale claim and rolls back its
+attempt. Optional mail also rechecks quiet hours, consent, the age of
+the event and the Monday boundary. A message already handed to the
+provider may still arrive.
 
 Migration [20261228063000](../../supabase/migrations/20261228063000_limit_optional_notification_email.sql)
 stores a private receipt per delivery version. Each one records the choices
@@ -227,6 +255,11 @@ does not opt anyone in. Turning it off keeps delivery choices intact.
 The saved zone follows local daylight saving rules in the household zone
 selected at save time. Travel and later household time zone changes leave
 that personal schedule alone. Edit and save to adopt a new household zone.
+When a clock repeats, quiet hours start at the first occurrence of the
+chosen start and finish at the last occurrence of the chosen end. A
+1:30 AM to 7 AM window stays quiet when the clock goes back to 1 AM.
+When a clock jumps forward, use the new local time. The [clock tests](../../tests/notificationCadence.test.mjs)
+include a 30-minute shift and check both email and phone delivery.
 
 The [database update](../../supabase/migrations/20261228070000_set_alert_quiet_hours.sql)
 checks the current login, household, time zone and previously displayed
@@ -684,7 +717,7 @@ needs somewhere to appear.
 
 ## Resend feedback setup
 
-On contract `20261228081000`, use `notification-email-feedback` in the same
+On contract `20261228082000`, use `notification-email-feedback` in the same
 project as the product dispatcher. In staging, subscribe the webhook at
 `/functions/v1/notification-email-feedback` to `email.delivered`,
 `email.delivery_delayed`, `email.failed`, `email.suppressed`, `email.bounced`

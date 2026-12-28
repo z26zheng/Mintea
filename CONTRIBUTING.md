@@ -156,7 +156,7 @@ re-export it from wrapper modules that need runtime wiring.
 
 To start everything locally and check the ten message templates together,
 follow the [Auth email rehearsal](docs/AUTH_EMAIL.md#local-rehearsal).
-It runs eight independent scenarios and also checks who received each
+It runs nine independent scenarios and also checks who received each
 message, including the security notices. It requires no hosted project,
 mail provider or third-party login.
 
@@ -258,6 +258,11 @@ fixture’s SMTP minimum interval to one second or less. Run the same command wi
 `MINTEA_LOCAL_AUTH_CONFIRM_RESEND=1`. The check requests a replacement
 email, redeems the fresh link from separate client storage and verifies
 that the family invitation survives. Never print the verification links.
+Use `MINTEA_LOCAL_AUTH_THROTTLE=1` in a separate fixture with a 60-second
+SMTP interval, confirmation required and the signed-in reset redirect
+allowed. Verify both original links after an early resend and a reload.
+The reset and native scenarios wait the actual minute before requesting
+a replacement.
 Stop the fixture and remove its database and credentials after the checks.
 
 ### Optional local account deletion check
@@ -299,7 +304,8 @@ deno cache --no-lock --node-modules-dir=none supabase/functions/notification-dis
 MINTEA_LOCAL_LEDGER_QA=1 MINTEA_LOCAL_MAIL_WORKERS=1 node --experimental-strip-types --test --test-concurrency=1 \
   tests/notificationDispatchLocal.test.mjs tests/accessNoticesLocal.test.mjs tests/notificationWorkersLocal.test.mjs \
   tests/alertQuietHoursLocal.test.mjs tests/connectionDeliveryLocal.test.mjs tests/optionalAddressLocal.test.mjs \
-  tests/notificationCapacity.test.mjs tests/notificationCapacityLocal.test.mjs tests/nativePushHandoffLocal.test.mjs
+  tests/notificationCapacity.test.mjs tests/notificationCapacityLocal.test.mjs tests/nativePushHandoffLocal.test.mjs \
+  tests/alertEmailPreferences.test.mjs tests/familyMembershipDelivery.test.mjs tests/notificationCadence.test.mjs
 ```
 
 The fixtures exercise the actual dispatch and feedback handlers with
@@ -308,7 +314,11 @@ membership and consent changes, personal quiet hours, one-click unsubscribe,
 lost replies, signed outcomes, complaints and bounces. Product email starts
 closed. Tests that dispatch explicitly set a disposable allowance. Check
 the final shared slot, Family reserve, provider 429, retry key and paused
-cleanup with the capacity suites. The tests also race a bank
+cleanup with the capacity suites. During an actual wait for the shared
+slot, exercise a complaint, hard bounce, schedule change and Family exit.
+Verify that a delayed opt-in from another device cannot reverse an
+opt-out. Include absent topics, older clients, repeated clock hours
+and a departure followed by a new membership. The tests also race a bank
 warning against a login failure, an address change against a first send
 and login expiry against a push claim or weekly review. Check the
 [bank permission fixtures](docs/PLAID_PERMISSIONS.md),

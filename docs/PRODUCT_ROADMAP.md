@@ -29,33 +29,49 @@ or local rehearsal alone cannot qualify a client for distribution.
 
 ## Before release · Customer email
 
-**Local verification, December 28 UTC. Hosted delivery pending.** Give every important account or money event
-one clear explanation, with the details behind sign-in. A household can
-use Free without receiving routine mail. Importing a statement should
-never generate an email for every purchase.
+**Local verification, December 28 UTC. Hosted delivery pending.** Give
+each person one clear explanation of important account or money changes.
+Keep the details behind sign-in. Free works without routine emails.
+Imported purchases stay in the app.
+
+In the [sample week](AUTH_EMAIL.md#local-rehearsal), a reader requested a
+password reset and their Family role changed. With optional mail off,
+those two messages were the entire week. Weekly review added one. Turning
+on all four topics produced five messages total, including one bank alert
+and one budget alert. The other budget warning and a routine membership
+change stayed in the app. Actual volume depends on events and preferences.
 
 | When | Engineering work | Exit check |
 |---|---|---|
-| Current release candidate | Review the [19 examples](AUTH_EMAIL.md), the opt-out on web, iOS and Android and the limit of one optional email per 24 hours and three per seven days across topics, including weekly review. | Narrow and desktop previews, 44 local Auth messages, [native opt-out and quiet hours](roadmap/P11-notifications.md#personal-quiet-hours), simultaneous dispatch, priority, lost replies, signed feedback and renewed consent passed locally. Repeat in real inboxes. |
+| Current release candidate | Review the [19 examples](AUTH_EMAIL.md), the opt-out on web, iOS and Android and the limit of one optional email per 24 hours and three per seven days across topics, including weekly review. | Narrow and desktop previews, 46 local Auth messages, [native opt-out and quiet hours](roadmap/P11-notifications.md#personal-quiet-hours), simultaneous dispatch, priority, lost replies, signed feedback and renewed consent passed locally. Repeat in real inboxes. |
 | Before opening Free signup | Verify sign-in, recovery, account changes, invitations, deletion and support. Review role changes and new readers of shared Family accounts separately from ordinary membership alerts. | Use controlled inboxes to prove each required notice reaches the right person. Check signed-in recovery, permanent bounce handling, receipt cleanup, the protected Family schedule and in-app history with routine emails off. |
 | Before enabling optional delivery | Verify fresh opt-in, weekly timing, [personal Quiet hours](roadmap/P11-notifications.md#personal-quiet-hours), expiry, one-click unsubscribe, complaints and delayed provider replies. [Reserve recovery and security capacity](roadmap/P11-notifications.md#protect-sign-in-and-recovery-capacity) before enabling alerts or adding seats. | Verify that handled items stop pending reminders, a bank warning can become urgent once and the queue cannot cause a burst. Check the [mail health report](roadmap/P11-notifications.md#check-mail-volume) daily during the first week. Keep product sending paused until these checks pass. |
-| Before each paid or financial service opens | Assign one sender and a support owner per required notice for Stripe, Apple, Google, transfers, credit and assisted bills. | [Reconcile actual deliveries](FINANCIAL_NOTICES.md) to authoritative events and recipients. For each seller, pair receipts with sales, refunds and settlement. All six examples correctly block release without real evidence. |
+| Before each paid or financial service opens | Assign one sender and a support owner per required notice for Mintea via Stripe, Apple, Google, transfers, credit and assisted bills. | [Reconcile actual deliveries](FINANCIAL_NOTICES.md) to authoritative events and recipients. For each purchase channel, pair receipts with sales, refunds and settlement. All six examples correctly block release without real evidence. |
 
 **Release order for email.** Publish the [confirmation page](AUTH_EMAIL.md#protect-one-time-links)
 first, then sync the templates and check real delivery. Test a mailbox
 preview, expired action and a rate-limited resend on each client. Require
-a deliberate confirmation. Authorize time-limited Family capacity before
+a deliberate confirmation. Test a rejected signup resend and a
+reset retry after reloading. Both original links should still work. Verify both email-change inboxes reach
+Help without confirming a change. Authorize time-limited Family capacity before
 enabling Family dispatch. Start optional mail at zero. After verifying
 Auth headroom and the support response, rehearse a final-slot race,
 a provider pause and a retry with the same key. Verify both queues again
 before raising any limit. Keep delivery evidence private.
 
-The first release must also pass three interruption checks. A completed
-[direct review](roadmap/P11-notifications.md#weekly-review-reminders)
-stops a redundant reminder. A [bank permission change](PLAID_PERMISSIONS.md)
-uses the same priority in Alerts, email and push, including during a
-snooze. A verified address change during lookup permits a fresh lookup
-only before the first handoff. Never redirect an uncertain delivery.
+Before release, repeat these interruption checks.
+
+- Completing a [direct review](roadmap/P11-notifications.md#weekly-review-reminders)
+  stops a redundant reminder. A [bank permission change](PLAID_PERMISSIONS.md)
+  uses the same priority in Alerts, email and push, including during a snooze.
+- A verified address change permits a fresh lookup only before the first
+  handoff. Never redirect an uncertain delivery.
+- Turning off all email topics blocks an older opt-in from another device.
+  Repeat with a previously absent topic and an installed older client.
+- A reader leaving a Family or entering quiet hours during a capacity wait
+  stops a stale delivery. Rejoining never revives old roster reminders.
+  Check a repeated clock hour and a forward jump on email and phone.
+
 Test [Help while signed out](PUBLIC_PRIVACY_RELEASE_CHECKS.md) on both
 published hosts and confirm a support reply from the approved mailbox.
 
@@ -589,7 +605,7 @@ after changes to sign-in, navigation or saved drafts.
 | Verify a bill mark | If a payment update stalls, use **Check payment status** for that bill and date. | Delay the response after saving. Check the mark, open **Review payment** and undo once. Change the due date in a second session while the first request is waiting. Verify that the old date is unavailable unless the calendar kept a marked occurrence. |
 | Leave a shared Family | Use the [separation review](roadmap/P6-family-accounts.md) to check eligibility and keep eligible personal plans. | Change sign-ins before a delayed departure reply. Verify that the new sign-in stays on its current page. |
 | Return from sign-in help | During verification, open Help and choose **Continue sign-in verification**. **Stop waiting** leaves a slow registration. | Keep a Family invitation in the original flow. Inspect the Help address for private data. Let a delayed registration return after another login. |
-| Open a reset email after a connection problem | If Mintea cannot confirm delivery, check the inbox and spam folder. Open any delivered link in the browser or app that requested it. | Drop the reply after accepting the email. Test the delivered link. Start a second reset and verify the first reply cannot invalidate the new one. |
+| Open a reset email after a connection problem | Check the inbox and spam folder. Open the newest link in the requesting browser profile or private window, or on the phone that requested it. Stay signed in after a request from Settings. | Drop the reply after accepting the email and test the delivered link. Reject a repeat request for the same address and check the earlier link. A different action, address or login must never inherit it. |
 | [Find a purchase](roadmap/P1-smart-transactions.md#find-a-purchase) | Activity puts the latest recorded entry first within a transaction date. Ordinary lists and saved searches use the same order. Split allocations retain the original purchase’s position when entered later. | Enter two purchases on the same date. Check both sides of the page boundary with a text filter and a saved search. A backdated purchase belongs under its transaction date. |
 | Find everyday numbers | On phones, **Add transaction** and **Weekly review** are labeled. An eligible balance update is above the chart. On larger screens recent activity sits beside net worth when both fit. Help stays beside Appearance in the fixed desktop sidebar. | Resize across the tablet and desktop layouts. Check that Profile remains visible, that long bill names leave room for cents and currency, and that closing Help returns keyboard focus. |
 | Record the right entry | Search for “record income”, “record a refund” or “record a transfer”. Check the selected type before entering the amount. | Close each untouched form. Verify no discard prompt or ledger change. Change an amount and try again. |
