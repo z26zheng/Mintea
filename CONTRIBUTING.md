@@ -299,13 +299,16 @@ deno cache --no-lock --node-modules-dir=none supabase/functions/notification-dis
 MINTEA_LOCAL_LEDGER_QA=1 MINTEA_LOCAL_MAIL_WORKERS=1 node --experimental-strip-types --test --test-concurrency=1 \
   tests/notificationDispatchLocal.test.mjs tests/accessNoticesLocal.test.mjs tests/notificationWorkersLocal.test.mjs \
   tests/alertQuietHoursLocal.test.mjs tests/connectionDeliveryLocal.test.mjs tests/optionalAddressLocal.test.mjs \
-  tests/nativePushHandoffLocal.test.mjs
+  tests/notificationCapacity.test.mjs tests/notificationCapacityLocal.test.mjs tests/nativePushHandoffLocal.test.mjs
 ```
 
 The fixtures exercise the actual dispatch and feedback handlers with
 fictional Auth and Resend responses. They cover competing claims, limits,
 membership and consent changes, personal quiet hours, one-click unsubscribe,
-lost replies, delayed signed complaints and bounces. They also race a bank
+lost replies, signed outcomes, complaints and bounces. Product email starts
+closed. Tests that dispatch explicitly set a disposable allowance. Check
+the final shared slot, Family reserve, provider 429, retry key and paused
+cleanup with the capacity suites. The tests also race a bank
 warning against a login failure, an address change against a first send
 and login expiry against a push claim or weekly review. Check the
 [bank permission fixtures](docs/PLAID_PERMISSIONS.md),

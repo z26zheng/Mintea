@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
+import { withNotificationMailFixture } from './support/notificationMailCapacity.mjs';
 import { dispatchRecipient } from '../supabase/functions/notification-dispatch/delivery.ts';
 
 // The worker uses the real PostgREST fixture. Auth and Resend are in-process adapters.
@@ -12,6 +12,7 @@ const env = name => ({
   MINTEA_ALERT_UNSUBSCRIBE_SECRET: 'ab'.repeat(32),
 })[name];
 const reconnect = 'condition:connection-reconnect';
+const stale = 'condition:connection-stale';
 const hours = count => new Date(Date.now() + count * 3600000).toISOString();
 const data = result => {
   assert.ifError(result.error);
@@ -61,8 +62,8 @@ async function bankFixture({ service, client }, reader, status, project, { expir
     status, consent_expires_at: hours(expiresIn), last_synced_at: hours(-syncedHoursAgo),
   }).select('id').single());
 
-  const bank = async () => data(await service.from('notifications').select('id,version,severity,occurred_at')
-    .eq('recipient_user_id', reader.id).eq('notification_key', reconnect).single());
+  const bank = async (key = reconnect) => data(await service.from('notifications').select('id,version,severity,occurred_at')
+    .eq('recipient_user_id', reader.id).eq('notification_key', key).single());
   const bankEmail = async notice => data(await service.from('notification_deliveries')
     .select('id,status,attempts,provider_id,notification_version,email_consent_id,idempotency_key')
     .eq('notification_id', notice.id).eq('channel', 'email').single());
@@ -84,7 +85,7 @@ async function bankFixture({ service, client }, reader, status, project, { expir
   };
   const refresh = async () => data(await service.rpc('refresh_connection_notifications', scope));
   const sent = [];
-  async function dispatch(beforeClaim) {
+  async function dispatch(beforeClaim, { loseReply = false } = {}) {
     const admin = {
       from: service.from.bind(service), rpc: service.rpc.bind(service),
       auth: { admin: { async getUserById(id) {
@@ -101,6 +102,7 @@ async function bankFixture({ service, client }, reader, status, project, { expir
         const body = JSON.parse(request.body);
         assert.equal(body.to, reader.email);
         sent.push({ key: new Headers(request.headers).get('idempotency-key'), text: body.text });
+        if (loseReply) throw new Error('Fixture lost the provider response');
         return Response.json({ id: randomUUID() });
       },
     });
@@ -117,6 +119,17 @@ async function bankFixture({ service, client }, reader, status, project, { expir
     ...scope, p_key: reconnect, p_severity: severity,
   }));
 
+  async function queueFamily() {
+    data(await service.from('notification_preferences').upsert({
+      user_id: reader.id, notification_kind: 'family-membership', email_enabled: true,
+    }));
+    return data(await service.from('notifications').insert({
+      household_id: householdId, recipient_user_id: reader.id, notification_key: 'fixture:' + randomUUID(),
+      notification_kind: 'family-membership', notification_class: 'event', severity: 'info', icon: 'people',
+      title: 'Fixture', message: 'Fixture', action_label: 'Open', href: '/family',
+    }).select('id,version').single());
+  }
+
   async function readAndSnooze() {
     const read = await readBankAlert('warning');
     assert.equal(read.connection_read_severity, 'warning');
@@ -128,14 +141,15 @@ async function bankFixture({ service, client }, reader, status, project, { expir
   }
 
   return { bank, bankEmail, refresh, consent, choice, state, setStatus, readAndSnooze,
-    activate, claimPush, enqueuePush, pushRows, dispatch, sent, enableWeekly, readBankAlert, item, providerItem, householdId };
+    activate, claimPush, enqueuePush, pushRows, dispatch, sent, enableWeekly, readBankAlert, item, providerItem,
+    householdId, queueFamily };
 }
 
 // One migrated fixture, with different readers and therefore independent frequency allowances.
 test('bank alert changes stay current through optional mail and native push handoff', {
   skip: process.env.MINTEA_LOCAL_LEDGER_QA !== '1', timeout: 120_000,
 }, async (t) => {
-  await withLedgerFixture(async fixture => {
+  await withNotificationMailFixture(async fixture => {
     const { readers, service } = fixture;
     const project = randomUUID();
     data(await service.from('native_push_projects').insert({ id: project, enabled: true }));
@@ -268,6 +282,107 @@ test('bank alert changes stay current through optional mail and native push hand
   }, t.signal, { serviceAccess: true, fixtureSql });
 });
 
+test('fresh bank warnings take an eligible optional slot without delaying higher-ranked mail', {
+  skip: process.env.MINTEA_LOCAL_LEDGER_QA !== '1', timeout: 120_000,
+}, async (t) => {
+  await withNotificationMailFixture(async fixture => {
+    const { readers, service, client } = fixture;
+    const project = randomUUID();
+    const healthy = { expiresIn: 28 * 24 };
+    const changeItem = (view, fields) => service.from('plaid_items').update(fields).eq('id', view.item).then(data);
+    const ageReceipt = async (view, notice) => {
+      const email = await view.bankEmail(notice);
+      data(await service.rpc('fixture_age_bank_mail', { p_delivery: email.id }));
+    };
+
+    await t.test('new reconnect warning wins, but a later snoozed escalation does not', async () => {
+      const view = await bankFixture(fixture, readers.owner, 'good', project, healthy);
+      const family = await view.queueFamily();
+      await view.dispatch(() => changeItem(view, { consent_expires_at: hours(48) }));
+      assert.deepEqual(view.sent, []);
+      assert.equal((await view.bankEmail(family)).attempts, 0);
+      const warning = await view.bank();
+      assert.equal(warning.severity, 'warning');
+      await view.dispatch();
+      assert.deepEqual(view.sent.map(({ key }) => key), [emailKey(warning)]);
+      await ageReceipt(view, warning);
+
+      const snoozedUntil = await view.readAndSnooze();
+      const nextFamily = await view.queueFamily();
+      await view.dispatch(() => view.setStatus('login_required'));
+      assert.deepEqual(view.sent.map(({ key }) => key), [emailKey(warning), emailKey(nextFamily)]);
+      await view.refresh();
+      const critical = await view.bank();
+      assert.equal(critical.severity, 'critical');
+      assert.equal((await view.state()).dismissed_until, snoozedUntil);
+      assert.equal((await view.bankEmail(critical)).attempts, 0);
+    });
+
+    await t.test('a newly stale connection wins without a read or dismissal blocking later mail', async () => {
+      const reader = readers.member;
+      const view = await bankFixture(fixture, reader, 'good', project, healthy);
+      const family = await view.queueFamily();
+      await view.dispatch(() => changeItem(view, { last_synced_at: hours(-121) }));
+      assert.deepEqual(view.sent, []);
+      assert.equal((await view.bankEmail(family)).attempts, 0);
+      const warning = await view.bank(stale);
+      assert.equal(warning.severity, 'warning');
+      await view.dispatch();
+      assert.deepEqual(view.sent.map(({ key }) => key), [emailKey(warning)]);
+      await ageReceipt(view, warning);
+
+      const read = data(await client(reader).rpc('mark_connection_notification_read', {
+        p_user_id: reader.id, p_household_id: view.householdId, p_key: stale, p_severity: 'warning',
+      }));
+      assert.ok(read.read_at);
+      const nextFamily = await view.queueFamily();
+      await view.dispatch();
+      assert.deepEqual(view.sent.map(({ key }) => key), [emailKey(warning), emailKey(nextFamily)]);
+      await ageReceipt(view, nextFamily);
+
+      await changeItem(view, { consent_expires_at: hours(48) });
+      await view.refresh();
+      const dismissed = await view.bank();
+      data(await service.from('notification_states').upsert({
+        user_id: reader.id, household_id: view.householdId, notification_key: reconnect, dismissed_at: hours(0),
+      }));
+      await view.dispatch();
+      assert.equal((await view.bankEmail(dismissed)).status, 'suppressed');
+      const finalFamily = await view.queueFamily();
+      await view.dispatch(() => view.setStatus('login_required'));
+      assert.deepEqual(view.sent.map(({ key }) => key), [emailKey(warning), emailKey(nextFamily), emailKey(finalFamily)]);
+    });
+
+    await t.test('a new noncritical warning does not defer the weekly review', async () => {
+      const view = await bankFixture(fixture, readers.newcomer, 'good', project, healthy);
+      await view.enableWeekly();
+      await view.dispatch(() => changeItem(view, { consent_expires_at: hours(48) }));
+      assert.equal(view.sent.length, 1);
+      assert.match(view.sent[0].text, /Open weekly review/i);
+    });
+
+    await t.test('an exact retry keeps its priority and an unopted bank warning cannot take a slot', async () => {
+      const view = await bankFixture(fixture, readers.outsider, 'good', project, healthy);
+      const family = await view.queueFamily();
+      assert.equal((await view.dispatch(undefined, { loseReply: true })).failed, 1);
+      const failed = await view.bankEmail(family);
+      assert.equal(failed.status, 'failed');
+      data(await service.from('notification_deliveries').update({ available_at: hours(-1) }).eq('id', failed.id));
+      await view.dispatch(() => view.setStatus('login_required'));
+      assert.equal((await view.bankEmail(family)).status, 'sent');
+      assert.deepEqual(view.sent.map(({ key }) => key), [emailKey(family), emailKey(family)]);
+      await ageReceipt(view, family);
+
+      await view.setStatus('good');
+      await view.choice(false);
+      const nextFamily = await view.queueFamily();
+      await view.dispatch(() => changeItem(view, { last_synced_at: hours(-121) }));
+      assert.equal((await view.bankEmail(nextFamily)).status, 'sent');
+      assert.deepEqual(view.sent.map(({ key }) => key), [emailKey(family), emailKey(family), emailKey(nextFamily)]);
+    });
+  }, t.signal, { serviceAccess: true, fixtureSql });
+});
+
 async function permissionFixture(fixture, reader, project, syncedHoursAgo) {
   const { service, client } = fixture;
   const view = await bankFixture(fixture, reader, 'good', project, { expiresIn: 28 * 24, syncedHoursAgo });
@@ -298,7 +413,7 @@ async function permissionFixture(fixture, reader, project, syncedHoursAgo) {
 test('Plaid permission changes agree across the bank Inbox, mail and push', {
   skip: process.env.MINTEA_LOCAL_LEDGER_QA !== '1', timeout: 120_000,
 }, async (t) => {
-  await withLedgerFixture(async fixture => {
+  await withNotificationMailFixture(async fixture => {
     const { readers, service } = fixture;
     const project = randomUUID();
     data(await service.from('native_push_projects').insert({ id: project, enabled: true }));

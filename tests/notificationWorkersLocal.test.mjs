@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
+import { withNotificationMailFixture } from './support/notificationMailCapacity.mjs';
 import { withLedgerEdgeWorker } from './support/ledgerEdgeWorker.mjs';
 
 const data = result => {
@@ -17,15 +17,36 @@ const fixtureSql = `
       last_at = last_at - interval '3 days';
   end
   $$;
-  revoke all on function public.fixture_late_feedback(uuid) from public, anon, authenticated;
-  grant execute on function public.fixture_late_feedback(uuid) to service_role;`;
+  create function public.fixture_mail_outcome(p_reference text) returns jsonb
+  language sql stable security definer set search_path = '' as $$
+    select jsonb_build_object('provider_id', h.provider_id, 'outcome', h.provider_outcome, 'at', h.provider_outcome_at)
+      from mintea_mail.handoffs h where h.feedback_reference = p_reference;
+  $$;
+  create function public.fixture_age_mail_outcome(p_reference text, p_days integer, p_retain_sent boolean default false) returns void
+  language plpgsql security definer set search_path = '' as $$
+  begin
+    update mintea_mail.handoffs set first_at = statement_timestamp() - make_interval(days => p_days),
+      last_at = statement_timestamp() - make_interval(days => p_days) where feedback_reference = p_reference;
+    if p_retain_sent then
+      update public.notification_deliveries d set status = 'sent', provider_id = h.provider_id::text, sent_at = h.last_at
+        from mintea_mail.handoffs h where h.feedback_reference = p_reference
+          and d.id = h.delivery_id and d.notification_version = h.version and d.recipient_user_id = h.recipient_id;
+    end if;
+  end
+  $$;
+  revoke all on function public.fixture_late_feedback(uuid), public.fixture_mail_outcome(text),
+    public.fixture_age_mail_outcome(text,integer,boolean) from public, anon, authenticated;
+  grant execute on function public.fixture_late_feedback(uuid), public.fixture_mail_outcome(text),
+    public.fixture_age_mail_outcome(text,integer,boolean) to service_role;`;
 
 // Real dispatch, signed callback and one-click routes. All network calls
 // terminate on loopback and every provider POST loses its response.
-test('signed callbacks recover both lost sends after opt-out and an address change without suppressing unrelated mail', {
+const workerLocal = {
   skip: process.env.MINTEA_LOCAL_MAIL_WORKERS !== '1', timeout: 120_000,
-}, async ({ signal }) => {
-  await withLedgerFixture(async ({ readers, edge, service, client }) => {
+};
+
+async function withLostNotificationMail(signal, run) {
+  await withNotificationMailFixture(async ({ readers, edge, service, client }) => {
     const { owner, member } = readers;
     const { household_id } = data(await service.from('profiles').select('household_id').eq('id', owner.id).single());
     data(await client(owner).rpc('update_family_member_role', { p_user_id: member.id, p_role: 'owner' }));
@@ -96,15 +117,15 @@ test('signed callbacks recover both lost sends after opt-out and an address chan
         method: 'POST', signal, body: new URLSearchParams({ 'List-Unsubscribe': 'One-Click' }),
       })).status, 204);
       assert.equal(await optedIn(), false);
-      data(await service.rpc('fixture_late_feedback', { p_member: member.id }));
-
-      const feedback = async (email, { to = email.to, id = email.provider, tag = email.tags[0].value, tamper = false } = {}) => {
+      const feedback = async (email, { to = email.to, id = email.provider, tag = email.tags[0].value, tamper = false,
+        type = email === alert ? 'email.bounced' : 'email.complained', occurredAt = new Date().toISOString(),
+      } = {}) => {
         const eventId = 'msg_' + randomUUID();
         const timestamp = Math.floor(Date.now() / 1000);
-        const bounce = email === alert;
         const body = JSON.stringify({
-          type: bounce ? 'email.bounced' : 'email.complained',
-          data: { email_id: id, to: [to], tags: { mintea_delivery: tag }, ...(bounce ? { bounce: { type: 'Permanent' } } : {}) },
+          type, created_at: occurredAt,
+          data: { email_id: id, to: [to], ...(tag === null ? {} : { tags: { mintea_delivery: tag } }),
+            ...(type === 'email.bounced' ? { bounce: { type: 'Permanent' } } : {}) },
         });
         const signature = createHmac('sha256', signing).update(eventId + '.' + timestamp + '.' + body).digest('base64');
         const response = await fetch(address + 'notification-email-feedback', {
@@ -117,29 +138,96 @@ test('signed callbacks recover both lost sends after opt-out and an address chan
         return response.status;
       };
       const suppressed = () => service.from('notification_email_suppressions').select('email,reason').order('email').then(data);
-      assert.equal(await feedback(security, { tamper: true }), 401);
-      assert.equal(await feedback(security, { to: 'replacement@example.test' }), 200);
-      assert.equal(await feedback(alert, { tag: security.tags[0].value }), 200);
-      assert.equal(await feedback(security, { tag: 'f'.repeat(64) }), 200);
-      assert.deepEqual(await suppressed(), []);
-
-      assert.equal(await feedback(security), 200);
-      assert.equal(await feedback(alert, { id: security.provider }), 200);
-      assert.deepEqual(await suppressed(), [{ email: member.email, reason: 'complaint' }]);
-      assert.equal(await feedback(alert), 200);
-      assert.deepEqual(await suppressed(), [
-        { email: member.email, reason: 'complaint' }, { email: owner.email, reason: 'hard-bounce' },
-      ]);
-      assert.equal(data(await service.from('notification_deliveries').select('status')
-        .eq('recipient_user_id', owner.id).single()).status, 'suppressed');
-      data(await service.from('notification_email_suppressions').delete().in('email', [owner.email, member.email]));
-      assert.equal(await feedback(security), 200);
-      assert.equal(await feedback(alert), 200);
-      assert.equal(await feedback(alert, { id: randomUUID() }), 200);
-      assert.deepEqual(await suppressed(), [], 'duplicate or conflicting callbacks must preserve manual clearance');
+      const receipt = email => service.rpc('fixture_mail_outcome', { p_reference: email.tags[0].value }).then(data);
+      const age = (email, days, retainSent = false) => service.rpc('fixture_age_mail_outcome', {
+        p_reference: email.tags[0].value, p_days: days, p_retain_sent: retainSent,
+      }).then(data);
+      await run({ security, alert, owner, member, service, client, feedback, suppressed, receipt, age });
       assert.equal((await (await post('notification-dispatch/access')).json()).attempted, 0);
       assert.equal((await (await post('notification-dispatch')).json()).attempted, 0);
       assert.equal(sent.length, 2);
     });
   }, signal, { serviceAccess: true, edgeAccess: true, fixtureSql });
+}
+
+test('signed callbacks recover both lost sends after opt-out and an address change without suppressing unrelated mail', workerLocal, async ({ signal }) => {
+  await withLostNotificationMail(signal, async ({ security, alert, owner, member, service, feedback, suppressed }) => {
+    data(await service.rpc('fixture_late_feedback', { p_member: member.id }));
+    assert.equal(await feedback(security, { tamper: true }), 401);
+    assert.equal(await feedback(security, { to: 'replacement@example.test' }), 200);
+    assert.equal(await feedback(alert, { tag: security.tags[0].value }), 200);
+    assert.equal(await feedback(security, { tag: 'f'.repeat(64) }), 200);
+    assert.deepEqual(await suppressed(), []);
+
+    assert.equal(await feedback(security), 200);
+    assert.equal(await feedback(alert, { id: security.provider }), 200);
+    assert.deepEqual(await suppressed(), [{ email: member.email, reason: 'complaint' }]);
+    assert.equal(await feedback(alert), 200);
+    assert.deepEqual(await suppressed(), [
+      { email: member.email, reason: 'complaint' }, { email: owner.email, reason: 'hard-bounce' },
+    ]);
+    assert.equal(data(await service.from('notification_deliveries').select('status')
+      .eq('recipient_user_id', owner.id).single()).status, 'suppressed');
+    data(await service.from('notification_email_suppressions').delete().in('email', [owner.email, member.email]));
+    assert.equal(await feedback(security), 200);
+    assert.equal(await feedback(alert), 200);
+    assert.equal(await feedback(alert, { id: randomUUID() }), 200);
+    assert.deepEqual(await suppressed(), [], 'duplicate or conflicting callbacks must preserve manual clearance');
+  });
+});
+
+test('signed outcomes recover lost sends and retain only bounded evidence of the original delivery', workerLocal, async ({ signal }) => {
+  await withLostNotificationMail(signal, async ({ security, alert, owner, member, service, client, feedback, suppressed, receipt, age }) => {
+    const blank = { provider_id: null, outcome: null, at: null };
+    const moment = Date.now();
+    const timeAt = offset => new Date(moment + offset).toISOString();
+    const failure = { type: 'email.failed', occurredAt: timeAt(0) };
+    assert.equal((await client(owner).rpc('record_notification_email_outcome', {
+      p_provider_id: alert.provider, p_email: alert.to, p_outcome: 'failed', p_occurred_at: timeAt(0), p_reference: alert.tags[0].value,
+    })).error?.code, '42501');
+    assert.equal(await feedback(security, { ...failure, tag: null }), 503, 'an early untagged event must wait for acceptance');
+    assert.deepEqual(await receipt(security), blank);
+    await age(security, 45);
+    assert.equal(await feedback(security, failure), 200);
+    assert.deepEqual(await receipt(security), blank, 'even the exact tag cannot bind a receipt after 45 days');
+    await age(security, 0);
+    data(await service.rpc('fixture_late_feedback', { p_member: member.id }));
+
+    const delay = { type: 'email.delivery_delayed', occurredAt: timeAt(-1000) };
+    assert.equal(await feedback(security, { ...delay, to: 'replacement@example.test' }), 200);
+    assert.equal(await feedback(security, { ...delay, tag: alert.tags[0].value }), 200);
+    assert.deepEqual(await receipt(security), blank);
+    assert.equal(await feedback(security, delay), 200);
+    assert.equal((await receipt(security)).provider_id, security.provider, 'the original tagged provider can recover lost acceptance');
+    assert.equal((await receipt(security)).outcome, 'delayed');
+    assert.equal(await feedback(security, { ...failure, tag: null }), 200);
+    const failed = await receipt(security);
+    assert.equal(failed.outcome, 'failed', 'acceptance evidence does not mask a later delivery failure');
+    assert.equal(new Date(failed.at).toISOString(), timeAt(0));
+    assert.equal(await feedback(security, failure), 200);
+    assert.equal(await feedback(security, { ...delay, occurredAt: timeAt(500) }), 200);
+    assert.equal(await feedback(security, { type: 'email.delivered', occurredAt: timeAt(-1000) }), 200);
+    assert.equal(await feedback(security, { type: 'email.delivered', occurredAt: timeAt(0) }), 200);
+    assert.deepEqual(await receipt(security), failed, 'replay, stale delivery and delay cannot erase terminal evidence');
+
+    const held = { type: 'email.suppressed', occurredAt: timeAt(0) };
+    assert.equal(await feedback(alert, { ...held, id: security.provider }), 200);
+    assert.deepEqual(await receipt(alert), blank);
+    assert.equal(await feedback(alert, held), 200);
+    assert.equal((await receipt(alert)).provider_id, alert.provider);
+    assert.equal((await receipt(alert)).outcome, 'suppressed');
+    assert.equal(await feedback(alert, { type: 'email.delivered', occurredAt: timeAt(500) }), 200);
+    assert.equal((await receipt(alert)).outcome, 'delivered', 'a newer authenticated terminal outcome can correct the record');
+    assert.deepEqual(await suppressed(), [], 'delivery outcomes never block future mail to the address');
+    assert.equal(data(await service.from('notification_deliveries').select('status')
+      .eq('recipient_user_id', owner.id).single()).status, 'suppressed', 'late acceptance leaves optional opt-out in place');
+
+    await age(alert, 90, true);
+    assert.equal(await feedback(alert, { ...held, occurredAt: timeAt(1000) }), 200);
+    assert.equal((await receipt(alert)).outcome, 'delivered', 'old receipts cannot accept new outcome metadata');
+    data(await service.rpc('prune_notification_email_history'));
+    assert.deepEqual(await receipt(alert), { ...blank, provider_id: alert.provider }, 'pruning preserves the original protected correlation');
+    assert.equal(await feedback(alert, held), 200);
+    assert.deepEqual(await receipt(alert), { ...blank, provider_id: alert.provider }, 'a callback cannot restore expired metadata');
+  });
 });

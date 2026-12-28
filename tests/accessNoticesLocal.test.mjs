@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import test from 'node:test';
-import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
+import { withNotificationMailFixture } from './support/notificationMailCapacity.mjs';
 import { dispatchAccessNotices } from '../supabase/functions/notification-dispatch/access.ts';
 import { dispatchRecipient } from '../supabase/functions/notification-dispatch/delivery.ts';
 
@@ -46,7 +46,7 @@ const fixtureSql = `
     public.fixture_access_state(uuid), public.fixture_access_has_handoff(uuid) to service_role;
 `;
 
-const runFixture = (run, signal) => withLedgerFixture(run, signal, { serviceAccess: true, fixtureSql });
+const runFixture = (run, signal) => withNotificationMailFixture(run, signal, { serviceAccess: true, fixtureSql });
 const authResponse = (id, email) => ({ data: { user: { id, email, email_confirmed_at: new Date().toISOString() } }, error: null });
 const result = (counts = {}) => ({ attempted: 0, sent: 0, skipped: 0, held: 0, failed: 0, uncertain: 0, ...counts });
 

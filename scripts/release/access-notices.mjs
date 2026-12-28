@@ -8,6 +8,9 @@ const groupingApplied = `exists (select 1 from supabase_migrations.schema_migrat
 const addressRelease = '20261228076000';
 const addressMigration = addressRelease + '_recheck_family_notice_address.sql';
 const addressApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${addressRelease}')`;
+const capacityRelease = '20261228081000';
+const capacityMigration = capacityRelease + '_protect_product_email_capacity.sql';
+const capacityApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${capacityRelease}')`;
 const functions = [
   ['mintea_mail', 'queue_access', 'uuid,uuid,uuid,text,text', 'p_household,p_recipient,p_membership,p_kind,p_message', 'void', false],
   ['mintea_mail', 'observe_role_change', '', '', 'trigger', false],
@@ -29,7 +32,9 @@ export function accessNoticeGuard(migrationDigest) {
       ? `case when ${groupingApplied} then '${migrationDigest(groupingMigration, name, schema)}' else ${original} end`
       : name === 'begin_access_notice_handoff'
         ? `case when ${addressApplied} then '${migrationDigest(addressMigration, name, schema)}' else ${original} end`
-        : original;
+        : name === 'prune_notification_email_history' || name === 'access_notice_page'
+          ? `case when ${capacityApplied} then '${migrationDigest(capacityMigration, name, schema)}' else ${original} end`
+          : original;
     return `('${schema}.${name}(${args})','${names}','${result}'::regtype,${worker},${name !== 'queue_access'},${digest})`;
   }).join(',\n        ');
   return `

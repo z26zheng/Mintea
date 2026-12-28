@@ -1,10 +1,11 @@
+import { requestWithin, REQUEST_TIMEOUT_MS } from './deadline.ts';
 import { notificationDeliveryReference, prepareEmail, type EmailConfig } from '../_shared/email.ts';
 import { emailOrigin } from '../_shared/emailOrigin.ts';
 import { accessNoticeEmail, type AccessNoticeKind } from '../_shared/emailTemplates.ts';
 import type { SupabaseClient } from '../_shared/supabase.ts';
+import { claimRetryAfterSeconds, pauseProvider, providerRetryAfterSeconds } from './throttle.ts';
 
 const PAGE_SIZE = 5;
-const REQUEST_TIMEOUT_MS = 4_000;
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const isUuid = (value: unknown): value is string => typeof value === 'string' && UUID.test(value);
 
@@ -23,19 +24,6 @@ function isAccessNotice(row: unknown): row is AccessNotice {
     && (notice.kind === 'role' || notice.kind === 'shared-reader')
     && typeof notice.attempts === 'number' && Number.isInteger(notice.attempts)
     && notice.attempts >= 0 && notice.attempts < 5;
-}
-
-async function requestWithin<T>(start: () => PromiseLike<T>, timeoutMs: number): Promise<T | null> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([start(), new Promise<null>(resolve => {
-      timer = setTimeout(resolve, timeoutMs, null);
-    })]);
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 async function confirmedEmail(admin: SupabaseClient, recipient: string, timeoutMs: number) {
@@ -59,13 +47,16 @@ export async function dispatchAccessNotices(
 ) {
   if (config.deliveryMode !== 'send') throw new Error('Access email dispatch is paused');
   const appUrl = emailOrigin(env('MINTEA_APP_URL'));
-  const { data: page, error } = await admin.rpc('access_notice_page');
-  if (error || !Array.isArray(page) || page.length > PAGE_SIZE || !page.every(isAccessNotice)
+  const lookup = await requestWithin(() => admin.rpc('access_notice_page'), requestTimeoutMs);
+  const result = { attempted: 0, sent: 0, skipped: 0, held: 0, failed: 0, uncertain: 0 };
+  const pageRetry = claimRetryAfterSeconds(lookup?.error);
+  if (pageRetry !== undefined) return { ...result, deferred: 1, retryAfterSeconds: pageRetry };
+  const page = lookup?.data;
+  if (lookup?.error || !Array.isArray(page) || page.length > PAGE_SIZE || !page.every(isAccessNotice)
     || new Set(page.map(({ id }) => id.toLowerCase())).size !== page.length) {
     throw new Error('Could not load pending access notices');
   }
 
-  const result = { attempted: 0, sent: 0, skipped: 0, held: 0, failed: 0, uncertain: 0 };
   for (const notice of page) {
     const email = await confirmedEmail(admin, notice.recipient_id, requestTimeoutMs);
     const prepared = email ? await prepareEmail({
@@ -82,6 +73,8 @@ export async function dispatchAccessNotices(
       p_email: email,
       p_payload_digest: prepared?.payloadDigest ?? null,
     }), requestTimeoutMs);
+    const claimRetry = claimRetryAfterSeconds(claim?.error);
+    if (claimRetry !== undefined) return { ...result, deferred: 1, retryAfterSeconds: claimRetry };
     // The database may have committed even when its reply was lost. Only an
     // explicit authorization can start a provider request.
     if (!claim || claim.error) {
@@ -100,26 +93,34 @@ export async function dispatchAccessNotices(
 
     result.attempted++;
     let providerId: string | null;
+    let retryAfterSeconds: number | undefined;
     try {
       const { id } = await prepared.send();
       if (!isUuid(id)) throw new Error('Invalid access notice receipt');
       providerId = id;
-    } catch {
+    } catch (error) {
       providerId = null;
+      retryAfterSeconds = providerRetryAfterSeconds(error);
     }
+    const pause = retryAfterSeconds === undefined ? null : pauseProvider(admin, retryAfterSeconds, requestTimeoutMs);
 
     // An uncertain receipt write must never trigger a second send or a
     // failure write. A later claim can enforce the original handoff policy.
     const finish = await requestWithin(() => admin.rpc('finish_access_notice_handoff', {
       ...attempt, p_provider_id: providerId,
     }), requestTimeoutMs);
-    if (finish?.error || finish?.data !== true) {
-      result.uncertain++;
-    } else if (providerId) {
+    const finished = !finish?.error && finish?.data === true;
+    if (finished && providerId) {
       result.sent++;
-    } else {
+    } else if (finished) {
       result.failed++;
     }
+    if (retryAfterSeconds !== undefined) {
+      const pauseRecorded = await pause;
+      if (!finished || !pauseRecorded) result.uncertain++;
+      return { ...result, rateLimited: 1, retryAfterSeconds };
+    }
+    if (!finished) result.uncertain++;
   }
   return result;
 }

@@ -22,8 +22,8 @@ import { manualCaptureSkipApplied, manualRuleGuard, manualRulesApplied, withManu
 import { migrationDigest } from './release/migration-digest.mjs';
 import { checkMigrationHistory, pushMigrations } from './release/migration-history.mjs';
 import { plaidExchangeGuard, plaidPilotGuard } from './release/plaid-exchange.mjs';
-import { monthlyConsentRelease, plaidPermissionRelease } from './release/privacy-guards.mjs';
-import { notificationEmailGuard } from './release/notification-email.mjs';
+import { monthlyConsentRelease, plaidCutoverRelease } from './release/privacy-guards.mjs';
+import { capacityRelease, notificationEmailGuard } from './release/notification-email.mjs';
 import { receiptBudgetGuard } from './release/receipt-budget.mjs';
 import { registrationBudgetGuard } from './release/registration-budget.mjs';
 import { serviceConsentGuard } from './release/service-consent.mjs';
@@ -2015,17 +2015,22 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
     invalidateRevision(run);
   }
   const exchange = state.upgraded && !state.exchange_fenced;
-  // Old webhooks acknowledge permission changes without acting on them.
+  // Finish any unscoped reads before holding legacy production connections.
+  // Pre-reconciliation webhooks could acknowledge a withdrawal without recording it.
   // Drain bank readers and the authorization flow together. A pre-consent
   // property worker may still have a reservation under a legacy timestamp.
-  const bankPermissions = state.populated && state.plan.latest < plaidPermissionRelease;
+  const bankPermissions = state.populated && state.plan.latest < plaidCutoverRelease;
   const currentBalances = (drainLegacy || bankPermissions) && state.plan.latest >= connectBalanceRelease;
   const propertyEstimates = state.populated && state.plan.latest < monthlyConsentRelease;
+  // Let already authorized requests finish before the shared usage snapshot.
+  // Both optional and essential Family notices use this same worker.
+  const mailCapacity = state.populated && state.plan.latest < capacityRelease;
   const pausedWorkers = [...new Set([
     ...(drainLegacy ? legacyFunctions : exchange ? bankCutoverFunctions : []),
     ...(bankPermissions ? ['plaid-link-token', 'plaid-exchange', 'plaid-sync', 'plaid-webhook'] : []),
     ...(currentBalances ? ['connect-balance'] : []),
     ...(propertyEstimates ? ['property-value'] : []),
+    ...(mailCapacity ? ['notification-dispatch'] : []),
   ])];
   if (pausedWorkers.length > 0) {
     await checkMain();

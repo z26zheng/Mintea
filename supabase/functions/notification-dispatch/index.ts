@@ -3,44 +3,20 @@ import { requireCaller, serviceClient } from '../_shared/supabase.ts';
 import { dispatchAccessNotices } from './access.ts';
 import { createNotificationDispatchHandler, isScheduler } from './handler.ts';
 import { dispatchRecipient } from './delivery.ts';
+import { dispatchScheduledOptionalNotices } from './scheduler.ts';
 
-const SCHEDULE_PAGE_SIZE = 5;
 const USER_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 Deno.serve(createNotificationDispatchHandler(async (req, config) => {
   if (!isScheduler(req)) return json(await dispatchRecipient(await requireCaller(req), config));
 
-  const body = await readJson<{ afterUserId?: string }>(req);
+  const body = await readJson<{ afterUserId?: string | null }>(req);
   const cursor = body?.afterUserId;
-  if (cursor !== undefined && (typeof cursor !== 'string' || !USER_ID.test(cursor))) {
+  if (cursor != null && (typeof cursor !== 'string' || !USER_ID.test(cursor))) {
     throw new HttpError(400, 'Invalid dispatch cursor');
   }
 
-  const admin = serviceClient();
-  const { data: scopes, error } = await admin.rpc('notification_dispatch_recipients', {
-    p_after_user_id: cursor ?? null,
-    p_limit: SCHEDULE_PAGE_SIZE + 1,
-  });
-  if (error || !scopes) throw new Error('Could not load notification recipients');
-
-  const page = (scopes as { user_id: string; household_id: string }[]).slice(0, SCHEDULE_PAGE_SIZE);
-  const result = { attempted: 0, sent: 0, suppressed: 0, failed: 0, failedRecipients: 0 };
-  const dispatched = await Promise.allSettled(page.map(({ user_id, household_id }) =>
-    dispatchRecipient({ admin, userId: user_id, householdId: household_id }, config)));
-  for (const item of dispatched) {
-    if (item.status === 'rejected') {
-      result.failedRecipients += 1;
-      continue;
-    }
-    result.attempted += item.value.attempted;
-    result.sent += item.value.sent;
-    result.suppressed += item.value.suppressed;
-    result.failed += item.value.failed;
-  }
-  return json({
-    ...result,
-    nextCursor: scopes.length > SCHEDULE_PAGE_SIZE ? page.at(-1)?.user_id : null,
-  });
+  return json(await dispatchScheduledOptionalNotices(serviceClient(), config, cursor ?? null));
 }, {
   dispatchAccess: async (_req, config) => json(await dispatchAccessNotices(serviceClient(), config)),
 }));

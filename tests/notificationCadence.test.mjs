@@ -3,10 +3,16 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { asUser, home, member, owner, rows, scenario } from './support/household.mjs';
+import { notificationMailCapacitySql } from './support/notificationMailCapacity.mjs';
 
 const digest = n => n.toString(16).padStart(64, '0');
 const addresses = { [owner]: 'owner@example.test', [member]: 'member@example.test' };
 const migration = '20261228063000';
+
+const mailScenario = run => scenario(async db => {
+  await db.exec(notificationMailCapacitySql);
+  await run(db);
+});
 
 async function optIn(db) {
   await db.query(`insert into public.notification_preferences (user_id, notification_kind, email_enabled)
@@ -38,7 +44,7 @@ const unsubscribe = async (db, token) =>
 const stop = (db, token) => asWorker(db, () => unsubscribe(db, token));
 
 test('quiet hours require a current login and preserve an earlier unsubscribe even when a draft was already open', () =>
-  scenario(async db => {
+  mailScenario(async db => {
     const session = randomUUID();
     const setLogin = (id, aal = 'aal1') => db.query("select set_config('request.jwt.claims', $1, false)",
       [JSON.stringify({ session_id: id, aal })]);
@@ -120,6 +126,7 @@ test('the mail health report detects rolling breaches without exporting readers,
       [randomUUID(), 'pending@example.test']);
     assert.deepEqual(await report(), bounded, 'An unconfirmed signup consumes one previously counted slot');
     await db.exec('update mintea_registration.policy set lifetime_limit = 0');
+    await db.exec(notificationMailCapacitySql);
     const first = await prepare(db);
     assert.equal(await reserve(db, first, digest(1)), 'ready');
     await db.query("update public.notification_deliveries set attempts = 2 where id = $1", [first]);
@@ -150,12 +157,20 @@ test('the mail health report detects rolling breaches without exporting readers,
       [job.id, member, home, addresses[member], digest(20)]);
     const before = await report();
     assert.deepEqual(before, {
+      capacity_approved: 1, capacity_expired: 0, provider_pause_seconds: 0, product_ceiling_per_second: 100,
+      product_attempts_24h: 7, product_attempts_31d: 7, optional_attempts_24h: 6, optional_attempts_31d: 6,
+      product_remaining_24h: 9993, product_remaining_31d: 49993,
+      optional_remaining_24h: 8994, optional_remaining_31d: 48994,
       optional_people_opted_in: 1, optional_first_handoff_ceiling_24h: 4,
       optional_first_handoff_ceiling_31d: 60,
       optional_first_handoffs_24h: 2, optional_first_handoffs_168h: 4, access_first_handoffs_168h: 1,
       optional_24h_violations_in_168h: 0, optional_168h_violations_in_168h: 0,
       optional_links_used_from_168h: 1, unconfirmed_over_15m_in_168h: 2,
       hard_bounces_168h: 1, complaints_168h: 1, access_held: 0, access_open: 1,
+      access_hard_bounces_168h: 0, access_complaints_168h: 0,
+      provider_delivered_168h: 0, provider_failed_168h: 0, provider_suppressed_168h: 0,
+      optional_delivery_pending_over_15m_in_168h: 0, access_delivery_pending_over_15m_in_168h: 0,
+      access_delivery_failed_or_suppressed_168h: 0,
       oldest_open_access_minutes: 0, optional_failed_rows_168h: 0, optional_limited_rows_168h: 1,
       optional_other_suppressed_rows_168h: 2,
     });
@@ -166,15 +181,46 @@ test('the mail health report detects rolling breaches without exporting readers,
     const after = await report();
     assert.deepEqual(after, { ...before, optional_24h_violations_in_168h: 1,
       optional_168h_violations_in_168h: 1, unconfirmed_over_15m_in_168h: 3 });
+
+    // Exercise the service boundary. Neither request acceptance nor a
+    // delay is a confirmed delivery. These counts cannot identify a reader.
+    const accessId = randomUUID(), optionalId = randomUUID();
+    await asWorker(db, async () => {
+      await db.query('select public.finish_access_notice_handoff($1,$2,1,$3)', [job.id, member, accessId]);
+      await db.query('select public.accept_notification_email_handoff($1,$2,1,1,$3)', [other, member, optionalId]);
+    });
+    await db.query(`update mintea_mail.handoffs set first_at = now() - interval '16 minutes',
+      last_at = now() - interval '16 minutes' where provider_id in ($1,$2)`, [accessId, optionalId]);
+    const next = await report();
+    assert.equal(next.access_open, 0);
+    assert.equal(next.access_delivery_pending_over_15m_in_168h, 1);
+    assert.equal(next.optional_delivery_pending_over_15m_in_168h, 1);
+    const record = (id, outcome) => asWorker(db, () => db.query(
+      "select public.record_notification_email_outcome($1,$2,$3,clock_timestamp(),null)",
+      [id, addresses[member], outcome]));
+    await record(accessId, 'delayed');
+    await record(optionalId, 'delivered');
+    assert.deepEqual(await report(), { ...next, optional_delivery_pending_over_15m_in_168h: 0, provider_delivered_168h: 1 });
+    await record(accessId, 'failed');
+    await record(accessId, 'delayed');
+    const failed = { ...next, optional_delivery_pending_over_15m_in_168h: 0, provider_delivered_168h: 1,
+      access_delivery_pending_over_15m_in_168h: 0, provider_failed_168h: 1, access_delivery_failed_or_suppressed_168h: 1 };
+    assert.deepEqual(await report(), failed);
+    await record(accessId, 'suppressed');
+    const suppressed = { ...failed, provider_failed_168h: 0, provider_suppressed_168h: 1 };
+    assert.deepEqual(await report(), suppressed);
+    await db.query('update mintea_mail.handoffs set bounced_at = now(), complained_at = now() where provider_id = $1', [accessId]);
+    assert.deepEqual(await report(), { ...suppressed, hard_bounces_168h: 2, complaints_168h: 2,
+      access_hard_bounces_168h: 1, access_complaints_168h: 1 });
   }));
 
 test('all alert topics share rolling ceilings per person, never per household or replaceable outbox row', () =>
-  scenario(async db => {
+  mailScenario(async db => {
     await optIn(db);
     const first = await prepare(db);
     assert.equal(await reserve(db, first, digest(1), member), 'suppressed');
     assert.equal(await reserve(db, first, 'invalid'), 'suppressed');
-    assert.equal(await reserve(db, first, digest(1), owner, 1, 'previous@example.test'), 'suppressed');
+    assert.equal(await reserve(db, first, digest(1), owner, 1, 'previous@example.test'), 'lookup');
     assert.equal(await reserve(db, await prepare(db, owner, 25), digest(0)), 'expired');
     assert.equal(await reserve(db, first, digest(1)), 'ready');
     assert.equal(await reserve(db, first, digest(1)), 'suppressed');
@@ -209,7 +255,7 @@ test('all alert topics share rolling ceilings per person, never per household or
   }));
 
 test('quiet hours, handling, version, address, provider suppression and bounded retries precede email delivery', () =>
-  scenario(async db => {
+  mailScenario(async db => {
     await optIn(db);
     const id = await prepare(db);
     await db.query(`update public.notification_preferences set timezone = 'UTC',
@@ -244,7 +290,7 @@ test('quiet hours, handling, version, address, provider suppression and bounded 
   }));
 
 test('one-click unsubscribe is private, bound to the address, preserves later choices and cancels pending alerts', () =>
-  scenario(async db => {
+  mailScenario(async db => {
     await optIn(db);
     const first = await prepare(db);
     for (const role of ['anon','authenticated','service_role']) {
@@ -296,6 +342,7 @@ test('the mail upgrade counts pre-existing uncertain attempts and never reuses t
     await optIn(db);
     const old = await prepare(db);
     await install();
+    await db.exec(notificationMailCapacitySql);
     assert.equal(await reserve(db, old, digest(1)), 'suppressed');
     assert.equal(await reserve(db, await prepare(db), digest(2)), 'limited');
     assert.equal(await reserve(db, await prepare(db, member), digest(3), member), 'ready');
@@ -303,7 +350,7 @@ test('the mail upgrade counts pre-existing uncertain attempts and never reuses t
   }, { deferFrom: migration }));
 
 test('a transaction that began before quiet hours waits without spending an attempt or a slot', () =>
-  scenario(async db => {
+  mailScenario(async db => {
     await optIn(db);
     const id = await prepare(db);
     await db.query("update public.notification_deliveries set status = 'pending', attempts = 0 where id = $1", [id]);
@@ -326,7 +373,7 @@ test('a transaction that began before quiet hours waits without spending an atte
   }));
 
 test('a delayed provider reply for an old version cannot mark the new connection as sent or lose a complaint', () =>
-  scenario(async db => {
+  mailScenario(async db => {
     await optIn(db);
     await db.query(`insert into public.plaid_items
       (household_id,owner_user_id,plaid_item_id,status,plaid_environment)
@@ -355,7 +402,7 @@ test('a delayed provider reply for an old version cannot mark the new connection
   }));
 
 test('feedback requests a retry when the provider ID has not been published yet', () =>
-  scenario(async db => {
+  mailScenario(async db => {
     await optIn(db);
     const delivery = await prepare(db);
     const provider = randomUUID();
@@ -394,7 +441,7 @@ test('feedback requests a retry when the provider ID has not been published yet'
   }));
 
 test('unsubscribe evidence expires while sent versions and recent deleted deliveries retain feedback evidence', () =>
-  scenario(async db => {
+  mailScenario(async db => {
     await optIn(db);
     const accept = (deliveryId, recipient, provider) => asWorker(db, () => rows(db,
       'select public.accept_notification_email_handoff($1,$2,1,1,$3) as accepted', [deliveryId, recipient, provider]));
@@ -438,7 +485,7 @@ test('unsubscribe evidence expires while sent versions and recent deleted delive
   }));
 
 test('the final reservation refuses a lost verification, deleted account or active suspension after address lookup', () =>
-  scenario(async db => {
+  mailScenario(async db => {
     await optIn(db);
     const delivery = await prepare(db);
     for (const change of ['email_confirmed_at = null', 'deleted_at = now()', "banned_until = now() + interval '1 hour'"]) {
@@ -452,7 +499,7 @@ test('the final reservation refuses a lost verification, deleted account or acti
 // These checks deliberately separate a provider POST from an Auth lookup.
 // A late success can only confirm a POST admitted with the original payload.
 test('late positive receipts survive a recovered lease without accepting lookup failures or overriding an earlier receipt', () =>
-  scenario(async db => {
+  mailScenario(async db => {
     await optIn(db);
     const id = await prepare(db);
     const provider = randomUUID();
@@ -496,7 +543,7 @@ test('late positive receipts survive a recovered lease without accepting lookup 
   }));
 
 test('the scheduler can purge bounded batches while all senders are off, leaving current work and inbox history intact', () =>
-  scenario(async db => {
+  mailScenario(async db => {
     await optIn(db);
     const prune = () => rows(db, 'select public.prune_notification_email_history() as maintenance');
     for (const role of ['anon', 'authenticated']) {

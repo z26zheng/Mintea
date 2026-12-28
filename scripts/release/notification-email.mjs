@@ -1,5 +1,7 @@
 // Inspect the deployed authorization boundary without loading a recipient,
 // preference, suppression, provider key or unsubscribe token.
+import { legacyHoldMigration, plaidCutoverRelease } from './privacy-guards.mjs';
+
 const release = '20261228063000';
 const migration = `${release}_limit_optional_notification_email.sql`;
 const applied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${release}')`;
@@ -15,6 +17,22 @@ const reviewApplied = `exists (select 1 from supabase_migrations.schema_migratio
 const priorityRelease = '20261228077000';
 const priorityMigration = priorityRelease + '_recheck_alert_priority.sql';
 const priorityApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${priorityRelease}')`;
+const holdApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${plaidCutoverRelease}')`;
+const recheckRelease = '20261228079000';
+const recheckMigration = recheckRelease + '_recheck_optional_notification_priority.sql';
+const recheckApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${recheckRelease}')`;
+const outcomeRelease = '20261228080000';
+const outcomeMigration = outcomeRelease + '_track_notification_delivery_outcomes.sql';
+const outcomeApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${outcomeRelease}')`;
+export const capacityRelease = '20261228081000';
+const capacityMigration = capacityRelease + '_protect_product_email_capacity.sql';
+const capacityApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${capacityRelease}')`;
+const replacements = new Map([
+  ['notification_connection_conditions', [holdApplied, legacyHoldMigration]],
+  ['reserve', [recheckApplied, recheckMigration]],
+  ['prune_handoffs', [outcomeApplied, outcomeMigration]],
+  ['notification_email_page', [capacityApplied, capacityMigration]],
+]);
 const priorityChanges = new Set(['version_connection_notification', 'reopen_connection_notification',
   'due', 'reserve', 'begin_notification_email_handoff', 'notification_connection_conditions']);
 const readerCalls = new Set(['open_native_push_delivery', 'mark_connection_notification_read', 'acknowledge_weekly_review']);
@@ -57,6 +75,11 @@ const functions = [
     'p_delivery_id,p_recipient_user_id,p_version,p_attempt,p_provider_id', 'boolean', true],
   ['public', 'unsubscribe_notification_email', 'text', 'p_token_digest', 'boolean', true],
   ['public', 'record_notification_email_feedback', 'uuid,text,text', 'p_provider_id,p_email,p_reason', 'text', true],
+  ['public', 'record_notification_email_outcome', 'uuid,text,text,timestamptz,text',
+    'p_provider_id,p_email,p_outcome,p_occurred_at,p_reference', 'text', true, outcomeMigration],
+  ['public', 'pause_notification_email_provider', 'integer', 'p_seconds', 'boolean', true, capacityMigration],
+  ['mintea_mail', 'reserve_capacity', '', '', 'trigger', false, capacityMigration],
+  ['mintea_mail', 'check_capacity', 'boolean,boolean', 'p_access,p_reserve', 'void', false, capacityMigration],
   ['mintea_mail', 'assign_consent', '', '', 'trigger', false],
   ['mintea_mail', 'bind_consent', '', '', 'trigger', false],
   ['mintea_mail', 'due', 'uuid,uuid,timestamptz', 'p_recipient_user_id,p_household_id,p_at', 'jsonb', false],
@@ -75,12 +98,17 @@ const functions = [
 
 export function notificationEmailGuard(migrationDigest) {
   const expected = functions.map(([schema, name, args, names, result, worker, file = migration]) => {
-    const first = file === reviewMigration || file === nativePush ? 'review' : file === priorityMigration ? 'priority'
+    const first = file === capacityMigration ? 'capacity' : file === outcomeMigration ? 'outcome'
+      : file === reviewMigration || file === nativePush ? 'review' : file === priorityMigration ? 'priority'
       : file === coordinationMigration || file === reopen ? 'coordination' : 'initial';
     const original = `'${migrationDigest(file, name, schema)}'`;
-    const digest = priorityChanges.has(name)
+    const prior = priorityChanges.has(name)
       ? `case when ${priorityApplied} then '${migrationDigest(priorityMigration, name, schema)}' else ${original} end`
       : original;
+    const replacement = replacements.get(name);
+    const digest = replacement
+      ? `case when ${replacement[0]} then '${migrationDigest(replacement[1], name, schema)}' else ${prior} end`
+      : prior;
     const definer = schema === 'public' && file !== nativePush && name !== 'native_push_source_status';
     const stable = file === nativePush || file === oldStatus || file === scope || (file === weekly && result !== 'trigger')
       || ['due', 'reader_current', 'review_key', 'native_push_source_status', 'push_source_at'].includes(name)
@@ -94,6 +122,65 @@ export function notificationEmailGuard(migrationDigest) {
     and (split_part(public.mintea_release_version(), '@', 1) < '${coordinationRelease}' or ${coordinationApplied})
     and (split_part(public.mintea_release_version(), '@', 1) < '${reviewRelease}' or ${reviewApplied})
     and (split_part(public.mintea_release_version(), '@', 1) < '${priorityRelease}' or ${priorityApplied})
+    and (split_part(public.mintea_release_version(), '@', 1) < '${plaidCutoverRelease}' or ${holdApplied})
+    and (split_part(public.mintea_release_version(), '@', 1) < '${recheckRelease}' or ${recheckApplied})
+    and (split_part(public.mintea_release_version(), '@', 1) < '${outcomeRelease}' or ${outcomeApplied})
+    and (split_part(public.mintea_release_version(), '@', 1) < '${capacityRelease}' or ${capacityApplied})
+    and (not ${capacityApplied} or (${outcomeApplied}
+      and exists (select 1 from pg_catalog.pg_trigger t
+        where t.tgrelid = to_regclass('mintea_mail.handoffs')
+          and t.tgname = 'mail_reserve_capacity' and t.tgenabled in ('O','A') and not t.tgisinternal
+          and t.tgfoid = to_regprocedure('mintea_mail.reserve_capacity()') and t.tgnargs = 0 and t.tgqual is null
+          and split_part(pg_get_triggerdef(t.oid),' EXECUTE FUNCTION ',1) =
+            $trigger$CREATE TRIGGER mail_reserve_capacity BEFORE INSERT OR UPDATE OF admitted_attempts ON mintea_mail.handoffs FOR EACH ROW$trigger$)
+      and not exists (select 1 from (values
+        ('mintea_mail.send_capacity','PRIMARY KEY (singleton)'),
+        ('mintea_mail.send_counts','PRIMARY KEY (bucket)')
+      ) tables(name,pk) where not exists (
+        select 1 from pg_catalog.pg_class t join pg_catalog.pg_namespace n on n.oid = t.relnamespace
+        where t.oid = to_regclass(tables.name) and t.relkind = 'r' and t.relpersistence = 'p'
+          and t.relrowsecurity and not t.relforcerowsecurity and t.relowner = n.nspowner
+          and not exists (select 1 from pg_catalog.pg_policy where polrelid = t.oid)
+          and not exists (select 1 from pg_catalog.pg_trigger where tgrelid = t.oid and not tgisinternal)
+          and exists (select 1 from pg_catalog.pg_constraint c where c.conrelid = t.oid and c.contype = 'p'
+            and c.convalidated and not c.condeferrable and pg_get_constraintdef(c.oid) = tables.pk)
+          and not exists (select 1 from (values ('anon'),('authenticated'),('service_role')) api(role)
+            where has_table_privilege(api.role,t.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+              or has_any_column_privilege(api.role,t.oid,'SELECT,INSERT,UPDATE,REFERENCES'))))
+      and not exists (select 1 from (values
+        ('send_capacity','singleton','boolean','CHECK (singleton)'),
+        ('send_capacity','approved_until','timestamptz','CHECK (isfinite(approved_until))'),
+        ('send_capacity','product_per_second','integer','CHECK (((product_per_second >= 0) AND (product_per_second <= 100)))'),
+        ('send_capacity','product_24h','integer','CHECK ((product_24h >= 0))'),
+        ('send_capacity','product_31d','integer','CHECK ((product_31d >= product_24h))'),
+        ('send_capacity','optional_24h','integer','CHECK (((optional_24h >= 0) AND (optional_24h <= GREATEST(0, (product_24h - 1)))))'),
+        ('send_capacity','optional_31d','integer','CHECK (((optional_31d >= optional_24h) AND (optional_31d <= GREATEST(0, (product_31d - 1)))))'),
+        ('send_capacity','paused_until','timestamptz','CHECK (isfinite(paused_until))'),
+        ('send_capacity','recent','timestamptz[]','CHECK ((cardinality(recent) <= 100))'),
+        ('send_counts','bucket','timestamptz','CHECK (isfinite(bucket))'),
+        ('send_counts','product','bigint','CHECK ((product >= 0))'),
+        ('send_counts','optional','bigint','CHECK (((optional >= 0) AND (optional <= product)))')
+      ) field(relation,name,type,definition) where not exists (
+        select 1 from pg_catalog.pg_attribute a where a.attrelid = to_regclass('mintea_mail.' || field.relation)
+          and a.attname = field.name and a.atttypid = to_regtype(field.type) and a.attnotnull
+          and not a.attisdropped and not a.atthasdef and a.attnum > 0
+          and exists (select 1 from pg_catalog.pg_constraint c where c.conrelid = a.attrelid
+            and c.contype = 'c' and c.convalidated and pg_get_constraintdef(c.oid) = field.definition)))
+    ))
+    and (not ${outcomeApplied} or (${recheckApplied}
+      and exists (select 1 from pg_catalog.pg_constraint c
+        where c.conrelid = to_regclass('mintea_mail.handoffs') and c.contype = 'c' and c.convalidated
+          and c.conname = 'mail_provider_outcome' and not c.condeferrable
+          and pg_get_constraintdef(c.oid) =
+            $mail_check$CHECK ((((provider_outcome IS NULL) AND (provider_outcome_at IS NULL)) OR ((provider_id IS NOT NULL) AND (provider_outcome IS NOT NULL) AND (provider_outcome = ANY (ARRAY['delivered'::text, 'delayed'::text, 'failed'::text, 'suppressed'::text])) AND (provider_outcome_at IS NOT NULL) AND isfinite(provider_outcome_at))))$mail_check$)
+      and not exists (select 1 from (values ('provider_outcome','text'), ('provider_outcome_at','timestamptz'))
+        field(name,type) where not exists (
+          select 1 from pg_catalog.pg_attribute a where a.attrelid = to_regclass('mintea_mail.handoffs')
+            and a.attname = field.name and a.atttypid = to_regtype(field.type) and not a.attisdropped
+            and not a.attnotnull and not a.atthasdef and a.attnum > 0))
+    ))
+    and (not ${recheckApplied} or ${holdApplied})
+    and (not ${holdApplied} or ${priorityApplied})
     and (not ${priorityApplied} or ${reviewApplied})
     and (not ${reviewApplied} or ${coordinationApplied})
     and (not ${coordinationApplied} or (${quietApplied}
@@ -225,6 +312,8 @@ export function notificationEmailGuard(migrationDigest) {
         ${expected}
       ) expected(signature,names,result,worker,definer,reader,first_stage,language,volatility,digest)
       where case expected.first_stage
+        when 'capacity' then ${capacityApplied}
+        when 'outcome' then ${outcomeApplied}
         when 'priority' then ${priorityApplied}
         when 'review' then ${reviewApplied}
         when 'coordination' then ${coordinationApplied}
@@ -245,7 +334,8 @@ export function notificationEmailGuard(migrationDigest) {
             p.proretset and p.proargmodes = '{i,i,t,t}'::"char"[] and p.proallargtypes = array[
               'uuid'::regtype::oid,'integer'::regtype::oid,'uuid'::regtype::oid,'uuid'::regtype::oid]
             else not p.proretset and p.proargmodes is null and p.proallargtypes is null end
-          and p.pronargdefaults = 0 and p.provariadic = 0 and p.proconfig = array['search_path=""']
+          and p.pronargdefaults = 0 and p.provariadic = 0 and p.proconfig = case when expected.first_stage = 'capacity'
+            then array['search_path=""','lock_timeout=1s'] else array['search_path=""'] end
           and lang.lanname = expected.language and p.provolatile::text = expected.volatility and p.prorettype = expected.result
           and encode(sha256(convert_to(replace(p.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
           and has_function_privilege('service_role', p.oid, 'EXECUTE') = expected.worker

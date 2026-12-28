@@ -7,6 +7,8 @@ import { alertUnsubscribeHeader } from './alertUnsubscribe.ts';
  * store and use this module only as an email delivery channel.
  */
 const RESEND_EMAILS_URL = 'https://api.resend.com/emails';
+export const EMAIL_RETRY_FALLBACK_SECONDS = 60;
+export const EMAIL_RETRY_MAX_SECONDS = 86_400;
 export const NOTIFICATION_DELIVERY_TAG = 'mintea_delivery';
 type Environment = (name: string) => string | undefined;
 
@@ -47,15 +49,29 @@ type DeliveryOptions = {
 
 export class EmailDeliveryError extends Error {
   readonly status: number;
+  readonly retryAfterSeconds?: number;
 
   constructor(
     message: string,
     status: number,
+    retryAfterSeconds?: number,
   ) {
     super(message);
     this.name = 'EmailDeliveryError';
     this.status = status;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
+}
+
+function retryAfterFromHeader(header: string | null): number {
+  const raw = header?.trim() ?? '';
+  let seconds = EMAIL_RETRY_FALLBACK_SECONDS;
+  if (/^\d+$/.test(raw)) seconds = Number(raw);
+  else if (/^[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(raw)) {
+    seconds = Math.ceil((Date.parse(raw) - Date.now()) / 1000);
+  }
+  return Number.isNaN(seconds) ? EMAIL_RETRY_FALLBACK_SECONDS
+    : Math.min(EMAIL_RETRY_MAX_SECONDS, Math.max(EMAIL_RETRY_FALLBACK_SECONDS, seconds));
 }
 
 async function sha256Hex(value: string): Promise<string> {
@@ -116,9 +132,10 @@ async function requestProvider(url: string, init: RequestInit, fetcher: typeof f
     throw new Error('Email provider request failed');
   }
   if (response.redirected || !response.ok) {
-    // Provider errors can echo the message or address. Retain only the HTTP status.
+    // Provider errors can echo the message or address. Retain only the status and bounded retry delay.
     void response.body?.cancel().catch(() => {});
-    throw new EmailDeliveryError(`Email provider returned ${response.status}`, response.status);
+    throw new EmailDeliveryError(`Email provider returned ${response.status}`, response.status,
+      response.status === 429 ? retryAfterFromHeader(response.headers.get('Retry-After')) : undefined);
   }
 
   const payload: unknown = await response.json().catch(() => null);

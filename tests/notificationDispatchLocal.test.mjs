@@ -8,6 +8,7 @@ import { buildDerivedNotifications } from '../packages/core/src/domain/notificat
 import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
 import { refreshNotificationConditions } from '../supabase/functions/_shared/notificationEvaluation.ts';
 import { dispatchRecipient } from '../supabase/functions/notification-dispatch/delivery.ts';
+import { withNotificationMailFixture } from './support/notificationMailCapacity.mjs';
 
 // Only PostgREST is real. Neither the Auth adapter nor the provider stub has a network path.
 const config = { deliveryMode: 'send', from: 'Mintea <alerts@example.test>', apiKey: 'local-only' };
@@ -64,7 +65,7 @@ async function fixture(service, reader, count) {
 test('two real concurrent dispatchers drain a 25-alert page with only one private email, then the recipient can stop future mail', {
   skip: !enabled, timeout: 120000,
 }, async ({ signal }) => {
-  await withLedgerFixture(async ({ client, readers, service }) => {
+  await withNotificationMailFixture(async ({ client, readers, service }) => {
     const owner = await fixture(service, readers.owner, 25);
     const second = await fixture(service, readers.member, 1);
     const sent = [];
@@ -118,7 +119,7 @@ test('two real concurrent dispatchers drain a 25-alert page with only one privat
 test('a lost provider reply retries the same message and cannot open another slot', {
   skip: !enabled, timeout: 120000,
 }, async ({ signal }) => {
-  await withLedgerFixture(async ({ readers, service }) => {
+  await withNotificationMailFixture(async ({ readers, service }) => {
     const owner = await fixture(service, readers.owner, 1);
     const attempts = [];
     const providerId = randomUUID();
@@ -167,7 +168,7 @@ test('a lost provider reply retries the same message and cannot open another slo
 test('a later critical connection beats a full page of routine alerts and stale callers cannot consume a new household queue', {
   skip: !enabled, timeout: 120000,
 }, async ({ signal }) => {
-  await withLedgerFixture(async ({ client, readers, service }) => {
+  await withNotificationMailFixture(async ({ client, readers, service }) => {
     const { owner } = readers;
     const view = await fixture(service, owner, 26);
     const request = { p_recipient_user_id: owner.id, p_household_id: view.scope.householdId };
@@ -219,7 +220,7 @@ test('a later critical connection beats a full page of routine alerts and stale 
 test('provider acceptance and delayed feedback survive unsubscribe during the send, outbox retirement and address change', {
   skip: !enabled, timeout: 120000,
 }, async ({ signal }) => {
-  await withLedgerFixture(async ({ readers, service }) => {
+  await withNotificationMailFixture(async ({ readers, service }) => {
     const { owner } = readers;
     const view = await fixture(service, owner, 1);
     const provider = randomUUID();
@@ -293,7 +294,7 @@ const barriers = `
 test('only the committed opt-ins at issue can be stopped, and re-enabling never revives a concurrently queued alert', {
   skip: !enabled, timeout: 120000,
 }, async ({ signal }) => {
-  await withLedgerFixture(async ({ client, readers, service }) => {
+  await withNotificationMailFixture(async ({ client, readers, service }) => {
     const { owner } = readers;
     const view = await fixture(service, owner, 1);
     async function overlap(phase, operation) {
@@ -343,7 +344,7 @@ function availableReviewZone() {
 test('a real escalation reopens a read connection warning once, ahead of weekly mail and within the same limits', {
   skip: !enabled, timeout: 120000,
 }, async ({ signal }) => {
-  await withLedgerFixture(async ({ readers, service, client }) => {
+  await withNotificationMailFixture(async ({ readers, service, client }) => {
     const { owner } = readers;
     const view = await fixture(service, owner, 0);
     const { householdId } = view.scope;
@@ -534,7 +535,7 @@ test('a real escalation reopens a read connection warning once, ahead of weekly 
 test('opening a weekly push cancels pending mail once, including a lost-reply retry, without consuming another alert', {
   skip: !enabled, timeout: 120000,
 }, async ({ signal }) => {
-  await withLedgerFixture(async ({ readers, memberAgain, service, client }) => {
+  await withNotificationMailFixture(async ({ readers, memberAgain, service, client }) => {
     const { member } = readers;
     const view = await fixture(service, member, 0);
     const { householdId: home } = view.scope;
@@ -671,7 +672,7 @@ async function expireDuringRead(service, owner, signal, blockMail, read) {
 test('a weekly tap stalled at its first read cannot consume email after the login expires', {
   skip: !enabled, timeout: 120000,
 }, async ({ signal }) => {
-  await withLedgerFixture(async ({ readers, service, client }) => {
+  await withNotificationMailFixture(async ({ readers, service, client }) => {
     const { owner } = readers;
     const view = await fixture(service, owner, 0);
     const { householdId } = view.scope;

@@ -23,12 +23,14 @@ function worker(
   {
     claim = (_args: Record<string, unknown> | undefined) => 'ready',
     finish = (_args: Record<string, unknown> | undefined): boolean => true,
+    pause = (_args: Record<string, unknown> | undefined): boolean => true,
     getUser = verifiedUser,
     fetcher = () => Promise.resolve(accepted()),
     requestTimeoutMs,
   }: {
     claim?: (args: Record<string, unknown> | undefined) => ClaimReply | Promise<ClaimReply>;
     finish?: (args: Record<string, unknown> | undefined) => boolean | Promise<boolean>;
+    pause?: (args: Record<string, unknown> | undefined) => boolean | Promise<boolean>;
     getUser?: (userId: string) => unknown;
     fetcher?: typeof fetch;
     requestTimeoutMs?: number;
@@ -38,11 +40,12 @@ function worker(
   const admin = {
     async rpc(name: string, args?: Record<string, unknown>) {
       calls.push({ name, args });
-      if (name === 'access_notice_page') return { data: page };
+      if (name === 'access_notice_page') return { data: await page };
       if (name === 'begin_access_notice_handoff') {
         const reply = await claim(args);
         return typeof reply === 'string' ? { data: reply } : reply;
       }
+      if (name === 'pause_notification_email_provider') return { data: await pause(args) };
       assert.equal(name, 'finish_access_notice_handoff');
       return { data: await finish(args) };
     },
@@ -211,4 +214,59 @@ Deno.test('an invalid or duplicate access notice page fails before authorization
     await assert.rejects(run(), /Could not load pending access notices/);
     assert.deepEqual(calls, [{ name: 'access_notice_page', args: undefined }]);
   }
+});
+
+Deno.test('a stalled access notice page never starts a late handoff', async () => {
+  const waiting = Promise.withResolvers<unknown>();
+  const { calls, run } = worker(waiting.promise, { requestTimeoutMs: 25 });
+  await assert.rejects(run(), /Could not load pending access notices/);
+  waiting.resolve([row(1)]);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(calls, [{ name: 'access_notice_page', args: undefined }]);
+});
+
+Deno.test('a throttled Family claim defers the rest of the page and preserves earlier outcomes', async () => {
+  const sends: (string | null)[] = [];
+  const { calls, run } = worker([row(1), row(2), row(3)], {
+    claim: args => args?.p_id === id(2)
+      ? { error: { code: 'PT429', hint: '25', details: 'private database details' } } : 'ready',
+    fetcher: (_url, init) => {
+      sends.push(new Headers(init?.headers).get('Idempotency-Key'));
+      return Promise.resolve(accepted());
+    },
+  });
+
+  assert.deepEqual(await run(), {
+    attempted: 1, sent: 1, skipped: 0, held: 0, failed: 0, uncertain: 0, deferred: 1, retryAfterSeconds: 25,
+  });
+  assert.deepEqual(sends, ['access/' + id(1)]);
+  assert.deepEqual(calls.map(({ name, args }) => [name, args?.p_id]), [
+    ['access_notice_page', undefined], ['begin_access_notice_handoff', id(1)],
+    ['finish_access_notice_handoff', id(1)], ['begin_access_notice_handoff', id(2)],
+  ]);
+});
+
+Deno.test('a Family provider 429 pauses both channels and finalizes the original failed attempt once', async () => {
+  const sends: (string | null)[] = [];
+  const { calls, run } = worker([row(1), row(2, 'role', 2), row(3)], {
+    pause: () => false,
+    fetcher: (_url, init) => {
+      const key = new Headers(init?.headers).get('Idempotency-Key');
+      sends.push(key);
+      return Promise.resolve(key === 'access/' + id(2)
+        ? new Response('private provider body', { status: 429, headers: { 'Retry-After': '30' } }) : accepted());
+    },
+  });
+
+  assert.deepEqual(await run(), {
+    attempted: 2, sent: 1, skipped: 0, held: 0, failed: 1, uncertain: 1, rateLimited: 1, retryAfterSeconds: 60,
+  });
+  assert.deepEqual(sends, ['access/' + id(1), 'access/' + id(2)]);
+  assert.deepEqual(calls.filter(({ name }) => name === 'pause_notification_email_provider'), [
+    { name: 'pause_notification_email_provider', args: { p_seconds: 60 } },
+  ]);
+  assert.deepEqual(calls.filter(({ name }) => name === 'finish_access_notice_handoff').map(({ args }) => args), [
+    { p_id: id(1), p_recipient_id: id(11), p_attempt: 1, p_provider_id: providerId },
+    { p_id: id(2), p_recipient_id: id(12), p_attempt: 3, p_provider_id: null },
+  ]);
 });

@@ -2,9 +2,10 @@
 
 # P11 — Notifications
 
-Status: **Partial** — Alerts includes a private inbox, per-user delivery
-preferences, bill due reminders, and free account thresholds. Hosted evaluator and
-dispatcher scheduling remain pending.
+**Release status.** Alerts includes a private inbox, per-reader delivery
+preferences, bill reminders and free account thresholds. The candidate uses
+backend contract `20261228081000`. Keep both product email senders and their
+schedules off in production pending the separate delivery checks below.
 
 Routine email is opt-in. Eligibility, account visibility and the recipient's
 delivery preferences are checked before sending. An unread condition can go
@@ -14,28 +15,24 @@ out of the delivery queue. Account security email uses Supabase Auth.
 Sensitive Family changes have their own inbox events and delivery switch.
 
 Local delivery tests use fictional recipients and a simulated provider.
-Hosted scheduling, authenticated inbox delivery, retention jobs and
-physical-device push verification remain open. No schedule is active here.
+Hosted scheduling, real inbox delivery, scheduled cleanup and signed-device
+push remain release checks.
 
 ## Customer email release plan
 
-The December 27 audit found six Auth templates, one welcome message, one
-general alert and one weekly reminder. The previous dispatcher deduplicated
-each event but could process 25 different emails for one person in a batch.
-The [19 previews](../AUTH_EMAIL.md) include a sample week with three
-delivery choices, ten Auth templates, both
-address-change inboxes, two access notices and six product examples.
-Two dispatchers running against the same 25-alert queue produced one
-request to a simulated provider. A second member had a separate allowance.
-In a separate test a new critical connection issue took priority over 26
-routine alerts. Local PostgreSQL and PostgREST also verified overlapping
-consent changes, exact retries, a lost response and a delayed complaint
-after a change of address. Through the actual workers, the test dropped both
-an optional and a Family provider response. Signed feedback three days later
-matched the original addresses after opt-out and a change of address.
-Custom Auth SMTP, product scheduling and
-delivery to real inboxes remain unverified. The [release sequence](../PRODUCT_ROADMAP.md#before-release--customer-email)
-makes each channel prove its own readiness.
+The [19 previews](../AUTH_EMAIL.md) include three delivery choices for
+the same sample week, Auth templates, both address-change inboxes and
+Family access notices. In the local PostgreSQL and PostgREST rehearsal,
+two dispatchers shared one allowance for a 25-alert queue. A second member
+had a separate allowance. After both an optional and a Family provider
+response were lost, signed feedback three days later matched the original
+addresses across opt-out and an address change.
+
+Verify the [confirmation page](../AUTH_EMAIL.md#protect-one-time-links)
+before publishing the four action templates. Repeat the signup, resend
+and recovery throttling checks from web and both signed apps.
+Verify custom Auth SMTP, real inbox delivery and scheduling separately for
+each channel. [Customer email release sequence](../PRODUCT_ROADMAP.md#before-release--customer-email)
 
 ### What reaches the inbox
 
@@ -66,6 +63,23 @@ histories contain 88 transitions and 66 deliveries. A restore, a replay or
 a read of an old status should never create a second receipt. The review
 runs offline. All six services still need real delivery evidence.
 
+### Continue from an email
+
+Product mail opens a fixed app destination. Family access and optional
+Family alerts use `/family?from=email`, budget uses `/budget?from=email`,
+and the weekly reminder uses `/review?from=email`. Bank mail opens
+`/settings?section=banks&task=connections`. The visible preferences link
+opens `/notifications?pane=preferences`.
+
+On the web, sign in with the receiving account in the same tab. With tab
+storage available, Mintea keeps the allowlisted task for up to 15 minutes
+across a reload. It drops the email marker when it resumes the task. The
+current account and household determine what the destination can show. Test a
+signed-out click and sign-in reload for each destination, plus an expired
+task and a sign-in as a different member. The local route tests verify the
+allowed parameters and reject extra email parameters. Repeat on the approved
+site and signed apps. [Continuation tests](../../tests/authFlow.test.mjs)
+
 ### Family access notices
 
 When a role changes, notify that member. When someone joins, notify each
@@ -87,24 +101,15 @@ Use a generic subject and direct people to Family
 after sign-in. Do not name anyone or include account details. These
 notices have no unsubscribe link and use no optional allowance.
 
-After the [delivery checks](../RELEASE.md#delivery-settings), start the
-protected scheduler at one call per minute. Each call processes up to
-five due jobs. Monitor oldest pending age, held jobs and uncertain
-responses. Recheck the exact membership, confirmed address, pending
-deletion and suppression at handoff. A lost worker has a 15-minute lease.
+Recheck the exact membership, confirmed address, pending deletion and
+suppression at handoff. A lost worker has a 15-minute lease.
 Retry only the same destination, content and key within 23 hours of
 the first handoff. Hold jobs at five attempts or 24 hours from the event.
 Before the first handoff, a [confirmed address change](../../supabase/migrations/20261228076000_recheck_family_notice_address.sql)
 during lookup triggers the same bounded retry as a failed lookup. This uses
 no provider request. An earlier admission fixes the destination and content.
-Investigate holds with support. Never redirect an uncertain request.
-
-Each Auth lookup, claim and receipt wait has a four-second limit. The
-worker continues to later jobs when a response is missing. A nonzero
-`uncertain` count can mean a claim or receipt committed without a reply,
-even when the worker reports zero sends. Reconcile the original key and
-lease. Monitor repeated access changes across scheduler calls. Preserve a
-separate record of every change in Alerts.
+Investigate holds with support using the original key. Monitor repeated
+changes across scheduler calls, when separate access emails can still be sent.
 
 ### Optional mail budget
 
@@ -136,28 +141,22 @@ together. The priority order is an outstanding provider retry, a critical
 connection, the weekly review, other connections, Family and budget.
 The first handoff must be less than 24 hours after the event. A retry
 must reuse the same key and identical content within 23 hours of that
-handoff. The latest attempt counts against both rolling limits. A new
-template, origin, sender or unsubscribe secret can block a pending retry.
-Reconcile any ambiguous handoff before changing these settings.
-A confirmed address change during the first lookup results in a fresh
-lookup with backoff. No email slot is reserved until admission. A change
-after admission stops a retry to a different inbox.
+handoff. The latest attempt counts against both rolling limits. A confirmed
+address change during lookup uses backoff before the first admission. Only
+admission reserves a slot. After admission, a mismatch with the original
+address holds the job. Reconcile ambiguous sends in both queues before
+deploying new email links or changing the sender, origin, template or secret.
 
 The optional alert headers use [RFC 8058](https://www.rfc-editor.org/rfc/rfc8058).
-A POST to `/functions/v1/notification-email-feedback/unsubscribe` must carry
-the original opaque query token and the one-click marker. Configure gateway
-and proxy logs to exclude query strings. The link works for 45 days while
-the receiving address is the current sign-in address. It stops topics that have stayed
-on since issuance. Replays cannot undo a subsequent choice. GET and
-OPTIONS never change consent. A generic response to an expired or used
-link keeps the account private. Verify current choices in Preferences.
-The worker stores only a digest of the token. After 45 days, remove the token digest,
-consent snapshot and message fingerprint. Retain the provider reference
-and destination binding to match complaints while the sent delivery exists
-and for at least 90 days from handoff if replaced or removed. Unconfirmed
-rows expire after 45 days. Deleting the Auth identity removes its history.
-Keep this route available when alert sending is paused. In received mail,
-verify the sending domain signs both List-Unsubscribe headers with DKIM.
+A POST to `/functions/v1/notification-email-feedback/unsubscribe` needs the
+original opaque query token and one-click marker. Exclude query strings
+from gateway and proxy logs. The link works for 45 days from the last
+handoff while the receiving address is still the sign-in address. It stops
+topics that have stayed on since issuance. Replays preserve subsequent choices.
+GET and OPTIONS never change consent. A generic response to an expired or
+used link keeps the account private. Verify current choices in Preferences.
+Check that the sender's DKIM signature covers both List-Unsubscribe headers
+in received mail, and keep the route available when sending is paused.
 The visible preference link works independently of inbox support.
 Search Help, Settings or the app for **stop alert emails** to open
 **Alerts → Preferences**. Test single topics and **Turn off optional alert emails**.
@@ -170,13 +169,36 @@ that Space toggles the same switch again after saving. When a bulk action
 finishes, focus should move to the result or retry button unless the
 reader already moved elsewhere.
 
-Run `public.prune_notification_email_history()` from a protected service
-at least daily, including when both senders are paused. It returns only
-`jobs_removed` and `receipts_changed`. A pass removes up to 100 access jobs
-after 45 days, minimizes up to 50 receipts and removes up to 50 expired
-receipts. Repeat bounded batches until fewer than 100 jobs and fewer than
-50 receipt changes remain. Separately review persistent address suppressions.
-Cleaning delivery evidence leaves in-app history intact.
+Run `public.prune_notification_email_history()` daily with the service role,
+including when both senders are paused. Each call can remove up to 100 access
+jobs, minimize up to 50 receipts and remove up to 50 expired receipts. Repeat
+until `jobs_removed` is below 100 and `receipts_changed` is below 50. Review
+persistent address suppressions separately. The job also drops capacity
+buckets older than the 31-day window and its opening partial hour, and
+cleans up expired one-second admission timestamps. If dispatch holds the
+capacity lock, the next run can finish that part of cleanup. [Receipt retention](#resend-feedback-setup)
+
+### Bounded dispatch
+
+After the [delivery checks](../RELEASE.md#delivery-settings), start essential
+Family checks at one call per minute. `POST /functions/v1/notification-dispatch/access`
+requires service authorization and handles up to five due jobs per call.
+Optional mail uses `POST /functions/v1/notification-dispatch`. A signed-in
+request processes only that reader. A protected scheduler processes up to
+five opted-in readers per page. Follow the [retry procedure](#recover-from-a-dispatch-429)
+if a page reports `deferred` or `rateLimited`. For other responses, pass
+`nextCursor` back as `afterUserId` until it returns `null`.
+
+The worker waits up to four seconds for queue reads, Auth, claims and
+receipt writes. Optional evaluation has the same deadline. Optional dispatch
+stops starting new queue items for a reader after 20 seconds. The provider
+request has its own eight-second deadline. The optional scheduler can return
+the next cursor after a reader times out. Family processing continues to the
+later jobs in its page.
+`failedRecipients` includes optional evaluation or queue-read failures.
+`uncertain` indicates an unconfirmed claim, receipt write or provider pause,
+even when no send was reported. Check the original provider key and
+15-minute lease before taking action. [Local delivery tests](../../CONTRIBUTING.md#optional-local-email-delivery-checks)
 
 ### Personal Quiet hours
 
@@ -257,7 +279,7 @@ controlled inboxes and on signed phones before enabling delivery.
 ### Check mail volume
 
 Run [the mail health report](../../scripts/notification-email-health.sql)
-in a fresh private operator connection after the Family email upgrade.
+in a fresh private operator connection on the current contract.
 It opens a read-only transaction and returns a single row of counts and
 queue age. It must fail for app roles. Keep results in a private operational
 review. The report requires no customer address, message, link or account ID
@@ -269,22 +291,68 @@ in the output.
   provider key count as one message. A retry moves the earlier message’s
   cutoff. Imported reservations count toward the limit but are excluded
   from new sends. Pause optional email on a violation.
-- **Access and recovery.** Check open jobs, oldest age, held jobs and
-  provider replies still unconfirmed after 15 minutes. Investigate an
-  overdue security event with support. Check the original provider
-  request before retrying. A hold can reflect suppression or a changed
-  membership. It never authorizes a different address or a second key.
-- **Feedback.** Hard bounces and complaints count when recorded, even for
-  earlier messages. Link use counts consumed one-click links from recent
-  handoffs. It cannot measure all preference changes. Failed and suppressed
-  rows reflect the most recent state of each retained delivery. Account
-  deletion and cleanup can remove evidence.
+- **At 15 minutes.** Check unconfirmed handoffs separately from requests
+  the provider accepted but still reports as delayed or has no final
+  outcome for. The report separates waiting optional and essential mail.
+  Check open and held Family jobs and the age of the oldest open job.
+  Investigate overdue, failed or suppressed Family notices with support.
+  Reconcile the original request and lease before any action. A held job
+  can reflect suppression or a membership change.
+- **Outcomes.** The report counts the latest effective provider outcome
+  once per receipt in the reporting window. Hard bounces and complaints
+  count when recorded, even for earlier messages. The `access_hard_bounces_168h`
+  and `access_complaints_168h` counts identify the Family subset. Escalate
+  those to support without retrying a suppressed address. Keep provider outcomes
+  distinct from optional queue failures and cap suppressions. Consumed
+  one-click links are one source of opt-out evidence. Account deletion and
+  retention cleanup can remove evidence.
+- **Capacity.** Use the policy approval, pause and recent admission totals
+  to explain product deferrals. Check shared product and optional usage in
+  each window alongside Family queue age and the provider's team meters.
+  Check `capacity_approved`, `capacity_expired` and `provider_pause_seconds`.
+  Remaining values are per window. The smaller allowance controls, subject
+  to the per-second pace. A missing policy or provider pause yields zero
+  remaining even when the raw usage looks low.
 
 ### Protect sign-in and recovery capacity
 
-Before turning on optional email or increasing enrollment, compare the
-[verified registration limit](../BANK_COST_RECONCILIATION.md#budget-for-new-households)
-and the private mail report with the provider's team usage at the same time.
+The [product email capacity migration](../../supabase/migrations/20261228081000_protect_product_email_capacity.sql)
+starts closed. Pause both product senders and their schedules across the
+migration and worker update. Keep feedback, unsubscribe and cleanup
+available. The database requires a current approved policy and available
+capacity even when a sender's separate switch is on.
+
+Both product senders share a rolling one-second admission limit and product
+ceilings for 24 hours and 31 days. Optional mail also has its own ceilings for
+those two longer windows. Each admitted provider attempt counts once, including
+an exact retry of an earlier message. A failure or lost reply leaves the
+reservation in place. Family access draws only from shared product capacity.
+At migration, retained attempts are conservatively assigned to the hour
+of their latest handoff. For older receipts without exact provider history
+count all recorded attempts, with a minimum of one. Subtract usage missing
+from retained history, including deleted accounts, from the available
+provider headroom before setting limits. Keep both senders off if the
+remaining allowance is unknown.
+
+The [loopback worker rehearsal](../../tests/notificationCapacityLocal.test.mjs)
+verified that only one of two competing requests reached the provider for
+the last slot. Optional exhaustion left the Family reserve available. A
+simulated 429 on either channel stopped the other before an address lookup.
+Recovery reused the same key and content.
+
+The longer windows include the current UTC hour plus the preceding 24 or
+744 hourly buckets. This counts the entire oldest, partially overlapping
+hour. At the next hour boundary the oldest bucket falls out of each window.
+Capacity storage holds recent admission timestamps for the one-second limit
+and hourly product and optional totals.
+Keep the aggregate report private. Exclude recipient and account identifiers,
+addresses, message content, delivery keys and raw provider responses from
+capacity reporting.
+
+#### Approve or reset the policy
+
+Review the [verified registration limit](../BANK_COST_RECONCILIATION.md#budget-for-new-households),
+the private mail report and the provider's team meters at the same time.
 
 1. Read `optional_people_opted_in` for current demand. One person who
    selects four topics counts once. Anyone can change their mind, so budget
@@ -297,26 +365,69 @@ and the private mail report with the provider's team usage at the same time.
    and the last three days allow three more. These are conservative bounds
    on new messages under the current policy. Budget separately for pending
    responses, retries and in-flight mail.
-3. Subtract actual usage and a funded reserve from each provider limit.
-   Cover signup, resends, recovery, security notices, Family access, other
-   services on the same team and unexpected peaks. A completed password
-   reset can take two messages. An address change can take three. Check
-   both the remaining day and the billing cycle. Leave optional email off
-   if either ceiling exceeds the corresponding spare allowance.
+3. Calculate remaining headroom for the team's per-second rate, provider
+   day and billing period. Reserve for Auth SMTP signup, resends, recovery
+   and security mail, plus other team senders, retries, in-flight requests
+   and unexpected peaks. A completed password reset can take two messages.
+   An address change can take three. Supabase Auth SMTP uses the provider
+   independently of the product admission gate. Base the reserve on current
+   observed and approved limits. Count paid overages only with explicit
+   approval and a verified spending limit. [Resend sending limits](https://resend.com/docs/knowledge-base/resend-sending-limits)
+4. Require explicit approval from the email capacity owner before setting or
+   extending any ceiling. Record the team usage, reserve, selected ceilings
+   and next review with the approval. In a short database owner transaction,
+   set only the singleton's `approved_until`, `product_per_second`,
+   `product_24h`, `product_31d`, `optional_24h` and `optional_31d` in
+   `mintea_mail.send_capacity`. Use a finite UTC `approved_until` no later
+   than the next review or the end of the funded allowance. Set product
+   ceilings within the remaining headroom and lower optional ceilings to
+   reserve sufficient Family access volume in both longer windows. Review
+   the remaining allowance in each window by subtracting its admissions
+   from its new ceiling. Keep optional mail paused if the forecast for new
+   optional messages plus retries cannot fit. Set both optional ceilings to
+   zero for a Family-only policy. The shared one-second ceiling regulates
+   admission timing. Stagger the schedulers to give Family priority and
+   keep optional mail off when Family speed or Auth headroom cannot be
+   maintained.
+5. Read back the policy and rerun the private report after the change.
+   Rehearse simultaneous product dispatch, signup and recovery with approved
+   controlled recipients. Verify Family can still send when optional reaches
+   its own budget and shared capacity remains. Verify feedback and cleanup.
+   Keep provider-status tracing off during the pilot to avoid extra provider
+   requests. Enable each send switch and schedule only after its separate
+   release approval. A scheduled review never extends approval or activates
+   a sender automatically.
 
-[Resend's published limits](https://resend.com/docs/knowledge-base/resend-sending-limits)
-for Free are 100 recipients per UTC day and 3,000 per month. Inbound mail
-handled by Resend also counts. For example, with 60 daily and 1,800 monthly
-slots already used or reserved, 40 daily and 1,200 monthly slots remain.
-At 40 potential readers the bounds are 40 and 600. A 41st reader would
-exceed the daily allowance. Keep sign-in available and pause optional email
-first. These example reserves are illustrative.
+To reset to closed, pause the affected schedules and switches. For an
+optional-only reset, set `optional_24h` and `optional_31d` to zero. For a
+full product reset, set all five ceilings to zero and expire `approved_until`
+in the same transaction. Preserve `paused_until`, the recent admission
+timestamps and hourly totals in either reset. Verify the new state and
+recheck the live meters throughout the pilot and before any enrollment,
+scheduling or pricing change. Pause optional mail first if headroom shrinks.
 
-The report cannot reserve provider capacity or prove delivery. Recheck
-the actual meters throughout the pilot. Test concurrent dispatch and
-account recovery against the team's separate per-second rate limit.
-Paid overages require explicit billing configuration. Do not count them
-as available capacity without approval and a verified spending limit.
+#### Recover from a dispatch 429
+
+- **`deferred`** counts a database admission denial. The tentative attempt
+  rolls back, and the worker stops this recipient or Family page. Honor
+  `retryAfterSeconds`. The optional scheduler repeats the same `afterUserId`,
+  with `null` repeating the first page. On repeated deferrals, check the
+  approved policy, cooldown, counters and team meters before running the
+  queue again. Each later admission rechecks current eligibility.
+- **`rateLimited`** counts an admitted request that received HTTP 429 from
+  Resend. The worker keeps the original key, address, content and attempt,
+  records normal retry handling and separately requests a shared pause for
+  both product senders. The retry delay uses the provider hint, with a
+  60-second minimum and fallback and a 24-hour maximum. Preserve successful
+  counts from that page and keep its incoming cursor. An `uncertain` count
+  calls for checking the pause and original attempt before any replay.
+  Already admitted calls can still finish.
+
+After a provider 429, pause both send switches and schedules while checking
+Auth delivery, Family queue age and team usage. Wait until the recorded
+pause ends, confirm the original handoff and current eligibility, and have
+the capacity owner approve resumption. Keep original backoff and retry
+deadlines. Escalate aging Family jobs to support before they expire.
 
 ### Follow a bill reminder
 
@@ -370,16 +481,23 @@ second reminder. Test an old card, two simultaneous workers, a recovery,
 a fresh failure and a snooze. Compare what the Inbox shows with what
 the email and native workers consider eligible.
 
-The [priority check](../../supabase/migrations/20261228077000_recheck_alert_priority.sql)
-uses the same [bank permission evidence](../PLAID_PERMISSIONS.md) as the
-owner’s connection screen. A blocked permission check needs attention.
-A partial withdrawal can produce one warning instead of a second stale
-card. A failure during a snooze gets its own event time, delivery consent
-and version immediately. The snooze still postpones contact. A later
-opt-in or newly enrolled phone cannot inherit the older event. When
-severity changes during email preparation, re-evaluate the queue before
-consuming the shared allowance. A blocked push claim rechecks its source,
-device and login after waiting. A stale claim yields no token.
+The alert check uses the same permission evidence as the owner’s bank
+screen. A partial withdrawal can become a single reconnect warning. A
+legacy production Item with no verified scope waits for an owner reconnect.
+[Bank permission rules](../PLAID_PERMISSIONS.md)
+
+If an eligible reconnect or stale warning appears during email preparation,
+the worker rechecks the queue before a lower Family or budget email can
+use the slot. A current exact retry and a weekly review still outrank an
+ordinary warning. Snoozed, dismissed and unopted warnings do not claim a
+slot. [Live priority check](../../supabase/migrations/20261228079000_recheck_optional_notification_priority.sql)
+
+An escalation from warning to failure during a bank snooze gets a fresh
+version and event time, with consent captured for that version. The snooze
+still postpones delivery. A later opt-in or newly enrolled phone starts
+with later events.
+If a push claim had to wait, recheck its source, device and login before
+returning a token. [Alert coordination and permission checks](../../supabase/migrations/20261228077000_recheck_alert_priority.sql)
 
 ### Weekly review reminders
 
@@ -410,6 +528,28 @@ and leave individual cards for the reader. A message already handed to
 the provider cannot be recalled. The local rehearsal also expired a login
 while a tap waited on an uncommitted read. The read rolled back, and the
 original reminder remained eligible.
+
+#### Local WebKit rehearsal
+
+Build the revision-stamped [fictional web export](../PUBLIC_PRIVACY_RELEASE_CHECKS.md#run-against-a-local-export).
+Keep `MINTEA_PRIVACY_WEB_REVISION` set to the export’s full revision and
+use the [disposable PostgreSQL and PostgREST tools](../../CONTRIBUTING.md#optional-local-account-deletion-check).
+Use installed Playwright Core and WebKit. If they are outside their default
+locations, set `MINTEA_EMAIL_PLAYWRIGHT_CORE` to the package directory and
+`MINTEA_EMAIL_WEBKIT` to the browser executable.
+
+```sh
+MINTEA_PRIVACY_WEB_DIST="$PWD/apps/mintea/dist" \
+  MINTEA_LOCAL_LEDGER_QA=1 MINTEA_EMAIL_WEBKIT_QA=1 \
+  node --experimental-strip-types --test --test-concurrency=1 tests/weeklyReviewBrowser.test.mjs
+```
+
+The browser uses a fictional signed-in reader. A failed bills read or a
+background tab leaves mail pending. Completing the foreground review
+suppresses it before any attempt and preserves a later **Mark unread** on
+reload. Use the [offline inbox preview check](../AUTH_EMAIL.md#local-rehearsal)
+for email layout and keyboard checks. Real sign-in, inbox delivery and
+signed-device checks remain separate.
 
 ## Model
 
@@ -530,79 +670,63 @@ needs somewhere to appear.
 
 ## P11.4 — Escalation to email and push
 
-- **Shipped** — durable deduplication in the database. The provider's
-  idempotency key suppresses retries for twenty-four hours, which does not cover
-  a daily job that runs again tomorrow
-- **Shipped** — suppression of an escalation for anything already read in-app,
-  dismissed, resolved, or provider-suppressed
-- **Shipped** — a log-only delivery mode for development and end-to-end
-  verification, so testing never sends real mail; note the disposable fixture
-  identity is `mintea-e2e@example.com`, undeliverable by design and therefore a
-  guaranteed hard bounce against the suppression list below
-- **Shipped** — personal in-app controls for connection health, budget, family,
-  possible duplicates, and bill reminders. Email for future connection, budget,
-  and family alerts requires explicit opt-in. Existing preferences inherited
-  the old email default, so launch requires a fresh opt-in. The dispatcher
-  respects stored quiet hours and rechecks opt-in, read state, and live scope
-  before handoff. A resolved connection condition that returns gets one new
-  delivery version. Email content is generic and links to the authenticated
-  app.
-- **Implemented locally** — verified permanent bounces and complaints stop
-  future optional and Family access mail to that destination. Ordinary
-  opt-outs do not stop security notices. Supabase Auth is independent.
-- **Implemented locally** — one alert email budget across all topics,
-  an all-off control in Alerts and one-click unsubscribe headers. Auth uses
-  a separate channel. Account lifecycle and provider receipts still require
-  the [event checks](#what-reaches-the-inbox).
-- **Implemented locally** — a protected scheduler entry point on
-  `notification-dispatch`. An authenticated app request evaluates only
-  the caller. The server path reads up to five opted-in members per page
-  from current profiles and membership. Use `nextCursor` as `afterUserId`
-  until it returns null. Track failures separately and retry with the same
-  delivery identifiers. Keep server credentials out of every client.
-  Recheck the recipient's address, current alert, notification preferences,
-  suppression list and quiet hours immediately before delivery.
-- **Pending** — install the [current release contract](../RELEASE.md) before the updated client and
-  dispatch function. Verify that a staging schedule in log-only mode gets
-  a retryable pause and keeps its queued rows. Enable
-  `MINTEA_NOTIFICATION_EMAIL_ENABLED=true` and `EMAIL_DELIVERY_MODE=send`
-  only for controlled delivery. Verify delayed sends, interruptions and
-  opted-out members before considering live delivery. No scheduled job is
-  active in this branch.
-- **Implemented locally** — phone notifications for connection health, budget,
-  family membership, and the weekly review reminder. The Access settings add
-  per-device consent in configured native builds. The Alerts preferences still
-  control which categories are eligible. Push starts with alerts that occur
-  after enrollment. The device registration expires after 14 days without a
-  verified foreground renewal.
-  Returning from system settings checks the device permission again. The
-  status updates even when cleanup of an earlier enrollment is pending.
+- **Email.** Delivery decisions live in the database with the inbox event.
+  Use the [optional mail budget](#optional-mail-budget), [Family access
+  checks](#family-access-notices) and [delivery settings](../RELEASE.md#delivery-settings)
+  to verify each channel. A paused or log-only dispatch leaves queued work
+  available. Use simulated recipients for local fault tests.
+- **Push.** The configured native builds offer per-device consent for
+  connection health, budget, Family membership and weekly review. Alerts
+  preferences choose the eligible categories. Push starts with events
+  after enrollment. Device registration expires after 14 days without a
+  verified foreground renewal. Returning from system settings rechecks
+  device permission while earlier cleanup can finish separately.
 
 ## Resend feedback setup
 
-1. Apply the [current release contract](../RELEASE.md) and deploy `notification-email-feedback`
-   in the same Supabase project as the product email dispatcher.
-2. Add a staging Resend webhook for `email.bounced` and `email.complained`
-   at `/functions/v1/notification-email-feedback`. Set its endpoint signing
-   secret as the Edge-only `RESEND_NOTIFICATION_WEBHOOK_SECRET`. The route
-   verifies the original body and signed timestamp. It needs no Resend API key.
-3. Check both email channels with controlled recipients. Verify Resend returns
-   the opaque `mintea_delivery` [tag](https://resend.com/docs/dashboard/emails/tags)
-   on signed [bounces](https://resend.com/docs/webhooks/emails/bounced) and
-   [complaints](https://resend.com/docs/webhooks/emails/complained). Matching
-   requires a known reference, the original address and a consistent provider
-   ID. A signed match can recover a missing acceptance response. Never fall
-   back from a malformed or conflicting tag. Untagged messages use a saved
-   provider ID and destination. Pre-upgrade rows without an address binding
-   require the current address.
-4. Check suppression after opt-out, changed address, duplicate or delayed
-   callback and lost acceptance. Ignore temporary bounces, unrelated mail and
-   tampered requests. A suppressed address must stay blocked without changing
-   the user's choices. Verify cleanup with no sends. Configure production
-   separately. Keep the webhook and unsubscribe endpoint available during a
-   sending pause. Never log full callbacks, links or recipient addresses.
+On contract `20261228081000`, use `notification-email-feedback` in the same
+project as the product dispatcher. In staging, subscribe the webhook at
+`/functions/v1/notification-email-feedback` to `email.delivered`,
+`email.delivery_delayed`, `email.failed`, `email.suppressed`, `email.bounced`
+and `email.complained`. Set `RESEND_NOTIFICATION_WEBHOOK_SECRET` in the
+Edge environment. Keep feedback and unsubscribe reachable during a sending
+pause. Verify the signature against the original body and signed headers.
+[Resend webhook verification](https://resend.com/docs/webhooks/verify-webhooks-requests)
 
-[Resend webhook verification](https://resend.com/docs/webhooks/verify-webhooks-requests).
+Use controlled recipients for both product email channels. Verify a single
+`data.to` recipient, `data.email_id`, the original `data.tags.mintea_delivery`
+reference and the lifecycle event’s signed `created_at` in UTC. Verify
+permanent bounces through `data.bounce.type`. A valid exact tag and original
+address can recover a missing acceptance response for 45 days after the last
+handoff. Untagged callbacks need an already matched provider ID and address.
+Keep the channel off until controlled provider events confirm that the tag
+survives a lost acceptance response.
+Pre-upgrade bounce or complaint receipts without a binding need the current
+address. Malformed or conflicting tags, unrelated messages and temporary
+bounces cannot suppress an address. [Resend tags](https://resend.com/docs/dashboard/emails/tags)
+
+[Delivery outcomes](../../supabase/migrations/20261228080000_track_notification_delivery_outcomes.sql)
+keep the latest effective outcome and event time on the private handoff.
+Provider acceptance and reported delivery are distinct. A delay cannot
+erase a later-stage outcome. Newer terminal evidence can correct an earlier
+result, and a timestamp tie favors failure, then suppression, then delivery.
+Permanent bounces and complaints are the only webhook events that add a
+Mintea address suppression. A suppression blocks future optional and
+essential Family mail to that address and leaves delivery choices intact.
+Rehearse out-of-order and duplicate callbacks, recipient changes, opt-out,
+lost acceptance and provider failure. Verify real inbox receipt separately.
+[Local callback tests](../../tests/notificationWorkersLocal.test.mjs)
+
+The [daily cleanup](#optional-mail-budget) removes Family email jobs 45 days
+after creation and unconfirmed receipts 45 days after the last handoff.
+For accepted receipts, it clears the unsubscribe digest, consent snapshot
+and message fingerprint after 45 days and outcome metadata after 90 days,
+measured from the last handoff. A late callback cannot restore expired
+outcome metadata. After 90 days the accepted receipt survives only while
+the matching sent optional delivery version exists. Its provider ID and
+address binding remain available for bounce and complaint correlation.
+Removing an Auth identity removes its receipt history. Keep aggregate
+counts private and exclude full callbacks, addresses, links and tokens from logs.
 
 ## Native push release checks
 

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { asUser, card, cash, home, linked, member, otherHome, outsider, owner, rows, scenario } from './support/household.mjs';
+import { notificationMailCapacitySql } from './support/notificationMailCapacity.mjs';
 
 const migration = '20261228067000_confirm_family_access_changes.sql';
 
@@ -76,6 +77,7 @@ test('a committed Family role change reaches only the target and preserves an un
   assert.deepEqual(grouped, { ...first, state: 'grouped' });
   assert.equal(attempted.state, 'pending');
   // A real provider retry has a durable handoff even if its reply was lost.
+  await db.exec(notificationMailCapacitySql);
   assert.deepEqual(await rows(db, `
     select public.begin_access_notice_handoff($1,$2,$3,'role',1,'member@example.test',repeat('a',64)) as state
   `, [attempted.id, member, home]), [{ state: 'ready' }]);

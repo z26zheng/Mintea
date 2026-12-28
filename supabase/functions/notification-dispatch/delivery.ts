@@ -1,3 +1,4 @@
+import { requestWithin } from './deadline.ts';
 import { getEmailProviderStatus, notificationDeliveryReference, prepareEmail, type EmailConfig } from '../_shared/email.ts';
 import { alertUnsubscribe, requireAlertUnsubscribe } from '../_shared/alertUnsubscribe.ts';
 import { emailOrigin } from '../_shared/emailOrigin.ts';
@@ -5,10 +6,12 @@ import { notificationEmail } from '../_shared/emailTemplates.ts';
 import { weeklyReviewEmail } from '../_shared/weeklyReviewEmail.ts';
 import { refreshNotificationConditions } from '../_shared/notificationEvaluation.ts';
 import type { Caller } from '../_shared/supabase.ts';
+import { claimRetryAfterSeconds, pauseProvider, providerRetryAfterSeconds } from './throttle.ts';
 
-type DeliveryOptions = {
+export type DeliveryOptions = {
   env?: (name: string) => string | undefined;
   fetcher?: typeof fetch;
+  requestTimeoutMs?: number;
 };
 
 type DeliveryRow = {
@@ -18,7 +21,23 @@ type DeliveryRow = {
   idempotency_key: string;
   notification_kind: string;
 };
+type DeliveryOutcome = 'sent' | 'suppressed' | 'failed' | 'skipped' | 'uncertain'
+  | { state: 'deferred'; retryAfterSeconds: number }
+  | { state: 'rate-limited'; retryAfterSeconds: number; failureRecorded: boolean; pauseRecorded: boolean };
+
+type RecipientResult = {
+  attempted: number;
+  sent: number;
+  suppressed: number;
+  failed: number;
+  uncertain?: number;
+  deferred?: number;
+  rateLimited?: number;
+  retryAfterSeconds?: number;
+};
+
 const MAX_ATTEMPTS = 5;
+const RECIPIENT_WORK_WINDOW_MS = 20_000;
 const EMAIL_DESTINATIONS: Record<string, string> = {
   'connection-health': '/settings?section=banks&task=connections',
   budget: '/budget',
@@ -52,7 +71,7 @@ async function dispatchOne(
   config: EmailConfig,
   options: DeliveryOptions,
   email: string | undefined,
-): Promise<'sent' | 'suppressed' | 'failed' | 'skipped'> {
+): Promise<DeliveryOutcome> {
   const { admin, userId, householdId } = caller;
   const attempt = delivery.attempts + 1;
   const prepared = email ? await prepare(delivery, userId, email, config, options) : null;
@@ -64,16 +83,19 @@ async function dispatchOne(
   };
   // The DB rechecks the highest priority candidate and reserves its slot in
   // the same transaction. A stale page cannot claim a different household.
-  const { data: status, error } = await admin.rpc('begin_notification_email_handoff', {
+  const authorization = await requestWithin(() => admin.rpc('begin_notification_email_handoff', {
     ...claim,
     p_household_id: householdId,
     p_email: email ?? null,
     p_token_digest: prepared?.tokenDigest ?? null,
     p_payload_digest: prepared?.payloadDigest ?? null,
-  });
-  if (error) throw new Error('Could not verify notification delivery');
+  }), options.requestTimeoutMs);
+  const claimRetry = claimRetryAfterSeconds(authorization?.error);
+  if (claimRetry !== undefined) return { state: 'deferred', retryAfterSeconds: claimRetry };
+  if (!authorization || authorization.error) return 'uncertain';
+  const status: unknown = authorization.data;
   if (status === 'skipped' || status === 'failed' || status === 'suppressed') return status;
-  if (status !== 'ready' || !prepared) throw new Error('Unrecognized notification delivery decision');
+  if (status !== 'ready' || !prepared) return 'uncertain';
 
   let sent;
   try {
@@ -81,27 +103,33 @@ async function dispatchOne(
   } catch (error) {
     const code = error instanceof Error && 'status' in error ? error.status : null;
     const message = typeof code === 'number' ? `Email provider returned ${code}` : 'Email delivery failed';
-    const { error: finishError } = await admin.from('notification_deliveries')
+    const retryAfterSeconds = providerRetryAfterSeconds(error);
+    const pause = retryAfterSeconds === undefined ? null : pauseProvider(admin, retryAfterSeconds, options.requestTimeoutMs);
+    const finish = await requestWithin(() => admin.from('notification_deliveries')
       .update({
         status: attempt >= MAX_ATTEMPTS ? 'suppressed' : 'failed',
         last_error: message,
         available_at: new Date(Date.now() + (2 ** delivery.attempts) * 60 * 1000).toISOString(),
-      })
+      }, { count: 'exact' })
       .eq('id', delivery.id)
       .eq('recipient_user_id', userId)
       .eq('status', 'sending')
       .eq('notification_version', delivery.notification_version)
-      .eq('attempts', attempt);
-    if (finishError) throw new Error('Could not record failed email delivery');
-    return 'failed';
+      .eq('attempts', attempt), options.requestTimeoutMs);
+    const failureRecorded = !finish?.error && finish?.count === 1;
+    if (retryAfterSeconds !== undefined) {
+      const pauseRecorded = await pause;
+      return { state: 'rate-limited', retryAfterSeconds, failureRecorded, pauseRecorded: pauseRecorded === true };
+    }
+    return failureRecorded ? 'failed' : 'uncertain';
   }
 
   // Preserve acceptance independently of the mutable outbox. Never turn an
   // uncertain database reply into a second send or a failed provider call.
-  const { data: saved, error: acceptanceError } = await admin.rpc('accept_notification_email_handoff', {
+  const receipt = await requestWithin(() => admin.rpc('accept_notification_email_handoff', {
     ...claim, p_provider_id: sent.id,
-  });
-  if (acceptanceError || saved !== true) throw new Error('Could not confirm notification delivery receipt');
+  }), options.requestTimeoutMs);
+  if (receipt?.error || receipt?.data !== true) return 'uncertain';
   if (options.env?.('EMAIL_TRACE_PROVIDER')?.trim() === 'true') {
     try {
       const providerStatus = await getEmailProviderStatus(sent.id, { config, fetcher: options.fetcher });
@@ -115,27 +143,44 @@ async function dispatchOne(
   return 'sent';
 }
 
-export async function dispatchRecipient(caller: Caller, config: EmailConfig, options: DeliveryOptions = {}) {
+export async function dispatchRecipient(caller: Caller, config: EmailConfig, options: DeliveryOptions = {}): Promise<RecipientResult> {
   if (config.deliveryMode !== 'send') throw new Error('Alert email dispatch is paused');
+  const deadline = performance.now() + RECIPIENT_WORK_WINDOW_MS;
   const env = options.env ?? ((name: string) => Deno.env.get(name));
   requireAlertUnsubscribe(env);
   emailOrigin(env('MINTEA_APP_URL'));
-  await refreshNotificationConditions(caller);
-  const { data: deliveries, error } = await caller.admin.rpc('notification_email_page', {
+  const evaluation = await requestWithin(() => refreshNotificationConditions(caller), options.requestTimeoutMs);
+  if (!evaluation) throw new Error('Could not refresh alert conditions');
+  const page = await requestWithin(() => caller.admin.rpc('notification_email_page', {
     p_recipient_user_id: caller.userId, p_household_id: caller.householdId,
-  });
-  if (error || !Array.isArray(deliveries) || deliveries.length > 25) throw new Error('Could not load pending alerts');
+  }), options.requestTimeoutMs);
   const results = { attempted: 0, sent: 0, suppressed: 0, failed: 0 };
+  const pageRetry = claimRetryAfterSeconds(page?.error);
+  if (pageRetry !== undefined) return { ...results, deferred: 1, retryAfterSeconds: pageRetry };
+  const deliveries = page?.data;
+  if (page?.error || !Array.isArray(deliveries) || deliveries.length > 25) throw new Error('Could not load pending alerts');
   if (!deliveries.length) return results;
 
-  const recipient = await caller.admin.auth.admin.getUserById(caller.userId);
-  const user = recipient.data.user;
-  const email = !recipient.error && user?.id === caller.userId && user.email_confirmed_at
-    ? user.email?.trim().toLowerCase() : undefined;
+  const recipient = await requestWithin(() => caller.admin.auth.admin.getUserById(caller.userId), options.requestTimeoutMs);
+  const user = recipient?.data?.user;
+  const email = !recipient?.error && user?.id === caller.userId && user.email_confirmed_at && typeof user.email === 'string'
+    ? user.email.trim().toLowerCase() : undefined;
   for (const delivery of deliveries as DeliveryRow[]) {
+    if (performance.now() >= deadline) break;
     const result = await dispatchOne(caller, delivery, config, { ...options, env }, email);
+    if (typeof result !== 'string' && result.state === 'deferred') {
+      return { ...results, deferred: 1, retryAfterSeconds: result.retryAfterSeconds };
+    }
     if (result === 'skipped') continue;
     results.attempted += 1;
+    if (typeof result !== 'string') {
+      if (result.failureRecorded) results.failed += 1;
+      return { ...results, rateLimited: 1, retryAfterSeconds: result.retryAfterSeconds,
+        ...(!result.failureRecorded || !result.pauseRecorded ? { uncertain: 1 } : {}) };
+    }
+    // Later jobs share this recipient's allowance. Let the next pass read
+    // the committed queue after an unconfirmed write.
+    if (result === 'uncertain') return { ...results, uncertain: 1 };
     results[result] += 1;
   }
   return results;

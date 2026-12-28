@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
+import { withNotificationMailFixture } from './support/notificationMailCapacity.mjs';
 import { dispatchRecipient } from '../supabase/functions/notification-dispatch/delivery.ts';
 
 const config = { deliveryMode: 'send', from: 'Mintea <alerts@example.test>', apiKey: 'local-only' };
@@ -81,7 +81,7 @@ async function optionalNotice(service, reader) {
 test('an optional alert refreshes a stale address only before any provider handoff', {
   skip: process.env.MINTEA_LOCAL_LEDGER_QA !== '1', timeout: 120_000,
 }, async ({ signal }) => {
-  await withLedgerFixture(async ({ service, readers }) => {
+  await withNotificationMailFixture(async ({ service, readers }) => {
     const owner = await optionalNotice(service, readers.owner);
     const original = await owner.state();
     const replacement = 'replacement-owner@example.test';

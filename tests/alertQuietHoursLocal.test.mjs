@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
+import { withNotificationMailFixture } from './support/notificationMailCapacity.mjs';
 import { dispatchAccessNotices } from '../supabase/functions/notification-dispatch/access.ts';
 import { dispatchRecipient } from '../supabase/functions/notification-dispatch/delivery.ts';
 
@@ -200,7 +201,7 @@ function mailFixture(service, reader, householdId) {
 }
 
 test('quiet hours allow essential Family mail and never replay a handled alert or a previous opt-in', local, async ({ signal }) => {
-  await withLedgerFixture(async ({ client, readers: { owner, member }, service }) => {
+  await withNotificationMailFixture(async ({ client, readers: { owner, member }, service }) => {
     const api = client(member);
     const scope = await readerScope(service, member);
     scope.timeZone = data(await service.rpc('fixture_alert_window_zone', {
@@ -247,7 +248,7 @@ test('quiet hours allow essential Family mail and never replay a handled alert o
 });
 
 test('saved overnight hours defer email and supported push without spending an email attempt', local, async ({ signal }) => {
-  await withLedgerFixture(async ({ client, readers: { owner, outsider }, service }) => {
+  await withNotificationMailFixture(async ({ client, readers: { owner, outsider }, service }) => {
     for (const [reader, beforeMidnight] of [[owner, true], [outsider, false]]) {
       const scope = await readerScope(service, reader);
       scope.timeZone = data(await service.rpc('fixture_alert_window_zone', {

@@ -17,9 +17,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261228077000` and the exact build
-revision on the schema and Edge Functions. A clean database has 327 migration
-records. A project with the [Family preview](#family-preview-history) has 330.
+The current candidate requires contract `20261228081000` and the exact build
+revision on the schema and Edge Functions. A clean database has 331 migration
+records. A project with the [Family preview](#family-preview-history) has 334.
 
 Track [each integration's production approval](PRODUCTION_INTEGRATIONS.md)
 separately from the release revision. A deployed worker can be disabled,
@@ -305,9 +305,10 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    | Populated installation before migration `20261221047000`, including an interrupted upgrade with a deployment table | Pause all eleven original Edge endpoints, including Plaid sync and the webhook. Apply or restore the legacy write guard after the drain. |
    | Populated installation with no published revision at or after `20261221047000` | Repeat the eleven-worker drain even when the bank authorization fence is present. The compatibility upgrade has already removed the guard. |
    | Published installation before the authorization fence | Pause `plaid-link-token`, `plaid-exchange`, `plaid-remove` and `delete-account`. |
-   | Published installation before [permission reconciliation](PLAID_PERMISSIONS.md) at `20261228072000` | Pause `plaid-link-token`, `plaid-exchange`, `plaid-sync` and `plaid-webhook`. If installed from `20261228030000` onward, also pause `connect-balance`. |
+   | Published installation before the [legacy bank permission check](PLAID_PERMISSIONS.md) at `20261228078000` | Pause `plaid-link-token`, `plaid-exchange`, `plaid-sync` and `plaid-webhook`. If installed from `20261228030000` onward, also pause `connect-balance`. |
    | Published installation before [monthly consent](PROPERTY_ESTIMATE_CONSENT.md) at `20261228074000` | Pause `property-value` to finish older work under the previous estimate and budget rules. |
-   | Fresh empty installation or published installation at or after `20261228074000` with authorization fenced | Proceed to migration and verification without a drain. |
+   | Published installation before shared mail capacity at `20261228081000` | Pause `notification-dispatch` for both optional and Family mail. Let admitted requests finish before counting the retained attempts. |
+   | Fresh empty installation or published installation at or after `20261228081000` with authorization fenced | Proceed to migration and verification without a drain. |
 
    Combine all applicable rows in a single pause. An unpublished installation
    with `connect-balance` also pauses that worker alongside the original eleven.
@@ -904,7 +905,22 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    push. Rehearse an escalation during a snooze and a change of severity
    during email preparation. Recheck the login after a blocked push claim.
    Verify that a stale lookup cannot redirect an admitted email.
-   Require `20261228077000` and a cleared deployment revision before
+   Apply the [legacy Production bank hold](../supabase/migrations/20261228078000_hold_legacy_plaid_permissions.sql)
+   after draining bank workers. Confirm that a previously unscoped bank
+   needs a verified owner reconnect before automated reads resume. Replay
+   a signed withdrawal during repair and check that the older snapshot fails.
+   Apply the [priority recheck](../supabase/migrations/20261228079000_recheck_optional_notification_priority.sql).
+   A newly due bank warning takes precedence over routine Family and budget
+   alerts. Recheck snoozed and dismissed warnings and an existing retry.
+   Apply [mail outcomes](../supabase/migrations/20261228080000_track_notification_delivery_outcomes.sql).
+   Verify a matched receipt, a delayed or failed send and a duplicate
+   before enabling the new provider callbacks. Reconcile uncertain sends
+   before rolling out changed email links. Leave product sending paused.
+   Apply [shared mail capacity](../supabase/migrations/20261228081000_protect_product_email_capacity.sql)
+   with both senders paused. Verify the initial closed limits, carried
+   attempts, restricted pause RPC and a concurrent last-slot rehearsal.
+   Keep limits at zero until the [capacity review](roadmap/P11-notifications.md#check-mail-volume).
+   Require `20261228081000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -1119,7 +1135,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    all 20 Edge preflights. The push scheduler and email feedback handler
    return the release header on an empty response without reading credentials,
    processing an event or sending anything. Each result must equal
-   `20261228077000@<full commit SHA>` for the exact build.
+   `20261228081000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -1906,6 +1922,12 @@ browser uses the standard recovery flow to set a Mintea password for the
 existing account. Confirm live provider and mail behavior separately.
 Android and iOS use their independent provider switches.
 
+Serve the dedicated [confirmation page](AUTH_EMAIL.md#protect-one-time-links)
+at `https://mintea-ai.app/auth/confirm` before syncing Auth templates. The
+page is an intermediate step. Do not add it to the Auth return allowlist.
+The site check verifies its exact body and privacy headers independently
+of the app shell. Preserve the original callback routes and prior links.
+
 Check that the deployed `/auth/callback`, `/auth/email-change`,
 `/reset-password`, `/family/accept`, `/sign-in` and `/verify-mfa` responses
 serve `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
@@ -2067,14 +2089,23 @@ that the [unsubscribe checks](roadmap/P11-notifications.md#optional-mail-budget)
 pass. Test both signed headers in a received optional message. Keep
 tracking off. Verify the original recipient and delivery tag on signed
 feedback, including after an interrupted send. Both paths require
-`EMAIL_DELIVERY_MODE=send` plus their own switch.
+`EMAIL_DELIVERY_MODE=send`, their own switch and a current [approved
+capacity policy](roadmap/P11-notifications.md#protect-sign-in-and-recovery-capacity).
+The initial ceilings are zero. Reserve headroom for Auth SMTP and Family
+access before considering optional delivery.
 
 | Path | Additional switch | Verification |
 |---|---|---|
 | `POST /functions/v1/notification-dispatch/access` | `MINTEA_ACCESS_EMAIL_ENABLED=true` | Only a protected scheduler with service authorization may call this route. Start with one five-job page per minute. Verify [Family access checks](roadmap/P11-notifications.md#family-access-notices) with optional mail off. |
 | `POST /functions/v1/notification-dispatch` | `MINTEA_NOTIFICATION_EMAIL_ENABLED=true` | A signed-in request processes only that member. A protected scheduler follows the returned cursor across opted-in members. Verify quiet hours, renewed consent, weekly timing and both rolling caps. |
 
-A paused or log-only authorized dispatch returns HTTP 503 with a 60-second
+With sending enabled, stop on `deferred` or `rateLimited`. Follow the
+[429 instructions](roadmap/P11-notifications.md#recover-from-a-dispatch-429),
+respect `retryAfterSeconds` and retain the incoming optional cursor.
+The first count means the database declined a new attempt. The second
+means the provider received a request and rate limited it.
+
+A disabled or log-only authorized dispatch returns HTTP 503 with a 60-second
 retry interval and leaves queued messages untouched. Inspect pending jobs
 before enabling either schedule. Confirm Auth still works with both paused.
 Investigate any nonzero Family `uncertain` count even if `attempted` is
