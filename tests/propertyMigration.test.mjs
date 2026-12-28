@@ -5,11 +5,12 @@ import { PGlite } from '@electric-sql/pglite';
 import { propertyBudgetFixtureSql } from '../scripts/local-ledger-property-budget.mjs';
 
 const dir = new URL('../supabase/migrations/', import.meta.url);
+const consentMigration = '20261228074000_version_rentcast_monthly_consent.sql';
 const id = (n) => 'd62d0000-0000-4000-8000-' + String(n).padStart(12, '0');
 const [owner, member, outsider, home, otherHome] = Array.from({ length: 5 }, (_, index) => id(index + 1));
 const rows = async (db, sql, params) => (await db.query(sql, params)).rows;
 
-async function scenario(run) {
+async function scenario(run, { beforeConsent } = {}) {
   const db = new PGlite();
   try {
     await db.exec("create role anon; create role authenticated; create role service_role; create schema auth; grant usage on schema auth to anon, authenticated; "
@@ -17,19 +18,28 @@ async function scenario(run) {
       + "create table auth.sessions (id uuid primary key, user_id uuid not null, aal text, not_after timestamptz); "
       + "create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}'); "
       + "create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;");
-    for (const path of (await readdir(dir)).filter((file) => file.endsWith('.sql')).sort()) {
+    const paths = (await readdir(dir)).filter((file) => file.endsWith('.sql')).sort();
+    async function install(path) {
       let sql = await readFile(new URL(path, dir), 'utf8');
       if (path === '20260727000100_initial_schema.sql') {
         sql = sql.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
           .replace(/create index transactions_description_trgm_idx[\s\S]*?;\s*/g, '');
       }
       await db.exec(sql);
+      if (path === consentMigration) {
+        assert.deepEqual(await rows(db, 'select contract,revision from mintea_deploy.backend'),
+          [{ contract: '20261228074000', revision: null }]);
+      }
     }
+    const deferred = beforeConsent ? paths.filter(path => path >= consentMigration) : [];
+    for (const path of paths) if (!deferred.includes(path)) await install(path);
     await db.exec('alter table auth.users disable trigger on_auth_user_created');
     await db.query("insert into auth.users (id, email) values ($1, 'owner@example.test'), ($2, 'member@example.test'), ($3, 'outside@example.test')", [owner, member, outsider]);
     await db.query("insert into households (id,name,timezone,default_currency) values ($1, 'Family', 'Etc/GMT+12', 'CAD'), ($2, 'Outside', 'UTC', 'USD')", [home, otherHome]);
     await db.query("insert into profiles (id,household_id) values ($1,$4),($2,$4),($3,$5)", [owner, member, outsider, home, otherHome]);
     await db.query("insert into household_members (user_id,household_id,role) values ($1,$4,'owner'),($2,$4,'member'),($3,$5,'owner')", [owner, member, outsider, home, otherHome]);
+    if (beforeConsent) await beforeConsent(db);
+    for (const path of deferred) await install(path);
     await run(db);
   } finally {
     await db.close();
@@ -101,7 +111,10 @@ test('property visibility, owner-only edits, and explicit monthly consent are en
   await asService(db, () => automaticValue(db, property.account.id, property.property.updated_at, { monthly: true }));
   const [estimated] = await rows(db, 'select *, updated_at::text as version from property_details where account_id = $1', [property.account.id]);
   assert.equal(estimated.valuation_source, 'rentcast');
-  assert.ok(estimated.rentcast_consent_at);
+  assert.equal(estimated.rentcast_consent_at, null);
+  await estimateSessions(db);
+  const selected = await asService(db, () => reviewConsent(db, property.account.id));
+  await asService(db, () => grantConsent(db, property.account.id, selected, id(80)));
 
   await asUser(db, owner, async () => {
     await rows(db, 'select disable_property_auto_valuation($1,$2)', [home, property.account.id]);
@@ -147,6 +160,19 @@ async function claimEstimate(db, { reader = owner, household = home, session = o
   return (await rows(db, 'select * from public.claim_rentcast_estimate($1,$2,$3,$4,$5,$6,$7)',
     [reader, household, session, aal, mode, account, revision]))[0];
 }
+
+async function reviewConsent(db, account, { reader = owner, household = home, session = ownerSession, aal = 'aal1' } = {}) {
+  return (await rows(db, 'select public.read_rentcast_monthly_consent($1,$2,$3,$4,$5) as result',
+    [reader, household, session, aal, account]))[0].result;
+}
+
+async function changeConsent(db, account, decision, reference, version = null, revision = null, aal = 'aal1') {
+  return (await rows(db, 'select public.change_rentcast_monthly_consent($1,$2,$3,$4,$5,$6,$7,$8,$9) as result',
+    [owner, home, ownerSession, aal, account, decision, version, revision, reference]))[0].result;
+}
+
+const grantConsent = (db, account, reviewed, reference, aal) =>
+  changeConsent(db, account, 'grant', reference, reviewed.disclosure.version, reviewed.revision, aal);
 
 test('RentCast defaults off and charges both UTC budgets across readers, lost replies and policy toggles', () => scenario(async (db) => {
   await estimateSessions(db);
@@ -209,6 +235,9 @@ test('stored estimate claims check owner, current session, saved revision, bulk 
   const strongSingle = { ...single, aal: 'aal2' };
   assert.equal((await asService(db, () => claimEstimate(db, strongSingle))).status, 'granted');
   await asService(db, () => automaticValue(db, account, revision, { monthly: true }));
+  const reviewed = await asService(db, () => reviewConsent(db, account, { aal: 'aal2' }));
+  assert.equal(reviewed.activeGrantId, null);
+  assert.equal((await asService(db, () => grantConsent(db, account, reviewed, id(81), 'aal2'))).status, 'granted');
   const consented = () => rows(db, 'select updated_at::text as revision from property_details where account_id = $1', [account]);
   const [fresh] = await consented();
   assert.equal((await asService(db, () => claimEstimate(db, { ...strongSingle, mode: 'bulk', revision: fresh.revision }))).status, 'scope_changed');
@@ -244,6 +273,9 @@ test('stored estimate claims check owner, current session, saved revision, bulk 
   // The capped provider feature never gates a reviewed manual value.
   await rows(db, 'delete from auth.mfa_factors where user_id = $1', [owner]);
   await asUser(db, owner, () => value(db, account, 49000000, failed.revision));
+  assert.equal((await asService(db, () => reviewConsent(db, account))).activeGrantId, null);
+  assert.deepEqual(await rows(db, 'select withdrawn_at is not null as withdrawn from mintea_property_estimates.monthly_consents'),
+    [{ withdrawn: true }]);
   assert.deepEqual(await rows(db, 'select current_balance_cents from accounts where id = $1', [account]),
     [{ current_balance_cents: 49000000 }]);
   assert.deepEqual(await rows(db, 'select requests from mintea_property_estimates.service_usage'), [{ requests: 3 }]);
@@ -264,4 +296,80 @@ test('an estimate grant expires with its session and an expired session does not
   const [lock] = await asService(db, () => rows(db, 'select qa_property_budget_locks() as state'));
   assert.equal(lock.state.held, false);
   assert.equal(lock.state.blocked, false);
+}));
+
+
+test('migration clears legacy monthly flags without creating receipts or erasing saved amounts', () => scenario(async (db) => {
+  const [property] = await rows(db, 'select account_id, rentcast_consent_at, last_valuation_cents from public.property_details');
+  assert.deepEqual(property, { account_id: property.account_id, rentcast_consent_at: null, last_valuation_cents: 50100123 });
+  assert.deepEqual(await rows(db, 'select id from mintea_property_estimates.monthly_consents'), []);
+}, {
+  beforeConsent: async (db) => {
+    const saved = await asUser(db, owner, () => create(db));
+    await asService(db, () => automaticValue(db, saved.account.id, saved.property.updated_at, { monthly: true }));
+    assert.ok((await rows(db, 'select rentcast_consent_at from public.property_details'))[0].rentcast_consent_at);
+  },
+}));
+
+test('monthly receipts are versioned, same-owner only, replay safe and withdrawn independently of provider work', () => scenario(async (db) => {
+  await estimateSessions(db);
+  const { account } = await asUser(db, owner, () => create(db));
+  const accountId = account.id;
+  await asUser(db, owner, () => rows(db, "update accounts set visibility='family' where id=$1", [accountId]));
+  const service = (fn) => asService(db, fn);
+  const reviewed = await service(() => reviewConsent(db, accountId));
+  assert.equal(reviewed.activeGrantId, null);
+  assert.equal(reviewed.disclosure.provider, 'RentCast');
+  await assert.rejects(service(() => reviewConsent(db, accountId, { reader: member, session: memberSession })), { code: '42501' });
+  await assert.rejects(service(() => reviewConsent(db, accountId, {
+    reader: outsider, session: outsiderSession, household: otherHome,
+  })), { code: '42501' });
+  assert.deepEqual(await service(() => reviewConsent(db, accountId, { session: outsiderSession })), { status: 'scope_changed' });
+  await assert.rejects(asUser(db, owner, () => reviewConsent(db, accountId)), { code: '42501' });
+  await assert.rejects(service(() => rows(db, 'select * from mintea_property_estimates.monthly_consents')), { code: '42501' });
+  assert.deepEqual(await service(() => changeConsent(db, accountId, 'grant', id(83), 'old-notice', reviewed.revision)),
+    { status: 'scope_changed' });
+  assert.deepEqual(await service(() => changeConsent(db, accountId, 'grant', id(83),
+    reviewed.disclosure.version, '2020-01-01T00:00:00Z')), { status: 'scope_changed' });
+
+  const first = await service(() => grantConsent(db, accountId, reviewed, id(83)));
+  assert.equal(first.status, 'granted');
+  assert.equal(first.grantId, id(83));
+  assert.notEqual(first.revision, reviewed.revision);
+  assert.deepEqual(await service(() => grantConsent(db, accountId, reviewed, id(83))), first);
+  assert.deepEqual(await service(() => grantConsent(db, accountId, reviewed, id(84))), { status: 'scope_changed' });
+
+  await rows(db, "update property_details set last_valued_at = now()-interval '31 days' where account_id=$1", [accountId]);
+  await db.exec('update mintea_property_estimates.policy set enabled = true, household_monthly_limit = 3, service_monthly_limit = 3');
+  const beforeWithdrawal = await service(() => reviewConsent(db, accountId));
+  const permitted = await service(() => claimEstimate(db, { mode: 'bulk', account: accountId, revision: beforeWithdrawal.revision }));
+  assert.equal(permitted.status, 'granted');
+  const withdrawn = await service(() => changeConsent(db, accountId, 'withdraw', id(83)));
+  assert.equal(withdrawn.status, 'withdrawn');
+  await assert.rejects(service(() => automaticValue(db, accountId, beforeWithdrawal.revision, { monthly: true, bulk: true })),
+    { code: '40001' });
+  const closed = await service(() => reviewConsent(db, accountId));
+  assert.equal(closed.activeGrantId, null);
+  assert.equal((await service(() => claimEstimate(db, { mode: 'bulk', account: accountId, revision: closed.revision }))).status, 'scope_changed');
+  assert.deepEqual(await rows(db, 'select requests from mintea_property_estimates.service_usage'), [{ requests: 1 }]);
+
+  const reauthorized = await service(() => grantConsent(db, accountId, closed, id(84)));
+  assert.equal(reauthorized.status, 'granted');
+  assert.equal((await service(() => grantConsent(db, accountId, reviewed, id(83)))).status, 'withdrawn');
+  assert.equal((await service(() => changeConsent(db, accountId, 'withdraw', id(83)))).status, 'withdrawn');
+  assert.equal((await service(() => reviewConsent(db, accountId))).activeGrantId, id(84));
+
+  await rows(db, "update property_details set bathrooms=1.5 where account_id=$1", [accountId]);
+  const changed = await service(() => reviewConsent(db, accountId));
+  assert.equal(changed.activeGrantId, null);
+  assert.notEqual(changed.revision, reauthorized.revision);
+  const receipts = await rows(db, `select id, disclosure_version, withdrawn_at is not null as withdrawn
+    from mintea_property_estimates.monthly_consents order by id`);
+  assert.deepEqual(receipts, [id(83), id(84)].map(id => ({ id, disclosure_version: reviewed.disclosure.version, withdrawn: true })));
+  assert.equal((await service(() => grantConsent(db, accountId, changed, id(85)))).status, 'granted');
+
+  await rows(db, 'update accounts set deleted_at=clock_timestamp() where id=$1', [accountId]);
+  assert.equal((await service(() => claimEstimate(db, { mode: 'bulk', account: accountId, revision: changed.revision }))).status, 'scope_changed');
+  await rows(db, 'delete from accounts where id=$1', [accountId]);
+  assert.deepEqual(await rows(db, 'select id from mintea_property_estimates.monthly_consents'), []);
 }));

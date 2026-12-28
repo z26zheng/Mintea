@@ -203,10 +203,11 @@ export const budgetPlansQuery = (client: MinteaClient, month: string, householdI
 export const budgetSpendingQuery = (client: MinteaClient, month: string) =>
   queryOptions({ queryKey: queryKeys.budgetSpending(month), queryFn: () => fetchBudgetSpending(client, month) });
 
-export const notificationsQuery = (client: MinteaClient) =>
+export const notificationsQuery = (client: MinteaClient, enabled = true) =>
   queryOptions({
     queryKey: queryKeys.notifications,
     queryFn: () => fetchInAppNotifications(client),
+    enabled,
     // Refresh live permissions and conditions when the app resumes and while
     // the inbox badge remains open in the foreground.
     staleTime: 0,

@@ -77,7 +77,7 @@ export const connectTermsSections = [
     paragraphs: [
       'Use the same billing provider you purchased through. For a web purchase, use Mintea’s billing management link to open Stripe. For iPhone or iPad purchases, use App Store subscriptions. For Android purchases, use Google Play subscriptions. Send refund requests through the original purchase channel.',
       'After cancellation, paid features continue through the verified end of your paid term. A refund or revoked purchase can end that access earlier. After paid access ends, you can still use the free tools and access or export your saved records.',
-      'If the purchaser leaves the household or deletes their account, household access ends. Mintea requests cancellation of their web subscription. Check your receipt or contact support to confirm that billing stopped.',
+      'If the purchaser leaves the household or deletes their account, household access ends. Mintea requests cancellation of their web subscription. Check the subscription status with the original billing provider or contact support to confirm that billing stopped.',
       'Uninstalling Mintea or deleting your Mintea account does not cancel an App Store or Google Play subscription. Cancel through the provider before deleting your account if you want to stop future charges.',
     ],
   },
@@ -114,7 +114,7 @@ export const deletionSections = [
       'If you use a Mintea password, choose Forgot your password? on the sign-in screen. If you used Google or Apple, choose Continue with Google or Sign in with Apple when available, then select the same account you used before.',
       'If Continue with Google is unavailable, choose Previously used Google? on the web or Used Google on the web? in the iOS or Android app. Enter the verified email address you used with Google and choose Send reset link. Open the newest link in the browser or on the device that requested it to set a Mintea password for your existing account.',
       'If you enabled two-factor sign-in, use an enrolled authenticator.',
-      'If you already confirmed deletion and it was interrupted, sign in with the same account and reopen the review or choose Check account deletion status when it appears.',
+      'If you confirmed deletion and lost the reply, open Check a recent deletion in the app or website within seven days. Use the same tab or device before signing in again. A new sign-in can remove the saved receipt. If you can still sign in, reopen the review or choose Check account deletion status when it appears.',
     ],
   },
 ];

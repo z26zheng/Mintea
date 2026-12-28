@@ -1,3 +1,5 @@
+import { privacyDigest } from './privacy-guards.mjs';
+
 export const connectSeatsRelease = '20261227170000';
 export const connectSeatsMigration = `${connectSeatsRelease}_guard_connect_pilot_seats.sql`;
 export const connectSeatsApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${connectSeatsRelease}')`;
@@ -89,7 +91,7 @@ export function connectSeatsGuard(migrationDigest) {
     const applies = introduced === paidConnectRelease ? paidConnectApplied
       : introduced === linkPreviewRelease ? linkPreviewApplied : 'true';
     return `('${namespace}.${name}(${inputs})', to_regtype('${type}'), '${language}', '${volatility}', ${namespace === 'public'},
-      ${applies}, ${digest}, ${metadata(namespace, name, inputs)})`;
+      ${applies}, ${privacyDigest(migrationDigest, namespace, name, digest)}, ${metadata(namespace, name, inputs)})`;
   }).join(',\n      ');
 
   return `

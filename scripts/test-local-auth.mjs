@@ -4,7 +4,12 @@
  * Set MINTEA_LOCAL_AUTH_CONFIRM_RESEND=1 to test signup confirmation instead.
  * This mode requires email autoconfirm off, an empty SMTP capture queue, and
  * the fixture's minimum SMTP frequency set to 1 second or less.
+ * Set MINTEA_LOCAL_AUTH_THROTTLE=1 with a 60-second SMTP interval and
+ * email confirmation required to verify rejected retries and original links.
+ * Set MINTEA_LOCAL_AUTH_LOST_RESPONSE=1 with confirmation required and a
+ * one-second SMTP interval to replace successful POST replies with a 502.
  * Set MINTEA_LOCAL_AUTH_MFA=1 with signup confirmation required and TOTP enrollment and verification enabled.
+ * Set MINTEA_LOCAL_AUTH_INVITATION=1 with the isolated Auth invite described in CONTRIBUTING.md.
  * Set MINTEA_LOCAL_AUTH_EMAIL_CHANGE=1 to check secure email changes. That mode
  * also needs double confirmation and recipient addresses in SMTP capture.
  * Set MINTEA_LOCAL_AUTH_NATIVE=1 to rehearse native email returns with
@@ -171,6 +176,7 @@ function mountProvider({ client, storage, sdkSessionStorage, storageKey, href, m
     }, browser, env),
     './supabase': supabase,
     './authSession': authSession,
+    './deletionReceipt': { retireOtherDeletionReceipt: async () => {} },
     './authFlow': authFlow,
     './signInEmailChange': signInEmail,
     './webAuthStartup': loadModule(compileLib('webAuthStartup.ts'), {
@@ -271,8 +277,10 @@ async function untilState(view, predicate, description) {
 async function run() {
   check(process.env.MINTEA_LOCAL_AUTH_QA === '1', 'Set MINTEA_LOCAL_AUTH_QA=1 to run against your isolated GoTrue fixture.');
   const nativeMode = process.env.MINTEA_LOCAL_AUTH_NATIVE === '1';
-  const alternateModes = ['MINTEA_LOCAL_AUTH_MFA', 'MINTEA_LOCAL_AUTH_EMAIL_CHANGE', 'MINTEA_LOCAL_AUTH_CONFIRM_RESEND'];
-  check(!nativeMode || !alternateModes.some((mode) => process.env[mode] === '1'), 'Run the native email rehearsal separately from the other auth modes.');
+  const modes = ['MINTEA_LOCAL_AUTH_MFA', 'MINTEA_LOCAL_AUTH_EMAIL_CHANGE', 'MINTEA_LOCAL_AUTH_CONFIRM_RESEND',
+    'MINTEA_LOCAL_AUTH_NATIVE', 'MINTEA_LOCAL_AUTH_INVITATION', 'MINTEA_LOCAL_AUTH_THROTTLE', 'MINTEA_LOCAL_AUTH_LOST_RESPONSE'];
+  check(modes.filter((mode) => process.env[mode] === '1').length <= 1,
+    'Run each local email rehearsal separately from the other auth modes.');
   const local = loopback(process.env.MINTEA_LOCAL_AUTH_URL);
   check(local.href === local.origin + '/', 'MINTEA_LOCAL_AUTH_URL must be an origin without a path.');
   const mail = loopback(process.env.MINTEA_LOCAL_AUTH_MAIL_URL);
@@ -476,7 +484,7 @@ async function run() {
       await sleep(1100); // The disposable SMTP fixture permits one request per second.
       await recover.requestPasswordReset(reader.email);
       const previous = await callback('recovery');
-      await sleep(1100);
+      await sleep(authFlow.CONFIRMATION_RESEND_DELAY_MS + 100);
       await recover.requestPasswordReset(reader.email);
       const current = await callback('recovery');
       check(current.attempt !== previous.attempt, 'Each native recovery email must have a separate attempt.');
@@ -609,7 +617,7 @@ async function run() {
       const start = await untilState(signup, (state) => !state.session, 'The new reader should sign out.');
       await start.requestPasswordReset(reader.email);
       const first = await verifyEmail(await captureEmail());
-      await sleep(1100); // The local SMTP fixture permits one request per second.
+      await sleep(authFlow.CONFIRMATION_RESEND_DELAY_MS + 100);
       await start.requestPasswordReset(reader.email);
       const latest = await verifyEmail(await captureEmail());
       const attempt = authFlow.readAuthReturn(latest.href).attempt;
@@ -686,6 +694,153 @@ async function run() {
     }
   }
 
+  async function verifyLostResponse() {
+    // The server and SMTP sink finish the request. Simulate an intermediary
+    // dropping its response before the SDK can see the success.
+    const user = fixtureUser();
+    const verifierKey = `${storageKey}-code-verifier`;
+    let account;
+    for (const endpoint of ['signup', 'recover', 'resend']) {
+      const reader = endpoint === 'resend' ? fixtureUser() : user;
+      const device = createDevice();
+      const invite = endpoint === 'recover' ? null : randomBytes(32).toString('hex');
+      let attempts = 0;
+      const authFetch = async (input, init) => {
+        const response = await localFetch(input, init);
+        const path = loopback(response.url).pathname;
+        if (init?.method !== 'POST' || !['/auth/v1/signup', '/auth/v1/resend', '/auth/v1/recover'].includes(path)) return response;
+        attempts++;
+        check(path === '/auth/v1/' + endpoint && response.ok, 'The local Auth POST must succeed before losing the reply.');
+        await response.body?.cancel();
+        return new Response(null, { status: 502 });
+      };
+      const open = href => mountProvider({ ...device, storageKey, href, makeSdk, env, authFetch });
+      const start = `${base}/${endpoint === 'recover' ? 'forgot-password' : 'sign-in'}`;
+      if (endpoint === 'resend') {
+        const first = mountProvider({ ...createDevice(), storageKey, href: start, makeSdk, env });
+        try {
+          const initial = await untilState(first, state => !state.isLoading, 'Independent signup must be available.');
+          const result = await initial.signUp(reader.email, reader.password);
+          check(result.status === 'confirmation-required', 'Resend needs an unconfirmed account.');
+          await captureEmail(reader.email);
+          await sleep(1100);
+        } finally {
+          first.dispose();
+        }
+      }
+      let view = open(start);
+      try {
+        const before = codeExchanges;
+        const blank = state => !state.isLoading && !state.session;
+        const first = await untilState(view, blank, 'The requesting device should start signed out.');
+        let uncertain = false;
+        try {
+          if (endpoint === 'signup') await first.signUp(reader.email, reader.password, invite);
+          else if (endpoint === 'recover') await first.requestPasswordReset(reader.email);
+          else await first.resendConfirmation(reader.email, invite);
+        } catch (error) {
+          uncertain = /check your inbox/i.test(error.message);
+        }
+        const original = device.shared.get(verifierKey);
+        check(uncertain && attempts === 1 && original, 'The interrupted reply must retain the one issued proof.');
+        const action = await captureEmail(reader.email);
+        view.dispose();
+        view = open(start);
+        const reopened = await untilState(view, blank, 'The requesting device must reopen signed out.');
+        let stopped = false;
+        try {
+          if (endpoint === 'recover') await reopened.requestPasswordReset(reader.email.toUpperCase());
+          else await reopened.resendConfirmation(reader.email.toUpperCase(), invite);
+        } catch (error) {
+          stopped = error.retryHint === 'email-cooldown' && error.retryAt > Date.now();
+        }
+        check(stopped && attempts === 1 && device.shared.get(verifierKey) === original && codeExchanges === before,
+          'An immediate retry after a lost reply must preserve the proof and avoid another POST.');
+        const callback = await verifyEmail(action);
+        view.dispose();
+        view = open(callback.href);
+        const confirmed = await untilState(view, state => endpoint === 'recover'
+          ? state.isRecoveringPassword && state.mfaStatus === 'ready'
+          : state.queryViewer && state.authReturn?.outcome === 'success', 'The delivered link must still work.');
+        if (endpoint === 'signup') account = confirmed.queryViewer;
+        check(confirmed.session?.user.email === reader.email && !device.shared.has(verifierKey) &&
+          codeExchanges === before + 1 && !view.location.searchParams.has('code') &&
+          (endpoint === 'recover' ? !confirmed.queryViewer && confirmed.session.user.id === account
+            : confirmed.authReturn.invite === invite), 'The first link must finish once for the initiating reader.');
+      } finally {
+        view.dispose();
+      }
+    }
+  }
+
+  async function verifyThrottledEmail() {
+    const user = fixtureUser();
+    const invite = randomBytes(32).toString('hex');
+    const device = createDevice();
+    const verifierKey = `${storageKey}-code-verifier`;
+    const rejected = [];
+    const authFetch = async (input, init) => {
+      const response = await localFetch(input, init);
+      if (response.status === 429 && init?.method === 'POST') {
+        rejected.push(loopback(response.url).pathname);
+      }
+      return response;
+    };
+    const open = (href) => mountProvider({ ...device, storageKey, href, makeSdk, env, authFetch });
+    async function rejectRetry(endpoint, retry) {
+      const original = device.shared.get(verifierKey);
+      const exchanges = codeExchanges;
+      const attempts = resetRequests;
+      let cooldown = false;
+      try { await retry(); }
+      catch (error) {
+        cooldown = error.retryHint === 'email-cooldown' && (endpoint === 'resend' || error.retryAt > Date.now());
+      }
+      if (endpoint === 'resend') {
+        check(cooldown && rejected.length === 1 && rejected.shift() === '/auth/v1/resend',
+          'The actual confirmation resend must be rate limited and produce a cooldown.');
+      } else {
+        check(cooldown && attempts === 1 && resetRequests === attempts && rejected.length === 0,
+          'A recent reset must stop locally before another request reaches Auth.');
+      }
+      check(original && original === device.shared.get(verifierKey) && codeExchanges === exchanges,
+        'A rejected email retry must leave the original proof untouched.');
+    }
+    let view = open(`${base}/sign-in`);
+    try {
+      const signup = await untilState(view, state => !state.isLoading, 'The signup view should be ready.');
+      const created = await signup.signUp(user.email, user.password, invite);
+      check(created.status === 'confirmation-required', 'Confirmation must be required for the retry rehearsal.');
+      const confirmation = await captureEmail(user.email);
+      await rejectRetry('resend', () => signup.resendConfirmation(user.email, invite));
+      const returned = await verifyEmail(confirmation);
+      view.dispose();
+      view = open(returned.href);
+      const confirmed = await untilState(view, state => state.queryViewer && state.authReturn?.outcome === 'success',
+        'The original signup link must still sign in after the rejected resend.');
+      check(confirmed.session.user.email === user.email && confirmed.authReturn.invite === invite &&
+        !device.shared.has(verifierKey) && !view.location.searchParams.has('code') && codeExchanges === 1,
+      'The original signup must consume its proof once and keep the original invitation.');
+      await confirmed.requestPasswordReset(user.email);
+      const reset = await captureEmail(user.email);
+      view.dispose();
+      view = open(`${base}/settings`);
+      const restored = await untilState(view, state => state.queryViewer === confirmed.queryViewer,
+        'Reloading settings should restore the signed-in reader.');
+      await rejectRetry('recover', () => restored.requestPasswordReset(user.email));
+      const callback = await verifyEmail(reset);
+      view.dispose();
+      view = open(callback.href);
+      const recovery = await untilState(view, state => state.isRecoveringPassword && state.mfaStatus === 'ready',
+        'The first reset link must still open recovery after a rejected retry.');
+      check(!recovery.queryViewer && recovery.session.user.id === confirmed.session.user.id &&
+        !device.shared.has(verifierKey) && !view.location.searchParams.has('code') && codeExchanges === 2,
+      'The original reset must enter protected recovery once for the correct login.');
+    } finally {
+      view.dispose();
+    }
+  }
+
   async function verifyEmailChange(oldFirst) {
     const user = fixtureUser();
     const next = fixtureUser().email;
@@ -693,7 +848,7 @@ async function run() {
     const verifier = `${storageKey}-code-verifier`;
     const mount = (device, href) => mountProvider({ ...device, storageKey, href, makeSdk,
       env: { ...env, EXPO_PUBLIC_MINTEA_LOCAL_EMAIL_CHANGE: 'true' } });
-    const signup = await device.client.auth.signUp({ ...user, options: { emailRedirectTo: `${base}/auth/callback` } });
+    const signup = await device.client.auth.signUp({ ...user, options: { emailRedirectTo: `${base}/auth/callback?flow=signup&attempt=mail.${randomUUID()}` } });
     check(!signup.error && !signup.data.session, 'The email-change fixture must require signup confirmation.');
     const confirmation = await verifyEmail(await captureEmail(user.email));
     const initial = await device.client.auth.exchangeCodeForSession(confirmation.searchParams.get('code'));
@@ -743,6 +898,52 @@ async function run() {
     }
   }
 
+  if (process.env.MINTEA_LOCAL_AUTH_INVITATION === '1') {
+    // An admin invitation has no originating PKCE attempt. Never redeem
+    // the supplied implicit credentials in the Mintea session.
+    const email = 'mintea-invite@example.test';
+    const invitation = await captureEmail(email);
+    check(invitation.searchParams.get('type') === 'invite', 'The capture queue should contain an Auth invitation.');
+    const returned = await verifyEmail(invitation);
+    const fragment = new URLSearchParams(returned.hash.slice(1));
+    check(fragment.get('type') === 'invite' && fragment.has('access_token') && fragment.has('refresh_token'),
+      'The invitation must exercise an implicit Auth return.');
+    check(authFlow.webAccountInvitationReturn(returned.href) === 'instructions',
+      'An invitation from GoTrue must show safe next steps for the recipient.');
+    const device = createDevice();
+    const view = mountProvider({ ...device, storageKey, href: returned.href, makeSdk, env });
+    let recovery;
+    try {
+      const start = await untilState(view, (state) => !state.isLoading,
+        'The invitation confirmation should finish opening.');
+      check(!start.session && !start.queryViewer && !device.shared.has(storageKey) &&
+        !view.location.hash && !view.location.search && !codeExchanges && !resetRequests,
+      'The invitation must be scrubbed without signing in or sending anything.');
+      await sleep(1100);
+      await start.requestPasswordReset(email);
+      const callback = await verifyEmail(await captureEmail(email));
+      view.dispose();
+      recovery = mountProvider({ ...device, storageKey, href: callback.href, makeSdk, env });
+      const setup = await untilState(recovery, (state) => state.isRecoveringPassword && state.mfaStatus === 'ready',
+        'The new user-requested recovery must open password setup.');
+      check(!setup.queryViewer && setup.session?.user.email === email && codeExchanges === 1 && resetRequests === 1,
+        'Password setup must use only the invitation recipient’s own new recovery request.');
+      const next = password();
+      await setup.updatePassword(next);
+      const login = await createDevice().client.auth.signInWithPassword({ email, password: next });
+      check(!login.error && login.data.user?.id === setup.session.user.id,
+        'The new password should sign in to the invited account.');
+      const used = await verifyEmail(invitation);
+      check(authFlow.readAuthReturn(used.href).hasError && !authFlow.readAuthReturn(used.href).hasTokens,
+        'A second visit must not return a new login.');
+    } finally {
+      recovery?.dispose();
+      view.dispose();
+    }
+    process.stdout.write('Passed local GoTrue invitation verification, private reset, same-user sign-in and used link rejection.\n');
+    return;
+  }
+
   if (nativeMode) {
     const native = nativeHarnessModules();
     await verifyNativeReturns('ios', native);
@@ -754,7 +955,7 @@ async function run() {
   if (process.env.MINTEA_LOCAL_AUTH_MFA === '1') {
     const user = fixtureUser();
     const enrollment = createDevice();
-    const signup = await enrollment.client.auth.signUp({ ...user, options: { emailRedirectTo: base + '/auth/callback' } });
+    const signup = await enrollment.client.auth.signUp({ ...user, options: { emailRedirectTo: `${base}/auth/callback?flow=signup&attempt=mail.${randomUUID()}` } });
     check(!signup.error && !signup.data.session, 'Use a local fixture that requires signup confirmation.');
     const confirmation = await verifyEmail(await captureEmail(user.email));
     const initial = await enrollment.client.auth.exchangeCodeForSession(confirmation.searchParams.get('code'));
@@ -859,7 +1060,28 @@ async function run() {
       release.resolve();
       delayed.dispose();
     }
-    process.stdout.write('Passed local GoTrue TOTP setup, discard, verification, sign-in, session renewal, and sign-out during a delayed challenge.\n');
+    // Exercise verified removal separately from discarding an unfinished
+    // setup. The capture fixture can count the two security notices.
+    const removal = createDevice();
+    const signedIn = await removal.client.auth.signInWithPassword(user);
+    check(!signedIn.error && signedIn.data.user?.id === original.user.id,
+      'The original reader should be able to sign back in before removing a method.');
+    const account = mountProvider({ ...removal, storageKey, href: base + '/security/mfa', makeSdk, env });
+    try {
+      const locked = await untilState(account, (state) => state.mfaStatus === 'required',
+        'The active method must still be required after signing out during a challenge.');
+      await sleep(30_200 - Date.now() % 30_000);
+      await locked.verifySignInAuthenticator(factorId, fixtureCode(), new AbortController().signal);
+      const verified = await untilState(account, (state) => state.mfaStatus === 'ready' && state.queryViewer === original.user.id,
+        'The original verified sign-in must be active before removing the authenticator.');
+      await verified.authenticatorSettings.remove(factorId);
+      check((await verified.authenticatorSettings.list()).length === 0,
+        'The verified factor should be gone after removing it in settings.');
+      await verified.signOut();
+    } finally {
+      account.dispose();
+    }
+    process.stdout.write('Passed local GoTrue TOTP setup, discard, verification, sign-in, session renewal, delayed challenge sign-out and verified removal.\n');
     return;
   }
 
@@ -872,6 +1094,16 @@ async function run() {
 
   if (process.env.MINTEA_LOCAL_AUTH_CONFIRM_RESEND === '1') {
     await verifyConfirmationResend();
+    return;
+  }
+
+  if (process.env.MINTEA_LOCAL_AUTH_LOST_RESPONSE === '1') {
+    await verifyLostResponse();
+    return;
+  }
+
+  if (process.env.MINTEA_LOCAL_AUTH_THROTTLE === '1') {
+    await verifyThrottledEmail();
     return;
   }
 

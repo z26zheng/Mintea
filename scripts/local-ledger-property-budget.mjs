@@ -72,8 +72,7 @@ export const propertyBudgetFixtureSql = `
 
   create function public.qa_age_property_estimate(p_account_id uuid) returns timestamptz
   language sql security definer set search_path = '' as $$
-    update public.property_details set rentcast_consent_at = clock_timestamp(),
-      last_valued_at = clock_timestamp() - interval '31 days'
+    update public.property_details set last_valued_at = clock_timestamp() - interval '31 days'
     where account_id = p_account_id returning updated_at;
   $$;
 
@@ -260,7 +259,17 @@ export async function checkPropertyBudget({ client, readers, service, householdI
   await expectUsage(householdId, 3, 2);
 
   const target = { p_account_id: first.account.id };
-  const revision = data(await rpc('qa_age_property_estimate', target));
+  await rpc('qa_age_property_estimate', target).then(data);
+  const scope = { p_owner_id: approved.p_owner_id, p_household_id: approved.p_household_id,
+    p_session_id: approved.p_session_id, p_aal: approved.p_aal, ...target };
+  const consent = data(await rpc('read_rentcast_monthly_consent', scope));
+  assert.equal(consent.status, 'current');
+  const grant = data(await rpc('change_rentcast_monthly_consent', {
+    ...scope, p_decision: 'grant', p_disclosure_version: consent.disclosure.version,
+    p_expected_updated_at: consent.revision, p_reference: randomUUID(),
+  }));
+  assert.equal(grant.status, 'granted');
+  const revision = grant.revision;
   const single = { ...stored(approved, first), p_expected_updated_at: revision };
   const bulk = { ...single, p_mode: 'bulk' };
   await setPolicy(true, 5, 6);

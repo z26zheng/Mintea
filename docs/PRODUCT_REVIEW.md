@@ -54,8 +54,9 @@ only. They do not measure visits, active households or hosted performance.
 ### Where development and production differ
 
 The December 27 [deployment diagnostic](RELEASE.md#inspect-the-deployed-integrations)
-checked the public release marker twice and all 17 worker preflights. The
-earlier hosted installation did not report the candidate revision. Hosted
+checked the public release marker before and after all 20 worker preflights,
+including billing, billing notifications and balance checks. The earlier
+hosted installation did not report the candidate revision. Hosted
 Auth reported email confirmation and Google sign-in enabled. Delivery to
 external inboxes and signed native sign-in remain separate tests.
 

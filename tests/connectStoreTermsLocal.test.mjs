@@ -3,8 +3,11 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import test from 'node:test';
 import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
+import { billingDatabase, persistEvent } from '../supabase/functions/connect-billing/repository.ts';
+import { captureNotices, noticeLedgerSql } from './support/billingNoticeLedger.mjs';
 
 const fixtureSql = `
+  ${noticeLedgerSql}
   create function public.qa_native_delayed_checkout(p_user_id uuid, p_source text, p_opened_at timestamptz)
   returns table (household_id uuid, subject_id uuid, checkout_id uuid)
   language plpgsql security definer set search_path = '' as $$
@@ -131,7 +134,7 @@ test('verified native successors and Apple refund reversals preserve the origina
   skip: !process.env.MINTEA_LOCAL_LEDGER_PG_BIN || !process.env.MINTEA_LOCAL_LEDGER_POSTGREST,
 }, async () => {
   const signal = AbortSignal.timeout(120_000);
-  await withLedgerFixture(async ({ service, readers }) => {
+  await withLedgerFixture(async ({ service, readers, client }) => {
     const now = Date.now();
     const utc = instant => new Date(instant).toISOString();
     let serial = 0;
@@ -157,21 +160,31 @@ test('verified native successors and Apple refund reversals preserve the origina
       const start = now - 33 * day;
       const next = now - 3 * day;
       const { args, checkout, status } = await open(payer, source, start);
+      const notices = captureNotices(service, source, checkout.household_id, payer, readers.member);
       const app = source === 'apple' ? 'appFixtureApple' : 'appFixtureGoogle';
       const first = { ...args, p_lineage: 'sub_previous_' + source, p_cadence: 'monthly', p_status: 'active',
         p_purchased_at: utc(start), p_paid_through: utc(next), p_verified_at: utc(start + day),
         p_store_period_start: utc(start), p_store_evidence: { app, transaction: 'a'.repeat(64) } };
       assert.equal(await apply(first), true);
+      assert.deepEqual(await notices('paid'), ['purchase']);
       const destination = { ...args, p_lineage: 'sub_successor_' + source, p_cadence: 'annual', p_status: 'active',
         p_purchased_at: utc(next), p_paid_through: utc(next + 365 * day), p_store_period_start: utc(next),
         p_verified_at: stamp(), p_store_evidence: { app, transaction: 'b'.repeat(64), predecessor: first.p_lineage } };
       assert.equal(await apply(destination), false, 'adjacency alone is not authorization');
+      const query = { p_billing_subject: args.p_billing_subject, p_source: source, p_app: app,
+        p_lineage: destination.p_lineage, p_predecessors: [first.p_lineage] };
+      const retired = (overrides = {}) => service.rpc('connect_store_retirements_confirmed',
+        { ...query, ...overrides }).then(data);
+      assert.equal(await retired(), false, 'unverified adjacency cannot close an outstanding approval');
 
       assert.equal(await apply({ ...first, p_verified_at: utc(start + 2 * day),
         p_store_evidence: { ...first.p_store_evidence, nextCadence: 'annual' } }), true);
+      assert.deepEqual(await notices('change_scheduled'), ['purchase', 'plan_change']);
       assert.equal(await apply({ ...first, p_status: 'lapsed', p_verified_at: utc(next + day), p_provider_closed: true,
         p_paid_through: null, p_store_period_start: null }), true);
       assert.equal((await status()).provider_open, true, 'a scheduled native successor is a possible charge');
+      assert.deepEqual(await notices('change_pending'), ['purchase', 'plan_change']);
+      assert.equal(await retired(), false, 'a scheduled switch is not a completed retirement');
       for (const change of [
         { p_store_evidence: { ...destination.p_store_evidence, app: 'appUnrelated' } },
         { p_store_evidence: { ...destination.p_store_evidence, predecessor: 'sub_unknown' } },
@@ -196,24 +209,52 @@ test('verified native successors and Apple refund reversals preserve the origina
         await holding;
       }
       assert.equal(await apply({ ...destination, p_checkout_id: checkout.checkout_id, p_verified_at: stamp() }), true);
+      assert.deepEqual(await notices('paid'), ['purchase', 'plan_change', 'renewal']);
+      assert.equal(await retired(), true);
+      for (const overrides of [
+        { p_billing_subject: randomUUID() }, { p_app: 'appOther' }, { p_source: source === 'apple' ? 'google' : 'apple' },
+        { p_lineage: 'sub_unrelated' }, { p_predecessors: [] }, { p_predecessors: [null] },
+        { p_predecessors: [first.p_lineage, first.p_lineage] },
+        { p_predecessors: [first.p_lineage, 'sub_unknown'] }, { p_predecessors: [destination.p_lineage] },
+      ]) assert.equal(await retired(overrides), false);
+      for (const reader of [payer, null]) {
+        assert.ok((await client(reader).rpc('connect_store_retirements_confirmed', query)).error);
+      }
       assert.equal((await status()).cadence, 'annual');
       assert.equal(await apply({ ...first, p_verified_at: stamp() }), true, 'old provider delivery is acknowledged');
+      assert.deepEqual(await notices('paid'), ['purchase', 'plan_change', 'renewal']);
       assert.equal((await status()).cadence, 'annual');
       assert.equal(Date.parse((await status()).coverage_ends_at), Date.parse(destination.p_paid_through));
+      // The replacement is now refunded. A second outstanding approval must
+      // still block repurchase until only the recorded retirement remains.
+      for (const outstanding of [true, false]) {
+        await persistEvent(billingDatabase(service), {
+          subject: args.p_billing_subject, source, eventId: randomUUID(), checkoutId: null,
+          lineage: destination.p_lineage, cadence: 'annual', purchasedAt: utc(next), verifiedAt: stamp(),
+          status: 'refunded', paidThrough: null, graceThrough: null,
+          storeTerm: { app, transaction: 'b'.repeat(64) },
+          checkRetiredLineages: outstanding ? [first.p_lineage, 'sub_unconfirmed'] : [first.p_lineage],
+        });
+        assert.equal((await status()).provider_open, outstanding);
+        assert.equal((await status()).coverage_ends_at, null);
+      }
     }
 
     const start = now - 5 * day;
-    const { args, status } = await open(readers.newcomer, 'apple', start);
+    const { args, status, checkout } = await open(readers.newcomer, 'apple', start);
+    const notices = captureNotices(service, 'apple', checkout.household_id, readers.newcomer, readers.member);
     const app = 'appFixtureApple';
     const transaction = 'c'.repeat(64);
     const first = { ...args, p_lineage: 'sub_refund_reversal', p_cadence: 'monthly', p_status: 'active',
       p_purchased_at: utc(start), p_paid_through: utc(start + 30 * day), p_verified_at: utc(start + day),
       p_store_period_start: utc(start), p_store_evidence: { app, transaction } };
     assert.equal(await apply(first), true);
+    assert.deepEqual(await notices('paid'), ['purchase']);
     const refund = { ...first, p_status: 'refunded', p_provider_closed: true, p_paid_through: null,
       p_store_period_start: null, p_verified_at: utc(now - 2 * day + 1000),
       p_store_evidence: { app, transaction, signal: 'refund', signalAt: now - 2 * day } };
     assert.equal(await apply(refund), true);
+    assert.deepEqual(await notices('refund', 1), ['purchase', 'refund']);
     assert.equal((await status()).status, 'refunded');
 
     const reversal = { ...first, p_store_evidence: { app, transaction, signal: 'reversal', signalAt: now - day } };
@@ -224,14 +265,17 @@ test('verified native successors and Apple refund reversals preserve the origina
       { p_store_period_start: utc(start + day), p_paid_through: utc(start + 31 * day) },
     ]) assert.equal(await apply({ ...reversal, ...change, p_verified_at: stamp() }), false);
     assert.equal(await apply({ ...reversal, p_verified_at: stamp() }), true);
+    assert.deepEqual(await notices('refund_reversed', 1), ['purchase', 'refund', 'reversal']);
     assert.equal((await status()).status, 'active');
     assert.equal(await apply({ ...refund, p_verified_at: stamp() }), true);
     assert.equal((await status()).status, 'active', 'stale refund does not deny the restored term');
+    assert.deepEqual(await notices('paid'), ['purchase', 'refund', 'reversal']);
 
     assert.equal(await apply({ ...refund, p_verified_at: stamp(),
       p_store_evidence: { ...refund.p_store_evidence, signalAt: now - day / 2 } }), true);
     assert.equal(await apply({ ...reversal, p_verified_at: stamp() }), true);
     assert.equal((await status()).status, 'refunded', 'an old reversal cannot undo a later verified refund');
+    assert.deepEqual(await notices('refund', 2), ['purchase', 'refund', 'reversal', 'refund']);
   }, signal, { fixtureSql, serviceAccess: true });
 });
 

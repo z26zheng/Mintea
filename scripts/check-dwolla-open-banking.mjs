@@ -7,38 +7,7 @@ import { createDwollaSandboxAccess, sandboxOrigin, sandboxMediaType } from '../s
 
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
 const partners = new Map([['plaid', 'Plaid'], ['mx', 'MX']]);
-const maximumBytes = 64 * 1024;
-const timeout = 6500;
 const validId = value => typeof value === 'string' && uuid.test(value);
-
-async function readHal(response, signal) {
-  const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
-  if (type !== sandboxMediaType || !response.body || Number(response.headers.get('content-length')) > maximumBytes) {
-    void response.body?.cancel().catch(() => {});
-    return null;
-  }
-  const reader = response.body.getReader();
-  const cancel = () => { void reader.cancel().catch(() => {}); };
-  signal.addEventListener('abort', cancel, { once: true });
-  const pieces = [];
-  let size = 0;
-  try {
-    for (;;) {
-      signal.throwIfAborted();
-      const { done, value } = await reader.read();
-      signal.throwIfAborted();
-      if (done) break;
-      size += value.byteLength;
-      if (size > maximumBytes) return null;
-      pieces.push(value);
-    }
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(pieces)));
-  } finally {
-    signal.removeEventListener('abort', cancel);
-    cancel();
-    reader.releaseLock();
-  }
-}
 
 export async function checkDwollaOpenBanking(args, env, request = fetch) {
   const [action, provider] = args;
@@ -56,26 +25,11 @@ export async function checkDwollaOpenBanking(args, env, request = fetch) {
   const profilePath = '/customers/' + customer;
   const failure = { error: 'sandbox_inspection_failed' };
   // Return only fixed findings. Never include IDs, profile details or URLs.
-  async function call(path, body) {
-    const signal = AbortSignal.timeout(timeout);
-    const headers = await access.sessionHeaders();
-    const response = await access.send(path, body ? {
-      method: 'POST',
-      headers: { ...headers, 'Content-Type': sandboxMediaType, 'Idempotency-Key': randomUUID() },
-      body: JSON.stringify(body),
-    } : { method: 'GET', headers }, signal);
-    if (signal.aborted || response.redirected || (response.url && response.url !== sandboxOrigin + path)) {
-      void response.body?.cancel().catch(() => {});
-      throw new Error('Unexpected endpoint');
-    }
-    return { response, signal };
-  }
   try {
+    const headers = await access.sessionHeaders();
     const read = async path => {
-      const { response, signal } = await call(path);
-      if (response.status === 200) return readHal(response, signal);
-      void response.body?.cancel().catch(() => {});
-      return null;
+      const response = await access.readReply(path, { method: 'GET', headers }, [sandboxMediaType]);
+      return response?.status === 200 ? response.body : null;
     };
     const profile = await read(profilePath);
     if (!profile) return failure;
@@ -99,17 +53,16 @@ export async function checkDwollaOpenBanking(args, env, request = fetch) {
     if (action === '--inspect') return { ...result, session: 'untested' };
 
     try {
-      const { response: session, signal } = await call(profilePath + '/exchange-sessions', {
-        _links: { 'exchange-partner': { href: sandboxOrigin + '/exchange-partners/' + row.id } },
-      });
-      if (session.status === 401 || session.status === 403) {
-        const issue = await readHal(session, signal);
-        return { error: issue?.code === 'InvalidScope' ? 'sandbox_open_banking_scope_missing' : 'sandbox_session_denied' };
+      const session = await access.readReply(profilePath + '/exchange-sessions', {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': sandboxMediaType, 'Idempotency-Key': randomUUID() },
+        body: JSON.stringify({ _links: { 'exchange-partner': { href: sandboxOrigin + '/exchange-partners/' + row.id } } }),
+      }, [sandboxMediaType], [401, 403]);
+      if (session?.status === 401 || session?.status === 403) {
+        return { error: session.body?.code === 'InvalidScope' ? 'sandbox_open_banking_scope_missing' : 'sandbox_session_denied' };
       }
-      void session.body?.cancel().catch(() => {});
-      const location = session.headers.get('location');
       const prefix = sandboxOrigin + '/exchange-sessions/';
-      if (session.status === 201 && location?.startsWith(prefix) && validId(location.slice(prefix.length))) {
+      if (session?.status === 201 && session.location?.startsWith(prefix) && validId(session.location.slice(prefix.length))) {
         return { ...result, session: 'created' };
       }
     } catch {

@@ -65,11 +65,13 @@ test('native OAuth attempts from before the switch flag use normal sign-in', () 
   assert.equal(readNativeOAuthAttempt(JSON.stringify({ ...saved, switching: true })).switching, true);
 });
 
-test('native sign-in keeps only the allowed Subscriptions task and never a raw URL or web form', () => {
+test('native sign-in keeps fixed account tasks without a raw URL or web form', () => {
   const parse = (destination) => readNativeOAuthAttempt(JSON.stringify({
     id: 'fixture', provider: 'google', expiresAt: 10, destination,
   })).destination;
-  assert.deepEqual(parse({ kind: 'bill-subscriptions', accountId: 'private' }), { kind: 'bill-subscriptions' });
+  for (const kind of ['bill-subscriptions', 'bank-connections', 'alert-preferences', 'email-family', 'email-budget', 'email-weekly-review']) {
+    assert.deepEqual(parse({ kind, accountId: 'private' }), { kind });
+  }
   for (const value of ['/bills?section=subscriptions', { kind: 'add-transaction' }, { kind: 'transaction-review' },
     { path: '/bills' }, { kind: 'budget-month', month: '2026-11' }, 'https://example.test']) assert.equal(parse(value), null);
 });
@@ -387,6 +389,69 @@ test('stored Subscriptions tasks require the matching auth attempt and stay out 
   assert.equal(task.take('reader'), null);
 });
 
+test('email links preserve only their allowlisted tasks through sign-in', () => {
+  const routes = [
+    ['/notifications', '?pane=preferences', 'alert-preferences', 'Sign in to open Alerts preferences.',
+      { pathname: '/(tabs)/notifications', params: { pane: 'preferences' } }],
+    ['/settings', '?section=banks&task=connections', 'bank-connections', 'Sign in to review bank connections.',
+      { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } }],
+    ['/family', '?from=email', 'email-family', 'Sign in to review Family access.',
+      { pathname: '/family', params: { task: 'people' } }],
+    ['/budget', '?from=email', 'email-budget', 'Sign in to open Budget.', '/(tabs)/budget'],
+    ['/review', '?from=email', 'email-weekly-review', 'Sign in to open Weekly review.', '/review'],
+  ];
+  const id = '12345678-1234-4234-8234-123456789abc';
+  const signIn = { pathname: '/sign-in', search: `?task=${id}`, hash: '' };
+  for (const [path, search, kind, hint, expected] of routes) {
+    const items = new Map();
+    const create = (location) => createAuthTask(() => 1000, webAuthTask(location.pathname, location.search), {
+      location, newId: () => id,
+      storage: () => ({ getItem: (key) => items.get(key) ?? null, setItem: (key, data) => items.set(key, data),
+        removeItem: (key) => items.delete(key) }),
+    });
+    const first = create({ pathname: path, search });
+    assert.equal(first.prepareWebSignIn(), id);
+    assert.equal(signInDestinationHint(first.peek()), hint);
+    const reloaded = create(signIn);
+    const finish = reloaded.beginWebPasswordSignIn(signIn, {});
+    reloaded.setUser('reader');
+    finish('accepted', signIn);
+    assert.equal(reloaded.take('another-reader'), null);
+    assert.deepEqual(signedInDestination(null, reloaded.take('reader'), true), expected);
+    assert.equal(reloaded.take('reader'), null);
+
+    const oauth = { flow: 'oauth', attempt: 'fixture' };
+    const saved = JSON.stringify({ ...oauth, expiresAt: 1100, path: { kind } });
+    assert.deepEqual(readAuthTaskIntent(saved, oauth, 1000, true), { kind });
+    assert.equal(readAuthTaskIntent(saved, { ...oauth, attempt: 'different' }, 1000, true), null);
+
+    const native = createAuthTask();
+    native.receiveNative(`mintea://${path.slice(1)}${search}`);
+    native.rememberGuarded(path);
+    native.setUser('reader');
+    assert.deepEqual(signedInDestination(null, native.take('reader')), expected);
+
+    const mfa = create({ pathname: '/sign-in', search: '' });
+    mfa.setUser('reader');
+    mfa.rememberGuarded(path, { pathname: path, search });
+    assert.deepEqual(signedInDestination(null, mfa.take('reader'), true), expected);
+
+    const duplicate = search.slice(1).split('&')[0];
+    for (const invalid of ['', 'group=private', `${search}&${duplicate}`, `${search}&accountId=private`,
+      `${search}&returnTo=https://outside.test`]) {
+      assert.equal(webAuthTask(path, invalid), path, invalid);
+      assert.equal(create({ pathname: path, search: invalid }).prepareWebSignIn(), null, invalid);
+      const fallback = createAuthTask();
+      fallback.receiveNative(`mintea://${path.slice(1)}${invalid ? '?' + invalid.replace(/^\?/, '') : ''}`);
+      assert.equal(fallback.peek(), path, invalid);
+    }
+  }
+  assert.equal(signInDestinationHint('/notifications'), 'Sign in to open Alerts.');
+  assert.equal(webAuthTask('/settings', '?section=banks&task=connect'), '/settings');
+  assert.equal(webAuthTask('/settings', '?section=profile&task=connections'), '/settings');
+  assert.equal(webAuthTask('/notifications', '?pane=inbox'), '/notifications');
+});
+
 test('public web tasks are discarded on sign-out, account replacement and authenticated bootstrap', async () => {
   const original = { pathname: '/budget', search: '?month=2027-04' };
   const task = createAuthTask(Date.now, webAuthTask(original.pathname, original.search));
@@ -510,6 +575,54 @@ function deletionSignIn() {
   assert.equal(initial.prepareWebSignIn(), id);
   return { deletion, id, signIn, key, items, initial, create, expire: () => { now += WEB_TASK_TTL_MS; } };
 }
+
+test('an intentional switch at Preferences creates a fresh fixed task that survives sign-in reload', async () => {
+  const { id, signIn, key, items, initial, create } = deletionSignIn();
+  initial.setUser('old-reader');
+  const oldEpoch = initial.getEpoch();
+  await initial.endSession('switch-account', async () => {
+    initial.suppress();
+    initial.setUser(null);
+    initial.rememberGuarded('/notifications', { pathname: '/notifications', search: '?pane=preferences' });
+  }, 'alert-preferences');
+  assert.equal(initial.signInStatus(), null);
+  assert.equal(initial.restore('/security/delete-account', 'old-reader', oldEpoch), false);
+  assert.equal(initial.prepareWebSignIn(), id);
+  assert.deepEqual(JSON.parse(items.get(key)), { id, task: { kind: 'alert-preferences' }, expiresAt: 1000 + WEB_TASK_TTL_MS });
+  const reload = create(signIn);
+  const finish = reload.beginWebPasswordSignIn(signIn, {});
+  reload.setUser('other-reader');
+  finish('accepted', signIn);
+  assert.deepEqual(signedInDestination(null, reload.take('other-reader'), true),
+    { pathname: '/(tabs)/notifications', params: { pane: 'preferences' } });
+  assert.equal(reload.take('other-reader'), null);
+});
+
+test('an ordinary, failed, expired or misdirected exit cannot carry Alerts to the next account', async () => {
+  for (const scenario of ['ordinary', 'failed', 'expired', 'different', 'extra', 'replaced', 'sign-out']) {
+    const { initial, expire } = deletionSignIn();
+    initial.setUser('old-reader');
+    const leave = async () => {
+      if (scenario === 'failed') throw new Error('offline');
+      initial.setUser(scenario === 'replaced' ? 'third-reader' : null);
+    };
+    const exit = initial.endSession(scenario === 'sign-out' ? 'signed-out' : 'switch-account',
+      leave, scenario === 'ordinary' ? undefined : 'alert-preferences');
+    if (scenario === 'failed') {
+      await assert.rejects(exit, /offline/);
+      initial.setUser(null);
+    } else await exit;
+    if (scenario === 'replaced') initial.setUser(null);
+    if (scenario === 'expired') expire();
+    if (scenario === 'different') initial.rememberGuarded('/budget');
+    if (scenario === 'extra') initial.rememberGuarded('/notifications', { pathname: '/notifications', search: '?pane=preferences&private=1' });
+    initial.rememberGuarded('/notifications', { pathname: '/notifications', search: '?pane=preferences' });
+    assert.equal(initial.peek(), null, scenario);
+    assert.equal(initial.prepareWebSignIn(), null, scenario);
+    initial.setUser('new-reader');
+    assert.equal(initial.take('new-reader'), null, scenario);
+  }
+});
 
 test('a refreshed deletion sign-in stores only the review route and restores it once after local sign-in', () => {
   const { deletion, id, signIn, key, items, create } = deletionSignIn();

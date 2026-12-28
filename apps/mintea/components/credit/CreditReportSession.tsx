@@ -276,13 +276,17 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
     if (action === 'revoke' && !status?.id) return;
     const request = operations.start(action === 'revoke' ? 'withdraw' : 'action');
     if (!request) return;
-    const { signal, current } = request;
+    const { signal } = request;
+    const current = () => request.current() && isCurrentSession();
+    let removalConfirmed = false;
     const confirmRemoval = (next: CreditStatus) => {
       if (action !== 'revoke' && !(action === 'status' && status?.phase === 'close' && status.id)) return false;
       setExpanded(false);
       setSource(null);
-      if (next.phase !== 'off') return false;
-      setNotice('Report access revoked and the temporary connection removed.');
+      if (!removalConfirmed && next.phase !== 'off') return false;
+      setNotice(next.id && next.id !== status?.id
+        ? 'The previous test connection was removed.'
+        : 'Report access revoked and the temporary connection removed.');
       return true;
     };
     const timeout = setTimeout(() => {
@@ -312,18 +316,21 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
           : action === 'verify' ? { id: status?.id, code }
           : action === 'pull' ? { id: status?.id, bureau: status?.bureau, disclosure }
           : { id: status?.id };
-        const result = await client.functions.invoke<{ report?: Report; reportState?: ReportProgress; closing?: boolean }>('credit-report', {
+        const result = await client.functions.invoke<{
+          report?: Report; reportState?: ReportProgress; closing?: boolean; done?: boolean;
+        }>('credit-report', {
           body: { ...body, viewer, action }, signal,
         });
         if (result.error || !result.data) throw new Error('Session changed');
         if (!current()) return;
         // The server records withdrawal before returning a pending cleanup
         // result. Retain that state until a status check confirms removal.
-        if (action === 'revoke' && status?.id && result.data.closing === true) {
+        if (action === 'revoke' && status?.id && (result.data.closing === true || result.data.done === true)) {
           withdrawnRequest.current = status.id;
           setStatus({ ...status, phase: 'close' });
           setNow(Date.now());
-          return;
+          if (result.data.closing === true) return;
+          removalConfirmed = true;
         }
         fetched = result.data.report ?? null;
         progress = result.data.reportState;
@@ -343,8 +350,8 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
           ? 'Couldn’t prepare this file. You can try saving the PDF again.'
           : 'Couldn’t prepare this file. Reopen your report to check access.');
       }
-      // The server preserves an already available grant even when a later
-      // provider read cannot return its file. Use the result of this read.
+      // An authoritative pending or unavailable observation can retire the
+      // saved view. Keep the message scoped to this report request.
       if (progress && sameReportRequest(status, next, checkedAt)) setNotice(progressMessage(progress));
       confirmRemoval(next);
     } catch {
@@ -376,7 +383,10 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
         : 'Couldn’t verify the test report. Refresh to check access.');
     } finally {
       clearTimeout(timeout);
-      if (current()) { request.finish(); setBusy(null); moveFocus(); }
+      if (request.current()) {
+        request.finish();
+        if (isCurrentSession()) { setBusy(null); moveFocus(); }
+      }
     }
   };
 

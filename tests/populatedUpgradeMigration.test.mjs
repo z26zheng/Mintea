@@ -13,6 +13,7 @@ const subscriptionPriceHistory = '20261221046300_manual_subscription_price_histo
 const reviewedBillPayments = '20261224070000_review_private_bill_payments.sql';
 const chronologicalActivity = '20261224080000_order_activity_by_recorded_time.sql';
 const splitActivity = '20261224090000_preserve_purchase_time_for_splits.sql';
+const monthlyPropertyConsent = '20261228074000_version_rentcast_monthly_consent.sql';
 const id = (value) => `86200000-0000-4000-8000-${String(value).padStart(12, '0')}`;
 const ids = Object.fromEntries([
   'owner', 'member', 'household', 'item', 'checking', 'privateAccount', 'removedAccount',
@@ -359,7 +360,15 @@ test('a populated main database upgrades through every branch migration', async 
       assert.deepEqual(await rows(db, 'select public.mintea_release_version() as value'), [{ value: '20261224090000' }]);
       assert.deepEqual(await storedSchedule(), previousSchedule);
     });
-    await applyMigrations(db, upgrade.slice(splitIndex + 1));
+    const monthlyConsentIndex = upgrade.indexOf(monthlyPropertyConsent);
+    assert.ok(monthlyConsentIndex > splitIndex);
+    await applyMigrations(db, upgrade.slice(splitIndex + 1, monthlyConsentIndex));
+    const [legacyConsent] = await rows(db, `
+      update property_details set rentcast_consent_at = last_valued_at where account_id = $1
+      returning rentcast_consent_at
+    `, [ids.home]);
+    assert.equal(legacyConsent.rentcast_consent_at.toISOString(), '2026-10-15T12:00:00.000Z');
+    await applyMigrations(db, upgrade.slice(monthlyConsentIndex));
 
     await t.test('existing manual subscriptions keep their revision and can retain previous prices', async () => {
       const [upgraded] = await rows(db, `
@@ -491,7 +500,7 @@ test('a populated main database upgrades through every branch migration', async 
     await t.test('legacy automated property estimates keep history and require current consent', async () => {
       const [existing] = await rows(db, `
         select valuation_source, last_valuation_cents, last_valuation_low_cents, last_valuation_high_cents,
-               last_valued_at, rentcast_consent_at, updated_at from property_details where account_id = $1
+               last_valued_at, rentcast_consent_at, updated_at::text from property_details where account_id = $1
       `, [ids.home]);
       assert.equal(existing.valuation_source, 'rentcast');
       assert.equal(existing.last_valuation_cents, 48005001);
@@ -501,18 +510,24 @@ test('a populated main database upgrades through every branch migration', async 
       assert.equal(existing.rentcast_consent_at, null);
       assert.deepEqual(await rows(db, 'select date::text, balance_cents from account_balances where account_id = $1', [ids.home]),
         [{ date: '2026-10-15', balance_cents: 48005001 }]);
-      const save = (bulk) => asRole(db, 'service_role', null, () => db.query(
+      const save = (bulk, revision = existing.updated_at) => asRole(db, 'service_role', null, () => db.query(
         'select save_rentcast_property_value($1,$2,$3,$4,$5,$6,$7,true,$8)',
-        [ids.household, ids.home, ids.owner, existing.updated_at, 48200201, 47200000, 49200000, bulk],
+        [ids.household, ids.home, ids.owner, revision, 48200201, 47200000, 49200000, bulk],
       ));
       await assert.rejects(save(true), { code: '40001' });
       assert.deepEqual(await rows(db, 'select current_balance_cents from accounts where id = $1', [ids.home]),
         [{ current_balance_cents: 48005001 }]);
       await save(false);
-      assert.deepEqual(await rows(db, `
-        select a.current_balance_cents, p.rentcast_consent_at is not null as opted_in
+      const storedValue = () => rows(db, `
+        select a.current_balance_cents, p.rentcast_consent_at, p.updated_at::text
         from property_details p join accounts a on a.id = p.account_id where a.id = $1
-      `, [ids.home]), [{ current_balance_cents: 48200201, opted_in: true }]);
+      `, [ids.home]);
+      const [saved] = await storedValue();
+      assert.equal(saved.current_balance_cents, 48200201);
+      assert.equal(saved.rentcast_consent_at, null);
+      assert.deepEqual(await rows(db, 'select id from mintea_property_estimates.monthly_consents where account_id = $1', [ids.home]), []);
+      await assert.rejects(save(true, saved.updated_at), { code: '40001' });
+      assert.deepEqual(await storedValue(), [saved]);
       assert.deepEqual(await rows(db, `
         select address_line, last_valuation_cents, valuation_source, rentcast_consent_at from property_details where account_id = $1
       `, [ids.incompleteHome]), [{ address_line: '', last_valuation_cents: 9350000, valuation_source: 'manual', rentcast_consent_at: null }]);

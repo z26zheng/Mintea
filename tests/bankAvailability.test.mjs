@@ -21,6 +21,14 @@ function view(platform = 'web') {
   let queryViewer = 'reader';
   let sessionScope = {};
   let device = { appState: 'active', preference: 'off', userId: queryViewer, locked: false, privacyReady: true };
+  const appListeners = new Set();
+  const app = {
+    currentState: 'active',
+    addEventListener(_event, handler) {
+      appListeners.add(handler);
+      return { remove() { appListeners.delete(handler); } };
+    },
+  };
   const monitor = { getSnapshot: () => ({ status: 'ready', revision }) };
   const navigation = {
     isFocused: () => focused,
@@ -62,7 +70,7 @@ function view(platform = 'web') {
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'expo-router': { useIsFocused: () => focused, useNavigation: () => navigation },
     'react-native': {
-      Platform: { OS: platform }, AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
+      Platform: { OS: platform }, AppState: app,
       Text: 'Text', View: 'View',
     },
     '../lib/auth': { useAuth: () => {
@@ -99,6 +107,11 @@ function view(platform = 'web') {
     switchReader() { queryViewer = 'other'; sessionScope = {}; },
     changeAccess() { revision++; },
     lock() { device = { ...device, preference: 'on', locked: true }; },
+    background() {
+      app.currentState = 'background';
+      device = { ...device, appState: 'background' };
+      for (const handler of appListeners) handler('background');
+    },
     dispose() { for (const slot of slots) slot?.cleanup?.(); },
   };
 }
@@ -198,6 +211,78 @@ test('availability and the verified period expire separately without polling', a
   t.mock.timers.tick(60_000);
   assert.equal(ui.show(props).status, undefined);
   assert.equal(calls, 1);
+});
+
+for (const platform of ['web', 'ios', 'android']) test(`${platform} setup requires a fresh positive check within the service window`, async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date('2027-10-03T14:05:06.000Z') });
+  const ui = view(platform);
+  t.after(ui.dispose);
+  let available;
+  let canStartSetup;
+  const replies = [
+    { availability: 'unavailable', periodEndsAt: null },
+    { availability: 'unknown', periodEndsAt: null },
+    { availability: 'available', periodEndsAt: '2027-10-03T14:05:36.000Z' },
+  ];
+  const props = { check: async () => replies.shift(), renderSetup(value, control, guard) {
+    available = value;
+    canStartSetup = guard;
+    return control;
+  } };
+  assert.equal(ui.show({ ...props, check: undefined }).button, undefined);
+  assert.equal(canStartSetup(), false);
+  const unopened = ui.show({ ...props, showCheck: false });
+  assert.equal(unopened.button, undefined);
+  assert.equal(available, false);
+  for (const expected of [false, false, true]) {
+    const { button } = ui.show(props);
+    assert.equal(button.label, 'Check bank linking availability');
+    assert.equal(available, false);
+    button.onPress();
+    await flush();
+    const { status } = ui.show(props);
+    assert.equal(available, expected);
+    assert.equal(canStartSetup(), expected);
+    if (!expected) assert.match(status, /manual account or import statements for free/);
+  }
+  const verified = canStartSetup;
+  t.mock.timers.tick(30_000);
+  assert.equal(verified(), false, 'an old press handler cannot use an expired result');
+  assert.equal(ui.show(props).status, undefined);
+  assert.equal(available, false);
+});
+
+for (const platform of ['ios', 'android']) test(`${platform} keeps a positive check after clearing a pause and retires it on a new denial or background`, async (t) => {
+  const ui = view(platform);
+  t.after(ui.dispose);
+  let pauseRevision = 4;
+  let paused = true;
+  let canStart;
+  const props = {
+    check: async () => ({ availability: 'available', periodEndsAt: null }),
+    enrollment: {
+      subscribe: () => () => {}, getEnrollmentPauseRevision: () => pauseRevision,
+      clearEnrollmentPause(revision) { assert.equal(revision, pauseRevision); paused = false; },
+    },
+    renderSetup(available, control, guard) { canStart = guard; assert.equal(available, guard()); return control; },
+  };
+  ui.show(props).button.onPress();
+  await flush();
+  ui.show(props);
+  assert.equal(paused, false);
+  assert.equal(canStart(), true);
+  const beforeDenial = canStart;
+  pauseRevision++;
+  paused = true;
+  assert.equal(beforeDenial(), false);
+  ui.show(props).button.onPress();
+  await flush();
+  ui.show(props);
+  assert.equal(paused, false);
+  assert.equal(canStart(), true);
+  ui.background();
+  assert.equal(canStart(), false);
+  assert.equal(ui.show(props).button.disabled, true);
 });
 
 test('availability replies are discarded after blur, access changes, reader changes, or native lock', async (t) => {

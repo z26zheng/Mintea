@@ -115,7 +115,7 @@ Deno.test('Plaid checks the live dispatch window immediately before fetch', asyn
 });
 
 async function fixtureAutomationSignal(budget: number) {
-  const admin = { rpc: () => ({ abortSignal: () => Promise.resolve({ data: budget }) }) } as unknown as
+  const admin = { rpc: () => ({ abortSignal: () => Promise.resolve({ data: { budget_ms: budget, revision: null, account_ids: null } }) }) } as unknown as
     Parameters<typeof plaidAutomationSignal>[0];
   const signal = await plaidAutomationSignal(admin, 'fixture-household', { id: 'fixture-item', plaidEnvironment: 'production' });
   assert.ok(signal);

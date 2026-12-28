@@ -1604,6 +1604,7 @@ test('a checked pause can be cleared without settling the existing bank review',
   assert.equal((await checkAvailability()).availability, 'available');
   store.clearEnrollmentPause(latestPause);
   assert.equal(view.exchangeReview().enrollmentPaused, false);
+  assert.equal(store.getEnrollmentPauseRevision(), latestPause);
   assert.equal(view.exchangeReview().review, review);
   assert.equal(view.connect().canLinkNewBank(), false);
   store.acknowledge(review, 'none');

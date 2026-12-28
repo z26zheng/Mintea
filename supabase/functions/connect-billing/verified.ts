@@ -29,6 +29,8 @@ export type VerifiedEvent = {
   graceThrough: string | null;
   /** Explicit evidence the provider cannot renew this subscription. */
   providerClosed?: boolean;
+  /** Transient candidates only. They must already be retired on this exact checkout. */
+  checkRetiredLineages?: string[];
   stripeTerm?: StripePaymentTerm;
   /** Present only after the exact native store transaction and base price were verified. */
   storePeriodStart?: string;

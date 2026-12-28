@@ -26,6 +26,7 @@ const help: readonly GuideTopic[] = [
     paragraphs: [
       'Yes. In Overview, choose Add manual account to enter a balance or Import statements to bring in your transactions. You can add a manual account while your file is open.',
       'You can also add a manual account in Accounts. Pick its type, enter a name and balance, then check who can see it. Open the account and choose Record activity, or use Add transaction in Activity. A manual balance is a separate reading. Update it in Accounts when your balance changes.',
+      'To see whether you can link a new bank, open Settings → Banks → Bank linking availability. You can keep using manual accounts and free statement imports if bank linking is unavailable.',
     ], command: 'add-account',
   },
   {
@@ -319,12 +320,12 @@ const help: readonly GuideTopic[] = [
   },
   {
     id: 'sign-in', group: 'Sign-in and access', title: 'How do I get back into my account?',
-    aliases: 'login forgot password reset locked out confirmation email recovery link verify 2fa mfa two factor code',
+    aliases: 'login forgot password reset locked out signup confirmation email recovery link verify 2fa mfa two factor code',
     paragraphs: [
       'If you use a Mintea password, choose Forgot your password? on the sign-in screen. To change your Mintea password while signed in, open Settings → Access → Password and sign-in and choose Email me a reset link. Stay signed in and open the newest link in the browser or on the device that requested it.',
       'If you used Google or Apple, choose Continue with Google or Sign in with Apple when available, then select the same account you used before. If sign-in fails while opening the iOS or Android app, choose Home when it appears to return to Welcome.',
       'If Continue with Google is unavailable, choose Previously used Google? on the web or Used Google on the web? in the iOS or Android app. Enter the verified email address you used with Google and choose Send reset link. Open the newest link in the browser or on the device that requested it to set a Mintea password for your existing account.',
-      'If your confirmation email never arrived, choose Resend confirmation on the sign-in screen. Open the newest link in the browser or on the device that requested it. Check spam if the email is missing.',
+      'If your confirmation email never arrived, check spam or choose Resend confirmation on the sign-in screen. If a link expired, was already used, or failed after opening inside your mail app, request a fresh confirmation or password reset. Open the newest link in the browser or Mintea app where you made the request.',
       'If Mintea can’t send account email, try the sign-in method you used before. If you still need help, use the Account support address when shown. Never share passwords, verification codes or sign-in links.',
       'If you enabled two-factor sign-in, use an enrolled authenticator. A password reset still requires that second step.',
     ],
@@ -336,6 +337,17 @@ const help: readonly GuideTopic[] = [
       'On a phone or tablet, unlock the device. On the web, check that your browser allows Mintea to use site data. Return to Mintea and choose Try again. Restoring a sign-in may need an internet connection.',
       'When Forget this sign-in is available, you can remove the saved sign-in from this device even while offline. You’ll need to sign in again when you’re online. Your Mintea account and data stay intact.',
     ],
+  },
+  {
+    id: 'alert-email', group: 'Sign-in and access', title: 'How do I manage alert emails and Quiet hours?',
+    aliases: 'unsubscribe opt out stop notifications quiet optional reminders inbox preferences',
+    paragraphs: [
+      'Open Alerts → Preferences. Under Optional alert emails, choose Connection health, Budget updates, Family membership or Weekly review reminder. All four start off. You can turn off one topic or choose Turn off optional alert emails. Your in-app choices stay the same.',
+      'Use Quiet hours to pause delivery of those four optional emails and matching phone notifications you’ve enabled. Saving records your household’s current time zone and uses it for your personal schedule when you travel. Your topic choices still apply, and you can check your Alerts inbox anytime. Requested messages, account security emails and Family access notices can still arrive during Quiet hours.',
+      'Where email delivery is available, these topics share a limit of one email in any 24 hours and three in any seven days. Weekly review reminders can start on Monday at 9 AM in your household’s time zone. Importing purchases won’t email you about each transaction.',
+      'If your inbox offers Unsubscribe, use it within 45 days on a message sent to your current sign-in address. It stops only topics that have stayed on since we sent that message. Use Alerts → Preferences to check what’s on or turn off all optional alert emails.',
+      'You can still receive messages you request, account security emails and Family access notices. Alerts always shows when your Family role changes or a new member gains access to accounts you share. If you don’t recognize a change, review Family → People and contact support.',
+    ], command: 'alert-preferences',
   },
   {
     id: 'sign-in-email', group: 'Sign-in and access', title: 'How do I change my sign-in email?',
@@ -400,7 +412,7 @@ const help: readonly GuideTopic[] = [
     id: 'invitation', group: 'Sign-in and access', title: 'Why can’t I join a Family?',
     aliases: 'invite partner household member invitation shared link merge',
     paragraphs: [
-      'Open the newest invitation or choose Family → Join a family and paste the link. If you see a different email, choose Switch account and confirm. Sign in with the address that received the invitation. If asked, paste the link again after signing in.',
+      'Open the newest private link from the Family owner, or choose Family → Join a family and paste it. If you see a different email, choose Switch account and confirm. Sign in with the address that received the invitation. If asked, paste the link again after signing in.',
       'Choose Check invitation to see the Family name, your role and anything that would prevent you from joining. Switching accounts never joins a Family automatically. If you join, other members can see your sign-in email and any display name.',
       'If you’re new to Mintea, accept the invitation before adding accounts, connecting a bank or importing activity. Joining replaces an eligible empty signup household. If signup is paused, people who still need an account must wait for signup to reopen.',
       'An existing household with bank connections or account history cannot move automatically. Keep your records. Removing an account can still leave history that blocks a move.',
@@ -420,9 +432,11 @@ const help: readonly GuideTopic[] = [
 const privacy: readonly GuideTopic[] = [
   {
     id: 'family', group: 'What others can see', title: 'Who can see my balances and purchases?',
-    aliases: 'privacy visibility private partner spouse shared family members hide',
+    aliases: 'privacy visibility private partner spouse shared family members hide invitation',
+    exactAliases: ['invitation email', 'Family invitation retention'],
     paragraphs: [
       'Family → People shows your sign-in email, your role and any display name to other members. Setting or removing a display name does not hide your email.',
+      'When a Family owner invites someone, Mintea saves the invited email address even if that person has no account. The Family’s invitation record can remain after the link expires, the owner revokes it or the invited person deletes their account.',
       'Private accounts and their transactions are visible only to their owner in the household. Members with Family access can see the shared account’s balance and its past and future transactions. People who join later can see them too.',
       'New manual accounts and properties start private. Sharing a property includes its address, value and history. Open Family → Account sharing to review your choices. Hiding an account from a list does not change who can see it.',
     ], command: 'family',
@@ -468,8 +482,9 @@ const privacy: readonly GuideTopic[] = [
     id: 'providers', group: 'Data and services', title: 'How does Mintea use Plaid and bank data?',
     aliases: 'credentials access token disconnect consent bank connection plaid phone number returning profile',
     paragraphs: [
-      'Bank linking is optional. Plaid and your institution handle the connection. Mintea uses that connection to receive account details, balances and transaction history. Review the accounts you authorize in the bank flow.',
-      'If you choose to enter a phone number for a returning Plaid profile, Mintea sends it to Plaid for that session. When the connection is saved, Mintea keeps the number as a private label visible only to the connection owner. The owner can change or remove the label in Settings → Banks.',
+      'Bank linking is optional. When you connect or reconnect a bank, Mintea sends your Mintea user ID to Plaid. Plaid and your institution handle the connection. Mintea uses that connection to receive account details, balances and transaction history. Review the accounts you authorize in the bank flow.',
+      'If you choose to enter a phone number for a returning Plaid profile, Mintea sends it to Plaid for that session. When the connection is saved, Mintea keeps the number as a private label visible only to the connection owner.',
+      'On an existing connection, you can add, change or remove your phone label in Settings → Banks → Edit phone. The change is saved in Mintea and doesn’t update your number with Plaid or your bank.',
       'For posted transactions, Mintea keeps the latest date, amount and currency it receives from the bank separately from your edits. This lets you compare an eligible purchase with your saved version before restoring a value.',
       'Mintea keeps an access token on its server to sync the connection. A completed disconnection removes the token and the phone label from your active Mintea records. Use Settings → Banks to review what happens to saved history. Plaid and your bank handle their own records under their own policies.',
     ], command: 'bank-settings',
@@ -501,7 +516,7 @@ const privacy: readonly GuideTopic[] = [
     aliases: 'photon komoot census geocoder rentcast valuation property type bedrooms bathrooms square footage',
     paragraphs: [
       'You can enter an address and property value manually. If you choose Send search to address providers, Mintea sends what you typed to Photon by Komoot when it is enabled. If Photon returns no usable match or is disabled, Mintea can send the same search to the U.S. Census Geocoder when it is enabled.',
-      'When you request a RentCast estimate, Mintea sends the address and any property type, bedroom count, bathroom count and square footage you provided. If you allow monthly estimates, those details can be sent again for refreshes. Open the property to turn off monthly estimates.',
+      'When you request a RentCast estimate, Mintea sends the address and any property type, bedroom count, bathroom count and square footage you provided. You can request one estimate at a time. New monthly estimates are currently unavailable. If monthly estimates are already on, these details can be sent again for refreshes. Open the property to turn off monthly estimates.',
     ],
   },
   {
@@ -548,11 +563,15 @@ const privacy: readonly GuideTopic[] = [
   },
   {
     id: 'alerts', group: 'Data and services', title: 'How do alerts reach me?',
-    aliases: 'push opt out email notification unsubscribe resend',
+    aliases: 'push opt out email notification unsubscribe resend optional alert preferences',
+    exactAliases: ['email alerts', 'alert emails', 'unsubscribe', 'delivery preferences', 'Family access notices'],
     paragraphs: [
-      'Open Notifications to choose alerts. Where available, email reminders use your sign-in address and push delivery uses a device token. These services can involve Resend for email and Expo and your platform’s notification service for push.',
-      'You can turn off optional reminders. Confirmation, recovery and sign-in security emails are separate.',
-    ], command: 'notifications',
+      'Open Alerts → Preferences to choose optional emails and in-app alerts. If you enable phone notifications, Expo and your platform’s notification service use a device token for delivery.',
+      'Mintea saves which alerts you read, snooze or dismiss so your inbox stays in sync across devices. This works even with email and phone notifications off. Opening a weekly review from a phone notification can also save when you opened it and stop a pending reminder.',
+      'Where available, Resend processes your verified email address, the message and a delivery reference for optional alerts and Family access notices. The reference helps Mintea match a failed delivery or complaint, even if your address changes. A permanent bounce or spam complaint can stop these messages to that address.',
+      'Mintea schedules the choices recorded at delivery for cleanup after 45 days. A record linking a confirmed delivery to its destination can remain for 90 days or longer while the sent alert is still on file. Blocked addresses are tracked separately to prevent more sends.',
+      'Turning off optional emails leaves requested messages, account security emails and Family access notices separate. A role change or a new member gaining access to your shared accounts always appears in Alerts and may also reach your verified inbox.',
+    ], command: 'alert-preferences',
   },
   {
     id: 'export', group: 'Your records', title: 'How can I take a copy with me?',
@@ -579,7 +598,8 @@ const privacy: readonly GuideTopic[] = [
       'Sign in and open Settings → Access → Review account deletion. Save any exports and receipt files you want to keep first. The review shows account and bank connection totals. Open Accounts or Bank connections to see individual records, then return to the review. You can cancel before confirming.',
       'In a solo household, deletion removes your sign-in and household records. If others remain, the Family keeps its shared history and other members’ data. Mintea removes your own private records, including private credit history, bill requests and uploaded receipts, and disconnects your bank connections.',
       'If others remain in the household, the review may ask you to resolve shared accounts or make another member an owner first. It also shows any provider cleanup that must finish before deletion can continue.',
-      'To proceed, type DELETE and choose Delete permanently. This cannot be undone. If interrupted, sign back in with the same account and use Check account deletion status when shown.',
+      'To proceed, type DELETE and choose Delete permanently. This cannot be undone. If the reply is interrupted, open Delete account → Check a recent deletion in the same browser tab or app. If a receipt was saved, you can check for up to seven days, even after your sign-in is removed. If you can still sign in, reopen the deletion review and use Check account deletion status when shown.',
+      'Check before signing in again. A new sign-in can remove the receipt. On iOS and Android, a confirmed check also tries to clear your saved plans on that device. If removal is uncertain, unlock the device and choose Retry device cleanup. This does not request another account deletion.',
       'You can start from the public Delete account page in a browser, even if you removed the app. If you can’t sign in or finish the review, you can request account deletion by email using the address on that page when shown. Deleting the app alone leaves your account in place.',
       'If you purchase a Connect subscription when it is offered, manage cancellation with your original billing provider. Uninstalling the app or deleting your Mintea account does not cancel an App Store or Google Play subscription.',
     ], command: 'access-settings',

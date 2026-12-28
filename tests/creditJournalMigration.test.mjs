@@ -5,6 +5,7 @@ import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 
 const migrations = new URL('../supabase/migrations/', import.meta.url);
+const loginBindingMigration = '20261228061000_bind_credit_consent_to_login.sql';
 const alice = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
 const bob = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2';
 const carol = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3';
@@ -18,7 +19,7 @@ async function asUser(db, user, execute) {
   }
 }
 
-async function withDatabase(run) {
+async function withDatabase(run, { beforeLoginBinding = false } = {}) {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -27,7 +28,7 @@ async function withDatabase(run) {
       create role service_role;
       create schema auth;
       create table auth.mfa_factors (user_id uuid not null, status text not null);
-      create table auth.sessions (id uuid primary key, user_id uuid not null, aal text);
+      create table auth.sessions (id uuid primary key, user_id uuid not null, aal text, not_after timestamptz);
       grant usage on schema auth to anon, authenticated;
       create table auth.users (
         id uuid primary key, email text,
@@ -40,6 +41,8 @@ async function withDatabase(run) {
       alter default privileges in schema public grant all on sequences to anon, authenticated;
     `);
     for (const file of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) {
+      // The upgrade fixture must stop at the prior contract. Later migrations depend on this one.
+      if (file === loginBindingMigration && beforeLoginBinding) break;
       const sql = await readFile(new URL(file, migrations), 'utf8');
       await db.exec(file === '20260727000100_initial_schema.sql' ? sql
         .replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
@@ -156,7 +159,7 @@ test('Review dates reject stale revisions across legacy writes, clear and restor
 async function fixture(db,ids) {
   await db.query("update public.households set plaid_environment = 'sandbox' where id=$1",[ids[alice]]);
   await db.query("insert into auth.mfa_factors values ($1,'verified')",[alice]);
-  await db.query("insert into auth.sessions values ($1,$2,'aal2')",[session,alice]);
+  await db.query("insert into auth.sessions (id,user_id,aal) values ($1,$2,'aal2')",[session,alice]);
   await db.query("insert into mintea_credit.testers values ($1,'spinwheel-sandbox',now()+interval '1 day')",[alice]);
 }
 
@@ -202,7 +205,8 @@ test('the service can inspect current Sandbox enrollment without creating a sess
 
 const status=(db,s=session)=>first(db,'credit_report_status($1,$2)',[alice,s]);
 const claim=(db,action,id=null,options={})=>first(db,'claim_credit_report_action($1,$2,$3,$4,$5,$6,$7)',[
-  alice,options.session??session,options.mode??'spinwheel-sandbox',action,id,options.bureau??'TransUnion',options.version??'2026-12-22',
+  options.owner ?? alice, options.session ?? session, Object.hasOwn(options, 'mode') ? options.mode : 'spinwheel-sandbox',
+  action, id, options.bureau ?? 'TransUnion', options.version ?? '2026-12-22',
 ]);
 const complete=(db,task,ok=true,token=task.claim)=>first(db,'finish_credit_report_action($1,$2,$3,$4,$5,$6,$7,$8)',[
   alice,session,task.id,token,ok,wrong,session,new Date(Date.now()+500_000).toISOString(),
@@ -276,7 +280,7 @@ const evidence = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaee01';
 
 function finishWithEvidence(db, task, options = {}) {
   return first(db, 'finish_credit_report_action($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)', [
-    options.owner ?? alice, session, task.id, task.claim, options.ok ?? true,
+    options.owner ?? alice, options.session ?? session, task.id, task.claim, options.ok ?? true,
     options.user ?? null, options.connection ?? null, options.challenge ?? null,
     options.connectOutcome ?? null, options.cleanupOutcome ?? null, options.reportAvailable ?? false,
   ]);
@@ -384,3 +388,123 @@ test('Cleanup backoff opens later batch slots and a pending profile cannot unloc
   assert.ok(!later.some(row => row.consent_id === firstInQueue.consent_id));
   assert.ok(later.some(row => !initial.some(before => row.consent_id === before.consent_id)));
 }));
+
+test('A consent stays in the verified login while another login can close it without moving the report', () =>
+  withDatabase(async (db, ids) => {
+    await fixture(db, ids);
+    const otherLogin = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaabb2';
+    await db.query("insert into auth.sessions (id,user_id,aal) values ($1,$2,'aal2')", [otherLogin, alice]);
+    const opening = await claim(db, 'connect');
+    await complete(db, opening);
+    const replaced = await status(db, otherLogin);
+    assert.equal(replaced.id, opening.id);
+    assert.equal(replaced.phase, 'close');
+    assert.equal(replaced.bureau, null);
+    await assert.rejects(claim(db, 'verify', opening.id, { session: otherLogin }), { code: '42501' });
+    assert.equal(await first(db, '(select attempts from mintea_credit.consents)'), 0);
+
+    await complete(db, await claim(db, 'verify', opening.id));
+    await assert.rejects(claim(db, 'pull', opening.id, { session: otherLogin }), { code: '42501' });
+    assert.equal((await status(db)).phase, 'verified');
+    await finishWithEvidence(db, await claim(db, 'pull', opening.id), { reportAvailable: true });
+    await assert.rejects(claim(db, 'read', opening.id, { session: otherLogin }), { code: '42501' });
+    await assert.rejects(claim(db, 'pdf', opening.id, { session: otherLogin }), { code: '42501' });
+    assert.equal((await status(db)).phase, 'available');
+
+    const reading = await claim(db, 'read', opening.id);
+    await db.query("delete from auth.sessions where id = $1", [session]);
+    assert.equal(await finishWithEvidence(db, reading, { reportAvailable: true }), false);
+    const cleanup = await claim(db, 'revoke', opening.id, { session: otherLogin });
+    assert.equal(await finishWithEvidence(db, cleanup, {
+      session: otherLogin, cleanupOutcome: 'deleted',
+    }), true);
+    assert.equal((await status(db, otherLogin)).phase, 'off');
+    assert.equal(await first(db, 'credit_report_deletion_blocked($1)', [alice]), false);
+  }));
+
+test('Elapsed challenge, login and enrollment each suppress an in-flight verification reply', () =>
+  withDatabase(async (db, ids) => {
+    await fixture(db, ids);
+    for (const expire of [
+      "update mintea_credit.consents set challenge_until=clock_timestamp()",
+      "update auth.sessions set not_after=clock_timestamp()",
+      "update mintea_credit.testers set enabled_until=clock_timestamp()",
+    ]) {
+      await db.exec('begin');
+      try {
+        const opening = await claim(db, 'connect');
+        assert.equal(await complete(db, opening), true);
+        const verification = await claim(db, 'verify', opening.id);
+        assert.ok(Date.parse(verification.challengeUntil) > Date.now());
+        await db.exec(expire);
+        assert.equal((await status(db)).phase, 'close');
+        assert.equal(await complete(db, verification), false);
+        await db.exec('savepoint verify_pull_blocked');
+        await assert.rejects(claim(db, 'pull', opening.id));
+        await db.exec('rollback to savepoint verify_pull_blocked');
+        assert.equal(await first(db, 'credit_report_deletion_blocked($1)', [alice]), true);
+        assert.equal(await finishWithEvidence(db, await claim(db, 'revoke', opening.id), { cleanupOutcome: 'deleted' }), true);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+  }));
+
+test('A revoked receipt can be retried after provider deletion without affecting a replacement or another owner', () =>
+  withDatabase(async (db, ids) => {
+    await fixture(db, ids);
+    const opening = await claim(db, 'connect');
+    await complete(db, opening);
+    assert.equal(await finishWithEvidence(db, await claim(db, 'revoke', opening.id), { cleanupOutcome: 'deleted' }), true);
+    assert.equal((await status(db)).phase, 'off');
+    assert.deepEqual(await claim(db, 'revoke', opening.id, { mode: null }), { removed: true });
+
+    // A new consent after the separate short enrollment throttle.
+    await db.query("update mintea_credit.consents set accepted_at=now()-interval '2 minutes' where id=$1", [opening.id]);
+    const replacement = await claim(db, 'connect');
+    await complete(db, replacement);
+    assert.deepEqual(await claim(db, 'revoke', opening.id, { mode: null }), { removed: true });
+    await assert.rejects(claim(db, 'revoke', opening.id, { mode: null, owner: bob }), { code: '40001' });
+    await assert.rejects(claim(db, 'revoke', wrong, { mode: null }), { code: '40001' });
+    const current = await status(db);
+    assert.equal(current.id, replacement.id);
+    assert.equal(current.phase, 'verification');
+    assert.equal(await first(db, 'credit_report_deletion_blocked($1)', [alice]), true);
+  }));
+
+test('A verified observation of an unavailable file retires a previous summary without opening another pull', () =>
+  withDatabase(async (db, ids) => {
+    await fixture(db, ids);
+    const opening = await claim(db, 'connect');
+    await complete(db, opening);
+    await complete(db, await claim(db, 'verify', opening.id));
+    const pull = await claim(db, 'pull', opening.id);
+    assert.equal(await finishWithEvidence(db, pull, { reportAvailable: true }), true);
+    assert.equal((await status(db)).phase, 'available');
+    assert.equal(await finishWithEvidence(db, await claim(db, 'read', opening.id), { ok: false }), false);
+    assert.equal((await status(db)).phase, 'available', 'transport failures cannot establish a provider state');
+    assert.equal(await finishWithEvidence(db, await claim(db, 'read', opening.id)), true);
+    assert.equal((await status(db)).phase, 'requested');
+    await assert.rejects(claim(db, 'pdf', opening.id));
+    await assert.rejects(claim(db, 'pull', opening.id));
+    assert.equal(await finishWithEvidence(db, await claim(db, 'read', opening.id), { reportAvailable: true }), true);
+    assert.equal((await status(db)).phase, 'available');
+  }));
+
+test('An upgrade closes unbound consent and retains a late connection response for cleanup', () =>
+  withDatabase(async (db, ids) => {
+    await fixture(db, ids);
+    const opening = await claim(db, 'connect');
+    await db.exec("update mintea_deploy.backend set revision = repeat('a', 40) where singleton");
+    assert.equal(await first(db, 'mintea_release_version()'), '20261228060000@' + 'a'.repeat(40));
+    await db.exec(await readFile(new URL(loginBindingMigration, migrations), 'utf8'));
+    assert.equal(await first(db, 'mintea_release_version()'), '20261228061000');
+    assert.equal((await status(db)).phase, 'close');
+    assert.equal(await complete(db, opening), false);
+    assert.equal(await first(db, 'credit_report_deletion_blocked($1)', [alice]), true);
+    const cleanup = await claim(db, 'revoke', opening.id);
+    assert.equal(cleanup.providerUser, wrong);
+    assert.equal(cleanup.remoteCreation, 'known');
+    assert.equal(await finishWithEvidence(db, cleanup, { cleanupOutcome: 'deleted' }), true);
+    assert.equal(await first(db, 'credit_report_deletion_blocked($1)', [alice]), false);
+  }, { beforeLoginBinding: true }));

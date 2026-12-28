@@ -13,44 +13,46 @@ import { Field, Loading } from '../../components/ui';
 
 export default function ForgotPassword() {
   const { session, isLoading, isRecoveringPassword, mfaStatus } = useAuth();
+  const { setup } = useLocalSearchParams<{ setup?: string | string[] }>();
+  const fromAccountInvite = Platform.OS === 'web' && setup === 'account-invite';
   if (isLoading) return <Loading label="Opening Mintea…" />;
   if (mfaStatus === 'checking') return <PendingVerification label="Opening Mintea…" />;
   if (isRecoveringPassword) return <Redirect href="/(auth)/reset-password" />;
   if (session && mfaStatus !== 'ready') return <Redirect href="/(auth)/verify-mfa" />;
   if (session) return <SignedInAccountHelp password />;
-  return <ResetRequest />;
+  return <ResetRequest key={fromAccountInvite ? 'account-invite' : 'reset'} setup={setup} fromAccountInvite={fromAccountInvite} />;
 }
 
-function ResetRequest() {
+function ResetRequest({ setup, fromAccountInvite }: { setup?: string | string[]; fromAccountInvite: boolean }) {
   const { requestPasswordReset, resumedInvite, providers,
     passwordResetDraft, setPasswordResetDraft } = useAuth();
   const router = useRouter();
-  const { resume, setup, status: statusParam } = useLocalSearchParams<{ resume?: string; setup?: string; status?: string | string[] }>();
+  const { resume, status: statusParam } = useLocalSearchParams<{ resume?: string; status?: string | string[] }>();
   // The hint changes copy only. This uses the usual reset flow and never
   // creates a second account or accepts a provider password.
   const fromGoogle = setup === 'google' && !providers.includes('google');
-  const reviewFamily = resume === FAMILY_SWITCH_RESUME;
-  const status = normalizeSignInStatus(statusParam);
-  const invite = reviewFamily || resume === 'family' ? resumedInvite : null;
+  const reviewFamily = !fromAccountInvite && resume === FAMILY_SWITCH_RESUME;
+  const status = fromAccountInvite ? null : normalizeSignInStatus(statusParam);
+  const invite = !fromAccountInvite && (reviewFamily || resume === 'family') ? resumedInvite : null;
   const input = useRef<TextInput>(null);
   const request = useRef<AbortController>(null);
-  const [email, setEmail] = useState(passwordResetDraft);
+  const [email, setEmail] = useState(fromAccountInvite ? '' : passwordResetDraft);
   const [touched, setTouched] = useState(false);
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const cooldown = useEmailCooldown();
+  const cooldown = useEmailCooldown(0, 'password-reset');
 
   useFocusEffect(useCallback(() => {
     if (!passwordResetDraft) return;
-    setEmail(passwordResetDraft);
+    if (!fromAccountInvite) setEmail(passwordResetDraft);
     setSentTo(null);
     setNotice(null);
     setError(null);
     setTouched(false);
     setPasswordResetDraft('');
-  }, [passwordResetDraft, setPasswordResetDraft]));
+  }, [fromAccountInvite, passwordResetDraft, setPasswordResetDraft]));
 
   const stopWaiting = useCallback(() => {
     const pending = request.current;
@@ -84,7 +86,7 @@ function ResetRequest() {
   }, [backToSignIn]));
 
   async function submit() {
-    if (request.current || (sentTo && !cooldown.canResend())) return;
+    if (request.current || !cooldown.canResend()) return;
     setTouched(true);
     const address = sentTo ?? email.trim();
     if (validateAuthEmail(address)) {
@@ -104,7 +106,13 @@ function ResetRequest() {
       if (sentTo) setNotice('If a Mintea account uses this address, a new link is on its way.');
       cooldown.start();
     } catch (caught) {
-      if (request.current === pending) setError(caught instanceof Error ? caught.message : 'Could not send a reset link. Try again.');
+      if (request.current === pending) {
+        if (cooldown.applyThrottle(caught)) {
+          setEmail(address);
+          setSentTo(null);
+        }
+        setError(caught instanceof Error ? caught.message : 'Could not send a reset link. Try again.');
+      }
     } finally {
       if (request.current === pending) {
         request.current = null;
@@ -143,8 +151,10 @@ function ResetRequest() {
   const emailError = touched ? validateAuthEmail(email) : undefined;
   return (
     <AuthFrame
-      title={fromGoogle ? 'Set a Mintea password' : 'Reset your password'}
-      description={fromGoogle
+      title={fromGoogle || fromAccountInvite ? 'Set a Mintea password' : 'Reset your password'}
+      description={fromAccountInvite
+        ? 'Enter the email that received the invitation. Request a reset link and open it in this browser to choose a password.'
+        : fromGoogle
         ? `Enter the email you used with Google. Open the reset link ${Platform.OS === 'web' ? 'in this browser' : 'on this device'} to keep your existing Mintea account and history. Your Google password stays the same.`
         : 'Enter your email address and we’ll send you a link to choose a new password.'}
       glyph="key-outline"
@@ -153,7 +163,11 @@ function ResetRequest() {
         ref={input}
         label="Email address"
         value={email}
-        onChangeText={(value) => { setEmail(value); setError(null); }}
+        onChangeText={(value) => {
+          if (value.trim().toLowerCase() !== email.trim().toLowerCase()) cooldown.clear();
+          setEmail(value);
+          setError(null);
+        }}
         onBlur={() => { if (email) setTouched(true); }}
         autoCapitalize="none"
         autoCorrect={false}
@@ -168,7 +182,8 @@ function ResetRequest() {
         {...(emailError ? { error: emailError } : {})}
       />
       {error ? <AuthNotice error>{error}</AuthNotice> : null}
-      <AuthButton label="Send reset link" onPress={submit} loading={busy} />
+      <AuthButton label={cooldown.seconds ? `Try again in ${cooldown.seconds}s` : 'Send reset link'}
+        onPress={submit} loading={busy} disabled={cooldown.seconds > 0} />
       <View className="items-center">
         <AuthTextButton label="Back to sign in" onPress={backToSignIn} />
       </View>

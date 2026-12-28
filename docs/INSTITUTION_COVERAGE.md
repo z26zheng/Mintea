@@ -117,6 +117,11 @@ reports posting and pending counts for one fictional USD account, with
 separate counts for unsupported rows and postings outside the selected dates.
 The [Finicity Sandbox reader](roadmap/P8-connectivity.md#mastercard-open-finance-us)
 checks posted activity for a previously authorized fictional FinBank account.
+It overlaps adjacent pages and repeats the page reads for longer histories.
+Changing counts, row facts or order, or an account authorization change, stop
+the observation. The check allows up to 20 transaction pages per pass and 500
+rows per window. Both passes share the 15-second deadline and 1 MiB response
+budget. Use a shorter window if the check reaches a limit.
 The offline replay compares signed cents, a transaction date and a
 separate UTC posting date against independent fictional evidence. An
 unrelated account, an incomplete read or an ambiguous posting cannot
@@ -138,8 +143,9 @@ refresh returned one active USD checking account. From November 27 through
 December 26, 2026 UTC, the transaction check saw seven posted credits,
 no debits, no shadows, no zero amounts and no postings outside the window.
 It wrote nothing to Mintea. This verifies the reader against FinBank.
-Debit signs, page boundaries and real institution coverage still need
-independent checks.
+Synthetic tests exercise withdrawal signs, multi-page changes and reissued
+posting IDs. Debit signs and page boundaries still need independent checks
+with provider data. Verify each real institution and account type separately.
 
 The [reviewed import rehearsal](FINBANK_REVIEW.md) uses fictional postings
 and a disposable database. Follow the [production plan](PRODUCTION_INTEGRATIONS.md#mastercard-and-other-bank-connections)

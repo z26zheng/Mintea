@@ -8,15 +8,22 @@ import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import project from './production-supabase.json' with { type: 'json' };
-import { balanceCoverageGuard, plaidBalanceCostGuard, propertyEstimateGuard, propertyEstimateRelease } from './release/balance-coverage.mjs';
+import { balanceCoverageGuard, plaidBalanceCostGuard, propertyEstimateGuard } from './release/balance-coverage.mjs';
 import { categorySuggestionGuard } from './release/category-suggestion.mjs';
-import { connectBalanceGuard } from './release/connect-balance.mjs';
+import { connectBalanceGuard, connectBalanceRelease } from './release/connect-balance.mjs';
 import { connectPlaidRetirementGuard } from './release/connect-plaid-retirement.mjs';
 import { connectBillingGuard } from './release/connect-billing.mjs';
+import { creditConsentGuard } from './release/credit-consent.mjs';
+import { accessNoticeGuard } from './release/access-notices.mjs';
+import { familyRoleGuard } from './release/family-role.mjs';
+import { familyVisibilityGuard } from './release/family-visibility.mjs';
+import { bindingRelease, deletionReceiptGuard } from './release/deletion-receipts.mjs';
 import { manualCaptureSkipApplied, manualRuleGuard, manualRulesApplied, withManualRules } from './release/manual-account-rules.mjs';
 import { migrationDigest } from './release/migration-digest.mjs';
 import { checkMigrationHistory, pushMigrations } from './release/migration-history.mjs';
 import { plaidExchangeGuard, plaidPilotGuard } from './release/plaid-exchange.mjs';
+import { monthlyConsentRelease, plaidCutoverRelease } from './release/privacy-guards.mjs';
+import { capacityRelease, notificationEmailGuard } from './release/notification-email.mjs';
 import { receiptBudgetGuard } from './release/receipt-budget.mjs';
 import { registrationBudgetGuard } from './release/registration-budget.mjs';
 import { serviceConsentGuard } from './release/service-consent.mjs';
@@ -456,6 +463,11 @@ export const releasedSchemaSql = `
     (${registrationBudgetGuard(migrationDigest)}) as registration_budget_guard,
     (${receiptBudgetGuard(migrationDigest)}) as receipt_budget_guard,
     (${connectBalanceGuard(migrationDigest)}) as connect_balance_guard,
+    (${notificationEmailGuard(migrationDigest)}) as notification_email_guard,
+    (${accessNoticeGuard(migrationDigest)}) as access_notice_guard,
+    (${familyRoleGuard(migrationDigest)}) as family_role_guard,
+    (${familyVisibilityGuard(migrationDigest)}) as family_visibility_guard,
+    (${deletionReceiptGuard(migrationDigest)}) as deletion_receipt_guard,
     (${connectBillingGuard(migrationDigest)}) as connect_billing_guard,
     exists (
       select 1 from pg_catalog.pg_trigger
@@ -1442,7 +1454,7 @@ export const releasedSchemaSql = `
             and not exists (select 1 from pg_catalog.pg_proc other
               where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid)
         ))
-    ) as credit_review_guard,
+    ) and (${creditConsentGuard(migrationDigest)}) as credit_review_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261224120000'
     ) and exists (
@@ -2003,12 +2015,28 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
     invalidateRevision(run);
   }
   const exchange = state.upgraded && !state.exchange_fenced;
-  // Old property workers can dispatch without claiming a budget unit.
-  const propertyEstimates = state.populated && state.plan.latest < propertyEstimateRelease;
-  const pausedWorkers = drainLegacy ? legacyFunctions : [
-    ...(exchange ? bankCutoverFunctions : []),
+  // Finish any unscoped reads before holding legacy production connections.
+  // Pre-reconciliation webhooks could acknowledge a withdrawal without recording it.
+  // Drain bank readers and the authorization flow together. A pre-consent
+  // property worker may still have a reservation under a legacy timestamp.
+  const bankPermissions = state.populated && state.plan.latest < plaidCutoverRelease;
+  const currentBalances = (drainLegacy || bankPermissions) && state.plan.latest >= connectBalanceRelease;
+  const propertyEstimates = state.populated && state.plan.latest < monthlyConsentRelease;
+  // Let already authorized requests finish before the shared usage snapshot.
+  // Both optional and essential Family notices use this same worker.
+  const mailCapacity = state.populated && state.plan.latest < capacityRelease;
+  // Complete old prepare calls before copying pending receipt bindings.
+  // A call waiting inside the previous function can otherwise write to
+  // the old digest array after the new registry has taken its snapshot.
+  const pendingReceipts = state.populated && state.plan.latest < bindingRelease;
+  const pausedWorkers = [...new Set([
+    ...(drainLegacy ? legacyFunctions : exchange ? bankCutoverFunctions : []),
+    ...(bankPermissions ? ['plaid-link-token', 'plaid-exchange', 'plaid-sync', 'plaid-webhook'] : []),
+    ...(currentBalances ? ['connect-balance'] : []),
     ...(propertyEstimates ? ['property-value'] : []),
-  ];
+    ...(mailCapacity ? ['notification-dispatch'] : []),
+    ...(pendingReceipts ? ['delete-account'] : []),
+  ])];
   if (pausedWorkers.length > 0) {
     await checkMain();
     console.log(drainLegacy ? 'Pausing all legacy Edge handlers before an unpublished account rollout.'
@@ -2085,7 +2113,7 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
     throw new DeploymentError('Could not verify the SimpleFIN review and posting receipts. Keep the current workers in place.');
   }
   if (schema[0].credit_review_guard !== true) {
-    throw new DeploymentError('Could not verify the private credit review dates and RPCs. Keep the current workers in place.');
+    throw new DeploymentError('Could not verify the private credit review dates and RPCs. Check credit consent and keep the current workers in place.');
   }
   if (schema[0].statement_import_guard !== true) {
     throw new DeploymentError('Could not verify the reviewed bank statement RPC and receipts. Keep the current workers in place.');
@@ -2107,6 +2135,21 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].balance_coverage_guard !== true) {
     throw new DeploymentError('Could not verify the Plaid balance coverage migration and observation receipts. Keep the current workers in place.');
+  }
+  if (schema[0].deletion_receipt_guard !== true) {
+    throw new DeploymentError('Could not verify account deletion receipts and status permissions. Keep the current workers in place.');
+  }
+  if (schema[0].family_visibility_guard !== true) {
+    throw new DeploymentError('Could not verify Family account sharing previews and reader checks. Keep the current workers in place.');
+  }
+  if (schema[0].family_role_guard !== true) {
+    throw new DeploymentError('Could not verify Family role changes and owner authority. Keep the current workers in place.');
+  }
+  if (schema[0].access_notice_guard !== true) {
+    throw new DeploymentError('Could not verify Family access notifications and scheduler permissions. Keep the current workers in place.');
+  }
+  if (schema[0].notification_email_guard !== true) {
+    throw new DeploymentError('Could not verify alert email limits and unsubscribe permissions. Keep dispatch paused.');
   }
   if (schema[0].connect_billing_guard !== true) {
     throw new DeploymentError('The Connect billing contract is not installed or has changed.');

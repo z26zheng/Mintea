@@ -27,7 +27,7 @@ function SampleBalance({ size, scale }: { size: number; scale: number }) {
 
 export function LandingPage({ configured = true }: {
   configured?: boolean; isAuthenticated?: boolean; interruptedSignOut?: boolean; authPending?: boolean;
-  failedHomeLink?: 'sign-in' | 'recovery' | null;
+  failedHomeLink?: 'sign-in' | 'recovery' | 'account-invite' | 'expired-email-link' | null;
 }) {
   const router = useRouter();
   const { width, height, fontScale } = useWindowDimensions();

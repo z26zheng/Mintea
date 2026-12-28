@@ -1,6 +1,6 @@
 # Production integrations
 
-December 27, 2026 · [Roadmap](PRODUCT_ROADMAP.md) · [Release procedure](RELEASE.md) · [Store disclosures](store/privacy-worksheet.md)
+December 28, 2026 UTC · [Roadmap](PRODUCT_ROADMAP.md) · [Release procedure](RELEASE.md) · [Store disclosures](store/privacy-worksheet.md)
 
 Before selling bank automation, apply [the Connect cost review](CONNECT_STRATEGY.md)
 and [commission each payment channel](CONNECT_BILLING.md).
@@ -117,12 +117,42 @@ cost of current connections and a worst-case month before expanding access.
    saved counts after a lost reply. Test reconnect, remote revocation, local
    removal, retention and account deletion before expanding the pilot.
 
+Use the [bank partner evidence check](BANK_PARTNER_EVIDENCE.md) to compare
+Finicity or MX with a documented Plaid gap. A catalog result only suggests
+where to test. Match the actual product grant, observed data, withdrawal,
+deletion and invoice to one production project before an independent
+review. A passing offline record cannot activate a connector. SimpleFIN
+remains a separately reviewed import.
+
+## Release checks for provider data
+
+- Rehearse [bank permission changes](PLAID_PERMISSIONS.md) before enabling
+  bank reads. Verify a delayed repair, a withdrawn account and which
+  balances and transactions remain eligible. Check that the owner’s
+  alert matches the connection screen. Preserve saved history.
+- Verify [invitation retention](FAMILY_INVITATION_RETENTION.md) against a
+  reviewed cutoff and a concurrent acceptance. The release adds no
+  automatic cleanup schedule. The privacy owner must review the policy
+  and any holds before a hosted batch.
+- Require [versioned permission for monthly estimates](PROPERTY_ESTIMATE_CONSENT.md).
+  Existing timestamps cannot authorize recurring address sharing. Keep
+  new opt-ins hidden until all clients can show the exact disclosure and
+  verify the saved permission. Preserve one-time estimates, manual
+  valuations and the ability to stop an existing schedule.
+
 ## Services shared by web and mobile
 
 The [deployment diagnostic](RELEASE.md#inspect-the-deployed-integrations)
-compares all 17 worker revisions and the database marker with one Git
+compares all 20 worker revisions and the database marker with one Git
 commit. It reports public Auth flags even on an older installation.
 Confirm delivery and each provider's access independently.
+
+For each seller, transfers, credit and assisted bills, follow the
+[required financial notice review](FINANCIAL_NOTICES.md). The offline
+check compares verified transitions to delivery evidence, including the
+original payer or authorizing customer. Review any delivery gap with the
+provider before assigning Mintea as sender. Never resend on an uncertain
+outcome. Keep each service closed until its delivery checks pass.
 
 The [Auth check](AUTH_EMAIL.md) compares hosted settings using GET requests
 with a scoped operator login. It cannot verify delivery. The optional
@@ -130,18 +160,20 @@ with a scoped operator login. It cannot verify delivery. The optional
 evaluate before a commercial launch. DNS, default Auth origin and active
 deployment stay unchanged during the offline rehearsal.
 
-| Integration | Evidence on December 27 | Release check and fallback |
+| Integration | Evidence through December 28 UTC | Release check and fallback |
 |---|---|---|
 | **Supabase Database, Auth and Storage** | The earlier hosted backend is active. The candidate passed local upgrade, visibility, receipt and deletion rehearsals. | [Verify recovery and the hosted cutover](RELEASE.md#before-the-first-upgrade), restricted deployment access, all worker revisions, server-side household isolation, file access, retention and deletion. Keep the previous client active until the new contract is confirmed. |
 | **Google and Apple sign-in** | Email confirmation and Google sign-in are enabled on the hosted project. Apple sign-in is off. Six custom-site and three native email returns were verified. The older site remains the Auth default. | Verify consent screens, audience, callbacks, email and recovery on the approved hosts and signed builds. Check account switching, MFA and stale returns. Gate iOS social sign-in on [Apple token revocation](STORE_BUILDS.md#native-provider-sign-in). Preserve email sign-in. |
-| **ImprovMX, Resend and Auth SMTP** | Both named incoming addresses received tests. Resend shows the sending domain verified. Custom Auth SMTP is off. The Resend feedback webhook is absent. | Use separate least-privilege credentials per purpose. Test the support reply address and [Auth templates](../README.md#transactional-email) with a controlled external inbox. Verify bounce, complaint and retry handling before product mail. Keep [welcome mail](WELCOME_EMAIL.md) paused pending durable receipts and feedback. |
+| **ImprovMX support** | Both named incoming addresses received tests. | Verify replies from an approved sender reach an external inbox and incoming support messages reach the assigned responder. |
+| **Auth SMTP** | Resend shows the sending domain verified. All ten [public DNS checks](AUTH_EMAIL.md#check-the-sending-domain) passed December 28 UTC, including non-enforcing DMARC. Custom Auth SMTP was off at the last hosted check. Ten local scenarios checked 50 messages. Publish and verify the [protected confirmation page](AUTH_EMAIL.md#protect-one-time-links) before syncing templates. | Repeat the DNS check and test the [ten Auth templates](AUTH_EMAIL.md), sender authentication, return links, support and security flags with controlled external recipients. |
+| **Resend access notices and optional alerts** | The December 28 check confirmed the [free sending limits](roadmap/P11-notifications.md#size-a-free-pilot), opportunistic TLS and no hosted feedback webhook. Local workers recovered signed feedback after both provider responses were lost. A fresh destination lookup is allowed only before the first handoff. No schedule is active here. | Verify the transport policy and delivery to controlled inboxes. Approve [time-limited capacity](roadmap/P11-notifications.md#protect-sign-in-and-recovery-capacity) with Auth and Family reserves. Prove the [two dispatch paths](RELEASE.md#delivery-settings), suppression, retention, signed feedback and one-click headers. Check Family notices before Free. Verify the [optional cadence](roadmap/P11-notifications.md#optional-mail-budget) before scheduling it. Keep [welcome mail](WELCOME_EMAIL.md) off. |
 | **Expo push, APNs and FCM** | Enrollment and dispatch code exist. Store credentials, delivery and receipts remain unverified. | Verify [project and device binding](roadmap/P11-notifications.md#native-push-release-checks), consent, token replacement, scheduler and receipt handling. Keep in-app alerts available when delivery is off. |
 | **Photon, US Census and RentCast** | The candidate requires a separate server opt-in per provider. Searches and estimates can transmit a street address. RentCast previews and refreshes share a [disabled monthly budget](PROPERTY_ESTIMATE_COSTS.md). | Confirm usage rights, privacy terms, upstream query logging, budget and global quotas. Test consent withdrawal, timeout and throttling. Keep manual addresses and values available. |
 | **ECB reference rates and investments** | The FX importer uses public data. Holdings and prices use manual entries or files. | Confirm reuse rights, backfill, update cadence and stale-rate alerts before relying on combined values. Obtain separate approval and verify corrections before adding live quotes or a holdings feed. |
 | **Receipts and Apple Wallet** | Receipt recognition runs locally on both platforms. Saving a file sends it to private Storage. Optional Wallet review stays on device. | Validate access after a reader change, deletion, offline behavior and signed file pickers. Verify the optional entitlement and user-selected data on a supported iPhone before enabling Wallet. Physical tests remain deferred. |
 | **Search and diagnostics** | Workspace search and Ask Mintea run locally. Activity search sends text and filters to Supabase. | Verify log retention, signed application traffic and SDK disclosures against the [privacy worksheet](store/privacy-worksheet.md). Exclude search text, identifiers and financial values from diagnostics. |
-| **Vercel, DNS and public pages** | Search Console and Play verified the domain. Both public hosts still serve the older client. | Confirm [hosting eligibility](RELEASE.md) for business use. Verify both hosts, support, privacy, signed-out deletion, auth returns and the exact published revision. Preserve mail and ownership records. |
-| **Expo EAS, Apple and Google Play** | All six EAS production settings matched after reload. Apple showed a processing notice, then offered enrollment again. No membership has been confirmed. Google is reviewing identity. | Check the original Apple application before resubmitting. Complete Play phone verification when enabled. Verify the seller, signing, privacy and financial declarations, reviewer access and exact artifacts through [store submission](STORE_SUBMISSION.md). A build or a verified domain alone does not publish an app. |
+| **Vercel, DNS and public pages** | Search Console and Play verified the domain. Both public hosts still serve the older client. | Confirm [hosting eligibility](RELEASE.md) for business use. Verify [both hosts while signed out](PUBLIC_PRIVACY_RELEASE_CHECKS.md), monitored support, privacy, deletion, auth returns and the exact published revision. Preserve mail and ownership records. |
+| **Expo EAS, Apple and Google Play** | All six EAS production settings matched after reload. Apple Support acknowledged an inquiry about the original organization enrollment. Membership remains unconfirmed. On December 28 UTC Play showed phone verification as the remaining account setup item. | Follow the existing Apple case. Complete both Play phone checks and confirm app creation is available. Verify the seller, signing, privacy and financial declarations, reviewer access and exact artifacts through [store submission](STORE_SUBMISSION.md). |
 
 ## Evidence and operating limits
 

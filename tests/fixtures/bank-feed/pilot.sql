@@ -291,16 +291,24 @@ declare
   existing mintea_bank_pilot.postings%rowtype;
   new_ids text[] := '{}';
 begin
+  if source.finbank_source is not null and exists (
+    select 1 from jsonb_array_elements(p_postings) item group by item - 'id' having count(*) > 1
+  ) then raise exception 'A FinBank posting needs duplicate review.' using errcode = '40001'; end if;
+
   for posting in select item->>'id' as id, (item->>'date')::date as date, (item->>'transactionDate')::date as transaction_date,
       (item->>'amountCents')::bigint as cents,
       public.normalize_transaction_match(item->>'description') as description_key,
-      sha256(convert_to(item::text, 'UTF8')) as proof from jsonb_array_elements(p_postings) item
+      sha256(convert_to((item - 'id')::text, 'UTF8')) as proof from jsonb_array_elements(p_postings) item
   loop
     select * into existing from mintea_bank_pilot.postings where connection_id = source.id and external_id = posting.id;
     if found then
       if existing.proof is distinct from posting.proof then raise exception 'A fixture posting needs correction review.' using errcode = '40001'; end if;
       continue;
     end if;
+    -- Compare the saved provider facts even after a reader edits or deletes the ledger row.
+    if source.finbank_source is not null and exists (select 1 from mintea_bank_pilot.postings saved
+      where saved.connection_id = source.id and saved.proof = posting.proof
+    ) then raise exception 'A FinBank posting needs duplicate review.' using errcode = '40001'; end if;
     if exists (
       select 1 from public.transactions entry join public.accounts account on account.id = entry.account_id
       cross join lateral (
@@ -331,7 +339,9 @@ begin
                 or entry.authorized_date between posting.transaction_date - 7 and posting.transaction_date + 7))
           ))
         )
-        and not exists (select 1 from mintea_bank_pilot.postings saved where saved.connection_id = source.id and saved.transaction_id = entry.id)
+        and ((source.finbank_source is not null and evidence.same_payee) or not exists (
+          select 1 from mintea_bank_pilot.postings saved where saved.connection_id = source.id and saved.transaction_id = entry.id
+        ))
     ) then raise exception 'A fixture posting may already be in the ledger.' using errcode = '40001'; end if;
     new_ids := array_append(new_ids, posting.id);
   end loop;
@@ -484,7 +494,7 @@ begin
 
   with approved as materialized (
     select item->>'id' as external_id, (item->>'date')::date as date, (item->>'amountCents')::bigint as cents,
-      item->>'description' as description, sha256(convert_to(item::text, 'UTF8')) as proof,
+      item->>'description' as description, sha256(convert_to((item - 'id')::text, 'UTF8')) as proof,
       gen_random_uuid() as transaction_id
     from jsonb_array_elements(review.postings) item where item->>'id' = any(review.new_ids)
   ), saved as (

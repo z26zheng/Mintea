@@ -1,12 +1,107 @@
 # Mintea product roadmap
 
-Updated December 27, 2026. [Product and design review](PRODUCT_REVIEW.md) · [Competitive comparison](COMPETITIVE_GAP_ANALYSIS.md) · [Delivery order](CAPABILITY_SEQUENCE.md) · [Production integrations](PRODUCTION_INTEGRATIONS.md)
+Updated December 28, 2026 UTC. [Product and design review](PRODUCT_REVIEW.md) · [Competitive comparison](COMPETITIVE_GAP_ANALYSIS.md) · [Delivery order](CAPABILITY_SEQUENCE.md) · [Production integrations](PRODUCTION_INTEGRATIONS.md)
 
 ## What a household should be able to do
 
 **Mintea is free for now.** A household should be able to import statements, track accounts, set budgets, share a plan and export its history for free. The current release collects no card and starts no trial. [Pricing and profitability](roadmap/P14-pricing.md) is an active production requirement.
 
 The weekly check-in is the test. Can I tell what changed, whether I have room in my plan and what needs attention before the next payday? Can I open the rows behind each answer, correct a mistake and see all affected totals update? Does the answer stay correct for a partner with different account access?
+
+## Engineering order for the first public release
+
+The first release covers **manual accounts, reviewed file imports and the
+Free planning tools**. New bank enrollment, paid plans, bureau pulls,
+automatic transfers and staff-assisted bill work each need a separate
+release decision. Their implementation and testing can proceed in parallel.
+
+| Order | Deliverable | Evidence needed to proceed |
+|---|---|---|
+| 1 | Fund and protect Free | Confirm business hosting eligibility, a funded signup limit, tested recovery and the deployment permissions. Rehearse the populated Family upgrade, withdrawal, interrupted saves and deletion with fictional records. [Release procedure](RELEASE.md#before-the-first-upgrade) |
+| 2 | Upgrade the backend | Run the authorized worker drain and write hold. Verify migration history, access controls, the release marker and all 20 workers against one revision. Keep new paid and restricted operations off. [Backend checks](RELEASE.md#inspect-the-deployed-integrations) |
+| 3 | Publish and verify web | Verify both hosts, real Help, Privacy, Terms and deletion pages, support replies, email delivery and sign-in returns. Exercise signup at capacity, a reviewed import, exports, logout, switching and deletion. [Public URLs](STORE_SUBMISSION.md#public-urls) |
+| 4 | Test and submit iOS and Android independently | Resolve Apple membership and Play identity in parallel. Check the signed app and widget, TestFlight and Play internal testing, device behavior, declarations, synthetic review access and the verified web and backend deployment. [Mobile plan](IOS_ANDROID_PLAN.md#release-gates) |
+| 5 | Open optional services individually | Verify each partner, price, consent, retention, support, recovery and reversal path. Before the first sale, prove purchase, entitlement, renewal, refund and payout reconciliation for that channel. [Integration evidence](PRODUCTION_INTEGRATIONS.md) |
+
+The December 27 hosted preflight left production unchanged. The installed
+database and site still predate the release contract. A successful merge
+or local rehearsal alone cannot qualify a client for distribution.
+
+## Before release · Customer email
+
+**Local verification, December 28 UTC. Hosted delivery pending.** Give
+each person one clear explanation of important account or money changes.
+Keep the details behind sign-in. Free works without routine emails.
+Imported purchases stay in the app.
+
+In the [sample week](AUTH_EMAIL.md#local-rehearsal), a reader requested a
+password reset and their Family role changed. With optional mail off,
+those two messages were the entire week. Weekly review added one. Turning
+on all four topics produced five messages total, including one bank alert
+and one budget alert. The other budget warning and a routine membership
+change stayed in the app. Actual volume depends on events and preferences.
+
+| When | Engineering work | Exit check |
+|---|---|---|
+| Current release candidate | Review the [19 examples](AUTH_EMAIL.md), the opt-out on web, iOS and Android and the limit of one optional email per 24 hours and three per seven days across topics, including weekly review. | Narrow and desktop previews, 50 local Auth messages, [native opt-out and quiet hours](roadmap/P11-notifications.md#personal-quiet-hours), simultaneous dispatch, priority, lost replies, signed feedback and renewed consent passed locally. Repeat in real inboxes. |
+| Before opening Free signup | Verify sign-in, recovery, account changes, invitations, deletion and support. Review role changes and new readers of shared Family accounts separately from ordinary membership alerts. | Use controlled inboxes to prove each required notice reaches the right person. Check signed-in recovery, permanent bounce handling, receipt cleanup, the protected Family schedule and in-app history with routine emails off. |
+| Before enabling optional delivery | Verify fresh opt-in, weekly timing, [personal Quiet hours](roadmap/P11-notifications.md#personal-quiet-hours), expiry, one-click unsubscribe, complaints and delayed provider replies. [Check Monday peak demand](roadmap/P11-notifications.md#size-a-free-pilot) after reserving recovery, security and Family capacity. | Verify that handled items stop pending reminders, a bank warning can become urgent once and the queue cannot cause a burst. Check the [mail health report](roadmap/P11-notifications.md#check-mail-volume) daily during the first week. Keep product sending paused until these checks pass. |
+| Before each paid or financial service opens | Assign one sender and a support owner per required notice for Mintea via Stripe, Apple, Google, transfers, credit and assisted bills. | [Reconcile actual deliveries](FINANCIAL_NOTICES.md) to authoritative events and recipients. For each purchase channel, pair receipts with sales, refunds and settlement. All six examples correctly block release without real evidence. |
+
+**Release order for email.** Publish the [confirmation page](AUTH_EMAIL.md#protect-one-time-links)
+first, then sync the templates and check real delivery. Test a mailbox
+preview, expired action and a rate-limited resend on each client. Require
+a deliberate confirmation. Test a rejected signup resend, a lost reply
+after signup or resend and a reset retry after reloading. Confirm that
+each original link still works and that a retry creates no duplicate mail.
+Verify that both email-change inboxes reach Help without confirming a
+change. After the change, only the new address can request a reset from
+Settings. Authorize time-limited Family capacity before
+enabling Family dispatch. Start optional mail at zero. After verifying
+Auth headroom and the support response, rehearse a final-slot race,
+a [provider pause](roadmap/P11-notifications.md#recover-from-a-dispatch-429)
+and a retry with the same key. Confirm both queues respect daily and
+monthly limits. Check each channel's encrypted delivery, sender
+authentication and test inbox before raising any limit. Keep delivery
+evidence private.
+
+Before release, repeat these interruption checks.
+
+- Completing a [direct review](roadmap/P11-notifications.md#weekly-review-reminders)
+  stops a redundant reminder. A [bank permission change](PLAID_PERMISSIONS.md)
+  uses the same priority in Alerts, email and push, including during a snooze.
+- A verified address change permits a fresh lookup only before the first
+  handoff. Never redirect an uncertain delivery.
+- Turning off all email topics blocks an older opt-in from another device.
+  Repeat with a previously absent topic and an installed older client.
+- Opening a one-click link in a browser offers Preferences and leaves
+  consent intact. Verify that an inbox's explicit unsubscribe stops the
+  eligible topics and a replay leaves any later opt-in intact.
+- Clear a budget alert with a refund while the dispatcher waits for the
+  address or for capacity. Keep the slot for a still-current warning.
+- Trigger an urgent bank warning while routine Family email waits for
+  capacity. Give the eligible warning the slot. Count one provider request.
+- Match each refund to its exact seller adjustment and customer tax.
+  Check same-day refunds of equal totals, including a split-tax refund.
+- Lose a deletion reply and verify the [same-device receipt](DELETION_RECEIPTS.md)
+  after sign-out. Retry device cleanup without repeating deletion. A
+  different login must never inherit the receipt after a restart.
+- A reader leaving a Family or entering quiet hours during a capacity wait
+  stops a stale delivery. Rejoining never revives old roster reminders.
+  Check a repeated clock hour and a forward jump on email and phone.
+- Follow a Family access or membership email to **Family → People**.
+  Check the member list with an active session and after reloading during
+  sign-in. A link must never change a role or sharing choice.
+- Request a fresh confirmation on a replacement device. Complete it there.
+  Check a separate account invitation through **Set a Mintea password**
+  and verify that the final password change produces one security notice.
+
+Test [Help while signed out](PUBLIC_PRIVACY_RELEASE_CHECKS.md) on both
+published hosts and confirm a support reply from the approved mailbox.
+
+See the [message inventory, frequency policy and acceptance tests](roadmap/P11-notifications.md#customer-email-release-plan).
+Verify [Auth delivery](AUTH_EMAIL.md), the [Family access schedule](roadmap/P11-notifications.md#family-access-notices)
+and optional alerts independently. Leave welcome mail and campaigns off.
 
 ## Before release · Verify pricing on web, iOS, Android and server
 
@@ -182,13 +277,13 @@ diligence application shows **Pending Mastercard review**. Production
 product approval is a separate step. The [bank rollout](PRODUCTION_INTEGRATIONS.md#mastercard-and-other-bank-connections)
 covers verified coverage gaps, consent, data accuracy and revocation.
 
-**When can I install it?** Neither store has released Mintea. Apple first
-showed a processing notice. Its latest dashboard offers enrollment again,
-so [confirm the original application](STORE_SUBMISSION.md#verify-the-organization-record)
-before starting another one. Google
-Play verified the contact mailboxes and organization website, received
-the organization certificate and saved the Trader declaration. Google is reviewing the
-representative’s identity. Phone verification and app creation are locked.
+**When can I install it?** Neither store has released Mintea. Apple Developer
+Support acknowledged one inquiry about the [original organization enrollment](STORE_SUBMISSION.md#verify-the-organization-record).
+The membership decision is pending. Google Play verified the contact
+mailboxes and organization website, received the organization certificate
+and saved the Trader declaration. On December 28 UTC Play showed phone
+verification as the remaining account setup item. Verify both contact
+entries and check that the console allows app creation.
 Both stores still need signed builds and approval. Preview and simulator
 checks are tracked separately in the [mobile plan](IOS_ANDROID_PLAN.md).
 
@@ -198,7 +293,9 @@ Open it to check the original purchases and refunds. Use **Reports** to
 see all categories. Refunds that exceed purchases show a net credit.
 
 **Can I continue after trying the demo?** On a narrow screen with sign-in
-enabled, **Create account** and **Sign in** appear before the sample tasks.
+enabled, **Check signup availability** and **Sign in** appear before the sample tasks.
+The web app checks capacity before requesting credentials. When new accounts
+are paused, you can still sign in, resend a confirmation or use the demo.
 Browser Back restores focus to the link you used. Your sample changes
 stay separate from a new account.
 
@@ -246,7 +343,10 @@ balance, choose **Review balance** after saving or open the account in
 
 **What happens to plans on my phone when I delete my account?** The
 default is to clear saved copies on this phone after Mintea confirms
-account deletion. If the reply is lost, those copies can remain. Turn on
+account deletion. If the reply is lost, check **Delete account → Check a
+recent deletion** on the same device before signing in again. When a
+receipt was saved, you have up to seven days to confirm the result and
+retry device cleanup. Mintea warns if it cannot check older copies. Turn on
 **Remove device copies first** to clear them before sending the request.
 They stay removed even if account deletion fails. Changing this choice
 clears the typed confirmation. After a lost reply, connect to the internet
@@ -533,7 +633,7 @@ after changes to sign-in, navigation or saved drafts.
 | Verify a bill mark | If a payment update stalls, use **Check payment status** for that bill and date. | Delay the response after saving. Check the mark, open **Review payment** and undo once. Change the due date in a second session while the first request is waiting. Verify that the old date is unavailable unless the calendar kept a marked occurrence. |
 | Leave a shared Family | Use the [separation review](roadmap/P6-family-accounts.md) to check eligibility and keep eligible personal plans. | Change sign-ins before a delayed departure reply. Verify that the new sign-in stays on its current page. |
 | Return from sign-in help | During verification, open Help and choose **Continue sign-in verification**. **Stop waiting** leaves a slow registration. | Keep a Family invitation in the original flow. Inspect the Help address for private data. Let a delayed registration return after another login. |
-| Open a reset email after a connection problem | If Mintea cannot confirm delivery, check the inbox and spam folder. Open any delivered link in the browser or app that requested it. | Drop the reply after accepting the email. Test the delivered link. Start a second reset and verify the first reply cannot invalidate the new one. |
+| Open a reset email after a connection problem | Check the inbox and spam folder. Open the newest link in the requesting browser profile or private window, or on the phone that requested it. Stay signed in after a request from Settings. | Drop the reply after accepting the email and test the delivered link. Reject a repeat request for the same address and check the earlier link. A different action, address or login must never inherit it. |
 | [Find a purchase](roadmap/P1-smart-transactions.md#find-a-purchase) | Activity puts the latest recorded entry first within a transaction date. Ordinary lists and saved searches use the same order. Split allocations retain the original purchase’s position when entered later. | Enter two purchases on the same date. Check both sides of the page boundary with a text filter and a saved search. A backdated purchase belongs under its transaction date. |
 | Find everyday numbers | On phones, **Add transaction** and **Weekly review** are labeled. An eligible balance update is above the chart. On larger screens recent activity sits beside net worth when both fit. Help stays beside Appearance in the fixed desktop sidebar. | Resize across the tablet and desktop layouts. Check that Profile remains visible, that long bill names leave room for cents and currency, and that closing Help returns keyboard focus. |
 | Record the right entry | Search for “record income”, “record a refund” or “record a transfer”. Check the selected type before entering the amount. | Close each untouched form. Verify no discard prompt or ledger change. Change an amount and try again. |
@@ -792,7 +892,7 @@ before release. Physical testing is deferred.
 | [P8 · Connectivity](roadmap/P8-connectivity.md) | Plaid and manual entry, first-run CSV import, partial balance warnings, reviewed Apple Card CSV, OFX, QFX, QBO and CAMT.053 files, a gated on-demand SimpleFIN Bridge preview with posting receipts, opt-in category matching, masked account labels, a choice before sending flagged descriptions, protected drafts, validation of currency, split and transfer evidence, pending-match holds, late purchase, refund and card payment review with Undo, balance histories, resumable setup, paged sync, owner review of removed transfer entries, automatic recovery on eligible exact reposts and reviewed split corrections | Verify late postings and provider recovery in Plaid Sandbox. Keep SimpleFIN gated pending an approved test, then validate setup, preview, cooldown and revocation. Use the [institution snapshot](INSTITUTION_RELIABILITY.md) and missing-bank feedback to evaluate another automatic aggregator |
 | [P9 · Planning and usability](roadmap/P9-advanced-planning.md) | Linked sample decisions with Back and focus recovery, reduced-motion scrolling, web pages loaded on demand with per-page recovery, responsive navigation, sign-in return to requested pages, keyboard search and a skip link, Settings with private draft search and conflict review, a configurable Overview with a per-reader detail switch, first-day history guidance and dated changes by account, cash-flow bars and the 30-day bill total by currency, weekly review, purchase tests with a daily shortfall breakdown and alternative amounts and dates against a minimum cash balance, a before-payday low balance, manual pay dates, explicit forecast omissions and custom cash cushions, unlinked bills in Weekly review even without a matching account, five local scenarios, native shortcuts and launcher widgets | Inspect widget links and locked-app behavior on hardware and test with assistive technology |
 | [P10 · Currency](roadmap/P10-multi-currency.md) | Optional current and recent net worth in 25 display currencies with source-history links and separate changes for original balances, exchange rates and newly represented accounts | Hosted rate imports, longer history, freshness monitoring and a household planning currency |
-| [P11 · Notifications](roadmap/P11-notifications.md) | Recipient-specific alerts that reconcile bank corrections on splits, private preferences, in-app budget deadlines, weekly review reminders, optional email with signed bounce and complaint handling, and separately authorized native push | Hosted schedule, real delivery and suppression checks, and consent on physical devices |
+| [P11 · Notifications](roadmap/P11-notifications.md) | Private Alerts, Family access changes, weekly review, shared limits on four optional email topics, one-click unsubscribe, signed feedback and separately authorized push | Verify each sender and schedule, real inbox delivery, suppression, retention and device consent |
 | [P14 · Pricing and profitability](roadmap/P14-pricing.md) | Free workflows, US pricing research, cost simulator, [checkout and bank limits](CONNECT_BILLING.md), opening and renewal funding checks | Commission the three channels, verify contracts, funding and adoption, then reconcile [actuals](PRICING_ACTUALS.md) before expansion |
 | [P12 · Billing infrastructure](roadmap/P12-subscriptions.md) and [P13 · Billing screens](roadmap/P13-subscription-experience.md) | Charging remains off | Verify entitlement, renewal, restore, cancellation and free access after lapse before enabling purchases |
 | [Credit center](CREDIT_CENTER.md) | Score guidance, private manual scores with an explicit date, bureau and model, confirmed bureau review dates, a private JSON export, an optional check-in calendar file and links to official U.S. reports, dispute, freeze and fraud resources. Enrolled testers can authorize one fictional report with MFA | Verify external Sandbox recovery and cleanup when available. Live reports, supplied scores and ongoing monitoring require provider and operational approval |
@@ -847,7 +947,7 @@ distribution requirements.
 
 1. **Verify the [everyday tasks](#everyday-tasks-come-first).** Repeat the access, correction and retry checks after each sign-in or navigation change.
 2. **Prepare the hosted upgrade.** Confirm the recovery plan, follow the [release procedure](RELEASE.md) and recheck the [upgrade cases](#upgrade-checks). Verify the served schema and worker revision against the approved Git commit.
-3. **Check the data services.** Apply the ordered migrations before publishing clients. Follow the [ECB procedure](roadmap/P10-multi-currency.md#p101--rate-source-and-release-procedure) for combined estimates. Verify the bank and chart functions. Keep email in log-only mode and native push disabled until their separate delivery tests pass. The [email dispatch settings](RELEASE.md#delivery-settings) require both `MINTEA_NOTIFICATION_EMAIL_ENABLED=true` and `EMAIL_DELIVERY_MODE=send` before queued mail is processed.
+3. **Check the data services.** Apply the ordered migrations before publishing clients. Follow the [ECB procedure](roadmap/P10-multi-currency.md#p101--rate-source-and-release-procedure) for combined estimates. Verify the bank and chart functions. Keep push and both email schedules disabled until each passes its [delivery checks](RELEASE.md#delivery-settings). Exercise cleanup while sending is off.
 4. **Validate the whole first week.** Repeat the browser checks with disposable test identities on an isolated deployment. Try the [sample household](../apps/mintea/app/preview.tsx). Start with a manual balance, import a statement, review a refund, set a monthly plan and check the next bill. Repeat with a shared account, then hide it from the other member.
 5. **Verify service boundaries.** Exercise hosted sign-in, recovery, bank consent, delivery suppression and interrupted deletion on staging. Check the approved public domain across authentication, Family invitations, welcome emails and alert links. Keep SimpleFIN and concierge gated. In-app credit requests and automated transfers remain restricted to authorized tests.
 6. **Finish native and store verification.** Test the signed build, receipt capture and sharing, local storage, accessibility and Plaid return paths. Check the public support, privacy and deletion URLs, publisher contact and store declarations. [Mobile plan](IOS_ANDROID_PLAN.md) · [Store builds](STORE_BUILDS.md) · [Submission checklist](STORE_SUBMISSION.md)

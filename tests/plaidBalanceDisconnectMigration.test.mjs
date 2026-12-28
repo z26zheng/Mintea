@@ -222,7 +222,13 @@ test('transaction success and consent repair cannot clear a permanent balance de
   assert.deepEqual(await visible(member), hiddenReason);
   await db.query("update plaid_items set status='revoked', error_code='USER_PERMISSION_REVOKED' where id=$1", [item]);
   assert.equal((await visible(owner))[0].status, 'revoked');
-  await db.query("update plaid_items set status='good', error_code=null, error_message=null where id=$1", [item]);
+  const lease = id(99);
+  const [claim] = await rows(db, 'select * from claim_manual_plaid_refresh($1,$2,$3,$4,true)', [item, household, owner, lease]);
+  assert.equal(claim.outcome, 'granted');
+  const [{ review }] = await rows(db, `select begin_plaid_permission_review(id,household_id,plaid_item_id,
+    plaid_environment::text,'RECONNECT',null,owner_user_id,updated_at,$2) as review from plaid_items where id=$1`, [item, lease]);
+  assert.deepEqual(await rows(db, `select finish_plaid_permission_review($1,$2,$3,'verified',null,
+    array['checking','card'],true,true) as outcome`, [item, household, review.review_id]), [{ outcome: 'active' }]);
   assert.deepEqual(await visible(owner), ownerWarning);
   await asAccountReader(db, member, async () => {
     await assert.rejects(db.query('update plaid_items set realtime_balance_error_code = null where id=$1', [item]), /permission denied/);
@@ -712,9 +718,15 @@ test('complete setup clears only a current setup-specific coverage rejection', (
   assert.deepEqual(await health(recovering), { setup_pending: false, status: 'good', error_code: null, error_message: null });
   assert.equal((await finish(recovering, complete)).accounts_imported, 0);
 
+  const requiresLogin = await pendingItem(103, 'login_required', 'ITEM_LOGIN_REQUIRED');
+  await assert.rejects(finish(requiresLogin, [account]), { code: 'MPC01' });
+  assert.deepEqual(await health(requiresLogin), {
+    setup_pending: true, status: 'login_required', error_code: 'ITEM_LOGIN_REQUIRED', error_message: message,
+  });
+  assert.deepEqual(await rows(db, 'select id from accounts where plaid_item_id = $1', [requiresLogin]), []);
+
   for (const [index, status, code] of [
     [102, 'error', 'INSTITUTION_NO_LONGER_SUPPORTED'],
-    [103, 'login_required', 'ITEM_LOGIN_REQUIRED'],
     [104, 'pending_expiration', setupCode],
   ]) {
     const unrelated = await pendingItem(index, status, code);

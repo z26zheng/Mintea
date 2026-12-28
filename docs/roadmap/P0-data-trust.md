@@ -220,11 +220,13 @@ Use the card’s **Statements** shortcut to plan the payment.
   in a manual and linked account before making any account changes.
 - **Implemented for verification** — optional authenticator-app MFA for Mintea sign-in
 - **Planned** — user-facing merge undo
-- **Planned** — a billing-aware update to the shipped account-deletion flow.
-  Deleting a Mintea account cannot cancel an App Store or Play subscription, so
-  once [P12](P12-subscriptions.md) ships a user could delete everything and keep
-  being charged with no account left to support them. `accountDeletion.ts` has no
-  billing awareness today
+- **Implemented locally** — the deletion review explains when household
+  access ends. Mintea requests cancellation of web purchases. A native payer
+  must cancel in the App Store or Google Play to stop future charges. Keep
+  unresolved purchases under [billing review](../CONNECT_BILLING.md) until
+  the original provider confirms the outcome. Rehearse live cancellation,
+  delayed store approval and support recovery before selling. Verify the
+  [same-device receipt](../DELETION_RECEIPTS.md) after a lost deletion reply.
 
 The product must never silently merge two accounts based only on a name, balance,
 or last four digits.
@@ -491,6 +493,12 @@ with the same account and select **Check account deletion status** on the
 account access screen. Mintea verifies the session and requires fresh typed
 confirmation before resuming a deletion already in progress. Financial screens
 remain covered while account access is unavailable.
+
+If the last reply went missing, open **Delete account → Check a recent
+deletion** on the same device or in the same web tab. The app can confirm
+completed deletion with a [private receipt](../DELETION_RECEIPTS.md)
+without a new sign-in. The receipt is usable for up to seven days.
+An unconfirmed check alone cannot establish whether the account still exists.
 
 The confirmation belongs to the membership, affected accounts and bank
 connections shown at review time. A change can invalidate it even when

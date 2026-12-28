@@ -1004,7 +1004,9 @@ test('family visibility preview shows actual dependencies only for the reader’
     ));
     assert.deepEqual(partnerAccess.rows, [{ activity: 3, balances: 1 }]);
     await assert.rejects(reviewVisibility(db, ids.bob, household, [mine.id]), /chosen accounts are unavailable/);
-    await assert.rejects(applyVisibility(db, ids.bob, household, ids.alice, [{ ...visibilityChoice(review, 'private'), expected_visibility: 'family' }]), /changed or is unavailable/);
+    const { rows: [partnerReview] } = await reviewVisibility(db, ids.bob, household, [partner.id]);
+    await assert.rejects(applyVisibility(db, ids.bob, household, partnerReview.audience_key,
+      [{ ...visibilityChoice(review, 'private'), expected_visibility: 'family' }]), /changed or is unavailable/);
     const refreshed = (await reviewVisibility(db, ids.alice, household, [mine.id])).rows[0];
     await applyVisibility(db, ids.alice, household, refreshed.audience_key, [visibilityChoice(refreshed, 'private')]);
     const revoked = await asUser(db, ids.bob, () => db.query('select id from transactions where account_id = $1', [mine.id]));

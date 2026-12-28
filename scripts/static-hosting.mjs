@@ -2,6 +2,7 @@ import { constants, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSyn
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parse } from 'parse5';
 import { canonicalMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
+import { authActionFile, authActionPath } from './auth-email-action.mjs';
 import { checkBuiltWebRevision, checkClientExport, checkProductionWebSettings } from './check-client-export.mjs';
 import { isStoreBuild } from './public-client.cjs';
 
@@ -9,21 +10,25 @@ const pages = {
   '/': 'home', '/help': 'help', '/privacy': 'privacy', '/terms': 'terms', '/delete-account': 'delete-account',
 };
 const resources = Object.values(pages).map((page) => `static/resources/${page}.html`);
-const htmlFiles = ['index.html', ...resources];
+const authActionDocument = authActionFile.slice(0, -'.html'.length);
+const htmlFiles = ['index.html', ...resources, authActionFile];
 const association = '.well-known/apple-app-site-association';
 const deletionReviewPath = '/security/delete-account';
 const maxAssetBytes = 25 * 1024 * 1024;
 const privacyHeaders = '/*\n  Cache-Control: no-store\n  Referrer-Policy: no-referrer\n  X-Content-Type-Options: nosniff\n';
+const authConfirmationHeaders = [authActionPath, `/${authActionDocument}`, `/${authActionFile}`]
+  .map(path => `${path}\n  X-Frame-Options: DENY\n  Content-Security-Policy: frame-ancestors 'none'\n`).join('');
 
 function publicRewrites(extension, status) {
   return Object.entries(pages).map(([path, page]) => `${path} /static/resources/${page}${extension} ${status}`);
 }
 
-const cloudflareRules = publicRewrites('', '200');
+const cloudflareRules = [...publicRewrites('', '200'), `${authActionPath} /${authActionDocument} 200`];
 // Force the public rewrites so the root's index.html cannot shadow Home.
 // Private and missing-asset rules allow existing files to take precedence.
 const netlifyRules = [
   ...publicRewrites('.html', '200!'),
+  `${authActionPath} /${authActionFile} 200!`,
   `${deletionReviewPath} /index.html 200`,
   '/auth/* /index.html 200',
   '/link/* /index.html 200',
@@ -140,6 +145,9 @@ export function packageStaticHosting(provider, exportDirectory, outputDirectory,
     throw new PackageError('Choose an output directory outside the source export.');
   }
   const files = exportFiles(source);
+  if (!files.includes(authActionFile)) {
+    throw new PackageError('The production web export is missing the standalone email confirmation page.');
+  }
   try { mkdirSync(output); } catch (error) {
     if (error.code === 'EEXIST') throw new PackageError('Choose a new output directory.');
     throw error;
@@ -164,7 +172,7 @@ export function packageStaticHosting(provider, exportDirectory, outputDirectory,
     const rules = netlify ? netlifyRules : cloudflareRules;
     if (netlify) writeFileSync(join(output, '404.html'), notFoundPage, { flag: 'wx' });
     writeFileSync(join(output, '_redirects'), rules.join('\n') + '\n', { flag: 'wx' });
-    writeFileSync(join(output, '_headers'), privacyHeaders + (files.includes(association)
+    writeFileSync(join(output, '_headers'), privacyHeaders + authConfirmationHeaders + (files.includes(association)
       ? `/${association}\n  Content-Type: application/json\n` : ''), { flag: 'wx' });
     return { revision };
   } catch (error) {

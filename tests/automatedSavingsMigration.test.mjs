@@ -3,6 +3,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { runSavingsOperator } from '../scripts/automated-savings.ts';
+import { derive as deriveTransferNotices } from '../scripts/financial-notices/transfers.mjs';
 import { createSavingsWorkerHandler } from '../supabase/functions/savings-transfer-worker/handler.ts';
 import { runSavingsWorker } from '../supabase/functions/savings-transfer-worker/run.ts';
 
@@ -387,12 +388,18 @@ test('the Sandbox operator and worker reconcile a lost Dwolla reply through link
     const amount = { currency: 'USD', value: '50.00' };
     let correlationId;
     let creditStatus = 'pending';
+    let creditUnavailable = false;
+    let duplicateCorrelation = false;
+    let debitReturnedWithoutCredit = false;
     const transferPosts = [];
     const dwollaCalls = [];
-    const debitLeg = () => ({ id: debit, status: 'processed', correlationId, amount, _links: {
-      self: link(transferPath(debit)), source: link(fundingPath(checkingFunding)), destination: link(customerPath),
-      'funded-transfer': link(transferPath(credit)),
-    } });
+    const debitLeg = () => ({
+      id: debit, status: debitReturnedWithoutCredit ? 'failed' : 'processed', correlationId, amount,
+      _links: {
+        self: link(transferPath(debit)), source: link(fundingPath(checkingFunding)), destination: link(customerPath),
+        ...(debitReturnedWithoutCredit ? {} : { 'funded-transfer': link(transferPath(credit)) }),
+      },
+    });
     const creditLeg = () => ({ id: credit, status: creditStatus, correlationId, amount, _links: {
       self: link(transferPath(credit)), source: link(customerPath), destination: link(fundingPath(savingsFunding)),
       'funding-transfer': link(transferPath(debit)),
@@ -428,10 +435,13 @@ test('the Sandbox operator and worker reconcile a lost Dwolla reply through link
       }
       assert.ok(correlationId, 'Only accepted transfers can be looked up');
       if (call === `GET ${customerPath}/transfers?correlationId=${correlationId}`) {
-        return Response.json({ total: 2, _embedded: { transfers: [debitLeg(), creditLeg()] } });
+        return Response.json({ total: 2, _embedded: { transfers: [debitLeg(), duplicateCorrelation ? debitLeg() : creditLeg()] } });
       }
       if (call === `GET ${transferPath(debit)}`) return Response.json(debitLeg());
-      if (call === `GET ${transferPath(credit)}`) return Response.json(creditLeg());
+      if (call === `GET ${transferPath(debit)}/failure`) return Response.json({ code: 'R03' });
+      if (call === `GET ${transferPath(credit)}`) {
+        return creditUnavailable ? new Response(null, { status: 503 }) : Response.json(creditLeg());
+      }
       throw new Error('Unexpected fixture provider request');
     }
 
@@ -466,7 +476,8 @@ test('the Sandbox operator and worker reconcile a lost Dwolla reply through link
     const summary = async () => {
       const { rows: [row] } = await db.query(`select work.id, work.status, work.provider_transfer_id,
         work.provider_id_verified, work.credit_leg_seen, rule.committed_cents::int
-        from automated_savings_occurrences work join automated_savings_rules rule on work.rule_id = rule.id`);
+        from automated_savings_occurrences work join automated_savings_rules rule on work.rule_id = rule.id
+        where work.id = $1`, [correlationId]);
       return row;
     };
     const checkAgain = async () => {
@@ -502,7 +513,22 @@ test('the Sandbox operator and worker reconcile a lost Dwolla reply through link
       occurrence: correlationId, status: 'unknown', providerIdVerified: false,
     });
 
+    duplicateCorrelation = true;
+    assert.equal((await checkAgain()).exitCode, 2);
+    assert.equal((await summary()).provider_id_verified, false);
+    duplicateCorrelation = false;
+
+    // Move the original synthetic date back to exercise another due date
+    // against the same source and mandate while the first debit is unresolved.
+    await db.query('update automated_savings_occurrences set due_on = current_date - 7 where id = $1', [correlationId]);
+    await setDue(db, rule.id);
+    const blocked = await tick();
+    assert.deepEqual(JSON.parse(blocked.output), { staged: 1, submitted: 0, reconciled: 0, skipped: 1, uncertain: 0, unsuccessful: 0 });
+    assert.deepEqual((await db.query('select status, reason from automated_savings_occurrences where id <> $1',
+      [correlationId])).rows, [{ status: 'skipped', reason: 'another-transfer' }]);
+
     assert.equal((await operator(['revoke', ...proof])).exitCode, 0);
+    creditUnavailable = true;
     const pending = await checkAgain();
     assert.equal(pending.exitCode, 0);
     assert.equal(JSON.parse(pending.output).reconciled, 1);
@@ -510,8 +536,25 @@ test('the Sandbox operator and worker reconcile a lost Dwolla reply through link
     assert.deepEqual(await summary(), { id: correlationId, status: 'pending', provider_transfer_id: debit,
       provider_id_verified: true, credit_leg_seen: true, committed_cents: 5000 });
 
+    // The provider next omits its credit link and reports a debit return.
+    // The earlier verified link prevents closing a potentially stranded debit.
+    debitReturnedWithoutCredit = true;
+    assert.equal((await checkAgain()).exitCode, 3);
+    const [conflict] = JSON.parse((await operator(['review'])).output);
+    assert.equal(conflict.occurrence, correlationId);
+    assert.equal(conflict.requiresReview, true);
+    assert.equal((await summary()).status, 'unknown');
+    assert.equal(await rpc(db, 'automated_savings_deletion_blocked', alice), true);
+    await assert.rejects(operator(['resolve', '--occurrence', correlationId, '--evidence', fixtureId(9),
+      '--resolution', 'no-transfer', '--confirm-provider-evidence']), /Could not record provider evidence/);
+
+    // A corrected provider disposition can be rechecked without another debit.
+    assert.equal((await operator(['resolve', '--occurrence', correlationId, '--evidence', fixtureId(9),
+      '--resolution', 'recheck', '--confirm-provider-evidence'])).exitCode, 0);
+    debitReturnedWithoutCredit = false;
+    creditUnavailable = false;
     creditStatus = 'processed';
-    const settled = await checkAgain();
+    const settled = await tick();
     assert.equal(settled.exitCode, 0);
     assert.equal(JSON.parse(settled.output).reconciled, 1);
     assert.deepEqual(await summary(), { id: correlationId, status: 'settled', provider_transfer_id: debit,
@@ -559,6 +602,37 @@ test('sandbox reconciliation preserves settlement during an outage and blocks fu
       rpc(db, 'read_automated_savings', household, unlinked.id))).eligibleSavingsNames, ['Savings']);
     const goal = await privateGoal(db, destination, 'external');
     const rule = await activate(db, household, goal, source);
+    const { rows: [activation] } = await db.query(`
+      select rule.terms_version, event.revision, rule.next_due_on > current_date as future
+      from automated_savings_rules rule
+      join automated_savings_rule_events event on event.rule_id = rule.id
+      where rule.id = $1 and rule.owner_user_id = $2 and rule.household_id = $3 and rule.accepted_at is not null
+        and event.action = 'activated' and event.recorded_at = rule.accepted_at`, [rule.id, alice, household]);
+    assert.equal(activation.future, true);
+    const noticeHistory = [
+      { type: 'consent', rule: 1, termsVersion: activation.terms_version },
+      { type: 'schedule', rule: 1, revision: activation.revision, occurrence: 1, replaces: null },
+    ];
+    const noticeKinds = () => deriveTransferNotices(noticeHistory).map(({ kind }) => kind);
+    const observeNoticeHistory = async (evidenceId = null) => {
+      const { rows: [entry] } = await db.query(`
+        select occurrence.status, occurrence.reason, occurrence.authorized_at is not null as authorized,
+          occurrence.submit_by is not null as dispatch_reserved, occurrence.provider_id_verified as "verifiedDebit",
+          occurrence.credit_leg_seen as "linkedCredit", occurrence.review_required as "reviewRequired",
+          evidence.resolution as recovery
+        from automated_savings_occurrences occurrence
+        left join automated_savings_recovery_evidence evidence
+          on evidence.occurrence_id = occurrence.id and evidence.evidence_id = $2::uuid
+        where occurrence.rule_id = $1`, [rule.id, evidenceId]);
+      const { dispatch_reserved: dispatchReserved, ...snapshot } = entry;
+      const observed = { type: 'occurrence', rule: 1, occurrence: 1, ...snapshot };
+      if (noticeHistory.length === 2) {
+        // The real dispatch reservation precedes the first mutable outcome.
+        assert.equal(snapshot.authorized && dispatchReserved, true);
+        noticeHistory.push({ ...observed, status: 'submitting', reason: null });
+      }
+      noticeHistory.push(observed);
+    };
     await setDue(db, rule.id);
 
     let writes = 0;
@@ -590,22 +664,31 @@ test('sandbox reconciliation preserves settlement during an outage and blocks fu
     }
 
     assert.equal((await work(db, processor, provider)).submitted, 1);
+    await observeNoticeHistory();
+    assert.deepEqual(noticeKinds(), ['transfer_consent_confirmed', 'transfer_debit_scheduled']);
     await db.query(`update automated_savings_occurrences set provider_transfer_id = 'old-location-hint' where rule_id = $1`, [rule.id]);
     await checkAgain();
     legacyLocator = false;
     assert.deepEqual(await state(), { status: 'pending', monitored: true, review_required: false, provider_id_verified: true });
+    await observeNoticeHistory();
+    assert.equal(noticeKinds().length, 2);
     // A cached debit-only return cannot erase a credit leg already observed.
     next = { state: 'returned', transferId: 'synthetic-debit' };
     await checkAgain();
     const underReview = { status: 'unknown', monitored: false, review_required: true, provider_id_verified: true };
     assert.deepEqual(await state(), underReview);
+    await observeNoticeHistory();
+    assert.equal(noticeKinds().length, 2);
     const { rows: [linkedReview] } = await db.query('select * from automated_savings_review_queue()');
     const recheckEvidence = '00000000-bbbb-4000-8000-000000000008';
     assert.equal(await operator('record_automated_savings_recovery', linkedReview.occurrence_id, recheckEvidence, 'recheck', true), true);
+    await observeNoticeHistory(recheckEvidence);
     next = { state: 'settled', transferId: 'synthetic-debit' };
     await checkAgain();
     const settled = { status: 'settled', monitored: true, review_required: false, provider_id_verified: true };
     assert.deepEqual(await state(), settled);
+    await observeNoticeHistory();
+    assert.equal(noticeKinds().at(-1), 'transfer_settled');
     const remove = () => asRole(db, 'authenticated', alice, () =>
       rpc(db, 'delete_scoped_savings_goal', alice, household, goal.id, goal.revision));
     await assert.rejects(asRole(db, 'authenticated', bob, () => rpc(db, 'delete_savings_goal', goal.id, goal.revision)),
@@ -614,6 +697,14 @@ test('sandbox reconciliation preserves settlement during an outage and blocks fu
     assert.deepEqual(await state(), settled);
     assert.equal(await operator('revoke_automated_savings_sandbox_enrollment', ...proof), true);
     assert.equal(await operator('check_automated_savings_customer_attestation', ...proof), false);
+    const { rows: [enrollment] } = await db.query(`
+      select customer.revoked_at is not null as withdrawn
+      from automated_savings_verified_customers customer
+      join automated_savings_rules rule on rule.customer_reference = customer.customer_reference::text
+        and rule.owner_user_id = customer.owner_user_id and rule.household_id = customer.household_id
+      where rule.id = $1`, [rule.id]);
+    assert.equal(enrollment.withdrawn, true);
+    noticeHistory.push({ type: 'withdrawal', rule: 1 });
     const stopped = await asRole(db, 'authenticated', alice, () => rpc(db, 'read_automated_savings', household, goal.id));
     assert.equal(stopped.setup, null);
     assert.equal(stopped.rule.ready, false);
@@ -625,6 +716,8 @@ test('sandbox reconciliation preserves settlement during an outage and blocks fu
     next = { state: 'unknown', transferId: 'synthetic-debit', requiresReview: true };
     await checkAgain();
     assert.deepEqual(await state(), underReview);
+    await observeNoticeHistory();
+    assert.equal(noticeKinds().at(-1), 'transfer_authorization_withdrawn');
     assert.equal(await rpc(db, 'automated_savings_deletion_blocked', alice), true);
     await assert.rejects(remove(), { code: '55000' });
     const { rows: [reviewItem] } = await db.query('select * from automated_savings_review_queue()');
@@ -644,6 +737,9 @@ test('sandbox reconciliation preserves settlement during an outage and blocks fu
     assert.equal(await operator('record_automated_savings_recovery', reviewItem.occurrence_id, evidence, 'returned', true), true);
     assert.equal(await operator('record_automated_savings_recovery', reviewItem.occurrence_id, evidence, 'returned', true), true);
     assert.deepEqual(await state(), { status: 'returned', monitored: false, review_required: false, provider_id_verified: true });
+    await observeNoticeHistory(evidence);
+    assert.deepEqual(noticeKinds(), ['transfer_consent_confirmed', 'transfer_debit_scheduled', 'transfer_settled',
+      'transfer_authorization_withdrawn', 'transfer_reversed']);
     assert.equal(await rpc(db, 'automated_savings_deletion_blocked', alice), false);
     assert.equal(writes, 1);
     await assert.rejects(operator('record_automated_savings_customer_attestation', ...proof, true), { code: '40001' });
@@ -1057,6 +1153,37 @@ test('a failure inside the adapter before a provider write counts as an unsucces
     lookup: async () => { assert.fail('The authorized call has not reached reconciliation'); },
   }));
   assert.deepEqual(result, { staged: 0, submitted: 1, reconciled: 0, skipped: 0, uncertain: 0, unsuccessful: 1 });
+});
+
+test('revocation during a balance check stops authorization and preserves a replacement draft', async () => {
+  await withDatabase(async (db, household) => {
+    const source = await seedAccount(db, household, 'Test checking', 'checking', alice, 50000);
+    const destination = await seedAccount(db, household, 'Test savings', 'savings', alice, 1000);
+    const goal = await privateGoal(db, destination, 'revoke-during-balance');
+    await enableProgram(db, household);
+    const rule = await activate(db, household, goal, source);
+    await setDue(db, rule.id);
+    const pipeline = store(db);
+    const service = (execute) => asRole(db, 'service_role', null, execute);
+    assert.equal(await service(() => pipeline.stage('simulator')), 1);
+    const claim = await service(() => pipeline.claim('simulator'));
+    assert.equal(claim.kind, 'evaluate');
+    const availability = await service(() => simulator(db, claim).readAvailability());
+    assert.ok(availability.availableCents >= 7500);
+
+    const revoked = await asRole(db, 'authenticated', alice, () =>
+      rpc(db, 'change_automated_savings', household, goal.id, rule.id, rule.revision, 'revoke'));
+    assert.equal(revoked.status, 'revoked');
+    assert.equal(await service(() => pipeline.authorize(claim, availability)), null);
+    assert.deepEqual((await db.query(`select status, authorized_at, provider_transfer_id
+      from automated_savings_occurrences where id = $1`, [claim.intent.id])).rows,
+    [{ status: 'skipped', authorized_at: null, provider_transfer_id: null }]);
+    assert.deepEqual((await db.query('select * from automated_savings_simulator_entries')).rows, []);
+    const replacement = await asRole(db, 'authenticated', alice, () => preview(db, household, goal, source));
+    assert.notEqual(replacement.id, rule.id);
+    assert.deepEqual((await db.query(`select status, committed_cents::int from automated_savings_rules where goal_id = $1`,
+      [goal.id])).rows, [{ status: 'revoked', committed_cents: 0 }]);
+  });
 });
 
 test('Expired leases, a paused schedule, and a lost worker cannot create another debit or extend the cap', async () => {

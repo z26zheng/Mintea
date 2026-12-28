@@ -136,10 +136,21 @@ export function storeVerifier(get: Env, transport: typeof fetch = fetch, now: ()
       });
       if (row.gives_access === false) {
         if (row.status === 'expired') {
-          // Paused and billing-retry subscriptions can still renew, even
-          // when they currently provide no access. Avoid a second charge.
-          return { ...snapshot(refunded ? 'refunded' : 'lapsed', null),
-            providerClosed: !row.pending_payment && row.auto_renewal_status === 'will_not_renew' };
+          // A later expiry cannot close an earlier approval, pause or retry.
+          // A historical switch may be ignored only after the ledger proves
+          // that this exact checkout already retired that store lineage.
+          const expired = snapshot(refunded ? 'refunded' : 'lapsed', null);
+          const prior: string[] = [];
+          for (const { row: other } of matches) {
+            if (other.gives_access !== false || other.status !== 'expired' || other.pending_payment !== false) {
+              return expired;
+            }
+            if (other.auto_renewal_status === 'will_not_renew') continue;
+            if (other.auto_renewal_status !== 'will_change_product' || !storeId(other.id) || other.id === subscription ||
+                !ms(other.current_period_ends_at) || other.current_period_ends_at > started) return expired;
+            prior.push(other.id);
+          }
+          return prior.length ? { ...expired, checkRetiredLineages: prior } : { ...expired, providerClosed: true };
         }
         if (row.status === 'incomplete' && row.pending_payment) return snapshot('pending', null);
         if (row.status === 'paused' || row.status === 'in_billing_retry' ||
@@ -154,9 +165,15 @@ export function storeVerifier(get: Env, transport: typeof fetch = fetch, now: ()
         !['active', 'in_grace_period'].includes(String(row.status))) throw invalid();
       const transactions = await list(config,
         'subscriptions/' + subscription + '/transactions?sort=purchased_at&direction=desc&limit=10', signal);
-      const latest = transactions.rows.find(t => t?.object === 'subscription_transaction' && t.id === transactionId);
+      // Subscription and transaction reads may straddle a renewal. Don't
+      // accept a stale match or pick one of two conflicting copies by order.
+      const current = transactions.rows.filter(t => t?.id === transactionId);
+      const latest = current[0];
+      if (current.length !== 1 || latest?.object !== 'subscription_transaction' ||
+          transactions.rows.some(t => t !== latest &&
+            (t?.object !== 'subscription_transaction' || !ms(t.purchased_at) || t.purchased_at >= period))) throw invalid();
       const paid = record(latest?.revenue_in_local_currency);
-      if (!latest || latest.product_store_identifier !== productIds[source][cadence] || latest.purchased_at !== period ||
+      if (latest.product_store_identifier !== productIds[source][cadence] || latest.purchased_at !== period ||
           !paid || paid.currency !== 'USD' || paid.gross !== prices[cadence] / 100 ||
           !ms(latest.expiration_date) || latest.expiration_date <= period ||
           latest.expiration_date - period < (cadence === 'monthly' ? 27 : 364) * 86_400_000 ||

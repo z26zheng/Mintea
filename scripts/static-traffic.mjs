@@ -25,7 +25,7 @@ const appleAssociation = '.well-known/apple-app-site-association';
 const maxAssetBytes = 25 * 1024 * 1024;
 
 function publicFile(file) {
-  return ['index.html', '404.html', 'favicon.ico', 'og.png', appleAssociation].includes(file) ||
+  return ['index.html', '404.html', 'favicon.ico', 'og.png', 'static/auth/confirm.html', appleAssociation].includes(file) ||
     /^static\/resources\/(?:home|help|privacy|terms|delete-account)\.html$/.test(file) ||
     /^_expo\/static\/(?:css\/[^/]+\.css|js\/web\/[^/]+\.js)$/.test(file) ||
     /^assets\/.+\.(?:png|jpe?g|gif|webp|svg|woff2?|ttf|otf)$/.test(file) ||

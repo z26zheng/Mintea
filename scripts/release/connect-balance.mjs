@@ -1,4 +1,7 @@
+import { privacyDigest } from './privacy-guards.mjs';
+
 const release = '20261228030000';
+export { release as connectBalanceRelease };
 const migration = `${release}_connect_current_balance.sql`;
 const applied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${release}')`;
 const scope = [['p_user_id', 'uuid'], ['p_household_id', 'uuid'], ['p_session_id', 'uuid'], ['p_aal', 'text']];
@@ -32,8 +35,9 @@ export function connectBalanceGuard(migrationDigest) {
     const names = `array[${strings(fields.map(([field]) => field))}]::text[]`;
     const types = outputs.length ? `array[${fields.map(([, type]) => `to_regtype('${type}')`).join(',')}]::regtype[]` : 'null::regtype[]';
     const modes = outputs.length ? `array[${strings(fields.map((_, index) => index < inputs.length ? 'i' : 't'))}]::"char"[]` : 'null::"char"[]';
+    const digest = privacyDigest(migrationDigest, schema, name, `'${migrationDigest(migration, name, schema)}'`);
     return `('${signature}', to_regtype('${outputs.length ? 'record' : result}'), ${!volatility},
-      ${outputs.length > 0}, '${volatility ?? 'v'}', '${migrationDigest(migration, name, schema)}', ${names}, ${types}, ${modes})`;
+      ${outputs.length > 0}, '${volatility ?? 'v'}', ${digest}, ${names}, ${types}, ${modes})`;
   }).join(',\n      ');
   return `
     (split_part(public.mintea_release_version(), '@', 1) < '${release}' or ${applied})

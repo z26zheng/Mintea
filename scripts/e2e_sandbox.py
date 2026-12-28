@@ -22,6 +22,8 @@ before running teardown so the external Plaid Items are revoked first.
 from __future__ import annotations
 
 import argparse
+from contextlib import suppress
+import http.client
 import json
 import os
 import pathlib
@@ -40,12 +42,23 @@ RUN_ID_RE = re.compile(r'^[a-z0-9][a-z0-9-]{0,31}$')
 
 def project_ref() -> str:
     linked = pathlib.Path(__file__).resolve().parents[1] / 'supabase/.temp/project-ref'
-    if linked.exists():
-        return linked.read_text().strip()
-    sys.exit('no linked project — run `supabase link` first')
+    try:
+        ref = linked.read_text().strip()
+    except FileNotFoundError:
+        raise SystemExit('no linked project — run `supabase link` first') from None
+    except (OSError, UnicodeError):
+        raise SystemExit('invalid linked Supabase project reference') from None
+    return validate_project_ref(ref)
+
+
+def validate_project_ref(ref: str) -> str:
+    if not isinstance(ref, str) or re.fullmatch(r'[a-z0-9]{20}', ref) is None:
+        sys.exit('invalid linked Supabase project reference')
+    return ref
 
 
 def service_key(ref: str) -> str:
+    ref = validate_project_ref(ref)
     result = subprocess.run(
         ['npx', '--yes', 'supabase', 'projects', 'api-keys',
          '--project-ref', ref, '--output', 'json'],
@@ -58,13 +71,22 @@ def service_key(ref: str) -> str:
             key['api_key'] for key in json.loads(result.stdout)
             if key.get('name') == 'service_role'
         )
-    except (KeyError, StopIteration, json.JSONDecodeError):
+    except (KeyError, TypeError, AttributeError, StopIteration, json.JSONDecodeError):
         sys.exit('Supabase CLI did not return a service-role key')
+
+
+class DirectOnly(urllib.request.HTTPRedirectHandler):
+    """Never forward an administrative request to a redirect destination."""
+
+    def http_error_302(self, req, fp, code, _msg, headers):
+        raise urllib.error.HTTPError(req.full_url, code, 'Redirect rejected', headers, fp)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
 class Api:
     def __init__(self, ref: str, key: str):
-        self.host = f'https://{ref}.supabase.co'
+        self.host = f'https://{validate_project_ref(ref)}.supabase.co'
         self.key = key
 
     def call(self, path: str, method: str = 'GET', body=None):
@@ -77,19 +99,17 @@ class Api:
         if method in {'POST', 'PATCH', 'DELETE'}:
             headers['Prefer'] = 'return=minimal'
         data = json.dumps(body).encode() if body is not None else None
-        request = urllib.request.Request(
-            self.host + path,
-            data=data,
-            headers=headers,
-            method=method,
-        )
         try:
-            with urllib.request.urlopen(request) as response:
+            request = urllib.request.Request(self.host + path, data=data, headers=headers, method=method)
+            with urllib.request.build_opener(DirectOnly()).open(request) as response:
                 raw = response.read()
                 return json.loads(raw) if raw else None
         except urllib.error.HTTPError as error:
-            detail = error.read().decode(errors='replace')[:400]
-            raise SystemExit(f'{method} {path} -> {error.code}: {detail}') from error
+            with suppress(OSError):
+                error.close()
+            raise SystemExit(f'Fixture request failed with HTTP {error.code}.') from None
+        except (http.client.HTTPException, OSError, ValueError):
+            raise SystemExit('Fixture request failed. Check the project and connection.') from None
 
     def rows(self, table: str, params: str):
         return self.call(f'/rest/v1/{table}?{params}')

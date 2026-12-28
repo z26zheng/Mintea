@@ -17,6 +17,7 @@ const secondDelivery = '593384e6-c673-41f7-b387-3f1d57cf64cc';
 const reader = { userId: 'user', sessionId: '446ec9aa-de97-4fa3-b15d-558bc1292d96' };
 const replacementReader = { userId: 'another-user', sessionId: '0c7c2ad9-da2a-41dd-b61c-6532ac4fbcc8' };
 const deviceId = '0410a6ba-4dd2-4479-8330-365d7cee0cd3';
+const alertsKey = ['notifications'];
 
 function renderNotificationSettings(push, disabled = false) {
   const file = new URL('../apps/mintea/components/settings/PushNotificationSettings.tsx', import.meta.url);
@@ -162,9 +163,11 @@ test('native sign-out still attempts remote removal after local notification fai
 });
 
 function loadProvider(t, { connection = { online: true }, signedOut = false, pushEnrollment, enrolled = true,
-  project = 'test', permissionStatus = async () => 'allowed', openSettings = async () => {} } = {}) {
+  project = 'test', permissionStatus = async () => 'allowed', openSettings = async () => {},
+  refreshAlerts = async () => {} } = {}) {
   const routes = [];
   const dismissals = [];
+  const invalidations = [];
   let segments = ['(tabs)', 'dashboard'];
   const navigator = () => ({ key: 'root', routes: [{ key: 'screen', name: segments[0] === '(tabs)' ? '(tabs)' : segments.join('/') }] });
   const navigationRef = { isReady: () => true, getRootState: navigator };
@@ -184,7 +187,12 @@ function loadProvider(t, { connection = { online: true }, signedOut = false, pus
   const unlocked = { userId: reader.userId, preference: 'on', locked: false, privacyReady: true, appState: 'active' };
   let lock = unlocked;
   const getLockSnapshot = () => lock;
-  const accessState = { status: 'ready', revision: 0 };
+  const accessState = { status: 'ready', revision: 0, cache: {
+    invalidateQueries(filters) {
+      invalidations.push(filters);
+      return refreshAlerts();
+    },
+  } };
   const monitor = { getSnapshot: () => accessState, verify: async () => {} };
   const enrollment = { loaded: true, binding: enrolled ? { ...reader, id: deviceId, phase: 'active' } : null };
   const router = { navigate: (route) => routes.push(route), dismissTo: (route) => dismissals.push(route) };
@@ -221,6 +229,7 @@ function loadProvider(t, { connection = { online: true }, signedOut = false, pus
       useSyncExternalStore: (_, getSnapshot) => getSnapshot(),
     },
     'react/jsx-runtime': { jsx: (_type, props) => props.value },
+    '@mintea/core': { queryKeys: { notifications: alertsKey } },
     '@tanstack/react-query': { onlineManager: { isOnline: () => connection.online, subscribe: () => () => {} } },
     'react-native': { AppState: appState, Linking: { openSettings } },
     'expo-router': {
@@ -257,7 +266,7 @@ function loadProvider(t, { connection = { online: true }, signedOut = false, pus
     (run, delay) => { timers.set(run, delay); return run; }, (run) => timers.delete(run));
   t.after(() => hooks.forEach((hook) => hook?.cleanup?.()));
   return {
-    routes, requests, dismissals, handoff,
+    routes, requests, dismissals, handoff, invalidations,
     openEditor() { segments = ['transaction', 'new']; },
     render() {
       cursor = 0;
@@ -612,6 +621,31 @@ test('a notification tap resolved after an account switch never opens the old ac
   provider.render();
   assert.deepEqual(provider.routes, []);
   assert.deepEqual(provider.dismissals, []);
+  assert.deepEqual(provider.invalidations, []);
+});
+
+test('an acknowledged weekly push refreshes the exact Alerts query without waiting to open the review', async (t) => {
+  const refresh = Promise.withResolvers();
+  const provider = loadProvider(t, { refreshAlerts: () => refresh.promise });
+  await startLookup(provider);
+
+  provider.requests[0].fail(503);
+  await Promise.resolve();
+  assert.deepEqual(provider.invalidations, []);
+  assert.equal(provider.runRetryTimer(), true);
+
+  provider.render();
+  await Promise.resolve();
+  assert.deepEqual(provider.requests.map(({ id }) => id), [firstDelivery, firstDelivery]);
+  provider.requests[1].finish('review');
+  await Promise.resolve();
+  assert.deepEqual(provider.routes, ['/review']);
+  assert.deepEqual(provider.invalidations, [{ queryKey: alertsKey, exact: true }]);
+
+  refresh.reject(new Error('Could not refresh Alerts'));
+  await Promise.resolve();
+  assert.equal(provider.runRetryTimer(), false);
+  assert.deepEqual(provider.routes, ['/review']);
 });
 
 test('a push lookup finishing after an editor opens respects its discard guard', async (t) => {
@@ -623,6 +657,7 @@ test('a push lookup finishing after an editor opens respects its discard guard',
   await Promise.resolve();
   assert.deepEqual(provider.routes, []);
   assert.deepEqual(provider.dismissals, []);
+  assert.deepEqual(provider.invalidations, []);
   assert.equal(provider.handoff.getSnapshot()?.destination, '/(tabs)/notifications');
 });
 
@@ -641,6 +676,7 @@ test('a newer notification tap supersedes an in-flight lookup before React rende
   provider.requests[1].finish('alerts');
   await Promise.resolve();
   assert.deepEqual(provider.routes, ['/(tabs)/notifications']);
+  assert.deepEqual(provider.invalidations, []);
 });
 
 test('an in-flight lookup waits for unlock when the device locks before React renders it', async (t) => {

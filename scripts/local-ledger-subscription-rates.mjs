@@ -4,8 +4,8 @@ import { randomUUID } from 'node:crypto';
 const core = new URL('../packages/core/src/', import.meta.url);
 const stale = { code: '40001' };
 
-// Pause the actual role change after it locks the member and before its guard
-// takes the household lock. The gate also exposes the lock to the test client.
+// Pause the actual role change with both memberships and the household locked.
+// The gate also exposes the lock to the test client.
 export const subscriptionRateFixtureSql = `
   create trigger aaa_qa_pause_subscription_rate_role_change before update of role on public.household_members
     for each row when (old.role is distinct from new.role)
@@ -23,8 +23,11 @@ async function checkRateMembershipLock({ owner, member, memberId, service, setGa
   const promoting = role('owner').then((result) => result);
   try {
     await waitForLock('held', 'The role edit did not hold the membership row');
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(2500)]);
-    await assert.rejects(create(member, deadline), { code: '55P03' }, 'Rate creation must fail promptly on the held membership row');
+    for (const [name, reader] of [['member', member], ['owner', owner]]) {
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(2500)]);
+      await assert.rejects(create(reader, deadline), { code: '55P03' },
+        `Rate creation must fail promptly for the ${name} during a role edit`);
+    }
     assert.equal(data(await service.rpc('qa_capture_visibility_lock_state').abortSignal(signal)).held, true,
       'The rate request must return before the role edit is released');
   } finally {
@@ -67,8 +70,12 @@ export async function checkSubscriptionRates({ client, readers, service, househo
   const pending = (plan) => ({ action: 'create', id: randomUUID(), plan, firstChargeOn: date, confirmedCents, comparable: true });
   const membership = await trackSubscription(member, readers.member.id, 'Fixture subscription role lock');
   const heldCreate = pending(membership.plan);
+  const name = 'Fixture negotiated cinema';
+  const { funding, plan, readPlan } = await trackSubscription(owner, readers.owner.id, name);
+  const ownerCreate = pending(plan);
   await checkRateMembershipLock({ owner, member, memberId: readers.member.id, service, setGate, waitForLock, signal,
-    create: (who, request) => save(who, heldCreate, request) });
+    create: (who, request) => save(who, who === owner ? ownerCreate : heldCreate, request) });
+  assert.deepEqual(await reviews(owner), []);
   assert.deepEqual(await reviews(member), []);
   await finishSubscriptionRateReviewCreate(member, householdId, heldCreate.id, signal);
   await assert.rejects(save(member, heldCreate), { code: '23505' });
@@ -78,10 +85,8 @@ export async function checkSubscriptionRates({ client, readers, service, househo
   assert.equal(memberReview.id, afterLock.id);
   await save(member, { action: 'remove', id: memberReview.id, revision: memberReview.revision });
   assert.deepEqual(await reviews(member), []);
-  console.log('Passed rate creation NOWAIT during a real Family role edit, missing-request fencing and a fresh retry.');
+  console.log('Passed rate creation NOWAIT for both participants in a real Family role edit, missing-request fencing and a fresh retry.');
 
-  const name = 'Fixture negotiated cinema';
-  const { funding, plan, readPlan } = await trackSubscription(owner, readers.owner.id, name);
   const post = async () => (await expense(owner, funding, name, undefined, date)).transaction_id;
   const debitId = await post();
   const duplicateId = await post();

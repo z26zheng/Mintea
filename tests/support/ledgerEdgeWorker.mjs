@@ -4,7 +4,8 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 
-export async function withLedgerEdgeWorker({ edge, readers, signal, script, variables, provider, dropRestReply }, run) {
+export async function withLedgerEdgeWorker({ edge, readers, signal, script, variables, provider, dropRestReply,
+  authTransport, dropAuthReply }, run) {
   const auth = new Map(Object.values(readers).map(reader => [`Bearer ${edge.token(reader)}`, reader]));
   const bearer = reader => [...auth].find(([, current]) => current === reader)[0];
   const fixtureErrors = [];
@@ -17,7 +18,7 @@ export async function withLedgerEdgeWorker({ edge, readers, signal, script, vari
         outgoing.writeHead(status, { 'Content-Type': 'application/json' });
         outgoing.end(JSON.stringify(result));
       };
-      if (url.pathname === '/auth/v1/user') {
+      if (!authTransport && url.pathname === '/auth/v1/user') {
         const reader = auth.get(headers.authorization);
         if (!reader) return writeJson(401, { msg: 'Invalid fictional login' });
         return writeJson(200, {
@@ -30,9 +31,11 @@ export async function withLedgerEdgeWorker({ edge, readers, signal, script, vari
       for await (const chunk of incoming) chunks.push(chunk);
       const body = chunks.length ? Buffer.concat(chunks) : undefined;
       if (url.pathname.startsWith('/fixture/')) return writeJson(200, await provider({ url, method, headers, body }));
-      assert.ok(url.pathname.startsWith('/rest/v1/'), url.pathname);
-      const result = await edge.transport(edge.origin + incoming.url, { method, headers, body });
-      if (await dropRestReply?.(url.pathname, result)) {
+      const useAuth = authTransport && url.pathname.startsWith('/auth/v1/');
+      assert.ok(useAuth || url.pathname.startsWith('/rest/v1/'), url.pathname);
+      const transport = useAuth ? authTransport : edge.transport;
+      const result = await transport(edge.origin + incoming.url, { method, headers, body });
+      if (await (useAuth ? dropAuthReply : dropRestReply)?.(url.pathname, result, method)) {
         outgoing.destroy();
         return;
       }

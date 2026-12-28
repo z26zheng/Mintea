@@ -280,6 +280,7 @@ const demoQuestions = [
 ] as const;
 
 type AccountAction = 'open-app' | 'finish-sign-out';
+const signupLabel = 'Check signup availability';
 
 function AccountActionSlot({ labels, className, arrow = false, children }: {
   labels: readonly string[]; className: string; arrow?: boolean; children: ReactNode;
@@ -303,11 +304,11 @@ function FreePlan({ signedIn, pending }: { signedIn: boolean; pending: boolean }
           <p className="mt-plan-rate"><strong>$0</strong> <span>per household<br /> per month</span></p>
           <p>Free today. No trial or payment card.</p>
           {!signedIn && !pending ? <p className="mt-plan-availability">If signups are paused, <LandingLink data-landing-pricing="" href="/preview">try the demo</LandingLink>.</p> : null}
-          <AccountActionSlot labels={['Create free account', 'Open app']} className="mt-pill mt-green" arrow>
+          <AccountActionSlot labels={[signupLabel, 'Open app']} className="mt-pill mt-green" arrow>
             {pending ? null : signedIn ? (
               <LandingLink key="open" href="/dashboard" data-landing-pricing="" data-landing-account="open-app" className="mt-pill mt-green">Open app<Arrow /></LandingLink>
             ) : (
-              <LandingLink key="signup" href="/sign-in?mode=sign-up" data-landing-pricing="" className="mt-pill mt-green">Create free account<Arrow /></LandingLink>
+              <LandingLink key="signup" href="/sign-in?mode=sign-up" data-landing-pricing="" className="mt-pill mt-green">{signupLabel}<Arrow /></LandingLink>
             )}
           </AccountActionSlot>
         </div>
@@ -346,7 +347,7 @@ function ClosingScene({ primary, label, accountAction, configured, authPending }
       <div className="mt-last-copy">
         <h2>Ready for your first check-in?</h2>
         {configured ? (
-          <AccountActionSlot labels={['Create account', 'Open app']} className="mt-pill mt-bright" arrow>
+          <AccountActionSlot labels={[signupLabel, 'Open app']} className="mt-pill mt-bright" arrow>
             {authPending ? null : <LandingLink key={label} href={primary} data-landing-account={accountAction} className="mt-pill mt-bright">{label}<Arrow /></LandingLink>}
           </AccountActionSlot>
         ) : <LandingLink href={primary} className="mt-pill mt-bright">{label}<Arrow /></LandingLink>}
@@ -383,7 +384,7 @@ function focusLandingFragment() {
 
 export function LandingPage({ configured = true, isAuthenticated = false, interruptedSignOut = false, authPending = false, failedHomeLink }: {
   configured?: boolean; isAuthenticated?: boolean; interruptedSignOut?: boolean; authPending?: boolean;
-  failedHomeLink?: 'sign-in' | 'recovery' | null;
+  failedHomeLink?: 'sign-in' | 'recovery' | 'account-invite' | 'expired-email-link' | null;
 }) {
   const page = useRef<HTMLDivElement>(null);
   const headline = useRef<HTMLHeadingElement>(null);
@@ -457,7 +458,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
   const resumeExit = signedIn && interruptedSignOut;
   const accountAction = resumeExit ? 'finish-sign-out' : signedIn ? 'open-app' : undefined;
   const primary = !showAccountActions ? '/preview' : signedIn ? '/dashboard' : '/sign-in?mode=sign-up';
-  const label = !showAccountActions ? 'Open demo' : resumeExit ? 'Finish signing out' : signedIn ? 'Open app' : 'Create account';
+  const label = !showAccountActions ? 'Open demo' : resumeExit ? 'Finish signing out' : signedIn ? 'Open app' : signupLabel;
 
   useEffect(() => {
     const removed = focusedRouteLink.current;
@@ -541,7 +542,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
                   </LandingLink>
                 ) : <LandingLink key="sign-in" href="/sign-in" className="mt-plain">Sign in</LandingLink>}
               </AccountActionSlot>
-              <AccountActionSlot labels={['Create account', 'Open app']} className="mt-pill" arrow>
+              <AccountActionSlot labels={[signupLabel, 'Open app']} className="mt-pill" arrow>
                 {showAccountActions ? <LandingLink key={label} href={primary} data-landing-account={accountAction} className="mt-pill">{label}<Arrow /></LandingLink> : null}
               </AccountActionSlot>
             </>
@@ -559,9 +560,19 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
           <p className="mt-shell mt-exit-notice" role="alert">
             <strong>You’re still signed in.</strong> Finish signing out before sharing this browser.
           </p>
+        ) : showAccountActions && failedHomeLink === 'account-invite' ? (
+          <div className="mt-shell mt-link-notice" role="alert">
+            <p><strong>Set up a Mintea password.</strong>{signedIn
+              ? ' You’re signed in on this browser. In a private browser window, open Mintea and choose Sign in, then “Forgot your password?” Enter the email that received the invitation. Open the newest reset link in that same private window. If your mail app opens a regular window, close it before confirming and open the link in the private window instead.'
+              : ' Enter the email that received the invitation. Request a reset link, then open it in this browser to choose a password.'}</p>
+            <p>If the invitation has expired, ask the sender for a new invitation.</p>
+            {signedIn ? <LandingLink href="/dashboard">Continue to your account</LandingLink>
+              : <LandingLink href="/forgot-password?setup=account-invite">Set a Mintea password</LandingLink>}
+          </div>
         ) : showAccountActions && failedHomeLink ? (
           <div className="mt-shell mt-link-notice" role="alert">
             <p><strong>This link didn’t work.</strong>{signedIn ? ' You’re still signed in on this browser.' : ' It may have expired or already been used.'}</p>
+            {failedHomeLink === 'expired-email-link' ? <p>If you were invited to set up a Mintea account, ask the sender for a new invitation.</p> : null}
             {failedHomeLink === 'recovery' ? (
               signedIn
                 ? <LandingLink href="/reset-password">Review reset options</LandingLink>
@@ -590,8 +601,8 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
                 </LandingLink>
               )}
               {signedIn ? null : configured ? (
-                <AccountActionSlot labels={['Create free account']} className="mt-pill mt-hero-secondary">
-                  {showAccountActions ? <LandingLink href={primary} className="mt-pill mt-hero-secondary">Create free account</LandingLink> : null}
+                <AccountActionSlot labels={[signupLabel]} className="mt-pill mt-hero-secondary">
+                  {showAccountActions ? <LandingLink href={primary} className="mt-pill mt-hero-secondary">{signupLabel}</LandingLink> : null}
                 </AccountActionSlot>
               ) : <a className="mt-plain" href="#purchase">Plan a purchase<Arrow /></a>}
             </div>

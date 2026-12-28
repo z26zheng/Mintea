@@ -45,11 +45,13 @@ export const supabase: MinteaClient | null = isSupabaseConfigured
 export async function withWebOAuthClient<T>(verifier: string | null,
   run: (auth: Pick<MinteaClient['auth'], 'signInWithPassword' | 'signInWithOAuth' | 'exchangeCodeForSession' | 'resetPasswordForEmail' | 'signUp' | 'resend' | 'refreshSession' | 'mfa'>,
     readVerifier: () => string | null) => Promise<T>, publishVerifier?: (value: string) => Promise<void>, signal?: AbortSignal,
-  beforeRequest?: () => Promise<void>): Promise<T> {
+  beforeRequest?: () => Promise<void>, emailThrottle?: { endpoint: 'signup' | 'resend' | 'recover'; onThrottle: () => void }): Promise<T> {
   const storageKey = `${authSessionKey}-web-oauth-${Crypto.randomUUID()}`;
   const verifierKey = `${storageKey}-code-verifier`;
+  const authUrl = new URL('auth/v1', `${url.replace(/\/$/, '')}/`).href;
+  const emailEndpoint = emailThrottle ? new URL(`${authUrl}/${emailThrottle.endpoint}`) : null;
   const auth = new AuthClient({
-    url: new URL('auth/v1', `${url.replace(/\/$/, '')}/`).href,
+    url: authUrl,
     headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}`, 'X-Client-Info': 'mintea/ledger-v2' },
     flowType: 'pkce',
     detectSessionInUrl: false,
@@ -57,9 +59,16 @@ export async function withWebOAuthClient<T>(verifier: string | null,
     skipAutoInitialize: true,
     persistSession: true,
     storageKey,
-    ...(signal || beforeRequest ? { fetch: async (input, init) => {
+    ...(signal || beforeRequest || emailEndpoint ? { fetch: async (input, init) => {
       if (beforeRequest) await beforeRequest();
-      return globalThis.fetch(input, { ...init, signal });
+      const response = await globalThis.fetch(input, { ...init, signal });
+      // The SDK can drop the HTTP status when an upstream 429 has no JSON
+      // body. Observe only this isolated operation's email POST.
+      if (response.status === 429 && emailEndpoint && init?.method === 'POST') {
+        const target = new URL(typeof input === 'object' && 'url' in input ? input.url : String(input), authUrl);
+        if (target.origin === emailEndpoint.origin && target.pathname === emailEndpoint.pathname) emailThrottle?.onThrottle();
+      }
+      return response;
     } } : {}),
     storage: {
       getItem: (key) => key === verifierKey ? verifier : null,

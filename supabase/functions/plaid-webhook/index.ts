@@ -12,6 +12,8 @@ import type { JWK } from 'npm:jose@5.10.0';
 import { handler, json } from '../_shared/http.ts';
 import { preparePlaidRequest } from '../_shared/plaid.ts';
 import { plaidAutomationSignal } from '../_shared/plaidAutomation.ts';
+import { validPlaidExpiry } from '../_shared/plaidConsent.ts';
+import { reconcilePlaidPermissions } from '../_shared/plaidPermissions.ts';
 import { parsePlaidEnvironment } from '../_shared/plaidEnvironment.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 import {
@@ -27,6 +29,7 @@ type WebhookBody = LinkWebhookFields & {
   webhook_type?: string;
   webhook_code?: string;
   item_id?: string;
+  account_id?: unknown;
   error?: { error_code?: string; error_message?: string } | null;
   consent_expiration_time?: string | null;
 };
@@ -72,13 +75,13 @@ Deno.serve(
       return await handlePlaidLinkWebhook(body, rawBody, token, verifyPlaidWebhook, (fingerprints) =>
         serviceClient().rpc('confirm_plaid_pilot_link', fingerprints));
     }
-    if (!body.item_id) return json({ ignored: true });
+    if (typeof body.item_id !== 'string' || !body.item_id || body.item_id.length > 512) return json({ ignored: true });
 
     const admin = serviceClient();
     const { data: item, error: itemError } = await admin
       .from('plaid_items')
       .select(
-        'id, household_id, status, transactions_cursor, last_balance_refreshed_at, plaid_environment, disconnect_requested_at, setup_pending',
+        'id, household_id, status, transactions_cursor, last_balance_refreshed_at, plaid_environment, disconnect_requested_at, setup_pending, consent_expires_at, updated_at',
       )
       .eq('plaid_item_id', body.item_id)
       .maybeSingle();
@@ -94,6 +97,7 @@ Deno.serve(
 
     const rejected = verificationFailure(await verifyPlaidWebhook(token, rawBody, plaidEnvironment));
     if (rejected) return rejected;
+    if (body.environment !== undefined && body.environment !== plaidEnvironment) return unauthorized();
     if (item.disconnect_requested_at) return json({ ignored: true });
 
     const code = body.webhook_code;
@@ -101,6 +105,19 @@ Deno.serve(
     if (item.setup_pending && body.webhook_type !== 'ITEM') return json({ ignored: true });
 
     if (body.webhook_type === 'ITEM') {
+      if (code === 'LOGIN_REPAIRED' && item.status !== 'login_required') return json({ ignored: true });
+      if (code === 'USER_ACCOUNT_REVOKED' || code === 'CONSENT_UPDATED' || code === 'LOGIN_REPAIRED') {
+        try {
+          const result = await reconcilePlaidPermissions(admin, {
+            id: item.id, householdId: item.household_id, providerId: body.item_id, plaidEnvironment,
+          }, code === 'USER_ACCOUNT_REVOKED' ? { code, accountId: body.account_id } : { code });
+          if (result === 'superseded') return json({ ignored: true });
+          return json({ handled: code, ...(result === 'active' ? {} : { refreshPaused: true }) });
+        } catch {
+          // Never include provider data or database errors in a webhook reply.
+          return json({ error: 'Bank permission review temporarily unavailable' }, 503);
+        }
+      }
       const errorCode = body.error?.error_code;
       const revoked = code === 'USER_PERMISSION_REVOKED' || (code === 'ERROR' &&
         (errorCode === 'USER_PERMISSION_REVOKED' || errorCode === 'ACCESS_NOT_GRANTED' || errorCode === 'ITEM_NOT_FOUND'));
@@ -111,31 +128,41 @@ Deno.serve(
             : 'error'
           : (code === 'PENDING_EXPIRATION' || code === 'PENDING_DISCONNECT')
             ? 'pending_expiration'
-            : code === 'LOGIN_REPAIRED'
-              ? 'good'
-              : null;
+            : null;
 
       if (status) {
-        const { error: updateError } = await admin
+        // An expiry warning is not evidence of a sign-in repair. In
+        // particular, expiry reminders must not clear a newer login error.
+        if ((status === 'pending_expiration' && !['good', 'pending_expiration'].includes(item.status)) ||
+            (status === 'error' && item.status === 'login_required')) {
+          return json({ ignored: true });
+        }
+        // A delayed health event can warn sooner, never renew a deadline.
+        const expiry = body.consent_expiration_time;
+        const shorten = status === 'pending_expiration' && validPlaidExpiry(expiry) &&
+          (!item.consent_expires_at || Date.parse(expiry) < Date.parse(item.consent_expires_at));
+        let update = admin
           .from('plaid_items')
           .update({
             status,
-            error_code: errorCode && /^[A-Z0-9_]{1,60}$/.test(errorCode) ? errorCode : null,
+            error_code: revoked ? 'USER_PERMISSION_REVOKED'
+              : errorCode && /^[A-Z0-9_]{1,60}$/.test(errorCode) ? errorCode : null,
             error_message: null,
             // Access changed. Keep the paid cooldown and existing warnings,
             // but do not let an earlier provider result overwrite this state.
             balance_health_started_at: null,
-            ...(body.consent_expiration_time || code === 'LOGIN_REPAIRED'
-              ? { consent_expires_at: body.consent_expiration_time ?? null }
-              : {}),
+            ...(shorten ? { consent_expires_at: expiry } : {}),
           })
           .eq('id', item.id)
           .eq('household_id', item.household_id)
-          // Webhooks may arrive out of order. A revoked Item can only
-          // recover when a reconnect verifies the same Item with Plaid.
-          .neq('status', 'revoked')
           .is('disconnect_requested_at', null);
+        // A second full withdrawal must invalidate even an in-flight repair
+        // of an already revoked Item. Health events cannot reverse withdrawal.
+        if (!revoked) update = update.neq('status', 'revoked').eq('updated_at', item.updated_at);
+        const { error: updateError } = await update;
         if (updateError) return json({ error: 'Connection health update temporarily unavailable' }, 503);
+      } else {
+        return json({ ignored: true });
       }
 
       return json({ handled: code });

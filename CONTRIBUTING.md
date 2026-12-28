@@ -154,7 +154,14 @@ re-export it from wrapper modules that need runtime wiring.
 
 ### Optional local authentication integration check
 
-Use a disposable GoTrue database and loopback SMTP capture for this check.
+To start everything locally and check the ten message templates together,
+follow the [Auth email rehearsal](docs/AUTH_EMAIL.md#local-rehearsal).
+It runs ten independent scenarios and also checks who received each
+message, including the security notices. It requires no hosted project,
+mail provider or third-party login.
+
+To use an existing fixture, start a disposable GoTrue database and a
+loopback SMTP capture.
 Configure GoTrue with email autoconfirm, a fresh signing key, and the loopback
 origin as its site URL. If the fixture uses a separate return origin, allow its
 exact password recovery rules from the [Auth return allowlist](docs/RELEASE.md#auth-return-allowlist).
@@ -189,10 +196,23 @@ Require email confirmation, turn off email autoconfirm and enable TOTP
 enrollment and verification on the disposable GoTrue instance. This fixture
 can submit a bare loopback `/auth/callback` in addition to Mintea's
 query-bearing signup return. Run the same command with
-`MINTEA_LOCAL_AUTH_MFA=1`. This checks enrollment, sign-in, renewal and
-sign-out during a delayed challenge. Keep the authenticator seed, codes
+`MINTEA_LOCAL_AUTH_MFA=1`. This checks enrollment, sign-in, renewal,
+sign-out during a delayed challenge and removal of a verified method.
+With security notices enabled, count one enrollment and two removal
+notices, one for a discarded setup and one for the verified method.
+Keep the authenticator seed, codes
 and all links inside the fixture. Stop and remove the fixture after each
 mode, including its database and temporary credentials.
+
+To rehearse a Supabase Auth invitation, invite only
+`mintea-invite@example.test` through the disposable instance with its
+loopback SMTP capture. Require confirmation, set the SMTP minimum interval
+to one second or less, and return both `link` and `to` for each captured
+action. Run the same command with `MINTEA_LOCAL_AUTH_INVITATION=1`. The
+test confirms that an invitation link cannot install a sign-in, requests a
+new password reset explicitly and checks the invited account and used link.
+Keep the administrator key inside the fixture. Family sharing uses a
+separate invitation and never requires this administrative operation.
 
 For an email address change, use a disposable local instance with signup
 confirmation enabled, email autoconfirm off, Secure Email Change on and
@@ -238,6 +258,15 @@ fixture’s SMTP minimum interval to one second or less. Run the same command wi
 `MINTEA_LOCAL_AUTH_CONFIRM_RESEND=1`. The check requests a replacement
 email, redeems the fresh link from separate client storage and verifies
 that the family invitation survives. Never print the verification links.
+For a lost reply, use `MINTEA_LOCAL_AUTH_LOST_RESPONSE=1` with the same
+short interval and the signed-out reset redirect allowed. The harness
+substitutes an HTTP 502 after Auth accepts the POST. It checks that a
+retry from a reopened page preserves the first delivered link.
+Use `MINTEA_LOCAL_AUTH_THROTTLE=1` in a separate fixture with a 60-second
+SMTP interval, confirmation required and the signed-in reset redirect
+allowed. Verify both original links after an early resend and a reload.
+The reset and native scenarios wait the actual minute before requesting
+a replacement.
 Stop the fixture and remove its database and credentials after the checks.
 
 ### Optional local account deletion check
@@ -262,6 +291,48 @@ also races a Family role change against deletion, repeats a partially
 completed cleanup and verifies the remaining member’s ledger and subscriptions.
 It simulates connection acknowledgements and authentication. It never
 contacts a hosted account, a bank or an identity provider.
+
+For receipt verification, run the [anonymous receipt and real GoTrue checks](docs/DELETION_RECEIPTS.md#local-verification).
+The second check runs the actual deletion worker and a disposable Supabase
+Auth server. It tests missing confirmations, removal of sessions and a new
+account with the same email. Keep the fixture separate from hosted data.
+
+### Optional local email delivery checks
+
+Use the same disposable database tools as the deletion check. Install Deno
+and cache the workers' dependencies first. The worker test runs with
+cached dependencies and network access limited to loopback.
+
+```sh
+deno cache --no-lock --node-modules-dir=none supabase/functions/notification-dispatch/index.ts supabase/functions/notification-email-feedback/index.ts
+MINTEA_LOCAL_LEDGER_QA=1 MINTEA_LOCAL_MAIL_WORKERS=1 node --experimental-strip-types --test --test-concurrency=1 \
+  tests/notificationDispatchLocal.test.mjs tests/accessNoticesLocal.test.mjs tests/notificationWorkersLocal.test.mjs \
+  tests/alertQuietHoursLocal.test.mjs tests/connectionDeliveryLocal.test.mjs tests/optionalAddressLocal.test.mjs \
+  tests/notificationCapacity.test.mjs tests/notificationCapacityLocal.test.mjs tests/nativePushHandoffLocal.test.mjs \
+  tests/alertEmailPreferences.test.mjs tests/familyMembershipDelivery.test.mjs tests/notificationCadence.test.mjs
+```
+
+The fixtures exercise the actual dispatch and feedback handlers with
+fictional Auth and Resend responses. They cover competing claims, limits,
+membership and consent changes, personal quiet hours, one-click unsubscribe,
+lost replies, signed outcomes, complaints and bounces. Product email starts
+closed. Tests that dispatch explicitly set a disposable allowance. Check
+the final shared slot, Family reserve, provider 429, retry key and paused
+cleanup with the capacity suites. During an actual wait for the shared
+slot, exercise a complaint, hard bounce, schedule change and Family exit.
+Verify that a delayed opt-in from another device cannot reverse an
+opt-out. Include absent topics, older clients, repeated clock hours
+and a departure followed by a new membership. The tests also race a bank
+warning against a login failure, an address change against a first send
+and login expiry against a push claim or weekly review. Check the
+[bank permission fixtures](docs/PLAID_PERMISSIONS.md),
+[invitation cleanup](docs/FAMILY_INVITATION_RETENTION.md),
+[monthly consent](docs/PROPERTY_ESTIMATE_CONSENT.md) and
+[signed-out Help and Privacy routes](docs/PUBLIC_PRIVACY_RELEASE_CHECKS.md)
+before release. No external inbox or key is needed.
+See [Auth email](docs/AUTH_EMAIL.md) for the preview gallery and
+[delivery checks](docs/roadmap/P11-notifications.md#customer-email-release-plan)
+for the separate hosted rehearsal.
 
 ### Optional local ledger integration check
 

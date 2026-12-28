@@ -64,10 +64,14 @@ module.exports = ({ config }) => {
   }
   if (store) {
     const infoPlist = config.ios?.infoPlist;
+    const privacy = process.env.EAS_BUILD_PLATFORM === 'android' ? {} : {
+      privacyManifests: require('./plugins/iosStorePrivacy.cjs')(process.env),
+    };
     config = {
       ...config,
       ios: {
         ...config.ios,
+        ...privacy,
         infoPlist: {
           ...infoPlist,
           NSAppTransportSecurity: { NSAllowsArbitraryLoads: false, NSAllowsLocalNetworking: false },

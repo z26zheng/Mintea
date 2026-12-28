@@ -62,9 +62,20 @@ export function deskCanWork(item: DeskCase, snapshot: DeskSnapshot, now: number)
   return snapshot.intake_enabled && deskDeadline(snapshot.available_until, now) && deskDeadline(item.assigned_until, now)
     && deskDeadline(item.expires_at, now) && snapshot.assigned.some((assigned) => assigned.id === item.id && assigned.revision === item.revision);
 }
+
+function matchesContactScope(check: ContactCheck, item: DeskCase) {
+  const { provider } = item;
+  return check.case_id === item.id && check.revision === item.revision && check.reference === item.reference &&
+    check.kind === item.kind && check.provider?.id === provider.id && check.provider.name === provider.name &&
+    check.provider.market === provider.market && check.provider.channel === provider.channel &&
+    check.provider.url === provider.url && check.provider.scope_version === provider.scope_version;
+}
+
 export function deskCanContact(check: ContactCheck, item: DeskCase, snapshot: DeskSnapshot, now: number) {
-  return deskCanWork(item, snapshot, now) && deskDeadline(check.checked_until, now) &&
-    check.case_id === item.id && check.revision === item.revision && check.reference === item.reference;
+  const checkedUntil = Date.parse(check.checked_until);
+  const validUntil = Math.min(Date.parse(item.expires_at), Date.parse(item.assigned_until ?? ''),
+    Date.parse(snapshot.available_until ?? ''));
+  return deskCanWork(item, snapshot, now) && matchesContactScope(check, item) && checkedUntil > now && checkedUntil <= validUntil;
 }
 
 export function deskCanPublishQuote(item: DeskCase) {
@@ -118,8 +129,10 @@ export async function prepareBillDeskContact(client: MinteaClient, item: DeskCas
     const failure = deskActionFailure(error.code);
     throw failure instanceof DeskActionRejected ? failure : new Error(unavailable);
   }
-  if (!data) throw new Error(unavailable);
-  return data as ContactCheck;
+  const check = data as ContactCheck | null;
+  if (!check || !matchesContactScope(check, item) || typeof check.checked_until !== 'string' ||
+      !Number.isFinite(Date.parse(check.checked_until))) throw new Error(unavailable);
+  return check;
 }
 
 function deskCaseArgs(item: Pick<DeskCase, 'id' | 'revision'>, requestId: string, command: DeskAction) {

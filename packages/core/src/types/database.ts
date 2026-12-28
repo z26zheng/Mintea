@@ -204,6 +204,8 @@ export type FamilyMemberRow = {
   joined_at: string;
 };
 
+export type ReviewableFamilyMemberRow = FamilyMemberRow & { membership_token: string };
+
 export type FamilyJoinBlocker =
   | 'financial_activity' | 'bank_connections' | 'transaction_settings' | 'budget_plans'
   | 'tag_plans' | 'orphan_tag_plans' | 'family_goals' | 'bill_plans' | 'retained_records'
@@ -1163,6 +1165,7 @@ export type NotificationStateRow = {
   notification_key: string;
   notification_id: string | null;
   read_at: string | null;
+  connection_read_severity: 'warning' | 'critical' | null;
   dismissed_until: string | null;
   dismissed_at: string | null;
   created_at: string;
@@ -1234,6 +1237,7 @@ export type NotificationPreferenceRow = {
   user_id: string;
   notification_kind: string;
   email_enabled: boolean;
+  email_choice_version: string | null;
   in_app_enabled: boolean;
   quiet_hours_start: string | null;
   quiet_hours_end: string | null;
@@ -1405,7 +1409,7 @@ export type Database = {
       budget_tag_plans: TableDef<BudgetTagPlanRow, 'id' | 'tag_id' | 'revision' | Timestamps>;
       notification_states: TableDef<
         NotificationStateRow,
-        'id' | 'notification_id' | 'dismissed_at' | 'created_at' | 'updated_at'
+        'id' | 'notification_id' | 'connection_read_severity' | 'dismissed_at' | 'created_at' | 'updated_at'
       >;
       notifications: TableDef<
         NotificationRow,
@@ -1430,6 +1434,7 @@ export type Database = {
         | 'created_at'
         | 'updated_at'
         | 'email_enabled'
+        | 'email_choice_version'
         | 'in_app_enabled'
         | 'quiet_hours_start'
         | 'quiet_hours_end'
@@ -1640,8 +1645,31 @@ export type Database = {
         Args: { p_id: string; p_device_id: string };
         Returns: 'alerts' | 'review' | null;
       };
+      acknowledge_weekly_review: {
+        Args: { p_user_id: string; p_household_id: string; p_report_day: string; p_timezone: string };
+        Returns: boolean;
+      };
+      mark_connection_notification_read: {
+        Args: { p_user_id: string; p_household_id: string; p_key: string; p_severity: 'warning' | 'critical' };
+        Returns: NotificationStateRow;
+      };
       set_weekly_review_preference: {
         Args: { p_in_app_enabled: boolean | null; p_email_enabled: boolean | null };
+        Returns: undefined;
+      };
+      set_alert_email_preference: {
+        Args: { p_user_id: string; p_household_id: string; p_kind: string | null; p_enabled: boolean; p_expected: string | null };
+        Returns: undefined;
+      };
+      set_alert_quiet_hours: {
+        Args: {
+          p_user_id: string;
+          p_household_id: string;
+          p_timezone: string;
+          p_start: string | null;
+          p_end: string | null;
+          p_expected: Json;
+        };
         Returns: undefined;
       };
       refresh_my_weekly_review_notification: {
@@ -2809,6 +2837,10 @@ export type Database = {
         Args: Record<string, never>;
         Returns: FamilyMemberRow[];
       };
+      get_reviewable_family_members: {
+        Args: { p_household_id: string };
+        Returns: ReviewableFamilyMemberRow[];
+      };
       create_family_invitation: {
         Args: { p_email: string; p_role?: 'member' };
         Returns: FamilyInvitationResult[];
@@ -2824,6 +2856,17 @@ export type Database = {
       update_family_member_role: {
         Args: { p_user_id: string; p_role: HouseholdRole };
         Returns: Array<{ user_id: string; role: HouseholdRole }>;
+      };
+      update_reviewed_family_member_role: {
+        Args: {
+          p_household_id: string;
+          p_actor_membership_token: string;
+          p_user_id: string;
+          p_target_membership_token: string;
+          p_expected_role: HouseholdRole;
+          p_role: 'owner' | 'member';
+        };
+        Returns: Array<{ user_id: string; role: 'owner' | 'member' }>;
       };
       accept_family_invitation: {
         Args: { p_token: string };

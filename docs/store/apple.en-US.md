@@ -37,7 +37,7 @@ Budget and track spending
 ## Promotional text
 
 ```text
-See where your money goes, plan for upcoming bills, and track savings goals. Try the fictional sample household before setting up an account.
+Import a statement or enter spending by hand. Plan for bills and savings goals, or explore a fictional household before signing in.
 ```
 
 ## Keywords
@@ -49,12 +49,12 @@ net worth,expenses,bills,subscriptions,savings,goals,cash flow,finance,ledger
 ## Description
 
 ```text
-See where your money went and plan for what comes next. Mintea brings your accounts, spending, bills, and savings goals into one place.
+Track your spending and plan for what comes next with Mintea Free. Start with a manual account or import a statement.
 
-• See balances and net worth across your accounts. Add records manually or connect a supported U.S. bank to sync account activity. Free imports accept supported CSV, OFX, QFX and CAMT.053 files, plus QuickBooks Web Connect (.qbo) bank and credit card statements.
+• Record account balances and purchases by hand. Review transactions before importing them from supported CSV, OFX, QFX and CAMT.053 files or QuickBooks Web Connect (.qbo) statements. See balances and net worth across your accounts.
 • Organize transactions, review spending by category, and set monthly budget limits.
 • See upcoming bills and recurring payments, and mark bills paid as you go.
-• Find a provider’s subscription cancellation guide and compare the first-year cost of a quote before switching plans.
+• Use self-service subscription cancellation guides and compare the first-year cost of a quote before switching plans.
 • Track savings goals and compare cash-flow scenarios before deciding how much to set aside.
 • Keep a private history of credit scores you enter, record when you reviewed each bureau’s report, and find official U.S. credit report resources.
 • Choose which eligible accounts to share with invited household members. Export a copy of your records when you need one.
@@ -67,22 +67,43 @@ Explore a fictional household to try Mintea without signing in. Create a Mintea 
 ```text
 From the welcome screen, tap Explore a sample household. The sample uses fictional data, opens without sign-in, and resets when you leave. Under Try a change, reviewers can categorize a purchase, adjust a budget limit, or mark a bill paid. Choose Try a savings contribution to compare how different monthly amounts change the projected goal date.
 
-For the signed-in experience, choose Sign in and use the dedicated review access supplied in the secure App Review fields. Reviewers can add a manual account, record a transaction, review a budget, and create a savings goal. Settings > Access > Review account deletion opens the deletion review. Use a separate expendable review account for a permanent deletion test.
+For the signed-in experience, use the dedicated email and password in the secure App Review fields. Open Settings > Tools > Import transactions, choose the fictional CSV supplied for review, and select the synthetic checking account. Tap Preview import, review the rows, and confirm the import. Open that account from Accounts to record a separate purchase using Record activity. Review Budget and create a goal under Plan, which opens from More on a phone or the sidebar on a tablet.
 
-Open Credit center from More on a phone or the sidebar on a tablet. Add fictional scores from two sources, switch histories by bureau and model beside the chart, then edit an entry. Under Free U.S. reports, open a bureau and confirm a historical review date. Edit it and confirm a clear. Signed-out Help also links to AnnualCreditReport.com, where consumers request and receive their reports directly.
+Open Credit center from More on a phone or the sidebar on a tablet. Add fictional scores, switch histories by bureau and model beside the chart, and edit an entry. Under Free U.S. reports, choose a bureau and save a past review date. Signed-out Help also links to AnnualCreditReport.com, where consumers request and receive reports directly. The credit journal stores scores and dates entered by the user. Bills includes self-service guides for working directly with providers.
 
-Bank linking uses Plaid for read-only account and activity sync. Import accepts supported CSV, OFX, QFX and CAMT.053 files, plus QuickBooks Web Connect (.qbo) bank and credit card statements. Production savings goals track progress, and Credit center records scores supplied by the user. Restricted test configurations for fictional report pulls and transfers are outside the ordinary production experience.
+Settings > Profile > Household plan shows Mintea Free. Review can proceed without a bank login, a payment method, or an in-app purchase. Savings goals track recorded progress. The Free review scope excludes live credit pulls, money movement and staff-assisted bill services.
+
+In Settings > Access, open Privacy policy or Review account deletion. Use the separate expendable review account supplied in the secure fields for permanent deletion.
 ```
 
-The sample covers a representative walkthrough. Sign-in is required for saving
-and syncing personal records. Provide a dedicated, already confirmed synthetic
-review account in App Store Connect and keep the review backend available. If
-using only a fully featured demo in lieu of access because of a legal or security
-constraint, get prior App Review approval. Keep credentials and contact details
-out of this draft. If the exact candidate includes optional paid SimpleFIN
-access, update the review notes after confirming the release configuration and
-platform payments treatment. The first version has no **What's New** field.
+Supply an already confirmed synthetic Free review account with a private USD
+checking account and keep the review backend available throughout review. Provide
+this [fictional statement](apple-review-statement.csv) for the Files picker. Use
+a dedicated review account with ordinary Free access. Verify the exact signed
+build and backend keep new Plaid enrollment restricted and Connect purchases,
+paid SimpleFIN access, live credit pulls, money movement and staffed bill
+requests unavailable to the Free reviewer. Keep credentials and contact details
+in the secure App Review fields. Obtain prior App Review approval to substitute a
+fully featured demo for the review account if a legal or security constraint
+requires that approach. The first version has no **What's New** field.
 [App completeness, §2.1(a)](https://developer.apple.com/app-store/review/guidelines/#app-completeness)
+
+## App Privacy
+
+The iOS store project includes a Mintea privacy manifest for account-linked
+data used by the Free features, including the optional credit journal, saved
+searches and receipt uploads. Keep **Phone Number** in the declaration even
+when new bank linking is paused. Owners can save a private label on an
+existing connection in **Settings → Banks → Edit phone**.
+**Product Interaction** covers saved read, snooze and dismissal choices
+in Alerts. Push adds a device identifier declaration when enabled.
+Generate the Xcode privacy report from the exact signed archive and
+compare the app and SDK entries with the App Privacy worksheet and the active
+backend. Verify which optional services can collect data, how long the
+backend and SDK vendors retain requests and diagnostics, and whether any
+additional data types or purposes apply before submitting the answers.
+
+[App Privacy worksheet](privacy-worksheet.md) · [Apple privacy manifest guidance](https://developer.apple.com/documentation/bundleresources/describing-data-use-in-privacy-manifests) · [Signed iOS build checks](../STORE_BUILDS.md#verify-before-uploading)
 
 ## Connect paid review
 

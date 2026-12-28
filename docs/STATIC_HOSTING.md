@@ -17,8 +17,12 @@ They reject source maps, unrecognized files, links and detected
 credential-shaped values. They only read local files and write the package.
 Upload only the chosen output directory in an approved static deployment.
 
-Both packages serve Home, Help, Privacy and Delete account with internal 200
-rewrites that preserve the requested URL. The SPA shell serves the signed-in
+Both packages serve Home, Help, Privacy, Terms and Delete account with internal
+200 rewrites that preserve the requested URL. The `/auth/confirm` rewrite
+must take precedence over the app fallback. It serves the isolated
+[confirmation document](AUTH_EMAIL.md#protect-one-time-links) with frame
+protection. Keep its HTML and script hashes intact. A preview domain can
+verify the response but cannot consume a production confirmation. The SPA shell serves the signed-in
 review at `/security/delete-account` and other app routes, including Auth and
 bank returns. Netlify rewrites point to actual `.html` files. Its SPA fallback
 lets existing assets take precedence and returns 404 for missing asset paths.

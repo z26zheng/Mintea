@@ -414,6 +414,10 @@ test('family events are durable and enqueue email only for the opted-in recipien
        values ($1, 'family-membership', true)`,
       [ids.alice],
     );
+    await db.query(
+      `update accounts set visibility = 'private' where household_id = $1`,
+      [alice.household],
+    );
 
     await db.query(
       `insert into household_members (household_id, user_id, role)
@@ -432,7 +436,7 @@ test('family events are durable and enqueue email only for the opted-in recipien
     );
     assert.deepEqual(
       joined.map((row) => row.recipient_user_id),
-      [ids.alice, ids.charlie],
+      [ids.alice],
     );
     assert.ok(joined.every((row) => row.notification_class === 'event'));
 

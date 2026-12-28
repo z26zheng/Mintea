@@ -4,6 +4,7 @@ import expoEnv from '@expo/env';
 import appConfig from '../apps/mintea/app.json' with { type: 'json' };
 import { creditProtectionDirectory, creditReportSite } from '../packages/core/src/domain/creditJournal.ts';
 import { checkBuiltWebRevision, stampWebRelease } from './check-client-export.mjs';
+import { authActionFile, authActionHtml } from './auth-email-action.mjs';
 import { escapeHtml } from './web-html.mjs';
 import { writeIosAssociation } from './plaid-ios-association.mjs';
 import { guides } from '../apps/mintea/lib/guideTopics.ts';
@@ -278,4 +279,9 @@ await Promise.all(Object.entries(publicResources).map(([route, page]) => {
   const resource = normalizeMetadata(publicHtml, metadata).replace('<div id="root">', `${resourceFallback(route, page)}\n    <div id="root">`);
   return writeFile(path.join(resourceDir, `${route}.html`), resource);
 }));
+// Preview deployments use the same rewrites. Serve an inert page without
+// a verification endpoint instead of forwarding a fragment to the app.
+const confirmation = path.join(path.dirname(indexPath), authActionFile);
+await mkdir(path.dirname(confirmation), { recursive: true });
+await writeFile(confirmation, authActionHtml({ preview: !productionWeb }));
 if (productionWeb) checkBuiltWebRevision(path.dirname(indexPath), process.env);

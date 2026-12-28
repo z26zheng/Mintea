@@ -142,7 +142,7 @@ Deno.test('Dwolla OAuth bearer token types are case insensitive, with a canonica
   for (const token_type of ['bearer', 'Bearer', 'BEARER', 'bEaReR']) {
     const { processor, violations, posts } = mock({ '/token': { access_token: 'fake-sandbox-token', token_type, expires_in: 3600 } });
     equal(await processor.verifyCustomer(intent.customerReference), true);
-    equal(await processor.verifyEnrollment(intent), true);
+    equal(await processor.verifyEnrollment(intent), { status: 'verified' });
     equal(await processor.lookup(intent, uuid(5)), { state: 'settled', transferId: uuid(5) });
     equal(violations, []);
     equal(posts(), []);
@@ -248,7 +248,9 @@ Deno.test('Neither correlation recovery nor direct lookup accepts a mismatched c
       [leg(6)]: maliciousCredit,
     });
     equal(await processor.lookup(intent, null), { state: 'unknown', transferId: null });
-    equal(await processor.lookup(intent, uuid(5)), { state: 'unknown', transferId: uuid(5) });
+    equal(await processor.lookup(intent, uuid(5)), {
+      state: 'unknown', transferId: uuid(5), requiresReview: true, linkedCreditSeen: true,
+    });
     equal(posts(), []);
     equal(violations, []);
   }
@@ -309,6 +311,12 @@ Deno.test('Unverified, revoked, duplicate and substituted banks fail closed befo
       { [customer]: { ...owner, type: 'business' } },
       { [customer]: { ...owner, id: uuid(12) } },
       { [list]: funds(walletAccount, account(3), account(4), account(4)) },
+      { [list]: funds(walletAccount, account(3), account(4), { ...account(9), fingerprint: account(3).fingerprint }) },
+      { [list]: { ...funds(walletAccount, account(3), account(4)), total: 4 } },
+      { [list]: {
+        ...funds(walletAccount, account(3), account(4)),
+        _links: { customer: item(customer), next: item(list + '&offset=3') },
+      } },
       { [list]: funds(walletAccount, account(4)) },
       {
         [list]: funds(walletAccount, account(3), {
@@ -396,7 +404,7 @@ Deno.test('Reconciliation rejects conflicting, duplicate, unbound, incorrectly p
 Deno.test('Only reciprocal processed legs for the authorized amount, currency, customer and banks can settle', async () => {
   const { 'funded-transfer': _creditLink, ...debitOnly } = first._links;
   for (
-    const [status, changes, linkedCreditSeen] of [
+    const [status, changes, linkedCreditSeen, requiresReview] of [
       ['settled', {}],
       ['settled', { [leg(6)]: { ...second, correlationId: undefined } }],
       ['pending', { [leg(5)]: { ...first, status: 'pending', _links: debitOnly } }],
@@ -415,7 +423,6 @@ Deno.test('Only reciprocal processed legs for the authorized amount, currency, c
         },
       }],
       ['unknown', { [leg(5)]: { ...first, correlationId: uuid(7) } }],
-      ['unknown', { [leg(6)]: new Error('timeout') }],
       ...[
         { id: uuid(5) },
         { correlationId: uuid(9) },
@@ -425,16 +432,58 @@ Deno.test('Only reciprocal processed legs for the authorized amount, currency, c
           (links) => ({ _links: { ...second._links, ...links } }),
         ),
       ]
-        .map((patch) => ['unknown', { [leg(6)]: { ...second, ...patch } }] as const),
+        .map((patch) => ['unknown', { [leg(6)]: { ...second, ...patch } }, true, true] as const),
     ] as const
   ) {
     const { processor, posts, violations } = mock(changes);
     equal(await processor.lookup(intent, uuid(5)), {
       state: status, transferId: uuid(5), ...(linkedCreditSeen ? { linkedCreditSeen } : {}),
+      ...(requiresReview ? { requiresReview } : {}),
     });
     equal(violations, []);
     equal(posts(), []);
   }
+});
+
+Deno.test('A verified linked debit remains pending when credit evidence is unavailable', async () => {
+  const missing = () => new Response(null, { status: 503 });
+  const pending = { state: 'pending', transferId: uuid(5), linkedCreditSeen: true };
+  for (const creditReply of [
+    new Error('timeout'),
+    missing(),
+    Response.json({ ...second, padded: 'x'.repeat(64 * 1024) }),
+    Response.json({ ...second, status: 'unexpected' }),
+  ]) {
+    const { processor, posts } = mock({ [leg(6)]: creditReply });
+    equal(await processor.lookup(intent, null), pending);
+    equal(posts(), []);
+  }
+  const { 'funded-transfer': _creditLink, ...debitOnly } = first._links;
+  for (const debitReply of [missing(), { ...first, _links: debitOnly }]) {
+    const { processor, posts } = mock({ [leg(5)]: debitReply });
+    equal(await processor.lookup(intent, null), pending);
+    equal(posts(), []);
+  }
+});
+
+Deno.test('A return without the linked credit in the debit detail conflicts with a verified correlation result', async () => {
+  const { 'funded-transfer': _creditLink, ...debitOnly } = first._links;
+  const { processor, posts, calls } = mock({ [leg(5)]: { ...first, status: 'failed', _links: debitOnly } });
+  equal(await processor.lookup(intent, null), {
+    state: 'unknown', transferId: uuid(5), requiresReview: true, linkedCreditSeen: true,
+  });
+  equal(calls.some(({ path }) => path.endsWith('/failure')), false);
+  equal(posts(), []);
+});
+
+Deno.test('Read-only reconciliation does not need active bank funding sources or checking availability', async () => {
+  const { processor, calls, posts } = mock({
+    [list]: funds(walletAccount),
+    [funding(3) + '/balance']: Response.json({ code: 'InvalidScope' }, { status: 403 }),
+  });
+  equal(await processor.lookup(intent, null), { state: 'settled', transferId: uuid(5) });
+  equal(calls.map(({ path }) => path), ['/token', list, history, leg(5), leg(6)]);
+  equal(posts(), []);
 });
 
 Deno.test('Submission authorization must still be valid after verification finishes', async () => {
@@ -459,6 +508,7 @@ Deno.test('A failed linked leg requires review even after initial settlement', a
         state: 'unknown',
         transferId: uuid(5),
         requiresReview: true,
+        linkedCreditSeen: true,
       });
       equal(posts(), []);
     }

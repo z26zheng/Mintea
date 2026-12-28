@@ -17,10 +17,13 @@ class EstimateResponseError extends Error {
   constructor(code, message = 'The estimate allowance is exhausted.') { super(message); this.code = code; }
 }
 
-function propertyCard({ estimateError, refetch }) {
+function propertyCard({ estimateError, refetch, monthly = false } = {}) {
   const state = [];
   const writes = [];
-  const property = { data: { address_line: 'Example Street', updated_at: firstRevision } };
+  const estimates = [];
+  const stops = [];
+  const property = { data: { address_line: 'Example Street', updated_at: firstRevision,
+    rentcast_consent_at: monthly ? firstRevision : null } };
   let index = 0;
   let estimateCalls = 0;
   let mutation = Promise.resolve();
@@ -65,10 +68,16 @@ function propertyCard({ estimateError, refetch }) {
       propertyQuery: () => 'property', profileQuery: () => 'profile', isManualAccountCurrency: () => true,
       equityGain: noop, valuationRange: noop, propertyAddress: (row) => row.address_line,
       manualAccountAmountInput: (value) => String(value / 100), parseManualAccountAmount: (value) => Number(value) * 100,
-      refreshPropertyValue: async (_client, { expectedRevision }) => {
+      refreshPropertyValue: async (_client, selection) => {
         estimateCalls += 1;
-        assert.equal(expectedRevision, property.data.updated_at);
-        throw estimateError;
+        estimates.push(selection);
+        assert.equal(selection.expectedRevision, property.data.updated_at);
+        if (estimateError) throw estimateError;
+        return { refreshed: 1, failed: 0, deferred: 0 };
+      },
+      disablePropertyAutoValuation: async (_client, scope) => {
+        stops.push(scope);
+        property.data.rentcast_consent_at = null;
       },
       setPropertyValue: async (_client, value) => { writes.push(value); },
     },
@@ -87,17 +96,50 @@ function propertyCard({ estimateError, refetch }) {
   function render() {
     index = 0;
     const controls = new Map();
+    const text = [];
     function visit(element) {
       if (Array.isArray(element)) return element.forEach(visit);
+      if (typeof element === 'string') { text.push(element); return; }
       if (!element?.props) return;
       if (element.props.label) controls.set(element.props.label, element.props);
       visit(element.props.children);
     }
     visit(exports.PropertyCard({ account, disabled: false, onState: noop, confirmReset: (run) => run() }));
+    controls.text = text.join(' ');
     return controls;
   }
-  return { render, writes, settle: () => mutation, estimateCalls: () => estimateCalls };
+  return { render, writes, estimates, stops, settle: () => mutation, estimateCalls: () => estimateCalls };
 }
+
+test('an owner without a current grant sees only manual and one-time property values', async () => {
+  const card = propertyCard();
+  assert.ok(card.render().has('Set value manually'));
+  assert.equal(card.render().has('Monthly estimates on'), false);
+  card.render().get('Get a RentCast estimate').onPress();
+  const review = card.render();
+  assert.match(review.text, /Monthly estimates are currently unavailable/);
+  assert.equal([...review.keys()].some(label => /monthly/i.test(label)), false);
+  review.get('Send address for one estimate').onPress();
+  await card.settle();
+  assert.deepEqual(card.estimates, [{ accountId: account.id, expectedRevision: firstRevision, monthly: false }]);
+  assert.equal(card.render().has('Monthly estimates on'), false);
+  assert.deepEqual(card.stops, []);
+});
+
+test('an existing monthly grant retains its independent stop action without sending another estimate', async () => {
+  const card = propertyCard({ monthly: true });
+  assert.ok(card.render().has('Monthly estimates on'));
+  card.render().get('Get a RentCast estimate').onPress();
+  assert.ok(card.render().has('Send address once and stop monthly estimates'));
+  assert.ok(card.render().has('Send address and keep monthly estimates'));
+  card.render().get('Cancel RentCast request').onPress();
+  card.render().get('Turn off monthly estimates').onPress();
+  await card.settle();
+  assert.deepEqual(card.stops, [{ accountId: account.id, householdId: account.household_id }]);
+  assert.equal(card.estimateCalls(), 0);
+  assert.equal(card.render().has('Monthly estimates on'), false);
+  assert.equal(card.render().has('Turn off monthly estimates'), false);
+});
 
 test('an uncertain estimate needs a successful property reload even after closing consent', async () => {
   let reads = 0;

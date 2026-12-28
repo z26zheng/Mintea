@@ -10,6 +10,7 @@
     { "source": "/privacy", "destination": "/static/resources/privacy.html" },
     { "source": "/terms", "destination": "/static/resources/terms.html" },
     { "source": "/delete-account", "destination": "/static/resources/delete-account.html" },
+    { "source": "/auth/confirm", "destination": "/static/auth/confirm.html" },
     { "source": "/", "destination": "/static/resources/home.html" },
     {
       "source": "/((?!_expo/|static/|assets/|favicon|og\\.png|\\.well-known/).*)",
@@ -22,6 +23,16 @@
       "headers": [
         { "key": "Content-Type", "value": "application/json" },
         { "key": "Cache-Control", "value": "public, max-age=300" }
+      ]
+    },
+    {
+      "source": "/auth/confirm",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store" },
+        { "key": "Referrer-Policy", "value": "no-referrer" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "X-Frame-Options", "value": "DENY" },
+        { "key": "Content-Security-Policy", "value": "frame-ancestors 'none'" }
       ]
     },
     {

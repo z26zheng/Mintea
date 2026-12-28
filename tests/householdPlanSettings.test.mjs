@@ -161,7 +161,12 @@ for (const platform of ['web', 'ios', 'android']) {
     assert.doesNotMatch(offline.text, /Renews |Manage payment|Plan price|Manage Connect/);
     assert.match(offline.text, platform === 'web' ? /temporarily unavailable.*Contact Mintea support/ : /cancel in your subscriptions/);
     assert.ok(offline.controls.some(node => node.type === 'Support'));
-    assert.match(payer.text, /Plan price is \$49\.99 USD before tax/);
+    if (platform === 'web') assert.match(payer.text, /Plan price is \$49\.99 USD before tax/);
+    else assert.doesNotMatch(payer.text, /Plan price|\$49\.99/);
+    if (platform !== 'web') {
+      const storeOnWeb = fixture('web').plan(billing);
+      assert.doesNotMatch(storeOnWeb.text, /Plan price|\$49\.99/);
+    }
     assert.match(payer.text, /Current balance check used this month.*Resets Jan 1, 2027 \(UTC\)/);
     assert.ok(payer.text.includes(`through ${providerName[platform]}`));
     assert.doesNotMatch(payer.text, /Current household plan/);
@@ -172,8 +177,18 @@ for (const platform of ['web', 'ios', 'android']) {
     assert.match(member.text, /Connect benefits are shared\. The person who purchased Connect manages payments and renewal/);
     assert.doesNotMatch(member.text, /billing portal|App Store|Google Play|Annual|Paid through Jan 4|Next renewal|\$49\.99|Manage Connect|Restore purchase/);
     const canceled = view.plan({ ...billing, state: { ...billing.state, kind: 'cancelled' } });
-    assert.match(canceled.text, /Renewal canceled.*Access ends Jan 4, 2027/);
+    if (platform === 'web') {
+      assert.match(canceled.text, /Renewal canceled.*Access ends Jan 4, 2027/);
+    } else {
+      assert.match(canceled.text, /Check renewal status.*Annual · Paid through Jan 4, 2027/);
+      assert.doesNotMatch(canceled.text, /Renewal canceled|Access ends/);
+    }
     assert.doesNotMatch(canceled.text, /Next renewal/);
+    const memberWithRenewalChange = view.plan({
+      ...billing, isBillingOwner: false, source: undefined, state: { ...billing.state, kind: 'cancelled' },
+    });
+    assert.match(memberWithRenewalChange.text, /Current paid period.*Paid through Jan 4, 2027/);
+    assert.doesNotMatch(memberWithRenewalChange.text, /Renewal canceled|Access ends|Annual|App Store|Google Play/);
     const grace = view.plan({ ...billing, isBillingOwner: false, remainingBalanceChecks: 1,
       state: { kind: 'grace', term: 'annual', accessEndsAt: '2027-01-05T00:00:00Z' } });
     assert.match(grace.text, /Grace period ends Jan 5, 2027/);
@@ -208,7 +223,19 @@ for (const platform of ['web', 'ios', 'android']) {
       refresh: () => actions.push('refresh'), restore: () => actions.push('restore'),
     });
     assert.match(pending.text, /awaiting purchase confirmation.*using Free/);
-    assert.doesNotMatch(pending.text, /checkout|\$49\.99/);
+    assert.doesNotMatch(pending.text, /checkout|purchase history|order history|\$49\.99/);
+    const ownerStatus = { state: { kind: 'pending' }, isBillingOwner: true };
+    const paymentCheck = {
+      web: 'Check the status of your original Stripe checkout.',
+      ios: 'Check your App Store purchase history.',
+      android: 'Check your Google Play order history.',
+    };
+    const owner = view.plan({ ...ownerStatus, source: sourceFor[platform] });
+    assert.ok(owner.text.includes(paymentCheck[platform]));
+    assert.match(owner.text, /contact Mintea support\. Keep any receipt you received/);
+    const unknownChannel = view.plan(ownerStatus);
+    assert.match(unknownChannel.text, /Check with your original billing provider/);
+    assert.doesNotMatch(unknownChannel.text, /Stripe|App Store|Google Play/);
     pending.button('Check plan status').onPress();
     pending.button('Restore purchase').onPress();
     assert.deepEqual(actions, ['refresh', 'restore']);

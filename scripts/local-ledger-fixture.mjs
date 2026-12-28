@@ -30,14 +30,6 @@ const bootstrap = `
   create role service_role bypassrls;
   create role fixture_api login noinherit;
   grant anon, authenticated to fixture_api;
-  create schema auth;
-  grant usage on schema auth to anon, authenticated, service_role;
-  create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}');
-  create table auth.sessions (id uuid primary key, user_id uuid not null, aal text);
-  create table auth.mfa_factors (user_id uuid not null, status text not null);
-  create function auth.uid() returns uuid language sql stable as $$
-    select (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub')::uuid
-  $$;
   create schema storage;
   create table storage.objects (bucket_id text, name text, primary key(bucket_id, name));
   create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
@@ -47,6 +39,18 @@ const bootstrap = `
   alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
   create schema supabase_migrations;
   create table supabase_migrations.schema_migrations (version text primary key);
+`;
+
+const simulatedAuth = `
+  create schema auth;
+  grant usage on schema auth to anon, authenticated, service_role;
+  create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}',
+    email_confirmed_at timestamptz default now(), deleted_at timestamptz, banned_until timestamptz);
+  create table auth.sessions (id uuid primary key, user_id uuid not null, aal text);
+  create table auth.mfa_factors (user_id uuid not null, status text not null);
+  create function auth.uid() returns uuid language sql stable as $$
+    select (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub')::uuid
+  $$;
 `;
 
 function reader(name) {
@@ -66,8 +70,8 @@ function seed(readers, memberAgain) {
   `;
 }
 
-function start(executable, args, env, services) {
-  const child = spawn(executable, args, { env, stdio: 'ignore' });
+function start(executable, args, env, services, cwd) {
+  const child = spawn(executable, args, { env, cwd, stdio: 'ignore' });
   const service = { child, stopped: false };
   service.closed = new Promise((resolve) => {
     child.once('error', (error) => { service.error = error.code; });
@@ -143,7 +147,7 @@ function socketFetch(socketPath, runSignal) {
   };
 }
 
-export async function withLedgerFixture(run, signal, { fixtureSql = '', serviceAccess = false, edgeAccess = false } = {}) {
+export async function withLedgerFixture(run, signal, { fixtureSql = '', serviceAccess = false, edgeAccess = false, startAuth } = {}) {
   const temporary = mkdtempSync(join(tmpdir(), 'mt-ledger-'));
   const data = join(temporary, 'pg');
   const socket = join(temporary, 'rest.sock');
@@ -155,6 +159,7 @@ export async function withLedgerFixture(run, signal, { fixtureSql = '', serviceA
   const psql = process.env.MINTEA_LOCAL_LEDGER_PSQL ?? pg('psql');
   const readers = { owner: reader('owner'), member: reader('member'), newcomer: reader('newcomer'), outsider: reader('outsider') };
   const memberAgain = { ...readers.member, session: randomUUID() };
+  const key = randomBytes(48).toString('hex');
   try {
     if (Buffer.byteLength(join(temporary, '.s.PGSQL.5432')) >= 104) {
       throw new Error('Use a shorter local temporary directory for the Unix sockets.');
@@ -170,8 +175,28 @@ export async function withLedgerFixture(run, signal, { fixtureSql = '', serviceA
     signal.throwIfAborted();
     // Standalone startup can assign fixture tables OIDs in the system range,
     // where PostgreSQL skips RLS. Apply migrations through a normal backend.
-    const stages = [bootstrap, ...names.map((name) => `\\i ${name}
-      insert into supabase_migrations.schema_migrations (version) values ('${name.slice(0, 14)}');`)];
+    const database = start(pg('postgres'), ['-D', data, '-c', 'listen_addresses=', '-c', 'port=5432',
+      '-c', `unix_socket_directories="${temporary.replaceAll('"', '""')}"`], env, services);
+    let auth;
+    if (startAuth) {
+      const script = join(temporary, 'bootstrap.sql');
+      writeFileSync(script, `${bootstrap}
+        create role postgres nologin;
+        create role fixture_auth login noinherit;
+        create schema auth authorization fixture_auth;
+        alter role fixture_auth set search_path = auth, public;
+        grant usage on schema auth to anon, authenticated, service_role;`, { mode: 0o600 });
+      await setupDatabase({ database, psql, script, temporary, env, signal });
+      auth = await startAuth({
+        databaseUrl: `postgresql://fixture_auth@/postgres?host=${encodeURIComponent(temporary)}&port=5432&sslmode=disable`,
+        signingKey: key,
+        spawnAuth: (executable, args, variables) => start(executable, args, { ...env, ...variables }, services, temporary),
+      });
+    }
+
+    const stages = startAuth ? [] : [bootstrap, simulatedAuth];
+    stages.push(...names.map((name) => `\\i ${name}
+      insert into supabase_migrations.schema_migrations (version) values ('${name.slice(0, 14)}');`));
     stages.push(`do $$ begin
       if not exists (${ledgerReadySql}) then
         raise exception 'The disposable ledger failed release checks: %', coalesce((
@@ -181,7 +206,8 @@ export async function withLedgerFixture(run, signal, { fixtureSql = '', serviceA
             else checks.value is distinct from 'true'::jsonb end
         ), 'missing release probe');
       end if;
-    end $$;`, seed(readers, memberAgain));
+    end $$;`);
+    if (!startAuth) stages.push(seed(readers, memberAgain));
     if (serviceAccess) stages.push('grant service_role to fixture_api;');
     if (fixtureSql) stages.push(fixtureSql);
     // Check the effective policy as a real reader, including on a fresh cluster.
@@ -193,11 +219,8 @@ export async function withLedgerFixture(run, signal, { fixtureSql = '', serviceA
       end $$;`);
     const script = join(temporary, 'setup.sql');
     writeFileSync(script, stages.map((sql) => `begin;\n${sql}\ncommit;\n`).join('\n'), { mode: 0o600 });
-    const database = start(pg('postgres'), ['-D', data, '-c', 'listen_addresses=', '-c', 'port=5432',
-      '-c', `unix_socket_directories="${temporary.replaceAll('"', '""')}"`], env, services);
     await setupDatabase({ database, psql, script, temporary, env, signal });
 
-    const key = randomBytes(48).toString('hex');
     const api = start(process.env.MINTEA_LOCAL_LEDGER_POSTGREST ?? 'postgrest', [], {
       ...env, PGRST_DB_URI: `postgresql://fixture_api@/postgres?host=${encodeURIComponent(temporary)}&port=5432`,
       PGRST_JWT_SECRET: key, PGRST_DB_ANON_ROLE: 'anon', PGRST_DB_PRE_REQUEST: 'public.enforce_financial_mfa',
@@ -219,7 +242,7 @@ export async function withLedgerFixture(run, signal, { fixtureSql = '', serviceA
       global: { fetch: adapt(transport), headers: { 'X-Client-Info': 'mintea/ledger-v2' } },
     });
     const client = (user, adapt) => connect(user, user ? 'authenticated' : 'anon', adapt);
-    const probe = client(readers.owner);
+    const probe = client(startAuth ? null : readers.owner);
     const deadline = Date.now() + 20_000;
     while (Date.now() < deadline) {
       const failed = [database, api].find((service) => service.stopped || service.error);
@@ -230,9 +253,9 @@ export async function withLedgerFixture(run, signal, { fixtureSql = '', serviceA
           console.log(`Applied ${names.length} migrations. Backend contract ${result.data}.`);
           const service = serviceAccess ? connect(null, 'service_role') : undefined;
           const edge = edgeAccess && serviceAccess ? {
-            origin, transport, token: (reader) => token(reader, 'authenticated'), serviceToken: token(null, 'service_role'),
+            origin, transport, token: (reader) => token(reader, 'authenticated'), serviceToken: token(null, 'service_role'), anonToken: anon,
           } : undefined;
-          return await run({ client, readers, memberAgain, service, edge });
+          return await run({ client, readers, memberAgain, service, edge, auth });
         }
       }
       await sleep(150, undefined, { signal });

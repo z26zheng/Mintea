@@ -5849,6 +5849,10 @@ test('reminder handoff rejects malformed parameters, updated targets and unverif
 
 const alertQueryKeys = { notifications: ['notifications'], profile: ['profile'] };
 const alertReadAt = '2026-12-24T15:00:00Z';
+const alertPlatform = {
+  Text: pass, View: pass, AppState: { addEventListener: () => ({ remove() {} }) },
+  Platform: { OS: 'ios' }, useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
+};
 
 function alertQueryFixture(reader, alerts) {
   const { QueryClient } = require('@tanstack/react-query');
@@ -5888,8 +5892,9 @@ test('Alerts opens only the newest verified action, remembers its return focus a
   const queries = alertQueryFixture(reader, alerts);
   let focusEffect;
   const view = budgetView('notifications', {
-    'react-native': { Text: pass, View: pass, AppState: { addEventListener: () => ({ remove() {} }) } },
+    'react-native': alertPlatform,
     'expo-router': {
+      useLocalSearchParams: () => ({}),
       useFocusEffect: (effect) => { focusEffect = effect; },
       useNavigation: () => navigation, useRouter: () => ({ push: (destination) => pushed.push(destination) }),
     },
@@ -5978,8 +5983,9 @@ test('Alerts expands recurring reminders and keeps critical notices, per-bill ac
   const focus = [];
   let focusEffect;
   const view = budgetView('notifications', {
-    'react-native': { Text: pass, View: pass, AppState: { addEventListener: () => ({ remove() {} }) } },
+    'react-native': alertPlatform,
     'expo-router': {
+      useLocalSearchParams: () => ({}),
       useFocusEffect: (effect) => { focusEffect = effect; },
       useNavigation: () => ({ isFocused: () => true }), useRouter: () => ({ push: (destination) => pushes.push(destination) }),
     },

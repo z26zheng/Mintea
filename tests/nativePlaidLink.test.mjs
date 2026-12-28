@@ -226,10 +226,12 @@ test('the native button keeps its original options across renders and drops resu
   const authListeners = new Set();
   const calls = [];
   let activeReader = 'reader-a';
+  let showRecovery = false;
+  let pendingToken;
   const monitor = { getSnapshot: () => ({ revision: 0, status: 'ready' }) };
   const modules = {
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
-    react: { useEffect: (effect) => effect(), useState: (value) => [value, () => {}],
+    react: { useEffect: (effect) => effect(), useState: () => [showRecovery, (value) => { showRecovery = value; }],
       useSyncExternalStore: (_subscribe, snapshot) => snapshot() },
     'expo-router': { useNavigation: () => ({ isFocused: () => true }) },
     'react-native': { AppState: app, Text: 'Text', View: 'View' },
@@ -260,7 +262,7 @@ test('the native button keeps its original options across renders and drops resu
           },
           begin: async (options, authorize) => {
             calls.push(['begin', await authorize(), options]);
-            return 'link-token';
+            return pendingToken?.promise ?? 'link-token';
           },
           complete: async (token, options, authorize) => {
             calls.push(['complete', await authorize(), token, options]);
@@ -275,7 +277,17 @@ test('the native button keeps its original options across renders and drops resu
   };
   const exports = {};
   new Function('require', 'exports', outputText)((id) => modules[id], exports);
-  const render = (props) => exports.LinkAccountButton(props).props.children.find((child) => child?.type === 'Button').props;
+  const render = (props, label = 'Connect an account') => exports.LinkAccountButton(props)?.props.children
+    .find((child) => child?.type === 'Button' && child.props.label === label)?.props;
+
+  assert.equal(render({}).disabled, true);
+  render({}).onPress();
+  let eligible = false;
+  const canStartSetup = () => eligible;
+  const launch = render({ canStartSetup });
+  launch.onPress();
+  await flush();
+  assert.deepEqual(calls, []);
 
   render({ itemId: 'first-bank', onLinked: () => calls.push(['linked-first']) }).onPress();
   await flush();
@@ -289,7 +301,21 @@ test('the native button keeps its original options across renders and drops resu
   ]);
   assert.equal(authListeners.size, 0);
 
-  render({ phoneNumber: '+15550100000' }).onPress();
+  eligible = true;
+  pendingToken = deferred();
+  launch.onPress();
+  await flush();
+  eligible = false;
+  render({ bankStatus: null, disabled: true, canStartSetup }, 'Cancel bank connection attempt').onPress();
+  await flush();
+  pendingToken.resolve(null);
+  pendingToken = undefined;
+  await flush();
+  assert.deepEqual(calls.slice(-2), [['begin', 'reader-a', { itemId: undefined, phoneNumber: undefined }], ['reset', 'reader-a']]);
+  assert.equal(authListeners.size, 0);
+
+  eligible = true;
+  render({ phoneNumber: '+15550100000', canStartSetup }).onPress();
   await flush();
   for (const listener of authListeners) listener('SIGNED_OUT', null);
   activeReader = 'reader-b';
@@ -302,9 +328,9 @@ test('the native button keeps its original options across renders and drops resu
   ]);
   assert.equal(authListeners.size, 0);
 
-  render({ phoneNumber: '+15550100001' }).onPress();
+  render({ phoneNumber: '+15550100001', canStartSetup }).onPress();
   await flush();
-  render({ phoneNumber: '+15550100002' });
+  render({ phoneNumber: '+15550100002', canStartSetup });
   emit('Success', { publicToken: 'new-result', metadata: { linkSessionId: 'new-session' } });
   await flush();
   assert.deepEqual(calls.slice(-2), [

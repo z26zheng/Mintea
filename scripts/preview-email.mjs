@@ -1,0 +1,293 @@
+import { writeFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
+import { accessNoticeEmail, notificationEmail, welcomeEmail } from '../supabase/functions/_shared/emailTemplates.ts';
+import { weeklyReviewEmail } from '../supabase/functions/_shared/weeklyReviewEmail.ts';
+import { authEmailTemplatePatch } from './sync-auth-email-templates.mjs';
+import { channels, policyFor } from './financial-notices/policy.mjs';
+
+// The renderers require an HTTPS DNS origin. Strip buttons' destinations and
+// replace this reserved example.com host in any visible message text.
+const fixtureOrigin = 'https://mintea.example.com';
+const previewOrigin = 'https://mintea.example';
+const emailPolicy = "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'";
+const usage = 'Usage: node --experimental-strip-types scripts/preview-email.mjs [--output NEW_HTML_FILE]';
+
+const authMessages = [
+  ['confirmation', 'Signup confirmation'],
+  ['recovery', 'Password reset'],
+  ['invite', 'Mintea account invitation'],
+  ['email_change', 'Email change · Current address'],
+  ['email_change', 'Email change · New address'],
+  ['password_changed_notification', 'Password changed notice'],
+  ['email_changed_notification', 'Email changed notice'],
+  ['mfa_factor_enrolled_notification', 'Verification method added'],
+  ['mfa_factor_unenrolled_notification', 'Verification method removed'],
+  ['identity_linked_notification', 'Sign-in method linked'],
+  ['identity_unlinked_notification', 'Sign-in method unlinked'],
+];
+
+function escapeHtml(value) {
+  const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  return value.replace(/[&<>"']/g, (character) => entities[character]);
+}
+
+const purposeLabels = {
+  payer: 'The person who paid',
+  authorized_saver: 'The person who authorized the transfer',
+  credit_owner: 'The person who requested the report',
+  case_owner: 'The person who requested help',
+};
+const channelNames = {
+  stripe: 'Web subscription', apple: 'iPhone and iPad subscriptions', google: 'Android subscription',
+  transfers: 'Savings transfers', credit: 'Credit reports', assistance: 'Bill negotiation and cancellation',
+};
+const proposedSenders = {
+  stripe: 'Mintea via Stripe', apple: 'Apple', google: 'Google Play', dwolla: 'Dwolla',
+  credit_provider: 'Licensed credit provider', service_desk: 'Authorized support team',
+};
+
+// A fixed example, never the source of delivery decisions. Each plan uses
+// the same week. The two account messages stay visible in every view.
+function exampleWeek() {
+  const profiles = [
+    ['off', 'Optional off', 0],
+    ['weekly', 'Weekly only', 1],
+    ['all', 'All four topics', 3],
+  ];
+  const events = [
+    ['Mon · 9 AM', 'Weekly review', 'weekly', 'Review reminder'],
+    ['Mon · 4 PM', 'Budget warning', 'limit', 'Already sent a reminder within 24 hours'],
+    ['Tue · 8 AM', '40 purchases imported', 'app', 'Purchases stay in the app'],
+    ['Wed · 10:30 PM', 'A bank needs attention', 'wait', 'Quiet hours until 7 AM'],
+    ['Wed · 10:45 PM', 'You request a password reset', 'account', 'Reset link'],
+    ['Thu · 7:15 AM', 'The bank still needs attention', 'alert', 'Connection alert'],
+    ['Fri · 10 AM', 'A new budget warning', 'alert', 'Budget alert'],
+    ['Sat · 3 PM', 'A Family member leaves', 'limit', 'Already sent three alerts within seven days'],
+    ['Sun · 6 PM', 'Your Family role changes', 'account', 'Essential access notice'],
+  ];
+  const controls = profiles.map(([key, label, count], i) =>
+    `<label><input type="radio" name="cadence" value="${key}"${i ? '' : ' checked'} aria-label="${label}, ${count + 2} emails in this example"> ${label}</label>`).join('\n');
+  const examples = profiles.map(([key, , count]) => {
+    const items = events.map(([time, label, type, explanation]) => {
+      const selected = type === 'account' || type === 'app' || key === 'all' || (key === 'weekly' && type === 'weekly');
+      const mail = selected && ['account', 'weekly', 'alert'].includes(type);
+      return `<li class="${mail ? 'sent' : 'skipped'}"><span>${time}</span><strong>${label}</strong>
+        <span>${mail ? 'Email' : 'No email'} · ${selected ? explanation : 'Topic off'}</span></li>`;
+    }).join('\n');
+    return `<section class="week ${key}"><h3>${count + 2} emails this week</h3>
+      <p>${count} optional · 1 reset link · 1 Family access notice</p><ol>${items}</ol></section>`;
+  }).join('\n');
+  return `<details id="cadence"><summary>Compare a week of email</summary>
+    <p>Try three settings for the same fictional week. Quiet hours run from 10 PM to 7 AM. This example starts with no alerts in the previous seven days.</p>
+    <fieldset><legend>Optional alert emails</legend>${controls}</fieldset>
+    ${examples}
+    <p>Mintea checks the previous 24 hours and seven days before each optional email. There’s no catch-up batch.</p>
+  </details>`;
+}
+
+// Show proposed copy without resembling an approved seller receipt. The
+// offline policy is the same inventory used by the delivery evidence check.
+function financialReview() {
+  let total = 0;
+  const groups = channels.map(channel => {
+    const { notices, provider, role } = policyFor(channel);
+    const recipient = purposeLabels[role];
+    const sender = proposedSenders[provider];
+    if (!channelNames[channel] || !sender || !recipient) throw new Error('Unreviewed financial notice channel.');
+    const entries = Object.entries(notices);
+    total += entries.length;
+    const examples = entries.map(([purpose, copy]) => {
+      const timing = { at_event: 'After confirmation', before_execution: 'Before the debit' }[copy.timing];
+      if (!timing) throw new Error('Unreviewed financial notice timing.');
+      const event = purpose.replace(/^(?:transfer|credit|assistance)_/, '').replaceAll('_', ' ');
+      return `<li data-notice="${escapeHtml(channel + '-' + purpose)}">
+        <div class="eyebrow">${escapeHtml(event)} · ${timing}</div>
+        <h3>${escapeHtml(copy.subject)}</h3>
+        <p class="snippet">${escapeHtml(copy.preview)}</p>
+        <p>${escapeHtml(copy.body)}</p>
+        <strong>${escapeHtml(copy.action)}</strong>
+      </li>`;
+    }).join('\n');
+    return `<details class="channel"><summary>${channelNames[channel]} · ${entries.length}</summary>
+      <dl><dt>Recipient</dt><dd>${recipient}</dd><dt>Proposed sender</dt><dd>${sender}</dd></dl>
+      <ol class="notices">${examples}</ol></details>`;
+  }).join('\n');
+  return `<details id="financial"><summary>Financial notices · ${total} proposed messages across ${channels.length} delivery channels</summary>
+    <p>These drafts are on hold. The seller or provider must confirm delivery, timing and required disclosures. If they cover an event, Mintea should not send a second copy.</p>
+    <p>Only the person who paid should receive a billing notice, through their own purchase channel. Replaying an event or restoring a purchase should never create an extra receipt.</p>
+    ${groups}</details>`;
+}
+
+export function fillAuthPreview(template) {
+  // The existing Auth patch already resolves the trusted support links.
+  const html = template.replaceAll('{{ .ConfirmationURL }}', '#preview-action');
+  if (html.includes('{{')) throw new Error('An Auth template contains a field the offline preview cannot render.');
+  return html;
+}
+
+function framePreview(source) {
+  const html = source.replaceAll(fixtureOrigin, previewOrigin)
+    .replace(/<a\b[^>]*>/gi, (tag) => `<span${tag.match(/\sstyle="[^"]*"/i)?.[0] ?? ''}>`)
+    .replace(/<\/a\s*>/gi, '</span>');
+  const preheader = /<div\b[^>]*\baria-hidden="true"[^>]*>([^<]+)<\/div>/i.exec(html)?.[1];
+  if (!preheader || !/<head>/i.test(html)) throw new Error('An email is missing its preview text or document head.');
+  if (/<(?:base|embed|form|iframe|img|link|object|script|source|video|audio)\b|\b(?:href|src|srcset|http-equiv)\s*=|\burl\s*\(|@import\b/i.test(html)) {
+    throw new Error('An email contains content the offline preview cannot display without external resources.');
+  }
+  return {
+    preheader,
+    html: html.replace(/<head>/i, `<head><meta http-equiv="Content-Security-Policy" content="${emailPolicy}">`),
+  };
+}
+
+// Use the same fictional messages for browser layout checks and the
+// gallery. Only the gallery strips the destinations from all its links.
+export async function sampleEmailMessages() {
+  const patch = await authEmailTemplatePatch(fixtureOrigin);
+  const messages = authMessages.map(([name, label]) => ({
+    label,
+    subject: patch[`mailer_subjects_${name}`],
+    html: fillAuthPreview(patch[`mailer_templates_${name}_content`]),
+  }));
+  messages.push(
+    { label: 'Family role changed', ...accessNoticeEmail(fixtureOrigin, 'role') },
+    { label: 'New reader of shared accounts', ...accessNoticeEmail(fixtureOrigin, 'shared-reader') },
+    { label: 'Welcome', ...welcomeEmail(fixtureOrigin) },
+    { label: 'Connection alert', ...notificationEmail(fixtureOrigin, '/settings?section=banks&task=connections') },
+    { label: 'Budget update', ...notificationEmail(fixtureOrigin, '/budget') },
+    { label: 'Family change', ...notificationEmail(fixtureOrigin, '/family') },
+    { label: 'General alert fallback', ...notificationEmail(fixtureOrigin) },
+    { label: 'Weekly review', ...weeklyReviewEmail(fixtureOrigin) },
+  );
+
+  return messages;
+}
+
+export async function renderEmailGallery() {
+  const messages = await sampleEmailMessages();
+  const navigation = messages.map(({ label }, index) => `<a href="#email-${index + 1}">${escapeHtml(label)}</a>`).join('\n');
+  const previews = messages.map(({ label, subject, html, text }, index) => {
+    const frame = framePreview(html);
+    const id = `email-${index + 1}`;
+    const plainText = text === undefined ? '' : `
+      <details><summary>Plain text</summary><pre>${escapeHtml(text.replaceAll(fixtureOrigin, previewOrigin))}</pre></details>`;
+    return `
+    <article id="${id}" aria-labelledby="${id}-title">
+      <h2 id="${id}-title">${escapeHtml(label)}</h2>
+      <dl><dt>Subject</dt><dd>${escapeHtml(subject)}</dd><dt>Preview text</dt><dd>${frame.preheader}</dd></dl>
+      <iframe class="message" title="${escapeHtml(label)} email" sandbox loading="lazy" srcdoc="${escapeHtml(frame.html)}"></iframe>${plainText}
+    </article>`;
+  }).join('\n');
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="${emailPolicy}; frame-src about:">
+<title>Mintea email previews</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f5f7f6; color: #17221e; font: 16px/1.5 system-ui, sans-serif; }
+  main { width: min(100% - 2rem, 64rem); margin: 2rem auto; }
+  h1, h2, p { margin: 0 0 .75rem; }
+  a { color: #006342; }
+  a:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid #006342; outline-offset: 3px; }
+  nav { display: flex; flex-wrap: wrap; gap: .4rem 1rem; margin: 1rem 0; }
+  .policy { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap: .75rem; }
+  .policy p, #financial, #cadence, .notices li { padding: 1rem; background: #fff; border: 1px solid #dfe6e2; border-radius: .75rem; }
+  .policy p { margin: 0; }
+  .policy strong, .notices strong { display: block; color: #006342; margin-bottom: .25rem; }
+  #financial { margin: .75rem 0 1.5rem; }
+  #cadence { margin-top: .75rem; }
+  #financial summary, #cadence summary { font-weight: 650; }
+  details[open] > summary { margin-bottom: .75rem; }
+  #cadence fieldset { border: 0; padding: 0; width: 100%; margin-bottom: .5rem; min-width: 0; }
+  #cadence legend { font-weight: 600; padding: 0; }
+  #cadence label { display: inline-flex; gap: .35rem; align-items: center; min-height: 2.75rem; cursor: pointer; }
+  #cadence input { accent-color: #006342; margin: 0; }
+  .week { display: none; }
+  #cadence:has([value=off]:checked) .off, #cadence:has([value=weekly]:checked) .weekly, #cadence:has([value=all]:checked) .all { display: block; }
+  .week h3 { color: #006342; font-size: 1.5rem; }
+  .week ol { margin: 1rem 0; padding: 0; list-style: none; }
+  .week li { display: grid; grid-template-columns: 10rem 1fr 1.2fr; gap: .6rem; border-top: 1px solid #dfe6e2; padding: .75rem 0; }
+  .week li span { color: #495851; }
+  .week li.sent span:last-child { font-weight: 650; color: #006342; }
+  @media (max-width: 720px) { .week li { grid-template-columns: 1fr; gap: .1rem; } }
+  .channel { border-top: 1px solid #dfe6e2; padding-top: .75rem; }
+  .notices { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,22rem),1fr)); gap: .75rem; list-style: none; padding: 0; }
+  .notices li { background: #f5f7f6; overflow-wrap: anywhere; }
+  .eyebrow { font-size: .8rem; color: #006342; letter-spacing: .035em; text-transform: uppercase; font-weight: 650; }
+  h3 { font-size: 1.2rem; line-height: 1.3; margin: .6rem 0 .3rem; }
+  .snippet { font-size: .9rem; color: #495851; border-bottom: 1px solid #dfe6e2; padding-bottom: .8rem; }
+  @media (max-width: 480px) { .channel dl { display: block; } .channel dd { margin-bottom: .4rem; } }
+  fieldset { width: fit-content; margin: 0 0 1.25rem; border: 1px solid #abb9b2; border-radius: .5rem; }
+  label { padding-right: .75rem; }
+  article { background: #fff; border: 1px solid #dfe6e2; border-radius: .75rem; padding: clamp(.75rem, 2vw, 1.5rem); margin-bottom: 1.25rem; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: .25rem .75rem; margin: 0 0 1rem; }
+  dt { font-weight: 600; }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  .message { display: block; width: 100%; height: 35rem; margin: 0 auto; border: 1px solid #dfe6e2; border-radius: .5rem; background: #f5f7f6; }
+  main:has(#phone:checked) .message { max-width: 390px; height: 40rem; }
+  @media (max-width: 480px) {
+    main .message, main:has(#phone:checked) .message { height: 44rem; }
+  }
+  details { margin-top: 1rem; }
+  summary { cursor: pointer; color: #006342; }
+  pre { padding: .75rem; background: #f5f7f6; white-space: pre-wrap; overflow-wrap: anywhere; }
+  @media (prefers-color-scheme:dark) {
+    :root { color-scheme: dark; }
+    body, .message, .notices li, pre { background: #0d1713; color: #f3faf6; }
+    article, .policy p, #financial, #cadence { background: #17251f; }
+    .policy p, article, .message, #financial, #cadence, .channel, .notices li, .snippet, .week li { border-color: #385246; }
+    .snippet, .week li span { color: #c8dbd0; }
+    a, summary, .policy strong, .notices strong, .eyebrow, .week h3, .week li.sent span:last-child { color: #8ce6bc; }
+    a:focus-visible, input:focus-visible, summary:focus-visible { outline-color: #8ce6bc; }
+    #cadence input { accent-color: #8ce6bc; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Mintea email previews</h1>
+  <p>These messages use fictional data. Email links are inactive. This review sends nothing.</p>
+  <section class="policy" aria-label="When Mintea emails you">
+    <p><strong>Account and security</strong>Account invitations, signup confirmations, password resets and address changes use Mintea account email. Family owners share their invitation links directly. Account security and Family access changes have separate notices.</p>
+    <p><strong>Only if you opt in</strong>Four optional topics share a limit of one email in 24 hours and three in seven days. Weekly review can start Monday at 9 AM in your household’s time zone.</p>
+    <p><strong>In the app</strong>Everyday purchases, imports and balance changes stay out of your inbox. The welcome example is for design review. Standalone welcome mail is off for launch.</p>
+  </section>
+  ${exampleWeek()}
+  ${financialReview()}
+  <nav aria-label="Email previews">${navigation}</nav>
+  <fieldset>
+    <legend>Preview width</legend>
+    <label><input type="radio" name="width" value="desktop" checked> Desktop</label>
+    <label><input type="radio" name="width" value="phone" id="phone"> Phone</label>
+  </fieldset>${previews}
+</main>
+</body>
+</html>
+`;
+}
+
+async function main(args) {
+  if (args.length === 1 && args[0] === '--help') return process.stdout.write(`${usage}\n`);
+  const [option, output] = args;
+  if (args.length && (args.length !== 2 || option !== '--output' || !output || output.startsWith('--'))) {
+    throw new Error(usage);
+  }
+  const html = await renderEmailGallery();
+  if (args.length === 0) return process.stdout.write(html);
+  try {
+    await writeFile(output, html, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+  } catch {
+    throw new Error('Could not create the output file. Choose a new local path.');
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main(process.argv.slice(2)).catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}

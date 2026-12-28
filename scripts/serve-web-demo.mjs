@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { extname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import vercel from '../vercel.json' with { type: 'json' };
+import { authActionFile, authActionHtml } from './auth-email-action.mjs';
 import { checkDemoWebFiles } from './check-client-export.mjs';
 
 const host = '127.0.0.1';
@@ -73,7 +74,11 @@ export async function serveWebDemo(directory) {
   const root = realpathSync(directory);
   checkDemoWebFiles(root);
   for (const { destination } of rewrites) {
-    if (!readFileSync(join(root, destination.slice(1)), 'utf8').includes(demoMarker)) {
+    const file = destination.slice(1);
+    const html = readFileSync(join(root, file), 'utf8');
+    if (file === authActionFile) {
+      if (html !== authActionHtml({ preview: true })) throw new Error('The demo must serve an inert confirmation page.');
+    } else if (!html.includes(demoMarker)) {
       throw new Error('Use an extracted web-dist demo or run sh scripts/build-web-demo.sh first.');
     }
   }

@@ -34,17 +34,26 @@ node --experimental-strip-types --test tests/finBankReviewedImport.test.mjs
    posting that could match an existing transaction or pending hold blocks
    the save. Pending-hold comparisons use both the purchase and posted dates
    when available, including settlements whose amount changed. Changed
-   details for a saved posting call for manual
-   reconciliation. Ledger rows, posting identities and the receipt commit
+   details for a saved posting ID call for manual reconciliation. If two
+   selected IDs have identical observed facts, or a new ID repeats the
+   facts of a saved posting, the review stops. This applies after the saved
+   ledger row is edited or deleted. A live same-payee, same-amount entry
+   from the same connection can also block a reissued ID with a nearby
+   posting date. Ledger rows, posting identities and the receipt commit
    together. The import preserves the recorded balance and its history.
 4. If the confirmation reply is lost, check the receipt by review ID from
    a current authorized session for the same reader. It returns the original
    number of rows saved. A retry returns the original result. Re-observing
    the same posting preserves ledger edits and deletions.
 
-The reader rechecks one overlapping row at each page boundary to detect
-shifts that leave the reported count unchanged. An offset read still
-describes observed activity. Coverage checkpoints, provider-driven deletions
+The reader rechecks one overlapping row at each page boundary. It then
+reads every page again in reverse order for a multi-page observation.
+Counts, row order, account identity, status, signed cents, dates and
+descriptions must agree. The second pass catches changes inside a page
+that preserve the total and its boundaries. The final account read checks
+the reported aggregation and authorization again. All requests share the
+same deadline and response-size budget. The result describes activity
+observed in those reads. Coverage checkpoints, provider-driven deletions
 and automatic refresh are outside the rehearsal's scope.
 The test exercises injected failures and repeated requests in one database.
 Independent database clients, hosted authorization and real FinBank coverage

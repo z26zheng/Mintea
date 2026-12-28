@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 import warnings
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 script = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts" / "check-android-receipts.py"))
@@ -41,20 +41,29 @@ class AndroidReceiptPackageTests(unittest.TestCase):
         digest.start()
         self.addCleanup(digest.stop)
 
-    def package(self, suffix, additional=(), receipt_abis=("arm64-v8a",)):
+    def package(self, suffix, additional=(), receipt_abis=("arm64-v8a",), *, zip_alignment=page_size):
         package = self.directory / f"fixture.{suffix}"
         base = "base/" if suffix == "aab" else ""
         assets = base + "assets/mintea-receipt-ocr/"
         binaries = {"arm64-v8a": elf64(), "x86_64": elf64(machine=62), "armeabi-v7a": elf32()}
+        libraries = [(f"{base}lib/{abi}/{library}", binaries[abi])
+                     for abi in receipt_abis for library in sorted(script["LIBRARIES"])]
         with ZipFile(package, "w") as archive:
             archive.writestr(assets + "eng.traineddata", model)
             for notice in sorted(script["NOTICES"]):
                 archive.writestr(assets + "licenses/" + notice, b"notice")
-            for abi in receipt_abis:
-                for library in sorted(script["LIBRARIES"]):
-                    archive.writestr(f"{base}lib/{abi}/{library}", binaries[abi])
-            for path, content in additional:
-                archive.writestr(path, content)
+            for path, content in (*libraries, *additional):
+                if suffix != "apk" or not path.startswith("lib/") or not path.endswith(".so"):
+                    archive.writestr(path, content)
+                elif zip_alignment is None:
+                    archive.writestr(path, content, compress_type=ZIP_DEFLATED)
+                else:
+                    entry = ZipInfo(path)
+                    payload_without_padding = archive.fp.tell() + 30 + len(path.encode("utf-8"))
+                    padding = (-payload_without_padding - 4) % zip_alignment
+                    entry.extra = struct.pack("<HH", 0xD935, padding) + bytes(padding)
+                    archive.writestr(entry, content)
+                    entry.extra = b""  # Padding belongs only in the local header.
         return package
 
     def test_apk_allows_32_bit_libraries_and_png_used_outside_receipts(self):
@@ -70,6 +79,17 @@ class AndroidReceiptPackageTests(unittest.TestCase):
         with redirect_stdout(StringIO()) as output:
             check_package(package)
         self.assertIn("all packaged 64-bit Android native libraries", output.getvalue())
+        self.assertIn("16 KiB ZIP payload alignment", output.getvalue())
+
+    def test_rejects_4k_apk_zip_payload_alignment_with_16k_elf_alignment(self):
+        package = self.package("apk", zip_alignment=4096)
+        with self.assertRaisesRegex(SystemExit, r"Unaligned APK ZIP payload for lib/arm64-v8a/libjpeg\.so"):
+            check_package(package)
+
+    def test_apk_allows_compressed_native_libraries_with_16k_elf_alignment(self):
+        package = self.package("apk", zip_alignment=None)
+        with redirect_stdout(StringIO()):
+            check_package(package)
 
     def test_rejects_unaligned_third_party_apk_and_aab_libraries(self):
         for suffix, prefix in (("apk", ""), ("aab", "base/"), ("aab", "reporting/")):

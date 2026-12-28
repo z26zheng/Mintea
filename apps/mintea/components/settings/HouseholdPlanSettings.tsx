@@ -17,6 +17,11 @@ const periods = { monthly: 'month', annual: 'year' } as const;
 const sourceNames = { stripe: 'the Mintea billing portal', apple: 'the App Store', google: 'Google Play' } as const;
 const sourcePlatforms = { stripe: 'web', apple: 'ios', google: 'android' } as const;
 const billingDevices = { stripe: 'Mintea on the web', apple: 'Mintea on an iPhone or iPad', google: 'Mintea on Android' } as const;
+const pendingPurchaseChecks = {
+  stripe: 'Check the status of your original Stripe checkout.',
+  apple: 'Check your App Store purchase history.',
+  google: 'Check your Google Play order history.',
+} as const;
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const utcDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 const amount = (cents: number) => usd.format(cents / 100);
@@ -127,7 +132,7 @@ function CheckoutOptions({ offer, checkout, busy, opening }: {
   );
 }
 
-function paidStatus(state: ConnectBillingState, stale: boolean, billingOwner: boolean) {
+function paidStatus(state: ConnectBillingState, stale: boolean, billingOwner: boolean, source: ConnectBillingView['source']) {
   if (state.kind !== 'active' && state.kind !== 'cancelled' && state.kind !== 'grace') return null;
   const term = billingOwner && state.term ? terms[state.term] : null;
   if (stale) return { label: 'Last known plan', detail: term };
@@ -140,8 +145,12 @@ function paidStatus(state: ConnectBillingState, stale: boolean, billingOwner: bo
   }
   const end = dateLabel(state.periodEndsAt);
   if (state.kind === 'cancelled') {
-    const expires = end ? `Access ends ${end} (UTC)` : 'Access through the current period';
-    return { label: 'Renewal canceled', detail: term ? `${term} · ${expires}` : expires };
+    const confirmedCancellation = billingOwner && source === 'stripe';
+    const label = confirmedCancellation ? 'Renewal canceled' : billingOwner ? 'Check renewal status' : 'Current paid period';
+    const coverage = end
+      ? `${confirmedCancellation ? 'Access ends' : 'Paid through'} ${end} (UTC)`
+      : 'Access through the current period';
+    return { label, detail: term ? `${term} · ${coverage}` : coverage };
   }
   return { label: 'Active for your household', detail: term && end ? `${term} · Paid through ${end} (UTC)` : term };
 }
@@ -172,7 +181,7 @@ export function HouseholdPlanView({ billing }: { billing: ConnectBillingView }) 
   const busy = action !== undefined;
   const purchaser = billing.isBillingOwner === true;
   const matchesPlatform = source !== undefined && sourcePlatforms[source] === Platform.OS;
-  const paid = paidStatus(state, stale, purchaser);
+  const paid = paidStatus(state, stale, purchaser, source);
   const offer = state.kind === 'available' && checkout && !stale && matchesPlatform ? state.offer : null;
   const showPlan = Boolean(paid || offer);
   const currentFree = !stale && (state.kind === 'off' || state.kind === 'free' || state.kind === 'available' || state.kind === 'pending' ||
@@ -195,7 +204,7 @@ export function HouseholdPlanView({ billing }: { billing: ConnectBillingView }) 
   const quota = billing.remainingBalanceChecks;
   const showQuota = paid && !stale && (quota === 0 || quota === 1 || billing.balanceStatus !== undefined);
   const renewalCents = billing.renewalAmountCents;
-  const showRenewal = state.kind === 'active' && purchaser && !stale && renewalCents !== undefined &&
+  const showRenewal = state.kind === 'active' && purchaser && source === 'stripe' && !stale && renewalCents !== undefined &&
     Number.isSafeInteger(renewalCents) && renewalCents > 0;
   const missingManagement = paid && purchaser && !stale && matchesPlatform && !canManage;
   const billingPrivacy = paid && !stale && (purchaser && source
@@ -218,7 +227,8 @@ export function HouseholdPlanView({ billing }: { billing: ConnectBillingView }) 
           ? 'Resume your checkout if you haven’t paid. After you return, check plan status.'
           : 'If you already paid, check plan status before trying another purchase.'}</Text> : null}
         {state.kind === 'pending' && purchaser && !stale ? <Text className={body}>
-          If the store closed or a payment is still pending, check your receipt and contact Mintea support. We’ll verify the original payment before another purchase.
+          {source ? pendingPurchaseChecks[source] : 'Check with your original billing provider.'}{' '}
+          If you’re still unsure about the payment, contact Mintea support. Keep any receipt you received.
         </Text> : null}
         {state.kind === 'ended' && canManage ? <Text className={body}>
           Check your billing provider for any pending renewal. You can still manage this subscription here.

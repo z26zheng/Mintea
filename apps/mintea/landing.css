@@ -180,7 +180,7 @@
   font-size: 1rem;
   white-space: nowrap;
 }
-.mintea-landing :is(.mt-account, .mt-actions, .mt-last-copy) .mt-pill {
+.mintea-landing :is(.mt-account, .mt-actions, .mt-last-copy, .mt-plan-summary) .mt-pill {
   max-inline-size: 100%;
   text-align: center;
   white-space: normal;

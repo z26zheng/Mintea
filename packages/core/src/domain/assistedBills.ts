@@ -71,6 +71,7 @@ export function assistedBillStatus(item: AssistedBillCase, now = new Date()) {
   if (item.status === 'ready') return 'Ready for your review';
   if (Date.parse(item.expires_at) <= now.getTime()) return 'Permission expired';
   if (!item.authorized) return 'Permission ended';
+  if (item.service_paused) return 'Concierge desk paused';
   return item.status === 'queued' ? 'In the concierge queue' : 'Assigned to a concierge';
 }
 

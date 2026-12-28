@@ -90,6 +90,8 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'plan', label: 'Plan', detail: 'Goals, debt payoff and cash outlook', icon: 'flag-outline', href: '/(tabs)/plan', keywords: 'planning forecast goals debt cash flow' },
   { id: 'reports', label: 'Reports', detail: 'Income, spending and trends', icon: 'stats-chart-outline', href: '/(tabs)/reports', keywords: 'analytics reports spending breakdown saved report graphs ask mintea question merchants cash flow business rental sankey calendar' },
   { id: 'notifications', label: 'Alerts and notifications', detail: 'Inbox and alert preferences', icon: 'notifications-outline', href: '/(tabs)/notifications', keywords: 'inbox notification emails reminders alert settings unread' },
+  { id: 'alert-preferences', label: 'Alert preferences', detail: 'Set Quiet hours or choose optional alert emails', icon: 'mail-outline',
+    href: { pathname: '/(tabs)/notifications', params: { pane: 'preferences' } }, keywords: 'unsubscribe email reminders', exactMatchOnly: true },
   { id: 'weekly-review', label: 'Weekly review', detail: 'See what changed and what is due', icon: 'list-outline', href: '/review', keywords: 'overview review recap week wrap up recent spending' },
   { id: 'review-transactions', label: 'Review transactions', detail: 'Open activity that needs review', icon: 'file-tray-outline', href: { pathname: '/(tabs)/transactions', params: { review: '1', resetFilters: '1' } }, keywords: 'uncategorized transaction review queue check imports' },
   { id: 'add-account', label: 'Add account manually', detail: 'Open the new account form', icon: 'wallet-outline',
@@ -122,7 +124,9 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
 
   { id: 'appearance', label: 'Appearance', detail: 'Settings → Profile', icon: 'contrast-outline', href: { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'appearance' } }, keywords: 'display dark light mode theme system' },
 
-  { id: 'connect-bank', label: 'Connect a bank', detail: 'Settings → Banks', icon: 'add-circle-outline', href: { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connect' } }, keywords: 'link bank institution plaid add account' },
+  { id: 'connect-bank', label: 'Bank linking availability', detail: 'Settings → Check whether you can start a new Plaid connection',
+    icon: 'add-circle-outline', href: { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connect' } },
+    keywords: 'check connect a bank link bank institution plaid add account', exactAliases: ['connect bank', 'link bank'] },
 
   { id: 'session', label: 'Sign out or switch account',
     detail: 'Review sign-out for this app or browser. Tabs sharing the browser sign-in sign out together.',
@@ -164,7 +168,7 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
     icon: 'help-circle-outline', href: { pathname: '/help', params: { topic: 'unsupported-bank' } }, keywords: '', exactMatchOnly: true },
   { id: 'simplefin-access', label: 'Check SimpleFIN access', detail: 'Review availability or manage saved SimpleFIN access',
     icon: 'link-outline', href: { pathname: '/import', params: { source: 'simplefin' } }, keywords: '', exactMatchOnly: true },
-  { id: 'import', label: 'Import transactions', detail: 'Review a statement file or check SimpleFIN availability',
+  { id: 'import', label: 'Import transactions', detail: 'Review a statement file without linking a bank',
     icon: 'cloud-upload-outline', href: '/import',
     keywords: 'import csv ofx qfx qbo quickbooks quick books web connect camt camt053 camt.053.001.08 camt.053.001.10 iso 20022 xml simplefin simple fin bridge bank feed bank statement bank file upload statement file spreadsheet transactions switch from monarch money rocket rocketmoney mint apple card wallet monthly statement',
     exactAliases: ['t find bank', 'cannot find bank', 'bank not supported', 'unsupported bank', 'bank unavailable',

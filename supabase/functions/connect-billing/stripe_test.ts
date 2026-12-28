@@ -207,6 +207,7 @@ function fixture(cadence: 'monthly' | 'annual' = 'monthly', { taxAmount = 0, bil
   let time = now * 1000;
   let lastInvoice = invoice;
   let sessionList = { has_more: false, data: [checkout] };
+  const continuation = new Map<string, typeof sessionList>();
   const client = {
     webhooks: Stripe.webhooks,
     prices: {
@@ -247,7 +248,7 @@ function fixture(cadence: 'monthly' | 'annual' = 'monthly', { taxAmount = 0, bil
       sessions: {
         list: (input: Stripe.Checkout.SessionListParams) => {
           calls.push(['checkout list', input]);
-          return Promise.resolve(sessionList);
+          return Promise.resolve(input.starting_after ? continuation.get(input.starting_after) ?? sessionList : sessionList);
         },
         retrieve: (id: string) => {
           calls.push(['checkout read', id]);
@@ -355,6 +356,9 @@ function fixture(cadence: 'monthly' | 'annual' = 'monthly', { taxAmount = 0, bil
     },
     setSessionList(data: typeof sessionList.data, hasMore = false) {
       sessionList = { data, has_more: hasMore };
+    },
+    nextPage(after: string, data: typeof sessionList.data, hasMore = false) {
+      continuation.set(after, { data, has_more: hasMore });
     },
     inspect: () => adapter.inspect({ subject, checkoutId, sessionId }),
     reconcile: () => adapter.reconcile({ subject, subscriptionId }),
@@ -592,6 +596,50 @@ Deno.test('recovery never infers non-creation from absent, mismatched, duplicate
     view.setSessionList([...rows], hasMore);
     assert.equal(await view.adapter.recover(input), null);
   }
+  assert.ok(view.calls.every(([name]) => name === 'checkout list'));
+});
+
+Deno.test('recovery finds a paid session after a busy first page and verifies uniqueness through the last page', async () => {
+  const view = fixture();
+  const expiresAt = new Date(view.checkout.expires_at * 1000).toISOString();
+  const input = { subject, checkoutId, cadence: 'monthly', expiresAt } as const;
+  const unrelated = (index: number) => ({
+    ...view.checkout, id: 'cs_live_unrelated_' + index, client_reference_id: otherSubject,
+  });
+  view.setSessionList(Array.from({ length: 100 }, (_, i) => unrelated(i)), true);
+  view.nextPage('cs_live_unrelated_99', [view.checkout], true);
+  view.nextPage(sessionId, [unrelated(100)]);
+  const result = await view.adapter.recover(input);
+  assert.ok(result);
+  assert.equal(event(result.outcome).paidThrough, view.paidThrough);
+  const filter = { created: { gte: view.checkout.created, lt: view.checkout.expires_at }, limit: 100 };
+  assert.deepEqual(view.calls.slice(0, 4), [
+    ['checkout list', filter],
+    ['checkout list', { ...filter, starting_after: 'cs_live_unrelated_99' }],
+    ['checkout list', { ...filter, starting_after: sessionId }],
+    ['checkout read', sessionId],
+  ]);
+  assert.ok(!view.calls.some(([name]) => name === 'checkout create'));
+});
+
+Deno.test('a second match, broken cursor, empty continuation or excessive pages keeps recovery unresolved', async () => {
+  const view = fixture();
+  const expiresAt = new Date(view.checkout.expires_at * 1000).toISOString();
+  const input = { subject, checkoutId, cadence: 'monthly', expiresAt } as const;
+  view.setSessionList([view.checkout], true);
+  for (const rows of [[{ ...view.checkout, id: 'cs_live_duplicate' }], [view.checkout], []]) {
+    view.nextPage(sessionId, rows);
+    assert.equal(await view.adapter.recover(input), null);
+  }
+  view.calls.length = 0;
+  let after = sessionId;
+  for (let i = 0; i < 12; i++) {
+    const id = 'cs_live_other_' + i;
+    view.nextPage(after, [{ ...view.checkout, id, client_reference_id: otherSubject }], true);
+    after = id;
+  }
+  assert.equal(await view.adapter.recover(input), null);
+  assert.ok(view.calls.length > 1 && view.calls.length <= 10);
   assert.ok(view.calls.every(([name]) => name === 'checkout list'));
 });
 

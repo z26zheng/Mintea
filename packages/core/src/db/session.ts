@@ -43,8 +43,8 @@ export const recoverDevicePlanSaving = (client: MinteaClient, accessToken: strin
  * because deleting the Auth user needs the service role, which never exists on
  * a client.
  */
-export const deleteAccount = (client: MinteaClient, accessToken: string, reviewRevision: string, signal?: RequestSignal) =>
-  invokeFunction<DeleteAccountResult>(client, 'delete-account', { confirm: true, reviewRevision }, {
+export const deleteAccount = (client: MinteaClient, accessToken: string, reviewRevision: string, signal?: RequestSignal, receiptToken?: string) =>
+  invokeFunction<DeleteAccountResult>(client, 'delete-account', { confirm: true, reviewRevision, ...(receiptToken ? { receiptToken } : {}) }, {
     Authorization: `Bearer ${accessToken}`,
   }, signal);
 

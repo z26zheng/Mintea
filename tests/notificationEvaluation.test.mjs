@@ -7,7 +7,7 @@ import { resolveMissingConditions } from '../supabase/functions/_shared/notifica
 const now = new Date('2026-12-21T15:00:00Z');
 const scope = { userId: 'viewer', householdId: 'household' };
 
-test('email-only budget and connection topics still refresh, and topics with both switches off are skipped', async () => {
+test('email-only budgets refresh and the server evaluates bank preferences with current bank health', async () => {
   for (const emailEnabled of [true, false]) {
     const calls = [];
     const preference = (kind) => ({ notification_kind: kind, in_app_enabled: false, email_enabled: emailEnabled });
@@ -34,9 +34,9 @@ test('email-only budget and connection topics still refresh, and topics with bot
       rpc(name, args) {
         calls.push(name);
         if (name === 'refresh_budget_notifications') return { single: async () => ({ data: budget, error: null }) };
-        if (name === 'notification_connection_conditions') {
-          assert.deepEqual(args, { p_user_id: scope.userId, p_household_id: scope.householdId, p_as_of: now.toISOString() });
-          return { single: async () => ({ data: { reconnect: true, stale: true, critical: true }, error: null }) };
+        if (name === 'refresh_connection_notifications') {
+          assert.deepEqual(args, { p_user_id: scope.userId, p_household_id: scope.householdId });
+          return { data: { upserted: emailEnabled ? 2 : 0, resolved: emailEnabled ? 0 : 1 }, error: null };
         }
         if (name === 'refresh_weekly_review_notification') return Promise.resolve({ data: 0, error: null });
         assert.fail(`Unexpected RPC: ${name}`);
@@ -47,13 +47,45 @@ test('email-only budget and connection topics still refresh, and topics with bot
     assert.equal(result.month, budget.month);
     assert.equal(result.notificationsUpserted, emailEnabled ? 3 : 0);
     assert.equal(calls.includes('refresh_budget_notifications'), emailEnabled);
-    assert.equal(calls.includes('notification_connection_conditions'), emailEnabled);
-    assert.deepEqual(calls.filter((value) => typeof value === 'object').map(({ notification_key, severity }) => ({
-      notification_key, severity,
-    })), emailEnabled ? [
-      { notification_key: 'condition:connection-reconnect', severity: 'critical' },
-      { notification_key: 'condition:connection-stale', severity: 'warning' },
-    ] : []);
+    assert.equal(result.conditionsResolved, emailEnabled ? 0 : 1);
+    assert.equal(calls.filter(value => value === 'refresh_connection_notifications').length, 1);
+    assert.deepEqual(calls.filter(value => typeof value === 'object'), [], 'no independent worker upserts');
+  }
+});
+
+test('only a confirmed membership lock retries the bank evaluation, with bounded delay and fresh evidence', async () => {
+  for (const [code, contention, expected, successful] of [
+    ['55P03', 1, 2, true], ['55P03', 2, 3, true], ['55P03', 3, 3, false],
+    ['42501', 1, 1, false], ['40001', 1, 1, false], ['', 1, 1, false],
+  ]) {
+    let checks = 0;
+    let budgets = 0;
+    let reminders = 0;
+    const admin = {
+      from(table) {
+        assert.equal(table, 'notification_preferences');
+        const query = { select: () => query, eq: () => query, in: () => ({ data: [] }) };
+        return query;
+      },
+      rpc(name, args) {
+        if (name === 'refresh_budget_notifications') {
+          budgets++;
+          return { single: async () => ({ data: { month: '2026-12-01', upserted: 0, resolved: 0 } }) };
+        }
+        if (name === 'refresh_connection_notifications') {
+          assert.deepEqual(args, { p_household_id: scope.householdId, p_user_id: scope.userId });
+          checks++;
+          return checks <= contention ? { error: { code } } : { data: { upserted: 2, resolved: 1 } };
+        }
+        assert.equal(name, 'refresh_weekly_review_notification');
+        reminders++;
+        return { data: 0 };
+      },
+    };
+    const pending = refreshNotificationConditions({ admin, ...scope }, now);
+    if (successful) assert.equal((await pending).notificationsUpserted, 2);
+    else await assert.rejects(pending, /Could not refresh connection alerts/);
+    assert.deepEqual({ checks, budgets, reminders }, { checks: expected, budgets: 1, reminders: successful ? 1 : 0 });
   }
 });
 

@@ -82,7 +82,7 @@ A longer outage can hide the account at the next access check.
 The Android manifest declares camera hardware and autofocus optional.
 Check the merged manifest and Play device catalog before publication.
 Keep the system picker and manual entry available on devices without
-a camera. [Store build checks](STORE_BUILDS.md#verify-before-upload)
+a camera. [Store build checks](STORE_BUILDS.md#verify-before-uploading)
 
 The updated clients use two-slash redirects for signup, confirmation
 resend and both password reset flows. On December 26, the three
@@ -99,11 +99,14 @@ public client key each appeared once after reloading. The public values
 passed the local target checks. Signing and distribution remain separate.
 No store package was uploaded during setup. Apple showed a processing
 notice after submission. Its dashboard later offered enrollment again.
-Verify the original application before resubmitting. Google
+Developer Support acknowledged an inquiry about the original enrollment.
+Follow that case before resubmitting. Google
 received the organization certificate and saved the Trader declaration.
 Play Console confirmed [website ownership](STORE_SUBMISSION.md#verify-the-organization-website).
-Google is reviewing the representative's identity. Phone verification
-and app creation were still locked at the latest check.
+On December 28 UTC the identity review message cleared after a reload.
+Play showed **Verify your phone numbers** as the remaining setup item.
+Verify the contact and public developer phone entries, then confirm
+whether the console permits app creation.
 
 The development candidate includes Apple Card and other CSV files, OFX,
 QFX, QBO and CAMT.053 statement pickers, private Credit center scores and review dates, and
@@ -877,7 +880,11 @@ when changing SDK dependencies.
    custom scheme and the intended callback, reset and email change paths.
    Verify the approved public web domain, invitation links, SMTP, templates
    and expiry on the intended hosted project.
-3. **Plaid.** Confirm each household is in Sandbox before Link. Register
+3. **Bank access.** Test [Free review](STORE_SUBMISSION.md#free-review-on-both-platforms)
+   without starting Link. Confirm manual setup, statement review,
+   duplicate checks and exports remain available while new enrollment is off.
+   For distributed bank recovery or later enrollment, use a separate
+   household confirmed as Sandbox before Link. Register
    `com.mintea.app` for Android. Register the dedicated iOS `/link/ios`
    return path. The optional build setting generates the Associated
    Domain and website association for that path. Verify both against the
@@ -896,6 +903,10 @@ when changing SDK dependencies.
 5. **Distribution.** Verify live support, privacy and account deletion URLs,
    publisher contact, permissions, screenshots and accessibility. Complete
    Apple privacy details and Google Play Data safety for each signed build.
+   Compare the app-root privacy manifest and SDK declarations with the
+   Xcode archive privacy report. On Android verify both the bundle's
+   alignment policy and 16 KiB native library offsets in Play-generated
+   APKs. Check the installed OCR reader on a supported device.
    Use authorized synthetic review records. [Store builds](STORE_BUILDS.md) · [Store submission](STORE_SUBMISSION.md)
 
 ## References

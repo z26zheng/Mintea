@@ -380,7 +380,7 @@ test('Settings returns to the previous tab and scopes retained drafts to the ver
   render();
   assert.equal(buttons.has('Review 1 draft'), false);
   assert.equal(panels.profile.hasDrafts, false);
-  for (const platform of ['web', 'ios', 'android']) {
+  for (const platform of ['ios', 'web', 'android']) {
     modules['react-native'].Platform.OS = platform;
     const tabsScreen = TabsLayout().props.children.type().props.children;
     tabs = TabRouter(tabsScreen.props);
@@ -393,6 +393,25 @@ test('Settings returns to the previous tab and scopes retained drafts to the ver
     const priorDepth = tabState.history.length;
     open('settings', profileIdentityHref.params);
     assert.match(render(), /^Back to Reports<section>Settings/);
+    // Both iOS deletion-review shortcuts push the existing bank destination
+    // with a return marker. Consuming the task must leave that marker intact.
+    for (const [extra, expected] of [
+      [{ fromDeletionReview: '1' }, platform === 'ios' ? 'connections' : null],
+      [{ fromDeletionReview: ['1', '1'] }, null],
+      [{ fromDeletionReview: '0' }, null],
+      [{ fromDeletionReview: '1', accountId: 'unrelated' }, null],
+      [{ accountId: '' }, null],
+      [{ fromDeletionReview: undefined, accountId: undefined }, 'connections'],
+      [{}, 'connections'],
+    ]) {
+      Object.assign(params, { section: 'banks', task: 'connections' }, extra);
+      renderWithEffects();
+      render();
+      assert.equal(panels.banks.topic, expected, platform + ' bank destination ' + JSON.stringify(extra));
+      assert.deepEqual(params, { section: 'banks', task: undefined, ...extra });
+      for (const key of Object.keys(extra)) delete params[key];
+      panels.banks.onTopic(null);
+    }
     // An explicit Profile shortcut reveals the account once. A subpage
     // taking focus, then returning with Back, must leave the panel alone.
     for (let visit = 0; visit < 2; visit++) {

@@ -4,7 +4,8 @@ A household can enter a property value manually. Optional estimates send
 an address and any provided property details to RentCast. Before launch,
 verify the right to share these details, permitted use, retention, billing
 period, included requests, retry pricing and production quota. Address
-search through Photon or the US Census is a separate service.
+search through Photon or the US Census is a separate service. Monthly
+estimates require a [versioned consent receipt](PROPERTY_ESTIMATE_CONSENT.md).
 
 ## Two controls
 

@@ -16,6 +16,7 @@ export type Claim = {
   connectionId: string | null;
   acceptedAt: string | null;
   expiresAt: string;
+  challengeUntil?: string;
   leasedUntil: string;
   remoteCreation?: 'possible' | 'known' | 'none';
 };
@@ -96,7 +97,8 @@ function scoreFactors(value: unknown) {
 function requestedReports(data: Fields, task: Claim) {
   requireData(
     (task.bureau === 'TransUnion' || task.bureau === 'Equifax') &&
-      data.userId === task.providerUser && data.extUserId === task.id,
+      data.userId === task.providerUser && data.extUserId === task.id &&
+      (data.connectionId == null || data.connectionId === task.connectionId),
   );
   const reports = data.creditReports ?? [];
   requireData(Array.isArray(reports));
@@ -248,8 +250,10 @@ export function spinwheelSandbox({ apiKey, phone, reviewKey, reviewSession, requ
     // Edge authorization and release. Bound all three provider calls together.
     const download = action === 'pdf' ? AbortSignal.timeout(24_000) : null;
     async function send(path: string, method = 'GET', body?: Fields, pdf = false) {
+      const moment = now();
       requireData(
-        now() < Date.parse(task.leasedUntil) && (action === 'revoke' || now() < Date.parse(task.expiresAt)),
+        moment < Date.parse(task.leasedUntil) && (action === 'revoke' || moment < Date.parse(task.expiresAt)) &&
+          (action !== 'verify' || moment < Date.parse(task.challengeUntil ?? '')),
       );
       if (action === 'connect') connectDispatched = true;
       return await request(origin + path, {
@@ -338,7 +342,9 @@ export function spinwheelSandbox({ apiKey, phone, reviewKey, reviewSession, requ
             data.connectionStatus === 'IN_PROGRESS',
         );
         const until = fields(data.sms).codeExpiresAt;
-        requireData(typeof until === 'number' && Number.isSafeInteger(until) && until > now());
+        // An elapsed challenge still proves which identity must be removed.
+        // The database closes access while retaining the provider mapping.
+        requireData(typeof until === 'number' && Number.isSafeInteger(until));
         return {
           connection: {
             providerUser: data.userId,

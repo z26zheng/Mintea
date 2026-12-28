@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { acceptsNotice, storeNotice, storeVerifier } from './revenuecat.ts';
+import { persistEvent } from './repository.ts';
 import { evidenceArguments, type Cadence, type Store } from './verified.ts';
 
 const subject = '11111111-1111-4111-8111-111111111111';
@@ -403,6 +404,87 @@ Deno.test('losing access alone cannot permit a second store purchase', async () 
     const evidence = await worker.verifier.verify(subject, 'apple');
     assert.ok(evidence);
     assert.equal(evidenceArguments(evidence).p_provider_closed, closed);
+  }
+});
+
+Deno.test('a later expiry cannot release the household while another store purchase may still charge', async () => {
+  for (const source of ['apple', 'google'] as const) {
+    const ended = { status: 'expired', gives_access: false, auto_renewal_status: 'will_not_renew' };
+    const latest = subscription(source, 'monthly', ended);
+    for (const [other, closed] of [
+      [{ status: 'incomplete', pending_payment: true }, false],
+      [{ status: 'paused' }, false],
+      [{ status: 'in_billing_retry' }, false],
+      [{ auto_renewal_status: 'will_renew' }, false],
+      [{}, true],
+    ] as const) {
+      const earlier = subscription(source, 'annual', {
+        ...ended, id: 'sub_fixture_earlier', starts_at: start - 365 * DAY, current_period_starts_at: start - 365 * DAY,
+        current_period_ends_at: start, store_subscription_identifier: 'fixture_earlier_transaction', ...other,
+      });
+      for (const rows of [[earlier, latest], [latest, earlier]]) {
+        const worker = fixture({ subscriptions: list(rows), now: end + DAY });
+        const evidence = await worker.verifier.verify(subject, source);
+        assert.ok(evidence);
+        assert.equal(evidence.status, 'lapsed');
+        assert.equal(evidenceArguments(evidence).p_provider_closed, closed);
+      }
+    }
+  }
+});
+
+Deno.test('an expired scheduled predecessor only clears after a verified retirement on the same purchase', async () => {
+  for (const source of ['apple', 'google'] as const) {
+    const ended = { status: 'expired', gives_access: false, auto_renewal_status: 'will_not_renew' };
+    const current = subscription(source, 'monthly', ended);
+    const previous = subscription(source, 'annual', {
+      ...ended, id: 'sub_fixture_switched', starts_at: start - 365 * DAY, current_period_starts_at: start - 365 * DAY,
+      current_period_ends_at: start, auto_renewal_status: 'will_change_product',
+      store_subscription_identifier: 'fixture_switched',
+    });
+    const verify = (other: typeof previous) => fixture({
+      subscriptions: list([current, other]), now: end + DAY,
+    }).verifier.verify(subject, source);
+    const expired = await verify(previous);
+    assert.ok(expired);
+    assert.equal(evidenceArguments(expired).p_provider_closed, false);
+    for (const retired of [false, true]) {
+      const calls: string[] = [];
+      await persistEvent({
+        async one() { throw new Error('Unexpected read'); },
+        async check(name, args) {
+          calls.push(name);
+          if (name === 'connect_store_retirements_confirmed') {
+            assert.deepEqual(args, { p_billing_subject: subject, p_source: source, p_app: store[source].app,
+              p_lineage: subscriptionId, p_predecessors: ['sub_fixture_switched'] });
+            return retired;
+          }
+          assert.deepEqual(args, { ...evidenceArguments(expired), p_provider_closed: retired });
+          return true;
+        },
+      }, expired);
+      assert.deepEqual(calls, ['connect_store_retirements_confirmed', 'apply_verified_connect_event']);
+    }
+    for (const alteration of [{ pending_payment: true }, { current_period_ends_at: start + 1 }, { id: subscriptionId }]) {
+      const held = await verify({ ...previous, ...alteration });
+      assert.ok(held);
+      assert.equal(held.checkRetiredLineages, undefined);
+      assert.equal(evidenceArguments(held).p_provider_closed, false);
+    }
+  }
+});
+
+Deno.test('a duplicated store transaction or a newer conflicting purchase cannot establish a current paid term', async () => {
+  for (const source of ['apple', 'google'] as const) {
+    for (const extra of [
+      { revenue_in_local_currency: { currency: 'USD', gross: 0 } },
+      { id: 'fixture_competing_transaction', purchased_at: start + DAY },
+      { id: 'fixture_competing_transaction', purchased_at: start },
+    ]) {
+      const worker = fixture({ subscriptions: list([subscription(source)]),
+        transactions: list([transaction(source), transaction(source, 'monthly', extra)]) });
+      await assert.rejects(worker.verifier.verify(subject, source), /verify the store record/);
+    }
   }
 });
 

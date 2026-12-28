@@ -20,8 +20,9 @@ They do not demonstrate authorization to sell or successful store settlement.
    the exact production bank products, signed Link results, billable starts,
    removal process, affected institutions and [inventory](BANK_COST_RECONCILIATION.md).
    Record approvals privately. Keep the free service funded independently.
-2. Apply the ordered migrations through at least `20261228060000` on the
-   intended release. Deploy the complete matching worker set, including
+2. Apply the ordered migrations through at least `20261228062000` on the
+   intended release. The store retirement check follows the credit login
+   migration `20261228061000`. Deploy the complete matching worker set, including
    `connect-billing`, `connect-billing-webhook` and `connect-balance`. Verify
    the backend revision, schema, authenticated reads and rejection of
    unauthorized calls. A webhook needs the provider's authentication.
@@ -50,6 +51,14 @@ Use a dedicated Stripe account configuration and the approved web origin
 [https://mintea-ai.app](https://mintea-ai.app). Stripe returns to
 `/settings?section=profile&task=household-plan` for payment, cancellation
 and portal exit. The return URL cannot grant access.
+
+If the checkout creation reply was lost, a plan check searches only the
+original one-hour issuance window. It reads up to five pages of 100
+sessions and fetches the one exact match again. A duplicate, missing page,
+broken cursor or unfinished search keeps the reservation open. Check the
+merchant records privately before resolving that hold. A retry of the
+original creation uses the same checkout ID and Stripe idempotency key.
+During a sales pause, verification remains available and new handoffs stop.
 
 | Setting | Required evidence |
 |---|---|
@@ -120,7 +129,21 @@ and subscription management on signed test installs.
   a signal to check. An alias, test transaction or store transfer cannot be
   used to claim another household's subscription.
 
+An expired subscription does not clear the household for another purchase
+if a different matching subscription is pending, paused or retrying. Check
+all outstanding orders with that store. A duplicate transaction or a newer
+purchase in the transaction history can indicate an inconsistent provider
+read. Retry verification after the records agree. Do not retry payment.
+
 ### Scheduled store changes
+
+Show the payer the verified current term and paid-through date. A store
+can have a different next term, a pause or a price awaiting consent.
+Direct the payer to Apple or Google Play to check renewal details. Never
+quote the old term as the next store charge or infer cancellation from an
+ambiguous store state. For Stripe, check the plan price and the confirmed
+cancellation date separately. Other household members see coverage
+without the payment source, payer or price.
 
 A new period on the same store subscription must be full price and
 non-overlapping. A different RevenueCat subscription ID requires a previously
@@ -129,6 +152,15 @@ the exact change of cadence at the old period boundary and one unambiguous
 predecessor. Verify both periods and check for any overlap with grace.
 Mintea keeps the original checkout, retires the old subscription identifier
 and waits for the store before allowing another purchase or retiring a bank.
+
+When the replacement ends, RevenueCat may still list an expired
+`will_change_product` predecessor. The billing worker checks every such
+identifier against Mintea's recorded retirements for the same original
+checkout, payer, app, store and current subscription. The service-only
+`connect_store_retirements_confirmed` read cannot close a subscription.
+An unrecorded switch, overlap or pending charge keeps the hold in place.
+Retry the provider check after reconciling any missing transition. Never
+close a purchase based solely on consecutive dates.
 
 Check plan status to retry a missed successor notification. Escalate
 unobserved, same-cadence replacement, prorated or ambiguous changes for
@@ -145,6 +177,81 @@ For an Apple `REFUND_REVERSED` notice, verify a later authenticated event
 for the identical refunded transaction and a fresh, current paid term.
 Reconcile missing original evidence or any competing purchase before
 changing coverage. Preserve the original refund on stale or ambiguous signals.
+
+## Reconcile collections and payouts
+
+**All three channels remain closed.** The local rehearsals exercise
+Mintea's code with fictional provider responses. No provider sandbox,
+signed purchase or live deposit is established by those tests. Each
+channel needs its own evidence.
+
+Include the [required notice review](FINANCIAL_NOTICES.md#connect-receipt-reconciliation)
+for every seller. Run `--check-with-notices` to compare the original payer,
+payment, sale or refund entry and single delivery receipt. A balanced
+payout alone leaves customer communication unverified.
+
+| Channel | Before commissioning | Before inviting paying households |
+|---|---|---|
+| Web | Verify Stripe merchant and payout eligibility, tax registration, both prices, card-only checkout and cancellation portal. Rehearse signed notifications, support, renewal, lapse, refund and dispute recovery in a separate test environment. | Match captured cards to paid invoices, balance transactions, fees, refunds, tax liability and the bank payout. Confirm the live endpoint and management path. |
+| iOS | Verify publisher enrollment, paid agreements, banking, tax forms, approved products and RevenueCat mapping. On a signed build test Ask to Buy, Restore, store management, refunds and reversals. | Match Apple order receipts and renewed terms to App Store financial reports, commission, withholding, adjustments and deposits. Verify production notifications. |
+| Android | Verify organization review, payments profile, banking, tax forms, subscriptions, base plans and RevenueCat mapping. Test pending approvals, Restore, grace, pause and refund on a signed Play build. | Match Play orders and renewals to earnings, reversals, service fees, taxes and payouts received. Verify production notifications. |
+
+Keep receipts, approved operator sign-off and the mapping between real
+references and anonymous numbers in restricted storage. A provider
+dashboard or RevenueCat entitlement alone cannot prove cash was received.
+Verify a complete sample for **one channel, one merchant and one evidence
+stage** at a time. Use Node 22 outside shared folders and CI. The example
+contains synthetic values only and intentionally returns a hold.
+
+```sh
+node --experimental-strip-types scripts/connect-settlement.mjs --example
+node --experimental-strip-types scripts/connect-settlement.mjs --check < private-sample.json
+```
+
+1. Set `channel` to `stripe`, `apple` or `google`, `currency` to `USD`, and
+   `stage` to `fixture`, `sandbox`, `signed-test` or `live` from the original
+   evidence. Use an inclusive UTC `asOf` date. Copy the independent counts
+   of sales, successful refunds and payouts from the provider statement.
+   Include each complete related batch, even for a later refund.
+2. Use positive local integer references for every invoice or store order,
+   charge, balance entry and payout. Use a consistent mapping across files.
+   Never supply raw identifiers, account details or free text. Match each
+   verified Mintea paid term to its original invoice or receipt. Record its
+   cadence, base price, tax charged and cumulative successful refunds in
+   `invoices`. A renewal has its own invoice and charge.
+3. Copy each provider sale and refund to `entries` in whole USD cents.
+   Use positive gross amounts including tax. For each refund, record the
+   original charge and a unique `adjustment` alias for the seller's exact
+   successful refund. Copy `customerTaxCents` from the seller refund record.
+   It includes all customer tax returned, including any share funded by
+   the merchant. Use zero when the source confirms no tax was refunded.
+   Use null while either seller fact is unverified. Older sample rows
+   without these fields also hold until the evidence is supplied.
+   Fees are costs, with negative values for fee credits. `withheldTaxCents`
+   is tax retained by the provider on a sale or returned from that
+   withholding on a refund, expressed as a positive amount or zero. Tax
+   retained by Mintea for later remittance stays in cash. Compare signed
+   net proceeds with gross less withheld tax, reversing that difference
+   on refunds, then subtracting fees.
+4. Independently copy each payout's sales gross, refunds, signed fees,
+   signed net tax withheld and net proceeds into `payouts`. Enter the
+   corresponding signed bank posting in `deposits`. Assign a separate
+   `posting` number per bank statement entry, independently of payout IDs.
+   A refund with residual withholding exceeding the unrefunded amount
+   needs separate tax review. Use UTC dates. This
+   check supports exact identification of one posting per payout. Hold
+   unallocated store aggregates, disputes, reserves, currency conversions,
+   batched deposits without a verified split and other adjustments for
+   separate review. Never invent order links to balance a report.
+
+Exit 2 indicates invalid input. Exit 1 lists missing evidence or discrepancies.
+Exit 0 means the supplied live sample matches arithmetically. Review any
+`untested` scenarios separately, including an absent cadence or refund.
+The tool cannot authenticate documents, detect an omitted batch when the
+independent counts are also wrong, certify tax compliance or enable sales.
+Keep commissioning separately authorized. Never create a charge just to
+make this check pass. Keep the [renewal funding review](CONNECT_RENEWALS.md)
+and [closed-month accounting](PRICING_ACTUALS.md) separate.
 
 ## Approve the first cohort
 
@@ -315,6 +422,9 @@ MINTEA_LOCAL_CONNECT_BILLING_WORKERS=1 MINTEA_LOCAL_CONNECT_BALANCE_WORKER=1 \
   tests/connectBalanceLocal.test.mjs tests/paidPlaidConnectLocal.test.mjs \
   tests/paidPlaidAutomationLocal.test.mjs tests/connectStripeTermsLocal.test.mjs \
   tests/connectStoreTermsLocal.test.mjs
+MINTEA_LOCAL_LEDGER_QA=1 node --experimental-strip-types --test \
+  --test-name-pattern='competing PostgREST requests cannot reserve the same Connect seat' \
+  tests/connectPilotSeats.test.mjs
 ```
 
 Repeat with isolated provider test systems and approved signed builds.

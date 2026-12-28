@@ -6,6 +6,12 @@ provider window rollover. Run sooner if a known charge or window cutoff falls
 inside the operator lead time. A sales pause leaves existing provider
 subscriptions and pending approvals in the review.
 
+Before counting receipts as available cash, [match provider transactions
+to bank deposits](CONNECT_BILLING.md#reconcile-collections-and-payouts).
+Unsettled proceeds and missing or disputed payouts stay outside available
+cash. Record outstanding obligations, including refunds and taxes retained
+for remittance. Recheck funding after an adjustment.
+
 ## Capture and check
 
 1. In the intended project's owner SQL console, run the SQL from
@@ -76,7 +82,7 @@ subscriptions and pending approvals in the review.
 | `reference`, `reviewedAt` | Opaque identifier for the signed-off private reconciliation of provider accounts, bank inventory, contracts and cash. Verify Stripe, App Store and Play at the storefront, including pending purchases, off-ledger discrepancies, refunds, delayed events and cancellations. Use a review less than 24 hours old. |
 | `reviewedNativeAuthorizations`, `reviewedStripeAuthorizations` | Independently reconcile every unresolved Apple and Play authorization and each Stripe authorization, respectively. Check for missed transactions, session creation failures and expired handoffs. Reconcile the totals to `nativeAuthorizations` and `stripeAuthorizations`. Count pending subscriptions with no verified paid term once. |
 | `billableUtcBuckets` | Largest number of UTC quota months touched by one provider invoice through the runway, from one to three. Check upcoming cycles. The cost floor uses the highest of this count, the initial approval and observed windows. A lower declaration than the live window prevents approval. |
-| `operatorLeadDays` | Whole days needed to secure funding, roll a provider window, or carry out a storefront-specific wind-down. Include support and customer notice lead time. |
+| `operatorLeadDays` | Whole days needed to secure funding, roll a provider window, or carry out a storefront-specific wind-down. Include support and the approved [customer notice lead time](FINANCIAL_NOTICES.md). |
 | `providerCommittedThrough`, `providerItemsBudgeted` | Latest date through which provider contract and operational capacity have been secured, and the reconciled maximum existing or held billable Item exposure included in that budget. Count saved Items, pending removals, unresolved exchanges, live Link holds and external invoice evidence. Fund maximum new Items and repair costs for the covered cohort. |
 | `balanceAttemptsBudgetedPerUtcMonth` | Number of billable Plaid balance attempts funded in each UTC quota month. Budget at least the enabled service cap and recorded reservations, including failed or still-in-flight attempts. Fund every UTC quota month that overlaps a provider invoice, with any outside-project requests documented in the cash forecast. |
 | `commitmentsBudgeted`, `cashBudgetThrough` | Number of commitments included in the signed-off cost forecast and the last date it funds. Cover the whole reported runway, including the projected next renewal term and lead time. Budget potential checkout capacity still open under reviewed policy. |

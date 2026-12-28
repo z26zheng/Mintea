@@ -156,11 +156,89 @@ test('notification actions refuse to write into a new household after their orig
   await assert.rejects(result.dismissNotification(client, key, now, oldScope), /workspace changed/);
   await assert.rejects(result.dismissNotificationEvent(client, key, now, oldScope), /workspace changed/);
   assert.deepEqual(writes, []);
-  await result.markNotificationRead(client, key, now, { userId: reader.id, householdId: reader.household_id });
+  await result.markNotificationRead(client, key, now, { userId: reader.id, householdId: reader.household_id }, 'warning');
   assert.deepEqual(writes, [['notification_states', {
     user_id: reader.id, household_id: reader.household_id, notification_key: key,
     read_at: now.toISOString(), dismissed_until: null, dismissed_at: null,
   }]]);
+});
+
+test('only current connection keys send displayed severity to the scoped read RPC', async () => {
+  const owner = { id: 'owner', household_id: 'home' };
+  const scope = { userId: owner.id, householdId: owner.household_id };
+  const requests = [];
+  const store = {};
+  const client = {
+    from() { assert.fail('A severity-bound read must not fall back to a direct write'); },
+    async rpc(name, args) {
+      requests.push([name, args]);
+      if (args.p_severity === 'critical') return { data: null, error: { code: '40001' } };
+      return { data: { read_at: '2026-12-22T18:00:00Z' } };
+    },
+  };
+  new Function('require', 'exports', notificationStore)(() => ({}), store);
+  assert.deepEqual(await store.markNotificationRead(client, 'condition:connection-stale', undefined, scope, 'warning'),
+    { read_at: '2026-12-22T18:00:00Z' });
+  await assert.rejects(store.markNotificationRead(client, 'condition:connection-reconnect', undefined, scope, 'critical'),
+    /Could not confirm this bank alert/);
+  await assert.rejects(store.markNotificationRead(client, 'condition:connection-stale', undefined, undefined, 'warning'),
+    /workspace changed/);
+  assert.deepEqual(requests, [
+    ['mark_connection_notification_read', {
+      p_user_id: owner.id, p_household_id: owner.household_id, p_key: 'condition:connection-stale', p_severity: 'warning',
+    }],
+    ['mark_connection_notification_read', {
+      p_user_id: owner.id, p_household_id: owner.household_id, p_key: 'condition:connection-reconnect', p_severity: 'critical',
+    }],
+  ]);
+});
+
+test('a live critical reconnect does not inherit a read of its earlier warning', async () => {
+  const owner = { id: 'owner', household_id: 'home' };
+  const now = new Date('2026-12-22T18:00:00Z');
+  const read = { household_id: owner.household_id, notification_key: 'condition:connection-reconnect',
+    read_at: now.toISOString(), connection_read_severity: 'warning' };
+  const items = [{ id: 'bank', owner_user_id: owner.id, household_id: owner.household_id, status: 'login_required' }];
+  const tables = {
+    notification_preferences: [{ notification_kind: 'duplicate-accounts', in_app_enabled: false }],
+    notification_states: [read], notifications: [],
+  };
+  const client = {
+    from(table) {
+      const query = { select: () => query, eq: () => query, is: () => query, order: () => query,
+        then: (resolve) => resolve({ data: tables[table] }) };
+      return query;
+    },
+    async rpc(name) {
+      assert.equal(name, 'current_account_alert_details');
+      return { data: [] };
+    },
+  };
+  const modules = {
+    './session': { fetchProfile: async () => owner },
+    './client': { unwrap: ({ data }) => data },
+    './accounts': { fetchPlaidItems: async () => items },
+    '../domain/notifications': notificationDomain,
+    '../domain/connectionHealth': { assessConnection },
+  };
+  const store = {};
+  new Function('require', 'exports', notificationStore)((module) => modules[module] ?? {}, store);
+  const alerts = () => store.fetchInAppNotifications(client, now);
+
+  const [escalated] = await alerts();
+  assert.equal(escalated.severity, 'critical');
+  assert.equal(escalated.isUnread, true);
+  assert.equal(escalated.readAt, null);
+
+  items[0].status = 'pending_expiration';
+  assert.equal((await alerts())[0].isUnread, false);
+  items[0].status = 'login_required';
+  for (const connection_read_severity of ['critical', null]) {
+    tables.notification_states = [{ ...read, connection_read_severity }];
+    assert.equal((await alerts())[0].isUnread, false);
+  }
+  tables.notification_states = [{ ...read, dismissed_until: '2026-12-23T18:00:00Z' }];
+  assert.deepEqual(await alerts(), []);
 });
 
 const route = new URL('../apps/mintea/app/(tabs)/notifications.tsx', import.meta.url);
@@ -214,16 +292,18 @@ function inboxScreen(initialNotices) {
       });
     },
   };
-  function write(action, key, scope) {
+  function write(action, key, scope, severity) {
     const deferred = Promise.withResolvers();
-    writes.push({ action, key, scope, ...deferred });
+    writes.push({ action, key, scope, severity, ...deferred });
     return deferred.promise;
   }
   const modules = {
     react,
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { ...els('Text', 'View'), AppState: { addEventListener: () => ({ remove() {} }) } },
+    'react-native': { ...els('Text', 'View'), Platform: { OS: 'ios' }, useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
+      AppState: { addEventListener: () => ({ remove() {} }) } },
     'expo-router': {
+      useLocalSearchParams: () => ({}),
       useRouter: () => ({ push: (href) => destinations.push(href) }),
       useNavigation: () => ({ isFocused: () => true }),
       useFocusEffect: (effect) => react.useLayoutEffect(effect, [effect]),
@@ -246,7 +326,7 @@ function inboxScreen(initialNotices) {
       isBudgetReminderKind, parseBudgetReminderTarget, queryKeys, toIsoDateInTimeZone() {},
       notificationsQuery: () => ({ queryKey: queryKeys.notifications }),
       profileQuery: () => ({ queryKey: queryKeys.profile }),
-      markNotificationRead: (_client, key, _now, scope) => write('read', key, scope),
+      markNotificationRead: (_client, key, _now, scope, severity) => write('read', key, scope, severity),
       markNotificationUnread: (_client, key, scope) => write('unread', key, scope),
       dismissNotification: (_client, key, _now, scope) => write('snooze', key, scope),
       dismissNotificationEvent: (_client, key, _now, scope) => write('dismiss', key, scope),
@@ -314,6 +394,70 @@ const transactionAlert = notice('debit', 'large-transaction', 'info', { class: '
 const otherAlert = notice('connection', 'connection-health', 'critical', { href: '/connections' });
 const billTarget = { planId: 'phone', nominalDate: '2026-12-24', date: '2026-12-24' };
 const billAlert = notice('phone', 'bill-due', 'warning', { billTarget });
+
+test('Open and Mark read use exact connection severity and leave newer alerts unchanged on late replies', async () => {
+  const key = 'condition:connection-reconnect';
+  const warning = notice(key, 'connection-health', 'warning', { href: '/connections' });
+  const critical = { ...warning, severity: 'critical' };
+  const stale = notice('condition:connection-stale', 'connection-health', 'warning', { href: '/connections' });
+  const ui = inboxScreen([warning, stale]);
+  ui.render();
+  await settle();
+  ui.render().card(key).onOpen(warning);
+  await settle();
+  assert.equal(ui.writes[0].severity, 'warning');
+  ui.replaceNotices([critical, stale]);
+  ui.writes[0].resolve({ read_at: readAt });
+  await settle();
+  assert.deepEqual(ui.data(), [critical, stale]);
+  assert.deepEqual(ui.destinations, []);
+  assert.deepEqual(ui.refreshes.at(-1), { queryKey: ['notifications'], exact: true });
+
+  ui.render().card(key).onToggleRead(critical);
+  await settle();
+  assert.equal(ui.writes[1].severity, 'critical');
+  ui.writes[1].reject(new Error('Could not confirm this bank alert'));
+  await settle();
+  assert.equal(ui.render().error, 'Could not confirm this bank alert');
+  assert.equal(ui.data()[0].isUnread, true);
+  assert.equal(ui.refreshes.length, 3);
+
+  ui.render().card(stale.key).onToggleRead(stale);
+  await settle();
+  assert.equal(ui.writes[2].severity, 'warning');
+  ui.writes[2].resolve({ read_at: readAt });
+  await settle();
+  const readStale = ui.render().card(stale.key);
+  assert.equal(readStale.notification.isUnread, false);
+  readStale.onOpen(readStale.notification);
+  await settle();
+  assert.equal(ui.writes[3].severity, 'warning');
+  ui.writes[3].resolve({ read_at: readAt });
+  await settle();
+  assert.deepEqual(ui.destinations, ['/connections']);
+});
+
+test('active Family events open Family and use their own read state while resolved events stay hidden', async () => {
+  const access = notice('event:family-access:change', 'family-access', 'warning', { class: 'event', href: '/family', resolvedAt: null });
+  const sharing = notice('event:family-sharing:change', 'family-sharing', 'info', { class: 'event', href: '/family', resolvedAt: null });
+  const resolved = { ...access, key: 'event:family-access:old', resolvedAt: readAt };
+  const ui = inboxScreen([sharing, access, resolved]);
+  ui.render();
+  await settle();
+
+  assert.equal(ui.render().card(resolved.key), undefined);
+  for (const event of [access, sharing]) {
+    ui.render().card(event.key).onOpen(event);
+    await settle();
+    const write = ui.writes.at(-1);
+    assert.deepEqual([write.action, write.key], ['read', event.key]);
+    write.resolve({ read_at: readAt });
+    await settle();
+    assert.equal(ui.render().card(event.key).notification.isUnread, false);
+  }
+  assert.equal(ui.writes.length, 2);
+  assert.deepEqual(ui.destinations, ['/family', '/family']);
+});
 
 test('opening an unread alert waits only for its write and disables only that card', async () => {
   const ui = inboxScreen([transactionAlert, otherAlert]);

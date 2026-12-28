@@ -105,7 +105,8 @@ export async function billingAction(req: Request, service: Service): Promise<Res
         (open.stripe_session || Date.parse(open.expires_at) > Date.now() + 31 * 60_000)),
       ...(available && native && account ? { subject: account.billing_subject } : {}),
       ...(available ? { prices: { ...prices, currency: 'USD' } } : {}),
-      ...(payer && plan.status === 'active' && plan.coverage_ends_at && plan.cadence
+      // Store cadence describes paid coverage. The store shows the next charge.
+      ...(origin === 'stripe' && plan.status === 'active' && plan.coverage_ends_at && plan.cadence
         ? { renewalAmountCents: prices[plan.cadence] } : {}),
       ...(quota ? { balanceStatus: quota.status === 'available' || quota.status === 'used' || quota.status === 'in_progress'
         ? quota.status : 'unavailable', balanceResetAt: canonicalTime(quota.resets_at) } : {}),

@@ -36,6 +36,7 @@ export interface StripeAdapter {
 const returnUrl = 'https://mintea-ai.app/settings?section=profile&task=household-plan';
 const webhookToleranceSeconds = 300;
 const checkoutLifetimeSeconds = 60 * 60;
+const recoveryPageLimit = 5;
 
 function hostedUrl(value: string | null, origin: string, path: string, exact = false) {
   let url: URL;
@@ -337,12 +338,31 @@ export function stripeAdapter(get: (name: string) => string | undefined, deps: {
       }
       // Stripe does not read by idempotency key. Search only the original DB
       // issuance window, and never infer non-creation from an absent record.
-      const listed = await client.checkout.sessions.list({ created, limit: 100 });
-      const candidates = listed.data.filter(matches);
-      if (listed.has_more !== false || candidates.length !== 1) return null;
-      const session = await client.checkout.sessions.retrieve(candidates[0].id);
-      if (session.id !== candidates[0].id || !matches(session)) return null;
-      return { sessionId: session.id, outcome: await checkoutOutcome(session, verifiedAt) };
+      // Prove uniqueness across the whole window, even if the first page
+      // already contains a match. Bound both provider work and cursor loops.
+      const seen = new Set<string>();
+      let after: string | undefined;
+      let candidate: string | undefined;
+      for (let page = 0; page < recoveryPageLimit; page++) {
+        const listed = await client.checkout.sessions.list({
+          created, limit: 100, ...(after ? { starting_after: after } : {}),
+        }, { timeout: 2_000 });
+        if (!Array.isArray(listed.data) || !listed.data.length || listed.data.length > 100) return null;
+        for (const row of listed.data) {
+          if (typeof row?.id !== 'string' || !stripeId(row.id, 'cs_live_') || seen.has(row.id)) return null;
+          seen.add(row.id);
+          after = row.id;
+          if (!matches(row)) continue;
+          if (candidate) return null;
+          candidate = row.id;
+        }
+        if (listed.has_more === true) continue;
+        if (listed.has_more !== false || !candidate) return null;
+        const session = await client.checkout.sessions.retrieve(candidate);
+        if (session.id !== candidate || !matches(session)) return null;
+        return { sessionId: session.id, outcome: await checkoutOutcome(session, verifiedAt) };
+      }
+      return null;
     },
     inspect({ subject, checkoutId, sessionId }) {
       if (!uuid.test(subject) || !uuid.test(checkoutId) || !stripeId(sessionId, 'cs_live_')) {

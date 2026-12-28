@@ -29,7 +29,7 @@ export type BalanceReceipt = {
 type Worker = {
   scope: BalanceScope;
   rpc: (name: RpcName, args: Record<string, unknown>) => Promise<BalanceReceipt>;
-  load: (accessToken: string, dispatchBefore: number) => Promise<unknown>;
+  load: (accessToken: string, dispatchBefore: number, itemId: string, leaseId: string) => Promise<unknown>;
 };
 
 function object(value: unknown): Record<string, unknown> | null {
@@ -121,7 +121,7 @@ export async function connectBalance(req: Request, { scope, rpc, load }: Worker)
   if (typeof remaining === 'number' && Number.isSafeInteger(remaining) && remaining > 0 && remaining <= 30_000 &&
     typeof claim.access_token === 'string' && claim.access_token && performance.now() < requestingAt + remaining) {
     try {
-      accounts = observations(await load(claim.access_token, requestingAt + remaining));
+      accounts = observations(await load(claim.access_token, requestingAt + remaining, body.itemId, claim.lease_id));
       outcome = 'received';
     } catch (error) {
       if (!confirmedFailure(error)) outcome = 'unconfirmed';

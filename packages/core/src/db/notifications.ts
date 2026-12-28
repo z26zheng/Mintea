@@ -16,14 +16,18 @@ import {
   buildDerivedNotifications,
   isAlertEnabled,
   isBudgetReminderKind,
+  isOptionalAlertEmailKind,
   upcomingBillReminderEvents,
   type AlertPreference,
   type AlertPreferenceKind,
+  type AlertQuietHoursSnapshot,
   type InAppNotification,
+  type OptionalAlertEmailKind,
   type StoredNotification,
 } from '../domain/notifications';
-import type { AccountAlertRuleRow, AccountRow, NotificationRow, NotificationStateRow, ProfileRow } from '../types/database';
+import type { AccountAlertRuleRow, AccountRow, Database, NotificationRow, NotificationStateRow, ProfileRow } from '../types/database';
 
+type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
 const DEFAULT_DERIVED_DISMISSAL_MS = 24 * 60 * 60 * 1000;
 
 export type NotificationEvaluationResult = {
@@ -102,36 +106,131 @@ export async function fetchStoredNotifications(
   }));
 }
 
-export async function fetchAlertPreferences(client: MinteaClient, userId: string): Promise<AlertPreference[]> {
-  return unwrap(await client.from('notification_preferences')
-    .select('notification_kind,in_app_enabled,email_enabled').eq('user_id', userId));
+const ALERT_PREFERENCE_COLUMNS = 'notification_kind,in_app_enabled,email_enabled,quiet_hours_start,quiet_hours_end,timezone';
+
+export type AlertDeliverySettings = {
+  rows: AlertPreference[];
+  versionedEmailChoices: boolean;
+};
+
+export async function fetchAlertDeliverySettings(
+  client: MinteaClient, userId: string, signal?: RequestSignal,
+): Promise<AlertDeliverySettings> {
+  const request = client.from('notification_preferences')
+    .select(`${ALERT_PREFERENCE_COLUMNS},email_choice_version`).eq('user_id', userId);
+  const result = await (signal ? request.abortSignal(signal) : request);
+  const { error } = result;
+  const missingVersion = error && /\bemail_choice_version\b/.test(error.message)
+    && (error.code === '42703' || (error.code === 'PGRST204' && /\bnotification_preferences\b/.test(error.message)));
+  if (!missingVersion) return { rows: unwrap(result), versionedEmailChoices: true };
+
+  const legacy = client.from('notification_preferences').select(ALERT_PREFERENCE_COLUMNS).eq('user_id', userId);
+  const rows = unwrap(await (signal ? legacy.abortSignal(signal) : legacy));
+  return { rows: rows.map((row) => ({ ...row, email_choice_version: null })), versionedEmailChoices: false };
 }
 
-export async function setAlertPreference(
+export async function fetchAlertPreferences(client: MinteaClient, userId: string, signal?: RequestSignal): Promise<AlertPreference[]> {
+  return (await fetchAlertDeliverySettings(client, userId, signal)).rows;
+}
+
+async function fetchInAppAlertPreferences(client: MinteaClient, userId: string) {
+  return unwrap(await client.from('notification_preferences').select('notification_kind,in_app_enabled').eq('user_id', userId));
+}
+
+export type AlertQuietHoursUpdate = {
+  userId: string;
+  householdId: string;
+  timeZone: string;
+  expected: AlertQuietHoursSnapshot;
+} & ({ start: string; end: string } | { start: null; end: null });
+
+export async function setAlertQuietHours(
+  client: MinteaClient,
+  { userId, householdId, timeZone, start, end, expected }: AlertQuietHoursUpdate,
+  signal?: RequestSignal,
+): Promise<void> {
+  const request = client.rpc('set_alert_quiet_hours', {
+    p_user_id: userId,
+    p_household_id: householdId,
+    p_timezone: timeZone,
+    p_start: start,
+    p_end: end,
+    p_expected: expected,
+  });
+  const { error } = await (signal ? request.abortSignal(signal) : request);
+  if (error) throw new Error('Could not save quiet hours.');
+}
+
+export async function setInAppAlertPreference(
   client: MinteaClient,
   userId: string,
   kind: AlertPreferenceKind,
-  change: Partial<Pick<AlertPreference, 'in_app_enabled' | 'email_enabled'>>,
+  enabled: boolean,
+  signal?: RequestSignal,
 ): Promise<void> {
   if (kind === 'weekly-review') {
-    const { error } = await client.rpc('set_weekly_review_preference', {
-      p_in_app_enabled: change.in_app_enabled ?? null,
-      p_email_enabled: change.email_enabled ?? null,
+    const request = client.rpc('set_weekly_review_preference', {
+      p_in_app_enabled: enabled,
+      p_email_enabled: null,
     });
+    const { error } = await (signal ? request.abortSignal(signal) : request);
     if (error) throw new Error('Could not save the weekly reminder preference.');
     return;
   }
-  const inAppOnly = isBudgetReminderKind(kind);
-  if (inAppOnly && change.in_app_enabled === undefined) {
-    throw new Error('Choose an in-app setting for this Budget reminder.');
-  }
-  const { error } = await client.from('notification_preferences').upsert({
+  const request = client.from('notification_preferences').upsert({
     user_id: userId,
     notification_kind: kind,
-    ...change,
-    ...(inAppOnly ? { email_enabled: false } : {}),
+    in_app_enabled: enabled,
   }, { onConflict: 'user_id,notification_kind' });
+  const { error } = await (signal ? request.abortSignal(signal) : request);
   if (error) throw new Error('Could not save the alert preference.');
+}
+
+type AlertEmailPreferenceUpdate = {
+  userId: string;
+  householdId: string;
+  kind: OptionalAlertEmailKind;
+  enabled: boolean;
+  expected: AlertPreference['email_choice_version'];
+};
+
+async function changeAlertEmailPreference(
+  client: MinteaClient,
+  args: Database['public']['Functions']['set_alert_email_preference']['Args'],
+  signal?: RequestSignal,
+): Promise<void> {
+  const request = client.rpc('set_alert_email_preference', args);
+  const { error } = await (signal ? request.abortSignal(signal) : request);
+  if (error) throw new Error(args.p_kind === null ? 'Could not turn off alert emails.' : 'Could not save the alert email preference.');
+}
+
+export async function setAlertEmailPreference(
+  client: MinteaClient,
+  { userId, householdId, kind, enabled, expected }: AlertEmailPreferenceUpdate,
+  signal?: RequestSignal,
+): Promise<void> {
+  if (!isOptionalAlertEmailKind(kind)) throw new Error('This alert does not have an optional email setting.');
+  return changeAlertEmailPreference(client, {
+    p_user_id: userId, p_household_id: householdId, p_kind: kind, p_enabled: enabled, p_expected: expected,
+  }, signal);
+}
+
+export function turnOffAllAlertEmails(
+  client: MinteaClient, userId: string, householdId: string, signal?: RequestSignal,
+): Promise<void> {
+  return changeAlertEmailPreference(client, {
+    p_user_id: userId, p_household_id: householdId, p_kind: null, p_enabled: false, p_expected: null,
+  }, signal);
+}
+
+export async function turnOffLegacyAlertEmails(
+  client: MinteaClient, userId: string, kind: OptionalAlertEmailKind | null, signal?: RequestSignal,
+): Promise<void> {
+  let request = client.from('notification_preferences').update({ email_enabled: false })
+    .eq('user_id', userId).eq('email_enabled', true);
+  if (kind !== null) request = request.eq('notification_kind', kind);
+  const { error } = await (signal ? request.abortSignal(signal) : request);
+  if (error) throw new Error('Could not turn off alert emails.');
 }
 
 export async function fetchAccountAlertSettings(client: MinteaClient, userId: string, householdId: string) {
@@ -238,7 +337,7 @@ export async function fetchInAppNotifications(
   now = new Date(),
 ): Promise<InAppNotification[]> {
   const profile = await fetchProfile(client);
-  const preferences = await fetchAlertPreferences(client, profile.id);
+  const preferences = await fetchInAppAlertPreferences(client, profile.id);
   if (isAlertEnabled('weekly-review', preferences)) {
     const generated = await client.rpc('refresh_my_weekly_review_notification', {});
     if (generated.error) throw new Error('Could not check your weekly reminder.');
@@ -261,7 +360,7 @@ export async function fetchInAppNotifications(
     fetchStoredNotifications(client, profile.household_id),
     client.rpc('current_account_alert_details'),
     fetchProfile(client),
-    fetchAlertPreferences(client, profile.id),
+    fetchInAppAlertPreferences(client, profile.id),
     proposedBills ? confirmBillReminderAlerts(client, proposedBills) : [],
     includeBudgetReminders ? fetchBudgetReminderAlerts(client, profile) : [],
   ]);
@@ -280,17 +379,25 @@ export async function fetchInAppNotifications(
   const duplicateCount = includeDuplicates
     ? findOwnedDuplicateAccountCandidates(attachInstitutions(scopedAccounts, items), profile.id).length
     : 0;
+  const derived = buildDerivedNotifications(ownedConnections, duplicateCount);
+  // The live bank data can show an escalation before the email evaluator sees it.
+  const criticalReconnect = derived.some((notice) => notice.key === 'condition:connection-reconnect' && notice.severity === 'critical');
+  const currentStates = states.filter((state) => state.household_id === profile.household_id).map((state) =>
+    criticalReconnect && state.notification_key === 'condition:connection-reconnect' && state.connection_read_severity === 'warning'
+      ? { ...state, read_at: null }
+      : state);
 
   return applyNotificationStates([
     ...stored.filter((notice) => notice.kind !== 'connection-health' && !isBudgetReminderKind(notice.kind)),
-    ...buildDerivedNotifications(ownedConnections, duplicateCount),
+    ...derived,
     ...buildAccountAlerts(unwrap(personal)),
     ...bills,
     ...budgetReminders,
-  ].filter((notice) => isAlertEnabled(notice.kind, currentPreferences)), states.filter((state) => state.household_id === profile.household_id), now);
+  ].filter((notice) => isAlertEnabled(notice.kind, currentPreferences)), currentStates, now);
 }
 
 export type NotificationStateScope = { userId: string; householdId: string };
+export type ConnectionNotificationSeverity = NonNullable<NotificationStateRow['connection_read_severity']>;
 
 async function saveNotificationState(
   client: MinteaClient,
@@ -331,12 +438,24 @@ async function saveNotificationState(
   );
 }
 
-export function markNotificationRead(
+export async function markNotificationRead(
   client: MinteaClient,
   notificationKey: string,
   now = new Date(),
   scope?: NotificationStateScope,
+  severity?: ConnectionNotificationSeverity,
 ): Promise<NotificationStateRow> {
+  if (severity && (notificationKey === 'condition:connection-reconnect' || notificationKey === 'condition:connection-stale')) {
+    if (!scope) throw new Error('Your alert workspace changed. Open Alerts again.');
+    const { data, error } = await client.rpc('mark_connection_notification_read', {
+      p_user_id: scope.userId,
+      p_household_id: scope.householdId,
+      p_key: notificationKey,
+      p_severity: severity,
+    });
+    if (error || !data) throw new Error('Could not confirm this bank alert. Review your alerts and try again.');
+    return data;
+  }
   return saveNotificationState(client, {
     notificationKey,
     readAt: now.toISOString(),

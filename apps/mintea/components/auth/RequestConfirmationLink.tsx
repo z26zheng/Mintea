@@ -78,7 +78,10 @@ export function RequestConfirmationLink({ linkError, initialEmail = '', nativeHo
         setSent(true);
       }
     } catch (caught) {
-      if (submitting.current === pending) setError(caught instanceof AuthActionError ? caught.message : 'Could not send the confirmation email. Try again.');
+      if (submitting.current === pending) {
+        cooldown.applyThrottle(caught);
+        setError(caught instanceof AuthActionError ? caught.message : 'Could not send the confirmation email. Try again.');
+      }
     } finally {
       if (submitting.current === pending) {
         submitting.current = null;
@@ -99,7 +102,12 @@ export function RequestConfirmationLink({ linkError, initialEmail = '', nativeHo
         ref={input}
         label="Email address"
         value={email}
-        onChangeText={(value) => { setEmail(value); setError(null); setSent(false); }}
+        onChangeText={(value) => {
+          if (value.trim().toLowerCase() !== email.trim().toLowerCase()) cooldown.clear();
+          setEmail(value);
+          setError(null);
+          setSent(false);
+        }}
         onBlur={() => { if (email) setTouched(true); }}
         autoCapitalize="none"
         autoCorrect={false}

@@ -103,6 +103,30 @@ again because the stored outcomes look the same. The transfer stays settled
 and the schedule stays in its prior state. The worker never resends a
 transfer for this check.
 
+## Customer notices
+
+The [financial notice rehearsal](FINANCIAL_NOTICES.md) takes an ordered history
+of verified savings transitions for one authorized owner. Use local numeric
+aliases for a mandate and each debit. Keep account details, provider
+references, amounts, identities and delivery addresses in the private evidence.
+The message directs the owner to signed-in transfer activity.
+
+| Notice | Private evidence to verify |
+|---|---|
+| Consent confirmation | The `activated` rule event, its matching mandate and terms version, and the owner's recorded acceptance. A draft preview or successful bank enrollment is insufficient. |
+| Scheduled debit or change | The active rule and exact revision, the authorized amount and funding scope, and the projected `(rule_id, due_on)` in the rule's time zone. The worker creates occurrence rows on the due date, so project the debit from the confirmed schedule before then. A resumed or replaced schedule must preserve the old cutoff and use the revised debit date. Check the required lead time against the earliest authorized execution. |
+| Pause, cancellation or withdrawal | A matching `paused` or `revoked` rule event, or recorded enrollment revocation for the exact owner and funding scope. These stop future authorization. A debit already authorized for submission can still settle or return. |
+| Settlement | An authorized occurrence with status `settled`, verified debit identity, evidence of both linked legs and no unresolved review. A submission, pending credit or inconclusive lookup leaves settlement unconfirmed. |
+| Skipped or failed | A due occurrence skipped for reserve, availability or another unresolved transfer, or a definitive authorized occurrence with status `failed`. An ambiguous response keeps reconciliation open and cannot create a failure notice. |
+| Return or reversal | A terminal `returned` record with verified debit identity. After credit evidence, require the matching operator recovery entry confirming the return, including when the transfer previously settled. A contradiction under review cannot confirm a return. |
+
+Stop an outstanding advance notice at the first superseding transition,
+including pause, revocation, replacement or authorization for submission.
+Occurrence rows retain current status rather than a complete transition
+history. Live readiness requires durable evidence of each obligation,
+approved lead times and disclosures, the designated sender and delivery proof.
+The offline rehearsal records no sends.
+
 ## Execution and recovery
 
 - A scheduler calls the `savings-transfer-worker` Edge Function with an
@@ -135,14 +159,17 @@ transfer for this check.
   Dwolla Balance, then into savings. Both verified legs must succeed for
   settlement. The worker checks the customer and funding-source links before
   accepting the debit reference or settling the transfer. It can recover an
-  unverified reference using the original correlation key. The worker rechecks
-  settled Dwolla Sandbox transfers daily for 65 days. If the final check is
-  inconclusive, the worker keeps the settled status visible and schedules
+  unverified reference using the original correlation key. A duplicate or
+  incomplete correlation result keeps the debit unresolved. Once the worker
+  verifies a debit and its linked credit, an unavailable credit response keeps
+  the transfer pending and preserves the link. A returned debit that later
+  omits that link still requires operator review. A verified credit with
+  conflicting account, amount or debit details also requires review. A later
+  ordinary status response cannot release that reservation. The worker
+  rechecks settled Dwolla Sandbox transfers daily for 65 days. If the final check
+  is inconclusive, the worker keeps the settled status visible and schedules
   another status check. Goal removal waits for a confirmed result.
-  Confirmed contradictory leg outcomes require operator review, including when
-  a provider later shows a failed debit after previously exposing a linked
-  credit. A later ordinary status response cannot release that reservation
-  on its own. [Dwolla Me-to-Me guide](https://developers.dwolla.com/docs/transfer-money-me-to-me) ·
+  [Dwolla Me-to-Me guide](https://developers.dwolla.com/docs/transfer-money-me-to-me) ·
   [Dwolla transfer links](https://developers.dwolla.com/docs/api-reference/transfers)
 - Pause a single rule in Goals. For an operational pause, set the workspace's
   program `active` field to false and keep the processor worker running for
@@ -187,9 +214,10 @@ MINTEA_DWOLLA_SANDBOX_CHECK=1 node scripts/check-dwolla-sandbox.mjs
 
 The check requests a short-lived application token and makes one authenticated
 read of the Sandbox API root. It verifies the account using the root link.
-Each request has a 6.5-second deadline covering headers and body, and a 64 KiB
-response limit. Redirects end the check. The check prints a fixed result and
-keeps credentials, the root response and account IDs private.
+Each Sandbox request by the diagnostics and adapter has a 6.5-second deadline
+covering headers and body and a 64 KiB limit on JSON responses. Redirects end
+the request. The check prints a fixed result and keeps credentials, the root
+response and account IDs private.
 
 Exit 0 with `status: verified` confirms Dwolla Sandbox accepted the credentials
 and authorized the root read. Exit 1 reports a fixed error code for local
@@ -297,7 +325,13 @@ port, followed by `api-sandbox.dwolla.com` for enrollment. The first command
 verifies the application account before checking that the test customer is
 still verified. The second verifies local ownership and account compatibility
 before checking the application account and the two distinct funding sources,
-including fresh checking availability. Remove
+including fresh checking availability. For enrollment and new submissions,
+the worker requires a complete funding-source list and rejects a bank
+fingerprint that appears on multiple funding sources. Read-only reconciliation
+can continue after bank verification is withdrawn. If the checking balance
+endpoint returns `InvalidScope` with HTTP 401 or 403, the operator command
+reports the Bank Balance Check permission and stops before recording enrollment.
+A missing or stale balance skips a scheduled debit. Remove
 `--check` to record those verified bindings. Attestations expire after 30
 days. Renewal requires new evidence and the enrollment check. Renewing an
 expired or revoked account binding also requires a new schedule authorization.
@@ -353,8 +387,9 @@ An empty or skipped pass may exit successfully.
 - Exit 1 means the invocation or its summary could not be verified.
 - Exit 2 means the pass reported uncertainty. Inspect `review` and let normal
   recovery reconcile those occurrences.
-- Exit 3 means the pass reported a failed or returned observation and no
-  uncertainty.
+- Exit 3 indicates an adapter-observed failure or return in a pass without
+  unknown observations. The `review` queue retains returns that contradict
+  earlier credit evidence for operator review.
 
 Use `--provider simulator` for the loopback simulator. An existing scheduler
 can invoke the command. Enrollment revocation closes future authorization for
@@ -399,15 +434,21 @@ timeout reconciliation and ledger isolation without connecting to a bank.
 
 ```sh
 node --experimental-strip-types --test --test-concurrency=1 tests/automatedSavingsMigration.test.mjs
+deno test --cached-only --no-lock --node-modules-dir=none supabase/functions/savings-transfer-worker/
 ```
 
 To run just the Dwolla lifecycle case, add
 `--test-name-pattern='Sandbox operator and worker'` before the test file.
 It runs the operator, Edge handler, and database authorization against a
 fake Dwolla transport. The fake provider accepts one transfer and drops the
-reply. After enrollment is revoked, the worker recovers the transfer by
-correlation and waits for both linked legs to settle. The fixture checks that
-there is one transfer POST and no change to Mintea balances or transactions.
+reply. It then supplies a duplicate correlation result and the worker blocks
+another due occurrence from the same checking account. After enrollment is
+revoked, the worker recovers the linked debit while the credit is unavailable.
+A later contradictory return goes to operator review. The operator records
+corrected fixture evidence and the worker confirms both linked legs. The fixture
+checks that there is one transfer POST and no change to Mintea balances or
+transactions. A separate fixture revokes the schedule after a balance reading
+but before authorization, then verifies that the owner can start a fresh review.
 This verifies Mintea's lifecycle offline. Live Sandbox proof requires an
 authorized test customer with two eligible synthetic funding sources.
 
@@ -458,7 +499,14 @@ worker, plus the workspace's verified enrollment. Provisioning Sandbox
 resources and testing against Dwolla's network require an authorized
 Sandbox operator.
 
-A live rollout needs an approved processor relationship, production account
-and consent enrollment, applicable compliance and disclosures, and tested
-financial operations for returns, partial settlements and customer support.
-The current schema and worker accept only test providers.
+Keep automated transfers closed to customers and continue offering manual plans
+and transfer receipts. The December 27 provider evidence confirms Sandbox
+application access and one fictional customer. Before expanding Sandbox testing,
+obtain Open Banking, the intended partner, Instant Account Verification and Bank
+Balance Check permissions. Verify two distinct same-owner synthetic funding
+sources and a current checking balance. Rehearse submission, both linked legs,
+returns and evidence-backed recovery in Sandbox. A live rollout also needs an
+approved processor relationship, production account and consent enrollment,
+applicable compliance and disclosures, and tested financial operations for
+returns, partial settlements and customer support. The current schema and worker
+accept only test providers.

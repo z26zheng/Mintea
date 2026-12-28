@@ -28,6 +28,23 @@ test('a healthy, freshly synced connection is quiet', () => {
   assert.equal(health.action, null);
 });
 
+test('a partial bank withdrawal preserves history and distinguishes paused and expired permissions', () => {
+  const partial = item({ error_code: 'BANK_ACCESS_CHANGED' });
+  const pending = item({ status: 'error', error_code: 'BANK_PERMISSION_REVIEW' });
+  const owner = assessConnection(partial, NOW);
+  assert.equal(owner.label, 'Bank access changed');
+  assert.equal(owner.action, 'reconnect');
+  assert.match(owner.detail, /Some accounts or balances/);
+  assert.match(owner.detail, /Saved history/);
+  assert.equal(assessConnection(pending, NOW).label, 'Bank updates paused');
+  for (const state of [partial, pending]) {
+    const family = assessConnection(state, NOW, false);
+    assert.equal(family.action, null);
+    assert.doesNotMatch(family.detail, /review access|saved history|reconnect/i);
+    assert.equal(assessConnection({ ...state, consent_expires_at: NOW.toISOString() }, NOW).label, 'Access expired');
+  }
+});
+
 test('translates a Plaid error code into something actionable', () => {
   const health = assessConnection(
     item({ status: 'login_required', error_code: 'ITEM_LOGIN_REQUIRED' }),
@@ -113,6 +130,7 @@ test('expired consent does not override an explicit connection failure', () => {
   const expiry = { consent_expires_at: NOW.toISOString() };
   for (const [status, error_code, label, action] of [
     ['error', 'ITEM_NOT_SUPPORTED', 'Unsupported', 'import-statement'],
+    ['pending_expiration', 'ITEM_NOT_SUPPORTED', 'Unsupported', 'import-statement'],
     ['login_required', 'ITEM_LOGIN_REQUIRED', 'Needs sign-in', 'reconnect'],
     ['revoked', 'USER_PERMISSION_REVOKED', 'Revoked', 'reconnect'],
   ]) {
@@ -284,4 +302,31 @@ test('consent remains active until the exact expiry instant', () => {
   const expiry = new Date(NOW.getTime() + 60 * 60_000);
   assert.equal(assessConnection(item({ consent_expires_at: expiry.toISOString() }), NOW).label, 'Expiring soon');
   assert.equal(assessConnection(item({ consent_expires_at: expiry.toISOString() }), expiry).label, 'Access expired');
+});
+
+test('a pending expiration becomes critical at its known deadline for the owner and Family', () => {
+  const pending = item({
+    status: 'pending_expiration', error_code: 'PENDING_EXPIRATION', error_message: 'Owner diagnostic',
+    consent_expires_at: NOW.toISOString(),
+  });
+  const beforeExpiry = new Date(NOW.getTime() - 1);
+  assert.equal(assessConnection(pending, beforeExpiry).label, 'Expiring soon');
+  assert.deepEqual(assessConnection(pending, beforeExpiry, false), {
+    severity: 'warning', label: 'Expiring soon', detail: 'Access to bank updates is expiring soon.', action: null,
+  });
+
+  for (const at of [NOW, new Date(NOW.getTime() + 1)]) {
+    assert.deepEqual(assessConnection(pending, at), {
+      severity: 'critical', label: 'Access expired',
+      detail: 'Your bank has withdrawn access. Reconnect to start updating again.', action: 'reconnect',
+    });
+    assert.deepEqual(assessConnection(pending, at, false), {
+      severity: 'critical', label: 'Needs attention',
+      detail: 'Some updates from this bank may be unavailable.', action: null,
+    });
+  }
+
+  const withoutDeadline = { ...pending, consent_expires_at: null };
+  assert.equal(assessConnection(withoutDeadline, NOW).severity, 'warning');
+  assert.equal(assessConnection(withoutDeadline, NOW, false).severity, 'warning');
 });

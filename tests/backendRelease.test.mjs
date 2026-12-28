@@ -139,6 +139,62 @@ const connectBalanceRelease = '20261228030000';
 const connectBalanceMigration = 'supabase/migrations/20261228030000_connect_current_balance.sql';
 const automationRelease = '20261228060000';
 const automationMigration = 'supabase/migrations/20261228060000_fence_paid_plaid_automation.sql';
+const creditConsentRelease = '20261228061000';
+const creditConsentMigration = 'supabase/migrations/20261228061000_bind_credit_consent_to_login.sql';
+const storeRetirementsRelease = '20261228062000';
+const storeRetirementsMigration = 'supabase/migrations/20261228062000_confirm_connect_store_retirements.sql';
+const storeRetirementsRpc = 'public.connect_store_retirements_confirmed(uuid,text,text,text,text[])';
+const accessNoticeRelease = '20261228067000';
+const accessNoticeMigration = 'supabase/migrations/20261228067000_confirm_family_access_changes.sql';
+const accessGroupingRelease = '20261228068000';
+const accessGroupingMigration = 'supabase/migrations/20261228068000_coalesce_unsent_family_notices.sql';
+const coordinationRelease = '20261228071000';
+const coordinationMigration = 'supabase/migrations/20261228071000_coordinate_alert_delivery.sql';
+const permissionRelease = '20261228072000';
+const permissionMigration = 'supabase/migrations/20261228072000_reconcile_plaid_permissions.sql';
+const inviteRetentionRelease = '20261228073000';
+const inviteRetentionMigration = 'supabase/migrations/20261228073000_minimize_stale_family_invitations.sql';
+const monthlyConsentRelease = '20261228074000';
+const monthlyConsentMigration = 'supabase/migrations/20261228074000_version_rentcast_monthly_consent.sql';
+const reviewReadRelease = '20261228075000';
+const reviewReadMigration = 'supabase/migrations/20261228075000_acknowledge_weekly_review.sql';
+const accessAddressRelease = '20261228076000';
+const accessAddressMigration = 'supabase/migrations/20261228076000_recheck_family_notice_address.sql';
+const alertPriorityRelease = '20261228077000';
+const alertPriorityMigration = 'supabase/migrations/20261228077000_recheck_alert_priority.sql';
+const legacyHoldRelease = '20261228078000';
+const legacyHoldMigration = 'supabase/migrations/20261228078000_hold_legacy_plaid_permissions.sql';
+const priorityRecheckRelease = '20261228079000';
+const priorityRecheckMigration = 'supabase/migrations/20261228079000_recheck_optional_notification_priority.sql';
+const outcomeRelease = '20261228080000';
+const outcomeMigration = 'supabase/migrations/20261228080000_track_notification_delivery_outcomes.sql';
+const mailCapacityRelease = '20261228081000';
+const mailCapacityMigration = 'supabase/migrations/20261228081000_protect_product_email_capacity.sql';
+const mailChoiceRelease = '20261228082000';
+const mailChoiceMigration = 'supabase/migrations/20261228082000_guard_alert_email_choices.sql';
+const mailHandoffRelease = '20261228083000';
+const mailHandoffMigration = 'supabase/migrations/20261228083000_recheck_alert_handoff.sql';
+const waitingAlertRelease = '20261228084000';
+const waitingAlertMigration = 'supabase/migrations/20261228084000_recheck_waiting_alert_priority.sql';
+const higherPriorityConnection = 'mintea_mail.higher_priority_connection_at(uuid,uuid,text,text,timestamptz)';
+const boundReceiptRelease = '20261228085000';
+const boundReceiptMigration = 'supabase/migrations/20261228085000_bind_deletion_receipt_to_request.sql';
+const budgetConditions = 'mintea_mail.budget_notification_conditions(uuid,uuid,date)';
+const mailChoiceRpc = 'public.set_alert_email_preference(uuid,uuid,text,boolean,uuid)';
+const outcomeRpc = 'public.record_notification_email_outcome(uuid,text,text,timestamptz,text)';
+const reviewReadRpc = 'public.acknowledge_weekly_review(uuid,uuid,date,text)';
+const pushTapRpc = 'public.open_native_push_delivery(uuid,uuid)';
+const quietRelease = '20261228070000';
+const quietMigration = 'supabase/migrations/20261228070000_set_alert_quiet_hours.sql';
+const quietRpc = 'public.set_alert_quiet_hours(uuid,uuid,text,text,text,jsonb)';
+const familyRoleRelease = '20261228066000';
+const familyRoleMigration = 'supabase/migrations/20261228066000_review_family_member_role_changes.sql';
+const familyVisibilityRelease = '20261228065000';
+const familyVisibilityMigration = 'supabase/migrations/20261228065000_bind_family_visibility_to_memberships.sql';
+const deletionReceiptRelease = '20261228064000';
+const deletionReceiptMigration = 'supabase/migrations/20261228064000_private_account_deletion_receipts.sql';
+const mailRelease = '20261228063000';
+const mailMigration = 'supabase/migrations/20261228063000_limit_optional_notification_email.sql';
 const retirementRelease = '20261228050000';
 const retirementMigration = 'supabase/migrations/20261228050000_reconcile_lapsed_connect_plaid.sql';
 const closureRelease = '20261228040000';
@@ -835,6 +891,24 @@ test('the release check verifies the private property estimate budget without re
     assert.deepEqual(await read(), clean);
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${propertyEstimateRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${monthlyConsentRelease}'`,
+      'alter table mintea_property_estimates.monthly_consents disable row level security',
+      'alter table mintea_property_estimates.monthly_consents drop constraint monthly_consents_owner_id_fkey',
+      'alter table mintea_property_estimates.monthly_consents drop constraint monthly_consents_account_id_fkey',
+      'alter table mintea_property_estimates.monthly_consents drop constraint monthly_consents_check',
+      'alter table mintea_property_estimates.monthly_consents alter column membership_token drop not null',
+      'alter table mintea_property_estimates.monthly_consents add column provider_payload text',
+      'grant select (owner_id) on mintea_property_estimates.monthly_consents to authenticated',
+      'drop index mintea_property_estimates.monthly_estimate_one_open_consent',
+      'alter table public.property_details disable trigger rentcast_project_monthly_consent',
+      'grant execute on function mintea_property_estimates.active_monthly_consent(uuid) to service_role',
+      'alter function public.read_rentcast_monthly_consent(uuid,uuid,uuid,text,uuid) security invoker',
+      'revoke execute on function public.change_rentcast_monthly_consent(uuid,uuid,uuid,text,uuid,text,text,timestamptz,uuid) from service_role',
+      'grant execute on function public.save_rentcast_property_value(uuid,uuid,uuid,timestamptz,bigint,bigint,bigint,boolean,boolean) to authenticated',
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('mintea_property_estimates.monthly_disclosure()'::regprocedure),
+          'monthly-property-estimates', 'other-purpose');
+      end; $drift$`,
       `update mintea_deploy.backend set contract = '${manualRuleRelease}'`,
       `alter function ${propertyEstimateRpc} security invoker`,
       `alter function ${propertyEstimateRpc} reset search_path`,
@@ -1251,7 +1325,11 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         propertyEstimateRelease, cachedCoverageRelease, pilotAdmissionRelease, skipCaptureRelease, registrationRelease,
         receiptBudgetRelease, adjacentCsvRelease, connectSeatsRelease, csvOverrideRelease, linkPreviewRelease, incompleteCoverageRelease,
         csvPostingLockRelease, privatePlaidItemsRelease, manualRefreshRelease, connectBillingRelease, connectBalanceRelease,
-        initialHistoryRelease, closureRelease, retirementRelease, automationRelease]) {
+        initialHistoryRelease, closureRelease, retirementRelease, automationRelease, creditConsentRelease, storeRetirementsRelease,
+        mailRelease, deletionReceiptRelease, familyVisibilityRelease, familyRoleRelease, accessNoticeRelease, accessGroupingRelease,
+        quietRelease, coordinationRelease, permissionRelease, inviteRetentionRelease, monthlyConsentRelease,
+        reviewReadRelease, accessAddressRelease, alertPriorityRelease, legacyHoldRelease, priorityRecheckRelease, outcomeRelease,
+        mailCapacityRelease, mailChoiceRelease, mailHandoffRelease, waitingAlertRelease, boundReceiptRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1260,6 +1338,11 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         registration_budget_guard: fail === 'missing-registration-result' ? undefined : fail !== 'missing-registration-guard',
         receipt_budget_guard: fail === 'missing-receipt-budget-result' ? undefined : fail !== 'missing-receipt-budget-guard',
         connect_balance_guard: fail === 'missing-connect-balance-result' ? undefined : fail !== 'missing-connect-balance-guard',
+        deletion_receipt_guard: fail === 'missing-deletion-receipt-result' ? undefined : fail !== 'missing-deletion-receipt-guard',
+        family_visibility_guard: fail === 'missing-family-visibility-result' ? undefined : fail !== 'missing-family-visibility-guard',
+        family_role_guard: fail === 'missing-family-role-result' ? undefined : fail !== 'missing-family-role-guard',
+        access_notice_guard: fail === 'missing-access-notice-result' ? undefined : fail !== 'missing-access-notice-guard',
+        notification_email_guard: fail === 'missing-email-result' ? undefined : fail !== 'missing-email-guard',
         connect_billing_guard: fail === 'missing-connect-billing-result' ? undefined : fail !== 'missing-connect-billing-guard',
         deletion_recovery_guard: fail !== 'missing-deletion-recovery-guard',
         capture_guard: fail !== 'missing-capture-guard',
@@ -1395,7 +1478,7 @@ test('a merge preflights an original installation without maintenance until reco
 
 test('a populated unpublished deployment needs approval even after its deployment marker or bank fence exists', async () => {
   for (const fenced of [false, true]) {
-    const options = { upgraded: true, fenced, published: false };
+    const options = { upgraded: true, fenced, published: false, pauseNames: [...legacyFunctions, 'connect-balance'] };
     const merged = harness({ ...options, recoveryRevision: '' });
     assert.equal(await merged.run(), false);
     assert.deepEqual(merged.order, ['link', 'dry-run', 'check-publication']);
@@ -1518,12 +1601,24 @@ test('a populated upgrade from the old exchange protocol drains bank writers onc
   assert.deepEqual(retry.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', ...publish]);
 });
 
-test('the initial property budget rollout drains the legacy property worker before migrations', async () => {
+test('permission, property, email and deletion upgrades drain old workers once and recheck every paused handler', async () => {
+  const bankReads = ['plaid-link-token', 'plaid-exchange', 'plaid-sync', 'plaid-webhook'];
   for (const config of [
-    { through: manualRuleRelease, pauseNames: ['property-value'] },
-    { through: camtRelease, fenced: false, pauseNames: [...bankCutoverFunctions, 'property-value'] },
+    { through: manualRuleRelease, pauseNames: [...bankReads, 'property-value'] },
+    { through: camtRelease, fenced: false, pauseNames: [...bankCutoverFunctions, 'plaid-sync', 'plaid-webhook', 'property-value'] },
+    { through: coordinationRelease, pauseNames: [...bankReads, 'connect-balance', 'property-value'] },
+    { through: permissionRelease, pauseNames: [...bankReads, 'connect-balance', 'property-value'] },
+    { through: inviteRetentionRelease, pauseNames: [...bankReads, 'connect-balance', 'property-value'] },
+    { through: monthlyConsentRelease, pauseNames: [...bankReads, 'connect-balance'] },
+    { through: alertPriorityRelease, pauseNames: [...bankReads, 'connect-balance'] },
+    { through: legacyHoldRelease, pauseNames: [] },
+    { through: outcomeRelease, pauseNames: [] },
+    { through: mailCapacityRelease, pauseNames: [] },
+    { through: mailHandoffRelease, pauseNames: [] },
+    { through: waitingAlertRelease, pauseNames: [] },
   ]) {
-    const options = { upgraded: true, ...config };
+    const mail = config.through < mailCapacityRelease ? ['notification-dispatch'] : [];
+    const options = { upgraded: true, ...config, pauseNames: [...new Set([...config.pauseNames, ...mail, 'delete-account'])] };
     const cutover = ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'pause-cutover',
       'verify-pause', 420000, 'verify-pause'];
     const attempt = harness(options);
@@ -1535,6 +1630,13 @@ test('the initial property budget rollout drains the legacy property worker befo
     assert.deepEqual(changedWorker.order, cutover);
     assert.equal(changedWorker.clean(), true);
   }
+  const resumed = harness({ upgraded: true, published: false, through: coordinationRelease,
+    pauseNames: [...legacyFunctions, 'connect-balance'] });
+  assert.equal(await resumed.run(), true);
+  assert.equal(resumed.order.filter(step => step === 420000).length, 1);
+  const current = harness({ upgraded: true, through: boundReceiptRelease });
+  assert.equal(await current.run(), true);
+  assert.equal(current.order.includes(420000), false);
 });
 
 test('database version and collation are required before any deployment writes', async () => {
@@ -1710,6 +1812,31 @@ test('failures and unclear remote state stop before the next deployment step', a
     await assert.rejects(interrupted.run(), /Could not verify the receipt storage allowance and reservation guards/);
     assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
+  for (const fail of ['missing-deletion-receipt-guard', 'missing-deletion-receipt-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify account deletion receipts and status permissions/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-family-visibility-guard', 'missing-family-visibility-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify Family account sharing previews and reader checks/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-family-role-guard', 'missing-family-role-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify Family role changes and owner authority/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-access-notice-guard', 'missing-access-notice-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify Family access notifications and scheduler permissions/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-email-guard', 'missing-email-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify alert email limits and unsubscribe permissions/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
   for (const fail of ['missing-connect-billing-guard', 'missing-connect-billing-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /The Connect billing contract is not installed or has changed/);
@@ -1851,7 +1978,31 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= automationRelease ? automationRelease
+        const expected = step >= boundReceiptRelease ? boundReceiptRelease
+          : step >= waitingAlertRelease ? waitingAlertRelease
+          : step >= mailHandoffRelease ? mailHandoffRelease
+          : step >= mailChoiceRelease ? mailChoiceRelease
+          : step >= mailCapacityRelease ? mailCapacityRelease
+          : step >= outcomeRelease ? outcomeRelease
+          : step >= priorityRecheckRelease ? priorityRecheckRelease
+          : step >= legacyHoldRelease ? legacyHoldRelease
+          : step >= alertPriorityRelease ? alertPriorityRelease
+          : step >= accessAddressRelease ? accessAddressRelease
+          : step >= reviewReadRelease ? reviewReadRelease
+          : step >= monthlyConsentRelease ? monthlyConsentRelease
+          : step >= inviteRetentionRelease ? inviteRetentionRelease
+          : step >= permissionRelease ? permissionRelease
+          : step >= coordinationRelease ? coordinationRelease
+          : step >= quietRelease ? quietRelease
+          : step >= accessGroupingRelease ? accessGroupingRelease
+          : step >= accessNoticeRelease ? accessNoticeRelease
+          : step >= familyRoleRelease ? familyRoleRelease
+          : step >= familyVisibilityRelease ? familyVisibilityRelease
+          : step >= deletionReceiptRelease ? deletionReceiptRelease
+          : step >= mailRelease ? mailRelease
+          : step >= storeRetirementsRelease ? storeRetirementsRelease
+          : step >= creditConsentRelease ? creditConsentRelease
+          : step >= automationRelease ? automationRelease
           : step >= retirementRelease ? retirementRelease
           : step >= closureRelease ? closureRelease
           : step >= initialHistoryRelease ? initialHistoryRelease
@@ -1964,7 +2115,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         if (step === '20261224040000') {
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, deletion_recovery_guard: false, capture_guard: true,
-            registration_budget_guard: false, receipt_budget_guard: false, connect_balance_guard: true, connect_billing_guard: true, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
+            registration_budget_guard: false, receipt_budget_guard: false, connect_balance_guard: true, notification_email_guard: true, access_notice_guard: true, family_role_guard: true, family_visibility_guard: true, deletion_receipt_guard: true, connect_billing_guard: true, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
             csv_guard: false, manual_account_rule_guard: false, property_estimate_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, simplefin_posting_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false, plaid_pilot_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false, plaid_balance_cost_guard: false, transaction_move_check_guard: false, service_consent_guard: false, subscription_rate_review_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_return_check_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
@@ -1984,7 +2135,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, deletion_recovery_guard: false, capture_guard: true,
-            registration_budget_guard: false, receipt_budget_guard: false, connect_balance_guard: true, connect_billing_guard: true, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
+            registration_budget_guard: false, receipt_budget_guard: false, connect_balance_guard: true, notification_email_guard: true, access_notice_guard: true, family_role_guard: true, family_visibility_guard: true, deletion_receipt_guard: true, connect_billing_guard: true, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
             csv_guard: false, manual_account_rule_guard: false, property_estimate_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, simplefin_posting_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false, plaid_pilot_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false, plaid_balance_cost_guard: false, transaction_move_check_guard: false, service_consent_guard: false, subscription_rate_review_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_return_check_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
@@ -2003,7 +2154,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, deletion_recovery_guard: false, capture_guard: true,
-            registration_budget_guard: false, receipt_budget_guard: false, connect_balance_guard: true, connect_billing_guard: true, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
+            registration_budget_guard: false, receipt_budget_guard: false, connect_balance_guard: true, notification_email_guard: true, access_notice_guard: true, family_role_guard: true, family_visibility_guard: true, deletion_receipt_guard: true, connect_billing_guard: true, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
             csv_guard: false, manual_account_rule_guard: false, property_estimate_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, simplefin_posting_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false, plaid_pilot_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false, plaid_balance_cost_guard: false, transaction_move_check_guard: false, service_consent_guard: false, subscription_rate_review_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_return_check_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
@@ -2087,6 +2238,30 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [initialHistoryRelease, closureMigration, connectBalanceRelease],
           [closureRelease, retirementMigration, initialHistoryRelease],
           [retirementRelease, automationMigration, closureRelease],
+          [automationRelease, creditConsentMigration, retirementRelease],
+          [creditConsentRelease, storeRetirementsMigration, automationRelease],
+          [storeRetirementsRelease, mailMigration, creditConsentRelease],
+          [mailRelease, deletionReceiptMigration, storeRetirementsRelease],
+          [deletionReceiptRelease, familyVisibilityMigration, mailRelease],
+          [familyVisibilityRelease, familyRoleMigration, deletionReceiptRelease],
+          [familyRoleRelease, accessNoticeMigration, familyVisibilityRelease],
+          [accessNoticeRelease, accessGroupingMigration, familyRoleRelease],
+          [accessGroupingRelease, quietMigration, accessNoticeRelease],
+          [quietRelease, coordinationMigration, accessGroupingRelease],
+          [coordinationRelease, permissionMigration, quietRelease],
+          [permissionRelease, inviteRetentionMigration, coordinationRelease],
+          [inviteRetentionRelease, monthlyConsentMigration, permissionRelease],
+          [monthlyConsentRelease, reviewReadMigration, inviteRetentionRelease],
+          [reviewReadRelease, accessAddressMigration, monthlyConsentRelease],
+          [accessAddressRelease, alertPriorityMigration, reviewReadRelease],
+          [alertPriorityRelease, legacyHoldMigration, accessAddressRelease],
+          [legacyHoldRelease, priorityRecheckMigration, alertPriorityRelease],
+          [priorityRecheckRelease, outcomeMigration, legacyHoldRelease],
+          [outcomeRelease, mailCapacityMigration, priorityRecheckRelease],
+          [mailCapacityRelease, mailChoiceMigration, outcomeRelease],
+          [mailChoiceRelease, mailHandoffMigration, mailCapacityRelease],
+          [mailHandoffRelease, waitingAlertMigration, mailChoiceRelease],
+          [waitingAlertRelease, boundReceiptMigration, mailHandoffRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -2119,6 +2294,13 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.equal(previous.plaid_merge_environment_guard, step >= environmentMergeRelease);
           assert.equal(previous.activity_search_guard, step >= literalSearchRelease);
           assert.equal(previous.receipt_upload_guard, step >= receiptUploadRelease);
+          if (step >= automationRelease) assert.equal(previous.credit_review_guard, true);
+          if (step >= creditConsentRelease) assert.equal(previous.connect_billing_guard, true);
+          if (step >= storeRetirementsRelease) assert.equal(previous.notification_email_guard, true);
+          if (step >= familyRoleRelease) assert.equal(previous.access_notice_guard, true);
+          if (step >= familyVisibilityRelease) assert.equal(previous.family_role_guard, true);
+          if (step >= deletionReceiptRelease) assert.equal(previous.family_visibility_guard, true);
+          if (step >= mailRelease) assert.equal(previous.deletion_receipt_guard, true);
           await db.exec('begin');
           try {
             await db.query('update mintea_deploy.backend set contract = $1',
@@ -2295,7 +2477,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, deletion_recovery_guard: false, capture_guard: true,
-            registration_budget_guard: false, receipt_budget_guard: false, connect_balance_guard: true, connect_billing_guard: true, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
+            registration_budget_guard: false, receipt_budget_guard: false, connect_balance_guard: true, notification_email_guard: true, access_notice_guard: true, family_role_guard: true, family_visibility_guard: true, deletion_receipt_guard: true, connect_billing_guard: true, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
             csv_guard: false, manual_account_rule_guard: false, property_estimate_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, simplefin_posting_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false, plaid_pilot_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false, plaid_balance_cost_guard: false, transaction_move_check_guard: false, service_consent_guard: false, subscription_rate_review_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_return_check_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
@@ -2389,7 +2571,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       registration_budget_guard: true,
       receipt_budget_guard: true,
       connect_balance_guard: true,
-      connect_billing_guard: true,
+      notification_email_guard: true, access_notice_guard: true, family_role_guard: true, family_visibility_guard: true, deletion_receipt_guard: true, connect_billing_guard: true,
       subscription_rate_review_guard: true,
       contract: release, released: true, bill_guard: true, deletion_guard: true, deletion_recovery_guard: true, capture_guard: true,
       savings_guard: true, savings_plan_guard: true, savings_goal_scope_guard: true,
@@ -2425,6 +2607,18 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     }
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${automationRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${permissionRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${legacyHoldRelease}'`,
+      'grant select (account_ids) on mintea_plaid_permissions.scopes to service_role',
+      'alter table mintea_plaid_permissions.scopes disable row level security',
+      'alter table mintea_plaid_permissions.scopes drop constraint scopes_item_id_fkey',
+      'alter table mintea_plaid_permissions.scopes drop constraint scopes_review_check',
+      'alter table public.plaid_items disable trigger plaid_full_withdrawal',
+      'grant execute on function public.begin_plaid_permission_review(uuid,uuid,text,text,text,text,uuid,timestamptz,uuid) to authenticated',
+      'revoke execute on function public.finish_plaid_permission_review(uuid,uuid,uuid,text,timestamptz,text[],boolean,boolean) from service_role',
+      'alter function public.read_plaid_permission_dispatch(uuid,uuid,text,uuid,timestamptz,timestamptz) security invoker',
+      'grant execute on function mintea_plaid_permissions.authorized(public.plaid_items,text,text) to service_role',
+      'alter function public.apply_scoped_plaid_transaction_sync(uuid,uuid,text,text,timestamptz,jsonb,jsonb,text[],boolean,uuid) stable',
       'alter table mintea_billing.policy disable trigger connect_automation_lock_billing_opt_in',
       'grant execute on function mintea_connect.apply_plaid_balance_observation(uuid,uuid,timestamptz,boolean,jsonb) to authenticated',
     ]) {
@@ -2462,8 +2656,328 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       }
     }
     for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '${deletionReceiptRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${boundReceiptRelease}'`,
+      'grant usage on schema mintea_account_deletion to anon',
+      'grant select (token_digest) on mintea_account_deletion.outcome_receipts to service_role',
+      'alter table mintea_account_deletion.outcome_receipts disable row level security',
+      'alter table mintea_account_deletion.outcome_receipts add column identity_alias uuid',
+      'alter table mintea_account_deletion.outcome_receipts alter column expires_at set not null',
+      'alter table mintea_account_deletion.outcome_receipts alter column is_confirmed set default true',
+      'alter table mintea_account_deletion.outcome_receipts drop constraint outcome_receipts_state',
+      'alter table mintea_account_deletion.outcome_receipts alter constraint outcome_receipts_pending_user_id_fkey not deferrable',
+      'alter table mintea_account_deletion.outcome_receipts drop constraint outcome_receipts_pending_user_id_fkey',
+      'drop index mintea_account_deletion.outcome_receipts_pending_user',
+      'alter table mintea_account_deletion.outcome_receipts set unlogged',
+      'alter table mintea_account_deletion.outcome_receipts drop constraint outcome_receipts_token_digest_check',
+      'alter table public.account_deletion_requests drop constraint account_deletion_receipt_limit',
+      'alter table public.account_deletion_requests disable trigger account_deletion_record_outcome_receipt',
+      'grant execute on function mintea_account_deletion.record_outcome_receipt() to service_role',
+      'revoke execute on function public.prepare_account_deletion_with_receipt(uuid,text,text) from service_role',
+      'grant execute on function public.prepare_account_deletion_with_receipt(uuid,text,text) to authenticated',
+      'revoke execute on function public.check_account_deletion_receipt(text) from anon',
+      'grant execute on function public.check_account_deletion_receipt(text) to authenticated',
+      'alter function public.check_account_deletion_receipt(text) stable',
+      "create function public.check_account_deletion_receipt(uuid) returns boolean language sql as 'select true'",
+      "create or replace function public.check_account_deletion_receipt(p_receipt_token text) returns boolean language plpgsql security definer set search_path = '' as $$ begin return true; end; $$",
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.equal((await rows(db, releasedSchemaSql))[0].deletion_receipt_guard, false, drift);
+        assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '${familyVisibilityRelease}'`,
+      'grant execute on function public.family_visibility_audience(uuid,uuid) to anon',
+      'grant execute on function public.family_visibility_audience(uuid,uuid) to service_role',
+      'grant execute on function public.apply_family_account_visibility(uuid,text,jsonb) to anon',
+      'revoke execute on function public.preview_family_account_visibility(uuid,uuid[]) from authenticated',
+      'alter function public.family_visibility_audience(uuid,uuid) volatile',
+      'alter function public.apply_family_account_visibility(uuid,text,jsonb) security invoker',
+      "create function public.family_visibility_audience(uuid) returns text language sql as 'select null::text'",
+      "create or replace function public.family_visibility_audience(p_household_id uuid, p_reader_id uuid) returns table(other_members integer,audience_key text) language sql stable set search_path = '' as $$ select 0,null::text $$",
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.equal((await rows(db, releasedSchemaSql))[0].family_visibility_guard, false, drift);
+        assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '${familyRoleRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${inviteRetentionRelease}'`,
+      'drop index public.family_invitations_retention_idx',
+      'grant usage on schema mintea_family_invite_retention to service_role',
+      'grant execute on function mintea_family_invite_retention.prune(uuid,timestamptz,integer,text) to authenticated',
+      'grant execute on function mintea_family_invite_retention.prune(uuid,timestamptz,integer,text) to public',
+      'alter function mintea_family_invite_retention.prune(uuid,timestamptz,integer,text) reset timezone',
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('mintea_family_invite_retention.prune(uuid,timestamptz,integer,text)'::regprocedure),
+          'p_limit not between 1 and 200', 'p_limit not between 1 and 201');
+      end; $drift$`,
+      'grant execute on function public.get_reviewable_family_members(uuid) to service_role',
+      'grant execute on function public.update_reviewed_family_member_role(uuid,uuid,uuid,uuid,text,text) to anon',
+      'revoke execute on function public.update_reviewed_family_member_role(uuid,uuid,uuid,uuid,text,text) from authenticated',
+      'alter function public.update_family_member_role(uuid,text) security invoker',
+      'alter function public.get_reviewable_family_members(uuid) volatile',
+      "create function public.update_family_member_role(uuid) returns text language sql as 'select null::text'",
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.equal((await rows(db, releasedSchemaSql))[0].family_role_guard, false, drift);
+        assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '${accessNoticeRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${accessGroupingRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${accessAddressRelease}'`,
+      'grant execute on function public.begin_access_notice_handoff(uuid,uuid,uuid,text,integer,text,text) to anon',
+      "create function public.begin_access_notice_handoff(uuid) returns text language sql as 'select null::text'",
+      `create or replace function public.begin_access_notice_handoff(
+        p_id uuid, p_recipient_id uuid, p_household_id uuid, p_kind text, p_attempt integer, p_email text, p_payload_digest text
+      ) returns text language plpgsql security definer set search_path = '' as $$ begin return 'ready'; end; $$`,
+      "create or replace function mintea_mail.queue_access(p_household uuid,p_recipient uuid,p_membership uuid,p_kind text,p_message text) returns void language plpgsql set search_path = '' as $$ begin return; end; $$",
+      "create or replace function public.queue_family_member_joined_notification() returns trigger language plpgsql security definer set search_path = '' as $$ begin return new; end; $$",
+      'grant select (membership_token) on mintea_mail.access_outbox to service_role',
+      'alter table mintea_mail.access_outbox disable row level security',
+      'alter table mintea_mail.access_outbox alter column attempts set default 3',
+      'alter table mintea_mail.access_outbox drop constraint access_outbox_recipient_id_fkey',
+      'alter table mintea_mail.access_outbox drop constraint access_outbox_state_check',
+      'alter table public.household_members disable trigger mintea_family_role_notice',
+      'alter table public.accounts disable trigger mintea_family_sharing_notice',
+      'alter table public.household_members disable trigger household_members_notification_joined',
+      'alter policy notifications_current_in_app_preferences on public.notifications using (true)',
+      'grant execute on function public.access_notice_page() to authenticated',
+      'grant execute on function public.prune_notification_email_history() to anon',
+      'grant execute on function public.record_tagged_notification_email_feedback(uuid,text,text,text) to authenticated',
+      'revoke execute on function public.record_tagged_notification_email_feedback(uuid,text,text,text) from service_role',
+      'revoke execute on function public.finish_access_notice_handoff(uuid,uuid,integer,uuid) from service_role',
+      'grant execute on function mintea_mail.queue_access(uuid,uuid,uuid,text,text) to service_role',
+      'alter function public.begin_access_notice_handoff(uuid,uuid,uuid,text,integer,text,text) security invoker',
+      "create or replace function public.access_notice_page() returns jsonb language plpgsql security definer set search_path = '' as $$ begin return null; end; $$",
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.equal((await rows(db, releasedSchemaSql))[0].access_notice_guard, false, drift);
+        assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '${mailRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${quietRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${coordinationRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${reviewReadRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${alertPriorityRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${legacyHoldRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${priorityRecheckRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${outcomeRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${mailCapacityRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${mailChoiceRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${mailHandoffRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${waitingAlertRelease}'`,
+      `grant execute on function ${higherPriorityConnection} to authenticated`,
+      `alter function ${higherPriorityConnection} volatile`,
+      `create or replace function mintea_mail.higher_priority_connection_at(
+        p_user_id uuid, p_household_id uuid, p_kind text, p_severity text, p_at timestamptz
+      ) returns boolean language sql stable set search_path = '' as $$ select false $$`,
+      `grant execute on function ${budgetConditions} to service_role`,
+      `alter function ${budgetConditions} security definer`,
+      `alter function ${budgetConditions} volatile`,
+      'grant execute on function public.refresh_budget_notifications(uuid,uuid) to authenticated',
+      'revoke execute on function public.refresh_budget_notifications(uuid,uuid) from service_role',
+      `create or replace function mintea_mail.budget_notification_conditions(
+        p_household_id uuid, p_recipient_user_id uuid, p_reporting_day date
+      ) returns table (
+        key text, severity text, icon text, title text, message text, action_label text, payload jsonb, accounts uuid[]
+      ) language sql stable set search_path = '' as $$
+        select null::text,null::text,null::text,null::text,null::text,null::text,null::jsonb,null::uuid[] where false
+      $$`,
+      `grant execute on function ${mailChoiceRpc} to service_role`,
+      `revoke execute on function ${mailChoiceRpc} from authenticated`,
+      `alter function ${mailChoiceRpc} security invoker`,
+      'grant execute on function public.set_weekly_review_preference(boolean,boolean) to anon',
+      'grant delete on public.notification_preferences to authenticated',
+      'alter table public.notification_preferences alter column email_choice_version set default gen_random_uuid()',
+      'alter table public.notification_email_suppressions disable trigger mail_lock_suppression_address',
+      'grant execute on function mintea_mail.lock_suppression_address() to authenticated',
+      'alter table public.notification_preferences disable trigger mail_legacy_email_lock',
+      'drop trigger mail_legacy_email_versions on public.notification_preferences',
+      'grant execute on function mintea_mail.legacy_email_choice() to authenticated',
+      'grant execute on function mintea_mail.quiet_at(text,time,time,timestamptz) to authenticated',
+      'grant execute on function mintea_mail.family_event_key(boolean,uuid,uuid) to anon',
+      'grant execute on function mintea_mail.family_event_current(public.notifications) to service_role',
+      'alter function public.queue_family_member_left_notification() security invoker',
+      'alter table public.household_members disable trigger household_members_notification_left',
+      'alter function mintea_mail.alert_source_at(uuid,integer,uuid,uuid,boolean,timestamptz,boolean) security definer',
+      'alter table mintea_mail.handoffs disable trigger mail_reserve_capacity',
+      'drop trigger mail_reserve_capacity on mintea_mail.handoffs',
+      'alter table mintea_mail.send_counts disable row level security',
+      'alter table mintea_mail.send_counts set unlogged',
+      'alter table mintea_mail.send_capacity force row level security',
+      'grant execute on function mintea_mail.check_capacity(boolean,boolean) to service_role',
+      'alter table mintea_mail.send_capacity alter column optional_24h drop not null',
+      'alter table mintea_mail.send_capacity drop constraint send_capacity_product_per_second_check',
+      'grant update(paused_until) on mintea_mail.send_capacity to service_role',
+      'grant select on mintea_mail.send_counts to authenticated',
+      'alter function mintea_mail.reserve_capacity() reset lock_timeout',
+      'grant execute on function mintea_mail.reserve_capacity() to service_role',
+      'grant execute on function public.pause_notification_email_provider(integer) to anon',
+      'revoke execute on function public.pause_notification_email_provider(integer) from service_role',
+      'alter function public.pause_notification_email_provider(integer) security invoker',
+      "create function public.pause_notification_email_provider(text) returns boolean language sql as 'select true'",
+      `grant execute on function ${outcomeRpc} to authenticated`,
+      `revoke execute on function ${outcomeRpc} from service_role`,
+      `alter function ${outcomeRpc} security invoker`,
+      'alter table mintea_mail.handoffs drop constraint mail_provider_outcome',
+      'alter table mintea_mail.handoffs alter column provider_outcome_at set default now()',
+      "create function public.record_notification_email_outcome(text) returns text language sql as 'select null::text'",
+      `create or replace function public.record_notification_email_outcome(
+        p_provider_id uuid, p_email text, p_outcome text, p_occurred_at timestamptz, p_reference text
+      ) returns text language plpgsql security definer set search_path = '' as $$ begin return 'acknowledged'; end; $$`,
+      `grant execute on function ${reviewReadRpc} to anon`,
+      `grant execute on function ${reviewReadRpc} to service_role`,
+      `revoke execute on function ${reviewReadRpc} from authenticated`,
+      `alter function ${reviewReadRpc} security invoker`,
+      'grant execute on function mintea_mail.review_key(uuid,uuid,date,text,timestamptz) to authenticated',
+      'grant execute on function public.native_push_session_current(uuid,uuid,uuid) to service_role',
+      'grant execute on function public.native_push_device_current(public.native_push_devices) to authenticated',
+      'alter function public.native_push_request_session() security definer',
+      'grant execute on function public.native_push_source_status(uuid,integer,uuid,uuid,boolean) to service_role',
+      'grant execute on function mintea_mail.push_source_at(uuid,integer,uuid,uuid,boolean,timestamptz) to service_role',
+      'revoke execute on function public.begin_native_push_handoff(uuid,uuid) from service_role',
+      'grant execute on function public.begin_native_push_handoff(uuid,uuid) to authenticated',
+      "create function public.acknowledge_weekly_review(text) returns boolean language sql as 'select true'",
+      "create function public.begin_native_push_handoff(text) returns boolean language sql as 'select true'",
+      `create or replace function public.acknowledge_weekly_review(
+        p_user_id uuid, p_household_id uuid, p_report_day date, p_timezone text
+      ) returns boolean language plpgsql security definer set search_path = '' as $$ begin return true; end; $$`,
+      `create or replace function public.native_push_source_status(
+        p_notification_id uuid, p_version integer, p_user_id uuid, p_household_id uuid, p_for_delivery boolean
+      ) returns text language sql stable set search_path = '' as $$ select 'ready'::text $$`,
+      `create or replace function public.begin_native_push_handoff(p_user_id uuid, p_household_id uuid)
+        returns table (id uuid, token text, attempt integer)
+        language plpgsql security definer set search_path = '' as $$ begin return; end; $$`,
+      `create or replace function public.notification_connection_conditions(
+        p_household_id uuid, p_user_id uuid, p_as_of timestamptz
+      ) returns table (reconnect boolean, critical boolean, stale boolean)
+        language sql stable security definer set search_path = '' as $$ select true, true, true $$`,
+      `grant execute on function ${pushTapRpc} to anon`,
+      `grant execute on function ${pushTapRpc} to service_role`,
+      `revoke execute on function ${pushTapRpc} from authenticated`,
+      `alter function ${pushTapRpc} stable`,
+      `alter function ${pushTapRpc} security invoker`,
+      'grant select (weekly_opened_at) on public.native_push_deliveries to authenticated',
+      'alter table public.native_push_deliveries alter column weekly_opened_at set default now()',
+      'alter table public.notifications disable trigger notifications_version_connection_condition',
+      'alter table public.notifications disable trigger notifications_reopen_connection_condition',
+      'grant execute on function public.version_connection_notification() to authenticated',
+      'alter function public.version_connection_notification() security invoker',
+      'grant execute on function mintea_mail.reader_current(uuid,uuid,timestamptz) to service_role',
+      'alter table public.notification_states disable trigger notification_states_bind_connection_read',
+      "alter table public.notification_states alter column connection_read_severity set default 'warning'",
+      'grant execute on function public.refresh_connection_notifications(uuid,uuid) to authenticated',
+      'grant execute on function public.mark_connection_notification_read(uuid,uuid,text,text) to service_role',
+      'grant execute on function public.notification_connection_conditions(uuid,uuid,timestamptz) to authenticated',
+      'alter function public.reopen_connection_notification() security invoker',
+      `create or replace function public.open_native_push_delivery(p_id uuid,p_device_id uuid)
+        returns text language plpgsql volatile security definer set search_path = '' as $$ begin return 'alerts'; end; $$`,
+      `grant execute on function ${quietRpc} to anon`,
+      `grant execute on function ${quietRpc} to service_role`,
+      `revoke execute on function ${quietRpc} from authenticated`,
+      `alter function ${quietRpc} strict`,
+      `alter function ${quietRpc} security invoker`,
+      "create function public.set_alert_quiet_hours(text) returns void language plpgsql as $$ begin return; end; $$",
+      `create or replace function public.set_alert_quiet_hours(
+        p_user_id uuid,p_household_id uuid,p_timezone text,p_start text,p_end text,p_expected jsonb
+      ) returns void language plpgsql security definer set search_path = '' as $$ begin return; end; $$`,
+      'grant usage on schema mintea_mail to anon',
+      'grant select (token_digest) on mintea_mail.handoffs to service_role',
+      'alter table public.notification_preferences disable trigger notification_preferences_assign_consent',
+      // Catch inherited opt-in, broken recipient scopes and missing or
+      // conditional event handlers before scheduling any live mail.
+      'alter table public.notification_preferences alter column email_enabled set default true',
+      'alter table public.notification_preferences alter column email_enabled drop not null',
+      'alter table public.notifications disable trigger notifications_enqueue_email',
+      `create or replace function public.enqueue_notification_email()
+        returns trigger language plpgsql security definer set search_path = '' as $$ begin return new; end; $$`,
+      'grant execute on function public.enqueue_notification_email() to authenticated',
+      'revoke execute on function public.notification_dispatch_recipients(uuid,integer) from service_role',
+      'grant execute on function public.notification_dispatch_recipients(uuid,integer) to authenticated',
+      `create or replace function public.notification_dispatch_recipients(p_after_user_id uuid, p_limit integer)
+        returns table (user_id uuid,household_id uuid) language sql stable security definer set search_path = ''
+        as $$ select id,household_id from public.profiles $$`,
+      `create or replace function public.notification_delivery_is_current(p_delivery_id uuid, p_recipient_user_id uuid, p_version integer, p_attempt integer)
+        returns boolean language sql stable security definer set search_path = '' as $$ select true $$`,
+      `create or replace function public.notification_delivery_scope_is_current(p_delivery_id uuid, p_recipient_user_id uuid, p_version integer, p_attempt integer)
+        returns boolean language sql stable security definer set search_path = '' as $$ select true $$`,
+      'alter table public.notification_states disable trigger notification_states_suppress_weekly_review_email',
+      `create or replace function public.suppress_handled_weekly_review_email()
+        returns trigger language plpgsql security definer set search_path = '' as $$ begin return new; end; $$`,
+      `create or replace trigger notifications_enqueue_email after insert on public.notifications
+        for each row when (new.notification_kind <> 'weekly-review') execute function public.enqueue_notification_email()`,
+      `create or replace trigger notification_states_suppress_weekly_review_email
+        after insert or update of read_at, dismissed_at, dismissed_until on public.notification_states
+        for each row when (new.read_at is not null) execute function public.suppress_handled_weekly_review_email()`,
+      'alter table public.notification_deliveries disable trigger notification_deliveries_bind_consent',
+      'alter table public.notification_preferences disable trigger notification_preferences_cancel_email',
+      'alter table mintea_mail.handoffs drop constraint mail_window',
+      'alter table mintea_mail.handoffs drop constraint mail_access_notice',
+      'alter table mintea_mail.handoffs drop constraint mail_reference',
+      'alter table mintea_mail.handoffs drop constraint mail_admitted',
+      'alter table mintea_mail.handoffs drop constraint handoffs_feedback_reference_key',
+      'alter table mintea_mail.handoffs alter column access_notice set default true',
+      'alter table mintea_mail.handoffs drop constraint mail_payload',
+      'alter table mintea_mail.handoffs drop constraint handoffs_provider_id_key',
+      'grant execute on function mintea_mail.reserve(uuid,uuid,uuid,integer,integer,text,text,text) to service_role',
+      'grant execute on function public.notification_email_page(uuid,uuid) to authenticated',
+      'revoke execute on function public.accept_notification_email_handoff(uuid,uuid,integer,integer,uuid) from service_role',
+      'grant execute on function public.record_notification_email_feedback(uuid,text,text) to authenticated',
+      'alter table mintea_mail.handoffs disable row level security',
+      'grant execute on function public.unsubscribe_notification_email(text) to authenticated',
+      'grant execute on function public.notification_dispatch_status(uuid,uuid,integer,integer,text) to service_role',
+      'grant execute on function public.begin_weekly_review_email_handoff(uuid,uuid,integer,integer,text) to service_role',
+      'revoke execute on function public.begin_notification_email_handoff(uuid,uuid,uuid,integer,integer,text,text,text) from service_role',
+      "create function public.unsubscribe_notification_email(uuid) returns boolean language sql as 'select true'",
+      `create or replace function public.begin_notification_email_handoff(
+        p_delivery_id uuid,p_recipient_user_id uuid,p_household_id uuid,p_version integer,p_attempt integer,
+        p_email text,p_token_digest text,p_payload_digest text
+      ) returns text language plpgsql security definer set search_path = '' as $$ begin return 'ready'; end; $$`,
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.equal((await rows(db, releasedSchemaSql))[0].notification_email_guard, false, drift);
+        assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${connectBillingRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${closureRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${storeRetirementsRelease}'`,
+      `grant execute on function ${storeRetirementsRpc} to authenticated`,
+      `revoke execute on function ${storeRetirementsRpc} from service_role`,
+      `alter function ${storeRetirementsRpc} security invoker`,
+      `alter function ${storeRetirementsRpc} volatile`,
+      "create function public.connect_store_retirements_confirmed(uuid) returns boolean language sql as 'select true'",
+      `create or replace function public.connect_store_retirements_confirmed(
+        p_billing_subject uuid,p_source text,p_app text,p_lineage text,p_predecessors text[]
+      ) returns boolean language sql stable security definer set search_path = '' as 'select true'`,
       'alter table mintea_billing.policy disable trigger connect_keep_billing_policy',
       'alter table mintea_billing.subjects disable trigger connect_before_billing_detach',
       'alter table public.household_members disable trigger connect_before_family_departure',
@@ -2580,6 +3094,10 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       'alter table public.transactions disable trigger invalidate_updated_subscription_rate_debit',
       'drop trigger invalidate_deleted_subscription_rate_debit on public.transactions',
       'grant execute on function public.lock_subscription_rate_member(uuid) to authenticated',
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('public.lock_subscription_rate_member(uuid)'::regprocedure),
+          'for share of profile, member nowait', 'for share of profile, member');
+      end; $drift$`,
       `create or replace trigger invalidate_subscription_rate_payment after update on public.accounts for each row
         when (old.visibility is distinct from new.visibility) execute function public.invalidate_subscription_rate_payment()`,
       'grant execute on function public.subscription_rate_plan_is_private(public.recurring_bill_plans,public.accounts) to service_role',
@@ -3270,6 +3788,23 @@ $$;
       'grant update (reviewed_on) on mintea_credit.reviews to authenticated',
       'alter table mintea_credit.entries disable row level security',
       `delete from supabase_migrations.schema_migrations where version = '${creditSandboxRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${creditConsentRelease}'`,
+      'alter table mintea_credit.consents drop column login_session_id',
+      'alter table mintea_credit.consents alter column login_session_id set default gen_random_uuid()',
+      'grant select (login_session_id) on mintea_credit.consents to authenticated',
+      'alter table mintea_credit.consents disable row level security',
+      'create policy unreviewed on mintea_credit.consents for select using (true)',
+      'grant execute on function mintea_credit.allowed_mode(uuid,uuid) to service_role',
+      'grant execute on function public.claim_credit_report_action_v1(uuid,uuid,text,text,uuid,text,text) to service_role',
+      'grant execute on function public.claim_credit_report_action(uuid,uuid,text,text,uuid,text,text) to authenticated',
+      'revoke execute on function public.credit_report_status(uuid,uuid) from service_role',
+      'alter function public.credit_report_status(uuid,uuid) reset search_path',
+      'alter function public.finish_credit_report_action(uuid,uuid,uuid,uuid,boolean,uuid,uuid,timestamptz) security invoker',
+      'create function public.credit_report_status(uuid) returns jsonb language sql as $$ select null::jsonb $$',
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('public.finish_credit_report_action(uuid,uuid,uuid,uuid,boolean,uuid,uuid,timestamptz,text,text,boolean)'::regprocedure),
+          'c.login_session_id = p_session', 'true');
+      end; $drift$`,
       'grant execute on function public.inspect_credit_sandbox(uuid) to authenticated',
       'grant execute on function public.inspect_credit_sandbox(uuid) to anon',
       'revoke execute on function public.inspect_credit_sandbox(uuid) from service_role',

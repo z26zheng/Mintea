@@ -137,7 +137,7 @@ function accountReadiness(account: Record<string, unknown>, now: number) {
   const end = authorizationEndDate == null ? null : authorizationTime(authorizationEndDate);
   if (authorizationExpires === true && end === null) fail('account_changed');
   if ((start !== null && start > now) || (end !== null && end <= now)) return null;
-  return { refreshed, start, end };
+  return { refreshed, start, end, expires: authorizationExpires };
 }
 
 async function accountVersion(read: ReadJson, reviewed: Review) {
@@ -195,9 +195,10 @@ export async function readFinicitySandboxAccounts(options: Login & ReadOptions) 
   });
 }
 
-function boundaryRow(entry: Record<string, unknown>) {
-  return JSON.stringify([entry.id, entry.customerId, entry.accountId, entry.currency, entry.status,
-    entry.pending, entry.isPending, entry.transactionDate, entry.postedDate, entry.amount, entry.description]);
+function rowSnapshot({ id, customerId, accountId, currency, status, pending, isPending, transactionDate, postedDate,
+  amount, description }: Record<string, unknown>) {
+  return JSON.stringify({ id, customerId, accountId, currency, status, pending, isPending, transactionDate, postedDate,
+    amount, description });
 }
 
 /** Observe an explicit transaction-date window. Posted dates can differ.
@@ -210,14 +211,30 @@ export async function readFinicitySandboxTransactions(options: Review & ReadOpti
   const from = dayStart(firstDate);
   const to = dayStart(throughDate) + secondsPerDay - 1;
   if (!id(accountId) || to < from ||
-      to >= Date.now() / 1000 || to - from >= 31 * secondsPerDay || !integer(pageSize) || pageSize > 100) fail('invalid_request');
+      to + 1 > Date.now() / 1000 || to - from >= 31 * secondsPerDay || !integer(pageSize) || pageSize > 100) fail('invalid_request');
 
   return withFeedReader({ transport, signal, timeoutMs, parse, fail, knownError: error => error instanceof FinicityReadError }, async read => {
     await verifyTestingCustomer(read, request);
     const version = await accountVersion(read, request);
     if (version.refreshed < to) fail('account_changed');
+
+    async function readPage(offset: number, limit: number, expected: number | undefined) {
+      const url = new URL(`/aggregation/v4/customers/${customerId}/accounts/${accountId}/transactions`, origin);
+      url.search = new URLSearchParams({ fromDate: String(from), toDate: String(to), start: String(offset + 1),
+        limit: String(limit), sort: 'desc', includePending: 'false' }).toString();
+      const result = asRecord(await read(url));
+      const { found, displaying, moreAvailable, transactions } = result;
+      if (result.fromDate !== String(from) || result.toDate !== String(to) || result.sort !== 'desc' ||
+          !(found === 0 || integer(found)) || !Array.isArray(transactions) || displaying !== transactions.length ||
+          displaying > limit || (expected !== undefined && found !== expected) || offset + displaying > found ||
+          moreAvailable !== String(offset + displaying < found)) fail('incomplete');
+      if (found > maxRows) fail('too_large');
+      return { found, rows: transactions.map(asRecord) };
+    }
+
     const postings: ObservedPosting[] = [];
     const seen = new Set<number>();
+    const pages: { offset: number; limit: number; snapshots: string[] }[] = [];
     let shadows = 0;
     let zeroAmounts = 0;
     let outsideWindow = 0;
@@ -230,20 +247,13 @@ export async function readFinicitySandboxTransactions(options: Review & ReadOpti
       const overlap = boundary === undefined ? 0 : 1;
       const offset = seen.size - overlap;
       const limit = Math.min(100, pageSize + overlap);
-      const url = new URL(`/aggregation/v4/customers/${customerId}/accounts/${accountId}/transactions`, origin);
-      url.search = new URLSearchParams({ fromDate: String(from), toDate: String(to), start: String(offset + 1),
-        limit: String(limit), sort: 'desc', includePending: 'false' }).toString();
-      const result = asRecord(await read(url));
-      const { found, displaying, moreAvailable, transactions } = result;
-      if (result.fromDate !== String(from) || result.toDate !== String(to) || result.sort !== 'desc' ||
-          !(found === 0 || integer(found)) || !Array.isArray(transactions) || transactions.length !== displaying ||
-          displaying > limit || (expected !== undefined && found !== expected) || offset + displaying > found ||
-          (displaying <= overlap && found !== 0) || moreAvailable !== String(offset + displaying < found)) fail('incomplete');
-      if (found > maxRows) fail('too_large');
+      const { found, rows } = await readPage(offset, limit, expected);
       expected = found;
-      if (overlap && boundaryRow(asRecord(transactions[0])) !== boundary) fail('incomplete');
-      for (const raw of transactions.slice(overlap)) {
-        const entry = asRecord(raw);
+      const snapshots = rows.map(rowSnapshot);
+      if ((rows.length <= overlap && found !== 0) || (overlap && snapshots[0] !== boundary)) fail('incomplete');
+      pages.push({ offset, limit, snapshots });
+      boundary = snapshots.at(-1);
+      for (const entry of rows.slice(overlap)) {
         if (entry.customerId !== Number(customerId) || entry.accountId !== Number(accountId) ||
             !integer(entry.id) || seen.has(entry.id) ||
             (entry.currency !== undefined && entry.currency !== 'USD')) fail('invalid_response');
@@ -251,7 +261,6 @@ export async function readFinicitySandboxTransactions(options: Review & ReadOpti
         const sortTime = entry.transactionDate === undefined ? entry.postedDate : entry.transactionDate;
         if (!integer(sortTime) || sortTime < from || sortTime > previous) fail('incomplete');
         previous = sortTime;
-        boundary = boundaryRow(entry);
         if (entry.status === 'shadow') { shadows++; continue; }
         if (entry.status !== 'active' || !integer(entry.postedDate) || entry.postedDate > Date.now() / 1000 ||
             (entry.pending !== undefined && entry.pending !== false) || (entry.isPending !== undefined && entry.isPending !== false) ||
@@ -267,8 +276,19 @@ export async function readFinicitySandboxTransactions(options: Review & ReadOpti
           amountCents: entry.amount, currency: 'USD', description, posted: true });
       }
       if (seen.size === found) {
+        // An interior row can change after its page was read while the
+        // adjacent overlaps and the account's aggregation version stay equal.
+        if (pages.length > 1) {
+          for (const { offset, limit, snapshots } of pages.toReversed()) {
+            const { rows } = await readPage(offset, limit, found);
+            if (rows.length !== snapshots.length || rows.some((row, index) => rowSnapshot(row) !== snapshots[index])) {
+              fail('incomplete');
+            }
+          }
+        }
         const after = await accountVersion(read, request);
-        if (after.refreshed !== version.refreshed || after.start !== version.start || after.end !== version.end) fail('account_changed');
+        if (after.refreshed !== version.refreshed || after.start !== version.start || after.end !== version.end ||
+            after.expires !== version.expires) fail('account_changed');
         return { coverage: 'observed', source: { provider: 'finicity', environment: 'sandbox', ownerId: customerId,
           connectionId: institutionLoginId, accountId, institutionId, currency: 'USD' }, transactionStart: firstDate,
           transactionThrough: throughDate, postings, pending: null, shadows, unsupported: 0, zeroAmounts, outsideWindow

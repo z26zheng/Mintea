@@ -37,6 +37,7 @@ const sessions = new Map();
 const terms = new Map();
 const idempotency = new Map();
 let loseNextCreate = false;
+let busyWindow = false;
 let allowPortalBankDebit = false;
 let eventSequence = 0;
 const tax = { enabled: true, status: 'complete' };
@@ -88,12 +89,19 @@ const fake = {
       }
       return session;
     },
-    list: ({ subscription, created }) => ({
-      data: [...sessions.values()].filter(item => subscription
+    list: ({ subscription, created, starting_after, limit }) => {
+      const rows = [...sessions.values()].filter(item => subscription
         ? item.subscription === subscription
-        : created && item.created >= created.gte && item.created < created.lt),
-      has_more: false,
-    }),
+        : created && item.created >= created.gte && item.created < created.lt);
+      if (busyWindow && created) {
+        rows.unshift(...Array.from({ length: 100 }, (_, i) => ({
+          id: 'cs_live_unrelated_' + i, mode: 'payment', livemode: true, created: created.gte,
+        })));
+      }
+      const start = starting_after ? rows.findIndex(item => item.id === starting_after) + 1 : 0;
+      if (starting_after && !start) throw new Error('Unexpected test cursor');
+      return { data: rows.slice(start, start + limit), has_more: rows.length > start + limit };
+    },
     retrieve: id => sessions.get(id),
   } },
   subscriptions: { retrieve: id => terms.get(id).subscription },
@@ -190,6 +198,7 @@ const serve = handler(async req => {
     if (req.headers.get('X-Fixture-Control') !== Deno.env.get('STRIPE_FIXTURE_CONTROL')) throw new HttpError(403, 'Fixture control unavailable');
     const { kind, enabled, sessionId, taxBehavior } = await req.json();
     if (kind === 'lose_next') { loseNextCreate = true; return json({ ok: true }); }
+    if (kind === 'busy_window') { busyWindow = true; return json({ ok: true }); }
     if (kind === 'sales') { env.MINTEA_CONNECT_STRIPE_SALES = String(enabled); return json({ ok: true }); }
     if (kind === 'portal_bank_debit') { allowPortalBankDebit = enabled === true; return json({ ok: true }); }
     if (kind === 'price_tax' && ['exclusive', 'inclusive'].includes(taxBehavior)) {

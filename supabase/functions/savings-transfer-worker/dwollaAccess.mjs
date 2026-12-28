@@ -4,7 +4,7 @@ export const sandboxMediaType = 'application/vnd.dwolla.v1.hal+json';
 const accountPrefix = `${sandboxOrigin}/accounts/`;
 const accountId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const timeoutMs = 6500;
-const maximumAccessBytes = 64 * 1024;
+const maximumReplyBytes = 64 * 1024;
 
 /** @param {unknown} value @returns {value is string} */
 function credential(value) {
@@ -28,8 +28,13 @@ export function createDwollaSandboxAccess({ key, secret, request = fetch }) {
     });
   }
 
-  /** @param {'/token' | '/'} path @param {RequestInit} init @param {string} mediaType */
-  async function readAccess(path, init, mediaType) {
+  /**
+   * @param {string} path
+   * @param {RequestInit} init
+   * @param {string[]} mediaTypes
+   * @param {number[]} [bodyStatuses]
+   */
+  async function readReply(path, init, mediaTypes, bodyStatuses = [200]) {
     const signal = AbortSignal.timeout(timeoutMs);
     async function read() {
       signal.throwIfAborted();
@@ -40,10 +45,11 @@ export function createDwollaSandboxAccess({ key, secret, request = fetch }) {
         signal.throwIfAborted();
         return null;
       }
-      if (response.status !== 200 || type !== mediaType || !response.body ||
-          Number(response.headers.get('content-length')) > maximumAccessBytes) {
+      const metadata = { status: response.status, location: response.headers.get('location') };
+      if (!bodyStatuses.includes(response.status) || !type || !mediaTypes.includes(type) || !response.body ||
+          Number(response.headers.get('content-length')) > maximumReplyBytes) {
         void response.body?.cancel().catch(() => {});
-        return { status: response.status, body: null };
+        return { ...metadata, body: null };
       }
       const reader = response.body.getReader();
       const cancel = () => { void reader.cancel().catch(() => {}); };
@@ -58,10 +64,10 @@ export function createDwollaSandboxAccess({ key, secret, request = fetch }) {
           signal.throwIfAborted();
           if (done) break;
           size += value.byteLength;
-          if (size > maximumAccessBytes) return null;
+          if (size > maximumReplyBytes) return { ...metadata, body: null };
           text += decoder.decode(value, { stream: true });
         }
-        return { status: response.status, body: JSON.parse(text + decoder.decode()) };
+        return { ...metadata, body: JSON.parse(text + decoder.decode()) };
       } finally {
         signal.removeEventListener('abort', cancel);
         cancel();
@@ -71,7 +77,7 @@ export function createDwollaSandboxAccess({ key, secret, request = fetch }) {
     /** @type {() => void} */
     let timeout = () => {};
     /** @type {Promise<never>} */
-    const interrupted = new Promise((_, reject) => { timeout = () => reject(new Error('Dwolla Sandbox access timed out')); });
+    const interrupted = new Promise((_, reject) => { timeout = () => reject(new Error('Dwolla Sandbox request timed out')); });
     signal.addEventListener('abort', timeout, { once: true });
     try {
       return await Promise.race([read(), interrupted]);
@@ -84,7 +90,7 @@ export function createDwollaSandboxAccess({ key, secret, request = fetch }) {
     if (!credential(key) || key.includes(':') || !credential(secret)) return { error: 'invalid_configuration' };
     const issuedAfter = Date.now();
     try {
-      const response = await readAccess('/token', {
+      const response = await readReply('/token', {
         method: 'POST',
         headers: {
           Accept: 'application/json',
@@ -92,7 +98,7 @@ export function createDwollaSandboxAccess({ key, secret, request = fetch }) {
           'Content-Type': 'application/x-www-form-urlencoded',
         },
         body: 'grant_type=client_credentials',
-      }, 'application/json');
+      }, ['application/json']);
       if (response && [401, 403].includes(response.status)) return { error: 'sandbox_credentials_rejected' };
       const token = response?.body;
       if (credential(token?.access_token) && typeof token.token_type === 'string' &&
@@ -117,7 +123,7 @@ export function createDwollaSandboxAccess({ key, secret, request = fetch }) {
     const session = await exchange();
     if (!session.headers) return { error: session.error };
     try {
-      const response = await readAccess('/', { method: 'GET', headers: session.headers }, sandboxMediaType);
+      const response = await readReply('/', { method: 'GET', headers: session.headers }, [sandboxMediaType]);
       const root = response?.body;
       const href = root?._links?.account?.href;
       // Match the account in the root metadata without following the link.
@@ -143,5 +149,5 @@ export function createDwollaSandboxAccess({ key, secret, request = fetch }) {
     return session.headers;
   }
 
-  return { send, verifyAccess, sessionHeaders };
+  return { readReply, verifyAccess, sessionHeaders };
 }

@@ -27,6 +27,8 @@ any sync attempt fails cleanly instead of reaching Plaid.
 """
 from __future__ import annotations
 
+from contextlib import suppress
+import http.client
 import json
 import os
 import pathlib
@@ -76,12 +78,15 @@ TEARDOWN_ORDER = [
 
 def project_ref() -> str:
     linked = pathlib.Path(__file__).resolve().parents[1] / 'supabase/.temp/project-ref'
-    if linked.exists():
+    try:
         ref = linked.read_text().strip()
-        if len(ref) == 20 and ref.isascii() and ref.isalnum() and ref == ref.lower():
-            return ref
+    except FileNotFoundError:
+        raise SystemExit('no linked project — run `supabase link` first') from None
+    except (OSError, UnicodeError):
+        raise SystemExit('invalid linked Supabase project reference') from None
+    if len(ref) != 20 or not ref.isascii() or not ref.isalnum() or ref != ref.lower():
         sys.exit('invalid linked Supabase project reference')
-    sys.exit('no linked project — run `supabase link` first')
+    return ref
 
 
 REF = project_ref()
@@ -106,8 +111,10 @@ def service_key() -> str:
 class DirectOnly(urllib.request.HTTPRedirectHandler):
     """Never forward an administrative request to a redirect destination."""
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
+    def http_error_302(self, req, fp, code, _msg, headers):
+        raise urllib.error.HTTPError(req.full_url, code, 'Redirect rejected', headers, fp)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
 def call(key, path, method='GET', body=None, extra_headers=None):
@@ -115,15 +122,16 @@ def call(key, path, method='GET', body=None, extra_headers=None):
                'Accept': 'application/json', 'Content-Type': 'application/json'}
     headers.update(extra_headers or {})
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(HOST + path, data=data, headers=headers,
-                                 method=method)
     try:
+        req = urllib.request.Request(HOST + path, data=data, headers=headers, method=method)
         with urllib.request.build_opener(DirectOnly()).open(req, timeout=30) as response:
             raw = response.read()
             return json.loads(raw) if raw else None
     except urllib.error.HTTPError as error:
+        with suppress(OSError):
+            error.close()
         raise SystemExit(f'Fixture request failed with HTTP {error.code}.') from None
-    except (OSError, ValueError):
+    except (http.client.HTTPException, OSError, ValueError):
         raise SystemExit('Fixture request failed. Check the project and connection.') from None
 
 

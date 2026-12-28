@@ -131,15 +131,27 @@ export function assessConnection(
   now: Date,
   canManage = true,
 ): ConnectionHealth {
+  const remaining = item.consent_expires_at ? Date.parse(item.consent_expires_at) - now.getTime() : null;
+  const consentExpired = remaining !== null && remaining <= 0;
+  const pendingExpiration = item.status === 'pending_expiration';
+
   // A shared account exposes the connection status but can omit the reason.
   // Avoid prescribing a reconnect that only the owner could attempt.
   if (!canManage && item.status !== 'good') {
-    const expiring = item.status === 'pending_expiration';
+    const expiring = pendingExpiration && !consentExpired;
     return {
       severity: expiring ? 'warning' : 'critical',
       label: expiring ? 'Expiring soon' : 'Needs attention',
       detail: expiring ? 'Access to bank updates is expiring soon.' : 'Some updates from this bank may be unavailable.',
       action: null,
+    };
+  }
+  if (item.error_code === 'BANK_PERMISSION_REVIEW' && !consentExpired) {
+    return {
+      severity: 'critical',
+      label: 'Bank updates paused',
+      detail: 'Mintea couldn’t confirm which accounts your bank can share. Reconnect to review access. Your saved history is still here.',
+      action: 'reconnect',
     };
   }
   if (isUnsupportedBankConnection(item)) {
@@ -153,18 +165,20 @@ export function assessConnection(
 
   const balanceRefreshUnsupported = isBalanceRefreshUnsupported(item);
   const setupPending = isPlaidSetupPending(item);
-  if (item.status !== 'good' && !balanceRefreshUnsupported && !setupPending) {
+  // The pending status can outlast the bank's known consent deadline.
+  if (item.status !== 'good' && !balanceRefreshUnsupported && !setupPending && item.error_code !== 'BANK_PERMISSION_REVIEW' &&
+      !(pendingExpiration && consentExpired)) {
     const copy =
       (item.error_code ? ERROR_COPY[item.error_code] : undefined) ??
       item.error_message ??
       'This connection stopped working. Reconnect to restore it.';
 
     return {
-      severity: item.status === 'pending_expiration' ? 'warning' : 'critical',
+      severity: pendingExpiration ? 'warning' : 'critical',
       label:
         item.status === 'login_required'
           ? 'Needs sign-in'
-          : item.status === 'pending_expiration'
+          : pendingExpiration
             ? 'Expiring soon'
             : item.status === 'revoked'
               ? 'Revoked'
@@ -175,12 +189,11 @@ export function assessConnection(
   }
 
   // Consent applies to transaction access independently of balance coverage.
-  if (item.consent_expires_at) {
-    const remaining = Date.parse(item.consent_expires_at) - now.getTime();
+  if (remaining !== null) {
     const days = Math.ceil(remaining / DAY_MS);
     const balanceLimitation = balanceRefreshUnsupported ? ` ${BALANCE_REFRESH_LIMITATION} ${CHECK_CURRENT_BALANCES}` : '';
 
-    if (remaining <= 0) {
+    if (consentExpired) {
       return {
         severity: 'critical',
         label: 'Access expired',
@@ -217,6 +230,16 @@ export function assessConnection(
     };
   }
 
+  if (item.error_code === 'BANK_ACCESS_CHANGED') {
+    return canManage ? {
+      severity: 'warning',
+      label: 'Bank access changed',
+      detail: 'Some accounts or balances have stopped updating. Saved history is still here. Reconnect to review access.',
+      action: 'reconnect',
+    } : {
+      severity: 'warning', label: 'Needs attention', detail: 'Some updates from this bank may be incomplete.', action: null,
+    };
+  }
   const age = item.last_synced_at ? daysBetween(new Date(item.last_synced_at), now) : null;
   if (age !== null && age >= STALE_AFTER_DAYS) {
     return {

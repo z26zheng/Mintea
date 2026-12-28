@@ -1,17 +1,17 @@
 # Google Play Financial features worksheet
 
 Complete the declaration for Mintea on closed, open, and production tracks
-where required. The list describes the proposed public production configuration,
-including optional features present in the app. Recheck it against the exact
-artifact and production backend before submission.
+where required. The list describes the proposed Mintea Free production
+configuration. Recheck it against the signed artifact and production backend
+before submission.
 [Financial features declaration](https://support.google.com/googleplay/android-developer/answer/13849271?hl=en) · [Financial Services policy](https://support.google.com/googleplay/android-developer/answer/9876821?hl=en)
 
 | Play Console choice | Draft answer for Mintea |
 | --- | --- |
-| **Other** | Select. Describe optional read-only Plaid Link, budgeting, spend and bill tracking, cash-flow comparisons, recorded investment activity, and savings goal tracking. Free file import accepts supported CSV, OFX, QFX and CAMT.053 files, plus QuickBooks Web Connect (.qbo) bank and credit card statements. If shipped, include paid SimpleFIN Bridge as a separate provider that supplies a read-only preview on demand for a reviewed import. |
+| **Other** | Select. Describe manual accounts, budgeting, spend and bill tracking, self-service cancellation guides, cash-flow comparisons, recorded investment activity, and savings goal tracking. Free file import accepts supported CSV, OFX, QFX and CAMT.053 files, plus QuickBooks Web Connect (.qbo) bank and credit card statements. Disclose any existing read-only Plaid access and eligible saved authorization recovery available on the distributed track. |
 | **Credit monitoring and reporting** | Use this declaration for the manual credit-score history, official report links and editable review dates, subject to Play's current category wording. Users supply scores from their lender or bureau. Official report requests and identity verification happen at the external destination, which users can open from signed-out Help. Mintea supplies no live bureau pulls, scores, credit monitoring or score-change alerts in the proposed production configuration. |
 | **Stock trading and portfolio management** | Confirm whether Play includes tracking-only portfolios in this combined choice. Mintea records holdings and sales and displays portfolio performance. Describe that scope in **Other** either way. The app has no trade placement, brokerage service, custody, or discretionary management. |
-| **Banking** | Read-only bank aggregation provides access to existing account activity. Classify it under **Other** on that basis. Mintea does not offer a deposit account or operate as a bank. If Play directs the listing to use **Banking** for aggregation, provide the same service and provider details. |
+| **Banking** | Classify any read-only activity available from existing eligible Plaid connections under **Other**. If Play directs the listing to use **Banking** for that access, provide the same service and provider details. |
 | **Mobile payments and digital wallets**, **Money transfer and wire services** | Leave unchecked for the public release. A manual transfer record, scheduled bill, or contribution plan tracks activity. Automated savings via Dwolla runs only in explicitly enrolled Sandbox workspaces. |
 | **Financial advice** | Budget, goal, debt-payoff and cash-flow calculations are tools for user-entered scenarios. The app does not provide investment recommendations or an advisory service. |
 | **Loan-related**, **payday**, **line of credit**, **earned wage advances**, **buy now, pay later**, **insurance**, **crowdfunding**, **crypto** or **NFTs** | Leave unchecked. These are outside the release. A recorded mortgage, credit-card balance, or debt forecast does not offer or facilitate a loan. |
@@ -19,19 +19,19 @@ artifact and production backend before submission.
 
 ### Plain-language explanation for Play review
 
-> Mintea is a personal finance tracker. Users can enter records, import a
-> supported statement file for free or connect a supported U.S. account
-> through Plaid to read balances and transactions. Users enter credit scores
-> they already have and record report review dates. A public link takes
-> consumers to AnnualCreditReport.com to request reports directly. Production
-> bank connections are read-only. Test bureau pulls and transfers are confined
-> to restricted test configurations.
+> Mintea Free is a personal finance tracker. Users enter records by hand or
+> review supported statement transactions before importing them. They can track
+> bills and savings, follow cancellation guides, and compare quotes they enter.
+> Mintea saves credit scores and report review dates that users enter. A public
+> link takes users to AnnualCreditReport.com to request reports directly.
+> Existing eligible Plaid access is read-only. New public bank enrollment,
+> subscription purchases, staffed bill requests, bureau pulls and automated
+> transfers are disabled for this submission.
 
-If the release exposes SimpleFIN, add that eligible existing subscribers can
-authorize one read-only connection for an on-demand preview of posted
-transactions. The user confirms what to import and pays SimpleFIN separately.
-Check the provider's role, payment treatment and distribution scope for that
-candidate. [Store submission](../STORE_SUBMISSION.md#optional-simplefin-bridge)
+For a later track that exposes SimpleFIN, disclose the read-only preview of
+posted transactions and the provider relationship. Review who can authorize a
+connection, how the user confirms an import, how the provider is paid, and
+the scope of distribution. [Store submission](../STORE_SUBMISSION.md#optional-simplefin-bridge)
 
 For a later track that exposes Connect purchases, update **Other** to
 describe optional paid automation for read-only Plaid updates, cached

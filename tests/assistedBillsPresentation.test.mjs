@@ -853,6 +853,22 @@ test('renewed provider scope requires fresh consent even when all public fields 
   assert.deepEqual(fixture.calls.submits, [[target, newScope, 'fixture-request-id']]);
 });
 
+test('a desk closure during consent disables intake and shows the provider guide in that review', () => {
+  const providers = [provider];
+  const fixture = harness('AssistedBillIntake', { providers });
+  const screen = () => renderIntake(fixture);
+  authorizeIntake(screen);
+  const staleSend = screen().get('Button', 'Send private request');
+  providers.length = 0;
+
+  const paused = screen();
+  assert.equal(paused.get('Button', 'Send private request').disabled, true);
+  assert.equal(paused.get('BillProviderDirectory').kind, target.kind);
+  assert.equal(paused.get('BillPrivateRequest').kind, target.kind);
+  staleSend.onPress();
+  assert.deepEqual(fixture.calls.submits, []);
+});
+
 test('review Back targets the provider or request row that opened the detail', () => {
   for (const platform of ['web', 'ios', 'android']) {
     const intake = harness('AssistedBillIntake', { platform });
@@ -1531,11 +1547,13 @@ test('offer review includes total cost and material terms without accepting or s
     const screen = () => fixture.render('AssistedBillHistory', { initialId: ready.id, close() {}, titleFor() {}, canReviewSchedule: () => false, reviewSchedule() {} });
     const view = screen();
     assert.match(view.text, /\$910\.00/);
-    assert.match(view.text, /Total over\s+24\s+months/);
+    assert.match(view.text, /Projected total over\s+24\s+months/);
     assert.match(view.text, /One-time charges.*\$10\.00/);
     assert.match(view.text, /Maximum early exit fee.*\$20\.00/);
     assert.match(view.text, /24-month commitment/);
     assert.match(view.text, /same period.*\$1080\.00/);
+    assert.match(view.text, /Projected cost is \$170\.00 lower than your recorded schedule/);
+    assert.doesNotMatch(view.text, /Offer acceptance recorded|verified savings/i);
     assert.deepEqual(fixture.calls.writes, []);
 
     const url = view.get('Pressable', 'link');
@@ -1843,6 +1861,45 @@ test('a later history refresh can confirm the outcome when the direct check fail
   assert.deepEqual(fixture.calls.reads, [ready.id]);
 });
 
+test('an interrupted withdrawal can be checked after reopening but remains private to the original sign-in', async () => {
+  const lost = Promise.withResolvers();
+  let writeSignal;
+  const withdrawn = { ...ready, revision: ready.revision + 1, status: 'withdrawn', authorized: false,
+    resolution: { action: 'withdrawn', date: null } };
+  const fixture = harness('AssistedBillHistory', {
+    resolveOutcome(_item, _request, _action, _date, _zone, signal) {
+      writeSignal = signal;
+      return lost.promise;
+    },
+    readRequest: () => withdrawn,
+  });
+  const screen = historyScreen(fixture, ready);
+  const originalScope = fixture.viewer.scope;
+  screen().get('Button', 'Withdraw permission').onPress();
+  screen().get('Button', 'Confirm withdrawal').onPress();
+  fixture.remount();
+  assert.equal(writeSignal.aborted, true);
+  assert.ok(screen().get('Button', 'Check status'));
+  assert.equal(screen().get('Button', 'I accepted with the provider'), undefined);
+  assert.deepEqual(fixture.calls.reads, []);
+
+  fixture.viewer.scope = {};
+  fixture.remount();
+  assert.equal(screen().get('Button', 'Check status'), undefined);
+  fixture.viewer.scope = originalScope;
+  fixture.remount();
+  lost.resolve();
+  await flush();
+  assert.deepEqual(fixture.calls.reads, []);
+  screen().get('Button', 'Check status').onPress();
+  await flush();
+  assert.match(screen().text, /Permission withdrawn\./);
+  assert.equal(screen().get('Button', 'Copy reference'), undefined);
+  assert.deepEqual(fixture.calls.reads, [ready.id]);
+  assert.equal(fixture.calls.writes.length, 1);
+  fixture.unmount();
+});
+
 test('offer total uses the exact service period and keeps the baseline out of unlike comparisons', () => {
   const cost = concierge.assistedQuoteCost({ ...quote, commitment_months: 6, renewal: 'ends', service: 'bundle' }, 4500);
   assert.deepEqual(cost, { months: 6, totalCents: 19000, baselineCents: null, differenceCents: null });
@@ -1865,13 +1922,27 @@ test('a current bill request redirects to the exact case and the case opens even
   assert.match(item.text, /Recorded schedule at intake/);
 });
 
-test('an expired cached case preserves the historical offer and disables its scoped provider link', () => {
-  const expired = { ...ready, authorized: true, expires_at: '2000-01-01T00:00:00Z' };
-  const history = harness('AssistedBillHistory', { cases: [expired] });
-  const item = history.render('AssistedBillHistory', { initialId: ready.id, close() {}, titleFor() {}, canReviewSchedule: () => false, reviewSchedule() {} });
-  assert.match(item.text, /Concierge permission has ended/);
-  assert.match(item.text, /Provider offer/);
-  assert.equal(item.get('Pressable', 'link'), undefined);
+test('unavailable concierge cases preserve the historical result and offer a public guide without a scoped handoff', () => {
+  for (const [data, notice] of [
+    [{ expires_at: '2000-01-01T00:00:00Z' }, /Concierge permission has ended/],
+    [{ authorized: false }, /Concierge permission has ended/],
+    [{ service_paused: true }, /The concierge desk is paused/],
+    [{ result: { ...quote, expires_on: '2000-01-01' } }, /Offer expired/],
+    [{ result: { type: 'unavailable', reason: 'owner_required' } }, /needs to hear from the account holder/],
+  ]) {
+    const history = harness('AssistedBillHistory', { cases: [{ ...ready, ...data }] });
+    const item = historyScreen(history, ready)();
+    assert.match(item.text, notice);
+    assert.doesNotMatch(item.text, new RegExp(ready.reference));
+    assert.equal(item.get('Button', 'Copy reference'), undefined);
+    assert.equal(item.get('Pressable', 'link'), undefined);
+    assert.ok(item.get('Button', 'Withdraw permission'));
+    assert.equal(item.get('BillProviderDirectory').kind, 'negotiate');
+    assert.equal(item.get('BillPrivateRequest').kind, 'negotiate');
+    if (!data.result || data.result.type === 'quote') assert.match(item.text, /Provider offer/);
+    assert.deepEqual(history.calls.writes, []);
+    history.unmount();
+  }
 });
 
 function renderIntake(fixture, overrides = {}) {

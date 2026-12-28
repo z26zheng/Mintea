@@ -34,7 +34,8 @@ import { useEmailCooldown } from '../../components/auth/useEmailCooldown';
 import { Field, Loading } from '../../components/ui';
 
 type Action = 'password' | SocialProvider | 'resend';
-const unknownRegistration = { available: null as boolean | null, checking: false, recheck: null as 'paused' | 'unknown' | null };
+const unknownRegistration = { available: null as boolean | null, checked: false, checking: false, recheck: null as 'paused' | 'unknown' | null };
+const attemptedRegistration = { ...unknownRegistration, checked: true };
 const stillPaused = 'New signups are still paused.';
 const signupUnverified = 'Couldn’t confirm that signup has reopened. Try again.';
 
@@ -98,6 +99,7 @@ export default function SignIn() {
   const [confirmation, setConfirmation] = useState<{ email: string; requested: boolean } | null>(null);
   const [requestingConfirmation, setRequestingConfirmation] = useState(false);
   const [registration, setRegistration] = useState(unknownRegistration);
+  const [registrationRestore, setRegistrationRestore] = useState(0);
   const registrationRequest = useRef<AbortController | null>(null);
   const cooldown = useEmailCooldown();
   const clearCooldown = cooldown.clear;
@@ -122,7 +124,7 @@ export default function SignIn() {
     if (registrationRequest.current !== controller) return null;
     registrationRequest.current = null;
     const recheck = !rechecked || available === true ? null : available === false ? 'paused' : 'unknown';
-    setRegistration({ available, checking: false, recheck });
+    setRegistration({ available, checked: true, checking: false, recheck });
     if (Platform.OS === 'ios' && recheck) {
       AccessibilityInfo.announceForAccessibilityWithOptions(recheck === 'paused' ? stillPaused : signupUnverified, { queue: true });
     }
@@ -131,6 +133,7 @@ export default function SignIn() {
 
   const canCheckRegistration = focused && isSignUp && !signedIn && !isLoading && mfaStatus !== 'checking' &&
     !isRecoveringPassword && !confirmation && !requestingConfirmation;
+  const openingWebSignup = Platform.OS === 'web' && canCheckRegistration && !busy && !registration.checked;
   const showPausedRegistration = canCheckRegistration && !busy &&
     (registration.available === false || registration.recheck === 'unknown');
   useEffect(() => {
@@ -138,7 +141,7 @@ export default function SignIn() {
     if (!canCheckRegistration) return;
     void checkRegistration();
     return cancelRegistrationCheck;
-  }, [canCheckRegistration, cancelRegistrationCheck, checkRegistration, sessionScope]);
+  }, [canCheckRegistration, cancelRegistrationCheck, checkRegistration, registrationRestore, sessionScope]);
   useEffect(() => {
     if (showPausedRegistration) clearPassword();
   }, [clearPassword, showPausedRegistration]);
@@ -269,8 +272,14 @@ export default function SignIn() {
     clearWebSignInRecovery();
     // The browser can restore this page with its React state intact if the
     // user navigates back from the Google account picker.
-    window.addEventListener('pageshow', cancelGoogle);
-    return () => window.removeEventListener('pageshow', cancelGoogle);
+    const restore = (event: PageTransitionEvent) => {
+      cancelGoogle();
+      // A back-forward cache restore can preserve focus while the previous
+      // availability request was canceled on pagehide.
+      if (event.persisted) setRegistrationRestore((previous) => previous + 1);
+    };
+    window.addEventListener('pageshow', restore);
+    return () => window.removeEventListener('pageshow', restore);
   }, [cancelGoogle]);
 
   const nativeProvider = Platform.OS !== 'web' && !session && (busy === 'google' || busy === 'apple')
@@ -333,7 +342,7 @@ export default function SignIn() {
     if (isSignUp && kind !== 'resend') {
       // An earlier advisory result cannot tell how this auth attempt ended.
       cancelRegistrationCheck();
-      setRegistration(unknownRegistration);
+      setRegistration(attemptedRegistration);
     }
     focusAfterPasswordCancel.current = false;
     focusAfterGoogleCancel.current = false;
@@ -353,7 +362,7 @@ export default function SignIn() {
     abortActiveAction();
     if (isSignUp) {
       cancelRegistrationCheck();
-      setRegistration(unknownRegistration);
+      setRegistration(attemptedRegistration);
     }
     clearPassword();
     focusAfterPasswordCancel.current = Platform.OS === 'web' || (!isSignUp && Platform.OS === 'android');
@@ -390,7 +399,7 @@ export default function SignIn() {
   }
 
   async function submit() {
-    if (activeAction.current || showPausedRegistration) return;
+    if (activeAction.current || openingWebSignup || showPausedRegistration || (isSignUp && !cooldown.canResend())) return;
     setEmailTouched(true);
     setPasswordTouched(true);
     if (validateAuthEmail(email)) {
@@ -420,10 +429,12 @@ export default function SignIn() {
       if (activeAction.current !== action) return;
       if (caught instanceof AuthActionError && caught.needsConfirmation) showConfirmation(false);
       else if (isSignUp) {
+        cooldown.applyThrottle(caught);
         // The Auth response can hide a capacity rejection. Recheck only on a
         // generic rejection, without involving an email or other form data.
         const available = caught instanceof AuthActionError && caught.checkRegistration ? await checkRegistration() : null;
-        if (activeAction.current === action && available !== false) {
+        const wasPossiblySent = caught instanceof AuthActionError && caught.retryAt !== undefined;
+        if (activeAction.current === action && (available !== false || wasPossiblySent)) {
           setError(caught instanceof AuthActionError ? caught.message : 'Could not create your account. Try again.');
         }
       } else setError(caught instanceof Error ? caught.message : 'Could not continue. Try again.');
@@ -444,6 +455,7 @@ export default function SignIn() {
       setNotice('Confirmation requested. Check for the newest email.');
     } catch (caught) {
       if (activeAction.current === action) {
+        if (cooldown.applyThrottle(caught)) setConfirmation({ ...confirmation, requested: false });
         setError(caught instanceof Error ? caught.message : 'Could not send the email. Try again.');
       }
     } finally {
@@ -548,27 +560,31 @@ export default function SignIn() {
     );
   }
 
-  if (showPausedRegistration) {
+  if (openingWebSignup || showPausedRegistration) {
     const narrow = Platform.OS === 'web' && width < 480;
     const unknownRecheck = registration.recheck === 'unknown';
     const availabilityNote = registration.checking ? 'Checking signup availability…' :
       unknownRecheck ? signupUnverified : registration.recheck === 'paused' ? stillPaused : '';
     return (
-      <AuthFrame title={unknownRecheck ? 'Check signup availability' : 'New accounts are paused'}
+      <AuthFrame title={openingWebSignup ? 'Checking signup availability…'
+        : unknownRecheck ? 'Check signup availability' : 'New accounts are paused'}
         compact narrowWebForm={narrow} layoutHeight={layoutHeight}
         nativeHome={nativeHome} glyph={narrow ? undefined : 'people-outline'} announceDescription
         description={invite || reviewFamily
           ? 'Mintea is free. If you already have an account, sign in to continue with your family invitation.'
+          : openingWebSignup ? 'Mintea is free. If you already have an account, you can sign in now.'
           : 'Mintea is free. Check back for space in the pilot.'}>
-        {linkError ? <AuthNotice error>{linkError}</AuthNotice> : null}
+        {error || linkError ? <AuthNotice error>{error || linkError}</AuthNotice> : null}
         <AuthButton label="Sign in" narrowWebForm={narrow} onPress={() => openForm('sign-in')} />
-        <AuthButton label="Check availability" secondary narrowWebForm={narrow} onPress={() => {
-          if (!registrationRequest.current) void checkRegistration(true);
-        }} />
-        <Text accessibilityLiveRegion="polite" aria-live="polite" className={availabilityNote
-          ? 'text-center text-sm leading-5 text-ink-600 dark:text-ink-300' : 'absolute h-px w-px overflow-hidden'}>
-          {availabilityNote}
-        </Text>
+        {!openingWebSignup ? <>
+          <AuthButton label="Check availability" secondary narrowWebForm={narrow} onPress={() => {
+            if (!registrationRequest.current) void checkRegistration(true);
+          }} />
+          <Text accessibilityLiveRegion="polite" aria-live="polite" className={availabilityNote
+            ? 'text-center text-sm leading-5 text-ink-600 dark:text-ink-300' : 'absolute h-px w-px overflow-hidden'}>
+            {availabilityNote}
+          </Text>
+        </> : null}
         <View className="flex-row flex-wrap justify-center gap-x-2">
           <AuthTextButton label="Resend confirmation" onPress={openConfirmationRequest} />
           {!invite && !reviewFamily ? <AuthTextButton label="Explore a sample household" onPress={exploreSample} /> : null}
@@ -641,7 +657,10 @@ export default function SignIn() {
         value={email}
         onPressIn={() => { focusAfterPasswordCancel.current = false; }}
         onChangeText={(value) => {
-          if (value.trim().toLowerCase() !== email.trim().toLowerCase()) webPasswordForm.current = {};
+          if (value.trim().toLowerCase() !== email.trim().toLowerCase()) {
+            webPasswordForm.current = {};
+            clearCooldown();
+          }
           setEmail(value);
           setError(null);
         }}
@@ -681,10 +700,10 @@ export default function SignIn() {
       {error ? <AuthNotice error>{error}</AuthNotice> : null}
       <AuthButton
         narrowWebForm={compactWebForm}
-        label={isSignUp ? 'Create account' : 'Sign in'}
+        label={isSignUp ? (cooldown.seconds > 0 ? `Try again in ${cooldown.seconds}s` : 'Create account') : 'Sign in'}
         onPress={submit}
         loading={busy === 'password'}
-        disabled={Boolean(busy && busy !== 'password')}
+        disabled={Boolean(busy && busy !== 'password') || (isSignUp && cooldown.seconds > 0)}
       />
       {busy === 'password' ? <AuthButton label={isSignUp ? 'Stop waiting' : 'Cancel sign-in'} secondary narrowWebForm={compactWebForm} onPress={cancelPasswordSignIn} /> : null}
       {compactWebForm ? providersAfterPassword : null}
@@ -699,7 +718,7 @@ export default function SignIn() {
           {isSignUp ? 'Already have an account?' : 'New to Mintea?'}
         </Text>
         <AuthTextButton
-          label={isSignUp ? 'Sign in' : 'Create an account'}
+          label={isSignUp ? 'Sign in' : Platform.OS === 'web' ? 'Check signup availability' : 'Create an account'}
           onPress={() => openForm(isSignUp ? 'sign-in' : 'sign-up')}
           disabled={Boolean(busy)}
         />
@@ -718,7 +737,7 @@ export default function SignIn() {
       ) : null}
 
       <AuthResourceLinks disabled={Boolean(busy)} />
-      {Platform.OS !== 'web' && !invite && !reviewFamily && !linkError ? (
+      {(Platform.OS !== 'web' || isSignUp) && !invite && !reviewFamily && !linkError ? (
         <View className="items-start gap-0.5 border-t border-ink-200 pt-2 dark:border-ink-800">
           <AuthTextButton label="Explore a sample household" disabled={Boolean(busy)} onPress={exploreSample} />
           <Text className="px-2 text-sm leading-5 text-ink-600 dark:text-ink-300">Try Mintea with fictional data.</Text>

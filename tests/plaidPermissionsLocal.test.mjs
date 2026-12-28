@@ -1,0 +1,304 @@
+import assert from 'node:assert/strict';
+import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
+import test from 'node:test';
+import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
+import { withLedgerEdgeWorker } from './support/ledgerEdgeWorker.mjs';
+
+const checked = result => {
+  assert.ifError(result.error);
+  return result.data;
+};
+const fixtures = { skip: process.env.MINTEA_LOCAL_PLAID_PERMISSION_WORKERS !== '1' };
+const itemId = 'synthetic-item';
+const early = '2097-06-01T00:00:00Z';
+const later = '2098-06-01T00:00:00Z';
+const expired = '2020-01-01T00:00:00Z';
+const snapshot = account_id => ({
+  account_id, balances: { current: account_id === 'keep' ? 12.34 : 999, iso_currency_code: 'USD' },
+});
+const encode = input => Buffer.from(JSON.stringify(input)).toString('base64url');
+
+function fixtureSigner() {
+  const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const key = { ...publicKey.export({ format: 'jwk' }), kid: randomUUID(), expired_at: null };
+  const token = (body, age = 0) => {
+    const header = encode({ alg: 'ES256', kid: key.kid });
+    const claims = encode({ iat: Math.floor(Date.now() / 1000) - age,
+      request_body_sha256: createHash('sha256').update(body).digest('hex') });
+    const signed = header + '.' + claims;
+    const signature = sign('sha256', Buffer.from(signed), { key: privateKey, dsaEncoding: 'ieee-p1363' });
+    return signed + '.' + signature.toString('base64url');
+  };
+  return { key, token };
+}
+
+test('signed permission events, overlapping provider responses, scoped sync, withdrawal and owner repair through PostgREST', fixtures, async () => {
+  const signal = AbortSignal.timeout(110_000);
+  await withLedgerFixture(async ({ service, client, edge, readers }) => {
+    const { owner, member } = readers;
+    const { household_id } = checked(await client(owner).from('profiles').select('household_id').eq('id', owner.id).single());
+    const common = { household_id, owner_user_id: owner.id };
+    const { id } = checked(await service.from('plaid_items').insert({
+      ...common, plaid_item_id: itemId, plaid_environment: 'sandbox', consent_expires_at: later,
+    }).select('id').single());
+    checked(await service.from('plaid_item_secrets').insert({ item_id: id, access_token: 'synthetic-access' }));
+    checked(await service.from('accounts').insert(['keep', 'withdrawn'].map(plaid_account_id => ({
+      ...common, plaid_item_id: id, plaid_account_id, name: 'Fictional account', current_balance_cents: 200, currency: 'USD',
+    }))));
+    const seeded = checked(await service.rpc('apply_scoped_plaid_transaction_sync', {
+      p_item_id: id, p_household_id: household_id, p_start_cursor: null, p_next_cursor: 'seed',
+      p_started_at: new Date().toISOString(), p_permission_revision: null, p_initial_history_complete: false,
+      p_accounts: [], p_removed: [], p_changes: [{ operation: 'added', plaid_account_id: 'withdrawn', amount_cents: -125,
+        original_description: 'Retained receipt', merchant_name: 'Fixture', currency: 'USD', is_pending: false,
+        date: '2026-01-01', plaid_transaction_id: 'existing' }],
+    }).single());
+    assert.equal(seeded.added, 1);
+    const state = () => service.from('plaid_items').select('status,transactions_cursor,consent_expires_at,updated_at')
+      .eq('id', id).single().then(checked);
+    const scope = () => service.rpc('read_plaid_permission_dispatch', { p_item_id: id, p_household_id: household_id,
+      p_kind: 'transactions', p_claim_id: null, p_observation_at: null, p_expires_at: null }).then(checked);
+    const signer = fixtureSigner();
+    const calls = [];
+    let currentItem = { item_id: itemId, consent_expiration_time: early, error: null, consented_products: ['transactions'] };
+    let delayed;
+    let permissionIds = ['keep', 'withdrawn'];
+    let wrongBank = false;
+    let pauseTransaction;
+    let laggingPage = false;
+    const provider = async ({ url, method, body }) => {
+      assert.equal(method, 'POST');
+      const args = JSON.parse(body);
+      const path = url.pathname.slice('/fixture'.length);
+      calls.push(path);
+      if (path === '/webhook_verification_key/get') {
+        assert.equal(args.key_id, signer.key.kid);
+        return { key: signer.key };
+      }
+      assert.equal(args.access_token, 'synthetic-access');
+      if (path === '/item/get') {
+        const item = currentItem;
+        if (delayed) {
+          const hold = delayed;
+          delayed = null;
+          hold.started.resolve();
+          await hold.release.promise;
+        }
+        return { item };
+      }
+      if (path === '/accounts/get') {
+        if (args.options) assert.deepEqual(args.options.account_ids, ['keep']);
+        return { item: wrongBank ? { ...currentItem, item_id: 'a-different-bank' } : currentItem,
+          accounts: permissionIds.map(snapshot) };
+      }
+      assert.equal(path, '/transactions/sync');
+      if (pauseTransaction) {
+        const hold = pauseTransaction;
+        pauseTransaction = null;
+        hold.started.resolve();
+        await hold.release.promise;
+      }
+      if (args.cursor !== 'seed') return { added: [], modified: [], removed: [], has_more: false, next_cursor: 'latest' };
+      return {
+        added: [
+          { account_id: 'withdrawn', transaction_id: 'must-not-import', unofficial_currency_code: 'invalid' },
+          { account_id: 'keep', transaction_id: 'permitted', amount: 1.25, name: 'Lunch', iso_currency_code: 'USD',
+            date: '2026-01-02', pending: false },
+        ],
+        modified: [], removed: [{ transaction_id: 'existing' }], has_more: laggingPage, next_cursor: 'accepted',
+      };
+    };
+    await withLedgerEdgeWorker({
+      edge, readers, signal, provider, script: new URL('../scripts/local-plaid-permission-worker.mjs', import.meta.url),
+      variables: { PLAID_CLIENT_ID: 'fictional-client', PLAID_SECRET_SANDBOX: 'fictional-provider-key' },
+    }, async ({ address, bearer }) => {
+      const event = (code, extra = {}) => JSON.stringify({
+        webhook_type: 'ITEM', item_id: itemId, webhook_code: code, environment: 'sandbox', ...extra,
+      });
+      const send = async (body, { expected = 200, token = signer.token(body) } = {}) => {
+        const response = await fetch(address + 'plaid-webhook', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'plaid-verification': token }, body, signal,
+        });
+        const raw = await response.text();
+        assert.doesNotMatch(raw, /synthetic-access|withdrawn|synthetic-item|private provider|must-not-import/);
+        assert.equal(response.status, expected, raw);
+        return JSON.parse(raw);
+      };
+      const txEvent = event('SYNC_UPDATES_AVAILABLE', { webhook_type: 'TRANSACTIONS' });
+      const revoke = event('USER_ACCOUNT_REVOKED', { account_id: 'withdrawn' });
+      const change = event('CONSENT_UPDATED', { consent_expiration_time: expired }); // stale webhook payload
+      const original = await state();
+      await send(revoke, { expected: 401, token: signer.token(change) });
+      await send(change, { expected: 401, token: signer.token(change, 600) });
+      await send(event('CONSENT_UPDATED', { environment: 'production' }), { expected: 401 });
+      assert.deepEqual(await state(), original);
+      assert.deepEqual(calls.splice(0), ['/webhook_verification_key/get']);
+
+      // A retry after a bad account snapshot must not create a gap.
+      wrongBank = true;
+      await send(revoke, { expected: 503 });
+      assert.deepEqual(await scope(), { budget_ms: 0 });
+      assert.equal((await send(txEvent)).refreshPaused, true);
+      assert.deepEqual(calls.splice(0), ['/item/get', '/accounts/get']);
+      wrongBank = false;
+      await send(revoke);
+      const duplicate = await send(revoke);
+      assert.equal(duplicate.handled, 'USER_ACCOUNT_REVOKED');
+      assert.deepEqual((await scope()).account_ids, ['keep']);
+      assert.equal((await state()).status, 'good');
+      assert.equal(Date.parse((await state()).consent_expires_at), Date.parse(early));
+
+      const earlierRead = { started: Promise.withResolvers(), release: Promise.withResolvers() };
+      delayed = earlierRead;
+      const older = send(change);
+      await Promise.race([earlierRead.started.promise, older.then(() => assert.fail('Expected Item verification'))]);
+      try {
+        assert.equal((await scope()).budget_ms, 0);
+        currentItem = { ...currentItem, consent_expiration_time: later };
+        await send(change);
+      } finally { earlierRead.release.resolve(); }
+      assert.equal((await older).ignored, true);
+      assert.equal(Date.parse((await state()).consent_expires_at), Date.parse(later));
+      assert.deepEqual((await scope()).account_ids, ['keep']);
+
+      // A scope revision during pagination must stop page two. The commit
+      // checks the revision too, including changes during a one-page reply.
+      for (laggingPage of [false, true]) {
+        const hold = { started: Promise.withResolvers(), release: Promise.withResolvers() };
+        pauseTransaction = hold;
+        const pending = send(txEvent);
+        await Promise.race([hold.started.promise, pending.then(() => assert.fail('Expected transaction page'))]);
+        try { await send(change); } finally { hold.release.resolve(); }
+        assert.equal((await pending).refreshPaused, true);
+        assert.equal((await state()).transactions_cursor, 'seed');
+      }
+      assert.equal(calls.filter(path => path === '/transactions/sync').length, 2);
+      laggingPage = false;
+      const completed = await send(txEvent);
+      assert.equal(completed.added, 1);
+      assert.equal(completed.removed, 0);
+      assert.equal(completed.accountsUpdated, 1);
+      assert.deepEqual(checked(await service.from('accounts').select('plaid_account_id,current_balance_cents')
+        .eq('plaid_item_id', id).order('plaid_account_id')), [
+        { plaid_account_id: 'keep', current_balance_cents: 1234 },
+        { plaid_account_id: 'withdrawn', current_balance_cents: 200 },
+      ]);
+      assert.deepEqual(checked(await service.from('transactions').select('plaid_transaction_id,deleted_at')
+        .eq('household_id', household_id).order('plaid_transaction_id')), [
+        { plaid_transaction_id: 'existing', deleted_at: null }, { plaid_transaction_id: 'permitted', deleted_at: null },
+      ]);
+
+      calls.length = 0;
+      currentItem = { ...currentItem, consent_expiration_time: expired };
+      assert.equal((await send(change)).refreshPaused, true);
+      await send(event('LOGIN_REPAIRED', { consent_expiration_time: later }));
+      assert.equal(Date.parse((await state()).consent_expires_at), Date.parse(expired));
+      assert.equal((await send(txEvent)).refreshPaused, true);
+      assert.deepEqual(calls, ['/item/get']);
+      currentItem = { ...currentItem, consent_expiration_time: later };
+      permissionIds = ['keep'];
+      await send(change);
+      assert.deepEqual((await scope()).account_ids, ['keep']);
+      // A delayed repair or expiration notice cannot replace an active
+      // login failure. Even a genuine repair alone cannot extend consent.
+      await send(event('ERROR', { error: { error_code: 'ITEM_LOGIN_REQUIRED' } }));
+      currentItem = { ...currentItem, error: { error_code: 'ITEM_LOGIN_REQUIRED', error_message: 'private provider text' } };
+      await send(event('LOGIN_REPAIRED', { consent_expiration_time: null }));
+      await send(event('PENDING_EXPIRATION', { consent_expiration_time: expired }));
+      await send(event('PENDING_DISCONNECT'));
+      await send(event('ERROR', { error: { error_code: 'INSTITUTION_DOWN' } }));
+      assert.equal((await state()).status, 'login_required');
+      assert.equal((await scope()).budget_ms, 0);
+      assert.equal(Date.parse((await state()).consent_expires_at), Date.parse(later));
+      currentItem = { ...currentItem, error: null, consent_expiration_time: null };
+      await send(event('LOGIN_REPAIRED'));
+      assert.equal((await state()).status, 'good');
+      assert.equal(Date.parse((await state()).consent_expires_at), Date.parse(later));
+      assert.deepEqual((await scope()).account_ids, ['keep']);
+      await send(event('USER_PERMISSION_REVOKED'));
+      await send(event('USER_PERMISSION_REVOKED'));
+      await send(event('LOGIN_REPAIRED'));
+      assert.equal((await send(change)).ignored, true);
+      assert.equal((await state()).status, 'revoked');
+      assert.equal((await scope()).budget_ms, 0);
+      const repair = reader => fetch(address + 'plaid-sync', {
+        method: 'POST', headers: { Authorization: bearer(reader), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ itemId: id, afterReconnect: true }), signal,
+      });
+      assert.equal((await repair(member)).status, 404);
+      permissionIds = ['keep', 'withdrawn'];
+      const repaired = await repair(owner);
+      const receipt = await repaired.json();
+      assert.equal(repaired.status, 200, JSON.stringify(receipt));
+      assert.equal(receipt.reconnectVerified, true);
+      assert.equal((await state()).status, 'good');
+      assert.deepEqual((await scope()).account_ids, permissionIds);
+      assert.ok(!calls.includes('/accounts/balance/get'));
+      assert.ok(!calls.includes('/item/remove'));
+    });
+  }, signal, { serviceAccess: true, edgeAccess: true });
+});
+
+test('a signed permission change during repair of a revoked Item fences even a healthy late snapshot', fixtures, async () => {
+  const signal = AbortSignal.timeout(110_000);
+  await withLedgerFixture(async ({ service, client, edge, readers }) => {
+    const { owner } = readers;
+    const { household_id } = checked(await client(owner).from('profiles').select('household_id').eq('id', owner.id).single());
+    const signer = fixtureSigner();
+    let held;
+    let reads = 0;
+    const provider = async ({ url, body }) => {
+      if (url.pathname === '/fixture/webhook_verification_key/get') return { key: signer.key };
+      const { access_token } = JSON.parse(body);
+      assert.equal(access_token, held.token);
+      const item = { item_id: held.bank, consent_expiration_time: later, error: null, consented_products: ['transactions'] };
+      if (url.pathname === '/fixture/item/get') return { item };
+      if (url.pathname === '/fixture/accounts/get') {
+        held.started.resolve();
+        await held.release.promise;
+        return { item, accounts: [snapshot('keep'), snapshot('withdrawn')] };
+      }
+      assert.equal(url.pathname, '/fixture/transactions/sync');
+      reads++;
+      return { added: [], modified: [], removed: [], next_cursor: 'late', has_more: false };
+    };
+    await withLedgerEdgeWorker({
+      edge, readers, signal, provider, script: new URL('../scripts/local-plaid-permission-worker.mjs', import.meta.url),
+      variables: { PLAID_CLIENT_ID: 'fictional-client', PLAID_SECRET_SANDBOX: 'fictional-provider-key' },
+    }, async ({ address, bearer }) => {
+      for (const code of ['USER_ACCOUNT_REVOKED', 'CONSENT_UPDATED']) {
+        held = { bank: randomUUID(), token: randomUUID(), started: Promise.withResolvers(), release: Promise.withResolvers() };
+        const { id } = checked(await service.from('plaid_items').insert({
+          household_id, owner_user_id: owner.id, plaid_item_id: held.bank, plaid_environment: 'sandbox',
+        }).select('id').single());
+        checked(await service.from('plaid_item_secrets').insert({ item_id: id, access_token: held.token }));
+        checked(await service.from('plaid_items').update({ status: 'revoked' }).eq('id', id));
+        const repair = fetch(address + 'plaid-sync', {
+          method: 'POST', headers: { Authorization: bearer(owner), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ itemId: id, afterReconnect: true }), signal,
+        });
+        try {
+          await Promise.race([held.started.promise, repair.then(() => assert.fail('Expected owner repair snapshot'))]);
+          const body = JSON.stringify({ webhook_type: 'ITEM', webhook_code: code, item_id: held.bank, environment: 'sandbox',
+            ...(code === 'USER_ACCOUNT_REVOKED' ? { account_id: 'withdrawn' } : {}) });
+          const notification = await fetch(address + 'plaid-webhook', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', 'plaid-verification': signer.token(body) },
+            body, signal,
+          });
+          assert.equal(notification.status, 200);
+          await notification.json();
+        } finally {
+          held.release.resolve();
+        }
+        const result = await (await repair).json();
+        assert.equal(result.reconnectVerified, false, code);
+        assert.equal(reads, 0);
+        assert.deepEqual(checked(await service.from('plaid_items').select('status,transactions_cursor').eq('id', id).single()),
+          { status: 'revoked', transactions_cursor: null });
+        assert.deepEqual(checked(await service.rpc('read_plaid_permission_dispatch', {
+          p_item_id: id, p_household_id: household_id, p_kind: 'transactions', p_claim_id: null,
+          p_observation_at: null, p_expires_at: null,
+        })), { budget_ms: 0 });
+      }
+    });
+  }, signal, { serviceAccess: true, edgeAccess: true });
+});

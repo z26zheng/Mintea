@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
+import { pathToFileURL } from 'node:url';
 
 const { expo } = JSON.parse(readFileSync(new URL('../apps/mintea/app.json', import.meta.url), 'utf8'));
 const appName = expo?.name;
@@ -10,6 +11,8 @@ const listings = [
   {
     name: 'Apple',
     file: 'apple.en-US.md',
+    description: 'Description',
+    review: 'App Review notes',
     limits: [
       ['App name', 30],
       ['Subtitle', 30],
@@ -22,6 +25,8 @@ const listings = [
   {
     name: 'Google Play',
     file: 'google-play.en-US.md',
+    description: 'Full description',
+    review: 'App access notes',
     limits: [
       ['App name', 30],
       ['Short description', 80],
@@ -32,26 +37,63 @@ const listings = [
   },
 ];
 
-for (const listing of listings) {
-  const markdown = readFileSync(new URL(`../docs/store/${listing.file}`, import.meta.url), 'utf8');
+// Check only the paste-ready fields. The rest of each worksheet also
+// contains rollout instructions for future products and test households.
+const unavailableActions = [
+  ['new bank enrollment', /\b(?:connect|link) (?:a |an |your )?(?:new |eligible |supported )?(?:u\.?s\.? )?banks?\b|\b(?:open|launch|use) plaid link\b/i],
+  ['paid enrollment', /\b(?:subscribe to|buy|purchase|upgrade to|start a trial of) (?:mintea )?connect\b/i],
+  ['credit pulls', /\b(?:pull|fetch) (?:a |your )?(?:live )?credit (?:report|score)\b/i],
+  ['money movement', /\b(?:automatically transfer|move) (?:your )?money (?:to|between|from)\b/i],
+  ['staffed bill services', /\b(?:we|Mintea) (?:can |will )?(?:cancel(?:s)? (?:your )?subscriptions|negotiates? (?:your )?bills)\b/i],
+];
+
+function checkFreeExperience(listing, fields) {
+  const description = fields.get(listing.description);
+  const review = fields.get(listing.review);
+  assert(/\bMintea Free\b/.test(description) && /\b(?:manual(?:ly)?|by hand)\b/i.test(description) &&
+    /\bimport\w*\b/i.test(description), `${listing.name} must explain manual entry and imports on Mintea Free.`);
+  assert(/\bHousehold plan\b/.test(review) && /\bMintea Free\b/.test(review) &&
+    /\bimport\w*\b/i.test(review) && /\bReview account deletion\b/.test(review),
+  `${listing.name} must direct reviewers to Free, import and deletion controls.`);
+  for (const [field, copy] of fields) {
+    const normalized = copy.replace(/\s+/g, ' ');
+    for (const [feature, pattern] of unavailableActions) {
+      assert(!pattern.test(normalized), `${listing.name} ${field} suggests ${feature}. Review the Free release scope.`);
+    }
+  }
+}
+
+export function checkStoreListings(read = file => readFileSync(new URL(`../docs/store/${file}`, import.meta.url), 'utf8')) {
+  return listings.flatMap(listing => checkListing(listing, read(listing.file)));
+}
+
+function checkListing(listing, markdown) {
   const fields = new Map();
-  for (const match of markdown.matchAll(/^## ([^\n]+)\n\n```text\n([\s\S]*?)\n```$/gm)) {
+  for (const match of markdown.replaceAll('\r\n', '\n').matchAll(/^## ([^\n]+)\n\n```text\n([\s\S]*?)\n```$/gm)) {
     const [, heading, copy] = match;
+    assert(listing.limits.some(([field]) => field === heading), `${listing.name} has unreviewed copy for ${heading}.`);
     assert(!fields.has(heading), `${listing.name} has duplicate copy for ${heading}.`);
     fields.set(heading, copy);
   }
+  const results = [];
   assert(fields.get('App name') === appName, `${listing.name} must use the same public app name as the Expo config.`);
   for (const [field, limit, unit = 'characters'] of listing.limits) {
     const copy = fields.get(field);
     assert(copy?.trim(), `${listing.name} is missing copy for ${field}.`);
     const length = unit === 'bytes' ? Buffer.byteLength(copy, 'utf8') : Array.from(copy).length;
     assert(length <= limit, `${listing.name} ${field} uses ${length} of ${limit} ${unit}.`);
-    console.log(`${listing.name} · ${field} · ${length}/${limit} ${unit}`);
+    results.push(`${listing.name} · ${field} · ${length}/${limit} ${unit}`);
   }
+  checkFreeExperience(listing, fields);
 
   if (listing.name === 'Apple') {
     const keywords = fields.get('Keywords').split(',');
     assert(keywords.every((keyword) => keyword.length > 2 && keyword === keyword.trim()),
       'Use Apple keywords longer than two characters, without spaces around the separators.');
   }
+  return results;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  for (const result of checkStoreListings()) console.log(result);
 }

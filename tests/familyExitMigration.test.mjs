@@ -40,6 +40,24 @@ test('populated upgrade preserves the remaining Family ledger, keeps settings, f
     values ($1,$1,$2,1,now()+interval '1 day')
   `, [device, notice]);
   await upgrade();
+  assert.deepEqual(await rows(db, `
+    select status, email_consent_id from public.notification_deliveries where notification_id = $1
+  `, [notice]), [{ status: 'suppressed', email_consent_id: null }]);
+  const [{ email_consent_id: consent }] = await rows(db, `
+    insert into public.notification_preferences (user_id, notification_kind, email_enabled) values ($1, 'family-membership', true)
+    on conflict (user_id, notification_kind) do update set email_enabled = true
+    returning email_consent_id
+  `, [member]);
+  const [{ id: currentNotice }] = await rows(db, `
+    insert into public.notifications (
+      household_id,recipient_user_id,notification_key,notification_class,notification_kind,severity,icon,title,message,action_label,href
+    ) values ($1,$2,'test-current-notice','event','family-membership','info','people-outline','Notice','Message','Family','/family') returning id
+  `, [home, member]);
+  assert.ok(consent);
+  assert.deepEqual(await rows(db, `
+    select status, email_consent_id from public.notification_deliveries where notification_id = $1
+  `, [currentNotice]), [{ status: 'pending', email_consent_id: consent }]);
+
   const review = await preview(db);
   assert.equal(review.status, 'ready');
   assert.equal(review.pending_alerts, 2);
@@ -64,7 +82,9 @@ test('populated upgrade preserves the remaining Family ledger, keeps settings, f
   assert.deepEqual(await asUser(db, owner, () => rows(db, 'select id,amount_cents from transactions where id=$1', [entry])), [
     { id: entry, amount_cents: -2211 },
   ]);
-  assert.equal((await rows(db, 'select status from notification_deliveries where notification_id=$1', [notice]))[0].status, 'suppressed');
+  for (const id of [notice, currentNotice]) {
+    assert.deepEqual(await rows(db, 'select status from notification_deliveries where notification_id = $1', [id]), [{ status: 'suppressed' }]);
+  }
   assert.equal((await rows(db, 'select status from native_push_deliveries where notification_id=$1', [notice]))[0].status, 'suppressed');
   assert.deepEqual(await rows(db, 'select token, revoked_at is not null as revoked from native_push_devices where id=$1', [device]),
     [{ token: null, revoked: true }]);

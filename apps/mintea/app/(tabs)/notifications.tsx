@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Text, View } from 'react-native';
-import { useFocusEffect, useNavigation, useRouter, type Href } from 'expo-router';
+import { AppState, Platform, Text, useWindowDimensions, View } from 'react-native';
+import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter, type Href } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   buildAlertInbox,
@@ -20,6 +20,7 @@ import {
   queryKeys,
   toIsoDateInTimeZone,
   type BillReminderTarget,
+  type ConnectionNotificationSeverity,
   type InAppNotification,
   type NotificationStateScope,
 } from '@mintea/core';
@@ -68,16 +69,29 @@ function destinationFor(notification: InAppNotification): AlertDestination | nul
   return { href: href as Href };
 }
 
+function connectionSeverity({ key, severity }: InAppNotification): ConnectionNotificationSeverity | undefined {
+  if ((key === 'condition:connection-reconnect' || key === 'condition:connection-stale') &&
+      (severity === 'warning' || severity === 'critical')) return severity;
+  return undefined;
+}
+
 export default function Notifications() {
   const { client, session, sessionScope, isCurrentSession } = useAuth();
+  const { width, fontScale } = useWindowDimensions();
+  const [columnWidth, setColumnWidth] = useState(0);
+  const [webTextScale, setWebTextScale] = useState(1);
+  // The sidebar and enlarged browser text can both narrow the usable column.
+  const narrow = (columnWidth || width) / Math.max(1, fontScale, webTextScale) < 320;
   const router = useRouter();
   const navigation = useNavigation();
   const queryClient = useQueryClient();
-  const notifications = useQuery(notificationsQuery(client));
   const profile = useQuery(profileQuery(client));
   const userId = session?.user.id;
   const householdId = profile.data?.id === userId ? profile.data?.household_id : undefined;
-  const [pane, setPane] = useState<AlertPane>('inbox');
+  const params = useLocalSearchParams<{ pane?: string | string[] }>();
+  const knownParams = Object.entries(params).every(([name, value]) => name === 'pane' || value === undefined);
+  const pane: AlertPane = knownParams && params.pane === 'preferences' ? 'preferences' : 'inbox';
+  const notifications = useQuery(notificationsQuery(client, pane === 'inbox'));
   const [checkingVisibility, setCheckingVisibility] = useState(true);
   const inboxScope = useMemo(() => ({ pending: new Set<string>() }), [userId, householdId, sessionScope]);
   const focusScope = useMemo(() => ({ inboxScope, pane }), [inboxScope, pane]);
@@ -105,6 +119,7 @@ export default function Notifications() {
     });
   };
   const openRequest = useRef(0);
+  useLayoutEffect(() => { openRequest.current += 1; }, [pane]);
   const profileUnavailable = profile.isError || profile.isPaused || (profile.isSuccess && !householdId);
   const unavailable = !householdId || profileUnavailable || notifications.isError || notifications.isPaused;
   const loading = !notifications.isError && !notifications.isPaused && !profileUnavailable &&
@@ -118,6 +133,9 @@ export default function Notifications() {
   });
 
   useFocusEffect(useCallback(() => {
+    // A direct preference link should not generate or poll the inbox.
+    // The sidebar owns its badge. Recheck visibility on return to Inbox.
+    if (pane !== 'inbox') return;
     let active = true;
     let generation = 0;
     const verify = () => {
@@ -141,7 +159,7 @@ export default function Notifications() {
       subscription.remove();
       setCheckingVisibility(true);
     };
-  }, [inboxScope, queryClient]));
+  }, [inboxScope, pane, queryClient]));
   const [actionError, setActionError] = useState<{ scope: object; message: string }>();
   const [pending, setPending] = useState<{ scope: object; keys: ReadonlySet<string> }>();
   const accountScope = userId && householdId ? { userId, householdId } : null;
@@ -152,12 +170,13 @@ export default function Notifications() {
       currentProfile.data?.id === accountScope.userId && currentProfile.data?.household_id === accountScope.householdId;
   };
   const stateMutation = useMutation({
-    mutationFn: ({ key, action, scope, allowed }: {
-      key: string; action: NotificationAction; scope: NotificationStateScope; allowed: () => boolean;
+    mutationFn: ({ key, action, scope, severity, allowed }: {
+      key: string; action: NotificationAction; scope: NotificationStateScope;
+      severity?: ConnectionNotificationSeverity; allowed: () => boolean;
     }) => {
       if (!allowed()) throw new Error('Your alert workspace changed. Open Alerts again.');
       const now = new Date();
-      if (action === 'read') return markNotificationRead(client, key, now, scope);
+      if (action === 'read') return markNotificationRead(client, key, now, scope, severity);
       if (action === 'unread') return markNotificationUnread(client, key, scope);
       if (action === 'dismiss') return dismissNotificationEvent(client, key, now, scope);
       return dismissNotification(client, key, now, scope);
@@ -167,6 +186,10 @@ export default function Notifications() {
     pane === 'inbox' && !loading && !unavailable, heading, nativeControl);
   const cachedNotices = () => queryClient.getQueryData<InAppNotification[]>(queryKeys.notifications) ?? noNotices;
   const refreshInbox = () => { void queryClient.invalidateQueries({ queryKey: queryKeys.notifications, exact: true }); };
+  const refreshChangedConnection = () => {
+    setActionError({ scope: inboxScope, message: 'This bank alert changed. Review your alerts and try again.' });
+    refreshInbox();
+  };
   const currentNotice = (key: string) => {
     const inbox = queryClient.getQueryState<InAppNotification[]>(queryKeys.notifications);
     if (inbox?.status !== 'success' || inbox.fetchStatus === 'paused') return undefined;
@@ -174,14 +197,20 @@ export default function Notifications() {
       (!('resolvedAt' in notice) || notice.resolvedAt === null));
   };
 
-  const saveAction = async (key: string, action: NotificationAction, scope: NotificationStateScope) => {
+  const saveAction = async (key: string, action: NotificationAction, scope: NotificationStateScope,
+    severity?: ConnectionNotificationSeverity) => {
     inboxScope.pending.add(key);
     setPending({ scope: inboxScope, keys: new Set(inboxScope.pending) });
     try {
-      const saved = await stateMutation.mutateAsync({ key, action, scope, allowed: canAct });
+      const saved = await stateMutation.mutateAsync({ key, action, scope, severity, allowed: canAct });
       if (!canAct()) return false;
+      const current = currentNotice(key);
+      if (severity && current?.severity !== severity) {
+        refreshChangedConnection();
+        return false;
+      }
       // Use the confirmed write for the card and focus target while the inbox refreshes.
-      if (currentNotice(key)) {
+      if (current) {
         queryClient.setQueryData<InAppNotification[]>(queryKeys.notifications, (current) => current?.flatMap((notice) => {
           if (notice.key !== key) return [notice];
           if (action === 'snooze' || action === 'dismiss') return [];
@@ -190,10 +219,13 @@ export default function Notifications() {
       }
       return true;
     } catch (caught) {
-      if (canAct()) setActionError({
-        scope: inboxScope,
-        message: caught instanceof Error ? caught.message : 'Could not update this notification',
-      });
+      if (canAct()) {
+        setActionError({
+          scope: inboxScope,
+          message: caught instanceof Error ? caught.message : 'Could not update this notification',
+        });
+        if (severity) refreshInbox();
+      }
       return false;
     } finally {
       inboxScope.pending.delete(key);
@@ -216,17 +248,23 @@ export default function Notifications() {
     const destination = destinationFor(notification);
     const reviewed = JSON.stringify(destination);
     const before = currentNotice(key);
+    const severity = connectionSeverity(notification);
+    if (severity && before?.severity !== severity) {
+      refreshChangedConnection();
+      return;
+    }
     if (!destination || before?.kind !== kind || JSON.stringify(destinationFor(before)) !== reviewed) {
       unavailableTarget();
       return;
     }
-    if (before.isUnread && !await saveAction(key, 'read', accountScope)) return;
+    const needsRead = before.isUnread || severity !== undefined;
+    if (needsRead && !await saveAction(key, 'read', accountScope, severity)) return;
     if (!canAct()) return;
     try {
       const latest = latestInbox.current;
       if (request !== openRequest.current || !latest || !navigation.isFocused()) return;
       const after = currentNotice(key);
-      if (after?.kind !== kind || JSON.stringify(destinationFor(after)) !== reviewed) {
+      if (after?.kind !== kind || (severity && after.severity !== severity) || JSON.stringify(destinationFor(after)) !== reviewed) {
         unavailableTarget();
         return;
       }
@@ -238,15 +276,23 @@ export default function Notifications() {
         router.push(destination.href);
       }
     } finally {
-      if (before.isUnread && isCurrentSession()) refreshInbox();
+      if (needsRead && isCurrentSession()) refreshInbox();
     }
   };
 
-  const changeNotification = async ({ key }: InAppNotification, action: NotificationAction) => {
-    if (!accountScope || !canAct() || !navigation.isFocused() || inboxScope.pending.has(key) || !currentNotice(key)) return;
+  const changeNotification = async (notification: InAppNotification, action: NotificationAction) => {
+    const { key } = notification;
+    if (!accountScope || !canAct() || !navigation.isFocused() || inboxScope.pending.has(key)) return;
+    const before = currentNotice(key);
+    if (!before) return;
     const request = ++openRequest.current;
     setActionError(undefined);
-    if (!await saveAction(key, action, accountScope) || !canAct()) return;
+    const severity = action === 'read' ? connectionSeverity(notification) : undefined;
+    if (severity && before.severity !== severity) {
+      refreshChangedConnection();
+      return;
+    }
+    if (!await saveAction(key, action, accountScope, severity) || !canAct()) return;
     const latest = latestInbox.current;
     if (request === openRequest.current && latest && navigation.isFocused()) {
       restoreAfterUpdate(inboxFocusAfterAction(sections, buildAlertInbox(cachedNotices()), latest.expanded, key));
@@ -268,11 +314,16 @@ export default function Notifications() {
   if (timeZone) toIsoDateInTimeZone(new Date(), timeZone);
 
   return (
-    <Screen scroll maxWidth="3xl">
-      <View className="gap-3 px-4 pb-4 pt-4 sm:gap-4 sm:pt-6">
-        <View className="min-h-11 flex-row flex-wrap items-center justify-between gap-3">
-          <View className="min-w-0 flex-1">
-            <Title ref={heading}>Alerts</Title>
+    <Screen scroll={pane === 'preferences' ? 'form' : true} maxWidth="3xl">
+      <View onLayout={({ nativeEvent }) => setColumnWidth(nativeEvent.layout.width)}
+        className={narrow ? 'gap-[12px] p-[12px]' : 'gap-3 px-4 pb-4 pt-4 sm:gap-4 sm:pt-6'}>
+        {Platform.OS === 'web' ? (
+          <View pointerEvents="none" aria-hidden className="absolute h-px w-4 opacity-0"
+            onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} />
+        ) : null}
+        <View className="min-h-[44px] flex-row flex-wrap items-center justify-between gap-[12px]">
+          <View className="min-w-0 max-w-full grow">
+            <Title ref={heading} compact={narrow}>Alerts</Title>
             {pane === 'inbox' && unread > 0 ? <Text accessibilityLiveRegion="polite"
               className="text-sm leading-5 text-ink-600 dark:text-ink-300">{unread} unread {unread === 1 ? 'alert' : 'alerts'}</Text> : null}
           </View>
@@ -282,14 +333,17 @@ export default function Notifications() {
           ) : null}
           <ProfileShortcut placement="header" current="notifications" />
         </View>
-        <SegmentedControl options={PANES} value={pane} onChange={(next) => {
-          if (next !== pane) openRequest.current += 1;
-          setPane(next);
-        }} className="w-full sm:max-w-[320px]" />
+        <SegmentedControl options={PANES} value={pane} compact={narrow} columns={narrow ? 1 : undefined} onChange={(next) => {
+          if (next === pane) return;
+          openRequest.current += 1;
+          if (knownParams) router.setParams({ pane: next });
+          else router.replace({ pathname: '/(tabs)/notifications', params: { pane: next } });
+        }} className="w-full sm:max-w-xs" />
         {pane === 'preferences' ? (
-          userId && householdId ? <AlertPreferences key={householdId} userId={userId} householdId={householdId} /> :
-            profile.isError ? <ErrorNotice message="Could not load your alert preferences." onRetry={() => { void profile.refetch(); }} /> :
-            <Loading label="Loading preferences…" />
+          profileUnavailable ? <ErrorNotice message="Could not load your alert preferences." onRetry={() => { void profile.refetch(); }} /> :
+            userId && householdId ? <AlertPreferences key={`${userId}:${householdId}`} userId={userId} householdId={householdId} narrow={narrow}
+              timeZone={profile.isSuccess && !profile.isPlaceholderData ? timeZone : undefined} profileRefreshing={profile.isFetching} /> :
+              <Loading label="Loading preferences…" />
         ) : (
           <>
             {actionError?.scope === inboxScope ? <ErrorNotice message={actionError.message} /> : null}

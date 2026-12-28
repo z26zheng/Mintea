@@ -4,6 +4,9 @@ const applied = `exists (select 1 from supabase_migrations.schema_migrations whe
 const closureRelease = '20261228040000';
 const closureMigration = `${closureRelease}_reconcile_connect_departures.sql`;
 const closureApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${closureRelease}')`;
+const storeRetirementsRelease = '20261228062000';
+const storeRetirementsMigration = `${storeRetirementsRelease}_confirm_connect_store_retirements.sql`;
+const storeRetirementsApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${storeRetirementsRelease}')`;
 const scope = [['p_user_id', 'uuid'], ['p_household_id', 'uuid'], ['p_session_id', 'uuid'], ['p_aal', 'text']];
 const source = ['p_source', 'text'];
 const functions = [
@@ -76,6 +79,28 @@ export function connectBillingGuard(migrationDigest) {
   return `
     (split_part(public.mintea_release_version(), '@', 1) < '${connectBillingRelease}' or ${applied})
     and (split_part(public.mintea_release_version(), '@', 1) < '${closureRelease}' or ${closureApplied})
+    and (split_part(public.mintea_release_version(), '@', 1) < '${storeRetirementsRelease}' or ${storeRetirementsApplied})
+    and (not ${storeRetirementsApplied} or exists (
+      select 1 from pg_catalog.pg_proc p
+        join pg_catalog.pg_language l on l.oid = p.prolang
+      where p.oid = to_regprocedure('public.connect_store_retirements_confirmed(uuid,text,text,text,text[])')
+        and p.prokind = 'f' and l.lanname = 'sql' and p.provolatile = 's'
+        and p.proowner = (select n.nspowner from pg_catalog.pg_namespace n where n.nspname = 'mintea_billing')
+        and p.prorettype = 'boolean'::regtype and not p.proretset and p.prosecdef
+        and p.proconfig = array['search_path=""'] and p.pronargdefaults = 0 and p.provariadic = 0
+        and p.proargmodes is null and not p.proisstrict and not p.proleakproof
+        and p.proargnames = array['p_billing_subject','p_source','p_app','p_lineage','p_predecessors']
+        and encode(sha256(convert_to(replace(p.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex')
+          = '${migrationDigest(storeRetirementsMigration, 'connect_store_retirements_confirmed')}'
+        and has_function_privilege('service_role', p.oid, 'EXECUTE')
+        and not has_function_privilege('anon', p.oid, 'EXECUTE')
+        and not has_function_privilege('authenticated', p.oid, 'EXECUTE')
+        and not exists (select 1 from pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) acl
+          where acl.grantee <> p.proowner and acl.privilege_type = 'EXECUTE'
+            and (acl.is_grantable or acl.grantee <> 'service_role'::regrole::oid))
+        and not exists (select 1 from pg_catalog.pg_proc other
+          where other.pronamespace = p.pronamespace and other.proname = p.proname and other.oid <> p.oid)
+    ))
     and (not ${applied} or (
       exists (
         select 1 from pg_catalog.pg_namespace n where n.nspname = 'mintea_billing'

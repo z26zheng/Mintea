@@ -690,6 +690,32 @@ test('contact permission is exact and expires on the earliest scope deadline', (
   assert.equal(desk.deskCanContact(check, item, { ...snapshot, intake_enabled: false }, now), false);
   assert.equal(desk.deskCanContact(check, item, { ...snapshot, assigned: [] }, now), false);
   assert.equal(desk.deskCanWork(item, { ...snapshot, available_until: '2026-12-22T19:00:00Z' }, now), false);
+  assert.equal(desk.deskCanContact({ ...check, checked_until: '2026-12-22T21:00:01Z' }, item, snapshot, now), false);
+  assert.equal(desk.deskCanContact({ ...check, kind: 'cancel' }, item, snapshot, now), false);
+  for (const provider of [null, { ...item.provider, channel: 'support' },
+    { ...item.provider, url: 'https://changed.example.test' }, { ...item.provider, scope_version: 'renewed' }]) {
+    assert.equal(desk.deskCanContact({ ...check, provider }, item, snapshot, now), false);
+  }
+});
+
+test('the contact RPC rejects a mismatched provider scope before returning its handoff', async () => {
+  const signal = new AbortController().signal;
+  let reply = check;
+  const client = { rpc(name, input) {
+    assert.equal(name, 'assisted_bill_staff_prepare_contact');
+    assert.deepEqual(input, { p_case_id: item.id, p_revision: item.revision, p_reference: item.reference });
+    return { abortSignal(observed) {
+      assert.equal(observed, signal);
+      return Promise.resolve({ data: reply, error: null });
+    } };
+  } };
+  const read = () => desk.prepareBillDeskContact(client, item, signal);
+  assert.equal(await read(), check);
+  for (const invalid of [{ ...check, checked_until: 'invalid' }, { ...check, kind: 'cancel' },
+    { ...check, provider: { ...check.provider, url: 'https://changed.example.test' } }]) {
+    reply = invalid;
+    await assert.rejects(read(), /Could not check contact permission/);
+  }
 });
 
 test('handoff reveals a selectable provider channel and reference only after explicit approval and a current server check', async () => {

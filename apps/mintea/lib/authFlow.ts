@@ -171,7 +171,7 @@ export const accountDeletionReviewPath = '/security/delete-account';
 
 const accountDestinations = {
   '/review': { href: '/review', label: 'Weekly review' },
-  '/notifications': { href: '/(tabs)/notifications', label: 'Notifications' },
+  '/notifications': { href: '/(tabs)/notifications', label: 'Alerts' },
   '/dashboard': { href: '/(tabs)/dashboard', label: 'Overview' },
   '/accounts': { href: '/(tabs)/accounts', label: 'Accounts' },
   '/transactions': { href: '/(tabs)/transactions', label: 'Transactions' },
@@ -197,12 +197,26 @@ const publicActions = {
 
 type PublicAction = keyof typeof publicActions;
 type WebTask = { kind: PublicAction } | { kind: 'budget-month'; month: string } | { kind: 'transaction-review' };
-type SubscriptionsTask = { kind: 'bill-subscriptions' };
-type AuthTaskDestination = AccountPath | WebTask | SubscriptionsTask;
+const accountTasks = {
+  'bill-subscriptions': { path: '/bills', params: { section: 'subscriptions' }, hint: 'Sign in to open Subscriptions.' },
+  'bank-connections': { path: '/settings', params: { section: 'banks', task: 'connections' }, hint: 'Sign in to review bank connections.' },
+  'alert-preferences': { path: '/notifications', params: { pane: 'preferences' }, hint: 'Sign in to open Alerts preferences.' },
+  'email-family': { path: '/family', params: { task: 'people' }, hint: 'Sign in to review Family access.' },
+  'email-budget': { path: '/budget', params: null, hint: 'Sign in to open Budget.' },
+  'email-weekly-review': { path: '/review', params: null, hint: 'Sign in to open Weekly review.' },
+} as const;
+type AccountTaskKind = keyof typeof accountTasks;
+type AccountTask = { kind: AccountTaskKind };
+type AccountTaskDestination = AccountPath | AccountTask;
+type AuthTaskDestination = AccountTaskDestination | WebTask;
+
+function isAccountTaskKind(value: string): value is AccountTaskKind {
+  return Object.hasOwn(accountTasks, value);
+}
 
 function canPersistWebSignInTask(task: AuthTaskDestination) {
-  // Among account destinations, only the public deletion request needs to
-  // survive a reload of this tab's sign-in form. Store the review path alone.
+  // Among bare account paths, only the public deletion review survives a
+  // sign-in reload. Parameterized tasks store their allowed kind and values.
   return typeof task !== 'string' || task === accountDeletionReviewPath;
 }
 
@@ -221,11 +235,28 @@ export function budgetMonthFromLink(value: unknown): string | null {
     ? value.slice(0, 7) + '-01' : null;
 }
 
-function subscriptionsFromLink(search: string): SubscriptionsTask | null {
+function subscriptionsFromLink(search: string): AccountTask | null {
   const params = new URLSearchParams(search);
   const [section, ...duplicates] = params.getAll('section');
   return section === 'subscriptions' && duplicates.length === 0 && !params.has('fromOverview') && !params.has('fromStatement')
     ? { kind: 'bill-subscriptions' } : null;
+}
+
+function emailTaskFromLink(path: string | null, search: string): AccountTask | null {
+  // These links need only a fixed destination. Keep the email marker out of
+  // the authenticated route and reject additional parameters for this task.
+  if (search === '?from=email') {
+    if (path === '/family') return { kind: 'email-family' };
+    if (path === '/budget') return { kind: 'email-budget' };
+    if (path === '/review') return { kind: 'email-weekly-review' };
+  }
+  if (path !== '/settings' && path !== '/notifications') return null;
+  const params = new URLSearchParams(search);
+  const count = Array.from(params.keys()).length;
+  if (path === '/settings' && count === 2 && params.get('section') === 'banks' && params.get('task') === 'connections') {
+    return { kind: 'bank-connections' };
+  }
+  return path === '/notifications' && count === 1 && params.get('pane') === 'preferences' ? { kind: 'alert-preferences' } : null;
 }
 
 /** Convert the current browser location into an allowlisted task and discard all other URL data. */
@@ -243,14 +274,19 @@ export function webAuthTask(pathname: string, search = ''): AuthTaskDestination 
   } else if (path === '/bills') {
     return subscriptionsFromLink(search) ?? '/bills';
   }
-  return accountReturnPath(pathname);
+  return emailTaskFromLink(path, search) ?? accountReturnPath(pathname);
+}
+
+export function nativeAuthTaskDestination(value: unknown): AccountTaskDestination | null {
+  if (typeof value === 'string') return accountReturnPath(value);
+  if (!value || typeof value !== 'object' || !('kind' in value) || typeof value.kind !== 'string') return null;
+  return isAccountTaskKind(value.kind) ? { kind: value.kind } : null;
 }
 
 function readTaskDestination(value: unknown, web: boolean): AuthTaskDestination | null {
-  if (typeof value === 'string') return accountReturnPath(value);
+  const account = nativeAuthTaskDestination(value);
+  if (account || !web) return account;
   if (!value || typeof value !== 'object' || !('kind' in value) || typeof value.kind !== 'string') return null;
-  if (value.kind === 'bill-subscriptions') return { kind: 'bill-subscriptions' };
-  if (!web) return null;
   if (isPublicAction(value.kind)) return { kind: value.kind };
   if (value.kind === 'transaction-review') return { kind: 'transaction-review' };
   if (value.kind === 'budget-month' && 'month' in value) {
@@ -264,7 +300,7 @@ function taskPath(task: AuthTaskDestination) {
   if (typeof task === 'string') return task;
   if (task.kind === 'budget-month') return '/budget';
   if (task.kind === 'transaction-review') return '/transactions';
-  if (task.kind === 'bill-subscriptions') return '/bills';
+  if (isAccountTaskKind(task.kind)) return accountTasks[task.kind].path;
   return publicActions[task.kind].href;
 }
 
@@ -277,10 +313,12 @@ export function nativeAccountReturnPath(url: string | null): AccountPath | null 
   return match ? accountReturnPath(`/${match[1]}`) : null;
 }
 
-function nativeAuthTask(url: string | null): AccountPath | SubscriptionsTask | null {
+function nativeAuthTask(url: string | null): AccountTaskDestination | null {
   const match = nativeAccountLink(url);
   if (match?.[1] === 'bills') return subscriptionsFromLink(match[2] ?? '') ?? '/bills';
-  return match ? accountReturnPath(`/${match[1]}`) : null;
+  if (!match) return null;
+  const path = accountReturnPath(`/${match[1]}`);
+  return emailTaskFromLink(path, match[2] ?? '') ?? path;
 }
 
 export function signedInDestination(invite: Param, destination: AuthTaskDestination | null = null, web = false) {
@@ -291,7 +329,11 @@ export function signedInDestination(invite: Param, destination: AuthTaskDestinat
   if (typeof task === 'string') return accountDestinations[task].href;
   if (task.kind === 'budget-month') return { pathname: accountDestinations['/budget'].href, params: { month: task.month } } as const;
   if (task.kind === 'transaction-review') return { pathname: accountDestinations['/transactions'].href, params: { review: '1' } } as const;
-  if (task.kind === 'bill-subscriptions') return { pathname: accountDestinations['/bills'].href, params: { section: 'subscriptions' } } as const;
+  if (isAccountTaskKind(task.kind)) {
+    const { path, params } = accountTasks[task.kind];
+    const destination = accountDestinations[path].href;
+    return params ? { pathname: destination, params } as const : destination;
+  }
   return publicActions[task.kind].href;
 }
 
@@ -301,7 +343,7 @@ export function signInDestinationHint(destination: AuthTaskDestination | null) {
   if (typeof task === 'string') return `Sign in to open ${accountDestinations[task].label}.`;
   if (task.kind === 'budget-month') return 'Sign in to open Budget.';
   if (task.kind === 'transaction-review') return 'Sign in to review transactions.';
-  if (task.kind === 'bill-subscriptions') return 'Sign in to open Subscriptions.';
+  if (isAccountTaskKind(task.kind)) return accountTasks[task.kind].hint;
   return publicActions[task.kind].hint;
 }
 
@@ -334,12 +376,12 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
   let receivedNativeDestination = false;
   // Session changes can unmount Settings before its signOut promise settles.
   // Keep the chosen sign-in prompt in this tab only, never the prior identity.
-  let exit: { status: SignInStatus } | null = null;
+  let exit: { status: SignInStatus; alertSwitchUntil?: number } | null = null;
 
   function remember(task: AuthTaskDestination) {
     pending = { task, expiresAt: now() + AUTH_INTENT_TTL_MS };
     entryId = null;
-    needsClaim = Boolean(web && typeof task !== 'string');
+    needsClaim = Boolean(web && !userId && typeof task !== 'string');
     passwordRetryForm = null;
   }
 
@@ -403,8 +445,9 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
       userId = next;
       return changed;
     },
-    async endSession(status: SignInStatus, signOut: () => Promise<void>) {
-      const request = { status };
+    async endSession(status: SignInStatus, signOut: () => Promise<void>, next?: 'alert-preferences') {
+      const request = { status, alertSwitchUntil: userId && status === 'switch-account' && next === 'alert-preferences'
+        ? now() + WEB_TASK_TTL_MS : undefined };
       exit = request;
       try {
         await signOut();
@@ -416,9 +459,25 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
     switchingAccount: () => !!userId && exit?.status === 'switch-account',
     signInStatus: () => userId ? null : exit?.status ?? null,
     rememberGuarded(pathname: string, webLocation?: WebLocation) {
+      // A confirmed switch in Alerts can start one fresh, fixed task in
+      // this tab. Never carry over the previous account's task or URL.
+      if (!userId && exit?.alertSwitchUntil !== undefined) {
+        const deadline = exit.alertSwitchUntil;
+        delete exit.alertSwitchUntil;
+        if (deadline > now() && accountReturnPath(pathname) === '/notifications' &&
+            (!webLocation || (accountReturnPath(webLocation.pathname) === '/notifications' &&
+              emailTaskFromLink('/notifications', webLocation.search)?.kind === 'alert-preferences'))) {
+          exit = null;
+          blocked = false;
+          remember({ kind: 'alert-preferences' });
+        }
+        return;
+      }
       if (blocked || exit) return;
       const matchesLocation = pathname.replace(/\/$/, '') === webLocation?.pathname.replace(/\/$/, '');
-      const task = webLocation && !userId ? webAuthTask(pathname, matchesLocation ? webLocation.search : '') : accountReturnPath(pathname);
+      const search = matchesLocation ? webLocation?.search ?? '' : '';
+      const path = accountReturnPath(pathname);
+      const task = webLocation && !userId ? webAuthTask(pathname, search) : emailTaskFromLink(path, search) ?? path;
       // A guard that only knows the pathname should keep a matching task
       // already read from the initial browser address or native link.
       const current = peek();
@@ -580,9 +639,25 @@ export function readAuthReturn(href: string): AuthReturn {
   };
 }
 
+// GoTrue marks Auth redirects with one empty "sb" field. Older returns
+// omit it. It is never a credential, an identity claim or a destination.
+const invitationFragmentFields = new Set(['type', 'access_token', 'refresh_token', 'expires_in', 'expires_at', 'token_type', 'sb']);
+
+/** Recognizes a browser handoff for help only. The fragment proves no identity or outcome. */
+export function webAccountInvitationReturn(href: string): 'instructions' | 'unsupported' | null {
+  const url = new URL(href);
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  if (!url.searchParams.getAll('type').includes('invite') && !fragment.getAll('type').includes('invite')) return null;
+  if (url.pathname !== '/' || url.search || fragment.get('sb') ||
+      Array.from(fragment.keys()).some((name) => !invitationFragmentFields.has(name) || fragment.getAll(name).length !== 1) ||
+      !fragment.get('access_token')?.trim() || !fragment.get('refresh_token')?.trim()) return 'unsupported';
+  return 'instructions';
+}
+
 export function webAuthCode(href: string): string | null {
   const info = readAuthReturn(href);
-  if (!info.hasCode || info.hasTokens || info.hasError) return null;
+  if (!info.hasCode || info.hasTokens || info.hasError || webAccountInvitationReturn(href)) return null;
   const url = new URL(href);
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
   const codes = url.searchParams.getAll('code');
@@ -620,7 +695,7 @@ export type NativeOAuthAttempt = {
   switching: boolean;
   expiresAt: number;
   invite: string | null;
-  destination: AccountPath | SubscriptionsTask | null;
+  destination: AccountTaskDestination | null;
 };
 
 export function readNativeOAuthAttempt(raw: string | null): NativeOAuthAttempt | null {
@@ -635,8 +710,7 @@ export function readNativeOAuthAttempt(raw: string | null): NativeOAuthAttempt |
       switching: record.switching === true,
       expiresAt: record.expiresAt,
       invite: typeof record.invite === 'string' ? normalizeInviteToken(record.invite) : null,
-      destination: typeof record.destination === 'string' ? accountReturnPath(record.destination)
-        : record.destination?.kind === 'bill-subscriptions' ? { kind: 'bill-subscriptions' } : null,
+      destination: nativeAuthTaskDestination(record.destination),
     };
   } catch {
     return null;

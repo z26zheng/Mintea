@@ -198,8 +198,10 @@ external addresses before opening signup to the public. Product alerts and
    and a Resend API key as the password). Set the sender name to **Mintea**
    and use a verified address on the sending domain. Template sync leaves
    these settings unchanged.
-3. Publish the version-controlled templates to hosted Supabase. The paths in
-   `supabase/config.toml` apply the same templates to local Supabase/Inbucket:
+3. Publish the [protected confirmation page](docs/AUTH_EMAIL.md#protect-one-time-links)
+   before syncing production templates. A normal mail preview cannot consume
+   the action. The page waits for a deliberate confirmation. Local Supabase
+   and Inbucket load the original links from `supabase/config.toml`.
 
 ```bash
 SUPABASE_PROJECT_REF=YOUR_PROJECT_REF npm run email:templates:push
@@ -214,7 +216,7 @@ Local and self-hosted Auth instances that load the HTML directly use their
 configured Site URL.
 
 4. Run the [read-only production check](docs/AUTH_EMAIL.md) to compare all
-   six templates, security notices, sender, SMTP and Auth return rules with
+   ten templates, security notices, sender, SMTP and Auth return rules with
    the pinned project. Verify delivery separately. Use a controlled delivery
    to check that the inbox shows **Mintea**, the
    sender address is verified and the action opens the approved origin.
@@ -252,19 +254,20 @@ and returns a status of `suppressed`, `log-only` or `accepted`. Provider accepta
 cannot confirm inbox delivery. Delivery logs omit message text, addresses,
 provider IDs and retry keys.
 
-Product alerts require email opt-in in Alerts. The dispatcher rechecks
-preferences and active conditions before sending. The server uses the durable
+In **Alerts → Preferences**, the four optional email topics start off.
+They share one allowance per recipient of one message in any 24 hours
+and three in any seven days. Auth email and sensitive Family access notices
+are independent. Keep standalone welcome mail off for launch.
+The dispatcher rechecks preferences and active conditions before sending. The server uses the durable
 `notifications` and `notification_deliveries` tables. The local browser fixture
 for the first alert paths is available at `/dev/notifications`: trigger the
 over-budget/unallocated-income path, trigger family-member joined and left, then
 queue the unread alerts. The page uses mock data and reports the outbox keys in
-log-only mode; it does not contact Resend or deliver to Gmail. Real alert email
-requires the notification migration and Edge Functions to be deployed in a
-controlled environment with `MINTEA_NOTIFICATION_EMAIL_ENABLED=true` and
-`EMAIL_DELIVERY_MODE=send` set on the Edge runtime. The live dispatcher returns
-a retryable pause and preserves queued alerts when either setting disables
-sending. The local mock queue and the live condition evaluator remain
-available with delivery paused.
+log-only mode. It does not contact Resend. Follow the [delivery settings](docs/RELEASE.md#delivery-settings)
+for the two independent switches, unsubscribe secret, signed feedback and
+cleanup. Keep sending paused until each [release check](docs/roadmap/P11-notifications.md#customer-email-release-plan)
+passes. Paused dispatchers preserve the queue while the local fixture and
+live condition evaluator remain available.
 
 ### 6. Run it
 

@@ -259,9 +259,12 @@ receipt engine ABIs. Supply the Android Google sign-in switch used to build
 the app. The verifier checks the package's embedded Expo sign-in settings.
 [Bundletool][bundletool] · [Android 16 KiB pages][page-size]
 
-The iOS package check reads each packaged `PrivacyInfo.xcprivacy` file,
-including those within widget, framework, and resource bundles. It checks
-the plist structure, the fields for tracking and collected data, and the
+The iOS package check requires `PrivacyInfo.xcprivacy` at the root of the
+main app bundle. It compares Mintea’s tracking and collected-data declarations
+with the same source used by iOS store prebuild. The signed app must include
+the device identifier declaration when the push entitlement and embedded push
+project match the enabled configuration. The checker also reads every nested
+widget, framework, and resource manifest. It checks their structure and the
 format of required-reason API declarations. The Mintea package must include
 at least one declared API reason.
 

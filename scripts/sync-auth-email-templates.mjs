@@ -5,6 +5,8 @@ import { validatePublicSupportContact } from '../apps/mintea/lib/publicSupportCo
 import { canonicalMinteaOrigin, publishedMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 import project from './production-supabase.json' with { type: 'json' };
 import { checkProductionClientTarget } from './public-client.cjs';
+import { checkPublishedAuthAction } from './check-client-export.mjs';
+import { hostedAction } from './auth-email-action.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const TEMPLATES = join(ROOT, 'supabase', 'templates');
@@ -29,20 +31,34 @@ const definitions = [
     'Your Mintea email was changed',
     'email_changed_notification.html',
   ],
+  ['mfa_factor_enrolled_notification', 'A verification method was added to Mintea', 'mfa_factor_enrolled_notification.html'],
+  ['mfa_factor_unenrolled_notification', 'A Mintea verification method was removed', 'mfa_factor_unenrolled_notification.html'],
+  ['identity_linked_notification', 'A new way to sign in to Mintea', 'identity_linked_notification.html'],
+  ['identity_unlinked_notification', 'A sign-in method was unlinked from Mintea', 'identity_unlinked_notification.html'],
 ];
 
-export async function authEmailTemplatePatch(siteUrl) {
-  const supportUrl = publishedMinteaOrigin(siteUrl ?? '') + '/help';
+const securityNotices = definitions.filter(([name]) => name.endsWith('_notification'))
+  .map(([name]) => name.slice(0, -'_notification'.length));
+
+export async function authEmailTemplatePatch(siteUrl, projectRef = project.projectRef) {
+  const site = publishedMinteaOrigin(siteUrl ?? '');
+  const supportUrl = site + '/help';
+  const protect = projectRef === project.projectRef && site === canonicalMinteaOrigin;
   const patch = {};
   for (const [name, subject, filename] of definitions) {
     patch[`mailer_subjects_${name}`] = subject;
-    const template = await readFile(join(TEMPLATES, filename), 'utf8');
+    let template = await readFile(join(TEMPLATES, filename), 'utf8');
+    if (protect && !name.endsWith('_notification')) {
+      if (template.split('{{ .ConfirmationURL }}').length !== 2 || !template.includes('href="{{ .ConfirmationURL }}"')) {
+        throw new Error('Expected a single Auth action link.');
+      }
+      template = template.replace('{{ .ConfirmationURL }}', hostedAction);
+    }
     // The checked-in templates also run directly on local and self-hosted Auth.
     patch[`mailer_templates_${name}_content`] = template.replaceAll('{{ .SiteURL }}/help', supportUrl);
   }
 
-  patch.mailer_notifications_password_changed_enabled = true;
-  patch.mailer_notifications_email_changed_enabled = true;
+  for (const name of securityNotices) patch[`mailer_notifications_${name}_enabled`] = true;
   return patch;
 }
 
@@ -131,6 +147,8 @@ function readiness(config, settings, patch, emailChangeRequired) {
     templates,
     passwordChangeNotice: config.mailer_notifications_password_changed_enabled === true,
     emailChangeNotice: config.mailer_notifications_email_changed_enabled === true,
+    securityNotices: Object.fromEntries(securityNotices.map(name =>
+      [name, config[`mailer_notifications_${name}_enabled`] === true])),
     resendSmtpConfigured: config.smtp_host === 'smtp.resend.com' &&
       (config.smtp_port === '465' || config.smtp_port === 465) && config.smtp_user === 'resend',
     approvedSender: approvedSender(config),
@@ -167,7 +185,7 @@ export async function runAuthEmailTemplates(args, env, request = fetch) {
   let patch;
   try {
     site = publishedMinteaOrigin(env.EXPO_PUBLIC_MINTEA_SITE_URL ?? '');
-    patch = await authEmailTemplatePatch(site);
+    patch = await authEmailTemplatePatch(site, projectRef);
   } catch {
     throw new AuthEmailCommandError('Could not prepare the local Auth templates. Check the site origin and template files.');
   }
@@ -184,23 +202,34 @@ export async function runAuthEmailTemplates(args, env, request = fetch) {
     } catch {
       throw new AuthEmailCommandError('Check the pinned production project, public client settings and canonical site origin.');
     }
-    const [config, settings] = await Promise.all([
+    const [config, settings, protectedActionPage] = await Promise.all([
       requestAuth(managementUrl, { method: 'GET', headers: managementHeaders }, {
         request, label: 'Supabase Auth configuration', maxBytes: managementReplyLimit,
       }),
       requestAuth(`https://${project.projectRef}.supabase.co/auth/v1/settings`, {
         method: 'GET', headers: { apikey: env.EXPO_PUBLIC_SUPABASE_ANON_KEY, Accept: 'application/json' },
       }, { request, label: 'Public Auth settings', maxBytes: publicReplyLimit }),
+      checkPublishedAuthAction(request).then(() => true, () => false),
     ]);
-    const report = readiness(config, settings, patch, env.EXPO_PUBLIC_MINTEA_VERIFIED_EMAIL_CHANGE === 'true');
-    const configurationMatches = Object.values(report.templates).every(Boolean) &&
-      report.passwordChangeNotice && report.emailChangeNotice && report.resendSmtpConfigured &&
+    const report = { ...readiness(config, settings, patch, env.EXPO_PUBLIC_MINTEA_VERIFIED_EMAIL_CHANGE === 'true'), protectedActionPage };
+    const configurationMatches = protectedActionPage && Object.values(report.templates).every(Boolean) &&
+      Object.values(report.securityNotices).every(Boolean) && report.resendSmtpConfigured &&
       report.approvedSender && report.canonicalSite && report.emailReturns && report.emailSignIn &&
       report.emailConfirmationRequired && report.secureEmailChange && report.signupDisabled !== null &&
       (!report.emailChangeRequired || report.emailChangeReturns);
     return { exitCode: configurationMatches ? 0 : 1, output: JSON.stringify({ configurationMatches, ...report }, null, 2) };
   }
 
+  if (projectRef === project.projectRef) {
+    if (site !== canonicalMinteaOrigin) throw new AuthEmailCommandError('Use the canonical Mintea site for production Auth email.');
+    try {
+      // No token is attached. The page must already be live before changing
+      // any templates or newly requested actions could become unusable.
+      await checkPublishedAuthAction(request);
+    } catch {
+      throw new AuthEmailCommandError('Verify the protected email confirmation page before publishing Auth templates.');
+    }
+  }
   await requestAuth(managementUrl, {
     method: 'PATCH',
     headers: { ...managementHeaders, 'Content-Type': 'application/json' },

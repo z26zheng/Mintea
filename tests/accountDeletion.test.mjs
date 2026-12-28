@@ -112,3 +112,86 @@ test('device recovery uses the authenticated reader and cannot be combined with 
   assert.deepEqual(await recovered.json(), recovery);
   assert.deepEqual(calls, [['recover_native_account_deletion', { p_user_id: 'reader' }]]);
 });
+
+test('the worker binds the digest to the authenticated review and requests a hard delete', async () => {
+  const { outputText } = ts.transpileModule(readFileSync(new URL('../supabase/functions/delete-account/index.ts', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  });
+  const { createHash } = await import('node:crypto');
+  const operations = [];
+  const result = { outcome: 'left-household', connectionsRemoved: 0 };
+  let preparationError = null;
+  let cleanupError = null;
+  let cleanupResult = result;
+  let authError = null;
+  const admin = {
+    rpc: async (name, args) => {
+      operations.push([name, args]);
+      if (name === 'prepare_account_deletion_with_receipt' && preparationError) return { error: preparationError };
+      if (name === 'finish_account_deletion') return { data: cleanupResult, error: cleanupError };
+      if (name === 'prepare_gallery_account_cleanup') return { data: [] };
+      return { data: { blockedReason: null, itemIds: [] } };
+    },
+    auth: { admin: { deleteUser: async (...args) => {
+      operations.push(['deleteUser', ...args]);
+      return { error: authError };
+    } } },
+  };
+  const modules = {
+    '../_shared/accountDeletion.ts': accountDeletion, '../_shared/http.ts': http,
+    '../_shared/plaid.ts': {}, '../_shared/plaidEnvironment.ts': {}, '../_shared/receiptStorage.ts': {},
+    '../_shared/supabase.ts': { requireUser: async () => ({ userId: 'authorized-reader', admin }) },
+  };
+  let handle;
+  new Function('exports', 'require', 'Deno', outputText)({}, (name) => modules[name], {
+    serve: (handler) => { handle = handler; },
+  });
+  const reviewRevision = 'a'.repeat(64);
+  const receiptToken = 'f'.repeat(64);
+  const send = (body) => handle(new Request('http://localhost/delete-account', {
+    method: 'POST', body: JSON.stringify({ confirm: true, reviewRevision, userId: 'other-reader', ...body }),
+  }));
+  assert.equal((await send({ receiptToken: receiptToken + '\n' })).status, 400);
+  assert.deepEqual(operations, []);
+
+  preparationError = { code: '22023', message: 'Private fixture binding error' };
+  const conflict = await send({ receiptToken });
+  assert.equal(conflict.status, 503);
+  assert.deepEqual(await conflict.json(), { error: 'Could not prepare deletion. Try again.' });
+  assert.deepEqual(operations.map(([name]) => name), ['prepare_account_deletion_with_receipt']);
+  operations.length = 0;
+  preparationError = null;
+
+  cleanupError = { code: 'locked' };
+  assert.equal((await send({ receiptToken })).status, 409);
+  assert.deepEqual(operations, [
+    ['prepare_account_deletion_with_receipt', {
+      p_user_id: 'authorized-reader', p_review_revision: reviewRevision,
+      p_receipt_digest: createHash('sha256').update(receiptToken).digest('hex'),
+    }],
+    ['prepare_gallery_account_cleanup', { p_user_id: 'authorized-reader' }],
+    ['finish_account_deletion', { p_user_id: 'authorized-reader' }],
+  ]);
+
+  operations.length = 0;
+  cleanupError = null;
+  cleanupResult = null;
+  assert.equal((await send({ receiptToken })).status, 409);
+  assert.equal(operations.some(([operation]) => operation === 'deleteUser'), false);
+
+  operations.length = 0;
+  cleanupResult = result;
+  authError = { code: 'unexpected_failure' };
+  assert.equal((await send({ receiptToken })).status, 503);
+  assert.deepEqual(operations.at(-1), ['deleteUser', 'authorized-reader', false]);
+
+  operations.length = 0;
+  authError = { code: 'user_not_found' };
+  const repeated = await send({});
+  assert.equal(repeated.status, 200);
+  assert.equal(repeated.headers.get('Cache-Control'), 'no-store');
+  assert.deepEqual(await repeated.json(), { ...result, deleted: true });
+  assert.deepEqual(operations[0], ['prepare_reviewed_account_deletion', {
+    p_user_id: 'authorized-reader', p_review_revision: reviewRevision,
+  }]);
+});

@@ -16,13 +16,17 @@ export function useAdoptDeviceTimezone(): void {
     // finalizes this choice once, even when the device's own zone is UTC.
     void queryClient.fetchQuery({
       queryKey: ['initial-reporting-zone', userId],
-      queryFn: () => adoptDeviceTimezoneForNewHousehold(client, getDeviceTimeZone()),
+      queryFn: async () => {
+        const changed = await adoptDeviceTimezoneForNewHousehold(client, getDeviceTimeZone());
+        // Only the actual adoption can invalidate the calendar. Another
+        // screen can receive the same cached true result on every mount.
+        if (changed) await queryClient.invalidateQueries({
+          predicate: (query) => query.queryKey[0] !== 'initial-reporting-zone',
+        });
+        return changed;
+      },
       staleTime: Infinity,
       retry: false,
-    }).then((changed) => {
-      if (changed) void queryClient.invalidateQueries({
-        predicate: (query) => query.queryKey[0] !== 'initial-reporting-zone',
-      });
     }).catch(() => {
       // The reporting zone remains editable if the device zone is unavailable.
     });

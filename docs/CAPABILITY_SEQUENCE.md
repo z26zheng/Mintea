@@ -27,14 +27,15 @@ A Sandbox test qualifies only the tested flow.
 | Bills and planning | Eligible history for estimates, explicit assumptions for projections, separate posted subscription spending and reviewed controls for matching or removing a payment |
 | [Confirmed subscription rates](roadmap/P4-recurring-bills.md#track-a-confirmed-rate) | A provider-confirmed price, a private linked account, an explicitly selected debit and comparable terms for a per-charge difference. Staffed negotiation has separate prerequisites. |
 | Statement import | Check the source, account type, currency and destination scope before approval. Keep missing-reply checks tied to the original request. [File and SimpleFIN flows](roadmap/P8-connectivity.md#review-a-bank-statement) |
-| Safe alerts | Per-recipient visibility, current conditions, idempotency, preferences and suppression before scheduled delivery |
+| Customer email | [Verify recovery before signup and opt-out before optional scheduling](roadmap/P11-notifications.md#customer-email-release-plan). Match [required financial notices](FINANCIAL_NOTICES.md) to the authorized recipient, event and sender before each service opens. |
 | Web receipts | Open a private PDF in the signed-in gallery. Verify the versioned reader, text fallback, page controls and account changes before release. [Private receipts](roadmap/P1-smart-transactions.md#private-receipts) |
 | Native files | Native pickers, camera, sharing and on-device receipt scanning implemented. Verify physical camera, permissions, file integrity and cleanup. [Android receipt verification](ANDROID_RECEIPTS.md) |
 | Store release | Verify signed builds, the website and backend revision, public Help, Privacy and account deletion URLs, publisher contact, provider registration and device flows. [Builds](STORE_BUILDS.md) · [Submission](STORE_SUBMISSION.md) |
 | Portfolio analysis | Holdings and price history before allocation, performance and tax lots |
 
-Free access applies to the current release. Items 47–50 are parked proposals.
-There is no dependency on purchases for a budget, planning tool or mobile client.
+Follow the [Free release order](PRODUCT_ROADMAP.md#engineering-order-for-the-first-public-release)
+for web and both stores. Items 47–50 support an optional paid pilot.
+Budgeting, planning, manual accounts, file imports and exports remain free.
 
 ## Phase 0 — The ledger · 1–16
 
@@ -50,14 +51,14 @@ The rest of the product depends on an accurate ledger.
 | 6 | Balance and net-worth history | Implemented — paged readings, per-date balance CSV decisions, custom comparisons and an explanation of changes by source date |
 | 7 | Plain-language connection errors | Shipped |
 | 8 | In-place reconnect (Link update mode) | Implemented — check the same bank Item before resuming |
-| 9 | On-demand balance refresh | Shipped — one real-time request per connection per hour. Implemented — [partial refresh warnings](roadmap/P8-connectivity.md#when-some-balances-stay-the-same) preserve missing balances and explain the retry limit. |
+| 9 | On-demand balance refresh | Ordinary refresh and repair use cached balances. A gated [current balance check](PLAID_BALANCE_COSTS.md) requires confirmation for one bank, funded coverage and a service-wide budget. [Partial refresh warnings](roadmap/P8-connectivity.md#when-some-balances-stay-the-same) preserve missing balances. |
 | 10 | Review queue | Implemented locally — personal and assigned queues, eligible bulk review in mixed selections, unusually high private purchases and a direct route to recover a hidden original |
 | 11 | Merchant normalization | Shipped |
 | 12 | Category group management | Shipped |
 | 13 | Account grouping and visibility | Implemented — search by name, currency, institution, mask or access, group by bank, reveal hidden accounts and reflow the account and currency pickers for larger text |
 | 14 | Credit utilization | Implemented — dated balances, manual card limits, coverage and over-limit amounts by currency |
 | 15 | Full data export | Implemented — scoped CSV and reviewed JSON archive v2 with owner-only receipt metadata. Download receipt files and private credit history separately |
-| 16 | Self-service account deletion | Implemented — public request route, authenticated scope review, service cleanup checks and resumable deletion |
+| 16 | Self-service account deletion | Implemented — public request route, authenticated scope review, service cleanup, resumable deletion and a [private receipt after a lost reply](DELETION_RECEIPTS.md) |
 
 Keep export available to everyone, even if the pricing model changes.
 
@@ -126,14 +127,18 @@ These improvements simplify the tasks people repeat most often.
 | 45 | Customizable dashboard | Implemented — reorder or hide eight Overview cards per reader on this device. Conceal figures, charts and names together. Bills link to the matching 30-day agenda. Weekly review restores focus when you return from a transaction |
 | 46 | Saved reports and sharing | Implemented locally — private settings, live views for selected accounts and Family members, and personal PNG summaries with optional amounts |
 
-## Deferred billing proposals · 47–50
+## Phase 6 — Optional household billing · 47–50
+
+The [Connect implementation](CONNECT_BILLING.md) runs against fictional
+providers. Keep purchases off through the Free release. Commission web,
+Apple and Google Play independently and verify [renewal funding](CONNECT_RENEWALS.md).
 
 | # | Capability | Status |
 |---|---|---|
-| 47 | Entitlement boundary | Deferred |
-| 48 | In-app purchase, both platforms | Deferred |
-| 49 | Subscription lifecycle | Deferred |
-| 50 | Subscribe, cancel and billing flows | Deferred |
+| 47 | Entitlement boundary | Implemented locally. The server verifies one household's coverage and paid bank allowances. Check concurrent payers and read-only access after lapse. |
+| 48 | In-app purchase, both platforms | Native adapters and server verification are implemented. Verify approved products, signed purchase sheets, delayed approvals and restores in each store. |
+| 49 | Subscription lifecycle | Rehearse renewal, grace, term changes, refund, revocation, payer departure and bank retirement against actual provider evidence. |
+| 50 | Subscribe, cancel and billing flows | Stripe hosted checkout and portal and native management paths are implemented. Verify production merchant approval, tax, receipts, settlement and support before opening sales. |
 
 ## Phase 7 — Goals and depth · 51–58
 

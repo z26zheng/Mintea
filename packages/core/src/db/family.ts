@@ -9,6 +9,7 @@ import type {
   FamilyInvitationRow,
   FamilyMemberRow,
   HouseholdRow,
+  ReviewableFamilyMemberRow,
 } from '../types/database';
 import { fetchProfile } from './session';
 
@@ -16,7 +17,7 @@ type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[
 
 export type FamilyWorkspace = {
   household: HouseholdRow;
-  members: FamilyMemberRow[];
+  members: ReviewableFamilyMemberRow[];
   invitations: FamilyInvitationRow[];
 };
 
@@ -33,7 +34,7 @@ export async function fetchFamilyWorkspace(
         .eq('id', profile.household_id)
         .single(),
     ) as HouseholdRow),
-    unwrap(await client.rpc('get_family_members')),
+    unwrap(await client.rpc('get_reviewable_family_members', { p_household_id: profile.household_id })),
     unwrap(
       await client
         .from('family_invitations')
@@ -80,22 +81,24 @@ export async function renameFamily(
   return unwrap(await client.rpc('rename_family', { p_name: name }));
 }
 
-export async function updateFamilyMemberRole(
-  client: MinteaClient,
-  input: { userId: string; role: 'owner' | 'member' },
-): Promise<{ user_id: string; role: 'owner' | 'member' }> {
-  const rows = unwrap(
-    await client.rpc('update_family_member_role', {
-      p_user_id: input.userId,
-      p_role: input.role,
-    }),
-  );
-  const member = rows[0]
-    ? {
-        user_id: rows[0].user_id,
-        role: rows[0].role as 'owner' | 'member',
-      }
-    : undefined;
+export type FamilyMemberRoleReview = {
+  householdId: string;
+  actorMembershipToken: string;
+  userId: string;
+  targetMembershipToken: string;
+  expectedRole: FamilyMemberRow['role'];
+  role: 'owner' | 'member';
+};
+
+export async function updateReviewedFamilyMemberRole(client: MinteaClient, review: FamilyMemberRoleReview) {
+  const [member] = unwrap(await client.rpc('update_reviewed_family_member_role', {
+    p_household_id: review.householdId,
+    p_actor_membership_token: review.actorMembershipToken,
+    p_user_id: review.userId,
+    p_target_membership_token: review.targetMembershipToken,
+    p_expected_role: review.expectedRole,
+    p_role: review.role,
+  }));
   if (!member) throw new Error('Could not update the family member');
   return member;
 }

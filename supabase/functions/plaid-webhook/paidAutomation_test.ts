@@ -43,9 +43,10 @@ Deno.test('signed transaction notifications respect paid coverage while signed I
           assert.equal(url.host, 'production.plaid.com');
           assert.equal(url.pathname, '/webhook_verification_key/get');
           return Promise.resolve(Response.json({ key }));
-        case 'read_plaid_automation_budget_v1':
-          assert.deepEqual(JSON.parse(String(init?.body)), { p_item_id: row.id, p_household_id: row.household_id });
-          return Promise.resolve(Response.json(budget));
+        case 'read_plaid_permission_dispatch':
+          assert.deepEqual(JSON.parse(String(init?.body)), { p_item_id: row.id, p_household_id: row.household_id,
+            p_kind: 'transactions', p_claim_id: null, p_observation_at: null, p_expires_at: null });
+          return Promise.resolve(Response.json({ budget_ms: budget, revision: null, account_ids: null }));
         case 'plaid_item_secrets':
           return new Promise((resolve) => {
             const respond = () => resolve(Response.json([{ access_token: 'fixture-provider-secret' }]));
@@ -60,7 +61,7 @@ Deno.test('signed transaction notifications respect paid coverage while signed I
           if (pauseFollowingPage) budget = 0;
           return Promise.resolve(Response.json({ added: [], modified: [], removed: [], next_cursor: 'later-cursor',
             has_more: pauseFollowingPage }));
-        case 'apply_reviewed_plaid_transaction_sync_with_history':
+        case 'apply_scoped_plaid_transaction_sync':
           return Promise.resolve(Response.json({ applied: true, added: 0, modified: 0, removed: 0, accounts_imported: 0 }));
         default:
           assert.fail(`Unexpected fixture request ${url.pathname}`);
@@ -79,25 +80,25 @@ Deno.test('signed transaction notifications respect paid coverage while signed I
     const paused = await send(transactions);
     assert.equal(paused.status, 200);
     assert.deepEqual(await paused.json(), { handled: transactions.webhook_code, refreshPaused: true });
-    assert.deepEqual(paths.splice(0), ['plaid_items', 'get', 'read_plaid_automation_budget_v1']);
+    assert.deepEqual(paths.splice(0), ['plaid_items', 'get', 'read_plaid_permission_dispatch']);
 
-    const repaired = await send({ ...transactions, webhook_type: 'ITEM', webhook_code: 'LOGIN_REPAIRED' });
-    assert.equal(repaired.status, 200);
+    const pending = await send({ ...transactions, webhook_type: 'ITEM', webhook_code: 'PENDING_DISCONNECT' });
+    assert.equal(pending.status, 200);
     assert.deepEqual(paths.splice(0), ['plaid_items', 'update:plaid_items']);
 
     budget = 10_000;
     const active = await send(transactions);
     assert.equal(active.status, 200);
     assert.equal((await active.json()).applied, true);
-    assert.deepEqual(paths.splice(0), ['plaid_items', 'read_plaid_automation_budget_v1', 'plaid_item_secrets', 'plaid_items',
-      'read_plaid_automation_budget_v1', 'sync', 'apply_reviewed_plaid_transaction_sync_with_history']);
+    assert.deepEqual(paths.splice(0), ['plaid_items', 'read_plaid_permission_dispatch', 'plaid_item_secrets', 'plaid_items',
+      'read_plaid_permission_dispatch', 'sync', 'apply_scoped_plaid_transaction_sync']);
 
     pauseFollowingPage = true;
     const interrupted = await send(transactions);
     assert.equal(interrupted.status, 200);
     assert.deepEqual(await interrupted.json(), { handled: transactions.webhook_code, refreshPaused: true });
-    assert.deepEqual(paths.splice(0), ['plaid_items', 'read_plaid_automation_budget_v1', 'plaid_item_secrets', 'plaid_items',
-      'read_plaid_automation_budget_v1', 'sync', 'read_plaid_automation_budget_v1']);
+    assert.deepEqual(paths.splice(0), ['plaid_items', 'read_plaid_permission_dispatch', 'plaid_item_secrets', 'plaid_items',
+      'read_plaid_permission_dispatch', 'sync', 'read_plaid_permission_dispatch']);
 
     budget = 100;
     pauseFollowingPage = false;
@@ -105,15 +106,15 @@ Deno.test('signed transaction notifications respect paid coverage while signed I
     const inFlightExpiry = await send(transactions);
     assert.equal(inFlightExpiry.status, 200);
     assert.deepEqual(await inFlightExpiry.json(), { handled: transactions.webhook_code, refreshPaused: true });
-    assert.deepEqual(paths.splice(0), ['plaid_items', 'read_plaid_automation_budget_v1', 'plaid_item_secrets', 'plaid_items',
-      'read_plaid_automation_budget_v1', 'sync']);
+    assert.deepEqual(paths.splice(0), ['plaid_items', 'read_plaid_permission_dispatch', 'plaid_item_secrets', 'plaid_items',
+      'read_plaid_permission_dispatch', 'sync']);
 
     stallProvider = false;
     delaySecretRead = true;
     const beforeDispatchExpiry = await send(transactions);
     assert.equal(beforeDispatchExpiry.status, 200);
     assert.deepEqual(await beforeDispatchExpiry.json(), { handled: transactions.webhook_code, refreshPaused: true });
-    assert.deepEqual(paths, ['plaid_items', 'read_plaid_automation_budget_v1', 'plaid_item_secrets', 'plaid_items']);
+    assert.deepEqual(paths, ['plaid_items', 'read_plaid_permission_dispatch', 'plaid_item_secrets', 'plaid_items']);
   } finally {
     globalThis.fetch = originalFetch;
     Deno.env.get = originalEnv;

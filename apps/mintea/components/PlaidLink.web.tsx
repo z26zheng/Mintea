@@ -15,6 +15,7 @@ export function LinkAccountButton({
   phoneNumber,
   variant = 'primary',
   disabled = false,
+  canStartSetup,
   onLinked,
   onImportStatement,
   alternatives,
@@ -32,6 +33,8 @@ export function LinkAccountButton({
   phoneNumber?: string;
   variant?: 'primary' | 'secondary';
   disabled?: boolean;
+  /** Recheck the current eligibility proof right before a new Link launch. */
+  canStartSetup?: () => boolean;
   onLinked?: () => void;
   onImportStatement?: (opener: unknown) => void;
   alternatives?: BankLinkAlternatives;
@@ -61,10 +64,14 @@ export function LinkAccountButton({
     reviewConnections={reviewConnections} differentBank={differentBank} showAlternativeActions={!showSetupActions}
     preferImport={preferImport} enrollmentPaused={paused} hasStatementImport={hasStatementImport} onImportStatement={reconnectImport} /> : null;
   const bankSection = beforeLink ? 'min-w-0 gap-1.5 border-t border-ink-100 pt-3 dark:border-ink-800' : undefined;
-  const link = bankStatus === null && !savingConnection ? null : bankStatus !== undefined ? (
+  const cancelAction = activeHere && (phase === 'preparing' || phase === 'open') ? (
+    <Button label="Cancel bank connection attempt" variant="ghost" onPress={cancel} />
+  ) : null;
+  const link = bankStatus === null && !savingConnection && !cancelAction ? null : bankStatus !== undefined ? (
     <View className={bankSection}>
       {savingConnection ? <PlaidConnectionSaving /> : null}
       {bankStatus}
+      {cancelAction}
     </View>
   ) : (
     <View className={bankSection}>
@@ -77,13 +84,11 @@ export function LinkAccountButton({
         describedBy={connectionDescription ? descriptionId : undefined}
         variant={preferImport ? 'secondary' : reconnectImport ? 'primary' : variant}
         loading={isBusy}
-        disabled={disabled || savingConnection}
+        disabled={disabled || (!itemId && !canStartSetup) || savingConnection}
         className={fitContent ? 'self-start' : undefined}
-        onPress={() => { if (!disabled) start({ itemId, phoneNumber, onLinked }); }}
+        onPress={() => { if (!disabled && (itemId || canStartSetup?.())) start({ itemId, phoneNumber, onLinked }); }}
       /> : null}
-      {activeHere && (phase === 'preparing' || phase === 'open') ? (
-        <Button label="Cancel bank connection attempt" variant="ghost" onPress={cancel} />
-      ) : null}
+      {cancelAction}
       {failure && itemId && !failurePanel ? <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-negative">{failure}</Text> : null}
       {!preferImport ? failurePanel : null}
       {savingConnection ? <PlaidConnectionSaving /> : null}

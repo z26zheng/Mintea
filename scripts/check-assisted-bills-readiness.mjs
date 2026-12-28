@@ -94,9 +94,34 @@ export function assistedBillReadinessSql(playbooks = []) {
     select c.id,
       coalesce(bool_or(e.action = 'submitted' and e.revision = 1), false) as submitted,
       coalesce(bool_or(e.action in ('quote', 'cancellation_steps', 'unavailable')), false) as result_published,
+      coalesce(bool_or(e.revision = (c.c).revision and e.action in ('quote', 'cancellation_steps', 'unavailable')
+        and e.actor_id is distinct from c.user_id and e.action = (c.c).result->>'type'
+        and e.details = ((c.c).result - 'type')), false) as exact_publication,
       max(e.revision) as latest_revision
     from open_cases c left join bill_concierge.events e on e.case_id = c.id
     group by c.id
+  ), terminal_outcomes as (
+    select case when e.actor_id = c.user_id and e.action = c.resolution->>'action' then
+      case
+        when c.status = 'withdrawn' and e.action = 'withdrawn'
+          and c.resolution->'date' = 'null'::jsonb and e.details is null then e.action
+        when c.status = 'closed' and e.action = 'closed_without_change'
+          and c.resolution->'date' = 'null'::jsonb and e.details is null then e.action
+        when c.status = 'closed'
+          and ((c.kind = 'cancel' and e.action = 'confirmed_cancelled') or
+            (c.kind = 'negotiate' and e.action = 'confirmed_offer' and c.result->>'type' = 'quote'
+              and c.result->'verified_terms' = 'true'::jsonb and exists (
+              select from bill_concierge.events published where published.case_id = c.id and published.revision = c.revision - 1
+                and published.action = 'quote' and published.actor_id is distinct from c.user_id
+                and published.details = (c.result - 'type'))))
+          and (c.resolution->>'date') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+          and pg_input_is_valid(c.resolution->>'date', 'date')
+          and e.details = jsonb_build_object('date', c.resolution->'date') then e.action
+      end
+    end as outcome
+    from bill_concierge.cases c
+    left join bill_concierge.events e on e.case_id = c.id and e.revision = c.revision
+    where c.status in ('closed','withdrawn')
   )
   select jsonb_build_object(
     'asOf', to_char(clock.as_of at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
@@ -139,12 +164,21 @@ export function assistedBillReadinessSql(playbooks = []) {
           select from providers p where p.id = c.provider_id and p.enabled and p.playbook <> 'covered')),
       'reclaimableCurrentAssignments', (select count(*) from assignments where not current_assignment)
     ) from open_cases c),
+    'ownerRecordedOutcomes', (select jsonb_build_object(
+      'cancellationConfirmations', count(*) filter (where outcome = 'confirmed_cancelled'),
+      'offerAcceptances', count(*) filter (where outcome = 'confirmed_offer'),
+      'closedWithoutProviderOutcome', count(*) filter (where outcome = 'closed_without_change'),
+      'withdrawals', count(*) filter (where outcome = 'withdrawn')
+    ) from terminal_outcomes),
     'audit', jsonb_build_object(
       'openCasesWithoutSubmission', (select count(*) from history where not submitted),
       'openCasesWithRevisionMismatch', (select count(*) from open_cases c join history h on h.id = c.id
         where h.latest_revision is distinct from (c.c).revision),
       'readyCasesWithoutPublication', (select count(*) from open_cases c join history h on h.id = c.id
         where c.status = 'ready' and not h.result_published),
+      'readyCasesWithDifferentPublication', (select count(*) from open_cases c join history h on h.id = c.id
+        where c.status = 'ready' and h.result_published and not h.exact_publication),
+      'terminalCasesWithoutMatchingHistory', (select count(*) from terminal_outcomes where outcome is null),
       'currentAssignmentsWithContact', (select count(*) from assignments where current_assignment and recorded_contact),
       'currentAssignmentsWithoutContact', (select count(*) from assignments where current_assignment and not recorded_contact)
     )

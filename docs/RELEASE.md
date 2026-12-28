@@ -17,9 +17,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261228060000` and the exact build
-revision on the schema and Edge Functions. A clean database has 311 migration
-records. A project with the [Family preview](#family-preview-history) has 314.
+The current candidate requires contract `20261228085000` and the exact build
+revision on the schema and Edge Functions. A clean database has 335 migration
+records. A project with the [Family preview](#family-preview-history) has 338.
 
 Track [each integration's production approval](PRODUCTION_INTEGRATIONS.md)
 separately from the release revision. A deployed worker can be disabled,
@@ -119,7 +119,8 @@ independently.
   pinned CLI reads email notification templates relative to `supabase/`.
   Other email templates use the project root. Check any existing PostgREST
   pre-request hook with the [MFA policy](roadmap/P0-data-trust.md#authenticator-sign-in).
-- Provide the web project’s public URL and anon key in Vercel production.
+- Provide the web project’s public URL, anon key, verified publisher and
+  support contact in Vercel production.
   Keep Vercel system environment variables enabled. Confirm the production
   build sees `VERCEL_ENV` and `VERCEL_GIT_COMMIT_SHA` so it can identify
   its target and match the approved revision. Use a publishable key or a legacy
@@ -146,9 +147,9 @@ Before authorizing the initial upgrade, verify the exact approved commit in a
 clean worktree with dependencies already installed. Use the checked public
 settings from Vercel **Production**, including the pinned Supabase URL and
 publishable or anon key and the approved `EXPO_PUBLIC_MINTEA_SITE_URL`. Match
-any configured web return origin or web sign-in settings. For a personal
-site, omit the company contact fields and leave `MINTEA_STORE_BUILD` unset.
-Keep privileged credentials out of the build settings.
+any configured web return origin or web sign-in settings. The public Mintea
+site requires both approved contact fields even when `MINTEA_STORE_BUILD`
+is unset. Keep privileged credentials out of the build settings.
 
 ```sh
 node scripts/rehearse-production-web.mjs "$APPROVED_REVISION" --max-workers 1
@@ -304,11 +305,15 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    | Populated installation before migration `20261221047000`, including an interrupted upgrade with a deployment table | Pause all eleven original Edge endpoints, including Plaid sync and the webhook. Apply or restore the legacy write guard after the drain. |
    | Populated installation with no published revision at or after `20261221047000` | Repeat the eleven-worker drain even when the bank authorization fence is present. The compatibility upgrade has already removed the guard. |
    | Published installation before the authorization fence | Pause `plaid-link-token`, `plaid-exchange`, `plaid-remove` and `delete-account`. |
-   | Published installation before the property estimate budget migration `20261227100000` | Pause `property-value` so every provider request is subject to the new budget after cutover. |
-   | Fresh empty installation or published installation with both migrations already applied | Proceed to the remaining migration and verification steps without a drain. |
+   | Published installation before the [legacy bank permission check](PLAID_PERMISSIONS.md) at `20261228078000` | Pause `plaid-link-token`, `plaid-exchange`, `plaid-sync` and `plaid-webhook`. If installed from `20261228030000` onward, also pause `connect-balance`. |
+   | Published installation before [monthly consent](PROPERTY_ESTIMATE_CONSENT.md) at `20261228074000` | Pause `property-value` to finish older work under the previous estimate and budget rules. |
+   | Published installation before shared mail capacity at `20261228081000` | Pause `notification-dispatch` for both optional and Family mail. Let admitted requests finish before counting the retained attempts. |
+   | Published installation before [deletion receipt binding](DELETION_RECEIPTS.md) at `20261228085000` | Pause `delete-account` so an older request cannot add a receipt after the registry has copied the pending requests. |
+   | Fresh empty installation or published installation at or after `20261228085000` with authorization fenced | Proceed to migration and verification without a drain. |
 
-   For a published installation that needs both cutovers, pause all five
-   endpoints together. Published installations skip the legacy write guard.
+   Combine all applicable rows in a single pause. An unpublished installation
+   with `connect-balance` also pauses that worker alongside the original eleven.
+   Published installations skip the legacy write guard.
    For every drain, wait until every paused endpoint reports maintenance
    in every region listed by the installed Supabase SDK. Wait 420 seconds,
    past the [400-second worker lifetime](https://supabase.com/docs/guides/functions/limits),
@@ -827,7 +832,120 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    no staged bank update can commit. Follow the [billing runbook](CONNECT_BILLING.md)
    for separate storefront, provider, cost and operations checks. All sales
    stay disabled through deployment.
-   Require `20261228060000` and a cleared deployment revision before
+   Apply [credit consent binding](../supabase/migrations/20261228061000_bind_credit_consent_to_login.sql).
+   Older active test consents lose access and retain their cleanup records.
+   Verify that the private login column, permission checks and worker
+   functions match the migration. Confirm that another sign-in for the
+   same tester cannot continue a report, and that withdrawal and cleanup
+   still work. Keep live bureau access off.
+   Apply [store subscription history](../supabase/migrations/20261228062000_confirm_connect_store_retirements.sql).
+   Check the worker-only lookup against a closed cadence change and an
+   outstanding approval for each store. Keep the hold when a predecessor,
+   billing subject, app or lineage does not match the verified handoff.
+   Apply the [optional email limits](../supabase/migrations/20261228063000_limit_optional_notification_email.sql).
+   Verify the private handoff history, consent IDs, claim order, feedback
+   matching and worker-only access. This upgrade retires pending email
+   created before consent tracking. The previous status and weekly handoff calls now deny the old
+   dispatcher. Keep product mail paused until the replacement worker
+   and unsubscribe route are verified together.
+   Apply [deletion receipts](../supabase/migrations/20261228064000_private_account_deletion_receipts.sql).
+   Verify worker-only preparation, the Auth deletion cascade and an anonymous
+   POST with a private receipt. Check a lost response, rollback, expiry and
+   [same-device recovery](DELETION_RECEIPTS.md). Repeat the
+   [GoTrue rehearsal](DELETION_RECEIPTS.md#real-gotrue-rehearsal)
+   with the actual deletion worker. Disable request body logging.
+   Apply the [membership-bound sharing review](../supabase/migrations/20261228065000_bind_family_visibility_to_memberships.sql).
+   A preview from before the upgrade or a member's departure and return
+   must fail. Review again with the current audience to change sharing.
+   Apply [reviewed Family roles](../supabase/migrations/20261228066000_review_family_member_role_changes.sql).
+   Verify both the current and earlier callers lose permission after demotion.
+   The reviewed path must also reject a changed target and keep a last owner.
+   Hold a role edit open and try to record a private subscription price for
+   each participant. Both writes must report contention without waiting for
+   the household. Confirm neither price was saved and a fresh review works.
+   Apply [Family access notices](../supabase/migrations/20261228067000_confirm_family_access_changes.sql).
+   Verify one private notice for a changed role or newly exposed account owner.
+   Confirm a bulk sharing change creates only one in-app event per peer. Check
+   the scheduler permissions, independent access switch and recipient
+   eligibility before handing anything to a provider.
+   Apply [Family email grouping](../supabase/migrations/20261228068000_coalesce_unsent_family_notices.sql).
+   Confirm a temporary address lookup failure followed by a second role
+   change produces a single email. Preserve any request already handed to
+   the provider. When a member returns, verify that their earlier departure
+   stops sending and another member’s departure stays eligible.
+   Apply [personal quiet hours](../supabase/migrations/20261228070000_set_alert_quiet_hours.sql).
+   Set an overnight window in Alerts and verify the four saved topics,
+   the time zone and unchanged consent. Check a competing edit, a changed
+   household, a stale time zone, a held alert and clearing the schedule.
+   Apply [alert delivery coordination](../supabase/migrations/20261228071000_coordinate_alert_delivery.sql).
+   Open a weekly review from a push before its optional email is sent.
+   Check the read state, replay the tap and verify no duplicate mail.
+   Rehearse the change from an advance warning to a bank sign-in failure
+   with and without an active snooze. Check the shared limits in both cases.
+   Apply [Plaid permission reconciliation](../supabase/migrations/20261228072000_reconcile_plaid_permissions.sql)
+   after draining the old bank workers. Rehearse signed withdrawals, deferred
+   and partial permission checks, an out-of-order login repair and a real
+   repair using [fictional Items](PLAID_PERMISSIONS.md).
+   Apply [Family invitation retention](../supabase/migrations/20261228073000_minimize_stale_family_invitations.sql).
+   Check an expired invitation, a concurrent redemption and a changed batch.
+   The migration adds [review and cleanup tools](FAMILY_INVITATION_RETENTION.md).
+   It authorizes no hosted deletion.
+   Apply [monthly property consent](../supabase/migrations/20261228074000_version_rentcast_monthly_consent.sql)
+   after draining the old property worker. Confirm that older settings
+   cannot authorize recurring sharing. Test a one-time estimate, stopping
+   estimates and the [versioned consent checks](PROPERTY_ESTIMATE_CONSENT.md).
+   Apply [weekly review acknowledgement](../supabase/migrations/20261228075000_acknowledge_weekly_review.sql).
+   Open the report directly before Monday at 9 a.m. in the household time
+   zone. Verify the next check leaves no duplicate reminder. Preserve an
+   explicit unread choice and a snooze. A login change must cancel a stale read.
+   Apply [Family address checks](../supabase/migrations/20261228076000_recheck_family_notice_address.sql).
+   Change a confirmed address during lookup. Check a fresh lookup before
+   admission and a hold if an earlier attempt reached the provider.
+   Apply [alert priority checks](../supabase/migrations/20261228077000_recheck_alert_priority.sql).
+   Compare partial and blocked permission changes in Alerts, email and
+   push. Rehearse an escalation during a snooze and a change of severity
+   during email preparation. Recheck the login after a blocked push claim.
+   Verify that a stale lookup cannot redirect an admitted email.
+   Apply the [legacy Production bank hold](../supabase/migrations/20261228078000_hold_legacy_plaid_permissions.sql)
+   after draining bank workers. Confirm that a previously unscoped bank
+   needs a verified owner reconnect before automated reads resume. Replay
+   a signed withdrawal during repair and check that the older snapshot fails.
+   Apply the [priority recheck](../supabase/migrations/20261228079000_recheck_optional_notification_priority.sql).
+   A newly due bank warning takes precedence over routine Family and budget
+   alerts. Recheck snoozed and dismissed warnings and an existing retry.
+   Apply [mail outcomes](../supabase/migrations/20261228080000_track_notification_delivery_outcomes.sql).
+   Verify a matched receipt, a delayed or failed send and a duplicate
+   before enabling the new provider callbacks. Reconcile uncertain sends
+   before rolling out changed email links. Leave product sending paused.
+   Apply [shared mail capacity](../supabase/migrations/20261228081000_protect_product_email_capacity.sql)
+   with both senders paused. Verify the initial closed limits, carried
+   attempts, restricted pause RPC and a concurrent last-slot rehearsal.
+   Keep limits at zero until the [capacity review](roadmap/P11-notifications.md#check-mail-volume).
+   Apply the [email choice checks](../supabase/migrations/20261228082000_guard_alert_email_choices.sql)
+   before publishing the new clients. Replay a delayed opt-in after a
+   second session turns everything off. Confirm that the delayed write
+   fails, the new choice survives and a fresh opt-in still works. Include
+   an absent topic and an older client. Check that leaving and rejoining
+   suppresses obsolete roster alerts while preserving inbox history.
+   Rehearse the Monday reminder boundary, a repeated clock hour and a
+   quiet period starting during a queue wait. Commit an address complaint,
+   hard bounce or Family exit during the wait. Confirm zero provider calls
+   and unchanged usage in each blocked case.
+   Apply the [final email checks](../supabase/migrations/20261228083000_recheck_alert_handoff.sql).
+   Clear an over-budget warning with a refund while dispatch waits for
+   the address lookup and again while it waits for capacity. Verify that
+   neither obsolete warning reaches the provider or spends an email slot.
+   Repeat with a current warning. Check that the provider allowance and
+   the handoff receipt record the same time after the wait.
+   Apply the [priority recheck](../supabase/migrations/20261228084000_recheck_waiting_alert_priority.sql).
+   While routine Family mail waits for capacity, trigger an urgent bank
+   warning. Confirm that only the warning sends and the waiting message
+   keeps its attempt and allowance. Repeat with an exact provider retry.
+   Apply the [deletion receipt binding](../supabase/migrations/20261228085000_bind_deletion_receipt_to_request.sql).
+   Run both [deletion rehearsals](DELETION_RECEIPTS.md#local-verification).
+   Verify that two requests cannot reuse a receipt, including after
+   eviction, and that a lost reply can be checked after sign-out.
+   Require `20261228085000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -1026,10 +1144,10 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    and keeps their values and unrelated secrets out of the output. It checks
    the configured website and web return origins in the compiled client. For
    Home, Help, Privacy and Delete account, it verifies canonical URLs, linked
-   assets and any configured publisher and mailbox. The official site requires
-   the approved custom domain. Any published company contact must agree with
-   the [reviewed release identity](STORE_SUBMISSION.md#verify-the-upload-file).
-   The personal site needs a freshly built client with no company contact.
+   assets and contact details. The official site requires the approved custom
+   domain, publisher and support mailbox. These must agree with the
+   [reviewed release identity](STORE_SUBMISSION.md#verify-the-upload-file).
+   A separate personal deployment can omit both contact settings.
    The verifier rejects stale or duplicate contact sections. It also
    requires the startup scripts to identify the intended site mode. A
    leftover file or a route downloaded later cannot satisfy that check.
@@ -1042,7 +1160,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    all 20 Edge preflights. The push scheduler and email feedback handler
    return the release header on an empty response without reading credentials,
    processing an event or sending anything. Each result must equal
-   `20261228060000@<full commit SHA>` for the exact build.
+   `20261228085000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -1684,13 +1802,15 @@ Supabase redirects, outbound mail and publisher content during rollout.
    separate authorized web deployment on the same project, set
    `EXPO_PUBLIC_MINTEA_WEB_ORIGIN` to its exact HTTPS origin. This setting
    allows browser returns for that deployment. The published site setting
-   still controls its canonical URLs. To publish a contact section, supply
-   both `EXPO_PUBLIC_MINTEA_PUBLISHER_NAME` and
-   `EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL`. A personal website can leave both
-   unset, including when it uses a custom domain. The Mintea project must
-   use `https://mintea-ai.app` for its canonical public pages. Set
-   `MINTEA_STORE_BUILD=1` in Vercel Production for the store release so
-   both public contact fields are required on every subsequent build.
+   still controls its canonical URLs. Canonical Mintea web releases require
+   the approved `EXPO_PUBLIC_MINTEA_PUBLISHER_NAME` and
+   `EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL` even before store submission. Use
+   `https://mintea-ai.app` as the published site. Independent personal
+   deployments and offline demos may omit both contact fields.
+   Set `MINTEA_STORE_BUILD=1` in Vercel Production for the store release.
+   Repeat the [signed-out page checks](PUBLIC_PRIVACY_RELEASE_CHECKS.md)
+   on both hosts. Verify the Help link and a monitored reply before
+   enabling public signup or sending email.
    Verify the organization's hosting terms before public distribution.
    [Web settings](../apps/mintea/.env.example) · [Prebuilt deploy](../.github/workflows/ci.yml)
 2. In hosted Supabase, open **Authentication → URL Configuration** and set
@@ -1827,6 +1947,12 @@ browser uses the standard recovery flow to set a Mintea password for the
 existing account. Confirm live provider and mail behavior separately.
 Android and iOS use their independent provider switches.
 
+Serve the dedicated [confirmation page](AUTH_EMAIL.md#protect-one-time-links)
+at `https://mintea-ai.app/auth/confirm` before syncing Auth templates. The
+page is an intermediate step. Do not add it to the Auth return allowlist.
+The site check verifies its exact body and privacy headers independently
+of the app shell. Preserve the original callback routes and prior links.
+
 Check that the deployed `/auth/callback`, `/auth/email-change`,
 `/reset-password`, `/family/accept`, `/sign-in` and `/verify-mfa` responses
 serve `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
@@ -1951,6 +2077,10 @@ so keep both confirmations required on the server.
    Check the original session can refresh and an enrolled account still
    requires its authenticator. Check status, a replacement request,
    a used link, and a change of reader while the form is open.
+   Verify an expired link leaves only the unavailable status in the URL,
+   offers recovery guidance and never displays another reader’s address.
+   An ordinary return must wait for **Check this account** before checking
+   for a pending change. A missing pending change alone cannot prove success.
 4. Verify search, Help and the provider-only fallback on web and both
    native builds. Keep the feature off when the project or a return
    route cannot be verified. Never put verification links in logs or PRs.
@@ -1963,14 +2093,58 @@ service and the browser are both on loopback. Keep it out of releases.
 
 ## Delivery settings
 
-Keep notification email paused during the upgrade. After verifying the
+Follow the [customer email release plan](roadmap/P11-notifications.md#customer-email-release-plan).
+Verify [Auth and security messages](AUTH_EMAIL.md) before public signup.
+Keep alert scheduling and welcome delivery off until their separate
+checks pass. Before enabling a financial service, run the
+[required notice checks](FINANCIAL_NOTICES.md) for that channel. Verify the
+sender, delivery time, content and authorized recipient for each purpose.
+For Stripe, Apple and Google, also [reconcile sales, refunds and receipts](FINANCIAL_NOTICES.md#connect-receipt-reconciliation)
+against the corresponding payout and bank posting. The examples always
+hold. These offline checks neither send messages nor enable delivery.
+
+Keep both dispatchers paused during the upgrade. After verifying the
 sending domain, feedback signature, suppression and test recipient, configure
-`RESEND_API_KEY` and `EMAIL_FROM` in the Edge environment. Dispatch requires
-both `MINTEA_NOTIFICATION_EMAIL_ENABLED=true` and `EMAIL_DELIVERY_MODE=send`.
-A paused or log-only dispatch returns HTTP 503 with a 60-second retry
-interval and leaves queued messages untouched. Review pending reminders
-before enabling the schedule. Native push has separate configuration and
-consent. Follow the [delivery checklist](roadmap/P11-notifications.md).
+`RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_REPLY_TO` and the approved public
+`MINTEA_APP_URL` in the Edge environment. Set `RESEND_NOTIFICATION_WEBHOOK_SECRET` for feedback and an
+independent `MINTEA_ALERT_UNSUBSCRIBE_SECRET` of 32 random bytes encoded
+as 64 hex characters. Keep these settings out of clients and logs.
+Verify that `SUPABASE_URL` is the same project's public HTTPS origin and
+that the [unsubscribe checks](roadmap/P11-notifications.md#optional-mail-budget)
+pass. Test both signed headers in a received optional message. Open the
+link in a browser and verify it leads to Preferences without changing
+consent. Require an empty 200 for one-click POST and no redirect.
+Keep tracking off. Verify the original recipient and delivery tag on signed
+feedback, including after an interrupted send. Both paths require
+`EMAIL_DELIVERY_MODE=send`, their own switch and a current [approved
+capacity policy](roadmap/P11-notifications.md#protect-sign-in-and-recovery-capacity).
+The initial ceilings are zero. Reserve headroom for Auth SMTP and Family
+access before considering optional delivery.
+
+| Path | Additional switch | Verification |
+|---|---|---|
+| `POST /functions/v1/notification-dispatch/access` | `MINTEA_ACCESS_EMAIL_ENABLED=true` | Only a protected scheduler with service authorization may call this route. Start with one five-job page per minute. Verify [Family access checks](roadmap/P11-notifications.md#family-access-notices) with optional mail off. |
+| `POST /functions/v1/notification-dispatch` | `MINTEA_NOTIFICATION_EMAIL_ENABLED=true` | A signed-in request processes only that member. A protected scheduler follows the returned cursor across opted-in members. Verify quiet hours, renewed consent, weekly timing and both rolling caps. |
+
+With sending enabled, stop on `deferred` or `rateLimited`. Follow the
+[429 instructions](roadmap/P11-notifications.md#recover-from-a-dispatch-429),
+respect `retryAfterSeconds` and retain the incoming optional cursor.
+The first count means the database declined a new attempt. The second
+means the provider declined the request for rate or quota reasons. Check
+the private team meters for both daily and monthly exhaustion. Keep the
+senders paused until capacity is confirmed.
+
+A disabled or log-only authorized dispatch returns HTTP 503 with a 60-second
+retry interval and leaves queued messages untouched. Inspect pending jobs
+before enabling either schedule. Confirm Auth still works with both paused.
+Investigate any nonzero Family `uncertain` count even if `attempted` is
+zero. An authorization or receipt response may have been lost. Check the
+job lease and original provider key before reconciling it.
+Keep signed feedback and one-click unsubscribe reachable. Schedule a separate
+daily service-role call to `public.prune_notification_email_history()` even
+when sending is off. Follow the [cleanup limits](roadmap/P11-notifications.md#optional-mail-budget)
+until the backlog clears. No scheduled jobs are installed by these migrations.
+Native push requires separate configuration and consent.
 
 ## Recovery
 
@@ -1982,7 +2156,8 @@ consent. Follow the [delivery checklist](roadmap/P11-notifications.md).
   [CI on the reviewed main commit](#start-the-initial-upgrade) with its exact
   `recovery_revision`. This also applies after a later rollout clears its revision
   and stops before publishing the next one. In both cases the run repeats the
-  eleven-worker drain. It reinstalls the write guard only when the verified
+  legacy worker drain, including Connect balance when present. It
+  reinstalls the write guard only when the verified
   history ends before `20261221047000`. The earlier deployment marker
   `20261221046000` alone does not prove that the compatibility upgrade finished.
   Record only completed migrations. Leave any interim write guard in place
@@ -1995,7 +2170,10 @@ consent. Follow the [delivery checklist](roadmap/P11-notifications.md).
   held receipt. A local Item deletion fences later attachment and leaves
   provider revocation unconfirmed. Unknown outcomes retain their evidence.
   Escrow revocation requires operator review and has no scheduled cleanup.
-- **After the property budget migration**, keep the RentCast worker setting
+- **After a bank permission upgrade**, keep pre-consent workers paused.
+  Reconcile missed or acknowledged Plaid withdrawals with current provider
+  evidence. Keep reads disabled when the active grant is unknown.
+- **After the property budget or consent migration**, keep the RentCast worker setting
   off until the matching worker and schema are verified. A legacy worker can
   send requests outside the new budget. If the original drain is uncertain,
   reconcile prior use with the provider before enabling estimates.

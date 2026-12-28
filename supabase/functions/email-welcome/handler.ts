@@ -56,7 +56,7 @@ export function createWelcomeEmailHandler({ authenticate, env, fetcher }: {
     try {
       await sendEmail({
         to: email,
-        subject: 'Welcome to Mintea',
+        subject: delivery.content.subject,
         html: delivery.content.html,
         text: delivery.content.text,
         idempotencyKey: delivery.idempotencyKey,

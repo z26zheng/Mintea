@@ -285,11 +285,17 @@ export async function runSavingsOperator(args: string[], { env, request }: Opera
   // Sandbox funding sources. Recheck atomically when recording the bindings.
   await verify(configure, { ...enrollment, p_record: false }, rejection);
   const processor = await verifiedSandboxProcessor();
-  if (!await processor.verifyEnrollment({
+  const funding = await processor.verifyEnrollment({
     customerReference: customer.p_customer_reference,
     source: { reference: pair.p_checking_funding_reference },
     destination: { reference: pair.p_savings_funding_reference },
-  })) throw new OperatorError('Could not verify the two Sandbox funding sources and their checking availability.');
+  });
+  if ('error' in funding) {
+    if (funding.error === 'sandbox_bank_balance_scope_missing') {
+      throw new OperatorError('Dwolla Sandbox denied checking availability. Confirm the application has Bank Balance Check permission before retrying enrollment.');
+    }
+    throw new OperatorError('Could not verify the two Sandbox funding sources and their checking availability.');
+  }
 
   if (checkOnly) return { exitCode: 0, output: 'Sandbox enrollment verified.' };
   await verify(configure, { ...enrollment, p_record: true }, rejection);

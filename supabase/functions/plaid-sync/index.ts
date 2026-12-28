@@ -6,15 +6,13 @@
 import { handler, HttpError, json, readJson } from '../_shared/http.ts';
 import { requireCaller } from '../_shared/supabase.ts';
 import { parsePlaidEnvironment } from '../_shared/plaidEnvironment.ts';
-import { plaid, PlaidApiError } from '../_shared/plaid.ts';
-import { isPermanentPlaidCoverageError, readPlaidConsent, readPlaidItemErrorCode } from '../_shared/plaidConsent.ts';
+import { reconcilePlaidPermissions } from '../_shared/plaidPermissions.ts';
+import { isPermanentPlaidCoverageError } from '../_shared/plaidConsent.ts';
 import { finishPlaidSetup } from '../_shared/plaidSetup.ts';
 import { readDatabasePages } from '../_shared/readDatabasePages.ts';
 import { claimManualRefresh, type RefreshDeferral } from '../_shared/manualPlaidRefresh.ts';
 import {
   balanceRefreshCooldownSeconds,
-  currentConnectionFailure,
-  recordItemError,
   refreshRealtimeBalancesIfDue,
   syncCachedBalancesWithCoverage,
   syncFailureInfo,
@@ -23,7 +21,6 @@ import {
 } from '../_shared/sync.ts';
 
 type Body = { itemId?: string; transactionsOnly?: boolean; afterReconnect?: boolean };
-type ReconnectItem = Parameters<typeof readPlaidConsent>[0];
 
 Deno.serve(
   handler(async (req) => {
@@ -72,6 +69,7 @@ Deno.serve(
     };
     const refreshDeferrals: RefreshDeferral[] = [];
     let reconnectVerified = false;
+    let reconnectCoverageUnavailable = false;
     let pendingSetup = 0;
     let unsupportedConnections = 0;
     let unsupportedBalanceConnections = 0;
@@ -122,38 +120,25 @@ Deno.serve(
             plaidEnvironment: parsePlaidEnvironment(item.plaid_environment),
           };
           if (afterReconnect === true) {
-            const startedAt = new Date().toISOString();
-            let verification: { item: ReconnectItem };
-            try {
-              verification = await plaid<{ item: ReconnectItem }>('/item/get', { access_token: accessToken },
-                context.plaidEnvironment, AbortSignal.any([syncSignal, AbortSignal.timeout(10000)]));
-              const itemError = readPlaidItemErrorCode(verification.item, item.plaid_item_id as string);
-              if (itemError) throw new PlaidApiError(200, { error_code: itemError });
-            } catch (failure) {
-              if (failure instanceof PlaidApiError && isPermanentPlaidCoverageError(failure.code)) {
-                const saved = await recordItemError(caller.admin, context, failure, {
-                  startedAt, ownerId: caller.userId, revision: item.updated_at,
-                });
-                throw currentConnectionFailure(failure, saved);
-              }
-              throw failure;
-            }
-            const consent = readPlaidConsent(verification.item, item.plaid_item_id as string);
-            if (!consent) {
-              totals.transactionsFailed += 1;
+            const result = await reconcilePlaidPermissions(caller.admin, {
+              ...context, providerId: item.plaid_item_id,
+            }, { code: 'RECONNECT', ownerId: caller.userId, expectedRevision: item.updated_at, leaseId: lock.leaseId }, syncSignal);
+            // A lapsed plan still permits Item verification. No account
+            // snapshot or refresh can run until coverage is restored.
+            // Only a completed account review lets clients retire the repair.
+            reconnectVerified = result === 'active';
+            if (result === 'deferred') {
+              // The worker confirmed the same repair was still current when
+              // the Production account check could not use its coverage.
+              reconnectCoverageUnavailable = context.plaidEnvironment === 'production';
+              pausedConnections += 1;
               continue;
             }
-            // Consent can be repaired before the account snapshot is usable.
-            const setupError = item.error_code === 'SETUP_ACCOUNTS_UNSUPPORTED' ? item.error_code : 'INITIAL_SETUP_PENDING';
-            const { data: repaired, error: recoveryError } = await caller.admin.from('plaid_items')
-              .update({ status: recoveringSetup ? 'error' : 'good', error_code: recoveringSetup ? setupError : null,
-                error_message: null, balance_health_started_at: null, ...consent })
-              .eq('id', context.id).eq('household_id', caller.householdId).eq('owner_user_id', caller.userId)
-              .eq('updated_at', item.updated_at).is('disconnect_requested_at', null).select('id').maybeSingle();
-            if (recoveryError || !repaired) throw new HttpError(503, 'Could not verify the reconnected bank. Try again.');
-            reconnectVerified = true;
-            // The transaction commit still rejects a concurrent revocation or
-            // disconnect, even if it happened after Plaid verified the Item.
+            if (!reconnectVerified) {
+              totals.transactionsFailed += 1;
+              totals.reconnectRequired += Number(result !== 'superseded');
+              continue;
+            }
           }
           if (recoveringSetup) {
             finishingSetup = true;
@@ -271,6 +256,7 @@ Deno.serve(
     const response = json({
       ...totals,
       ...(afterReconnect === true ? { reconnectVerified } : {}),
+      ...(reconnectCoverageUnavailable ? { reconnectCoverageUnavailable } : {}),
       ...(refreshDeferrals.length ? { refreshDeferrals } : {}),
       ...(pendingSetup ? { pendingSetup } : {}),
       ...(pausedConnections ? { pausedConnections } : {}),

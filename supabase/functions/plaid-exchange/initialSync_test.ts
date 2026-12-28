@@ -161,11 +161,15 @@ function workerFixture({
         finishes.push(args);
         activeLease = undefined;
         return Response.json(true);
+      case 'read_plaid_permission_dispatch':
+        assert.equal(args.p_item_id, itemId);
+        assert.equal(args.p_household_id, household);
+        return Response.json({ budget_ms: null, revision: null, account_ids: null });
       case 'finish_plaid_setup':
         assert.equal(args.p_accounts[0].plaid_account_id, 'fixture-checking');
         item.setup_pending = false;
         return Response.json({ setup_pending: false, institution_name: item.institution_name, accounts_linked: 1, accounts_imported: 1 });
-      case 'apply_reviewed_plaid_transaction_sync_with_history':
+      case 'apply_scoped_plaid_transaction_sync':
         assert.equal(args.p_initial_history_complete, true);
         item.transactions_cursor = args.p_next_cursor;
         return Response.json({ applied: true, added: 0, modified: 0, removed: 0, accounts_imported: 0 });

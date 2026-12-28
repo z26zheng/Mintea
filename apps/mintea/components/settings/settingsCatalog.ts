@@ -26,7 +26,8 @@ export const settingsTopics = {
     exactAliases: ['switch to another account', 'switch user without signing out'] },
   'other-sessions': { label: 'Sign out other devices', detail: 'Keep this sign-in and end your other Mintea sessions.', section: 'access', icon: 'shield-checkmark-outline',
     keywords: 'logout logoff sessions revoke lost stolen phone shared computer everywhere remote forgot left' },
-  connect: { label: 'Connect a bank', detail: 'Link through Plaid.', section: 'banks', icon: 'add-circle-outline', keywords: 'add link plaid institution account different phone' },
+  connect: { label: 'Bank linking availability', detail: 'See whether you can start a new Plaid connection.', section: 'banks', icon: 'add-circle-outline',
+    keywords: 'check connect a bank add link plaid institution account different phone', exactAliases: ['connect bank', 'link bank'] },
   connections: { label: 'Bank connections', detail: 'See connection status or update a connection.', section: 'banks', icon: 'business-outline', keywords: 'plaid sync refresh balances balance disconnect remove reconnect edit change phone number' },
   email: { label: 'Sign-in email', detail: 'Review the email you use for Mintea.', section: 'access', icon: 'mail-outline', keywords: 'email address change update new login mail confirmation verify' },
   password: { label: 'Password and sign-in', detail: 'Find your sign-in method or change your Mintea password by email.', section: 'access', icon: 'lock-open-outline', keywords: 'change forgot reset recover recovery email google apple login password update credentials resend link' },
@@ -56,7 +57,7 @@ export type SettingsDestination = {
 
 export const profileLinks = [
   { id: 'family', label: 'Family sharing', detail: 'Invite members and choose which accounts to share.', path: '/family', icon: 'people-outline', keywords: 'household partner invite account visibility permissions separation leave family stop sharing' },
-  { id: 'notifications', label: 'Notifications', detail: 'Review alerts and choose how you hear from Mintea.', path: '/(tabs)/notifications', icon: 'notifications-outline', keywords: 'alerts emails reminders inbox' },
+  { id: 'notifications', label: 'Alerts', detail: 'Review alerts and choose how you hear from Mintea.', path: '/(tabs)/notifications', icon: 'notifications-outline', keywords: 'notifications emails reminders inbox' },
 ] as const satisfies readonly SettingsDestination[];
 export const organizeLinks = [
   { id: 'categories', label: 'Categories', detail: 'Group income, expenses and transfers.', path: '/categories', icon: 'shapes-outline', keywords: 'category groups uncategorized' },
@@ -70,7 +71,7 @@ const exportLink = {
 export const dataLinks = [
   { id: 'holdings', label: 'Investment holdings', detail: 'Track quantities, prices and cost basis.', path: '/holdings', icon: 'bar-chart-outline', keywords: 'portfolio investing positions stocks returns performance time weighted dietz external cash flows' },
   { id: 'duplicates', label: 'Review duplicate accounts', detail: 'Compare possible matches and review merge history.', path: '/account/duplicates', icon: 'copy-outline', keywords: 'merge history duplicate' },
-  { id: 'import', label: 'Import transactions', detail: 'Review a statement file or check SimpleFIN availability.', path: '/import',
+  { id: 'import', label: 'Import transactions', detail: 'Review a statement file without linking a bank.', path: '/import',
     icon: 'cloud-upload-outline', keywords: 'csv upload bank statement file ofx qfx qbo quickbooks quick books web connect camt camt053 camt.053.001.08 camt.053.001.10 iso 20022 xml simplefin simple fin bridge apple card wallet monthly statement',
     exactAliases: ['t find bank', 'cannot find bank', 'bank not supported', 'unsupported bank', 'bank unavailable',
       'bank not listed', 'bank isn t listed', 'bank isn t supported'] },
@@ -107,6 +108,8 @@ const searchIndex: SettingsResult[] = [
     ...settingsTopics[topic], id: topic, topic,
   })),
   ...destinations('profile', profileLinks),
+  { id: 'alert-preferences', label: 'Alert preferences', detail: 'Set Quiet hours or choose optional alert emails.', section: 'profile',
+    icon: 'mail-outline', path: { pathname: '/(tabs)/notifications', params: { pane: 'preferences' } }, keywords: '' },
   { id: 'account-sharing', label: 'Account sharing', detail: 'Family → Choose who can see your accounts.', section: 'profile', icon: 'people-outline',
     path: { pathname: '/family', params: { task: 'account-sharing' } }, keywords: 'private visibility privacy family share',
     exactAliases: ['make account private', 'make accounts private', 'keep account private', 'keep accounts private', 'stop sharing',
@@ -150,11 +153,12 @@ export function searchSettings(query: string, native: boolean, drafts?: Settings
   const taskWords = words.length > 1 ? words.filter((word) => !conversationalWords.has(word)) : words;
   const task = taskWords.join(' ');
   const signOut = sessionSearch(task);
-  const pricing = serviceSearch(text)?.topic === 'pricing';
+  const service = serviceSearch(text);
   return searchIndex.flatMap((entry) => {
     if ((entry.nativeOnly && !native) || (entry.webOnly && native)) return [];
     // Keep subscription bills and bank fees separate from Mintea's own price.
-    if (entry.id === 'household-plan') return pricing || text === 'free' || text === 'plan' ? [{ entry, rank: -1 }] : [];
+    if (entry.id === 'household-plan') return service?.topic === 'pricing' || text === 'free' || text === 'plan' ? [{ entry, rank: -1 }] : [];
+    if (entry.id === 'alert-preferences') return service?.command === entry.id || text === 'unsubscribe' ? [{ entry, rank: -1 }] : [];
     if (signOut && (entry.id === 'session' || entry.id === 'other-sessions')) {
       return entry.id === signOut ? [{ entry, rank: -1 }] : [];
     }

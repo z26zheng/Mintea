@@ -13,11 +13,16 @@ type FundingPair = {
   destination: { reference: string };
 };
 type Routes = { customer: string; source: string; balance: string; destination: string };
+type EnrollmentVerification =
+  | { status: 'verified' }
+  | { error: 'sandbox_bank_balance_scope_missing' | 'sandbox_funding_unverified' };
 type DwollaSandboxProcessor = TransferProcessor & {
   verifyAccess: ReturnType<typeof createDwollaSandboxAccess>['verifyAccess'];
   verifyCustomer(customerReference: string): Promise<boolean>;
-  verifyEnrollment(pair: FundingPair): Promise<boolean>;
+  verifyEnrollment(pair: FundingPair): Promise<EnrollmentVerification>;
 };
+
+class BankBalancePermissionError extends Error {}
 
 function object(value: unknown): Json {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid response');
@@ -115,10 +120,13 @@ function matchesCredit(
     dollars(credit.amount) === intent.amountCents &&
     (credit.correlationId == null || credit.correlationId === intent.id);
 }
-function pendingDebit(id: string, debit: Json): ProcessorObservation {
-  return link(debit, 'funded-transfer')
+function pendingDebit(id: string, linkedCreditSeen: boolean): ProcessorObservation {
+  return linkedCreditSeen
     ? { state: 'pending', transferId: id, linkedCreditSeen: true }
     : { state: 'pending', transferId: id };
+}
+function linkedLegConflict(id: string): ProcessorObservation {
+  return { state: 'unknown', transferId: id, linkedCreditSeen: true, requiresReview: true };
 }
 function checkBank(entries: Json[], id: string, bankType: string, customer: string) {
   const matches = entries.filter((v) => v.id === id);
@@ -131,20 +139,27 @@ function checkBank(entries: Json[], id: string, bankType: string, customer: stri
     bank.status !== 'verified' || !Array.isArray(bank.channels) || !bank.channels.includes('ach') ||
     bank.bankUsageType === 'card-network'
   ) throw new Error('Unverified funding source');
-  return bank.fingerprint;
+  const fingerprint = typeof bank.fingerprint === 'string' ? bank.fingerprint.trim() : '';
+  if (!fingerprint || entries.some((other) =>
+    other !== bank && other.type === 'bank' && typeof other.fingerprint === 'string' &&
+    other.fingerprint.trim() === fingerprint
+  )) throw new Error('Ambiguous funding source');
 }
 const unknown = (transferId: string | null = null): ProcessorObservation => ({ state: 'unknown', transferId });
 
 export function createDwollaSandboxProcessor(
   { key, secret, request = fetch, now = Date.now }: Options,
 ): DwollaSandboxProcessor {
-  const { send, verifyAccess, sessionHeaders } = createDwollaSandboxAccess({ key, secret, request });
+  const { readReply, verifyAccess, sessionHeaders } = createDwollaSandboxAccess({ key, secret, request });
   async function session() {
     const headers = await sessionHeaders();
-    async function read(path: string) {
-      const response = await send(path, { headers });
-      if (response.status !== 200) throw new Error('Unable to verify provider response');
-      return object(await response.json());
+    async function read(path: string, checkBalanceScope = false) {
+      const reply = await readReply(path, { headers }, [accept, 'application/json'], checkBalanceScope ? [200, 401, 403] : [200]);
+      if (checkBalanceScope && (reply?.status === 401 || reply?.status === 403) && reply.body?.code === 'InvalidScope') {
+        throw new BankBalancePermissionError();
+      }
+      if (reply?.status !== 200) throw new Error('Unable to verify provider response');
+      return object(reply.body);
     }
     return { headers, read };
   }
@@ -155,14 +170,16 @@ export function createDwollaSandboxProcessor(
     return customer.id === customerReference && customer.type === 'personal' && customer.status === 'verified' &&
       link(customer, 'self') === origin + path;
   }
-  async function fundingSources({ read }: Session, customerReference: string) {
+  async function fundingSources({ read }: Session, customerReference: string, requireComplete = false) {
     const path = '/customers/' + customerReference;
     const sources = await read(path + '/funding-sources?removed=false');
     const customer = sources._links === undefined ? null : link(sources, 'customer');
     const entries = object(sources._embedded)['funding-sources'];
     if (
       (customer !== null && customer !== origin + path) ||
-      !Array.isArray(entries)
+      !Array.isArray(entries) ||
+      (requireComplete && ((Object.hasOwn(sources, 'total') && sources.total !== entries.length) ||
+        (sources._links !== undefined && link(sources, 'next') !== null)))
     ) {
       throw new Error('Funding sources unavailable');
     }
@@ -197,17 +214,14 @@ export function createDwollaSandboxProcessor(
     const { read } = auth;
     const [owner, entries] = await Promise.all([
       verifiedCustomer(auth, pair.customerReference),
-      fundingSources(auth, pair.customerReference),
+      fundingSources(auth, pair.customerReference, true),
     ]);
     if (!owner) return null;
     const routes = verifiedRoutes(entries, pair);
-    const from = checkBank(entries, pair.source.reference, 'checking', routes.customer);
-    const to = checkBank(entries, pair.destination.reference, 'savings', routes.customer);
-    if (
-      typeof from !== 'string' || typeof to !== 'string' || !from.trim() || !to.trim() || from.trim() === to.trim()
-    ) return null;
+    checkBank(entries, pair.source.reference, 'checking', routes.customer);
+    checkBank(entries, pair.destination.reference, 'savings', routes.customer);
     const source = '/funding-sources/' + pair.source.reference;
-    const result = await read(source + '/balance');
+    const result = await read(source + '/balance', true);
     if (
       link(result, 'funding-source') !== origin + source || link(result, 'self') !== origin + source + '/balance'
     ) return null;
@@ -233,7 +247,7 @@ export function createDwollaSandboxProcessor(
     // original correlation key, the same as a lost submission response.
     const boundId = providerIdVerified ? savedId : null;
     let id = boundId;
-    let expectedCredit: string | null = null;
+    let indexedCreditId: string | null = null;
     try {
       const auth = await session();
       const { read } = auth;
@@ -252,46 +266,61 @@ export function createDwollaSandboxProcessor(
         const [debit] = debits;
         if (debits.length !== 1 || !recordId(debit.id)) return unknown();
         id = debit.id;
-        expectedCredit = fromLocation(link(debit, 'funded-transfer'));
+        const creditId = fromLocation(link(debit, 'funded-transfer'));
         if (transfers.length === 2) {
           const other = transfers.find((row) => row !== debit);
           if (
-            !other || !recordId(other.id) || other.id !== expectedCredit || other.correlationId !== intent.id ||
+            !other || !recordId(other.id) || other.id !== creditId || other.correlationId !== intent.id ||
             !matchesCredit(other, other.id, id, intent, routes)
           ) return unknown();
         }
+        indexedCreditId = creditId;
       }
       const first = await read('/transfers/' + id);
-      if (!matchesDebit(first, id, intent, routes)) return unknown(boundId);
-      const next = link(first, 'funded-transfer');
-      if (expectedCredit && fromLocation(next) !== expectedCredit) return unknown(boundId);
-      if ((first.status === 'failed' || first.status === 'cancelled') && next) {
-        return { state: 'unknown', transferId: id, requiresReview: true };
+      if (!matchesDebit(first, id, intent, routes)) {
+        return indexedCreditId ? pendingDebit(id, true) : unknown(boundId);
       }
-      if (first.status === 'cancelled' && !next) return { state: 'failed', transferId: id };
-      if (first.status === 'failed' && !next) {
+      const creditId = fromLocation(link(first, 'funded-transfer'));
+      if (
+        (indexedCreditId && creditId && creditId !== indexedCreditId) ||
+        ((first.status === 'failed' || first.status === 'cancelled') && (creditId || indexedCreditId))
+      ) {
+        return linkedLegConflict(id);
+      }
+      if (first.status === 'cancelled') return { state: 'failed', transferId: id };
+      if (first.status === 'failed') {
         const reason = await read('/transfers/' + id + '/failure');
         if (typeof reason.code === 'string' && /^R\d{2}$/.test(reason.code)) {
           return { state: 'returned', transferId: id };
         }
         return unknown(id);
       }
-      if (first.status === 'pending' || (first.status === 'processed' && !next)) {
-        return pendingDebit(id, first);
+      if (!creditId) {
+        if (indexedCreditId || first.status === 'pending' || first.status === 'processed') {
+          return pendingDebit(id, indexedCreditId !== null);
+        }
+        return unknown(id);
       }
-      const secondId = fromLocation(next);
-      if (first.status !== 'processed' || !secondId || secondId === id) return unknown(id);
-      const second = await read('/transfers/' + secondId);
-      if (!matchesCredit(second, secondId, id, intent, routes)) return unknown(id);
+      if (first.status !== 'processed') return pendingDebit(id, true);
+      let second: Json;
+      let matches: boolean;
+      try {
+        second = await read('/transfers/' + creditId);
+        matches = matchesCredit(second, creditId, id, intent, routes);
+      } catch {
+        // The debit and its credit link are positive evidence even if the
+        // credit cannot be inspected yet. Preserve both in the observation.
+        return pendingDebit(id, true);
+      }
       // A failed second leg may leave funds in the customer's provider balance.
-      // Keep the reservation for investigation rather than suggesting a retry.
-      if (second.status === 'failed' || second.status === 'cancelled') {
-        return { state: 'unknown', transferId: id, requiresReview: true };
+      // Keep the reservation until its disposition is confirmed.
+      if (!matches || second.status === 'failed' || second.status === 'cancelled') {
+        return linkedLegConflict(id);
       }
       if (second.status === 'processed') return { state: 'settled', transferId: id };
-      if (second.status === 'pending') return { state: 'pending', transferId: id, linkedCreditSeen: true };
-      return unknown(id);
+      return pendingDebit(id, true);
     } catch {
+      if (id && indexedCreditId) return pendingDebit(id, true);
       return unknown(boundId);
     }
   }
@@ -307,12 +336,13 @@ export function createDwollaSandboxProcessor(
     },
     async verifyEnrollment(pair) {
       if (![pair.customerReference, pair.source.reference, pair.destination.reference].every(recordId) ||
-          pair.source.reference === pair.destination.reference) return false;
+          pair.source.reference === pair.destination.reference) return { error: 'sandbox_funding_unverified' };
       try {
-        return (await balance(await session(), pair)) !== null;
-      } catch {
-        return false;
+        if (await balance(await session(), pair)) return { status: 'verified' };
+      } catch (error) {
+        if (error instanceof BankBalancePermissionError) return { error: 'sandbox_bank_balance_scope_missing' };
       }
+      return { error: 'sandbox_funding_unverified' };
     },
     async readAvailability(intent) {
       if (!validIntent(intent)) return null;
@@ -342,7 +372,7 @@ export function createDwollaSandboxProcessor(
         const value = Math.floor(intent.amountCents / 100) + '.' +
           String(intent.amountCents % 100).padStart(2, '0');
         posted = true;
-        const result = await send('/transfers', {
+        const result = await readReply('/transfers', {
           method: 'POST',
           headers: { ...auth.headers, 'Content-Type': accept, 'Idempotency-Key': intent.id },
           body: JSON.stringify({
@@ -353,12 +383,13 @@ export function createDwollaSandboxProcessor(
             amount: { currency: 'USD', value },
             correlationId: intent.id,
           }),
-        });
-        if (result.status !== 201) return unknown();
-        const transferId = fromLocation(result.headers.get('location'));
+        }, [accept], []);
+        if (result?.status !== 201) return unknown();
+        const transferId = fromLocation(result.location);
         if (!transferId) return unknown();
         const debit = await auth.read('/transfers/' + transferId);
-        return matchesDebit(debit, transferId, intent, fresh.routes) ? pendingDebit(transferId, debit) : unknown();
+        if (!matchesDebit(debit, transferId, intent, fresh.routes)) return unknown();
+        return pendingDebit(transferId, link(debit, 'funded-transfer') !== null);
       } catch {
         return posted ? unknown() : { state: 'failed', transferId: null };
       }

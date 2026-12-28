@@ -2,7 +2,6 @@ import { useReportingDate } from '../../lib/useReportingDate';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useIsFocused } from 'expo-router';
 import { Keyboard, Platform, ScrollView, Text, type TextInput, View } from 'react-native';
-import { Switch } from '../../components/Switch';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   createProperty,
@@ -118,7 +117,6 @@ function NewProperty() {
   const [estimate, setEstimate] = useState<ValuePreview | null>(null);
   const [estimateError, setEstimateError] = useState<string | null>(null);
   const [gettingEstimate, setGettingEstimate] = useState(false);
-  const [monthly, setMonthly] = useState(false);
   const saving = useRef(false);
   useLayoutEffect(() => {
     setGettingEstimate(false);
@@ -126,7 +124,6 @@ function NewProperty() {
   useLayoutEffect(() => {
     setEstimate(null);
     setEstimateError(null);
-    setMonthly(false);
   }, [scopeKey, sessionScope]);
 
   const invalidAddress = firstInvalidAddressField(address);
@@ -227,7 +224,6 @@ function NewProperty() {
     cancelEstimateRequest();
     setEstimate(null);
     setEstimateError(null);
-    setMonthly(false);
   }
 
   function updateAddress(field: keyof typeof address, text: string) {
@@ -374,7 +370,7 @@ function NewProperty() {
       visibility,
       ...(audience.expectedReaders ? { expectedReaders: audience.expectedReaders } : {}),
       estimate: useEstimate ? estimate : undefined,
-      monthly: useEstimate && monthly,
+      monthly: false,
     } });
   }
 
@@ -450,14 +446,12 @@ function NewProperty() {
           <View className={isLarge ? 'min-w-0 flex-1 gap-4' : 'gap-4'}>
             <Card className="gap-4 p-4">
               <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Market value</Text>
-              <Field {...field('value')} label="Property value (USD)" value={value} onChangeText={(text) => {
-                setValue(text);
-                if (text.trim()) setMonthly(false);
-              }} editable={!busy} inputMode="decimal" keyboardType="decimal-pad" maxLength={24}
+              <Field {...field('value')} label="Property value (USD)" value={value} onChangeText={setValue}
+                editable={!busy} inputMode="decimal" keyboardType="decimal-pad" maxLength={24}
                 placeholder={estimate ? 'Leave blank to use the estimate' : '0.00'}
                 error={attempted && (marketValue === null || marketValue <= 0) ? 'Enter a positive amount in USD with up to two decimal places.' : undefined} />
               <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">
-                Enter your own value for free. An optional estimate sends this address and any property measurements to RentCast.
+                Enter your own value for free. For a one-time estimate, RentCast receives this address and any property type and measurements you enter. Monthly estimates are unavailable for new properties.
               </Text>
               <Button label="Send address to RentCast" variant="secondary" onPress={() => void requestEstimate()}
                 disabled={!addressValid || !measurementsValid || busy || saveBlocked || !focused} loading={gettingEstimate} />
@@ -474,17 +468,9 @@ function NewProperty() {
                       <Money cents={estimate.highCents} currency="USD" size="sm" />
                     </View>
                   ) : null}
-                  {useEstimate ? (
-                    <View className="flex-row items-center gap-3">
-                      <Text className="min-w-0 flex-1 text-sm text-ink-800 dark:text-ink-200">
-                        Send this address to RentCast for monthly estimates
-                      </Text>
-                      <Switch accessibilityLabel="Allow monthly RentCast estimates" value={monthly}
-                        onValueChange={setMonthly} disabled={busy} />
-                    </View>
-                  ) : (
+                  {!useEstimate ? (
                     <Button label="Use RentCast estimate" variant="secondary" disabled={busy} onPress={() => setValue('')} />
-                  )}
+                  ) : null}
                 </View>
               ) : null}
             </Card>

@@ -131,6 +131,7 @@ test('no-bank and manual rule questions open the relevant Help on web and mobile
 
   const manual = guideTopic('help', 'manual');
   assert.match(manual.paragraphs.join(' '), /Add manual account.*Import statements.*add a manual account while your file is open/);
+  assert.match(manual.paragraphs.join(' '), /Bank linking availability.*manual accounts and free statement imports/);
   assert.equal(manual.command, 'add-account');
   const rules = guideTopic('help', 'manual-rules');
   assert.match(rules.paragraphs.join(' '), /In Activity, open a saved purchase or deposit.*account you own.*Under Organize, choose Set up a rule/);
@@ -139,6 +140,16 @@ test('no-bank and manual rule questions open the relevant Help on web and mobile
   assert.equal(guideResults('help', 'transaction rules')[0], rules);
   for (const native of [false, true]) {
     assert.equal(searchWorkspaceCommands('transaction rules', native)[0]?.href, '/rules');
+  }
+});
+
+test('bank-linking searches lead to a status check and statement imports retain a free route', () => {
+  for (const query of ['connect bank', 'connect a bank', 'link bank', 'bank linking availability']) {
+    assert.equal(searchWorkspaceCommands(query)[0]?.label, 'Bank linking availability', query);
+    assert.equal(searchSettings(query, false)[0]?.label, 'Bank linking availability', query);
+  }
+  for (const search of [searchWorkspaceCommands, searchSettings]) {
+    assert.match(search('import transactions', false)[0]?.detail, /without linking a bank/);
   }
 });
 
@@ -335,6 +346,10 @@ test('sign-in recovery guidance names both Google recovery controls and keeps th
     assert.match(copy, /If you enabled two-factor sign-in, use an enrolled authenticator/);
   }
   assert.match(help, /If sign-in fails while opening the iOS or Android app, choose Home when it appears to return to Welcome/);
+  for (const query of ['expired signup link', 'already used confirmation link', 'password reset link in mail app']) {
+    assert.equal(guideResults('help', query)[0], signIn, query);
+  }
+  assert.match(help, /Resend confirmation on the sign-in screen.*link expired, was already used, or failed after opening inside your mail app.*fresh confirmation or password reset.*newest link in the browser or Mintea app where you made the request/);
   assert.match(guideTopic('help', 'session').paragraphs.join(' '), /When you see Choose a Google account, use it to select the other account/);
 });
 
@@ -573,13 +588,73 @@ test('account email delivery is visible separately from optional notifications',
   }
   assert.match(storage.paragraphs.join(' '), /Resend.*recipient address.*message.*delivery status.*reminders/i);
   assert.match(guideTopic('help', 'sign-in').paragraphs.join(' '), /can’t send account email.*Account support.*passwords/i);
+  assert.match(guideTopic('help', 'invitation').paragraphs.join(' '), /newest private link from the Family owner/);
+});
+
+test('email opt-out searches open the same reviewable preferences on web and mobile', () => {
+  const href = { pathname: '/(tabs)/notifications', params: { pane: 'preferences' } };
+  const topic = guideTopic('help', 'alert-email');
+  assert.deepEqual(workspaceCommands.find(({ id }) => id === topic.command)?.href, href);
+  for (const query of [topic.title, 'stop alert emails', 'unsubscribe from Mintea emails', 'email notifications',
+    'weekly review email', 'Family access notice', 'opt out of optional emails', 'Turn off optional alert emails']) {
+    assert.equal(guideResults('help', query)[0]?.id, topic.id, query);
+    for (const native of [false, true]) {
+      assert.deepEqual(searchWorkspaceCommands(query, native)[0]?.href, href, query);
+      assert.deepEqual(searchSettings(query, native)[0]?.path, href, query);
+    }
+  }
+  const copy = topic.paragraphs.join(' ');
+  assert.match(copy, /All four start off.*one email in any 24 hours.*three in any seven days.*Monday at 9 AM/);
+  assert.match(copy, /Unsubscribe, use it within 45 days on a message sent to your current sign-in address/);
+  assert.match(copy, /stops only topics that have stayed on since we sent that message.*Alerts → Preferences to check what’s on or turn off all optional alert emails/);
+  assert.match(copy, /account security emails and Family access notices/);
+  assert.equal(guideResults('privacy', 'alert emails')[0]?.id, 'alerts');
+  assert.match(guideTopic('privacy', 'alerts').paragraphs.join(' '),
+    /saves which alerts you read, snooze or dismiss.*across devices.*notifications off.*weekly review.*stop a pending reminder/);
+  assert.match(guideTopic('privacy', 'alerts').paragraphs.join(' '), /Resend.*delivery reference.*permanent bounce.*45 days.*90 days/);
+  assert.match(guideTopic('privacy', 'delete').paragraphs.join(' '), /Check a recent deletion.*same browser tab or app.*seven days/);
+  assert.match(guideTopic('privacy', 'delete').paragraphs.join(' '), /before signing in again.*Retry device cleanup.*does not request another account deletion/);
+  assert.equal(searchWorkspaceCommands('change my email')[0]?.id, 'email');
+  assert.equal(searchSettings('unsubscribe', true)[0]?.id, topic.command);
+  assert.equal(searchWorkspaceCommands('unsubscribe')[0]?.id, 'bill-cancellation');
+  assert.equal(searchWorkspaceCommands('cancel Mintea subscription')[0]?.id, 'household-plan');
+  assert.ok(!searchWorkspaceCommands('unsubscribe reader@example.test').some(({ id }) => id === topic.command));
+});
+
+test('quiet hours searches explain the personal schedule and open Alerts preferences', () => {
+  const topic = guideTopic('help', 'alert-email');
+  const href = { pathname: '/(tabs)/notifications', params: { pane: 'preferences' } };
+  for (const query of ['quiet hours', 'pause alert emails at night', 'How do I set quiet hours?', 'mute phone notifications overnight',
+    'turn on quiet hours', 'turn off quiet hours', 'quiet hours for email', 'pause emails at night', 'quiet hours for notification emails']) {
+    assert.equal(guideResults('help', query)[0], topic, query);
+    for (const native of [false, true]) {
+      const workspace = searchWorkspaceCommands(query, native)[0];
+      const settings = searchSettings(query, native)[0];
+      assert.deepEqual(workspace?.href, href, query);
+      assert.deepEqual(settings?.path, href, query);
+      assert.match(workspace.detail, /Quiet hours/);
+      assert.match(settings.detail, /Quiet hours/);
+    }
+  }
+  const copy = topic.paragraphs.join(' ');
+  assert.match(copy, /Connection health, Budget updates, Family membership or Weekly review reminder.*Quiet hours to pause delivery of those four optional emails and matching phone notifications/);
+  assert.match(copy, /records your household’s current time zone.*personal schedule when you travel/);
+  assert.match(copy, /topic choices still apply.*check your Alerts inbox anytime.*Requested messages, account security emails and Family access notices can still arrive/);
+});
+
+test('privacy explains invitation address retention even when an invitee never joins', () => {
+  const topic = guideTopic('privacy', 'family');
+  assert.equal(guideResults('privacy', 'invitation email')[0], topic);
+  assert.match(topic.paragraphs.join(' '), /saves the invited email address.*no account.*expires.*revokes.*deletes their account/);
 });
 
 test('privacy search explains how Plaid phone labels and access tokens are used and removed', () => {
   const plaid = guideTopic('privacy', 'providers');
   assert.equal(guideResults('privacy', 'Plaid phone number')[0], plaid);
   const text = plaid.paragraphs.join(' ');
-  assert.match(text, /choose to enter a phone number.*sends it to Plaid.*connection owner.*change or remove the label in Settings → Banks/);
+  assert.match(text, /connect or reconnect a bank.*sends your Mintea user ID to Plaid/);
+  assert.match(text, /choose to enter a phone number.*sends it to Plaid.*connection owner/);
+  assert.match(text, /add, change or remove.*Settings → Banks.*saved in Mintea.*doesn’t update.*Plaid or your bank/);
   assert.match(text, /keeps an access token on its server.*sync.*completed disconnection removes the token and the phone label.*Plaid and your bank handle their own records/);
 });
 
