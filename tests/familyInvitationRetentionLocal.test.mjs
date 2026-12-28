@@ -50,9 +50,8 @@ test('a reviewed purge skips an uncommitted redemption on the original invitatio
         '-o', `-h '' -k '${temporary}' -c statement_timeout=8000`], { env, timeout: 8_000 });
       const setup = join(temporary, 'setup.sql');
       const names = readdirSync(migrations).filter((name) => /^\d{14}_[\w-]+\.sql$/.test(name) && name <= retentionMigration).sort();
-      const files = names.map((name) => name === retentionMigration
-        ? `update mintea_deploy.backend set contract='20261228072000' where contract in ('20261228070000','20261228071000');\n\\i ${name}`
-        : `\\i ${name}`);
+      assert.ok(names.includes(retentionMigration));
+      const files = names.map((name) => `\\i ${name}`);
       writeFileSync(setup, [bootstrap, ...files].join('\n'), { mode: 0o600 });
       await run(psql, [...args, '-f', setup], { cwd: migrations, env, timeout: 10_000 });
 

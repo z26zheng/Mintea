@@ -1,3 +1,5 @@
+import { inviteRetentionGuard } from './privacy-guards.mjs';
+
 export const familyRoleRelease = '20261228066000';
 const applied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${familyRoleRelease}')`;
 const migration = `${familyRoleRelease}_review_family_member_role_changes.sql`;
@@ -24,7 +26,8 @@ export function familyRoleGuard(migrationDigest) {
   });
 
   return `
-  (split_part(public.mintea_release_version(), '@', 1) < '${familyRoleRelease}' or ${applied})
+  ${inviteRetentionGuard(migrationDigest)}
+  and (split_part(public.mintea_release_version(), '@', 1) < '${familyRoleRelease}' or ${applied})
   and (not ${applied} or not exists (
     select 1 from (values ${functions.join(',\n      ')}) expected(signature, language, volatility, digest, names, types, modes)
     where not exists (

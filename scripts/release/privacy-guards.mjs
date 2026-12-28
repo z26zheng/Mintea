@@ -1,6 +1,10 @@
 // Read the deployment catalog only. Never query customer receipts, account
 // grants, invitation batches or current provider configuration in a probe.
 const plaidMigration = '20261228072000_reconcile_plaid_permissions.sql';
+const retentionMigration = '20261228073000_minimize_stale_family_invitations.sql';
+const consentMigration = '20261228074000_version_rentcast_monthly_consent.sql';
+export const plaidPermissionRelease = plaidMigration.slice(0, 14);
+export const monthlyConsentRelease = consentMigration.slice(0, 14);
 const installed = file => `exists (select 1 from supabase_migrations.schema_migrations where version = '${file.slice(0, 14)}')`;
 const gate = (file, checks) => `(
   (split_part(public.mintea_release_version(), '@', 1) < '${file.slice(0, 14)}' or ${installed(file)})
@@ -18,11 +22,12 @@ const replaced = new Set([
 
 // Prior contracts still need their original checks during a rolling upgrade.
 export function privacyDigest(migrationDigest, schema, name, original) {
-  const file = replaced.has(schema + '.' + name) ? plaidMigration : null;
+  const file = replaced.has(schema + '.' + name) ? plaidMigration
+    : schema === 'public' && name === 'claim_rentcast_estimate' ? consentMigration : null;
   return file ? `case when ${installed(file)} then '${migrationDigest(file, name, schema)}' else ${original} end` : original;
 }
 
-function privateTable(relation, key, fields, references) {
+function privateTable(relation, key, fields, references, checks) {
   const attributes = fields.map(([name, type, required, initial]) =>
     `('${name}', '${type}'::regtype, ${required}, ${initial ? `$default$${initial}$default$` : 'null::text'})`);
   return `exists (
@@ -42,6 +47,9 @@ function privateTable(relation, key, fields, references) {
           where a.attrelid = t.oid and a.attname = spec.name and a.atttypid = spec.type
             and not a.attisdropped and a.attnotnull = spec.required and a.attidentity = '' and a.attgenerated = ''
             and pg_get_expr(d.adbin, d.adrelid) is not distinct from spec.initial))
+      and not exists (select 1 from (values ${checks.map(expression => `($check$${expression}$check$)`).join(', ')}) expected(expr)
+        where not exists (select 1 from pg_constraint c where c.conrelid = t.oid and c.contype = 'c'
+          and c.convalidated and pg_get_expr(c.conbin, c.conrelid) = expected.expr))
       and exists (select 1 from pg_constraint c join pg_attribute a on a.attrelid = t.oid
         where c.conrelid = t.oid and c.contype = 'p' and c.convalidated and not c.condeferrable
           and c.conkey = array[a.attnum] and a.attname = '${key}')
@@ -102,7 +110,12 @@ export function plaidPermissionGuard(migrationDigest) {
       ['item_revision','timestamptz',true], ['repair_lease','uuid',false], ['account_ids','text[]',false],
       ['excluded_ids','text[]',true,"'{}'::text[]"], ['transactions_allowed','boolean',true,'true'],
       ['balances_allowed','boolean',true,'true'],
-    ], [['item_id','public.plaid_items','id']])}
+    ], [['item_id','public.plaid_items','id']], [
+      "((NOT (review IS DISTINCT FROM 'RECONNECT'::text)) = (repair_lease IS NOT NULL))",
+      '((review IS NOT NULL) OR (account_ids IS NOT NULL))',
+      '((array_position(account_ids, NULL::text) IS NULL) AND (array_position(excluded_ids, NULL::text) IS NULL))',
+      "(review = ANY (ARRAY['USER_ACCOUNT_REVOKED'::text, 'CONSENT_UPDATED'::text, 'LOGIN_REPAIRED'::text, 'RECONNECT'::text]))",
+    ])}
     and exists (select 1 from pg_trigger t where t.tgrelid = to_regclass('public.plaid_items')
       and t.tgname = 'plaid_full_withdrawal' and t.tgenabled in ('O','A') and not t.tgisinternal
       and t.tgfoid = to_regprocedure('mintea_plaid_permissions.withdraw()') and t.tgnargs = 0
@@ -124,6 +137,64 @@ export function plaidPermissionGuard(migrationDigest) {
         'p_item_id,p_household_id,p_start_cursor,p_next_cursor,p_started_at,p_accounts,p_changes,p_removed,p_initial_history_complete,p_permission_revision,' +
         'applied,added,modified,removed,accounts_imported,review_required', 'record', 'worker','v','plpgsql',
         'boolean,integer,integer,integer,integer,boolean'],
+    ])}
+  `);
+}
+
+function validIndex(schema, relation, name, definition, unique = false) {
+  return `exists (select 1 from pg_index i where i.indrelid = to_regclass('${schema}.${relation}')
+    and i.indexrelid = to_regclass('${schema}.${name}') and i.indisvalid and i.indisready and i.indislive
+    and i.indisunique = ${unique} and i.indimmediate and not i.indisexclusion
+    and pg_get_indexdef(i.indexrelid) =
+      $index$CREATE ${unique ? 'UNIQUE ' : ''}INDEX ${name} ON ${schema}.${relation} USING btree ${definition}$index$)`;
+}
+
+export function inviteRetentionGuard(migrationDigest) {
+  const schema = 'mintea_family_invite_retention';
+  return gate(retentionMigration, `
+    exists (select 1 from pg_namespace n where n.nspname = '${schema}'
+      and not exists (select 1 from ${clients} where has_schema_privilege(client.role, n.oid, 'USAGE, CREATE')))
+    and ${validIndex('public', 'family_invitations', 'family_invitations_retention_idx',
+      '(household_id, COALESCE(revoked_at, expires_at), id) WHERE ((accepted_at IS NULL) AND (accepted_by IS NULL))')}
+    and ${functions(migrationDigest, retentionMigration, schema, [
+      [schema + '.prune(uuid,timestamptz,integer,text)',
+        'p_household_id,p_cutoff,p_limit,p_review_digest,expired_count,revoked_count,applied_count,review_digest',
+        'record', 'operator', 'v', 'plpgsql', 'integer,integer,integer,text'],
+    ])}
+  `);
+}
+
+export function monthlyPropertyConsentGuard(migrationDigest) {
+  const schema = 'mintea_property_estimates';
+  const scopeArgs = 'p_owner_id,p_household_id,p_session_id,p_aal,p_account_id';
+  return gate(consentMigration, `
+    ${privateTable(schema + '.monthly_consents', 'id', [
+      ['id','uuid',true], ['owner_id','uuid',true], ['household_id','uuid',true],
+      ['membership_token','uuid',true], ['account_id','uuid',true], ['disclosure_version','text',true],
+      ['reviewed_revision','timestamptz',true], ['granted_at','timestamptz',true], ['withdrawn_at','timestamptz',false],
+    ], [
+      ['owner_id','auth.users','id'], ['household_id','public.households','id'], ['account_id','public.property_details','account_id'],
+    ], ['isfinite(reviewed_revision)', '((withdrawn_at IS NULL) OR (withdrawn_at >= granted_at))'])}
+    and ${validIndex(schema, 'monthly_consents', 'monthly_estimate_one_open_consent', '(account_id) WHERE (withdrawn_at IS NULL)', true)}
+    and ${['account','household','owner'].map(key => validIndex(schema, 'monthly_consents',
+      'monthly_estimate_consents_' + key, '(' + key + '_id)')).join('\n    and ')}
+    and exists (select 1 from pg_trigger t where t.tgrelid = to_regclass('public.property_details')
+      and t.tgname = 'rentcast_project_monthly_consent' and t.tgenabled in ('O','A') and not t.tgisinternal
+      and t.tgfoid = to_regprocedure('mintea_property_estimates.project_monthly_consent()') and t.tgnargs = 0
+      and split_part(pg_get_triggerdef(t.oid), ' EXECUTE FUNCTION ', 1) =
+        $trigger$CREATE TRIGGER rentcast_project_monthly_consent BEFORE INSERT OR UPDATE OF rentcast_consent_at, address_line, city, state, postal_code, property_type, bedrooms, bathrooms, square_footage, household_id ON public.property_details FOR EACH ROW$trigger$)
+    and ${functions(migrationDigest, consentMigration, schema, [
+      [schema + '.monthly_disclosure()', '', 'jsonb', 'private', 'i', 'sql'],
+      [schema + '.active_monthly_consent(uuid)', 'p_account_id', 'uuid', 'private', 's', 'sql'],
+      [schema + '.project_monthly_consent()', '', 'trigger', 'private'],
+      [schema + '.lock_monthly_consent_scope(uuid,uuid,uuid,text,uuid)', scopeArgs + ',membership_token,updated_at',
+        'record', 'private', 'v', 'plpgsql', 'uuid,timestamptz'],
+      ['public.read_rentcast_monthly_consent(uuid,uuid,uuid,text,uuid)', scopeArgs, 'jsonb', 'worker'],
+      ['public.change_rentcast_monthly_consent(uuid,uuid,uuid,text,uuid,text,text,timestamptz,uuid)',
+        scopeArgs + ',p_decision,p_disclosure_version,p_expected_updated_at,p_reference', 'jsonb', 'worker'],
+      ['public.save_rentcast_property_value(uuid,uuid,uuid,timestamptz,bigint,bigint,bigint,boolean,boolean)',
+        'p_household_id,p_account_id,p_owner_id,p_expected_updated_at,p_value_cents,p_low_cents,p_high_cents,p_monthly,p_bulk',
+        'void', 'worker'],
     ])}
   `);
 }

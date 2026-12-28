@@ -8,9 +8,9 @@ import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import project from './production-supabase.json' with { type: 'json' };
-import { balanceCoverageGuard, plaidBalanceCostGuard, propertyEstimateGuard, propertyEstimateRelease } from './release/balance-coverage.mjs';
+import { balanceCoverageGuard, plaidBalanceCostGuard, propertyEstimateGuard } from './release/balance-coverage.mjs';
 import { categorySuggestionGuard } from './release/category-suggestion.mjs';
-import { connectBalanceGuard } from './release/connect-balance.mjs';
+import { connectBalanceGuard, connectBalanceRelease } from './release/connect-balance.mjs';
 import { connectPlaidRetirementGuard } from './release/connect-plaid-retirement.mjs';
 import { connectBillingGuard } from './release/connect-billing.mjs';
 import { creditConsentGuard } from './release/credit-consent.mjs';
@@ -22,6 +22,7 @@ import { manualCaptureSkipApplied, manualRuleGuard, manualRulesApplied, withManu
 import { migrationDigest } from './release/migration-digest.mjs';
 import { checkMigrationHistory, pushMigrations } from './release/migration-history.mjs';
 import { plaidExchangeGuard, plaidPilotGuard } from './release/plaid-exchange.mjs';
+import { monthlyConsentRelease, plaidPermissionRelease } from './release/privacy-guards.mjs';
 import { notificationEmailGuard } from './release/notification-email.mjs';
 import { receiptBudgetGuard } from './release/receipt-budget.mjs';
 import { registrationBudgetGuard } from './release/registration-budget.mjs';
@@ -2014,12 +2015,18 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
     invalidateRevision(run);
   }
   const exchange = state.upgraded && !state.exchange_fenced;
-  // Old property workers can dispatch without claiming a budget unit.
-  const propertyEstimates = state.populated && state.plan.latest < propertyEstimateRelease;
-  const pausedWorkers = drainLegacy ? legacyFunctions : [
-    ...(exchange ? bankCutoverFunctions : []),
+  // Old webhooks acknowledge permission changes without acting on them.
+  // Drain bank readers and the authorization flow together. A pre-consent
+  // property worker may still have a reservation under a legacy timestamp.
+  const bankPermissions = state.populated && state.plan.latest < plaidPermissionRelease;
+  const currentBalances = (drainLegacy || bankPermissions) && state.plan.latest >= connectBalanceRelease;
+  const propertyEstimates = state.populated && state.plan.latest < monthlyConsentRelease;
+  const pausedWorkers = [...new Set([
+    ...(drainLegacy ? legacyFunctions : exchange ? bankCutoverFunctions : []),
+    ...(bankPermissions ? ['plaid-link-token', 'plaid-exchange', 'plaid-sync', 'plaid-webhook'] : []),
+    ...(currentBalances ? ['connect-balance'] : []),
     ...(propertyEstimates ? ['property-value'] : []),
-  ];
+  ])];
   if (pausedWorkers.length > 0) {
     await checkMain();
     console.log(drainLegacy ? 'Pausing all legacy Edge handlers before an unpublished account rollout.'

@@ -25,11 +25,11 @@ async function scenario(run, { beforeConsent } = {}) {
         sql = sql.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
           .replace(/create index transactions_description_trgm_idx[\s\S]*?;\s*/g, '');
       }
-      if (path === consentMigration && !paths.some(file => file.startsWith('20261228073000_'))) {
-        // The parent lane supplies the preceding schema marker at integration.
-        await db.exec("update mintea_deploy.backend set contract='20261228073000' where singleton");
-      }
       await db.exec(sql);
+      if (path === consentMigration) {
+        assert.deepEqual(await rows(db, 'select contract,revision from mintea_deploy.backend'),
+          [{ contract: '20261228074000', revision: null }]);
+      }
     }
     const deferred = beforeConsent ? paths.filter(path => path >= consentMigration) : [];
     for (const path of paths) if (!deferred.includes(path)) await install(path);
@@ -303,7 +303,6 @@ test('migration clears legacy monthly flags without creating receipts or erasing
   const [property] = await rows(db, 'select account_id, rentcast_consent_at, last_valuation_cents from public.property_details');
   assert.deepEqual(property, { account_id: property.account_id, rentcast_consent_at: null, last_valuation_cents: 50100123 });
   assert.deepEqual(await rows(db, 'select id from mintea_property_estimates.monthly_consents'), []);
-  assert.equal((await rows(db, 'select public.mintea_release_version() as value'))[0].value, '20261228074000');
 }, {
   beforeConsent: async (db) => {
     const saved = await asUser(db, owner, () => create(db));

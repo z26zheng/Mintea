@@ -1,4 +1,4 @@
-import { plaidPermissionGuard, privacyDigest } from './privacy-guards.mjs';
+import { monthlyPropertyConsentGuard, plaidPermissionGuard, privacyDigest } from './privacy-guards.mjs';
 
 const receiptMigration = '20261225084000_record_plaid_balance_refresh_coverage.sql';
 const coverageMigration = '20261225134000_retain_plaid_balance_coverage_loss.sql';
@@ -326,6 +326,7 @@ export function propertyEstimateGuard(migrationDigest) {
   and split_part(public.mintea_release_version(), '@', 1) >= '${propertyEstimateRelease}'
   and ${verifyFunctions(functions, migrationDigest)}
   and ${monthlyUsageGuard('mintea_property_estimates')}
+  and ${monthlyPropertyConsentGuard(migrationDigest)}
   and exists (
     select 1 from pg_catalog.pg_class requests
     join pg_catalog.pg_attribute account on account.attrelid = requests.oid and account.attname = 'account_id'

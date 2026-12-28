@@ -28,13 +28,11 @@ async function fictionalReader(db, email) {
 }
 
 test('only an explicitly reviewed batch of stale Family invites can be removed', () => scenario(async (db, migrate) => {
-  // These neighboring release migrations are integrated separately. The
-  // fixture supplies the preceding marker when run on this isolated branch.
-  await db.exec(`update mintea_deploy.backend set contract='20261228072000'
-    where singleton and contract in ('20261228070000','20261228071000')`);
-  await migrate();
-  assert.deepEqual(await rows(db, 'select contract,revision from mintea_deploy.backend'),
-    [{ contract: '20261228073000', revision: null }]);
+  assert.equal((await rows(db, 'select contract from mintea_deploy.backend'))[0].contract, '20261228072000');
+  await migrate(async (path) => {
+    if (path === migration) assert.deepEqual(await rows(db, 'select contract,revision from mintea_deploy.backend'),
+      [{ contract: '20261228073000', revision: null }]);
+  });
 
   const expired = await createInvite(db, 'expired@example.test');
   const revoked = await createInvite(db, 'revoked@example.test');

@@ -1,6 +1,7 @@
 import { privacyDigest } from './privacy-guards.mjs';
 
 const release = '20261228030000';
+export { release as connectBalanceRelease };
 const migration = `${release}_connect_current_balance.sql`;
 const applied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${release}')`;
 const scope = [['p_user_id', 'uuid'], ['p_household_id', 'uuid'], ['p_session_id', 'uuid'], ['p_aal', 'text']];

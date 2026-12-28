@@ -152,6 +152,10 @@ const coordinationRelease = '20261228071000';
 const coordinationMigration = 'supabase/migrations/20261228071000_coordinate_alert_delivery.sql';
 const permissionRelease = '20261228072000';
 const permissionMigration = 'supabase/migrations/20261228072000_reconcile_plaid_permissions.sql';
+const inviteRetentionRelease = '20261228073000';
+const inviteRetentionMigration = 'supabase/migrations/20261228073000_minimize_stale_family_invitations.sql';
+const monthlyConsentRelease = '20261228074000';
+const monthlyConsentMigration = 'supabase/migrations/20261228074000_version_rentcast_monthly_consent.sql';
 const pushTapRpc = 'public.open_native_push_delivery(uuid,uuid)';
 const quietRelease = '20261228070000';
 const quietMigration = 'supabase/migrations/20261228070000_set_alert_quiet_hours.sql';
@@ -860,6 +864,24 @@ test('the release check verifies the private property estimate budget without re
     assert.deepEqual(await read(), clean);
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${propertyEstimateRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${monthlyConsentRelease}'`,
+      'alter table mintea_property_estimates.monthly_consents disable row level security',
+      'alter table mintea_property_estimates.monthly_consents drop constraint monthly_consents_owner_id_fkey',
+      'alter table mintea_property_estimates.monthly_consents drop constraint monthly_consents_account_id_fkey',
+      'alter table mintea_property_estimates.monthly_consents drop constraint monthly_consents_check',
+      'alter table mintea_property_estimates.monthly_consents alter column membership_token drop not null',
+      'alter table mintea_property_estimates.monthly_consents add column provider_payload text',
+      'grant select (owner_id) on mintea_property_estimates.monthly_consents to authenticated',
+      'drop index mintea_property_estimates.monthly_estimate_one_open_consent',
+      'alter table public.property_details disable trigger rentcast_project_monthly_consent',
+      'grant execute on function mintea_property_estimates.active_monthly_consent(uuid) to service_role',
+      'alter function public.read_rentcast_monthly_consent(uuid,uuid,uuid,text,uuid) security invoker',
+      'revoke execute on function public.change_rentcast_monthly_consent(uuid,uuid,uuid,text,uuid,text,text,timestamptz,uuid) from service_role',
+      'grant execute on function public.save_rentcast_property_value(uuid,uuid,uuid,timestamptz,bigint,bigint,bigint,boolean,boolean) to authenticated',
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('mintea_property_estimates.monthly_disclosure()'::regprocedure),
+          'monthly-property-estimates', 'other-purpose');
+      end; $drift$`,
       `update mintea_deploy.backend set contract = '${manualRuleRelease}'`,
       `alter function ${propertyEstimateRpc} security invoker`,
       `alter function ${propertyEstimateRpc} reset search_path`,
@@ -1278,7 +1300,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         csvPostingLockRelease, privatePlaidItemsRelease, manualRefreshRelease, connectBillingRelease, connectBalanceRelease,
         initialHistoryRelease, closureRelease, retirementRelease, automationRelease, creditConsentRelease, storeRetirementsRelease,
         mailRelease, deletionReceiptRelease, familyVisibilityRelease, familyRoleRelease, accessNoticeRelease, accessGroupingRelease,
-        quietRelease, coordinationRelease, permissionRelease]) {
+        quietRelease, coordinationRelease, permissionRelease, inviteRetentionRelease, monthlyConsentRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1427,7 +1449,7 @@ test('a merge preflights an original installation without maintenance until reco
 
 test('a populated unpublished deployment needs approval even after its deployment marker or bank fence exists', async () => {
   for (const fenced of [false, true]) {
-    const options = { upgraded: true, fenced, published: false };
+    const options = { upgraded: true, fenced, published: false, pauseNames: [...legacyFunctions, 'connect-balance'] };
     const merged = harness({ ...options, recoveryRevision: '' });
     assert.equal(await merged.run(), false);
     assert.deepEqual(merged.order, ['link', 'dry-run', 'check-publication']);
@@ -1550,10 +1572,14 @@ test('a populated upgrade from the old exchange protocol drains bank writers onc
   assert.deepEqual(retry.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', ...publish]);
 });
 
-test('the initial property budget rollout drains the legacy property worker before migrations', async () => {
+test('permission and property upgrades drain old workers once and recheck every paused handler', async () => {
+  const bankReads = ['plaid-link-token', 'plaid-exchange', 'plaid-sync', 'plaid-webhook'];
   for (const config of [
-    { through: manualRuleRelease, pauseNames: ['property-value'] },
-    { through: camtRelease, fenced: false, pauseNames: [...bankCutoverFunctions, 'property-value'] },
+    { through: manualRuleRelease, pauseNames: [...bankReads, 'property-value'] },
+    { through: camtRelease, fenced: false, pauseNames: [...bankCutoverFunctions, 'plaid-sync', 'plaid-webhook', 'property-value'] },
+    { through: coordinationRelease, pauseNames: [...bankReads, 'connect-balance', 'property-value'] },
+    { through: permissionRelease, pauseNames: ['property-value'] },
+    { through: inviteRetentionRelease, pauseNames: ['property-value'] },
   ]) {
     const options = { upgraded: true, ...config };
     const cutover = ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'pause-cutover',
@@ -1567,6 +1593,13 @@ test('the initial property budget rollout drains the legacy property worker befo
     assert.deepEqual(changedWorker.order, cutover);
     assert.equal(changedWorker.clean(), true);
   }
+  const resumed = harness({ upgraded: true, published: false, through: coordinationRelease,
+    pauseNames: [...legacyFunctions, 'connect-balance'] });
+  assert.equal(await resumed.run(), true);
+  assert.equal(resumed.order.filter(step => step === 420000).length, 1);
+  const current = harness({ upgraded: true, through: monthlyConsentRelease });
+  assert.equal(await current.run(), true);
+  assert.equal(current.order.includes(420000), false);
 });
 
 test('database version and collation are required before any deployment writes', async () => {
@@ -1908,7 +1941,9 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= permissionRelease ? permissionRelease
+        const expected = step >= monthlyConsentRelease ? monthlyConsentRelease
+          : step >= inviteRetentionRelease ? inviteRetentionRelease
+          : step >= permissionRelease ? permissionRelease
           : step >= coordinationRelease ? coordinationRelease
           : step >= quietRelease ? quietRelease
           : step >= accessGroupingRelease ? accessGroupingRelease
@@ -2166,6 +2201,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [accessGroupingRelease, quietMigration, accessNoticeRelease],
           [quietRelease, coordinationMigration, accessGroupingRelease],
           [coordinationRelease, permissionMigration, quietRelease],
+          [permissionRelease, inviteRetentionMigration, coordinationRelease],
+          [inviteRetentionRelease, monthlyConsentMigration, permissionRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -2515,6 +2552,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       'grant select (account_ids) on mintea_plaid_permissions.scopes to service_role',
       'alter table mintea_plaid_permissions.scopes disable row level security',
       'alter table mintea_plaid_permissions.scopes drop constraint scopes_item_id_fkey',
+      'alter table mintea_plaid_permissions.scopes drop constraint scopes_review_check',
       'alter table public.plaid_items disable trigger plaid_full_withdrawal',
       'grant execute on function public.begin_plaid_permission_review(uuid,uuid,text,text,text,text,uuid,timestamptz,uuid) to authenticated',
       'revoke execute on function public.finish_plaid_permission_review(uuid,uuid,uuid,text,timestamptz,text[],boolean,boolean) from service_role',
@@ -2607,6 +2645,16 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     }
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${familyRoleRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${inviteRetentionRelease}'`,
+      'drop index public.family_invitations_retention_idx',
+      'grant usage on schema mintea_family_invite_retention to service_role',
+      'grant execute on function mintea_family_invite_retention.prune(uuid,timestamptz,integer,text) to authenticated',
+      'grant execute on function mintea_family_invite_retention.prune(uuid,timestamptz,integer,text) to public',
+      'alter function mintea_family_invite_retention.prune(uuid,timestamptz,integer,text) reset timezone',
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('mintea_family_invite_retention.prune(uuid,timestamptz,integer,text)'::regprocedure),
+          'p_limit not between 1 and 200', 'p_limit not between 1 and 201');
+      end; $drift$`,
       'grant execute on function public.get_reviewable_family_members(uuid) to service_role',
       'grant execute on function public.update_reviewed_family_member_role(uuid,uuid,uuid,uuid,text,text) to anon',
       'revoke execute on function public.update_reviewed_family_member_role(uuid,uuid,uuid,uuid,text,text) from authenticated',
