@@ -268,7 +268,8 @@ test('Auth security notices show a trusted support URL and warn against sharing 
     const localHelp = '{{ .SiteURL }}/help';
     assert.deepEqual(links(template), [[localHelp, localHelp]]);
   }
-  assert.match(official.mailer_templates_confirmation_content, /{{ \.ConfirmationURL }}/);
+  assert.match(official.mailer_templates_confirmation_content, /href="https:\/\/mintea-ai\.app\/auth\/confirm#{{ \.ConfirmationURL \| urlquery }}"/);
+  assert.match(selfHosted.mailer_templates_confirmation_content, /href="{{ \.ConfirmationURL }}"/);
   for (const origin of ['http://budget.example.com', 'https://budget.example.com/private?code=example']) {
     await assert.rejects(authEmailTemplatePatch(origin), /Set EXPO_PUBLIC_MINTEA_SITE_URL/);
   }
@@ -283,7 +284,7 @@ test('Auth confirmation and recovery use readable branded actions and explain wh
   };
   for (const name of ['confirmation', 'recovery', 'email_change', 'invite']) {
     const html = patch[`mailer_templates_${name}_content`];
-    const action = html.match(/<td bgcolor="(#[\da-f]{6})"[^>]*>\s*<a href="{{ \.ConfirmationURL }}" style="[^"]*;color:(#[\da-f]{6});font-size:16px/);
+    const action = html.match(/<td bgcolor="(#[\da-f]{6})"[^>]*>\s*<a href="https:\/\/mintea-ai\.app\/auth\/confirm#{{ \.ConfirmationURL \| urlquery }}" style="[^"]*;color:(#[\da-f]{6});font-size:16px/);
     assert.ok(action, name);
     assert.ok((luminance(action[2]) + 0.05) / (luminance(action[1]) + 0.05) >= 4.5, name);
     assert.match(html, /role="presentation"/);
@@ -339,12 +340,12 @@ test('Edge email and the client accept the same canonical public site origins', 
 test('notification email uses fixed copy and only known authenticated destinations', () => {
   const site = 'https://mintea.example.com';
   const fallback = notificationEmail(site);
-  for (const [destination, label] of [['/budget','Open budget'], ['/family','Review Family'],
+  for (const [destination, label, path = destination] of [['/budget', 'Open budget', '/budget?from=email'], ['/family', 'Review Family', '/family?from=email'],
     ['/settings?section=banks&task=connections','Review connections'], ['/notifications','Open Alerts']]) {
     const email = notificationEmail(site, destination);
     assert.equal(email.subject, 'You have a Mintea alert');
-    assert.ok(email.html.includes(`href="${site}${destination.replaceAll('&', '&amp;')}"`));
-    assert.ok(email.text.includes(`${label}: ${site}${destination}`));
+    assert.ok(email.html.includes(`href="${site}${path.replaceAll('&', '&amp;')}"`));
+    assert.ok(email.text.includes(`${label}: ${site}${path}`));
   }
   for (const destination of ['/settings', '/settings?section=banks&task=connections&redirect=/private',
     '/budget?account=private', '/family#private', '//elsewhere.example.com/notifications',
@@ -357,9 +358,9 @@ test('weekly review email uses a fixed authenticated path and carries no financi
   const { weeklyReviewEmail } = await import('../supabase/functions/_shared/weeklyReviewEmail.ts');
   const email = weeklyReviewEmail('HTTPS://MINTEA.example.com/');
   assert.equal(email.subject, 'Your Mintea weekly review is ready');
-  assert.ok(email.html.includes('href="https://mintea.example.com/review"'));
-  assert.match(email.text, /Open weekly review: https:\/\/mintea\.example\.com\/review/);
-  assert.match(weeklyReviewEmail('').text, /Open weekly review: https:\/\/mintea-ai\.app\/review/);
+  assert.ok(email.html.includes('href="https://mintea.example.com/review?from=email"'));
+  assert.ok(email.text.includes('Open weekly review: https://mintea.example.com/review?from=email'));
+  assert.ok(weeklyReviewEmail('').text.includes('Open weekly review: https://mintea-ai.app/review?from=email'));
   for (const unsafe of ['javascript:alert(1)', 'https://account:secret@mintea.example.com', 'http://mintea.example.com',
     'https://mintea.example.com/private/?token=secret#fragment']) {
     assert.throws(() => weeklyReviewEmail(unsafe), /^Error: Set MINTEA_APP_URL /);

@@ -6,7 +6,7 @@ export function weeklyReviewEmail(appUrl?: string) {
     preheader: 'Open Mintea to see your latest review.',
     title: 'Your Mintea weekly review is ready',
     body: 'Look back at the last seven days, check upcoming bills and decide what to set aside for the week ahead.',
-    action: { label: 'Open weekly review', path: '/review' },
+    action: { label: 'Open weekly review', path: '/review?from=email' },
     reason: alertEmailReason,
   });
 }

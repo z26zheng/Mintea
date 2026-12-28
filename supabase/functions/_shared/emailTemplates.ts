@@ -88,7 +88,8 @@ ${footer}
 }
 
 const alertDestinations = ['/settings?section=banks&task=connections', '/budget', '/family', '/notifications'] as const;
-type ProductEmailPath = '/' | '/review' | typeof alertDestinations[number];
+const alertEmailPaths = { '/budget': '/budget?from=email', '/family': '/family?from=email' } as const;
+type ProductEmailPath = '/' | '/review?from=email' | typeof alertDestinations[number] | typeof alertEmailPaths[keyof typeof alertEmailPaths];
 
 export function productEmail(appUrl: string | undefined, input: Omit<BrandedEmailInput, 'action' | 'footer'> & {
   action: { label: string; path: ProductEmailPath };
@@ -143,7 +144,7 @@ export function notificationEmail(appUrl?: string, destination?: string) {
     preheader: 'Sign in to Mintea to review the details and decide what to do next. For your privacy, names, balances and transactions stay in the app.',
     title: 'You have a Mintea alert',
     body: copy.body,
-    action: { label: copy.label, path },
+    action: { label: copy.label, path: path === '/budget' || path === '/family' ? alertEmailPaths[path] : path },
     reason: alertEmailReason,
   });
 }
@@ -162,7 +163,7 @@ export function accessNoticeEmail(appUrl: string | undefined, kind: AccessNotice
     preheader: 'Sign in to Mintea to review an access change.',
     title: subject,
     body: accessNoticeCopy[kind],
-    action: { label: 'Review Family access', url: origin + '/family' },
+    action: { label: 'Review Family access', url: origin + alertEmailPaths['/family'] },
     footer: {
       reason: 'If this change was unexpected, contact Mintea support.',
       help: { label: 'Get help', url: origin + '/help' },

@@ -1,22 +1,13 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { extname, isAbsolute, join } from 'node:path';
 import test from 'node:test';
-import { checkBuiltWebRevision, checkClientExport } from '../scripts/check-client-export.mjs';
 import { canonicalMinteaOrigin, legacyMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
-import vercel from '../vercel.json' with { type: 'json' };
+import { authOrigin, directory, mailbox, publisher, serveWebFile, verifyBrowserExport } from './support/isolatedWebExport.mjs';
 
 const require = createRequire(import.meta.url);
-const directory = process.env.MINTEA_PRIVACY_WEB_DIST;
-const revision = process.env.MINTEA_PRIVACY_WEB_REVISION;
-const authOrigin = 'https://mintea-privacy-fixture.test';
-const publisher = 'Mintea Privacy Fixture';
-const mailbox = 'privacy-fixture@example.test';
 const signupPath = '/sign-in?mode=sign-up';
 const reviewPath = '/security/delete-account';
 const registrationPath = '/rest/v1/rpc/mintea_registration_available';
-const rewrites = vercel.rewrites.map(({ source, destination }) => [new RegExp(`^(?:${source})$`), destination]);
 const resources = {
   '/privacy': {
     title: 'Privacy policy',
@@ -40,20 +31,6 @@ const resources = {
     contact: 'Account support',
   },
 };
-const mime = {
-  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8', '.json': 'application/json',
-  '.ico': 'image/x-icon', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml',
-  '.ttf': 'font/ttf', '.woff': 'font/woff', '.woff2': 'font/woff2', '.glb': 'model/gltf-binary',
-};
-
-function webFile(pathname) {
-  const rewritten = rewrites.find(([match]) => match.test(pathname))?.[1] ?? pathname;
-  const parts = decodeURIComponent(rewritten).split('/').slice(1);
-  if (!parts.length || parts.some(part => !/^[a-zA-Z0-9_.@+\[\]-]+$/.test(part) || part === '..' || part === '.')) return null;
-  return join(directory, ...parts);
-}
-
 async function withPage(browser, { origin, viewport, javaScriptEnabled, fault }, exercise) {
   const context = await browser.newContext({ viewport, javaScriptEnabled, serviceWorkers: 'block' });
   const disallowedWrites = [];
@@ -88,18 +65,10 @@ async function withPage(browser, { origin, viewport, javaScriptEnabled, fault },
         const script = fault === 'redirect' ? 'location.replace("/")' : `
           document.querySelector('#root').append(Object.assign(document.createElement('h1'),
             { textContent: 'Your money, in focus.' }))`;
-        return route.fulfill({ status: 200, contentType: mime['.html'],
+        return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8',
           body: `<!doctype html><title>Mintea</title><div id="root"></div><script>${script}</script>` });
       }
-      const file = webFile(url.pathname);
-      if (!file) return route.fulfill({ status: 404 });
-      try {
-        const body = await readFile(file);
-        return route.fulfill({ status: 200, contentType: mime[extname(file)] ?? 'application/octet-stream', body });
-      } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
-        return route.fulfill({ status: 404 });
-      }
+      return serveWebFile(route, url);
     });
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
@@ -150,18 +119,7 @@ async function open(page, target) {
 test('public privacy routes deliver distinct, accessible content in isolated Chromium', {
   skip: !directory, timeout: 240_000,
 }, async t => {
-  assert.ok(isAbsolute(directory), 'Supply an absolute fixture export directory.');
-  const environment = {
-    EXPO_PUBLIC_SUPABASE_URL: authOrigin,
-    EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_privacy_fixture',
-    EXPO_PUBLIC_MINTEA_SITE_URL: canonicalMinteaOrigin,
-    EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: publisher,
-    EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: mailbox,
-    EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN: 'true',
-    VERCEL_GIT_COMMIT_SHA: revision,
-  };
-  checkClientExport('web', directory, environment, { productionWeb: true });
-  checkBuiltWebRevision(directory, environment);
+  verifyBrowserExport();
   const { chromium } = require(process.env.MINTEA_PRIVACY_PLAYWRIGHT_CORE || 'playwright-core');
   const executablePath = process.env.MINTEA_PRIVACY_CHROMIUM;
   const browser = await chromium.launch({

@@ -1,21 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parse } from 'parse5';
-import { notificationEmail, welcomeEmail } from '../supabase/functions/_shared/emailTemplates.ts';
+import { accessNoticeEmail, notificationEmail, welcomeEmail } from '../supabase/functions/_shared/emailTemplates.ts';
 import { weeklyReviewEmail } from '../supabase/functions/_shared/weeklyReviewEmail.ts';
 
 const site = 'https://accounts.example.com';
 const messages = [
   { email: welcomeEmail(site), title: 'Welcome to Mintea', preview: 'A simple way to get started.', action: 'Open Mintea', path: '/' },
   ...[
-    ['/budget', 'Open budget'],
-    ['/family', 'Review Family'],
+    ['/budget', 'Open budget', '/budget?from=email'],
+    ['/family', 'Review Family', '/family?from=email'],
     ['/settings?section=banks&task=connections', 'Review connections'],
     ['/notifications', 'Open Alerts'],
-  ].map(([path, action]) => ({ email: notificationEmail(site, path), title: 'You have a Mintea alert',
+  ].map(([destination, action, path = destination]) => ({ email: notificationEmail(site, destination), title: 'You have a Mintea alert',
     preview: 'Sign in to Mintea to review the details and decide what to do next. For your privacy, names, balances and transactions stay in the app.', action, path })),
   { email: weeklyReviewEmail(site), title: 'Your Mintea weekly review is ready', preview: 'Open Mintea to see your latest review.',
-    action: 'Open weekly review', path: '/review' },
+    action: 'Open weekly review', path: '/review?from=email' },
 ];
 
 function* elements(node) {
@@ -56,7 +56,7 @@ test('product mail has fixed notification previews and equivalent actions and co
     } else {
       assert.doesNotMatch(email.text, /Unsubscribe/);
     }
-    if (path === '/family') assert.match(email.text, /Membership in your Family changed/);
+    if (path === '/family?from=email') assert.match(email.text, /Membership in your Family changed/);
     assert.deepEqual(find('title').map(text), [title]);
     assert.deepEqual(find('h1').map(text), [title]);
     assert.equal(style(find('h1')[0])['overflow-wrap'], 'anywhere');
@@ -76,6 +76,16 @@ test('product mail has fixed notification previews and equivalent actions and co
       }
     }
     assert.equal(find('img').length + find('script').length + find('link').length, 0);
+  }
+});
+
+test('both Family access notices link to the fixed Family task and public Help', () => {
+  const expected = [['Review Family access', site + '/family?from=email'], ['Get help', site + '/help']];
+  for (const kind of ['role', 'shared-reader']) {
+    const email = accessNoticeEmail(site, kind);
+    const links = [...elements(parse(email.html))].filter(node => node.tagName === 'a');
+    assert.deepEqual(links.map(link => [text(link), attr(link, 'href')]), expected);
+    for (const [label, url] of expected) assert.ok(email.text.includes(`${label}: ${url}`));
   }
 });
 

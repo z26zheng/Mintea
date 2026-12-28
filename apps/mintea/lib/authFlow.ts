@@ -201,6 +201,9 @@ const accountTasks = {
   'bill-subscriptions': { path: '/bills', params: { section: 'subscriptions' }, hint: 'Sign in to open Subscriptions.' },
   'bank-connections': { path: '/settings', params: { section: 'banks', task: 'connections' }, hint: 'Sign in to review bank connections.' },
   'alert-preferences': { path: '/notifications', params: { pane: 'preferences' }, hint: 'Sign in to open Alerts preferences.' },
+  'email-family': { path: '/family', params: null, hint: 'Sign in to review Family access.' },
+  'email-budget': { path: '/budget', params: null, hint: 'Sign in to open Budget.' },
+  'email-weekly-review': { path: '/review', params: null, hint: 'Sign in to open Weekly review.' },
 } as const;
 type AccountTaskKind = keyof typeof accountTasks;
 type AccountTask = { kind: AccountTaskKind };
@@ -240,6 +243,13 @@ function subscriptionsFromLink(search: string): AccountTask | null {
 }
 
 function emailTaskFromLink(path: string | null, search: string): AccountTask | null {
+  // These links need only a fixed destination. Keep the email marker out of
+  // the authenticated route and reject additional parameters for this task.
+  if (search === '?from=email') {
+    if (path === '/family') return { kind: 'email-family' };
+    if (path === '/budget') return { kind: 'email-budget' };
+    if (path === '/review') return { kind: 'email-weekly-review' };
+  }
   if (path !== '/settings' && path !== '/notifications') return null;
   const params = new URLSearchParams(search);
   const count = Array.from(params.keys()).length;
@@ -321,7 +331,8 @@ export function signedInDestination(invite: Param, destination: AuthTaskDestinat
   if (task.kind === 'transaction-review') return { pathname: accountDestinations['/transactions'].href, params: { review: '1' } } as const;
   if (isAccountTaskKind(task.kind)) {
     const { path, params } = accountTasks[task.kind];
-    return { pathname: accountDestinations[path].href, params } as const;
+    const destination = accountDestinations[path].href;
+    return params ? { pathname: destination, params } as const : destination;
   }
   return publicActions[task.kind].href;
 }

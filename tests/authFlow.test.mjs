@@ -69,7 +69,7 @@ test('native sign-in keeps fixed account tasks without a raw URL or web form', (
   const parse = (destination) => readNativeOAuthAttempt(JSON.stringify({
     id: 'fixture', provider: 'google', expiresAt: 10, destination,
   })).destination;
-  for (const kind of ['bill-subscriptions', 'bank-connections', 'alert-preferences']) {
+  for (const kind of ['bill-subscriptions', 'bank-connections', 'alert-preferences', 'email-family', 'email-budget', 'email-weekly-review']) {
     assert.deepEqual(parse({ kind, accountId: 'private' }), { kind });
   }
   for (const value of ['/bills?section=subscriptions', { kind: 'add-transaction' }, { kind: 'transaction-review' },
@@ -389,22 +389,25 @@ test('stored Subscriptions tasks require the matching auth attempt and stay out 
   assert.equal(task.take('reader'), null);
 });
 
-test('preferences and connection email links preserve only their exact parameters through sign-in', () => {
+test('email links preserve only their allowlisted tasks through sign-in', () => {
   const routes = [
-    ['/notifications', '?pane=preferences', 'alert-preferences', 'Sign in to open Alerts preferences.', { pane: 'preferences' }],
+    ['/notifications', '?pane=preferences', 'alert-preferences', 'Sign in to open Alerts preferences.',
+      { pathname: '/(tabs)/notifications', params: { pane: 'preferences' } }],
     ['/settings', '?section=banks&task=connections', 'bank-connections', 'Sign in to review bank connections.',
-      { section: 'banks', task: 'connections' }],
+      { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } }],
+    ['/family', '?from=email', 'email-family', 'Sign in to review Family access.', '/family'],
+    ['/budget', '?from=email', 'email-budget', 'Sign in to open Budget.', '/(tabs)/budget'],
+    ['/review', '?from=email', 'email-weekly-review', 'Sign in to open Weekly review.', '/review'],
   ];
   const id = '12345678-1234-4234-8234-123456789abc';
   const signIn = { pathname: '/sign-in', search: `?task=${id}`, hash: '' };
-  for (const [path, search, kind, hint, params] of routes) {
+  for (const [path, search, kind, hint, expected] of routes) {
     const items = new Map();
     const create = (location) => createAuthTask(() => 1000, webAuthTask(location.pathname, location.search), {
       location, newId: () => id,
       storage: () => ({ getItem: (key) => items.get(key) ?? null, setItem: (key, data) => items.set(key, data),
         removeItem: (key) => items.delete(key) }),
     });
-    const expected = { pathname: `/(tabs)${path}`, params };
     const first = create({ pathname: path, search });
     assert.equal(first.prepareWebSignIn(), id);
     assert.equal(signInDestinationHint(first.peek()), hint);
@@ -436,6 +439,7 @@ test('preferences and connection email links preserve only their exact parameter
     for (const invalid of ['', 'group=private', `${search}&${duplicate}`, `${search}&accountId=private`,
       `${search}&returnTo=https://outside.test`]) {
       assert.equal(webAuthTask(path, invalid), path, invalid);
+      assert.equal(create({ pathname: path, search: invalid }).prepareWebSignIn(), null, invalid);
       const fallback = createAuthTask();
       fallback.receiveNative(`mintea://${path.slice(1)}${invalid ? '?' + invalid.replace(/^\?/, '') : ''}`);
       assert.equal(fallback.peek(), path, invalid);
