@@ -4,6 +4,8 @@ import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 
 const migrations = new URL('../supabase/migrations/', import.meta.url);
+const signupHold = '20261228085500_review_new_account_eligibility.sql';
+const familyHold = '20261228085600_hold_new_family_access.sql';
 const id = (number) => 'da7e0000-0000-4000-8000-' + String(number).padStart(12, '0');
 const [
   owner, peer, outside, household, otherHousehold, account, otherAccount, merchant, otherMerchant,
@@ -30,7 +32,8 @@ async function prepareDatabase(db) {
     + "create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}'); "
     + "create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;",
   );
-  for (const file of (await readdir(migrations)).filter((path) => path.endsWith('.sql')).sort()) {
+  const files = (await readdir(migrations)).filter((path) => path.endsWith('.sql')).sort();
+  for (const file of files.filter((path) => path < signupHold)) {
     let sql = await readFile(new URL(file, migrations), 'utf8');
     if (file === '20260727000100_initial_schema.sql') {
       sql = sql.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
@@ -41,6 +44,7 @@ async function prepareDatabase(db) {
   await db.exec('alter table auth.users disable trigger on_auth_user_created');
   await db.query("insert into auth.users (id,email) values ($1,'owner@example.test'),($2,'peer@example.test'),($3,'outside@example.test')",
     [owner, peer, outside]);
+  await db.exec('alter table auth.users enable trigger on_auth_user_created');
   await db.query("insert into households (id,name) values ($1,'Home'),($2,'Outside')", [household, otherHousehold]);
   await db.query('insert into profiles (id,household_id) values ($1,$4),($2,$4),($3,$5)',
     [owner, peer, outside, household, otherHousehold]);
@@ -65,6 +69,10 @@ async function prepareDatabase(db) {
     [[first, second, third, fourth, target, legacy, manual, crossAccount, undoOnly],
       alternate, household, account, merchant, target, crossAccount, otherAccount, otherMerchant, manual],
   );
+  for (const file of files.filter((path) => path >= signupHold && path < familyHold)) {
+    await db.exec(await readFile(new URL(file, migrations), 'utf8'));
+  }
+  return files.filter((path) => path >= familyHold);
 }
 
 async function editSnapshot(db, transactionId) {
@@ -91,7 +99,7 @@ function acceptPatch(review) {
 test('reviewed purchase suggestions bind private scope, exact corrections, and category details', async (t) => {
   const db = new PGlite();
   try {
-    await prepareDatabase(db);
+    const launchMigrations = await prepareDatabase(db);
     let opening = await asReader(db, owner, async () => {
       for (const transactionId of [first, second, third]) {
         await save(db, await editSnapshot(db, transactionId), { category_id: category });
@@ -136,10 +144,15 @@ test('reviewed purchase suggestions bind private scope, exact corrections, and c
       await assert.rejects(apply(review), { code: '40001' });
       await db.query('update profiles set household_id = $2 where id = $1', [owner, household]);
 
+      // Capture an audience change from before the hold, then try the old review on the release schema.
       await db.query("update accounts set visibility = 'family' where id = $1", [account]);
+      await db.exec('reset request.jwt.claim.sub');
+      for (const file of launchMigrations) await db.exec(await readFile(new URL(file, migrations), 'utf8'));
       assert.deepEqual(await read(), []);
       await assert.rejects(apply(review), { code: '40001' });
       await db.query("update accounts set visibility = 'private' where id = $1", [account]);
+      await assert.rejects(db.query("update accounts set visibility = 'family' where id = $1", [account]),
+        { code: '42501', message: /sharing is paused/i });
       assert.notEqual((await read())[0].review_stamp, review.review_stamp);
       await assert.rejects(apply(review), { code: '40001' });
 

@@ -5,6 +5,8 @@ import { PGlite } from '@electric-sql/pglite';
 import { sameTransactionEditorSnapshot } from '../packages/core/src/domain/transactionEditor.ts';
 
 const dir = new URL('../supabase/migrations/', import.meta.url);
+const signupHold = '20261228085500_review_new_account_eligibility.sql';
+const familyHold = '20261228085600_hold_new_family_access.sql';
 const [owner, member, invited, household, checking, savings, expense, linkedOut, linkedIn, tag, otherMerchant] =
   Array.from({ length: 11 }, (_, i) => `dad10000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`);
 const rows = async (db, sql, params) => (await db.query(sql, params)).rows;
@@ -56,7 +58,8 @@ test('reviewed edits bind writes and Undo to the currently authorized transactio
       create function auth.uid() returns uuid language sql stable
         as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
     `);
-    for (const path of (await readdir(dir)).filter((file) => file.endsWith('.sql')).sort()) {
+    const files = (await readdir(dir)).filter((file) => file.endsWith('.sql')).sort();
+    for (const path of files.filter((file) => file < signupHold)) {
       let sql = await readFile(new URL(path, dir), 'utf8');
       if (path === '20260727000100_initial_schema.sql') {
         sql = sql.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
@@ -67,6 +70,7 @@ test('reviewed edits bind writes and Undo to the currently authorized transactio
     await db.exec('alter table auth.users disable trigger on_auth_user_created');
     await db.query("insert into auth.users (id,email) values ($1,'owner@example.test'),($2,'member@example.test'),($3,'invite@example.test')",
       [owner, member, invited]);
+    await db.exec('alter table auth.users enable trigger on_auth_user_created');
     await db.query("insert into households (id,name) values ($1,'Synthetic home')", [household]);
     await db.query('insert into profiles (id,household_id) values ($1,$4),($2,$4),($3,$4)', [owner, member, invited, household]);
     await db.query("insert into household_members (household_id,user_id,role) values ($1,$2,'owner'),($1,$3,'member')", [household, owner, member]);
@@ -80,6 +84,9 @@ test('reviewed edits bind writes and Undo to the currently authorized transactio
     await db.query("insert into tags (id,household_id,name) values ($1,$2,'Household tag')", [tag, household]);
     await db.query("insert into merchants (id,household_id,account_id,name) values ($1,$2,$3,'Other account merchant')",
       [otherMerchant, household, savings]);
+    for (const file of files.filter((path) => path >= signupHold && path < familyHold)) {
+      await db.exec(await readFile(new URL(file, dir), 'utf8'));
+    }
 
     await t.test('checks permissions, validates revisions, and returns a usable stamped result', async () => {
       await db.exec('set role anon');
@@ -152,6 +159,11 @@ test('reviewed edits bind writes and Undo to the currently authorized transactio
       const oldPair = await asReader(db, owner, () => snapshot(db, linkedOut));
       await asReader(db, member, async () => assert.equal((await snapshot(db, linkedOut)).context.counterpart_updated_at, null));
       await shareAccount(db, savings);
+      // Retain the pre-hold membership and sharing history when checking the old transfer review on the release schema.
+      await db.exec('reset request.jwt.claim.sub');
+      for (const file of files.filter((path) => path >= familyHold)) {
+        await db.exec(await readFile(new URL(file, dir), 'utf8'));
+      }
       const newPair = await asReader(db, owner, () => snapshot(db, linkedOut));
       assert.equal(newPair.transaction.updated_at, oldPair.transaction.updated_at);
       assert.equal(newPair.context.counterpart_updated_at, oldPair.context.counterpart_updated_at);
@@ -167,6 +179,8 @@ test('reviewed edits bind writes and Undo to the currently authorized transactio
       assert.equal(afterMove.transaction.account_id, savings);
       await asReader(db, owner, () => assert.rejects(save(db, { ...afterMove, context: beforeMove.context },
         { notes: 'Old account review with a fresh row revision' }), { code: '40001' }));
+      await asReader(db, owner, () => db.query("update accounts set visibility = 'private' where id = $1", [checking]));
+      await assert.rejects(shareAccount(db, checking), { code: '42501', message: /sharing is paused/i });
     });
 
     await t.test('keeps MFA in force for both the read and write', async () => {
