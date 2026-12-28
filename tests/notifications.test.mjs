@@ -13,7 +13,7 @@ import {
   countUnreadNotifications,
 } from '../packages/core/src/domain/notifications.ts';
 import { parseBudgetReminderTarget, resolveBudgetReminderTarget } from '../packages/core/src/domain/budget.ts';
-import { assessConnection } from '../packages/core/src/domain/connectionHealth.ts';
+import { assessConnection, assessConnectionForLaunch } from '../packages/core/src/domain/connectionHealth.ts';
 
 const healthy = {
   severity: 'ok',
@@ -92,7 +92,7 @@ test('an unsupported connection keeps its alert and opens statement import', () 
   const [notification] = buildDerivedNotifications([bank], 0);
   const [earlier] = buildDerivedNotifications([{ ...bank, health: reconnect }], 0);
   assert.equal(earlier.actionLabel, 'Review connections');
-  assert.equal(earlier.href, '/(tabs)/settings');
+  assert.equal(earlier.href, '/(tabs)/settings?section=banks&task=connections');
   assert.equal(notification.key, earlier.key);
   assert.equal(notification.kind, earlier.kind);
   assert.equal(notification.severity, 'critical');
@@ -124,7 +124,26 @@ test('one alert takes owners with both sign-in and unsupported bank connections 
   assert.doesNotMatch(alerts[0].message, /reconnect/i);
   assert.equal(alerts[0].actionLabel, 'Review connections');
   assert.equal(alerts[0].href, '/(tabs)/settings?section=banks&task=connections');
-  assert.equal(alerts[1].href, '/(tabs)/settings');
+  assert.equal(alerts[1].href, '/(tabs)/settings?section=banks&task=connections');
+});
+
+test('held live repairs keep their alert state and direct owners to Bank connections', () => {
+  const now = new Date('2026-12-28T10:00:00Z');
+  const live = source('live-item', 'Fictional Bank', assessConnectionForLaunch({
+    status: 'revoked', error_code: 'USER_PERMISSION_REVOKED', plaid_environment: 'production',
+  }, now));
+  const sandbox = source('sandbox-item', 'Test Bank', reconnect);
+  const unsupported = source('unsupported-item', null, assessConnection({ status: 'error', error_code: 'ITEM_NOT_SUPPORTED' }, now));
+  const [held] = buildDerivedNotifications([live], 0);
+  const [existing] = buildDerivedNotifications([sandbox], 0);
+  for (const key of ['key', 'kind', 'severity', 'actionLabel', 'href']) assert.equal(held[key], existing[key]);
+  assert.match(held.message, /withdrawn.*Reconnecting live banks is paused/);
+  assert.match(existing.message, /sign in again/);
+  assert.equal(held.href, '/(tabs)/settings?section=banks&task=connections');
+  const [mixed] = buildDerivedNotifications([sandbox, live, unsupported], 0);
+  assert.match(mixed.message, /Reconnecting live banks is paused.*import statements into the matching existing accounts/);
+  assert.equal(mixed.href, held.href);
+  assert.equal(applyNotificationStates([held], [{ notification_key: existing.key, read_at: now.toISOString(), dismissed_until: null }], now)[0].isUnread, false);
 });
 
 test('read state is per key, while dismissal hides a condition until reminder time', () => {

@@ -9,7 +9,7 @@
  * Free of relative runtime imports so it stays unit-testable under Node's type
  * stripping; the row type below is type-only and erases away.
  */
-import type { PlaidItemRow } from '../types/database';
+import type { BankConnection, PlaidItemRow } from '../types/database';
 
 export type ConnectionSeverity = 'ok' | 'info' | 'warning' | 'critical';
 
@@ -20,8 +20,11 @@ export type ConnectionHealth = {
   /** One sentence on what is wrong, in the user's terms. */
   detail: string;
   /** Recovery option, if one is available. */
-  action: 'reconnect' | 'import-statement' | null;
+  action: 'reconnect' | 'review-connection' | 'import-statement' | null;
 };
+
+type ConnectionAssessment = Pick<PlaidItemRow,
+  'status' | 'error_code' | 'error_message' | 'last_synced_at' | 'consent_expires_at'>;
 
 /** Past this, a connection that reports success is still not trustworthy. */
 export const STALE_AFTER_DAYS = 5;
@@ -124,10 +127,7 @@ export function plaidLinkExitMessage(code: unknown): string {
 }
 
 export function assessConnection(
-  item: Pick<
-    PlaidItemRow,
-    'status' | 'error_code' | 'error_message' | 'last_synced_at' | 'consent_expires_at'
-  >,
+  item: ConnectionAssessment,
   now: Date,
   canManage = true,
 ): ConnectionHealth {
@@ -288,6 +288,32 @@ export function assessConnection(
         : `Synced ${age} day${age === 1 ? '' : 's'} ago.`,
     action: null,
   };
+}
+
+/** Existing live connections can be reviewed or disconnected during the launch hold. */
+export function assessConnectionForLaunch(
+  item: ConnectionAssessment & Pick<BankConnection, 'plaid_environment'>,
+  now: Date,
+): ConnectionHealth {
+  const health = assessConnection(item, now);
+  // The legacy connection projection can omit the environment. Require explicit
+  // Sandbox evidence before suggesting a repair.
+  if (item.plaid_environment === 'sandbox') return health;
+  if (health.action === 'reconnect') {
+    const status = health.label === 'Expiring soon' ? 'Access to bank updates is expiring soon. '
+      : health.label === 'Access expired' || item.status === 'revoked' ? 'Access to bank updates has been withdrawn. '
+        : item.error_code === 'BANK_PERMISSION_REVIEW' ? 'Mintea couldn’t confirm which accounts your bank can share. '
+          : item.error_code === 'BANK_ACCESS_CHANGED' ? 'Some accounts or balances have stopped updating. ' : '';
+    return {
+      ...health,
+      detail: `${status}Reconnecting live banks is paused. Review or disconnect this bank in Settings. Your saved history is still here.`,
+      action: 'review-connection',
+    };
+  }
+  if (health.label === PLAID_SETUP_PENDING_LABEL) {
+    return { ...health, detail: 'Finishing live bank setup is paused. You can review or disconnect this connection in Settings.' };
+  }
+  return health;
 }
 
 const RANK: Record<ConnectionSeverity, number> = {

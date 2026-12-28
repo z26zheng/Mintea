@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   assessConnection,
+  assessConnectionForLaunch,
   recommendPlaidStatementImport,
   summarizeConnections,
   CONSENT_WARNING_DAYS,
@@ -26,6 +27,29 @@ test('a healthy, freshly synced connection is quiet', () => {
   assert.equal(health.severity, 'ok');
   assert.equal(health.label, 'Connected');
   assert.equal(health.action, null);
+});
+
+test('the launch hold keeps saved live bank warnings and points owners to management', () => {
+  const expiring = item({ status: 'pending_expiration', error_code: 'PENDING_EXPIRATION' });
+  const revoked = item({ status: 'revoked', error_code: 'USER_PERMISSION_REVOKED' });
+  const review = item({ status: 'error', error_code: 'BANK_PERMISSION_REVIEW' });
+  for (const connection of [expiring, revoked, review]) {
+    const before = assessConnection(connection, NOW);
+    for (const plaid_environment of ['production', null, undefined]) {
+      const held = assessConnectionForLaunch({ ...connection, plaid_environment }, NOW);
+      assert.equal(held.label, before.label);
+      assert.equal(held.severity, before.severity);
+      assert.equal(held.action, 'review-connection');
+      assert.match(held.detail, /Reconnecting live banks is paused\. Review or disconnect/);
+    }
+    assert.deepEqual(assessConnectionForLaunch({ ...connection, plaid_environment: 'sandbox' }, NOW), before);
+  }
+  const pending = item({ status: 'error', error_code: 'INITIAL_SETUP_PENDING', plaid_environment: 'production' });
+  assert.match(assessConnectionForLaunch(pending, NOW).detail, /Finishing live bank setup is paused/);
+  assert.equal(assessConnectionForLaunch(pending, NOW).action, null);
+  for (const connection of [item(), item({ status: 'error', error_code: 'ITEM_NOT_SUPPORTED' })]) {
+    assert.deepEqual(assessConnectionForLaunch({ ...connection, plaid_environment: 'production' }, NOW), assessConnection(connection, NOW));
+  }
 });
 
 test('a partial bank withdrawal preserves history and distinguishes paused and expired permissions', () => {

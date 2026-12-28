@@ -5,7 +5,7 @@ import { useIsFocused, useLocalSearchParams, useNavigation, useRouter, type Href
 import { onlineManager, useQuery } from '@tanstack/react-query';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
-  accountsQuery, assessConnection, attachInstitutions, filterAccountsForList,
+  accountsQuery, assessConnectionForLaunch, attachInstitutions, fetchPlaidItems, filterAccountsForList,
   groupAccounts, groupAccountsByCurrency, isValidTimeZone, matchesAccountSearch, plaidItemsQuery, profileQuery, propertiesQuery, propertyAddress,
   reportCurrencyCode, summarizeNetWorth, visibleCreditCards, type AccountWithInstitution,
 } from '@mintea/core';
@@ -181,12 +181,18 @@ export default function Accounts() {
   const { outcome, revision } = useAccountOutcome();
   const profile = useQuery(profileQuery(client));
   const accounts = useQuery(accountsQuery(client));
-  const institutions = useQuery(plaidItemsQuery(client));
-  const properties = useQuery(propertiesQuery(client));
-  const connections = (institutions.data ?? []).filter((item) => item.owner_user_id === session?.user.id);
   const readerId = session?.user.id;
+  const bankItems = plaidItemsQuery(client);
+  const institutions = useQuery({
+    ...bankItems,
+    queryKey: [...bankItems.queryKey, 'owner-environment', readerId],
+    queryFn: ({ signal }) => fetchPlaidItems(client, signal, { includeEnvironment: true }),
+  });
+  const properties = useQuery(propertiesQuery(client));
   const householdId = !profile.isError && !profile.isPaused && !profile.isPlaceholderData && profile.data?.id === readerId
     ? profile.data?.household_id : undefined;
+  const connections = (institutions.data ?? []).filter((item) =>
+    item.owner_user_id === readerId && item.household_id === householdId);
   const hasOwnedBanks = Boolean(householdId && (connections.length > 0 ||
     accounts.data?.some((a) => a.plaid_item_id && a.owner_user_id === readerId)));
   const sync = useAccountRefresh(hasOwnedBanks, householdId);
@@ -320,7 +326,7 @@ export default function Accounts() {
     (institutions.data ?? []).filter((item) => item.household_id === householdId), readerId,
   );
   const connectionHealth = connections.map((item) => ({
-    item, health: assessConnection(item, new Date()),
+    item, health: assessConnectionForLaunch(item, new Date()),
     label: connectionLabels.get(item.id) ?? (item.institution_name || 'Bank connection'),
   }));
   const retry = () => { void profile.refetch(); void accounts.refetch(); void institutions.refetch(); void properties.refetch(); };

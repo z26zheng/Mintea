@@ -5,7 +5,7 @@ import ts from 'typescript';
 import { MutationObserver, QueryClient } from '@tanstack/react-query';
 
 import { parseBudgetReminderTarget } from '../packages/core/src/domain/budget.ts';
-import { assessConnection } from '../packages/core/src/domain/connectionHealth.ts';
+import { assessConnectionForLaunch } from '../packages/core/src/domain/connectionHealth.ts';
 import * as notificationDomain from '../packages/core/src/domain/notifications.ts';
 import { buildAlertInbox, inboxDueDate, inboxFocusAfterAction, inboxFocusTarget } from '../packages/core/src/domain/notificationInbox.ts';
 
@@ -123,7 +123,7 @@ test('a shared unsupported bank produces a statement import alert only for its o
     './client': { unwrap: ({ data }) => data },
     './accounts': { fetchPlaidItems: async () => items },
     '../domain/notifications': notificationDomain,
-    '../domain/connectionHealth': { assessConnection },
+    '../domain/connectionHealth': { assessConnectionForLaunch },
   };
   const result = {};
   new Function('require', 'exports', notificationStore)((module) => modules[module] ?? {}, result);
@@ -198,7 +198,7 @@ test('a live critical reconnect does not inherit a read of its earlier warning',
   const now = new Date('2026-12-22T18:00:00Z');
   const read = { household_id: owner.household_id, notification_key: 'condition:connection-reconnect',
     read_at: now.toISOString(), connection_read_severity: 'warning' };
-  const items = [{ id: 'bank', owner_user_id: owner.id, household_id: owner.household_id, status: 'login_required' }];
+  const items = [{ id: 'bank', owner_user_id: owner.id, household_id: owner.household_id, status: 'login_required', plaid_environment: 'production' }];
   const tables = {
     notification_preferences: [{ notification_kind: 'duplicate-accounts', in_app_enabled: false }],
     notification_states: [read], notifications: [],
@@ -217,9 +217,12 @@ test('a live critical reconnect does not inherit a read of its earlier warning',
   const modules = {
     './session': { fetchProfile: async () => owner },
     './client': { unwrap: ({ data }) => data },
-    './accounts': { fetchPlaidItems: async () => items },
+    './accounts': { fetchPlaidItems: async (_client, _signal, options) => {
+      assert.deepEqual(options, { includeEnvironment: true });
+      return items;
+    } },
     '../domain/notifications': notificationDomain,
-    '../domain/connectionHealth': { assessConnection },
+    '../domain/connectionHealth': { assessConnectionForLaunch },
   };
   const store = {};
   new Function('require', 'exports', notificationStore)((module) => modules[module] ?? {}, store);
@@ -229,6 +232,8 @@ test('a live critical reconnect does not inherit a read of its earlier warning',
   assert.equal(escalated.severity, 'critical');
   assert.equal(escalated.isUnread, true);
   assert.equal(escalated.readAt, null);
+  assert.match(escalated.message, /Reconnecting live banks is paused/);
+  assert.equal(escalated.href, '/(tabs)/settings?section=banks&task=connections');
 
   items[0].status = 'pending_expiration';
   assert.equal((await alerts())[0].isUnread, false);

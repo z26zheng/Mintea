@@ -6,7 +6,7 @@ import { fetchBillTracking, fetchRecurringHistory } from './recurring';
 import { formatFullDate, formatMonthLabel, toIsoDateInTimeZone } from '../domain/dates';
 import { addBillDays, buildRecurringWorkspace } from '../domain/recurring';
 import { parseBudgetReminderTarget } from '../domain/budget';
-import { assessConnection } from '../domain/connectionHealth';
+import { assessConnectionForLaunch } from '../domain/connectionHealth';
 import { findOwnedDuplicateAccountCandidates } from '../domain/dataTrust';
 import {
   applyNotificationStates,
@@ -381,7 +381,7 @@ export async function fetchInAppNotifications(
   // independent sources near the end and verify the original household below.
   const [accounts, items, states, stored, personal, currentProfile, currentPreferences, bills, budgetReminders] = await Promise.all([
     includeDuplicates ? fetchAccounts(client) : [],
-    includeConnections || includeDuplicates ? fetchPlaidItems(client, undefined, { includeEnvironment: includeDuplicates }) : [],
+    includeConnections || includeDuplicates ? fetchPlaidItems(client, undefined, { includeEnvironment: true }) : [],
     fetchNotificationStates(client),
     fetchStoredNotifications(client, profile.household_id),
     client.rpc('current_account_alert_details'),
@@ -398,7 +398,7 @@ export async function fetchInAppNotifications(
     ? items.filter((item) => item.owner_user_id === profile.id && item.household_id === profile.household_id).map((item) => ({
       id: item.id,
       institutionName: item.institution_name,
-      health: assessConnection(item, now),
+      health: assessConnectionForLaunch(item, now),
     }))
     : [];
   const scopedAccounts = accounts.filter((account) => account.household_id === profile.household_id);
