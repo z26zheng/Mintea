@@ -88,6 +88,18 @@ test('two rejected retries leave just the original confirmation and recovery for
   }
 });
 
+test('lost replies preserve exactly one requested email per action across signup, recovery and resend', () => {
+  const confirmation = { kind: 'confirmation', to: recipient };
+  const recovery = { kind: 'recovery', to: recipient };
+  const second = { ...confirmation, to: 'second@example.test' };
+  const history = [confirmation, recovery, second, second];
+  verifyHistory('LOST_RESPONSE', history);
+  for (const rejected of [[...history, recovery], [...history, second], history.slice(1), history.slice(0, 3),
+    history.with(1, { ...recovery, to: second.to })]) {
+    assert.throws(() => verifyHistory('LOST_RESPONSE', rejected));
+  }
+});
+
 test('local Auth email rehearsal requires explicit opt-in and suppresses untrusted diagnostics', () => {
   const file = fileURLToPath(new URL('../scripts/test-local-auth-email.mjs', import.meta.url));
   for (const env of [{}, { MINTEA_LOCAL_AUTH_EMAIL_QA: '1' }, { MINTEA_LOCAL_AUTH_GOTRUE: 'do-not-print' }]) {

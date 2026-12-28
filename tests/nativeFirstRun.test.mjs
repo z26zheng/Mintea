@@ -1725,7 +1725,7 @@ test('an unknown recheck keeps the paused signup form closed until availability 
 });
 
 test('a rejected signup uses a fresh capacity check while a successful signup keeps confirmation', async () => {
-  for (const scenario of ['last slot', 'unknown status', 'ordinary error', 'pending confirmation']) {
+  for (const scenario of ['last slot', 'lost reply at capacity', 'unknown status', 'ordinary error', 'pending confirmation']) {
     const response = Promise.withResolvers();
     let checks = 0;
     const screen = view('app/(auth)/sign-in.tsx', { platform: 'web', params: { mode: 'sign-up' },
@@ -1739,16 +1739,21 @@ test('a rejected signup uses a fresh capacity check while a successful signup ke
     const submission = screen.actions.get('Create account').onPress();
     if (scenario === 'pending confirmation') response.resolve({ status: 'confirmation-required' });
     else if (scenario === 'ordinary error') response.reject(new Error('provider details must stay private'));
+    else if (scenario === 'lost reply at capacity') response.reject(Object.assign(
+      new AuthActionError('Couldn’t confirm the email request. Check your inbox and spam before trying again.', false, true),
+      { retryAt: Date.now() + 60_000 },
+    ));
     else response.reject(new AuthActionError('Could not create your account. Try again.', false, true));
     await submission;
     const markup = screen.render();
     assert.doesNotMatch(markup, /provider details|already registered|already exists/);
     if (scenario === 'last slot') assert.match(markup, /New accounts are paused/);
+    else if (scenario === 'lost reply at capacity') assert.match(markup, /New accounts are paused.*Check your inbox and spam/);
     else if (scenario === 'pending confirmation') {
       assert.match(markup, /Check your inbox/);
       assert.ok(screen.actions.has('Resend confirmation email'));
     } else assert.match(markup, /Could not create your account/);
-    assert.equal(checks, scenario === 'last slot' || scenario === 'unknown status' ? 2 : 1);
+    assert.equal(checks, ['last slot', 'lost reply at capacity', 'unknown status'].includes(scenario) ? 2 : 1);
   }
 });
 
@@ -2066,6 +2071,7 @@ test('an expired signup link can be resent by email with its family invitation i
   const emailCooldown = {
     seconds: 0,
     canResend: () => emailCooldown.seconds === 0,
+    clear: () => { emailCooldown.seconds = 0; },
     start: () => { emailCooldown.seconds = 60; },
   };
   const screen = view('app/(auth)/auth/callback.tsx', {

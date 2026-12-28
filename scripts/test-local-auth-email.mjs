@@ -31,6 +31,7 @@ const expected = {
   RESET: [['recovery', 'password_changed_notification'], ['recovery', 'password_changed_notification'], ['recovery', 'recovery']],
   CONFIRM_RESEND: [['confirmation', 'confirmation']],
   THROTTLE: [['confirmation', 'recovery']],
+  LOST_RESPONSE: [['confirmation', 'recovery'], ['confirmation', 'confirmation']],
   MFA: [['confirmation', 'mfa_factor_unenrolled_notification', 'mfa_factor_enrolled_notification', 'mfa_factor_unenrolled_notification']],
   INVITATION: [['invite', 'recovery', 'password_changed_notification']],
   EMAIL_CHANGE: Array.from({ length: 2 }, () => [

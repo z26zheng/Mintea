@@ -467,8 +467,8 @@ function emailSendMarker(flow: EmailLinkFlow, attempt: string, email: string) {
     JSON.stringify(['mintea-email-send-v1', flow, attempt, normalizeEmail(email)]));
 }
 
-function resetReceipt(marker: string | null, confirmed: boolean) {
-  return marker && JSON.stringify({ marker, confirmed, retryAt: Date.now() + CONFIRMATION_RESEND_DELAY_MS });
+function emailSendReceipt(marker: string | null, confirmed: boolean, retryAt = Date.now() + CONFIRMATION_RESEND_DELAY_MS) {
+  return marker && JSON.stringify({ marker, confirmed, retryAt });
 }
 
 async function issuedEmailAttempt(entries: AuthStorageEntry[], flow: EmailLinkFlow, email: string,
@@ -478,29 +478,30 @@ async function issuedEmailAttempt(entries: AuthStorageEntry[], flow: EmailLinkFl
   const verifier = saved.get(NATIVE_VERIFIER_KEY);
   const sent = saved.get(EMAIL_LINK_SENT_KEY);
   const returnKey = Platform.OS === 'web' ? WEB_EXCHANGE_KEY : NATIVE_OAUTH_KEY;
-  // A concurrent or ambiguously delivered request may own a verifier without
-  // having a confirmed send. Only a known issued attempt can be restored.
-  if (!record || !verifier || !sent || saved.get(returnKey) !== null) return null;
+  if (!record || !verifier || !sent) return null;
   try {
     const { flow: issuedFlow, attempt, sessionId: login, expiresAt } = JSON.parse(record);
     if (issuedFlow !== flow || typeof attempt !== 'string' || login !== sessionId ||
         !attempt.startsWith(sessionId ? SIGNED_IN_RESET_PREFIX : MAIL_ATTEMPT_PREFIX) ||
         typeof expiresAt !== 'number' || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) return null;
     const tag = await emailSendMarker(flow, attempt, email);
-    if (flow === 'recovery') {
+    const confirmedSignup = flow === 'signup' && sent === tag;
+    if (!confirmedSignup) {
       const receipt = JSON.parse(sent);
       if (receipt?.marker !== tag) return null;
       // GoTrue can replace the pending challenge even when it rejects a
-      // duplicate recovery request. Protect the original across tabs and
-      // restarts, including while the first response is still in flight.
+      // duplicate recovery request. A confirmation with an uncertain outcome
+      // also needs its verifier preserved while the reader checks their inbox.
       const now = Date.now();
       if (Number.isFinite(receipt.retryAt) && receipt.retryAt > now && receipt.retryAt <= now + CONFIRMATION_RESEND_DELAY_MS) {
-        throw new AuthActionError('A reset link was requested recently. Check your inbox and spam folder before trying again.',
+        const recent = flow === 'recovery' ? 'A reset link was requested recently.' : 'A confirmation link was requested recently.';
+        throw new AuthActionError(`${recent} Check your inbox and spam folder before trying again.`,
           false, false, 'email-cooldown', receipt.retryAt);
       }
-      if (receipt.confirmed !== true) return null;
-    } else if (sent !== tag) return null;
-    if (saved.get(EMAIL_RETRY_KEY)) return null;
+      if (flow === 'signup' || receipt.confirmed !== true) return null;
+    }
+    // Only a known issued attempt with no competing return can be restored.
+    if (saved.get(returnKey) !== null || saved.get(EMAIL_RETRY_KEY)) return null;
     const task = await taskStorage.then(readTaskStorage);
     return {
       attempt,
@@ -584,13 +585,21 @@ async function requestConfirmation(email: string, password: string | null, invit
   const retireReturn: AuthStorageEntry[] = web ? [[returnKey, null]] : [];
   let reserved = false;
   let published: string | undefined;
+  let pendingReceipt: string | null = null;
+  let pendingRetryAt = 0;
   let committed = false;
   let verifiedBeforeSend = false;
   let restoreRejectedRequest: (() => Promise<void>) | undefined;
   let retry: string | null = null;
+  function unconfirmed(checkRegistration = false) {
+    const message = 'Couldn’t confirm the email request. Check your inbox and spam before trying again.';
+    return pendingRetryAt > Date.now()
+      ? new AuthActionError(message, false, checkRegistration, 'email-cooldown', pendingRetryAt)
+      : new AuthActionError(message, false, checkRegistration);
+  }
   const publishedAttempt = (): AuthStorageEntry[] => [[EMAIL_LINK_KEY, emailRecord], [NATIVE_VERIFIER_KEY, published ?? null],
     ...(web ? reservation : [[returnKey, null]] as const)];
-  const matches = (): AuthStorageEntry[] => [...publishedAttempt(), [EMAIL_LINK_SENT_KEY, null]];
+  const matches = (): AuthStorageEntry[] => [...publishedAttempt(), [EMAIL_LINK_SENT_KEY, pendingReceipt]];
   async function send() {
     const expected = await Promise.all(keys.map(async (key) => [key, await sessionStorage.getItem(key)] as const));
     const previous = await issuedEmailAttempt(expected, 'signup', email);
@@ -625,26 +634,36 @@ async function requestConfirmation(email: string, password: string | null, invit
     let emailThrottled = false;
     async function verifyBeforeSend() {
       // The SDK derives the PKCE challenge after storing its verifier.
-      if (!published || !await sessionStorage.updateIfCurrent(authSessionKey, vacant, [], matches()).catch(() => false) || !current()) {
+      const retryAt = Date.now() + CONFIRMATION_RESEND_DELAY_MS;
+      const receipt = emailSendReceipt(sent, false, retryAt);
+      const ready = published && await sessionStorage.updateIfCurrent(authSessionKey, vacant,
+        [[EMAIL_LINK_SENT_KEY, receipt]], matches()).catch(() => false);
+      if (ready) pendingReceipt = receipt;
+      if (!ready || !current()) {
         superseded = true;
+        await restoreRejectedRequest?.();
         throw changed();
       }
+      pendingRetryAt = retryAt;
       verifiedBeforeSend = true;
     }
     return withWebOAuthClient(null, async (auth): Promise<SignUpResult> => {
       const message = password === null ? 'Could not send the confirmation link. Try again.' : 'Could not create your account. Try again.';
-      const { data, error: sdkError } = password === null
-        ? await auth.resend({ type: 'signup', email, options: { emailRedirectTo: redirectTo } })
-        : await auth.signUp({ email, password, options: { emailRedirectTo: redirectTo, data: { timezone: getDeviceTimeZone() } } });
+      const { data, error: sdkError } = await (password === null
+        ? auth.resend({ type: 'signup', email, options: { emailRedirectTo: redirectTo } })
+        : auth.signUp({ email, password, options: { emailRedirectTo: redirectTo, data: { timezone: getDeviceTimeZone() } } }))
+        .catch((error: unknown) => { throw verifiedBeforeSend ? unconfirmed() : error; });
       if (superseded) throw changed();
       const error: EmailRequestError | null = emailThrottled ? { status: 429, message: EMAIL_REQUEST_THROTTLED } : sdkError;
       if (error) {
         const existing = password !== null && error.code === 'user_already_exists' && !emailRequestThrottled(error);
         // An ambiguous or abandoned request may already have sent its email.
-        if (emailRequestRejected(error) || existing) await restoreRejectedRequest?.();
+        const rejected = emailRequestRejected(error) || existing;
+        if (rejected) await restoreRejectedRequest?.();
         // Keep signup indistinguishable for existing and newly invited users.
         if (existing) return { status: 'confirmation-required' };
-        throw accountEmailError(error, message, password !== null);
+        const failure = accountEmailError(error, message, password !== null);
+        throw !rejected && verifiedBeforeSend ? unconfirmed(failure.checkRegistration) : failure;
       }
       if (data.session) {
         const next = data.session;
@@ -672,7 +691,7 @@ async function requestConfirmation(email: string, password: string | null, invit
       if (committed) return { status: 'signed-in' } as const;
       stop();
       if (signal?.aborted) throw changed();
-      throw new AuthActionError('Couldn’t confirm the email request. Check your inbox and spam before trying again.');
+      throw unconfirmed();
     }
     return result;
   } finally {
@@ -2577,7 +2596,14 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       const sameContext = () => callbackEpoch.current === expectedCallback && boundary.snapshot().scope === dataScope;
       const isCurrent = () => !controller.signal.aborted && sameContext();
       const sameLogin = (raw: string | null) => sameContext() && matchesStoredSession(raw, session);
-      const matches = (raw: string | null) => !controller.signal.aborted && sameLogin(raw);
+      function matches(raw: string | null) {
+        if (controller.signal.aborted || !sameLogin(raw)) return false;
+        if (!session) return true;
+        if (!raw) return false;
+        // A confirmed address can change without rotating the login.
+        const stored = JSON.parse(raw) as Session;
+        return typeof stored.user.email === 'string' && normalizeEmail(stored.user.email) === normalizeEmail(session.user.email ?? '');
+      }
       let verifiedBeforeSend = false;
       let restoreRejectedRequest: (() => Promise<void>) | undefined;
       let finishRetry: (() => Promise<void>) | undefined;
@@ -2627,7 +2653,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         let emailThrottled = false;
         const { error: sdkError } = await withWebOAuthClient(null, (auth) => auth.resetPasswordForEmail(address, { redirectTo }),
           (verifier) => runAuthCommand(async () => {
-            pendingReceipt = resetReceipt(sent, false);
+            pendingReceipt = emailSendReceipt(sent, false);
             const updates = [[returnKey, null], [NATIVE_VERIFIER_KEY, null], [EMAIL_LINK_SENT_KEY, pendingReceipt], [EMAIL_LINK_KEY, emailRecord],
               [INTENT_KEY, inviteRecord], [EMAIL_RETRY_KEY, retry], [NATIVE_VERIFIER_KEY, verifier]] as const;
             if (!isCurrent() || !await sessionStorage.updateIfCurrent(authSessionKey, matches, updates, expected)) throw changed();
@@ -2661,7 +2687,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         await verifyReader();
         if (published && authSessionKey) {
           await sessionStorage.updateIfCurrent(authSessionKey, matches,
-            [[EMAIL_LINK_SENT_KEY, resetReceipt(sent, true)], [EMAIL_RETRY_KEY, null]], publishedAttempt()).catch(() => {});
+            [[EMAIL_LINK_SENT_KEY, emailSendReceipt(sent, true)], [EMAIL_RETRY_KEY, null]], publishedAttempt()).catch(() => {});
         }
         return true;
       }

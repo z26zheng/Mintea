@@ -10,27 +10,37 @@ import { SettingsDisclosure, type SettingsPanelProps } from './SettingsLinks';
 import { settingsTopics } from './settingsCatalog';
 import { settingsAuthMailKey } from './settingsMutations';
 
-// Only a successful request can restore the inbox prompt for this sign-in.
-const sentDeadlines = new WeakMap<object, number>();
+// Only a successful request can restore the inbox prompt for this sign-in address.
+type ResetReceipt = { address: string; deadline?: number };
+const sentReceipts = new WeakMap<object, ResetReceipt>();
 
 export function PasswordSettings(props: SettingsPanelProps) {
-  const { sessionScope } = useAuth();
-  const [panel, setPanel] = useState(() => ({ scope: sessionScope, revision: 0 }));
-  if (panel.scope !== sessionScope) {
-    setPanel({ scope: sessionScope, revision: panel.revision + 1 });
+  const { session, sessionScope } = useAuth();
+  const email = session?.user.email?.trim() ?? '';
+  const address = email.toLowerCase();
+  const [panel, setPanel] = useState(() => ({ scope: sessionScope, address, revision: 0 }));
+  if (panel.scope !== sessionScope || panel.address !== address) {
+    setPanel({ scope: sessionScope, address, revision: panel.revision + 1 });
     return null;
   }
-  return <PasswordSettingsPanel key={panel.revision} {...props} />;
+  return <PasswordSettingsPanel key={panel.revision} {...props} email={email} />;
 }
 
-function PasswordSettingsPanel({ topic, onTopic, targetRef }: SettingsPanelProps) {
+function PasswordSettingsPanel({ topic, onTopic, targetRef, email }: SettingsPanelProps & { email: string }) {
   const { session, sessionScope, requestPasswordReset } = useAuth();
   const busy = useIsMutating({ mutationKey: ['settings'] }) > 0;
   const sending = useRef(false);
-  const lastDeadline = sentDeadlines.get(sessionScope);
+  const [receipt] = useState(() => {
+    const address = email.toLowerCase();
+    const saved = sentReceipts.get(sessionScope);
+    if (saved?.address === address) return saved;
+    const next: ResetReceipt = { address };
+    sentReceipts.set(sessionScope, next);
+    return next;
+  });
+  const lastDeadline = receipt.deadline;
   const cooldown = useEmailCooldown(lastDeadline, 'password-reset');
   const user = session?.user;
-  const email = user?.email?.trim() ?? '';
   const metadata = user?.app_metadata;
   const methods = new Set([
     ...(Array.isArray(metadata?.providers) ? metadata.providers : []),
@@ -55,9 +65,9 @@ function PasswordSettingsPanel({ topic, onTopic, targetRef }: SettingsPanelProps
       // No user-supplied recipient, query parameter or mutation payload.
       await requestPasswordReset(email);
     },
-    onSuccess: () => { sentDeadlines.set(sessionScope, cooldown.start()); },
+    onSuccess: () => { receipt.deadline = cooldown.start(); },
     onError: (error) => {
-      sentDeadlines.delete(sessionScope);
+      delete receipt.deadline;
       cooldown.applyThrottle(error);
     },
     onSettled: () => { sending.current = false; },

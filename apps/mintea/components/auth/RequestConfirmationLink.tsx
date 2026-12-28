@@ -102,7 +102,12 @@ export function RequestConfirmationLink({ linkError, initialEmail = '', nativeHo
         ref={input}
         label="Email address"
         value={email}
-        onChangeText={(value) => { setEmail(value); setError(null); setSent(false); }}
+        onChangeText={(value) => {
+          if (value.trim().toLowerCase() !== email.trim().toLowerCase()) cooldown.clear();
+          setEmail(value);
+          setError(null);
+          setSent(false);
+        }}
         onBlur={() => { if (email) setTouched(true); }}
         autoCapitalize="none"
         autoCorrect={false}

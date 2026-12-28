@@ -21,6 +21,7 @@ function load(path, modules) {
 function screenFixture() {
   let slots = [];
   let cursor = 0;
+  let childKey;
   const react = {
     useState(initial) {
       const state = slots;
@@ -33,7 +34,7 @@ function screenFixture() {
     useCallback: callback => callback,
     useSyncExternalStore: (_subscribe, read) => read(),
   };
-  const node = (type, props) => ({ type, props });
+  const node = (type, props, key) => ({ type, props, key });
   class AuthActionError extends Error {
     retryHint = 'email-cooldown';
   }
@@ -50,7 +51,13 @@ function screenFixture() {
   function render(component) {
     cursor = 0;
     let tree = component();
-    if (typeof tree.type === 'function') tree = tree.type(tree.props);
+    if (typeof tree?.type === 'function') {
+      if (tree.key !== childKey) {
+        slots.splice(cursor);
+        childKey = tree.key;
+      }
+      tree = tree.type(tree.props);
+    }
     const nodes = [];
     function visit(value) {
       if (typeof value === 'function') visit(value(() => {}));
@@ -88,6 +95,8 @@ test('a rejected confirmation blocks both submit paths after a remount and does 
   fixture.reopen();
   const reopened = show();
   assert.equal(reopened('AuthButton').disabled, true);
+  reopened('Field').onChangeText('other@example.test');
+  assert.equal(show()('AuthButton').disabled, true);
   await reopened('AuthButton').onPress();
   await reopened('Field').onSubmitEditing();
   assert.equal(requests, 1);
@@ -97,20 +106,28 @@ test('a rejected confirmation blocks both submit paths after a remount and does 
   await show()('AuthButton').onPress();
   assert.equal(requests, 2);
   assert.equal(show()('AuthFrame').title, 'Check your inbox');
+  show()('Field').onChangeText(' OTHER@EXAMPLE.TEST ');
+  assert.equal(show()('AuthButton').disabled, true);
+  show()('Field').onChangeText('reader@example.test');
+  assert.equal(show()('AuthButton').disabled, false);
 });
 
-test('reopening Password Settings preserves a throttle without restoring the inbox prompt', async t => {
+test('Password Settings preserves provider throttles and keeps successful reset prompts with their address', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_000 });
   const fixture = screenFixture();
   const sessionScope = {};
   let error = null;
   let pending;
-  let requests = 0;
+  let email = 'reader@example.test';
+  const recipients = [];
   const { PasswordSettings } = load('settings/PasswordSettings.tsx', {
     ...fixture.modules,
     '../../lib/auth': { ...fixture.auth, useAuth: () => ({
-      session: { user: { email: 'reader@example.test' } }, sessionScope,
-      requestPasswordReset: async () => { requests++; throw new fixture.auth.AuthActionError(fixture.message); },
+      session: { user: { email } }, sessionScope,
+      requestPasswordReset: async (recipient) => {
+        recipients.push(recipient);
+        if (recipients.length === 1) throw new fixture.auth.AuthActionError(fixture.message);
+      },
     }) },
     '../auth/useEmailCooldown': { useEmailCooldown: fixture.useEmailCooldown },
     './SettingsLinks': { SettingsDisclosure: 'SettingsDisclosure' },
@@ -135,7 +152,7 @@ test('reopening Password Settings preserves a throttle without restoring the inb
   send(show()).onPress();
   await pending;
   assert.equal(show()('ErrorNotice').message, fixture.message);
-  assert.equal(requests, 1);
+  assert.equal(recipients.length, 1);
 
   fixture.reopen();
   error = null;
@@ -143,12 +160,26 @@ test('reopening Password Settings preserves a throttle without restoring the inb
   assert.equal(send(reopened).disabled, true);
   assert.equal(reopened('ErrorNotice').message, fixture.message);
   send(reopened).onPress();
-  assert.equal(requests, 1);
+  assert.equal(recipients.length, 1);
   t.mock.timers.tick(authFlow.CONFIRMATION_RESEND_DELAY_MS);
   fixture.reopen();
   assert.equal(send(show()).label, 'Email me a reset link');
   assert.equal(show()('ErrorNotice'), undefined);
-  assert.equal(requests, 1);
+  assert.equal(recipients.length, 1);
+
+  send(show()).onPress();
+  await pending;
+  assert.ok(show()('Text', ({ children }) => /Reset link requested/.test(children)));
+  assert.equal(send(show()).disabled, true);
+  email = 'changed@example.test';
+  show();
+  assert.equal(show()('Text', ({ children }) => /Reset link requested/.test(children)), undefined);
+  assert.equal(send(show()).label, 'Email me a reset link');
+  assert.equal(send(show()).disabled, false);
+  send(show()).onPress();
+  await pending;
+  assert.deepEqual(recipients, ['reader@example.test', 'reader@example.test', 'changed@example.test']);
+  assert.ok(show()('Text', ({ children }) => /Reset link requested/.test(children)));
 });
 
 test('a throttled password reset never announces a send and blocks the form keyboard', async t => {

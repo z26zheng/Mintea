@@ -433,7 +433,8 @@ export default function SignIn() {
         // The Auth response can hide a capacity rejection. Recheck only on a
         // generic rejection, without involving an email or other form data.
         const available = caught instanceof AuthActionError && caught.checkRegistration ? await checkRegistration() : null;
-        if (activeAction.current === action && available !== false) {
+        const wasPossiblySent = caught instanceof AuthActionError && caught.retryAt !== undefined;
+        if (activeAction.current === action && (available !== false || wasPossiblySent)) {
           setError(caught instanceof AuthActionError ? caught.message : 'Could not create your account. Try again.');
         }
       } else setError(caught instanceof Error ? caught.message : 'Could not continue. Try again.');
@@ -573,7 +574,7 @@ export default function SignIn() {
           ? 'Mintea is free. If you already have an account, sign in to continue with your family invitation.'
           : openingWebSignup ? 'Mintea is free. If you already have an account, you can sign in now.'
           : 'Mintea is free. Check back for space in the pilot.'}>
-        {linkError ? <AuthNotice error>{linkError}</AuthNotice> : null}
+        {error || linkError ? <AuthNotice error>{error || linkError}</AuthNotice> : null}
         <AuthButton label="Sign in" narrowWebForm={narrow} onPress={() => openForm('sign-in')} />
         {!openingWebSignup ? <>
           <AuthButton label="Check availability" secondary narrowWebForm={narrow} onPress={() => {
@@ -656,7 +657,10 @@ export default function SignIn() {
         value={email}
         onPressIn={() => { focusAfterPasswordCancel.current = false; }}
         onChangeText={(value) => {
-          if (value.trim().toLowerCase() !== email.trim().toLowerCase()) webPasswordForm.current = {};
+          if (value.trim().toLowerCase() !== email.trim().toLowerCase()) {
+            webPasswordForm.current = {};
+            clearCooldown();
+          }
           setEmail(value);
           setError(null);
         }}

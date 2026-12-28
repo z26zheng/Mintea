@@ -258,6 +258,10 @@ fixture’s SMTP minimum interval to one second or less. Run the same command wi
 `MINTEA_LOCAL_AUTH_CONFIRM_RESEND=1`. The check requests a replacement
 email, redeems the fresh link from separate client storage and verifies
 that the family invitation survives. Never print the verification links.
+For a lost reply, use `MINTEA_LOCAL_AUTH_LOST_RESPONSE=1` with the same
+short interval and the signed-out reset redirect allowed. The harness
+substitutes an HTTP 502 after Auth accepts the POST. It checks that a
+retry from a reopened page preserves the first delivered link.
 Use `MINTEA_LOCAL_AUTH_THROTTLE=1` in a separate fixture with a 60-second
 SMTP interval, confirmation required and the signed-in reset redirect
 allowed. Verify both original links after an early resend and a reload.
