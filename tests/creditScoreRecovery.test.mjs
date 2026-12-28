@@ -8,6 +8,7 @@ import * as creditAccess from '../apps/mintea/lib/creditAccess.ts';
 import * as journalDomain from '../packages/core/src/domain/creditJournal.ts';
 import { tryToIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
 import { createCreditDraft } from '../apps/mintea/components/credit/creditDraft.ts';
+import { mountPlanner } from './support/cardActivityPlanner.mjs';
 
 const original = { id: 'score-1', revision: 1, score: 700, asOf: '2026-12-01', bureau: 'Experian', model: 'FICO_SCORE_8' };
 const initial = { userId: 'reader', today: '2026-12-24', entries: [original], reviewed: {}, reviewRevisions: {} };
@@ -1109,7 +1110,7 @@ async function creditRoute({ platform = 'ios', timezone, initialRead } = {}) {
       async sharePrivateFile(name, contents, mime, { isCurrent, verifyBeforeHandoff, handoff }) {
         await prepareFileHandoff(async signal => {
           await reader.availability;
-          if (!signal.aborted && isCurrent()) await verifyBeforeHandoff(signal);
+          if (!signal.aborted && isCurrent()) await verifyBeforeHandoff?.(signal);
         }, handoff);
         if (!isCurrent() || handoff.signal.aborted) return false;
         handoff.onHandoff();
@@ -1247,6 +1248,9 @@ async function creditRoute({ platform = 'ios', timezone, initialRead } = {}) {
   render();
   await new Promise(setImmediate);
   return { reader, reads, writes, files, handoffs, focus, scores, find, refresh, render, close, profileOptions, scene: () => scene,
+    calendar: t => mountPlanner(t, {
+      platform, getProps: () => find('CardActivityPlanner'), saveTextFile, watchBrowserFileHandoff: fileHandoff.watchBrowserFileHandoff,
+    }),
     browserBlur: () => browserWindow.dispatchEvent(new Event('blur')),
     pageHide: () => browserWindow.dispatchEvent(new Event('pagehide')),
     routeBlur: () => routeEvents.dispatchEvent(new Event('blur')),
@@ -1322,6 +1326,102 @@ test('Credit checks the live device lock and retires handoffs on page exit befor
   web.pageHide();
   assert.equal(visible(), false);
 });
+
+test('web Credit supports keyboard calendar controls, downloads generic events and retires a download after access loss', async t => {
+  const route = await creditRoute({ platform: 'web', timezone: 'Not/A_Zone' });
+  t.after(route.close);
+  route.reader.profileError = true;
+  const planner = route.calendar(t);
+  const open = 'Plan free reminders', download = 'Download reminders';
+  assert.equal(planner.button(open).expanded, false);
+  await planner.press(open);
+  assert.equal(planner.button('Close planner').expanded, true);
+  assert.deepEqual(planner.focus.at(-1), ['Choose your check-ins', 'focus']);
+  assert.ok(planner.match(props => props.accessibilityRole === 'header' && props.children === 'Choose your check-ins'));
+  assert.deepEqual(planner.radios().map(choice => choice.tabIndex), [-1, 0, -1, -1]);
+  assert.equal(planner.frequencyKey('ArrowLeft'), true);
+  assert.deepEqual(planner.focus.at(-1), ['Monthly', 'focus']);
+  assert.equal(planner.radios().find(choice => choice.accessibilityState.checked).accessibilityLabel, 'Monthly');
+  assert.deepEqual(planner.radios().map(choice => choice.tabIndex), [0, -1, -1, -1]);
+
+  planner.field().onChange('2028-01-24');
+  assert.match(planner.field().error, /after today/);
+  assert.equal(planner.button(download).disabled, true);
+  planner.field().onChange('2028-01-31');
+  await planner.press(download);
+  assert.equal(route.files.length, 1);
+  assert.equal(route.files[0].name, 'mintea-personal-check-ins.ics');
+  assert.match(route.files[0].blob.type, /^text\/calendar/);
+  const content = await route.files[0].blob.text();
+  assert.equal(content.match(/SUMMARY:Personal check-in/g).length, 12);
+  assert.match(content, /DTSTART;VALUE=DATE:20280229/);
+  assert.doesNotMatch(content, /score|bill|issuer|charge|payment|VALARM/i);
+  assert.match(planner.status().children, /Download started/);
+  assert.equal(planner.status()['aria-live'], 'polite');
+
+  planner.escape();
+  assert.equal(planner.button(open).expanded, false);
+  assert.deepEqual(planner.focus.at(-1), [open, 'focus']);
+  await planner.press(open);
+  const waiting = Promise.withResolvers();
+  route.reader.waitForFileLock = () => waiting.promise;
+  await planner.press(download);
+  assert.equal(planner.button(download).disabled, true);
+  route.reader.current = false;
+  assert.equal(planner.button(download), undefined);
+  waiting.resolve();
+  await new Promise(setImmediate);
+  assert.equal(route.files.length, 1);
+  assert.deepEqual(route.reads, []);
+  assert.deepEqual(route.writes, []);
+});
+
+for (const platform of ['ios', 'android']) {
+  test(platform + ' Credit shares generic events, announces a late chooser error and cancels a stale retry', async t => {
+    const route = await creditRoute({ platform, timezone: 'Not/A_Zone' });
+    t.after(route.close);
+    const planner = route.calendar(t);
+    const share = 'Save or share reminders';
+    await planner.press('Plan free reminders');
+    assert.equal(planner.button('Close planner').expanded, true);
+    assert.deepEqual(planner.focus.at(-1), ['Choose your check-ins', 'focus']);
+    assert.equal(planner.radios().find(choice => choice.accessibilityState.checked).accessibilityLabel, 'Every 3 months');
+    const chooser = Promise.withResolvers();
+    route.reader.openShare = () => chooser.promise;
+    await planner.press(share);
+    assert.equal(route.files.length, 1);
+    assert.equal(route.files[0].name, 'mintea-personal-check-ins.ics');
+    assert.equal(route.files[0].mime, 'text/calendar');
+    assert.equal(route.files[0].contents.match(/SUMMARY:Personal check-in/g).length, 4);
+    assert.equal(planner.status().children, '');
+    route.reader.appState = 'background';
+    planner.appState('background');
+    assert.equal(planner.button(share), undefined);
+    route.reader.appState = 'active';
+    planner.appState('active');
+    route.reader.resume++;
+    assert.equal(planner.button(share).disabled, true);
+    chooser.reject(new Error('Fictional chooser error'));
+    await new Promise(setImmediate);
+    assert.match(planner.status().children, /Couldn’t share the calendar file/);
+    assert.equal(planner.status().accessibilityLiveRegion, 'polite');
+    assert.deepEqual(planner.announcements, platform === 'ios'
+      ? [{ message: planner.status().children, options: { queue: true } }]
+      : []);
+    assert.equal(planner.button(share).disabled, false);
+
+    const preparing = Promise.withResolvers();
+    route.reader.availability = preparing.promise;
+    await planner.press(share);
+    route.reader.current = false;
+    assert.equal(planner.button(share), undefined);
+    preparing.resolve();
+    await new Promise(setImmediate);
+    assert.equal(route.files.length, 1);
+    assert.deepEqual(route.reads, []);
+    assert.deepEqual(route.writes, []);
+  });
+}
 
 test('a reporting zone change updates both date limits and keeps the dates the user entered', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-12-24T20:00:00Z') });

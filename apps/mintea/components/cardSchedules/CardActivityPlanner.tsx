@@ -1,6 +1,6 @@
-import { useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { randomUUID } from 'expo-crypto';
-import { AppState, Platform, Text, View } from 'react-native';
+import { AccessibilityInfo, AppState, Platform, Text, View } from 'react-native';
 import {
   addBillDays, cardCadence, cardIntervals, cardReminderDays, formatFullDate, isCardDay, latestCardReminderDay, todayIso,
   type CardInterval,
@@ -65,6 +65,12 @@ export function CardActivityPlanner({ prepareHandoff, draftState }: {
       operation.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (Platform.OS === 'ios' && AppState.currentState === 'active' && feedback) {
+      AccessibilityInfo.announceForAccessibilityWithOptions(feedback, { queue: true });
+    }
+  }, [feedback]);
 
   function updateDraft(next: Partial<CardActivityDraft>) {
     setDraft(previous => ({ ...(previous ?? initialDraft(today)), ...next }));
@@ -158,7 +164,8 @@ export function CardActivityPlanner({ prepareHandoff, draftState }: {
       </View> : null}
       <Button label={Platform.OS === 'web' ? 'Download reminders' : 'Save or share reminders'} loading={busy}
         disabled={!days.length || busy} onPress={() => void save()} />
-      {feedback ? <Text accessibilityLiveRegion="polite" className={detail}>{feedback}</Text> : null}
+      <Text role="status" accessibilityLiveRegion="polite" aria-live="polite" aria-atomic
+        className={feedback ? detail : undefined}>{feedback}</Text>
     </View> : null}
     <Button ref={focus.target('trigger')} label={expanded ? 'Close planner' : 'Plan free reminders'} variant={expanded ? 'ghost' : 'secondary'}
       expanded={expanded} disabled={busy} onPress={toggle} />

@@ -76,7 +76,7 @@ Sign in and open **Credit center** from the sidebar, **More** on a phone, **Acco
 
 The [journal rules](../packages/core/src/domain/creditJournal.ts) and [database checks](../supabase/migrations/20261222120000_private_credit_journal.sql) allow up to 600 manual entries. Each bureau, model and date can have one score. On a conflicting edit, refresh before deciding which entry to keep. Review dates come from your own checklist. The public Credit center keeps manual entries and links to official resources. It does not retrieve real reports, provide credit scores, send credit alerts or determine lending eligibility. [Review date rules](../supabase/migrations/20261224110000_credit_review_dates.sql)
 
-While Credit center is open, **Today** follows your reporting time zone.
+For saved scores and report reviews, **Today** follows your reporting time zone.
 Mintea checks for time-zone changes when the workspace returns to the
 foreground or reconnects and periodically while it stays open. If the
 reporting day changes, Mintea checks the new date with the server and keeps
@@ -121,6 +121,31 @@ The estimate uses the balance and limit you see. Interest, new charges and
 the balance your issuer reports can differ. Check your statement before
 making a payment. Mintea sends no money and makes no score prediction.
 Closing the calculator or leaving the screen clears the entries.
+
+## Plan card check-ins
+
+In **Credit center**, open **Card check-ins** and choose **Plan free
+reminders**. Use a check-in to review a rarely used card, verify issuer autopay
+or revisit a purchase you already planned. Planning is free. Mintea makes no
+charges or payments and needs no payment card or linked bank.
+
+1. Pick a first reminder after today on your device. Choose monthly, every
+   three months, every six months or yearly. Review a year of dates starting
+   with the first reminder. If a month is too short, the event falls on its last day and later
+   dates return to the original day when possible.
+2. Choose **Download reminders** on the web or **Save or share reminders** on
+   iOS and Android. If you dismiss the chooser, you can reopen it using the
+   same preview. If your phone saves the file but cannot import it, open
+   `mintea-personal-check-ins.ics` in your calendar on a computer.
+3. Import the file once. Each event is an all-day **Personal check-in** with
+   a date and generic title. The file contains no card details, amounts,
+   scores or built-in alerts. Choose alerts in your calendar.
+
+Check who can see the destination before importing. An online calendar may
+sync the dates and titles to its provider. Your calendar provider controls
+who can see the events, where they are stored and how alerts are sent.
+Changes you make in Mintea leave imported copies alone. Use your
+calendar to edit or remove earlier events if your plan changes.
 
 ## Plan the next review
 

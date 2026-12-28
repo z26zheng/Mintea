@@ -1,103 +1,9 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { setImmediate as nextTurn } from 'node:timers/promises';
-import ts from 'typescript';
-import * as calendar from '../packages/core/src/domain/cardCalendar.ts';
-import { addBillDays } from '../packages/core/src/domain/recurring.ts';
-import * as ics from '../apps/mintea/lib/creditCheckInCalendar.ts';
 import { shareOptions } from '../apps/mintea/lib/filePolicy.ts';
-
-const path = new URL('../apps/mintea/components/cardSchedules/CardActivityPlanner.tsx', import.meta.url);
-const { outputText } = ts.transpileModule(readFileSync(path, 'utf8'), { fileName: path.pathname, compilerOptions: {
-  module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX,
-} });
-const load = new Function('require', 'exports', outputText);
-
-function calendarDraft() {
-  const state = [null];
-  state.push(update => { state[0] = typeof update === 'function' ? update(state[0]) : update; });
-  return state;
-}
-
-// Exercise planner state with no app mounts, network services or OS chooser.
-function mountPlanner(t, { platform, draftState, prepareHandoff, today, saveTextFile }) {
-  const props = { draftState, prepareHandoff };
-  const hooks = [];
-  const effects = [];
-  const listeners = new Set();
-  let index = 0;
-  function useLayoutEffect(effect, deps) {
-    const slot = index++;
-    if (hooks[slot]?.deps.every((previous, i) => Object.is(previous, deps[i]))) return;
-    effects.push(() => { hooks[slot] = { deps, cleanup: effect() }; });
-  }
-  const elements = new Proxy({}, { get: (_, name) => name });
-  const node = (type, props) => ({ type, props });
-  const modules = {
-    react: {
-      useLayoutEffect,
-      useRef: current => hooks[index++] ??= { current },
-      useState(initial) {
-        const slot = hooks[index++] ??= { value: typeof initial === 'function' ? initial() : initial };
-        return [slot.value, update => { slot.value = typeof update === 'function' ? update(slot.value) : update; }];
-      },
-    },
-    'react/jsx-runtime': { jsx: node, jsxs: node },
-    'expo-crypto': { randomUUID },
-    'react-native': {
-      Platform: { OS: platform }, Text: 'Text', View: 'View', AppState: {
-        addEventListener(event, listener) {
-          assert.equal(event, 'change');
-          listeners.add(listener);
-          return { remove: () => listeners.delete(listener) };
-        },
-      },
-    },
-    '@mintea/core': { ...calendar, addBillDays, todayIso: today ?? (() => '2028-01-24'), formatFullDate: day => day },
-    '../../lib/creditCheckInCalendar': ics,
-    '../../lib/fileHandoff': { watchBrowserFileHandoff() {} },
-    '../../lib/saveFile': { saveTextFile },
-    '../../lib/useInlineFocus': { inlineEscape: () => ({}), useInlineFocus: () => ({ target() {}, request() {} }) },
-    '../credit/CreditParts': elements, '../DateInput': elements, '../ui': elements,
-  };
-  const exports = {};
-  load(name => {
-    assert.ok(Object.hasOwn(modules, name), 'Unexpected dependency ' + name);
-    return modules[name];
-  }, exports);
-  function nodes() {
-    index = 0;
-    const tree = exports.CardActivityPlanner(props);
-    for (const effect of effects.splice(0)) effect();
-    const visible = [];
-    function visit(child) {
-      if (Array.isArray(child)) child.forEach(visit);
-      else if (child?.props) { visible.push(child); visit(child.props.children); }
-    }
-    visit(tree);
-    return visible;
-  }
-  const field = () => nodes().find(node => node.type === 'DateInput')?.props;
-  const button = label => nodes().find(node => node.type === 'Button' && node.props.label === label)?.props;
-  const press = async label => {
-    const target = button(label);
-    assert.ok(target && !target.disabled, 'Expected enabled action ' + label);
-    target.onPress();
-    await nextTurn();
-  };
-  function unmount() {
-    for (const hook of hooks) hook.cleanup?.();
-    hooks.length = 0;
-    assert.equal(listeners.size, 0);
-  }
-  t.after(unmount);
-  return { button, field, press, unmount,
-    appState: value => { for (const listener of [...listeners]) listener(value); },
-    hasText: pattern => nodes().some(node => node.type === 'Text' && typeof node.props.children === 'string' && pattern.test(node.props.children)),
-  };
-}
+import { guideResults, guideTopic } from '../apps/mintea/lib/guideTopics.ts';
+import { calendarDraft, mountPlanner } from './support/cardActivityPlanner.mjs';
 
 const plan = 'Plan free reminders';
 const share = 'Save or share reminders';
@@ -246,4 +152,17 @@ test('a device day change expires the first date before saving', async t => {
   await planner.press('Download reminders');
   assert.equal(attempts, 1);
   assert.ok(planner.hasText(/Download started/));
+});
+
+test('Help explains free check-ins, calendar visibility and how to open the file', () => {
+  const topic = guideTopic('help', 'card-check-ins');
+  for (const query of ['card check-ins', 'card reminders', 'card reminder calendar', 'plan free reminders']) {
+    for (const bankActivity of [false, true]) assert.equal(guideResults('help', query, bankActivity)[0], topic);
+  }
+  const answer = topic.paragraphs.join(' ');
+  assert.match(answer, /Planning is free and Mintea makes no charges or payments/);
+  assert.match(answer, /Import the calendar file once/);
+  assert.match(answer, /online calendar may sync the dates and titles to its provider/);
+  assert.match(answer, /calendar provider controls sharing, storage and alerts after import/);
+  assert.equal(topic.command, 'credit');
 });
