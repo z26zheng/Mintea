@@ -212,12 +212,44 @@ in the output.
   handoffs. It cannot measure all preference changes. Failed and suppressed
   rows reflect the most recent state of each retained delivery. Account
   deletion and cleanup can remove evidence.
-- **Capacity.** Compare the provider’s actual daily and monthly usage with
-  the remaining quota before enabling optional mail. Reserve room for signup,
-  recovery, resends, account changes and Family access first. If the reserve
-  is uncertain, leave optional delivery paused. This report covers Mintea’s
-  optional and Family queues only. Provider handoffs do not prove delivery
-  or include Auth, financial providers or support mail.
+
+### Protect sign-in and recovery capacity
+
+Before turning on optional email or increasing enrollment, compare the
+[verified registration limit](../BANK_COST_RECONCILIATION.md#budget-for-new-households)
+and the private mail report with the provider's team usage at the same time.
+
+1. Read `optional_people_opted_in` for current demand. One person who
+   selects four topics counts once. Anyone can change their mind, so budget
+   for every existing Auth identity, including unconfirmed accounts, plus
+   all unused registration slots. A missing ceiling, an unverified signup
+   limit or an unknown reserve means keep optional sending paused.
+2. Read `optional_first_handoff_ceiling_24h` and
+   `optional_first_handoff_ceiling_31d`. One person can start at most
+   one optional message in 24 hours and 15 in 31 days. Four weeks allow 12
+   and the last three days allow three more. These are conservative bounds
+   on new messages under the current policy. Budget separately for pending
+   responses, retries and in-flight mail.
+3. Subtract actual usage and a funded reserve from each provider limit.
+   Cover signup, resends, recovery, security notices, Family access, other
+   services on the same team and unexpected peaks. A completed password
+   reset can take two messages. An address change can take three. Check
+   both the remaining day and the billing cycle. Leave optional email off
+   if either ceiling exceeds the corresponding spare allowance.
+
+[Resend's published limits](https://resend.com/docs/knowledge-base/resend-sending-limits)
+for Free are 100 recipients per UTC day and 3,000 per month. Inbound mail
+handled by Resend also counts. For example, with 60 daily and 1,800 monthly
+slots already used or reserved, 40 daily and 1,200 monthly slots remain.
+At 40 potential readers the bounds are 40 and 600. A 41st reader would
+exceed the daily allowance. Keep sign-in available and pause optional email
+first. These example reserves are illustrative.
+
+The report cannot reserve provider capacity or prove delivery. Recheck
+the actual meters throughout the pilot. Test concurrent dispatch and
+account recovery against the team's separate per-second rate limit.
+Paid overages require explicit billing configuration. Do not count them
+as available capacity without approval and a verified spending limit.
 
 ### Follow a bill reminder
 

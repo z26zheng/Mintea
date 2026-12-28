@@ -10,6 +10,23 @@ with bounds as (
   select statement_timestamp() as observed,
     statement_timestamp() - interval '24 hours' as day_start,
     statement_timestamp() - interval '168 hours' as week_start
+), audience as (
+  -- Count people once across topics. Any existing identity could opt in,
+  -- including an unconfirmed signup. Reserve every unused registration too.
+  -- An unbounded or disconnected signup policy has no usable ceiling.
+  select (select count(distinct user_id) from public.notification_preferences
+            where email_enabled and notification_kind in
+              ('connection-health','budget','family-membership','weekly-review')) as opted_in,
+    (select count(*)::numeric from auth.users) + (
+      select greatest(lifetime_limit - used, 0)
+      from mintea_registration.policy where singleton and activated
+        and lifetime_limit is not null and exists (
+          select 1 from pg_trigger where tgrelid = 'auth.users'::regclass
+            and tgname = 'on_auth_user_created' and tgenabled = 'O'
+            and tgfoid = 'public.handle_new_user()'::regprocedure
+            and tgtype = 5 and tgqual is null and tgnargs = 0 and not tgisinternal
+        )
+    ) as possible
 ), history as (
   -- The previous week is needed to check the first admission of this week.
   -- Include reservations imported at cutover as prior usage only.
@@ -59,6 +76,11 @@ with bounds as (
   where channel = 'email' and updated_at > b.week_start and updated_at <= b.observed
 )
 select jsonb_build_object(
+  'optional_people_opted_in', u.opted_in,
+  -- First handoffs only. Four rolling weeks plus three days allow at
+  -- most 4 * 3 + 3 admissions per identity over the next 31 days.
+  'optional_first_handoff_ceiling_24h', u.possible,
+  'optional_first_handoff_ceiling_31d', u.possible * 15,
   'optional_first_handoffs_24h', m.optional_day,
   'optional_first_handoffs_168h', m.optional_week,
   'access_first_handoffs_168h', m.access_week,
@@ -75,5 +97,6 @@ select jsonb_build_object(
   'optional_limited_rows_168h', a.limited,
   'optional_other_suppressed_rows_168h', a.other
 ) as notification_email_health
-from messages m cross join limits l cross join feedback f cross join access_queue q cross join alerts a;
+from messages m cross join limits l cross join feedback f cross join access_queue q
+  cross join alerts a cross join audience u;
 rollback;

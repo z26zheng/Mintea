@@ -55,10 +55,24 @@ test('the mail health report detects rolling breaches without exporting readers,
       try { await assert.rejects(report(), { code: '42501' }); }
       finally { await db.exec('rollback; reset role'); }
     }
-    await optIn(db);
     const empty = await report();
     assert.equal(empty.oldest_open_access_minutes, null);
     assert.ok(Object.values(empty).every(value => value === null || value === 0));
+    await optIn(db);
+    const inactive = await report();
+    assert.equal(inactive.optional_people_opted_in, 2, 'Four topics per reader count once');
+    assert.equal(inactive.optional_first_handoff_ceiling_24h, null);
+    assert.equal(inactive.optional_first_handoff_ceiling_31d, null);
+    await db.exec('update mintea_registration.policy set activated = true, lifetime_limit = 5, used = 3');
+    assert.equal((await report()).optional_first_handoff_ceiling_24h, null, 'Disabled signup trigger');
+    await db.exec('alter table auth.users enable trigger on_auth_user_created');
+    const bounded = await report();
+    assert.equal(bounded.optional_first_handoff_ceiling_24h, 5, 'Three existing readers and two open slots');
+    assert.equal(bounded.optional_first_handoff_ceiling_31d, 75);
+    await db.query('insert into auth.users (id, email, email_confirmed_at) values ($1,$2,null)',
+      [randomUUID(), 'pending@example.test']);
+    assert.deepEqual(await report(), bounded, 'An unconfirmed signup consumes one previously counted slot');
+    await db.exec('update mintea_registration.policy set lifetime_limit = 0');
     const first = await prepare(db);
     assert.equal(await reserve(db, first, digest(1)), 'ready');
     await db.query("update public.notification_deliveries set attempts = 2 where id = $1", [first]);
@@ -89,6 +103,8 @@ test('the mail health report detects rolling breaches without exporting readers,
       [job.id, member, home, addresses[member], digest(20)]);
     const before = await report();
     assert.deepEqual(before, {
+      optional_people_opted_in: 1, optional_first_handoff_ceiling_24h: 4,
+      optional_first_handoff_ceiling_31d: 60,
       optional_first_handoffs_24h: 2, optional_first_handoffs_168h: 4, access_first_handoffs_168h: 1,
       optional_24h_violations_in_168h: 0, optional_168h_violations_in_168h: 0,
       optional_links_used_from_168h: 1, unconfirmed_over_15m_in_168h: 2,
