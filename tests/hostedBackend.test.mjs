@@ -246,6 +246,9 @@ test('only an owner dispatch on protected main can supply the recovery revision 
   const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
   const deployment = workflow.split('\n  deploy-functions:\n')[1];
   assert.match(deployment, /deployed: \$\{\{ steps\.rollout\.outputs\.deployed \}\}/);
+  for (const name of ['EXPO_PUBLIC_SUPABASE_URL', 'EXPO_PUBLIC_SUPABASE_ANON_KEY']) {
+    assert.ok(deployment.includes(name + ': ${{ secrets.' + name + ' }}'));
+  }
   assert.match(deployment, /id: rollout\s+env:\s+MINTEA_RECOVERY_REVISION: >-\s+\$\{\{ github\.event_name == 'workflow_dispatch' && github\.ref_protected &&\s+github\.actor == github\.repository_owner && github\.triggering_actor == github\.repository_owner &&\s+inputs\.recovery_revision \|\| '' \}\}/);
   assert.match(deployment, /if sh scripts\/check-current-main.sh --report-superseded-push; then\s+node scripts\/deploy-backend.mjs/);
   const web = workflow.split('\n  deploy:\n')[1].split('    runs-on:')[0];
@@ -532,7 +535,13 @@ test('the initial Family rollout rechecks history and main before holding writes
           (failure === 'main moved after hold' && steps.includes('hold writes'))) throw new Error(staleMain);
     };
     await assert.rejects(deployBackend({
-      run, checkMain, env: { GITHUB_SHA: revision, MINTEA_RECOVERY_REVISION: revision },
+      run, checkMain, env: { GITHUB_SHA: revision, MINTEA_RECOVERY_REVISION: revision,
+        EXPO_PUBLIC_SUPABASE_URL: 'https://' + project.projectRef + '.supabase.co',
+        EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture' },
+      request: async url => {
+        assert.equal(url, 'https://' + project.projectRef + '.supabase.co/auth/v1/settings');
+        return Response.json({ disable_signup: true, mailer_autoconfirm: false, external: { email: true, anonymous_users: false } });
+      },
       check: async () => { steps.push('verify pause'); return true; },
       wait: async (ms) => { steps.push(ms); },
     }), { message });

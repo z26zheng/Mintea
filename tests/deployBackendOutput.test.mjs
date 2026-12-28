@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { canonicalVersions } from '../scripts/release/migration-history.mjs';
+import { origin } from '../scripts/verify-production-readiness.mjs';
 import { initial, standard } from './support/hostedHistory.mjs';
 
 const fakeCli = `#!${process.execPath}
@@ -71,7 +72,12 @@ test('the production deployment entry point prints only safe command and provide
     writeFileSync(join(directory, 'supabase'), fakeCli, { mode: 0o700 });
     writeFileSync(join(directory, 'git'), fakeGit, { mode: 0o700 });
     const preload = join(directory, 'fake-provider.mjs');
-    writeFileSync(preload, "globalThis.fetch = async () => { throw new Error('PRIVATE_PROVIDER_RESPONSE'); };\n");
+    writeFileSync(preload, `globalThis.fetch = async url => {
+      if (url === '${origin}/auth/v1/settings' && process.env.DEPLOY_OUTPUT_SCENARIO !== 'signup') {
+        return Response.json({ disable_signup: true, mailer_autoconfirm: false, external: { email: true, anonymous_users: false } });
+      }
+      throw new Error('PRIVATE_PROVIDER_RESPONSE');
+    };\n`);
 
     for (const [scenario, notice] of [
       ['deferred', /Initial upgrade deferred/], ['unpublished', /Unpublished deployment deferred/],
@@ -96,6 +102,7 @@ test('the production deployment entry point prints only safe command and provide
     const cases = [
       ['auth', 'Supabase failed the project link. Check the deployment token and its project access.'],
       ['malformed', 'Supabase returned invalid JSON for a linked database query. Check the CLI and project status.'],
+      ['signup', 'Could not verify the signup pause and existing email access. Check the public client settings and Auth configuration.'],
       ['stale', 'The deployment checkout is no longer the current main revision.'],
       ['git-error', 'Could not verify the current main revision. Check GitHub access before retrying.'],
       ['push', 'Supabase failed the migration push. Check for conflicting database activity before retrying.'],
@@ -110,6 +117,7 @@ test('the production deployment entry point prints only safe command and provide
           env: {
             PATH: directory + ':/usr/bin:/bin', TMPDIR: directory, GITHUB_SHA: 'a'.repeat(40),
             MINTEA_RECOVERY_REVISION: 'a'.repeat(40),
+            EXPO_PUBLIC_SUPABASE_URL: origin, EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture',
             GITHUB_EVENT_NAME: 'push', GITHUB_RUN_ATTEMPT: '1', GITHUB_REF: 'refs/heads/main',
             SUPABASE_ACCESS_TOKEN: 'PRIVATE_ACCESS_TOKEN', DEPLOY_OUTPUT_SCENARIO: scenario,
           },

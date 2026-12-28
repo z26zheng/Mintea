@@ -21,8 +21,15 @@ actual installed version and current operators separately.
   recovery, candidate revision and rollback contacts. Follow the
   [upgrade procedure](RELEASE.md#what-runs-on-main). Stop new Auth users and
   anonymous creation before the cutover. Keep email sign-in and confirmation
-  enabled for existing accounts. Check every returning sign-in provider and
-  unconfirmed-account recovery separately.
+  enabled for existing accounts. In **Supabase → Authentication → Sign In /
+  Providers**, turn off **Allow new users to sign up** only after confirming
+  the project and testing returning access. Do not disable the providers
+  existing customers use. Independently verify anonymous sign-ins are off.
+  Repeat the [existing session, sign-in and recovery checks](ACCOUNT_ELIGIBILITY.md#verification)
+  immediately afterward. A read-only settings check can confirm configuration.
+  Only a controlled returning account can establish actual continuity.
+  A password sign-in and renewal need no new signup or reset request.
+  Test pending confirmations, provider returns, MFA and mail delivery separately.
 - **Database operator** reviews the [hold query](../scripts/release/launch-scope.mjs).
   It reads only settings and returns one Boolean. Verify both registration
   switches off, receipt hold on, no active or future optional sender approval,

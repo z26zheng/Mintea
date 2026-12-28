@@ -1284,7 +1284,9 @@ const allLaunchWorkers = [
   'plaid-link-token', 'plaid-sync', 'property-value', ...addedLaunchWorkers,
 ];
 
+const closedAuth = { disable_signup: true, mailer_autoconfirm: false, external: { email: true, anonymous_users: false } };
 function harness({ populated = true, upgraded = false, fenced = upgraded, published = upgraded, fail, compatible = true,
+  signupReply, publicClient = env,
   hook = true, postgres17 = true, activityCollation = true, agentEnvelope = false, recoveryRevision = revision,
   mainMovesAfter, through, runAttempt = '1', pauseNames = published ? bankCutoverFunctions : legacyFunctions } = {}) {
   const order = [];
@@ -1506,10 +1508,77 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
   const checkMain = () => {
     if (order.includes(mainMovesAfter)) throw new Error('The deployment checkout is no longer the current main revision.');
   };
-  const deployment = { ...env, MINTEA_RECOVERY_REVISION: recoveryRevision, GITHUB_RUN_ATTEMPT: runAttempt };
-  return { order, run: () => deployBackend({ env: deployment, run, check, checkMain, wait: async (ms) => { order.push(ms); } }),
+  const deployment = { ...env, ...publicClient, MINTEA_RECOVERY_REVISION: recoveryRevision, GITHUB_RUN_ATTEMPT: runAttempt };
+  const reads = [];
+  const request = async (url, options) => {
+    const path = url.slice(origin.length);
+    reads.push({ url, options, after: order.at(-1) });
+    const normal = path === '/auth/v1/settings' ? closedAuth : false;
+    return signupReply ? signupReply(path, normal, order.at(-1)) : Response.json(normal);
+  };
+  return { order, reads, run: () => deployBackend({ env: deployment, run, check, checkMain, request, wait: async (ms) => { order.push(ms); } }),
     queryFiles, clean: () => temps.every((dir) => !existsSync(dir)) && queryFiles.every(file => !existsSync(dirname(file))) };
 }
+
+test('a backend rollout verifies the upstream signup pause before making changes and rechecks during cutover', async () => {
+  const auth = '/auth/v1/settings';
+  const now = '/rest/v1/rpc/mintea_signup_open';
+  const old = '/rest/v1/rpc/mintea_registration_available';
+  const stop = /Could not verify the signup pause/;
+  const deferred = harness({ recoveryRevision: '' });
+  assert.equal(await deferred.run(), false);
+  assert.deepEqual(deferred.reads, []);
+  for (const publicClient of [
+    { EXPO_PUBLIC_SUPABASE_URL: 'https://wrong.example.test' }, { EXPO_PUBLIC_SUPABASE_ANON_KEY: 'not-public' },
+  ]) {
+    const run = harness({ upgraded: true, publicClient });
+    await assert.rejects(run.run(), stop);
+    assert.deepEqual(run.reads, []);
+    assert.deepEqual(run.order, ['link', 'dry-run', 'check-publication']);
+  }
+  for (const signupReply of [
+    () => Response.json({ ...closedAuth, disable_signup: false }),
+    () => Response.json({ ...closedAuth, external: { email: false, anonymous_users: false } }),
+    () => Response.json({ ...closedAuth, external: { email: true, anonymous_users: true } }),
+    () => Response.json({ ...closedAuth, mailer_autoconfirm: true }),
+    () => Response.json({ ...closedAuth, disable_signup: 'true' }),
+    () => new Response('unavailable', { status: 503 }),
+    () => { throw new Error('untrusted provider details'); },
+  ]) {
+    const run = harness({ upgraded: true, signupReply });
+    await assert.rejects(run.run(), stop);
+    assert.deepEqual(run.order, ['link', 'dry-run', 'check-publication']);
+    assert.deepEqual(run.reads.map(read => read.url), [origin + auth]);
+  }
+  const initial = harness({ signupReply: () => Response.json({}) });
+  await assert.rejects(initial.run(), stop);
+  assert.deepEqual(initial.order, ['link', 'dry-run']);
+  const full = harness();
+  assert.equal(await full.run(), true);
+  assert.deepEqual(full.reads.map(({ url, after }) => [url, after]), [
+    [origin + auth, 'dry-run'], [origin + auth, 'verify-pause'],
+    ...[auth, now, old].map(path => [origin + path, 'verify-schema']),
+    ...[auth, now, old].map(path => [origin + path, 'verify-release']),
+  ]);
+  for (const { options } of full.reads) {
+    assert.equal(options.method, 'GET');
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.cache, 'no-store');
+    assert.deepEqual(options.headers, { apikey: env.EXPO_PUBLIC_SUPABASE_ANON_KEY });
+    assert.equal(options.body, undefined);
+  }
+  for (const [stage, changed] of [
+    ['verify-pause', auth], ['verify-schema', now], ['verify-release', old], ['verify-release', auth],
+  ]) {
+    const run = harness({ signupReply: (path, normal, after) =>
+      Response.json(path === changed && after === stage ? true : normal) });
+    await assert.rejects(run.run(), stop);
+    assert.equal(run.order.at(-1), stage);
+    assert.equal(run.clean(), true);
+    assert.equal(run.order.includes('confirm-revision'), false);
+  }
+});
 
 test('the full release query fits the Linux CLI and its private files are removed on every outcome', async () => {
   for (const fail of [undefined, 'read-query-file', 'invalid-query-response']) {

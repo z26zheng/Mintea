@@ -95,27 +95,25 @@ async function publishedRelease(request, apiKey) {
   return result.json().catch(() => null);
 }
 
-// Use the same three reads in the launch gate and in the read-only operator
-// diagnostic. All three results matter even on an installation with no
-// publication marker. Never attempt registration or send a sign-in request.
-export async function inspectPublicSignup(request, apiKey) {
-  async function read(path) {
-    const result = await probe(request, origin + path, {
-      method: 'GET', headers: { apikey: apiKey }, credentials: 'omit',
-    });
-    if (!result) return null;
-    try {
-      if (result.status !== 200 || result.redirected) return null;
-      return await metadata(result);
-    } catch {
-      return null;
-    } finally {
-      await result.body?.cancel().catch(() => {});
-    }
+async function registrationValue(request, apiKey, path) {
+  const result = await probe(request, origin + path, {
+    method: 'GET', headers: { apikey: apiKey }, credentials: 'omit',
+  });
+  if (!result) return null;
+  try {
+    if (result.status !== 200 || result.redirected) return null;
+    return await metadata(result);
+  } catch {
+    return null;
+  } finally {
+    await result.body?.cancel().catch(() => {});
   }
-  const flag = value => typeof value === 'boolean' ? value : null;
-  const settings = await read('/auth/v1/settings');
-  const auth = {
+}
+
+const flag = value => typeof value === 'boolean' ? value : null;
+async function authFlags(request, apiKey) {
+  const settings = await registrationValue(request, apiKey, '/auth/v1/settings');
+  return {
     email: flag(settings?.external?.email),
     google: flag(settings?.external?.google),
     apple: flag(settings?.external?.apple),
@@ -124,13 +122,26 @@ export async function inspectPublicSignup(request, apiKey) {
     signupDisabled: flag(settings?.disable_signup),
     emailAutoconfirm: flag(settings?.mailer_autoconfirm),
   };
+}
+
+const held = auth => auth.signupDisabled === true && auth.anonymous === false &&
+  auth.emailAutoconfirm === false && auth.email === true;
+
+// The original database may have neither registration RPC. Its upstream
+// Auth settings must already protect existing readers before any cutover.
+export async function upstreamSignupHeld(request, apiKey) {
+  return held(await authFlags(request, apiKey));
+}
+
+// Read all three flags for the release gate and operator diagnostic, even
+// without a publication marker. Never initiate a signup or sign-in request.
+export async function inspectPublicSignup(request, apiKey) {
+  const auth = await authFlags(request, apiKey);
   const signup = {
-    currentOpen: flag(await read('/rest/v1/rpc/mintea_signup_open')),
-    legacyOpen: flag(await read('/rest/v1/rpc/mintea_registration_available')),
+    currentOpen: flag(await registrationValue(request, apiKey, '/rest/v1/rpc/mintea_signup_open')),
+    legacyOpen: flag(await registrationValue(request, apiKey, '/rest/v1/rpc/mintea_registration_available')),
   };
-  const signupHeld = auth.signupDisabled === true && auth.anonymous === false &&
-    auth.emailAutoconfirm === false && auth.email === true &&
-    signup.currentOpen === false && signup.legacyOpen === false;
+  const signupHeld = held(auth) && signup.currentOpen === false && signup.legacyOpen === false;
   return { auth, signup, signupHeld };
 }
 

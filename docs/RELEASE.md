@@ -52,6 +52,17 @@ account and cannot prove what a provider would do with a signup attempt.
 This check cannot confirm SMTP, social sign-in, provider contracts, regional
 rollout, secret values or the served web client. It sends no customer request.
 
+The backend rollout reads the upstream Auth settings **before changing the
+published revision or pausing any worker**, then again after a worker drain.
+It uses the same project URL and public client key as the web job. The first
+check needs no registration RPC, so it works on the original installation.
+After migration the rollout checks settings and both status functions before
+installing the new workers and again before recording their revision. A
+missing, malformed or open response stops the rollout. If a later check
+fails during maintenance, keep the hold, check returning access and follow
+the recovery procedure before retrying. A deferred read-only upgrade does
+not run this change sequence or imply that registration has stopped.
+
 Before a business launch, confirm the hosting plan permits the intended use.
 Section 4 of [Vercel's terms](https://vercel.com/legal/terms) limits Hobby to
 personal or noncommercial use. A free app and low traffic alone do not

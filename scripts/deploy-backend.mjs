@@ -30,7 +30,8 @@ import { registrationBudgetGuard } from './release/registration-budget.mjs';
 import { serviceConsentGuard } from './release/service-consent.mjs';
 import { subscriptionRateReviewGuard } from './release/subscription-rate-review.mjs';
 import { transactionMoveGuard } from './release/transaction-move.mjs';
-import { checkWorkers, clientFunctions, legacyFunctions, release, releaseRevision, waitForRelease } from './verify-production-readiness.mjs';
+import { checkProductionClientTarget } from './public-client.cjs';
+import { checkWorkers, clientFunctions, legacyFunctions, publicSignupHeld, release, releaseRevision, upstreamSignupHeld, waitForRelease } from './verify-production-readiness.mjs';
 
 // The maximum documented hosted worker lifetime is 400 seconds. Start the
 // drain clock after the last endpoint has switched, then confirm it again.
@@ -1991,7 +1992,7 @@ export function checkBackendTarget(run, log) {
   return { ...state, plan, needsHold, published };
 }
 
-export async function deployBackend({ run = cli, check = checkRegions, wait = delay, checkMain = checkCurrentMain, env = process.env } = {}) {
+export async function deployBackend({ run = cli, check = checkRegions, wait = delay, checkMain = checkCurrentMain, request = fetch, env = process.env } = {}) {
   const revision = releaseRevision(env);
   // GitHub carries workflow inputs forward when rerunning the same dispatch.
   const recoveryRevision = (env.GITHUB_RUN_ATTEMPT ?? '1') === '1' ? env.MINTEA_RECOVERY_REVISION : undefined;
@@ -2009,6 +2010,18 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
     console.log(`::notice title=${title}::Preflight passed. Verify recovery and start a new owner dispatch for the current main revision. This run completed read-only checks.`);
     return false;
   }
+  // Never send the deployment token to Auth. Validate the public client
+  // target before reading any settings, including on an initial upgrade.
+  const requireSignupHold = async (checkHold) => {
+    try {
+      checkProductionClientTarget(env);
+      if (await checkHold(request, env.EXPO_PUBLIC_SUPABASE_ANON_KEY)) return;
+    } catch {
+      // A failed request is inconclusive. Do not surface raw errors.
+    }
+    throw new DeploymentError('Could not verify the signup pause and existing email access. Check the public client settings and Auth configuration.');
+  };
+  await requireSignupHold(upstreamSignupHeld);
   // Invalidate the public deployment before maintenance. Retrying an
   // interrupted drain pauses the same workers for a full lifetime again.
   if (state.upgraded) {
@@ -2049,6 +2062,7 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
     console.log('Waiting for old Edge requests to finish.');
     await wait(drainMs);
     if (!await paused()) throw new DeploymentError('A legacy Edge handler changed during the drain. This attempt did not apply any migrations.');
+    await requireSignupHold(upstreamSignupHeld);
   }
   // Recheck the plan after the drain and before installing the write hold.
   const current = checkMigrationHistory(run);
@@ -2195,9 +2209,11 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   if (launch.length !== 1 || launch[0].held !== true) {
     throw new DeploymentError('Could not confirm the launch holds. Keep the current workers in place.');
   }
+  await requireSignupHold(publicSignupHeld);
   await checkMain();
   deployWorkers(run, deploy, expected);
   await waitForRelease(() => check(clientFunctions, expected), 9, wait);
+  await requireSignupHold(publicSignupHeld);
   await checkMain();
   confirmRevision(run, env);
   console.log('Verified the deployed Mintea client endpoints.');

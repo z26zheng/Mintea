@@ -308,6 +308,8 @@ jobs:
                 github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
                 inputs.recovery_revision || '' }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
         run: |
           if sh scripts/check-current-main.sh --report-superseded-push; then
             node scripts/deploy-backend.mjs
