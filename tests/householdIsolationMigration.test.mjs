@@ -28,6 +28,8 @@ import { PGlite } from '@electric-sql/pglite';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const MIGRATIONS = join(ROOT, 'supabase', 'migrations');
+const signupHold = '20261228085500_review_new_account_eligibility.sql';
+const familyHold = '20261228085600_hold_new_family_access.sql';
 
 const ids = {
   alice: '30000000-0000-4000-8000-000000000001',
@@ -52,7 +54,7 @@ const HOUSEHOLD_TABLES = [
   'notification_states',
 ];
 
-async function applyMigrations(db) {
+async function applyMigrations(db, prepare) {
   await db.exec(`
     create role anon;
     create role authenticated;
@@ -90,6 +92,7 @@ async function applyMigrations(db) {
     .sort();
 
   for (const name of names) {
+    await prepare[name]?.();
     let sql = await readFile(join(MIGRATIONS, name), 'utf8');
 
     if (name === '20260727000100_initial_schema.sql') {
@@ -227,20 +230,26 @@ async function seedHousehold(db, userId, label) {
   };
 }
 
-async function withDb(run) {
+async function withDb(run, beforeFamilyHold) {
   const db = new PGlite();
   try {
-    await applyMigrations(db);
-
-    await db.exec(`
-      insert into auth.users (id, email) values
-        ('${ids.alice}', 'alice@example.com'),
-        ('${ids.bob}', 'bob@example.com');
-    `);
-
-    const alice = await seedHousehold(db, ids.alice, 'Alice');
-    const bob = await seedHousehold(db, ids.bob, 'Bob');
-
+    let alice;
+    let bob;
+    await applyMigrations(db, {
+      [signupHold]: async () => {
+        // Use the then-current Auth bootstrap for people who predate the hold.
+        await db.query(
+          "insert into auth.users (id, email) values ($1, 'alice@example.com'), ($2, 'bob@example.com')",
+          [ids.alice, ids.bob],
+        );
+        if (beforeFamilyHold) {
+          await db.query("insert into auth.users (id, email) values ($1, 'charlie@example.com')", [ids.charlie]);
+        }
+        alice = await seedHousehold(db, ids.alice, 'Alice');
+        bob = await seedHousehold(db, ids.bob, 'Bob');
+      },
+      [familyHold]: () => beforeFamilyHold?.(db, alice),
+    });
     await run(db, alice, bob);
   } finally {
     await db.close();
@@ -264,6 +273,19 @@ async function asRole(db, role, userId, fn) {
 const asUser = (db, userId, fn) => asRole(db, 'authenticated', userId, fn);
 const asAnon = (db, fn) => asRole(db, 'anon', null, fn);
 
+async function joinExistingFamily(db, alice) {
+  const { rows: [invite] } = await asUser(db, ids.alice, () =>
+    db.query("select token from public.create_family_invitation('charlie@example.com')"));
+  await asUser(db, ids.charlie, async () => {
+    const { rows: [review] } = await db.query(
+      'select status, revision from public.preview_family_invitation($1)', [invite.token]);
+    assert.equal(review.status, 'ready');
+    const { rows } = await db.query(
+      'select * from public.accept_reviewed_family_invitation($1, $2)', [invite.token, review.revision]);
+    assert.deepEqual(rows, [{ household_id: alice.household, role: 'member' }]);
+  });
+}
+
 /**
  * A client role must not be able to see a row. Either outcome is safe — the
  * row is filtered away, or the statement is refused outright — so accept both
@@ -280,6 +302,8 @@ async function assertNoRows(db, sql, params = []) {
 
 test('a signed-in user sees only their own household on every table', async () => {
   await withDb(async (db, alice, bob) => {
+    await assert.rejects(db.query("insert into auth.users (id, email) values ($1, 'charlie@example.com')", [ids.charlie]),
+      { code: 'P0001', message: /New accounts are unavailable/ });
     await asUser(db, ids.alice, async () => {
       for (const table of HOUSEHOLD_TABLES) {
         const { rows } = await db.query(
@@ -365,15 +389,6 @@ test('a signed-in user cannot mutate another household', async () => {
 
 test('notification state is private to each recipient within a household', async () => {
   await withDb(async (db, alice) => {
-    await db.exec(`
-      alter table auth.users disable trigger on_auth_user_created;
-      insert into auth.users (id, email)
-      values ('${ids.charlie}', 'charlie@example.com');
-      alter table auth.users enable trigger on_auth_user_created;
-      insert into household_members (household_id, user_id, role)
-      values ('${alice.household}', '${ids.charlie}', 'member');
-    `);
-
     await db.query(
       `insert into notification_states
          (household_id, user_id, notification_key, read_at)
@@ -398,32 +413,15 @@ test('notification state is private to each recipient within a household', async
         /row-level security/i,
       );
     });
-  });
+  }, joinExistingFamily);
 });
 
-test('family events are durable and enqueue email only for the opted-in recipient', async () => {
+test('historical Family join notices survive the hold and existing departures are still recorded', async () => {
   await withDb(async (db, alice) => {
-    await db.exec(`
-      alter table auth.users disable trigger on_auth_user_created;
-      insert into auth.users (id, email)
-      values ('${ids.charlie}', 'charlie@example.com');
-      alter table auth.users enable trigger on_auth_user_created;
-    `);
-    await db.query(
-      `insert into notification_preferences (user_id, notification_kind, email_enabled)
-       values ($1, 'family-membership', true)`,
-      [ids.alice],
-    );
-    await db.query(
-      `update accounts set visibility = 'private' where household_id = $1`,
-      [alice.household],
-    );
-
-    await db.query(
+    await assert.rejects(db.query(
       `insert into household_members (household_id, user_id, role)
        values ($1, $2, 'member')`,
-      [alice.household, ids.charlie],
-    );
+      [alice.household, ids.bob]), { code: '42501', message: /Joining a Family is paused/ });
 
     const { rows: joined } = await db.query(
       `select recipient_user_id, notification_class, notification_kind, title
@@ -464,6 +462,13 @@ test('family events are durable and enqueue email only for the opted-in recipien
       [alice.household, ids.alice],
     );
     assert.equal(left[0].n, 1);
+  }, async (db, alice) => {
+    await db.query(
+      `insert into notification_preferences (user_id, notification_kind, email_enabled)
+       values ($1, 'family-membership', true)`,
+      [ids.alice],
+    );
+    await joinExistingFamily(db, alice);
   });
 });
 
