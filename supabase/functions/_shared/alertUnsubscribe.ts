@@ -6,8 +6,7 @@ const encoder = new TextEncoder();
 
 export const alertUnsubscribeWorkerPath = '/notification-email-feedback/unsubscribe';
 export const alertUnsubscribePublicPath = `/functions/v1${alertUnsubscribeWorkerPath}`;
-export const alertBrowserWithdrawalWorkerPath = '/notification-email-feedback/withdrawal';
-export const alertBrowserWithdrawalPublicPath = `/functions/v1${alertBrowserWithdrawalWorkerPath}`;
+export { alertBrowserWithdrawalWorkerPath, alertBrowserWithdrawalPublicPath } from './withdrawalPaths.mjs';
 
 const lowerHex = (bytes: ArrayBuffer) => Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('');
 

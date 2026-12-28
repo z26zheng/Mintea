@@ -37,7 +37,7 @@ env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" \
   EXPO_NO_DOTENV=1 EXPO_OFFLINE=1 EXPO_NO_TELEMETRY=1 \
   NPM_CONFIG_OFFLINE=true NPM_CONFIG_USERCONFIG=/dev/null \
   VERCEL_ENV=production VERCEL_GIT_COMMIT_SHA="$MINTEA_PRIVACY_WEB_REVISION" \
-  EXPO_PUBLIC_SUPABASE_URL=https://mintea-privacy-fixture.test \
+  EXPO_PUBLIC_SUPABASE_URL=https://mintea-privacy-fixture.example.com \
   EXPO_PUBLIC_SUPABASE_ANON_KEY=sb_publishable_privacy_fixture \
   EXPO_PUBLIC_MINTEA_SITE_URL=https://mintea-ai.app \
   EXPO_PUBLIC_MINTEA_PUBLISHER_NAME='Mintea Privacy Fixture' \
@@ -47,7 +47,17 @@ env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" \
 
 MINTEA_PRIVACY_WEB_DIST="$PWD/apps/mintea/dist" \
   node --test --test-concurrency=1 tests/publicPrivacyBrowser.test.mjs
+
+MINTEA_WITHDRAWAL_BROWSER_QA=1 \
+  MINTEA_WITHDRAWAL_BROWSER_DIST="$PWD/apps/mintea/dist" \
+  MINTEA_WITHDRAWAL_BROWSER_PROJECT=https://mintea-privacy-fixture.example.com \
+  node --test --test-concurrency=1 tests/optionalEmailWithdrawalBrowser.test.mjs
 ```
+
+Both browser fixtures intercept all navigation and API requests. Use the
+fictional HTTPS project above so the standalone page has a valid target.
+The separate withdrawal check exercises a keyboard confirmation and a
+retry without using a live token or contacting the project.
 
 Reuse an export built with these settings by setting
 `MINTEA_PRIVACY_WEB_REVISION` to its full revision. The test reuses the client

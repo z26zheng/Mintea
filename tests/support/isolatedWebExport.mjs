@@ -7,7 +7,7 @@ import vercel from '../../vercel.json' with { type: 'json' };
 
 export const directory = process.env.MINTEA_PRIVACY_WEB_DIST;
 const revision = process.env.MINTEA_PRIVACY_WEB_REVISION;
-export const authOrigin = 'https://mintea-privacy-fixture.test';
+export const authOrigin = 'https://mintea-privacy-fixture.example.com';
 export const publisher = 'Mintea Privacy Fixture';
 export const mailbox = 'privacy-fixture@example.test';
 const rewrites = vercel.rewrites.map(({ source, destination }) => [new RegExp(`^(?:${source})$`), destination]);

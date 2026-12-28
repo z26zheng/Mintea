@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parse } from 'parse5';
 import { canonicalMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 import { authActionFile, authActionPath } from './auth-email-action.mjs';
+import { emailWithdrawalPageFile as emailWithdrawalFile, emailWithdrawalPagePath as emailWithdrawalPath } from '../supabase/functions/_shared/withdrawalPaths.mjs';
 import { checkBuiltWebRevision, checkClientExport, checkProductionWebSettings } from './check-client-export.mjs';
 import { isStoreBuild } from './public-client.cjs';
 
@@ -11,8 +12,6 @@ const pages = {
 };
 const resources = Object.values(pages).map((page) => `static/resources/${page}.html`);
 const authActionDocument = authActionFile.slice(0, -'.html'.length);
-const emailWithdrawalPath = '/static/email/withdrawal';
-const emailWithdrawalFile = 'static/email/withdrawal.html';
 const htmlFiles = ['index.html', ...resources, authActionFile, emailWithdrawalFile];
 const association = '.well-known/apple-app-site-association';
 const deletionReviewPath = '/security/delete-account';

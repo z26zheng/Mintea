@@ -289,8 +289,8 @@ await Promise.all(Object.entries(publicResources).map(([route, page]) => {
 const confirmation = path.join(path.dirname(indexPath), authActionFile);
 await mkdir(path.dirname(confirmation), { recursive: true });
 await writeFile(confirmation, authActionHtml({ preview: !productionWeb }));
-await writeOptionalEmailWithdrawalPage(path.dirname(indexPath), {
+await writeOptionalEmailWithdrawalPage(path.dirname(indexPath), productionWeb ? {
   projectUrl: accountReviewAvailable ? httpsSiteOrigin(process.env.EXPO_PUBLIC_SUPABASE_URL) : null,
   supportEmail: contact?.email,
-});
+} : {});
 if (productionWeb) checkBuiltWebRevision(path.dirname(indexPath), process.env);

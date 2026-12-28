@@ -41,6 +41,9 @@ preferences.
 
 Keep optional sends closed while reviewing these items.
 
+- This release rejects an active or future optional sender review. Opening
+  optional delivery requires a separately approved change to the
+  [launch checks](LAUNCH_SCOPE.md). Never apply an approval during this hold.
 - Confirm the legal sender, approved From address, monitored Reply-To mailbox,
   and complete current postal address. Verify that the mailbox accepts replies
   and that support staff can record withdrawals without asking for banking or
@@ -69,6 +72,22 @@ Keep optional sends closed while reviewing these items.
   newer recipient opt-outs and address suppression, using private evidence.
   Require a new review and pin for the recovered environment. A data backup
   cannot recover a withdrawal made after its snapshot.
+
+## Website release check
+
+The production export contains a standalone page at
+`/static/email/withdrawal`. The prebuilt check compares its complete HTML
+with the reviewed script, project origin and support mailbox. Web promotion
+and the official store check request that exact address on the canonical
+site without a token. Both reject a redirect, Home fallback, disabled
+destination, altered content, or missing cache, referrer, framing or content
+type safeguards. They never send a preference change. The separate Auth
+template check stays independent of this page.
+
+Preview and local demo builds serve an inert document with a Help link. A
+configured production-style fixture is required to test the confirmation
+button. A passing static check cannot prove provider delivery or a saved
+preference change.
 
 ## Local rehearsal
 

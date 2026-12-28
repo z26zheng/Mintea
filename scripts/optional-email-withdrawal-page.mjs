@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { alertBrowserWithdrawalPublicPath } from '../supabase/functions/_shared/alertUnsubscribe.ts';
-import { emailOrigin, emailWithdrawalPageFile } from '../supabase/functions/_shared/emailOrigin.ts';
+import { alertBrowserWithdrawalPublicPath, emailWithdrawalPageFile } from '../supabase/functions/_shared/withdrawalPaths.mjs';
+import { httpsSiteOrigin } from '../apps/mintea/lib/siteUrl.js';
 import { escapeHtml } from './web-html.mjs';
 
 const stylesheet = `
@@ -70,7 +70,8 @@ const client = (endpoint) => `
 const cspHash = (source) => "'sha256-" + createHash('sha256').update(source).digest('base64') + "'";
 
 export function optionalEmailWithdrawalHtml({ projectUrl, supportEmail } = {}) {
-  const origin = projectUrl ? emailOrigin(projectUrl) : null;
+  const origin = httpsSiteOrigin(projectUrl);
+  if (projectUrl && !origin) throw new Error('Use a public HTTPS origin for the email withdrawal endpoint.');
   const script = client(origin ? origin + alertBrowserWithdrawalPublicPath : null);
   const csp = [
     "default-src 'none'", "base-uri 'none'", "form-action 'none'",

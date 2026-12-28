@@ -9,7 +9,9 @@ import { fileURLToPath } from 'node:url';
 import { checkBuiltWebRevision, checkPublishedWebRevision as checkPublishedRelease, stampWebRelease } from '../scripts/check-client-export.mjs';
 import { verifyPublishedWeb } from '../scripts/verify-published-web.mjs';
 import { authActionFile, authActionHtml, authActionUrl } from '../scripts/auth-email-action.mjs';
-import { actionResponse } from './support/authActionFixture.mjs';
+import { actionHeaders, actionResponse, withdrawalDocument, withdrawalResponse } from './support/authActionFixture.mjs';
+import { emailWithdrawalPageFile, emailWithdrawalPagePath } from '../supabase/functions/_shared/emailOrigin.ts';
+import { optionalEmailWithdrawalHtml } from '../scripts/optional-email-withdrawal-page.mjs';
 
 const revision = 'a'.repeat(40);
 const previous = 'b'.repeat(40);
@@ -25,6 +27,7 @@ const index = `<!doctype html><html><head>${bootstrap}${stylesheetLink}</head><b
 const marker = `data-mintea-revision="${revision}" integrity="${integrity}"`;
 const stamped = index.replace(`<script src="${entryPath}"`, `<script ${marker} src="${entryPath}"`);
 const origins = ['https://mintea-ai.app', 'https://mintea-seven.vercel.app'];
+const withdrawalUrl = origins[0] + emailWithdrawalPagePath;
 const landingImages = new Map(['glass-mint-v1.webp', 'tea-still-v1.webp'].map((file) => {
   const path = `/static/landing/${file}`;
   return [path, readFileSync(new URL(`../apps/mintea/public${path}`, import.meta.url))];
@@ -92,6 +95,8 @@ function writeExport(t, { contact = false } = {}) {
   mkdirSync(resources, { recursive: true });
   mkdirSync(dirname(join(directory, authActionFile)), { recursive: true });
   writeFileSync(join(directory, authActionFile), authActionHtml());
+  mkdirSync(dirname(join(directory, emailWithdrawalPageFile)), { recursive: true });
+  writeFileSync(join(directory, emailWithdrawalPageFile), withdrawalDocument());
   writeFileSync(join(directory, 'index.html'), stamped);
   for (const [path, [route]] of Object.entries(publicRoutes)) {
     writeFileSync(join(resources, `${route}.html`), pageDocument(path, stamped, contact));
@@ -158,6 +163,7 @@ function invalidLandingImages() {
 function checkPublishedWebRevision(expected, request, options) {
   return checkPublishedRelease(expected, (url, init) => {
     if (url === authActionUrl) return actionResponse();
+    if (url === withdrawalUrl) return withdrawalResponse();
     const { origin, pathname } = new URL(url);
     const image = origins.includes(origin) && landingImages.get(pathname);
     return image ? webp(image) : request(url, init);
@@ -183,12 +189,16 @@ test('public page exports bind the production entry and offer account deletion o
   const injector = fileURLToPath(new URL('../scripts/inject-web-metadata.mjs', import.meta.url));
   const indexFile = join(dist, 'index.html');
   const publicClient = {
-    EXPO_PUBLIC_SUPABASE_URL: 'https://fixture.example.test',
+    EXPO_PUBLIC_SUPABASE_URL: 'https://fixture.example.com',
     EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture',
+    EXPO_PUBLIC_MINTEA_SITE_URL: origins[0],
+    EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: 'Fictional publisher',
+    EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'help@example.test',
   };
   for (const { demo, configured, production } of [
     { demo: false, configured: true, production: true },
     { demo: true, configured: true, production: true },
+    { demo: false, configured: true, production: false },
     { demo: false, configured: false, production: false },
   ]) {
     writeFileSync(indexFile, index);
@@ -198,6 +208,8 @@ test('public page exports bind the production entry and offer account deletion o
     execFileSync(process.execPath, ['--experimental-strip-types', injector], { cwd, env, stdio: 'pipe' });
     const hasReleaseStamp = production && !demo;
     if (hasReleaseStamp) checkBuiltWebRevision(dist, env);
+    assert.equal(readFileSync(join(dist, emailWithdrawalPageFile), 'utf8'), optionalEmailWithdrawalHtml(hasReleaseStamp
+      ? { projectUrl: publicClient.EXPO_PUBLIC_SUPABASE_URL, supportEmail: publicClient.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL } : {}));
     for (const file of [indexFile, ...['home', 'help', 'privacy', 'terms', 'delete-account'].map((page) =>
       join(dist, 'static/resources', page + '.html'))]) {
       const content = readFileSync(file, 'utf8');
@@ -251,6 +263,7 @@ test('the public probe checks public and SPA pages and downloads each required a
     assert.equal(options.referrerPolicy, 'no-referrer');
     assert.equal(options.headers.Authorization, undefined);
     if (url === authActionUrl) return actionResponse();
+    if (url === withdrawalUrl) return withdrawalResponse();
     if (pageUrls.includes(url)) {
       assert.equal(options.redirect, 'error');
       return html(pageDocument(new URL(url).pathname));
@@ -264,7 +277,42 @@ test('the public probe checks public and SPA pages and downloads each required a
     }
     return url.endsWith(stylesheetPath) ? stylesheet() : javascript(entry);
   }, { manifest: verifiedManifest });
-  assert.deepEqual(calls.toSorted(), [...pageUrls, ...assetUrls, authActionUrl].toSorted());
+  assert.deepEqual(calls.toSorted(), [...pageUrls, ...assetUrls, authActionUrl, withdrawalUrl].toSorted());
+});
+
+test('email withdrawal must serve the approved active document directly, with all privacy headers', async (t) => {
+  const directory = writeExport(t);
+  const file = join(directory, emailWithdrawalPageFile);
+  const env = { GITHUB_SHA: revision };
+  const manifest = checkBuiltWebRevision(directory, env);
+  const verify = respond => checkPublishedRelease(revision, async (url, options) => {
+    if (url === authActionUrl) return actionResponse();
+    if (url === withdrawalUrl) {
+      assert.equal(options.redirect, 'error');
+      return respond();
+    }
+    const path = new URL(url).pathname;
+    if (landingImages.has(path)) return webp(landingImages.get(path));
+    if (path === entryPath) return javascript(entry);
+    if (path === stylesheetPath) return stylesheet();
+    return html(pageDocument(path));
+  }, { manifest });
+  for (const content of [pageDocument('/'), optionalEmailWithdrawalHtml(), withdrawalDocument('wrong@example.test'),
+    optionalEmailWithdrawalHtml({ projectUrl: 'https://incorrect.example.com', supportEmail: 'support@mintea-ai.app' }),
+    withdrawalDocument() + '<script>extra()</script>']) {
+    writeFileSync(file, content);
+    assert.throws(() => checkBuiltWebRevision(directory, env), /protected email withdrawal/);
+    await assert.rejects(verify(() => new Response(content, { headers: actionHeaders })), /protected email withdrawal/);
+  }
+  rmSync(file);
+  assert.throws(() => checkBuiltWebRevision(directory, env), { code: 'ENOENT' });
+  for (const header of Object.keys(actionHeaders)) {
+    const headers = new Headers(actionHeaders);
+    headers.delete(header);
+    await assert.rejects(verify(() => new Response(withdrawalDocument(), { headers })), /withdrawal/);
+  }
+  await assert.rejects(verify(() => Response.redirect(origins[0])), /withdrawal.*HTTP 200/);
+  await assert.rejects(verify(() => new Response(null, { status: 404 })), /withdrawal.*HTTP 200/);
 });
 
 test('the standalone confirmation page must match the reviewed bytes before promotion', (t) => {
@@ -304,6 +352,7 @@ test('promotion rejects stale, redirected, mislabeled, and unbounded landing ima
   const target = origins[1] + teaImage;
   const get = (changed) => async (url) => {
     if (url === authActionUrl) return actionResponse();
+    if (url === withdrawalUrl) return withdrawalResponse();
     if (url === target) return changed();
     const path = new URL(url).pathname;
     if (landingImages.has(path)) return webp(landingImages.get(path));
