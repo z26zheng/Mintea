@@ -1,3 +1,4 @@
+import { fictionalEnrollment } from '../scripts/local-ledger-enrollment.mjs';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -81,6 +82,7 @@ test('verified factors enforce MFA across direct RLS, the PostgREST RPC hook, an
       assert.deepEqual(privileges, { review: false, expiry: false });
     }
 
+    await db.exec(fictionalEnrollment);
     await db.query("insert into auth.users (id, email) values ($1, 'mfa@example.test'), ($2, 'other@example.test')", [user, otherUser]);
     await db.query("insert into auth.mfa_factors values ($1, 'unverified')", [user]);
     await db.query("insert into auth.sessions values ($1, $2, 'aal2')", [session, user]);

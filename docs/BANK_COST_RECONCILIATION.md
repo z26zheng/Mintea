@@ -101,8 +101,10 @@ entire allowance. This is a fictional example.
 
 ### Budget for new households
 
+The [market and signup hold](ACCOUNT_ELIGIBILITY.md) is independent of this budget. It starts closed. Raising a budget cannot open signup.
+
 The [registration policy](../supabase/migrations/20261227140000_limit_new_registrations.sql)
-starts inactive so deploying it preserves existing signup behavior. The
+starts inactive. It applies a separate lifetime limit when activated. The
 funded launch check requires an active policy. The [read-only inventory](../scripts/pricing/free-rollout-snapshot.sql)
 reads its lifetime limit and usage alongside household counts. It also
 verifies that the same bootstrap, trigger and permissions checked for

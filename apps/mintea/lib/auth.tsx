@@ -137,7 +137,7 @@ type AuthState = {
   clearLinkError: () => void;
   cancelWebSignIn: () => void;
   signIn: (email: string, password: string, reviewFamily?: boolean, webPasswordForm?: object, signal?: AbortSignal) => Promise<void>;
-  signUp: (email: string, password: string, invite?: string | null, reviewFamily?: boolean, signal?: AbortSignal) => Promise<SignUpResult>;
+  signUp: (email: string, password: string, ticket: string, invite?: string | null, reviewFamily?: boolean, signal?: AbortSignal) => Promise<SignUpResult>;
   resendConfirmation: (email: string, invite?: string | null, signal?: AbortSignal) => Promise<void>;
   providers: readonly SocialProvider[];
   signInWithProvider: (provider: SocialProvider, invite: string | null, switching: boolean,
@@ -567,7 +567,7 @@ function accountEmailError(error: EmailRequestError, fallback: string, checkRegi
 
 // Keep signup and resend writes private until we can publish the new request
 // and its verifier together. An SDK error must not clear another tab's link.
-async function requestConfirmation(email: string, password: string | null, invite: string | null,
+async function requestConfirmation(email: string, password: string | null, ticket: string | null, invite: string | null,
   task: ReturnType<typeof createAuthTask>, signedIn: (next: Session) => void, isCurrent: () => boolean,
   sameContext: () => boolean, signal?: AbortSignal) {
   const { redirectTo, attempt, emailRecord, inviteRecord, taskIntent } = prepareAuthRedirect('signup', invite, task);
@@ -651,7 +651,7 @@ async function requestConfirmation(email: string, password: string | null, invit
       const message = password === null ? 'Could not send the confirmation link. Try again.' : 'Could not create your account. Try again.';
       const { data, error: sdkError } = await (password === null
         ? auth.resend({ type: 'signup', email, options: { emailRedirectTo: redirectTo } })
-        : auth.signUp({ email, password, options: { emailRedirectTo: redirectTo, data: { timezone: getDeviceTimeZone() } } }))
+        : auth.signUp({ email, password, options: { emailRedirectTo: redirectTo, data: { timezone: getDeviceTimeZone(), mintea_signup: ticket } } }))
         .catch((error: unknown) => { throw verifiedBeforeSend ? unconfirmed() : error; });
       if (superseded) throw changed();
       const error: EmailRequestError | null = emailThrottled ? { status: 429, message: EMAIL_REQUEST_THROTTLED } : sdkError;
@@ -993,12 +993,17 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       }
     }, Platform.OS === 'web' ? signal : undefined);
   }, [authTask, nativeReturns, runAuthCommand]);
-  const sendConfirmation = useCallback((email: string, password: string | null, invite?: string | null, reviewFamily?: boolean, signal?: AbortSignal) => {
+  const sendConfirmation = useCallback((email: string, password: string | null, ticket: string | null,
+    invite?: string | null, reviewFamily?: boolean, signal?: AbortSignal) => {
+    if (password !== null && (typeof ticket !== 'string' ||
+        !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(ticket))) {
+      return Promise.reject(new AuthActionError('Check signup availability again before creating an account.'));
+    }
     const epoch = callbackEpoch.current;
     const location = Platform.OS === 'web' ? window.location.href : null;
     const sameContext = () => receiveSession.current !== null && callbackEpoch.current === epoch && boundary.snapshot().scope === dataScope;
     const current = () => !signal?.aborted && sameContext() && (location === null || location === window.location.href);
-    return runSignInCommand(() => requestConfirmation(normalizeEmail(email), password, invite ?? null, authTask,
+    return runSignInCommand(() => requestConfirmation(normalizeEmail(email), password, ticket, invite ?? null, authTask,
       (next) => receiveSession.current?.('SIGNED_IN', next), current, sameContext, signal), reviewFamily, undefined, current, signal);
   }, [authTask, boundary, dataScope, runSignInCommand]);
   const [assurance, setAssurance] = useState<Assurance | null>(null);
@@ -2353,7 +2358,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     },
 
     signUp: sendConfirmation,
-    resendConfirmation: async (email, invite, signal) => { await sendConfirmation(email, null, invite, false, signal); },
+    resendConfirmation: async (email, invite, signal) => { await sendConfirmation(email, null, null, invite, false, signal); },
 
     providers: PROVIDERS,
     signInWithProvider: async (provider, invite, switching, reviewFamily, signal) => {

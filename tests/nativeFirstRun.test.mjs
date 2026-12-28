@@ -35,10 +35,12 @@ class AuthActionError extends Error {
 
 function view(path, { params = {}, configured = true, signedIn = false, platform = 'ios', width = 390, height = 844,
   fontScale = 1, insets = {}, canGoBack = false, auth = {}, emailCooldown, dismissKeyboard = empty,
-  deferFrames = false, shortcutInbox = homeShortcuts.createHomeShortcutInbox(), readRegistration = async () => null } = {}) {
+  deferFrames = false, shortcutInbox = homeShortcuts.createHomeShortcutInbox(), readRegistration = async () => true,
+  beginRegistration = async () => '30000000-0000-4000-8000-000000000008' } = {}) {
   const actions = new Map();
   const tapTargets = [];
   const fields = new Map();
+  const expiryTimers = new Map();
   const calls = [];
   const links = [];
   const classes = [];
@@ -241,7 +243,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     '../../lib/authFlow': authFlow,
     '../../lib/homeShortcuts': { ...homeShortcuts, homeShortcutInbox: shortcutInbox },
     '../../lib/webSignInRecovery': webRecovery,
-    '../../lib/registrationAvailability': { readRegistrationAvailability: readRegistration },
+    '../../lib/registrationAvailability': { readRegistrationAvailability: readRegistration, beginRegistration },
     '../../components/auth/AuthFrame': {
       AuthFrame: pass, AuthButton: button, AuthTextButton: button, AuthDivider: empty, AuthNotice: pass,
       dismissNativeAuthKeyboard: empty, authKeyboardSubmit: {},
@@ -271,9 +273,14 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS,
     } });
     const exports = {};
-    new Function('require', 'exports', 'requestAnimationFrame', 'cancelAnimationFrame', 'document', 'HTMLElement', 'window', outputText)(
+    new Function('require', 'exports', 'requestAnimationFrame', 'cancelAnimationFrame', 'document', 'HTMLElement', 'window', 'setTimeout', 'clearTimeout', outputText)(
       (name) => dependencies[name] ?? require(name), exports, requestFrame, (id) => frames.delete(id),
-      { activeElement: null }, class {}, browser,
+      { activeElement: null }, class {}, browser, (callback, delay) => {
+        if (delay < 60_000) return setTimeout(callback, delay);
+        const id = {};
+        expiryTimers.set(id, callback);
+        return id;
+      }, id => { if (!expiryTimers.delete(id)) clearTimeout(id); },
     );
     return exports;
   }
@@ -288,6 +295,10 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     });
   }
   if (path === 'app/(auth)/sign-in.tsx') {
+    const { SignupEligibility } = load('components/auth/SignupEligibility.tsx', {
+      ...module, './AuthFrame': module['../../components/auth/AuthFrame'],
+    });
+    module['../../components/auth/SignupEligibility'] = { SignupEligibility: isolated('eligibility', SignupEligibility) };
     const { AuthPasswordField } = load('components/auth/AuthPasswordField.tsx', {
       ...module, './AuthFrame': module['../../components/auth/AuthFrame'], './useClearOnLeave': module['../../components/auth/useClearOnLeave'],
     });
@@ -357,7 +368,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   const exports = load(path);
   return {
     actions, tapTargets, fields, calls, links, classes, images, focus, animations, accessibilityEvents, scrolls, headingLabels, hiddenNotices, liveNotices,
-    listeners, browserListeners, frames,
+    listeners, browserListeners, frames, expiryTimers,
     moveSampleScroll(y) { onSampleScroll({ nativeEvent: { contentOffset: { y } } }); },
     setActivityRowBounds(label, y, height) { activityRowBounds.set(label, { y, height }); },
     resize(next) {
@@ -399,7 +410,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
 }
 
 function assertAuthResources(screen, enabled = true) {
-  for (const [label, href] of [['Help', '/help'], ['Privacy policy', '/privacy']]) {
+  for (const [label, href] of [['Help', '/help'], ['Privacy policy', '/privacy'], ['Delete account', '/delete-account']]) {
     const control = screen.actions.get(label);
     assert.equal(control.accessibilityRole, 'link');
     assert.equal(control.disabled, !enabled);
@@ -407,10 +418,21 @@ function assertAuthResources(screen, enabled = true) {
   }
 }
 
+const adultLabel = 'I’m at least 18 and a legal adult where I live.';
+const usMarket = 'United States (50 states and D.C.)';
 async function settleSignupCheck(screen) {
   screen.render();
   await Promise.resolve();
-  return screen.render();
+  const before = screen.render();
+  if (screen.actions.has(usMarket)) {
+    screen.actions.get(usMarket).onPress();
+    screen.render();
+    screen.actions.get(adultLabel).onPress();
+    screen.render();
+    await screen.actions.get('Continue with email').onPress();
+    return screen.render();
+  }
+  return before;
 }
 
 test('native sample, welcome and sign-in controls have device-sized tap targets on a narrow phone', () => {
@@ -614,15 +636,15 @@ test('native sample detours preserve the guarded sign-in and signup destination 
         return { status: 'confirmation-required' };
       },
     };
-    function fillForm(currentMode) {
+    async function fillForm(currentMode) {
       const screen = view('app/(auth)/sign-in.tsx', { params: { mode: currentMode }, auth });
-      screen.render();
+      await settleSignupCheck(screen);
       screen.fields.get('Email address').onChangeText('first@example.test');
       screen.fields.get(currentMode === 'sign-up' ? 'Create password' : 'Password').onChangeText('fixture-password');
       screen.render();
       return screen;
     }
-    const screen = fillForm(mode);
+    const screen = await fillForm(mode);
     screen.actions.get('Explore a sample household').onPress();
     assert.deepEqual(screen.calls, [['push', { pathname: '/preview', params: { from: mode } }]]);
     const preview = view('components/sample/NativeSampleHousehold.tsx', { params: screen.calls[0][1].params, canGoBack: true });
@@ -634,7 +656,7 @@ test('native sample detours preserve the guarded sign-in and signup destination 
       preview.actions.get(nextMode === 'sign-up' ? 'Start free' : 'Sign in').onPress();
       assert.deepEqual(preview.calls, [['dismissTo', { pathname: '/(auth)/sign-in', params: { mode: nextMode } }]]);
     }
-    const returned = fillForm(nextMode);
+    const returned = await fillForm(nextMode);
     await returned.actions.get(nextMode === 'sign-up' ? 'Create account' : 'Sign in').onPress();
     assert.deepEqual(submits, [planned === null ? null : `/${planned}`]);
     task.setUser('reader');
@@ -730,7 +752,7 @@ test('native sign-in and signup offer an accessible link back to welcome', () =>
   for (const platform of ['ios', 'android']) {
     for (const mode of ['sign-in', 'sign-up']) {
       const screen = view('app/(auth)/sign-in.tsx', { params: { mode }, platform });
-      assert.match(screen.render(), /Home.*(?:Sign in to Mintea|Create your account)/);
+      assert.match(screen.render(), /Home.*(?:Sign in to Mintea|Checking signup availability)/);
       assert.deepEqual(screen.links.find(({ href }) => href === '/'), { href: '/', dismissTo: true, asChild: true });
       const home = screen.actions.get('Home');
       assert.equal(home.accessibilityRole, 'link');
@@ -863,14 +885,14 @@ test('ordinary phone sign-in keeps email first and surfaces configured Google be
     const screen = view('app/(auth)/sign-in.tsx', { ...options, auth: { providers: ['google'] } });
     screen.render();
     const order = [...screen.actions.keys()];
-    const signup = options.platform === 'web' ? 'Check signup availability' : 'Create an account';
+    const signup = 'Check signup availability';
     assert.ok(order.includes(signup) && order.indexOf(signup) < order.indexOf('Continue with Google'));
     assert.ok(!screen.classes.includes('mt-[12px] gap-[10px]'));
     assert.equal(screen.fields.get('Email address').className, '');
   }
 });
 
-test('narrow web signup keeps the email, password and provider controls in order with large text and the keyboard open', async () => {
+test('narrow web signup keeps the email, password and review controls in order with large text and the keyboard open', async () => {
   const screen = view('app/(auth)/sign-in.tsx', { platform: 'web', width: 320, height: 568, fontScale: 2 });
   screen.render();
   screen.fields.get('Email address').onChangeText('reader@example.test');
@@ -889,7 +911,7 @@ test('narrow web signup keeps the email, password and provider controls in order
   assert.match(home.className, /min-h-\[44px\] min-w-\[44px\]/);
   assert.match(reveal.className, /min-h-\[48px\] min-w-\[48px\]/);
   const order = [...screen.actions.keys()];
-  assert.deepEqual(order.slice(0, 5), ['Home', 'Show create password', 'Create account', 'Continue with Google', 'Sign in']);
+  assert.deepEqual(order.slice(0, 5), ['Home', 'Show create password', 'Create account', 'Sign in', 'Review eligibility']);
   assertAuthResources(screen);
   screen.resize({ height: 300 });
   screen.render();
@@ -1619,7 +1641,7 @@ test('native Home is disabled while submitting signup and returns on email confi
     params: { mode: 'sign-up' },
     auth: { signUp: () => new Promise((resolve) => { finishSignup = resolve; }) },
   });
-  screen.render();
+  await settleSignupCheck(screen);
   screen.fields.get('Email address').onChangeText('new@example.test');
   screen.fields.get('Create password').onChangeText('fixture-password');
   screen.render();
@@ -1639,7 +1661,7 @@ test('stopping signup or leaving the form retires the request and clears the pas
     const response = Promise.withResolvers();
     let signal;
     const screen = view('app/(auth)/sign-in.tsx', { platform, params: { mode: 'sign-up' }, auth: {
-      signUp: (_email, _password, _invite, _familyReview, current) => { signal = current; return response.promise; },
+      signUp: (_email, _password, _ticket, _invite, _familyReview, current) => { signal = current; return response.promise; },
     } });
     await settleSignupCheck(screen);
     screen.focusCurrentRoute();
@@ -1653,10 +1675,12 @@ test('stopping signup or leaving the form retires the request and clears the pas
     else screen.blurCurrentRoute();
     assert.equal(signal.aborted, true, departure);
     screen.render();
-    assert.equal(screen.fields.get('Email address').value, 'new@example.test');
-    assert.equal(screen.fields.get('Create password').value, '');
-    assert.equal(screen.fields.get('Create password').editable, true);
-    assert.deepEqual(screen.focus, platform === 'web' && departure === 'stop' ? ['Create password'] : []);
+    assert.equal(screen.fields.size, 0);
+    assert.equal(screen.actions.has('Create account'), false);
+    if (departure === 'stop') {
+      assert.match(await settleSignupCheck(screen), /Create your account/);
+      assert.equal(screen.fields.get('Create password').value, '');
+    }
     response.resolve({ status: 'confirmation-required' });
     await submission;
     assert.doesNotMatch(screen.render(), /Check your inbox/);
@@ -1718,7 +1742,9 @@ test('an unknown recheck keeps the paused signup form closed until availability 
     screen.actions.get('Check availability').onPress();
     assert.match(screen.render(), /Checking signup availability/);
     await Promise.resolve();
-    assert.match(screen.render(), /Create your account/);
+    assert.match(screen.render(), /Check your eligibility/);
+    assert.equal(screen.fields.size, 0);
+    await settleSignupCheck(screen);
     assert.equal(screen.actions.get('Create account').disabled, false);
     assert.deepEqual(results, []);
   }
@@ -1774,8 +1800,9 @@ test('a first web signup keeps sign-in, confirmation and the demo available whil
     }
     reply.resolve(available);
     await reply.promise;
-    assert.match(screen.render(), available === false ? /New accounts are paused/ : /Create your account/);
-    assert.equal(screen.fields.has('Create password'), available !== false);
+    assert.match(screen.render(), available === false ? /New accounts are paused/ :
+      available === true ? /Check your eligibility/ : /Check signup availability/);
+    assert.equal(screen.fields.size, 0);
     assert.ok(screen.actions.has('Explore a sample household'));
   }
 });
@@ -1827,7 +1854,7 @@ test('leaving signup retires an availability read and preserves the Family retur
   assert.deepEqual(calls, [['google', invite]]);
 });
 
-test('the advisory registration RPC sends an anonymous empty request and ignores failures and non-booleans', async () => {
+test('signup checks use anonymous requests with no credentials and reject malformed, unsupported and failed responses', async () => {
   const file = new URL('../apps/mintea/lib/registrationAvailability.ts', import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } });
   const exports = {};
@@ -1842,7 +1869,7 @@ test('the advisory registration RPC sends an anonymous empty request and ignores
     response = async () => ({ ok: true, json: async () => available });
     const controller = new AbortController();
     assert.equal(await exports.readRegistrationAvailability(controller), available);
-    assert.deepEqual(requests.at(-1), ['https://example.test/rest/v1/rpc/mintea_registration_available', {
+    assert.deepEqual(requests.at(-1), ['https://example.test/rest/v1/rpc/mintea_signup_open', {
       method: 'POST', headers: { apikey: 'test-anon', Authorization: 'Bearer test-anon', 'Content-Type': 'application/json' },
       body: '{}', credentials: 'omit', redirect: 'error', cache: 'no-store', signal: controller.signal,
     }]);
@@ -1853,9 +1880,21 @@ test('the advisory registration RPC sends an anonymous empty request and ignores
   assert.equal(await exports.readRegistrationAvailability(new AbortController()), null);
   response = async () => { throw new Error('network error'); };
   assert.equal(await exports.readRegistrationAvailability(new AbortController()), null);
+  for (const market of ['CA-QC', 'QC', 'CA', '', null]) {
+    assert.equal(await exports.beginRegistration(market, true, new AbortController()), null);
+  }
+  assert.equal(await exports.beginRegistration('US', false, new AbortController()), null);
+  assert.equal(requests.length, 5);
+  const ticket = '30000000-0000-4000-8000-000000000008';
+  response = async () => ({ ok: true, json: async () => ticket });
+  assert.equal(await exports.beginRegistration('US', true, new AbortController()), ticket);
+  assert.equal(requests.at(-1)[0], 'https://example.test/rest/v1/rpc/begin_mintea_signup');
+  assert.deepEqual(JSON.parse(requests.at(-1)[1].body), { p_adult: true, p_market: 'US', p_notice: 'manual-account-2026-12-28' });
+  response = async () => ({ ok: true, json: async () => true });
+  assert.equal(await exports.beginRegistration('US', true, new AbortController()), null);
   client.env.EXPO_PUBLIC_SUPABASE_URL = '';
   assert.equal(await exports.readRegistrationAvailability(new AbortController()), null);
-  assert.equal(requests.length, 5);
+  assert.equal(requests.length, 7);
 });
 
 for (const [platform, departure, returnsToSignIn] of [
@@ -1898,7 +1937,7 @@ for (const [platform, departure, returnsToSignIn] of [
     }
 
     assert.equal(signal.aborted, true);
-    assert.match(screen.render(), returnsToSignIn ? /Sign in to Mintea/ : /Create your account/);
+    assert.match(await settleSignupCheck(screen), returnsToSignIn ? /Sign in to Mintea/ : /Create your account/);
     assert.equal(screen.fields.get('Email address').editable, true);
     assert.equal(screen.fields.get(returnsToSignIn ? 'Password' : 'Create password').value, '');
     screen.fields.get('Email address').onChangeText('corrected@example.test');
@@ -3033,7 +3072,8 @@ test('Google-enabled builds retain direct provider sign-in and web setup does no
     assert.ok(form.actions.has('Continue with Google'));
     if (platform === 'web') {
       const signup = view('app/(auth)/sign-in.tsx', { ...options, params: { mode: 'sign-up' } });
-      assert.match(await settleSignupCheck(signup), /set a Mintea password for the same account/);
+      assert.match(await settleSignupCheck(signup), /Create your account/);
+      assert.equal(signup.actions.has('Continue with Google'), false);
     }
   }
 });
@@ -3107,4 +3147,78 @@ test('web account invitation opens a blank manual reset form without reusing Fam
   assert.doesNotMatch(authenticated.render(), /email that received the invitation/);
   assert.equal(authenticated.fields.has('Email address'), false);
   assert.equal(authenticated.actions.has('Send reset link'), false);
+});
+
+test('no signup entry collects credentials before market and adult approval, including deep links and status failures', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    for (const available of [null, false, true]) {
+      const decisions = [];
+      const pending = Promise.withResolvers();
+      const screen = view('app/(auth)/sign-in.tsx', { platform, params: { mode: 'sign-up', invite: 'f'.repeat(64) },
+        readRegistration: async () => available,
+        beginRegistration: (market, adult) => { decisions.push([market, adult]); return pending.promise; },
+        auth: { providers: ['google', 'apple'] },
+      });
+      screen.render();
+      assert.equal(screen.fields.size, 0);
+      await Promise.resolve();
+      const page = screen.render();
+      assertAuthResources(screen);
+      assert.deepEqual([...screen.fields.keys()], []);
+      for (const label of ['Create account', 'Sign in with Apple', 'Continue with Google']) assert.equal(screen.actions.has(label), false);
+      if (available !== true) {
+        assert.match(page, available === false ? /New accounts are paused/ : /Check signup availability/);
+        assert.equal(screen.actions.has(usMarket), false);
+        assert.deepEqual(decisions, []);
+        continue;
+      }
+      assert.match(page, /Québec isn’t included/);
+      screen.actions.get('Somewhere else or I’m unsure').onPress();
+      assert.match(screen.render(), /can’t offer a new account/);
+      assert.equal(screen.actions.has('Continue with email'), false);
+      screen.actions.get('Canada outside Québec').onPress();
+      screen.render();
+      assert.equal(screen.actions.get('Continue with email').disabled, true);
+      await screen.actions.get('Continue with email').onPress();
+      assert.equal(decisions.length, 0);
+      screen.actions.get(adultLabel).onPress();
+      screen.render();
+      const confirm = screen.actions.get('Continue with email').onPress;
+      const request = confirm();
+      await confirm();
+      screen.render();
+      assert.equal(screen.fields.size, 0);
+      assert.deepEqual(decisions, [['CA-excluding-QC', true]]);
+      pending.resolve(null);
+      await request;
+      assert.match(screen.render(), /couldn’t confirm availability/);
+      assert.equal(screen.fields.size, 0);
+    }
+  }
+});
+
+test('a signup ticket stays in memory, reaches only the password submission and expires with the form', async () => {
+  const args = [];
+  const ticket = '00000000-0000-4000-8000-111111111111';
+  const screen = view('app/(auth)/sign-in.tsx', { platform: 'web', params: { mode: 'sign-up' },
+    beginRegistration: async () => ticket,
+    auth: { signUp: async (...call) => { args.push(call); return { status: 'confirmation-required' }; } },
+  });
+  assert.doesNotMatch(await settleSignupCheck(screen), new RegExp(ticket));
+  screen.fields.get('Email address').onChangeText('reader@example.test');
+  screen.fields.get('Create password').onChangeText('fictional password');
+  screen.render();
+  assert.equal(screen.expiryTimers.size, 1);
+  [...screen.expiryTimers.values()][0]();
+  assert.match(screen.render(), /signup check expired/);
+  assert.equal(screen.fields.size, 0);
+  await settleSignupCheck(screen);
+  assert.equal(screen.fields.get('Create password').value, '');
+  screen.fields.get('Create password').onChangeText('fictional password');
+  screen.render();
+  await screen.actions.get('Create account').onPress();
+  assert.equal(args.length, 1);
+  assert.equal(args[0][2], ticket);
+  assert.doesNotMatch(JSON.stringify(screen.calls), new RegExp(ticket));
+  assert.match(screen.render(), /Check your inbox/);
 });

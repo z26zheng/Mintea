@@ -1,3 +1,5 @@
+import { fictionalEnrollment } from '../scripts/local-ledger-enrollment.mjs';
+import { launchHoldSql } from '../scripts/release/enrollment.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
@@ -177,6 +179,8 @@ const mailHandoffMigration = 'supabase/migrations/20261228083000_recheck_alert_h
 const waitingAlertRelease = '20261228084000';
 const waitingAlertMigration = 'supabase/migrations/20261228084000_recheck_waiting_alert_priority.sql';
 const higherPriorityConnection = 'mintea_mail.higher_priority_connection_at(uuid,uuid,text,text,timestamptz)';
+const eligibilityRelease = '20261228085500';
+const eligibilityMigration = 'supabase/migrations/20261228085500_review_new_account_eligibility.sql';
 const boundReceiptRelease = '20261228085000';
 const boundReceiptMigration = 'supabase/migrations/20261228085000_bind_deletion_receipt_to_request.sql';
 const budgetConditions = 'mintea_mail.budget_notification_conditions(uuid,uuid,date)';
@@ -299,7 +303,7 @@ const scenario = (run, options) => householdScenario(async (db, upgrade) => {
   // The shared fixture seeds its fictional users with the bootstrap disabled.
   await db.exec('alter table auth.users enable trigger on_auth_user_created');
   await run(db, upgrade);
-}, options);
+}, { ...options, launchHold: true });
 
 test('release instructions match the current backend contract and both supported migration histories', () => {
   const summary = readFileSync(new URL('../docs/RELEASE.md', import.meta.url), 'utf8').split(/^## /m)[0];
@@ -949,10 +953,14 @@ test('registration release verifies the Auth trigger and status permissions with
     await db.exec('create schema supabase_migrations; create table supabase_migrations.schema_migrations (version text primary key)');
     await db.query('insert into supabase_migrations.schema_migrations select unnest($1::text[])', [canonicalVersions]);
     const read = async () => (await rows(db, releasedSchemaSql))[0];
-    const status = async () => (await rows(db, 'select public.mintea_registration_available() as available'))[0].available;
+    const status = async () => (await rows(db, 'select public.mintea_signup_open() as available'))[0].available;
     const baseline = await read();
     assert.equal(baseline.registration_budget_guard, true);
     assert.deepEqual(await rows(db, ledgerReadySql), [{ ready: 1 }]);
+    assert.equal(await status(), false);
+    assert.deepEqual(await rows(db, launchHoldSql), [{ held: true }]);
+    await db.exec(fictionalEnrollment);
+    assert.deepEqual(await rows(db, ledgerReadySql), []);
     assert.equal(await status(), true);
 
     await db.exec("update mintea_registration.policy set activated = true, lifetime_limit = 2");
@@ -973,6 +981,8 @@ test('registration release verifies the Auth trigger and status permissions with
     assert.equal(await status(), false);
     assert.deepEqual(await rows(db, 'select used from mintea_registration.policy'), [{ used: 1 }]);
     assert.deepEqual(await read(), baseline);
+    await db.exec('update mintea_registration.launch set us_email=false');
+    assert.deepEqual(await rows(db, ledgerReadySql), [{ ready: 1 }]);
 
     for (const brokenPolicy of [
       `alter table mintea_registration.policy disable trigger registration_keep_lifetime_usage;
@@ -1003,6 +1013,16 @@ test('registration release verifies the Auth trigger and status permissions with
       'grant select (used) on mintea_registration.policy to service_role',
       'grant usage on schema mintea_registration to anon',
       'grant execute on function mintea_registration.claim() to service_role',
+      `delete from supabase_migrations.schema_migrations where version='${eligibilityRelease}'`,
+      'grant execute on function public.begin_mintea_signup(text,boolean,text) to service_role',
+      'grant execute on function public.withdraw_mintea_declaration() to anon',
+      'revoke execute on function public.mintea_signup_open() from anon',
+      'alter function mintea_registration.record_signup(auth.users) security definer',
+      'alter table mintea_registration.launch alter column us_email set default true',
+      'alter table mintea_registration.launch disable trigger invalidate_signup_forms',
+      'alter table mintea_registration.declarations drop constraint declarations_user_id_fkey',
+      'alter table mintea_registration.pending_signup disable row level security',
+      'grant select (market) on mintea_registration.declarations to authenticated',
       'grant execute on function public.handle_new_user() to authenticated',
       'grant execute on function public.mintea_registration_available() to service_role',
       'revoke execute on function public.mintea_registration_available() from anon',
@@ -1246,6 +1266,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       args = [...args.slice(0, -2), sql];
     }
     if (capture) assert.deepEqual(args.slice(0, -1), ['db', 'query', '--linked', '--output', 'json', '--agent', 'no']);
+    if (capture && args.at(-1) === launchHoldSql) return stdout(fail === 'missing-launch-hold' ? [] : [{ held: fail !== 'open-registration' }]);
     if (capture && args.at(-1) === historyCatalogSql) return stdout([{ ...standard, ledger: populated || upgraded }]);
     if (capture && args.at(-1).includes('json_agg(version')) {
       const versions = upgraded ? canonicalVersions : initial;
@@ -1329,7 +1350,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         mailRelease, deletionReceiptRelease, familyVisibilityRelease, familyRoleRelease, accessNoticeRelease, accessGroupingRelease,
         quietRelease, coordinationRelease, permissionRelease, inviteRetentionRelease, monthlyConsentRelease,
         reviewReadRelease, accessAddressRelease, alertPriorityRelease, legacyHoldRelease, priorityRecheckRelease, outcomeRelease,
-        mailCapacityRelease, mailChoiceRelease, mailHandoffRelease, waitingAlertRelease, boundReceiptRelease]) {
+        mailCapacityRelease, mailChoiceRelease, mailHandoffRelease, waitingAlertRelease, boundReceiptRelease, eligibilityRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1802,6 +1823,11 @@ test('failures and unclear remote state stop before the next deployment step', a
     await assert.rejects(interrupted.run(), /Could not verify the production Plaid connection limits and private receipts/);
     assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
+  for (const fail of ['missing-launch-hold', 'open-registration']) {
+    const interrupted = harness({ fail });
+    await assert.rejects(interrupted.run(), /Could not confirm the public registration hold/);
+    assert.ok(!interrupted.order.includes('confirm-revision'));
+  }
   for (const fail of ['missing-registration-guard', 'missing-registration-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the registration allowance and status permissions/);
@@ -1978,7 +2004,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= boundReceiptRelease ? boundReceiptRelease
+        const expected = step >= eligibilityRelease ? eligibilityRelease
+          : step >= boundReceiptRelease ? boundReceiptRelease
           : step >= waitingAlertRelease ? waitingAlertRelease
           : step >= mailHandoffRelease ? mailHandoffRelease
           : step >= mailChoiceRelease ? mailChoiceRelease
@@ -2262,6 +2289,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [mailChoiceRelease, mailHandoffMigration, mailCapacityRelease],
           [mailHandoffRelease, waitingAlertMigration, mailChoiceRelease],
           [waitingAlertRelease, boundReceiptMigration, mailHandoffRelease],
+          [boundReceiptRelease, eligibilityMigration, waitingAlertRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {

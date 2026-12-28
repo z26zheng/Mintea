@@ -2665,7 +2665,7 @@ test('Google and email confirmation each preserve their family invitation', asyn
   const launch = authProvider('/sign-in', null);
   launch.render();
   await tick();
-  assert.equal((await launch.render().signUp('reader@example.test', 'Fictional password', confirmationInvite)).status,
+  assert.equal((await launch.render().signUp('reader@example.test', 'Fictional password', randomUUID(), confirmationInvite)).status,
     'confirmation-required');
   const confirmation = new URL(launch.calls[0][1]);
   const confirmationIntent = launch.items.get('mintea.auth-intent');
@@ -3930,7 +3930,7 @@ test('a confirmation in flight or with a lost reply keeps its usable link across
       const auth = first.render();
       const retryAt = Date.now() + flow.CONFIRMATION_RESEND_DELAY_MS;
       const sending = assert.rejects(firstAction === 'signup'
-        ? auth.signUp(reader.user.email, 'Fictional password', invite)
+        ? auth.signUp(reader.user.email, 'Fictional password', randomUUID(), invite)
         : auth.resendConfirmation(reader.user.email, invite), {
         message: /confirm the email request.*check your inbox/i,
         checkRegistration: firstAction === 'signup', retryHint: 'email-cooldown', retryAt,
@@ -3949,7 +3949,7 @@ test('a confirmation in flight or with a lost reply keeps its usable link across
       const address = ' READER@EXAMPLE.TEST ';
       const retry = () => firstAction === 'signup'
         ? next.render().resendConfirmation(address, 'b'.repeat(64))
-        : next.render().signUp(address, 'Fictional password', 'b'.repeat(64));
+        : next.render().signUp(address, 'Fictional password', randomUUID(), 'b'.repeat(64));
       const cooldown = { retryHint: 'email-cooldown', retryAt, message: /requested recently.*check your inbox/i };
       await assert.rejects(retry(), cooldown, label);
 
@@ -3999,7 +3999,7 @@ test('a definitively rejected repeat email preserves the earlier issued link and
       await tick();
       const send = (kind, address, invite) => kind === 'reset' ? launch.render().requestPasswordReset(address, invite)
         : kind === 'resend' ? launch.render().resendConfirmation(address, invite)
-          : launch.render().signUp(address, 'Fictional password', invite);
+          : launch.render().signUp(address, 'Fictional password', randomUUID(), invite);
       await send(action, reader.user.email, originalInvite);
       if (action === 'reset') originalReturn = launch.calls[0][1];
       const verifier = await read(`${launch.key}-code-verifier`);
@@ -4332,7 +4332,7 @@ test('an existing-address signup stays generic and preserves a previously issued
   await view.render().resendConfirmation('reader@example.test');
   const issued = new Map(view.items);
   exists = true;
-  assert.deepEqual(await view.render().signUp('reader@example.test', 'Fictional password'), { status: 'confirmation-required' });
+  assert.deepEqual(await view.render().signUp('reader@example.test', 'Fictional password', randomUUID()), { status: 'confirmation-required' });
   assert.deepEqual(view.items, issued);
 });
 
@@ -4349,7 +4349,7 @@ test('a failed send-marker write leaves the accepted signup link usable', async 
   });
   view.render();
   await tick();
-  assert.deepEqual(await view.render().signUp('reader@example.test', 'Fictional password'), { status: 'confirmation-required' });
+  assert.deepEqual(await view.render().signUp('reader@example.test', 'Fictional password', randomUUID()), { status: 'confirmation-required' });
   assert.equal(JSON.parse(view.items.get('mintea.auth-email-link-sent')).confirmed, false);
   const returned = authProvider(mailReturn(view, 'accepted-code'), null, knownSession('reader'), { sharedItems: view.items });
   returned.render();
@@ -5632,7 +5632,7 @@ for (const [flowName, configuration] of [['signup', ios], ['recovery', android]]
     view.render();
     await tick();
     view.render().setPasswordResetDraft(draft);
-    if (flowName === 'signup') await view.render().signUp(address, 'Fictional password', invite);
+    if (flowName === 'signup') await view.render().signUp(address, 'Fictional password', randomUUID(), invite);
     else await send(view.render(), invite);
     const url = new URL(redirects.at(-1));
     const route = flowName === 'signup' ? 'auth/callback' : 'reset-password';
@@ -5700,7 +5700,7 @@ test('a late native email failure cannot attach its invitation or draft to a rep
   view.render();
   await tick();
   view.render().setPasswordResetDraft('previous@example.test');
-  await view.render().signUp('mail@example.test', 'Fictional password', invite);
+  await view.render().signUp('mail@example.test', 'Fictional password', randomUUID(), invite);
   const url = new URL(view.calls.at(-1)[1]);
   url.searchParams.set('code', 'late-code');
   view.link(url.href);
@@ -6572,7 +6572,7 @@ for (const action of ['signup', 'resend']) {
       await tick();
       const invite = 'd'.repeat(64);
       if (action === 'signup') {
-        assert.deepEqual(await request.render().signUp('mail@example.test', 'Fictional password', invite),
+        assert.deepEqual(await request.render().signUp('mail@example.test', 'Fictional password', randomUUID(), invite),
           { status: 'confirmation-required' });
       } else {
         await request.render().resendConfirmation('mail@example.test', invite);
@@ -6606,7 +6606,7 @@ for (const newer of ['Google chooser', 'password reset']) {
     request.render();
     other.render();
     await tick();
-    const signup = assert.rejects(request.render().signUp('mail@example.test', 'Fictional password'), /session changed/i);
+    const signup = assert.rejects(request.render().signUp('mail@example.test', 'Fictional password', randomUUID()), /session changed/i);
     await ready.promise;
     if (newer === 'Google chooser') await other.render().signInWithProvider('google');
     else await other.render().requestPasswordReset('mail@example.test');
@@ -6639,7 +6639,7 @@ for (const replacement of [null, 'Google chooser', 'password login for the same 
     other.render();
     await tick();
     await other.render().signInWithProvider('google');
-    const signup = request.render().signUp('reader@example.test', 'Fictional password');
+    const signup = request.render().signUp('reader@example.test', 'Fictional password', randomUUID());
     const result = replacement ? assert.rejects(signup, /session changed/i) : signup;
     await ready.promise;
     assert.ok(sharedItems.has(boundaries.webExchangeKey(request.key)), 'signup keeps its own reservation until it settles');
@@ -6688,7 +6688,7 @@ for (const action of ['signup', 'resend']) {
     other.render();
     await tick();
     const auth = request.render();
-    const pending = assert.rejects(action === 'signup' ? auth.signUp('mail@example.test', 'Fictional password')
+    const pending = assert.rejects(action === 'signup' ? auth.signUp('mail@example.test', 'Fictional password', randomUUID())
       : auth.resendConfirmation('mail@example.test'), /session changed/i);
     await ready.promise;
     other.setPasswordSession(knownSession('different-reader'));
@@ -6741,7 +6741,7 @@ test('restricted email delivery gives signup, resend and recovery a safe alterna
     await tick();
     const auth = view.render();
     const email = 'reader@example.test';
-    const request = flow === 'signup' ? auth.signUp(email, 'Fictional password')
+    const request = flow === 'signup' ? auth.signUp(email, 'Fictional password', randomUUID())
       : flow === 'resend' ? auth.resendConfirmation(email) : auth.requestPasswordReset(email);
     await assert.rejects(request, (reported) => {
       assert.match(reported.message, /can’t send account email.*Help/i, flow);
@@ -6765,7 +6765,7 @@ test('account and email restrictions avoid repeating a blocked action', async ()
     });
     view.render();
     await tick();
-    await assert.rejects(view.render().signUp('reader@example.test', 'Fictional password'), expected);
+    await assert.rejects(view.render().signUp('reader@example.test', 'Fictional password', randomUUID()), expected);
     assert.equal(view.items.has(`${view.key}-code-verifier`), false);
   }
 });
@@ -6792,7 +6792,7 @@ test('account email throttles report a cooldown hint for bare and generic 429s a
       view.render();
       await tick();
       const auth = view.render();
-      const request = flow === 'signup' ? auth.signUp(email, 'Fictional password')
+      const request = flow === 'signup' ? auth.signUp(email, 'Fictional password', randomUUID())
         : flow === 'resend' ? auth.resendConfirmation(email) : auth.requestPasswordReset(email);
       await assert.rejects(request, (error) => {
         assert.equal(error.retryHint, 'email-cooldown', `${flow}: ${error.message}`);
@@ -6880,7 +6880,7 @@ test('real SDK signup and resend both send PKCE only while the matching verifier
   request.render();
   await tick();
   const auth = request.render();
-  assert.deepEqual(await auth.signUp('reader@example.test', 'Fictional password'), { status: 'confirmation-required' });
+  assert.deepEqual(await auth.signUp('reader@example.test', 'Fictional password', randomUUID()), { status: 'confirmation-required' });
   await auth.resendConfirmation('reader@example.test');
   assert.deepEqual(requests.map(({ path }) => path), ['/auth/v1/signup', '/auth/v1/resend']);
   assert.notEqual(requests[0].verifier, requests[1].verifier);
@@ -6897,7 +6897,7 @@ test('a stalled signup releases the auth command queue while keeping its pending
   request.render();
   await tick();
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const timedOut = assert.rejects(request.render().signUp('reader@example.test', 'Fictional password'), /check your inbox/i);
+  const timedOut = assert.rejects(request.render().signUp('reader@example.test', 'Fictional password', randomUUID()), /check your inbox/i);
   const signal = await ready.promise;
   t.mock.timers.tick(20_000);
   await timedOut;
@@ -6922,7 +6922,7 @@ for (const platform of ['web', 'android']) {
     request.render();
     await tick();
     const controller = new AbortController();
-    const pending = assert.rejects(request.render().signUp('mail@example.test', 'Fictional password', null, false, controller.signal),
+    const pending = assert.rejects(request.render().signUp('mail@example.test', 'Fictional password', randomUUID(), null, false, controller.signal),
       /session changed/i);
     const sentSignal = await ready.promise;
     controller.abort();
@@ -6945,7 +6945,7 @@ for (const firstFlow of ['signup', 'recovery']) {
       await tick();
       const send = async (kind, name) => {
         const address = name + '@example.test';
-        if (kind === 'signup') await request.render().signUp(address, 'Fictional password');
+        if (kind === 'signup') await request.render().signUp(address, 'Fictional password', randomUUID());
         else await request.render().requestPasswordReset(address);
         return mailReturn(request, name);
       };
@@ -6977,7 +6977,7 @@ for (const firstFlow of ['signup', 'recovery']) {
     request.render();
     await tick();
     const invite = 'c'.repeat(64);
-    if (firstFlow === 'signup') await request.render().signUp('mail@example.test', 'Fictional password', invite);
+    if (firstFlow === 'signup') await request.render().signUp('mail@example.test', 'Fictional password', randomUUID(), invite);
     else await request.render().requestPasswordReset('mail@example.test', invite);
     const path = mailReturn(request, 'once');
     const delayed = Promise.withResolvers();

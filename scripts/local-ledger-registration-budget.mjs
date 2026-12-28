@@ -83,13 +83,14 @@ export async function checkRegistrationBudget({ client, service, readers, househ
   const create = (id, session = randomUUID()) => rpc('qa_registration_create', { p_user: id, p_session: session });
   const state = (id) => rpc('qa_registration_state', { p_user: id }).then(data);
   const setLimit = (limit) => rpc('qa_registration_limit', { p_limit: limit }).then(data);
-  const available = (reader = null) => client(reader).rpc('mintea_registration_available').abortSignal(signal).then(data);
+  const available = (reader = null) => client(reader).rpc('mintea_signup_open').abortSignal(signal).then(data);
   const candidate = randomUUID();
   const first = { id: candidate, session: randomUUID(), email: `${candidate}@example.test` };
   const loser = randomUUID();
   const initial = await state(loser);
   assert.equal(initial.used, 0);
   assert.equal(await available(), true);
+  assert.equal(data(await client(null).rpc('mintea_registration_available')), false);
 
   await setLimit(1);
   const rejected = await create(failedSignupId);

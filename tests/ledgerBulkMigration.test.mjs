@@ -1,3 +1,4 @@
+import { fictionalEnrollment } from '../scripts/local-ledger-enrollment.mjs';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -46,6 +47,7 @@ async function initializeLedger(db) {
     await db.exec(sql);
   }
 
+  await db.exec(fictionalEnrollment);
   await db.query("insert into auth.users (id, email) values ($1, 'ledger@example.test'), ($2, 'other@example.test')", [owner, outsider]);
 }
 

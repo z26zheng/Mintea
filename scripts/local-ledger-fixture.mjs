@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { createClient } from '@supabase/supabase-js';
+import { enrollmentRelease, launchHoldSql } from './release/enrollment.mjs';
+import { fictionalEnrollment } from './local-ledger-enrollment.mjs';
 import { releasedSchemaSql } from './deploy-backend.mjs';
 import { release } from './verify-production-readiness.mjs';
 
@@ -14,7 +16,7 @@ import { release } from './verify-production-readiness.mjs';
 // check, including new ones, before seeding users or running a ledger test.
 export const ledgerReadySql = `
   select 1 as ready from (${releasedSchemaSql}) as probe
-  where probe.contract = '${release}' and probe.released and probe.service_consent_guard
+  where (${launchHoldSql}) and probe.contract = '${release}' and probe.released and probe.service_consent_guard
     and not exists (
       select 1 from jsonb_each(to_jsonb(probe) - 'contract') as checks
       where checks.value is distinct from 'true'::jsonb
@@ -147,7 +149,7 @@ function socketFetch(socketPath, runSignal) {
   };
 }
 
-export async function withLedgerFixture(run, signal, { fixtureSql = '', serviceAccess = false, edgeAccess = false, startAuth } = {}) {
+export async function withLedgerFixture(run, signal, { fixtureSql = '', serviceAccess = false, edgeAccess = false, startAuth, beforeEnrollment } = {}) {
   const temporary = mkdtempSync(join(tmpdir(), 'mt-ledger-'));
   const data = join(temporary, 'pg');
   const socket = join(temporary, 'rest.sock');
@@ -207,7 +209,7 @@ export async function withLedgerFixture(run, signal, { fixtureSql = '', serviceA
         ), 'missing release probe');
       end if;
     end $$;`);
-    if (!startAuth) stages.push(seed(readers, memberAgain));
+    if (!startAuth) stages.push(fictionalEnrollment, seed(readers, memberAgain));
     if (serviceAccess) stages.push('grant service_role to fixture_api;');
     if (fixtureSql) stages.push(fixtureSql);
     // Check the effective policy as a real reader, including on a fresh cluster.
@@ -217,6 +219,16 @@ export async function withLedgerFixture(run, signal, { fixtureSql = '', serviceA
           raise exception 'Row security must be active for ledger readers';
         end if;
       end $$;`);
+    // Authenticate a pre-existing invitation on the upgraded server. Issue
+    // it before the signup hold so no test exception enters the release.
+    if (beforeEnrollment) {
+      const boundary = names.findIndex(name => name.startsWith(enrollmentRelease + '_'));
+      if (!startAuth || boundary < 1) throw new Error('Expected real Auth and the signup migration.');
+      const prior = join(temporary, 'before-enrollment.sql');
+      writeFileSync(prior, stages.splice(0, boundary).map(sql => `begin;\n${sql}\ncommit;\n`).join('\n'), { mode: 0o600 });
+      await setupDatabase({ database, psql, script: prior, temporary, env, signal });
+      await beforeEnrollment(token(null, 'service_role'));
+    }
     const script = join(temporary, 'setup.sql');
     writeFileSync(script, stages.map((sql) => `begin;\n${sql}\ncommit;\n`).join('\n'), { mode: 0o600 });
     await setupDatabase({ database, psql, script, temporary, env, signal });

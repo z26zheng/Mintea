@@ -1,3 +1,4 @@
+import { fictionalEnrollment } from '../scripts/local-ledger-enrollment.mjs';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -42,6 +43,7 @@ async function withDatabase(run, { beforeMigration } = {}) {
       }
       await db.exec(sql);
     }
+    await db.exec(fictionalEnrollment);
     await db.query("insert into auth.users (id, email) values ($1, 'alice@example.com'), ($2, 'bob@example.com')", [alice, bob]);
     const { rows: [profile] } = await db.query('select household_id from profiles where id = $1', [alice]);
     const household = profile.household_id;

@@ -297,11 +297,12 @@ export function AuthResourceLinks({ disabled = false }: { disabled?: boolean }) 
     <View className="flex-row flex-wrap justify-center gap-x-3">
       <AuthResourceLink href="/help" label="Help" disabled={disabled} />
       <AuthResourceLink href="/privacy" label="Privacy policy" disabled={disabled} />
+      <AuthResourceLink href="/delete-account" label="Delete account" disabled={disabled} />
     </View>
   );
 }
 
-type AuthResourceHref = '/help' | '/privacy' | {
+type AuthResourceHref = '/help' | '/privacy' | '/delete-account' | {
   pathname: '/help';
   params: { topic: 'authenticator' | 'restore-sign-in' | 'sign-in'; from?: 'verification' };
 };

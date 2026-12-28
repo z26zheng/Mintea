@@ -79,6 +79,11 @@ function authGateway(fixture, signal) {
     };
     if ('http://' + req.headers.host !== fixture.origin || req.headers.origin) return respond(403);
     const path = req.url;
+    if (path === '/eligibility' && req.method === 'POST' && fixture.admit &&
+        req.headers.authorization === 'Bearer ' + fixture.anon) {
+      void fixture.admit().then(value => respond(200, value), () => respond(503));
+      return;
+    }
     if (path === fixture.capturePath && req.method === 'GET') {
       const action = fixture.mail.queue.shift();
       return respond(action ? 200 : 404, action);
@@ -139,7 +144,7 @@ async function launchClient({ mode, origin, capturePath }, anon, signal) {
     writeFileSync(key, anon, { mode: 0o600, flag: 'wx' });
     const script = fileURLToPath(new URL('./test-local-auth.mjs', import.meta.url));
     const child = spawn(process.execPath, ['--experimental-strip-types', script], {
-      env: { PATH: process.env.PATH, MINTEA_LOCAL_AUTH_QA: '1', MINTEA_LOCAL_AUTH_URL: origin,
+      env: { PATH: process.env.PATH, MINTEA_LOCAL_AUTH_QA: '1', MINTEA_LOCAL_AUTH_LEDGER: '1', MINTEA_LOCAL_AUTH_URL: origin,
         MINTEA_LOCAL_AUTH_MAIL_URL: origin + capturePath, MINTEA_LOCAL_AUTH_ANON_KEY_FILE: key,
         ['MINTEA_LOCAL_AUTH_' + mode]: '1' },
       stdio: 'ignore', signal,
@@ -181,7 +186,7 @@ async function runScenario(fixture, edge, signal) {
     };
     let current = attempt();
     const result = await requestLocal('signup' + current.redirect, { method: 'POST',
-      body: { email: address, password: 'Test-' + randomUUID(), ...current.challenge } });
+      body: { email: address, password: 'Test-' + randomUUID(), data: { mintea_signup: await fixture.admit() }, ...current.challenge } });
     check(result.ok && mail.queue.length === 1);
     const { id } = await result.json();
     if (mode === 'EXPIRY') {
@@ -218,11 +223,6 @@ async function runScenario(fixture, edge, signal) {
     check(remaining.id === id && remaining.identities.length === 1 && remaining.identities[0].provider === 'email');
     return;
   }
-  if (mode === 'INVITATION') {
-    const response = await requestLocal('invite', { method: 'POST', token: edge.serviceToken,
-      body: { email: 'mintea-invite@example.test' } });
-    check(response.ok);
-  }
   await launchClient(fixture, edge.anonToken, signal);
   if (mode === 'EMAIL_CHANGE') {
     for (const action of mail.history.filter(item => item.kind === 'email_change')) {
@@ -249,14 +249,31 @@ async function rehearse(mode, executable, stop, withLedgerFixture, setStage) {
     fixture.upstream = await startLocalGoTrue(options, executable, signal, { mail: mailEnvironment(fixture, port) });
   };
   try {
-    await withLedgerFixture(async ({ edge }) => {
+    const beforeEnrollment = mode === 'INVITATION' ? async serviceToken => {
+      const response = await fetch(fixture.upstream + '/invite', {
+        method: 'POST', signal, redirect: 'error', headers: {
+          Authorization: 'Bearer ' + serviceToken, 'Content-Type': 'application/json',
+        }, body: JSON.stringify({ email: 'mintea-invite@example.test' }),
+      });
+      check(response.ok);
+    } : undefined;
+    const fixtureSql = beforeEnrollment ? '' : 'update mintea_registration.launch set us_email = true;';
+    await withLedgerFixture(async ({ edge, client }) => {
+      fixture.anon = edge.anonToken;
+      fixture.admit = async () => {
+        const { data, error } = await client(null).rpc('begin_mintea_signup', {
+          p_market: 'US', p_adult: true, p_notice: 'manual-account-2026-12-28',
+        });
+        check(!error && typeof data === 'string');
+        return data;
+      };
       setStage('client flow');
       await runScenario(fixture, edge, signal);
       setStage('delivery wait and teardown');
       const target = expected[mode].flat().length;
       for (let i = 0; i < 40 && mail.history.length < target; i++) await sleep(100, undefined, { signal });
       await sleep(400, undefined, { signal });
-    }, signal, { startAuth, edgeAccess: true, serviceAccess: true });
+    }, signal, { startAuth, beforeEnrollment, fixtureSql, edgeAccess: true, serviceAccess: true });
     setStage('recipient and message checks');
     mail.validate();
     verifyHistory(mode, mail.history);

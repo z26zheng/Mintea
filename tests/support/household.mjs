@@ -1,3 +1,4 @@
+import { fictionalEnrollment } from '../../scripts/local-ledger-enrollment.mjs';
 import { readdir, readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 
@@ -7,7 +8,7 @@ const [owner, member, outsider, home, otherHome, cash, card, linked, property] =
   Array.from({ length: 9 }, (_, index) => id(index + 1));
 const rows = async (db, sql, params) => (await db.query(sql, params)).rows;
 
-async function scenario(run, { deferFrom } = {}) {
+async function scenario(run, { deferFrom, launchHold = false } = {}) {
   const db = new PGlite();
   try {
     await db.exec("create role anon; create role authenticated; create role service_role bypassrls; create schema auth; grant usage on schema auth to anon, authenticated; "
@@ -43,11 +44,13 @@ async function scenario(run, { deferFrom } = {}) {
       "insert into account_balances (household_id,account_id,date,balance_cents) values "
       + "($1,$2,'2020-02-29',500),($1,$3,'2020-02-29',-26000)", [home, cash, card],
     );
+    if (!launchHold && !deferFrom) await db.exec(fictionalEnrollment);
     await run(db, async (afterInstall) => {
       if (deferFrom) for (const path of paths.filter((path) => path >= deferFrom)) {
         await install(path);
         await afterInstall?.(path);
       }
+      if (!launchHold && deferFrom) await db.exec(fictionalEnrollment);
     });
   } finally {
     await db.close();

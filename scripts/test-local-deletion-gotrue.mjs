@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { startLocalGoTrue } from './local-gotrue-fixture.mjs';
 
 const fixtureSql = `
+  update mintea_registration.launch set us_email = true;
   create function public.qa_deletion_identity_state(p_id uuid) returns jsonb
   language sql stable security definer set search_path = '' as $$
     select jsonb_build_object(
@@ -38,7 +39,7 @@ async function startGoTrue(options, executable, signal) {
 const receipt = () => randomBytes(32).toString('hex');
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 
-async function run({ edge, service, auth, signal, withLedgerEdgeWorker }) {
+async function run({ edge, client, service, auth, signal, withLedgerEdgeWorker }) {
   let fault;
   let deleteCalls = 0;
   let successfulHardDeletes = 0;
@@ -55,7 +56,11 @@ async function run({ edge, service, auth, signal, withLedgerEdgeWorker }) {
   const rpc = (name, user) => data(service.rpc(name, { p_user_id: user }));
   const state = (id) => data(service.rpc('qa_deletion_identity_state', { p_id: id }));
   async function signUp(email, password) {
-    const response = await authRequest('signup', 'POST', edge.anonToken, { email, password });
+    const ticket = await data(client(null).rpc('begin_mintea_signup', {
+      p_market: 'US', p_adult: true, p_notice: 'manual-account-2026-12-28',
+    }));
+    assert.equal(typeof ticket, 'string');
+    const response = await authRequest('signup', 'POST', edge.anonToken, { email, password, data: { mintea_signup: ticket } });
     assert.equal(response.status, 200, 'GoTrue should issue a fictional confirmed signup');
     const { access_token: token, user } = await response.json();
     assert.ok(token && user?.id, 'GoTrue should issue a session');

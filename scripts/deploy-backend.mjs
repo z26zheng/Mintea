@@ -25,6 +25,7 @@ import { plaidExchangeGuard, plaidPilotGuard } from './release/plaid-exchange.mj
 import { monthlyConsentRelease, plaidCutoverRelease } from './release/privacy-guards.mjs';
 import { capacityRelease, notificationEmailGuard } from './release/notification-email.mjs';
 import { receiptBudgetGuard } from './release/receipt-budget.mjs';
+import { launchHoldSql } from './release/enrollment.mjs';
 import { registrationBudgetGuard } from './release/registration-budget.mjs';
 import { serviceConsentGuard } from './release/service-consent.mjs';
 import { subscriptionRateReviewGuard } from './release/subscription-rate-review.mjs';
@@ -2072,6 +2073,10 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].registration_budget_guard !== true) {
     throw new DeploymentError('Could not verify the registration allowance and status permissions. Keep the current workers in place.');
+  }
+  const launch = linkedQueryRows(run, launchHoldSql);
+  if (launch.length !== 1 || launch[0].held !== true) {
+    throw new DeploymentError('Could not confirm the public registration hold. Keep the current workers in place.');
   }
   if (schema[0].receipt_budget_guard !== true) {
     throw new DeploymentError('Could not verify the receipt storage allowance and reservation guards. Keep the current workers in place.');

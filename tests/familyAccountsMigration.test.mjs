@@ -1,3 +1,4 @@
+import { fictionalEnrollment } from '../scripts/local-ledger-enrollment.mjs';
 // P6.1 family-account authorization and the empty-household invite beta.
 
 import assert from 'node:assert/strict';
@@ -85,6 +86,7 @@ async function withDb(run) {
   const db = new PGlite();
   try {
     await applyMigrations(db);
+    await db.exec(fictionalEnrollment);
     await db.exec(`
       insert into auth.users (id, email) values
         ('${ids.alice}', 'alice@example.com'),
