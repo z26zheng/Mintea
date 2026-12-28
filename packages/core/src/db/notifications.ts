@@ -357,25 +357,43 @@ async function fetchBudgetReminderAlerts(client: MinteaClient, profile: ProfileR
   });
 }
 
+export type InAppNotificationInbox = {
+  scope: NotificationStateScope;
+  notices: InAppNotification[];
+  incomplete: boolean;
+};
+
+async function readOptionalAlerts<T>(read: () => Promise<T>): Promise<T | null> {
+  try {
+    return await read();
+  } catch {
+    return null;
+  }
+}
+
 /** Evaluate ephemeral conditions only from data the recipient can still read. */
-export async function fetchInAppNotifications(
+export async function fetchInAppNotificationInbox(
   client: MinteaClient,
   now = new Date(),
-): Promise<InAppNotification[]> {
+): Promise<InAppNotificationInbox> {
   const profile = await fetchProfile(client);
   const preferences = await fetchInAppAlertPreferences(client, profile.id);
-  if (isAlertEnabled('weekly-review', preferences)) {
-    const generated = await client.rpc('refresh_my_weekly_review_notification', {});
-    if (generated.error) throw new Error('Could not check your weekly reminder.');
-  }
+  // A failed reminder read must not hide current access notices. Suppress
+  // the affected reminder until its source has been verified again.
+  const weeklyReady = !isAlertEnabled('weekly-review', preferences) || await readOptionalAlerts(async () => {
+    const { error } = await client.rpc('refresh_my_weekly_review_notification', {});
+    return !error;
+  }) === true;
   const includeConnections = isAlertEnabled('connection-health', preferences);
   const includeDuplicates = isAlertEnabled('duplicate-accounts', preferences);
   const includeBills = isAlertEnabled('bill-due', preferences);
   const includeBudgetReminders = isAlertEnabled('budget-funding-due', preferences) || isAlertEnabled('budget-expense-due', preferences);
 
-  const billAccounts = includeBills ? await fetchAccounts(client) : [];
-  const proposedBills = includeBills ? await findBillReminderCandidates(client, profile,
-    billAccounts.filter((account) => account.household_id === profile.household_id), now) : null;
+  const proposedBills = includeBills ? await readOptionalAlerts(async () => {
+    const accounts = await fetchAccounts(client);
+    return findBillReminderCandidates(client, profile,
+      accounts.filter((account) => account.household_id === profile.household_id), now);
+  }) : null;
 
   // Account access can change while bill history is loading. Read these
   // independent sources near the end and verify the original household below.
@@ -387,8 +405,8 @@ export async function fetchInAppNotifications(
     client.rpc('current_account_alert_details'),
     fetchProfile(client),
     fetchInAppAlertPreferences(client, profile.id),
-    proposedBills ? confirmBillReminderAlerts(client, proposedBills) : [],
-    includeBudgetReminders ? fetchBudgetReminderAlerts(client, profile) : [],
+    proposedBills ? readOptionalAlerts(() => confirmBillReminderAlerts(client, proposedBills)) : [],
+    includeBudgetReminders ? readOptionalAlerts(() => fetchBudgetReminderAlerts(client, profile)) : [],
   ]);
   if (currentProfile.id !== profile.id || currentProfile.household_id !== profile.household_id ||
       currentProfile.timezone !== profile.timezone) {
@@ -413,13 +431,25 @@ export async function fetchInAppNotifications(
       ? { ...state, read_at: null }
       : state);
 
-  return applyNotificationStates([
-    ...stored.filter((notice) => notice.kind !== 'connection-health' && !isBudgetReminderKind(notice.kind)),
+  const notices = applyNotificationStates([
+    ...stored.filter((notice) => notice.kind !== 'connection-health' && !isBudgetReminderKind(notice.kind)
+      && (weeklyReady || notice.kind !== 'weekly-review')),
     ...derived,
     ...buildAccountAlerts(unwrap(personal)),
-    ...bills,
-    ...budgetReminders,
+    ...(bills ?? []),
+    ...(budgetReminders ?? []),
   ].filter((notice) => isAlertEnabled(notice.kind, currentPreferences)), currentStates, now);
+  return {
+    scope: { userId: profile.id, householdId: profile.household_id },
+    notices,
+    incomplete: !weeklyReady || (includeBills && (!proposedBills || bills === null)) || budgetReminders === null,
+  };
+}
+
+export async function fetchInAppNotifications(client: MinteaClient, now = new Date()): Promise<InAppNotification[]> {
+  const { notices, incomplete } = await fetchInAppNotificationInbox(client, now);
+  if (incomplete) throw new Error('Could not check all alert reminders.');
+  return notices;
 }
 
 export type NotificationStateScope = { userId: string; householdId: string };

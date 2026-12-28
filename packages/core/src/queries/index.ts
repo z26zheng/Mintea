@@ -51,7 +51,7 @@ import {
   fetchTagsWithUsage,
   fetchTransactionTagIds,
 } from '../db/tags';
-import { fetchInAppNotifications } from '../db/notifications';
+import { fetchInAppNotificationInbox } from '../db/notifications';
 import type { DateRange } from '../domain/dates';
 
 export const queryKeys = {
@@ -216,7 +216,7 @@ export const budgetSpendingQuery = (client: MinteaClient, month: string) =>
 export const notificationsQuery = (client: MinteaClient, enabled = true) =>
   queryOptions({
     queryKey: queryKeys.notifications,
-    queryFn: () => fetchInAppNotifications(client),
+    queryFn: () => fetchInAppNotificationInbox(client),
     enabled,
     // Refresh live permissions and conditions when the app resumes and while
     // the inbox badge remains open in the foreground.

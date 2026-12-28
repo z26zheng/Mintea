@@ -933,11 +933,11 @@ test('notification links select Preferences with only the known query and preser
       useFocusEffect() {}, useLocalSearchParams: () => params,
     },
     '@tanstack/react-query': {
-      useQueryClient: () => ({}), useQuery: () => ({ data: reader, isSuccess: true, isFetching: refreshing }), useMutation: () => ({}),
+      useQueryClient: () => ({}), useQuery: (query) => ({ data: query.data, isSuccess: true, isFetching: refreshing }), useMutation: () => ({}),
     },
     '@mintea/core': {
       queryKeys, buildAlertInbox: () => [], countUnreadNotifications: () => 0, toIsoDateInTimeZone() {},
-      notificationsQuery: (_client, enabled = true) => { inboxReads.push(enabled); return {}; }, profileQuery: () => ({}),
+      notificationsQuery: (_client, enabled = true) => { inboxReads.push(enabled); return {}; }, profileQuery: () => ({ data: reader }),
     },
     '../../lib/auth': { useAuth: () => ({ session: { user: reader }, sessionScope }) },
     '../../lib/useEvidenceFocus': { useEvidenceFocus: () => ({}) },

@@ -4983,7 +4983,7 @@ test('signed-in web navigation keeps Overview reachable without clamping enlarge
     },
     'expo-router': { Link: ({ href, children }) => createElement('a', { href }, children) },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
-    '@tanstack/react-query': { useQuery: () => ({ data: [] }) },
+    '@tanstack/react-query': { useQuery: () => ({ data: { scope: { userId: 'reader' }, notices: [], incomplete: false } }) },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
     '@mintea/core': { countUnreadNotifications: () => 0, notificationsQuery: () => ({}) },
     '../lib/appDestinations': appDestinations,

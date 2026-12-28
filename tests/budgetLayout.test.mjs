@@ -5858,7 +5858,9 @@ function alertQueryFixture(reader, alerts) {
   const { QueryClient } = require('@tanstack/react-query');
   const queryClient = new QueryClient();
   queryClient.setQueryData(alertQueryKeys.profile, reader);
-  queryClient.setQueryData(alertQueryKeys.notifications, alerts);
+  queryClient.setQueryData(alertQueryKeys.notifications, {
+    scope: { userId: reader.id, householdId: reader.household_id }, notices: alerts, incomplete: false,
+  });
   return {
     queryClient,
     modules: {
@@ -5948,7 +5950,7 @@ test('Alerts opens only the newest verified action, remembers its return focus a
   assert.equal(pushed.length, 1);
   assert.deepEqual(remembered, ['second']);
   const saved = queries.queryClient.getQueryData(alertQueryKeys.notifications);
-  assert.equal(saved.find(({ key }) => key === 'leaving').readAt, alertReadAt);
+  assert.equal(saved.notices.find(({ key }) => key === 'leaving').readAt, alertReadAt);
 });
 
 test('Alerts expands recurring reminders and keeps critical notices, per-bill actions, and updated counts visible', async () => {

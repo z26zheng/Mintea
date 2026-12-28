@@ -246,6 +246,76 @@ test('a live critical reconnect does not inherit a read of its earlier warning',
   assert.deepEqual(await alerts(), []);
 });
 
+test('optional reminder failures leave only current alerts from verified sources', async () => {
+  const profile = { id: 'reader', household_id: 'home', timezone: 'UTC' };
+  const now = new Date('2026-12-28T13:00:00Z');
+  const read = '2026-12-28T12:00:00Z';
+  let failure;
+  let profileReads;
+  const event = (notification_key, notification_kind) => ({
+    id: notification_key, notification_key, notification_kind,
+    notification_class: 'event', severity: 'warning', title: notification_key,
+    occurred_at: read, resolved_at: null,
+  });
+  const tables = {
+    notification_preferences: [
+      { notification_kind: 'connection-health', in_app_enabled: false },
+      { notification_kind: 'duplicate-accounts', in_app_enabled: false },
+      { notification_kind: 'family-access', in_app_enabled: false },
+      { notification_kind: 'weekly-review', in_app_enabled: true },
+      { notification_kind: 'budget-funding-due', in_app_enabled: true },
+      { notification_kind: 'bill-due', in_app_enabled: true },
+    ],
+    notification_states: [
+      { notification_key: 'role', household_id: profile.household_id, read_at: read },
+      { notification_key: 'grouped', household_id: profile.household_id, dismissed_at: read },
+    ],
+    notifications: [event('role', 'family-access'), event('grouped', 'family-access'), event('weekly', 'weekly-review')],
+  };
+  const result = (source, data) => source === failure ? { error: new Error(source) } : { data };
+  const client = {
+    from(table) {
+      const query = { select: () => query, eq: () => query, is: () => query, order: () => query,
+        then: (resolve) => resolve(result(table, tables[table])) };
+      return query;
+    },
+    async rpc(name) {
+      assert.ok(['refresh_my_weekly_review_notification', 'current_account_alert_details', 'current_irregular_budget_reminders'].includes(name));
+      return result(name, []);
+    },
+  };
+  const modules = {
+    './session': { fetchProfile: async () => {
+      if (failure === 'scope' && ++profileReads === 2) return { ...profile, household_id: 'elsewhere' };
+      return profile;
+    } },
+    './client': { unwrap: ({ data, error }) => { if (error) throw error; return data; } },
+    './accounts': { fetchAccounts: async () => [] },
+    './recurring': { fetchBillTracking: async () => {
+      if (failure === 'bills') throw new Error('Bills unavailable');
+      return { plans: [] };
+    } },
+    '../domain/dates': { toIsoDateInTimeZone: () => '2026-12-28' },
+    '../domain/recurring': { addBillDays: () => '2026-12-31', buildRecurringWorkspace: () => ({ events: [] }) },
+    '../domain/notifications': notificationDomain,
+  };
+  const store = {};
+  new Function('require', 'exports', notificationStore)((module) => modules[module] ?? {}, store);
+  for (failure of ['refresh_my_weekly_review_notification', 'current_irregular_budget_reminders', 'bills', undefined]) {
+    const { incomplete, notices, scope } = await store.fetchInAppNotificationInbox(client, now);
+    assert.deepEqual(scope, { userId: profile.id, householdId: profile.household_id });
+    assert.equal(incomplete, Boolean(failure));
+    assert.deepEqual(notices.map(({ key }) => key).sort(), failure === 'refresh_my_weekly_review_notification' ? ['role'] : ['role', 'weekly']);
+    assert.equal(notices.find(({ key }) => key === 'role').readAt, read);
+  }
+  for (failure of ['notification_states', 'notifications', 'notification_preferences', 'current_account_alert_details']) {
+    await assert.rejects(store.fetchInAppNotificationInbox(client, now), { message: failure });
+  }
+  failure = 'scope';
+  profileReads = 0;
+  await assert.rejects(store.fetchInAppNotificationInbox(client, now), /scope changed/);
+});
+
 const route = new URL('../apps/mintea/app/(tabs)/notifications.tsx', import.meta.url);
 const { outputText: routeModule } = ts.transpileModule(readFileSync(route, 'utf8'), {
   fileName: route.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
@@ -254,7 +324,7 @@ const els = (...names) => Object.fromEntries(names.map((name) => [name, name]));
 const node = (type, props) => ({ type, props });
 const settle = () => new Promise(setImmediate);
 
-function inboxScreen(initialNotices) {
+function inboxScreen(initialNotices, incomplete = false) {
   let cursor;
   let effects;
   const slots = [];
@@ -263,13 +333,18 @@ function inboxScreen(initialNotices) {
   const handoffs = [];
   const focus = [];
   const refreshes = [];
+  const retries = [];
   const queryKeys = { notifications: ['notifications'], profile: ['profile'] };
   const queryClient = new QueryClient({ defaultOptions: { mutations: { gcTime: 0 } } });
   let reader = { id: 'reader', household_id: 'home' };
   let sessionScope = {};
   let refetch = Promise.resolve();
   queryClient.setQueryData(queryKeys.profile, reader);
-  queryClient.setQueryData(queryKeys.notifications, initialNotices);
+  const replaceNotices = (notices, incomplete) => queryClient.setQueryData(queryKeys.notifications, {
+    scope: { userId: reader.id, householdId: reader.household_id }, notices, incomplete,
+  });
+  replaceNotices(initialNotices, incomplete);
+  const inboxQuery = queryClient.getQueryCache().find({ queryKey: queryKeys.notifications });
   queryClient.invalidateQueries = (filters) => { refreshes.push(filters); return refetch; };
   const react = {
     useState(initial) {
@@ -317,7 +392,11 @@ function inboxScreen(initialNotices) {
       useQueryClient: () => queryClient,
       useQuery: ({ queryKey }) => {
         const state = queryClient.getQueryState(queryKey);
-        return { ...state, isSuccess: state.status === 'success' };
+        return { ...state, isSuccess: state.status === 'success', isError: state.status === 'error',
+          isFetching: state.fetchStatus === 'fetching', refetch: () => {
+            retries.push(queryKey);
+            inboxQuery.setState({ fetchStatus: 'fetching' });
+          } };
       },
       useMutation(options) {
         const [observer] = react.useState(() => new MutationObserver(queryClient, options));
@@ -360,14 +439,18 @@ function inboxScreen(initialNotices) {
     return modules[name];
   }, exports);
   return {
-    writes, refreshes, destinations, handoffs, focus,
+    writes, refreshes, retries, destinations, handoffs, focus,
     replaceReader(id) {
       reader = { id, household_id: id === 'reader' ? 'home' : 'other-home' };
       sessionScope = {};
       queryClient.setQueryData(queryKeys.profile, reader);
     },
-    replaceNotices(next) { queryClient.setQueryData(queryKeys.notifications, next); },
-    data: () => queryClient.getQueryData(queryKeys.notifications),
+    replaceNotices(next, incomplete = false) {
+      replaceNotices(next, incomplete);
+      inboxQuery.setState({ fetchStatus: 'idle' });
+    },
+    failRefresh() { inboxQuery.setState({ status: 'error', fetchStatus: 'idle' }); },
+    data: () => queryClient.getQueryData(queryKeys.notifications).notices,
     delayRefresh() {
       const deferred = Promise.withResolvers();
       refetch = deferred.promise;
@@ -386,9 +469,12 @@ function inboxScreen(initialNotices) {
       }
       visit(exports.default());
       effects.forEach((effect) => effect());
+      const error = nodes.find(({ type }) => type === 'ErrorNotice')?.props;
       return {
         card: (key) => nodes.find(({ type, props }) => type === 'NotificationCard' && props.notification.key === key)?.props,
-        error: nodes.find(({ type }) => type === 'ErrorNotice')?.props.message,
+        error: error?.message,
+        retry: error?.onRetry,
+        empty: nodes.some(({ type }) => type === 'EmptyState'),
       };
     },
   };
@@ -399,6 +485,47 @@ const transactionAlert = notice('debit', 'large-transaction', 'info', { class: '
 const otherAlert = notice('connection', 'connection-health', 'critical', { href: '/connections' });
 const billTarget = { planId: 'phone', nominalDate: '2026-12-24', date: '2026-12-24' };
 const billAlert = notice('phone', 'bill-due', 'warning', { billTarget });
+
+test('the inbox shows a current security notice during a reminder failure and retries without reviving cached notices', async () => {
+  const family = notice('role', 'family-access', 'warning', { class: 'event', href: '/family', resolvedAt: null });
+  const ui = inboxScreen([family], true);
+  ui.render();
+  await settle();
+  const partial = ui.render();
+  assert.match(partial.error, /Some reminders could not be checked/);
+  assert.equal(partial.card(family.key).notification, family);
+  partial.card(family.key).onOpen(family);
+  await settle();
+  assert.deepEqual([ui.writes[0].action, ui.writes[0].key], ['read', family.key]);
+  ui.writes[0].resolve({ read_at: readAt });
+  await settle();
+  const handled = ui.render();
+  assert.deepEqual(ui.destinations, ['/family']);
+  assert.equal(handled.card(family.key).notification.readAt, readAt);
+  handled.retry();
+  assert.deepEqual(ui.retries, [['notifications']]);
+  assert.equal(ui.render().card(family.key), undefined);
+  assert.equal(ui.render().empty, false);
+
+  ui.replaceNotices([family, billAlert]);
+  assert.equal(ui.render().error, undefined);
+  assert.ok(ui.render().card(billAlert.key));
+  ui.failRefresh();
+  assert.match(ui.render().error, /Could not load your alerts/);
+  assert.equal(ui.render().card(family.key), undefined);
+  assert.equal(ui.render().empty, false);
+
+  ui.replaceNotices([], true);
+  assert.equal(ui.render().empty, false);
+  ui.replaceNotices([]);
+  assert.equal(ui.render().empty, true);
+
+  ui.replaceNotices([family], true);
+  ui.replaceReader('other-reader');
+  assert.equal(ui.render().card(family.key), undefined);
+  await settle();
+  assert.equal(ui.render().card(family.key), undefined);
+});
 
 test('Open and Mark read use exact connection severity and leave newer alerts unchanged on late replies', async () => {
   const key = 'condition:connection-reconnect';
