@@ -1,7 +1,7 @@
 /** One-time estimate requests require disclosure consent. Bulk requests only
  * refresh owned properties with saved consent and a stale valuation. */
 import { handler, json, HttpError } from '../_shared/http.ts';
-import { privatePropertyResponse, readPropertyRequest } from '../_shared/propertyProviderHttp.ts';
+import { externalPropertyLookupsOpen, privatePropertyResponse, readPropertyRequest } from '../_shared/propertyProviderHttp.ts';
 import {
   fetchValueEstimate, requireRentCast, reserveRentCastEstimate, RentCastReservationError,
   type RentCastEstimateScope, type ValueEstimateRequest,
@@ -76,11 +76,15 @@ export type PropertyValueResult = {
   errors: Array<{ accountId: string; message: string }>;
 };
 
-async function propertyValue(req: Request) {
+async function propertyValue(req: Request, allowExternalLookups: boolean) {
   if (req.method !== 'POST') throw new HttpError(405, 'Use POST to request a property estimate.');
   const caller = await requireCaller(req);
   const input = await readPropertyRequest(req);
-  if (Object.hasOwn(input, 'action')) {
+  const consentAction = Object.hasOwn(input, 'action');
+  if (!allowExternalLookups && (!consentAction || input.action === 'allow-monthly-estimates')) {
+    return json({ code: 'paused', error: 'Property estimates are paused. Enter the property value manually.' }, 503);
+  }
+  if (consentAction) {
     return await respondToMonthlyConsent(caller, await requireCallerSession(req, caller), input, req.signal);
   }
   const body: Body = input;
@@ -213,13 +217,17 @@ async function propertyValue(req: Request) {
   return json(result);
 }
 
-Deno.serve(privatePropertyResponse(handler(async (req) => {
-  try {
-    return await propertyValue(req);
-  } catch (error) {
-    if (error instanceof RentCastReservationError) {
-      return json({ error: error.message, code: error.reason }, error.status);
+export function propertyValueHandler(allowExternalLookups: boolean) {
+  return privatePropertyResponse(handler(async (req) => {
+    try {
+      return await propertyValue(req, allowExternalLookups);
+    } catch (error) {
+      if (error instanceof RentCastReservationError) {
+        return json({ error: error.message, code: error.reason }, error.status);
+      }
+      throw error;
     }
-    throw error;
-  }
-})));
+  }));
+}
+
+Deno.serve(propertyValueHandler(externalPropertyLookupsOpen));

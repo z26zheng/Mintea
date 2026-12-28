@@ -6,6 +6,9 @@
  */
 import { invokeFunction, type MinteaClient } from '../db/client';
 
+// Keep address lookup and estimate offers out of the market-review release.
+export const externalPropertyLookupsOpen: boolean = false;
+
 type RequestSignal = Parameters<typeof invokeFunction>[4];
 
 export type PropertyValueResult = {

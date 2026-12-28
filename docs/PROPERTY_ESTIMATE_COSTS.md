@@ -6,6 +6,8 @@ verify the right to share these details, permitted use, retention, billing
 period, included requests, retry pricing and production quota. Address
 search through Photon or the US Census is a separate service. Monthly
 estimates require a [versioned consent receipt](PROPERTY_ESTIMATE_CONSENT.md).
+The [market-review hold](PROPERTY_ESTIMATE_CONSENT.md#property-lookups-during-the-market-review)
+takes precedence over these settings and budgets.
 
 ## Two controls
 

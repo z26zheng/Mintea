@@ -3,9 +3,35 @@
 Monthly RentCast estimates require an explicit, versioned confirmation for
 one saved U.S. property. The confirmation covers the saved address and
 any saved property type, bedroom count, bathroom count and square footage
-used to estimate its value. One-time property estimates and manual values
-use their existing flows. Address search uses a separate provider path.
+used to estimate its value. Address search uses a separate provider path.
 [Property estimate spending limits](PROPERTY_ESTIMATE_COSTS.md)
+
+## Property lookups during the market review
+
+The release holds address lookups through both Photon and the U.S. Census
+Geocoder, and one-time and recurring estimates through RentCast. Provider
+settings, a legacy client request and an earlier grant cannot open those
+paths on the updated workers. The app accepts the existing manual U.S.
+address and USD value, keeps saved values and history visible, and keeps
+the owner's independent **Turn off monthly estimates** action available.
+Family sharing covers the saved Mintea record. Provider use requires
+separate authorization.
+
+To transition older workers, turn off their Photon, Census and RentCast
+settings and close [the RentCast budget](PROPERTY_ESTIMATE_COSTS.md#two-controls).
+Put `address-search` and `property-value` in maintenance across all serving
+regions, drain older requests and verify the new workers. Verify that address
+typing, search submission, one-time previews, individual refresh, legacy
+bulk refresh and new monthly opt-in send no provider request. Check existing
+manual values and owner withdrawal separately. An already-dispatched
+request may have reached its provider before the hold.
+
+Before a future reviewed release, verify each provider's terms, purpose,
+permitted data, intended market, processor retention and deletion, and
+owner consent and withdrawal on supported web and signed apps. A reviewed
+address search may send the submitted query to Photon and, if Photon has
+no usable match or is disabled, to Census. A reviewed RentCast request
+sends the property address and any selected property type or measurements.
 
 ## Service behavior
 
@@ -31,12 +57,8 @@ use their existing flows. Address search uses a separate provider path.
 
 The [migration](../supabase/migrations/20261228074000_version_rentcast_monthly_consent.sql)
 clears legacy monthly timestamps and preserves saved valuations. Older
-clients can request one-time estimates and create or edit properties.
-Their unversioned monthly option cannot create a grant. The current web,
-iOS and Android screens offer manual values and one-time estimates. They
-do not offer a new monthly opt-in. When an existing grant is shown, the
-owner can keep it during a refresh or stop it without requesting a new
-estimate. Keep new opt-in unavailable until the client can show the exact
+clients can still create or edit properties manually and turn off monthly
+estimates. A future monthly opt-in needs a client that can show the exact
 disclosure and confirm a successful grant from the owner’s response.
 
 ## Evidence and release dependencies
@@ -71,12 +93,13 @@ node --experimental-strip-types --test --test-concurrency=1 \
 ```
 
 With the [local ledger tools](../CONTRIBUTING.md#optional-local-ledger-integration-check)
-and cached Deno dependencies, run the shared clients against a loopback-only
-property worker and disposable PostgreSQL database. A fictional RentCast
-response waits while the owner presses **Turn off monthly estimates**.
-The test checks that the delayed value cannot save, the next bulk refresh
-sends nothing, and a new one-time estimate still works. It also checks
-the legacy monthly flag, stale reviews and stopping while spending is paused.
+and cached Deno dependencies, run the shared clients against the actual
+release handlers, an approved-mode fixture and disposable PostgreSQL.
+The held routes reject both address searches and all estimates with provider
+settings and an active grant present. The synthetic approved mode checks
+the legacy monthly flag, stale reviews and a response that loses a race
+with withdrawal. Manual entry and an exact withdrawal retry still succeed
+during the hold.
 
 ```sh
 MINTEA_LOCAL_PROPERTY_CONSENT_WORKER=1 \

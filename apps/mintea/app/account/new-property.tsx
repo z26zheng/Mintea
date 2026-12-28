@@ -5,6 +5,7 @@ import { Keyboard, Platform, ScrollView, Text, type TextInput, View } from 'reac
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   createProperty,
+  externalPropertyLookupsOpen,
   isValidIsoDate,
   parseManualAccountAmount,
   parsePropertyMeasurement,
@@ -134,7 +135,7 @@ function NewProperty() {
   const sqft = parsePropertyMeasurement(squareFootage, true);
   const measurementsValid = bedCount !== null && bathCount !== null && sqft !== null;
   const typedValue = parseManualAccountAmount(normalizeOpeningBalance(value));
-  const useEstimate = estimate !== null && value.trim() === '';
+  const useEstimate = externalPropertyLookupsOpen && estimate !== null && value.trim() === '';
   const waitingForEstimate = gettingEstimate && !value.trim();
   const marketValue = useEstimate ? estimate.priceCents : typedValue;
   const purchaseCents = parseManualAccountAmount(normalizeOpeningBalance(purchasePrice));
@@ -243,7 +244,7 @@ function NewProperty() {
 
   async function requestEstimate() {
     const reviewed = liveScope.current;
-    if (!reviewed || reviewed.session !== sessionScope || reviewed.key !== scopeKey || !addressValid ||
+    if (!externalPropertyLookupsOpen || !reviewed || reviewed.session !== sessionScope || reviewed.key !== scopeKey || !addressValid ||
         !measurementsValid || gettingEstimate || estimateRequest.current || saving.current || busy || saveBlocked) return;
     const controller = new AbortController();
     estimateRequest.current = controller;
@@ -431,9 +432,9 @@ function NewProperty() {
               {attempted && !addressValid ? <Text accessibilityRole="alert" className="text-sm text-red-700 dark:text-red-300">
                 Enter the street, city, valid US state code, and ZIP code.
               </Text> : null}
-              {showLookup ? <AddressSearch onSelect={chooseAddress} onClose={closeLookup} /> : (
+              {externalPropertyLookupsOpen && (showLookup ? <AddressSearch onSelect={chooseAddress} onClose={closeLookup} /> : (
                 <Button ref={lookup} label="Look up address (optional)" variant="secondary" disabled={busy} onPress={() => setShowLookup(true)} />
-              )}
+              ))}
             </Card>
 
             <Card className="gap-3 p-4">
@@ -451,10 +452,12 @@ function NewProperty() {
                 placeholder={estimate ? 'Leave blank to use the estimate' : '0.00'}
                 error={attempted && (marketValue === null || marketValue <= 0) ? 'Enter a positive amount in USD with up to two decimal places.' : undefined} />
               <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">
-                Enter your own value for free. For a one-time estimate, RentCast receives this address and any property type and measurements you enter. Monthly estimates are unavailable for new properties.
+                {externalPropertyLookupsOpen
+                  ? 'Enter your own value for free. For a one-time estimate, RentCast receives this address and any property type and measurements you enter. Monthly estimates are unavailable for new properties.'
+                  : 'Address lookup and property estimates are paused. Enter the address and your own value.'}
               </Text>
-              <Button label="Send address to RentCast" variant="secondary" onPress={() => void requestEstimate()}
-                disabled={!addressValid || !measurementsValid || busy || saveBlocked || !focused} loading={gettingEstimate} />
+              {externalPropertyLookupsOpen ? <Button label="Send address to RentCast" variant="secondary" onPress={() => void requestEstimate()}
+                disabled={!addressValid || !measurementsValid || busy || saveBlocked || !focused} loading={gettingEstimate} /> : null}
               {gettingEstimate ? <Button label="Cancel estimate request" variant="ghost" onPress={cancelEstimateRequest} /> : null}
               {estimateError ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" className="text-sm text-red-700 dark:text-red-300">{estimateError}</Text> : null}
               {estimate ? (

@@ -5,6 +5,7 @@ import {
   disablePropertyAutoValuation,
   EdgeFunctionResponseError,
   equityGain,
+  externalPropertyLookupsOpen,
   formatFullDate,
   formatMoney,
   isManualAccountCurrency,
@@ -41,7 +42,7 @@ export function PropertyCard({ account, disabled, onState, confirmReset }: {
   const changing = useRef(false);
   const [edit, setEdit] = useState<{ amount: string; original: string; version: string } | null>(null);
   const [consent, setConsent] = useState<{ id: string; version: string } | null>(null);
-  const showConsent = consent?.id === account.id;
+  const showConsent = externalPropertyLookupsOpen && consent?.id === account.id;
   const [estimateRecovery, setEstimateRecovery] = useState<{ id: string; message: string } | null>(null);
   const recovery = estimateRecovery?.id === account.id ? estimateRecovery : null;
   const [reloading, setReloading] = useState(false);
@@ -115,7 +116,7 @@ export function PropertyCard({ account, disabled, onState, confirmReset }: {
   const rentcast = details.valuation_source === 'rentcast';
   const monthly = Boolean(details.rentcast_consent_at);
   const canSetValue = isOwner && isManualAccountCurrency(account.currency);
-  const canEstimate = isOwner && account.currency === 'USD' && Boolean(details.address_line.trim());
+  const canEstimate = externalPropertyLookupsOpen && isOwner && account.currency === 'USD' && Boolean(details.address_line.trim());
   const busy = disabled || change.isPending || reloading;
   const estimateChanged = showConsent && consent.version !== details.updated_at;
   const estimateBlocked = recovery !== null || estimateChanged || change.isError;
@@ -171,7 +172,8 @@ export function PropertyCard({ account, disabled, onState, confirmReset }: {
           {attributes ? <Text className="text-sm text-ink-600 dark:text-ink-400">{attributes}</Text> : null}
           <View className="flex-row flex-wrap gap-2">
             <Badge label={rentcast ? 'RentCast estimate' : 'Manual value'} tone={rentcast ? 'accent' : 'neutral'} />
-            {monthly ? <Badge label="Monthly estimates on" tone="accent" /> : null}
+            {monthly ? <Badge label={externalPropertyLookupsOpen ? 'Monthly estimates on' : 'Monthly estimates paused'}
+              tone={externalPropertyLookupsOpen ? 'accent' : 'neutral'} /> : null}
           </View>
         </View>
       </View>
@@ -189,7 +191,7 @@ export function PropertyCard({ account, disabled, onState, confirmReset }: {
             {details.purchase_date ? ' on ' + formatFullDate(details.purchase_date) : ''}
           </Text>
         ) : null}
-        {details.valuation_error && monthly ? <Text className="text-sm text-amber-800 dark:text-amber-200">{details.valuation_error}</Text> : null}
+        {details.valuation_error && monthly && externalPropertyLookupsOpen ? <Text className="text-sm text-amber-800 dark:text-amber-200">{details.valuation_error}</Text> : null}
       </View>
 
       {edit ? (
@@ -230,6 +232,9 @@ export function PropertyCard({ account, disabled, onState, confirmReset }: {
       ) : isOwner ? (
         <View className="gap-2">
           {canSetValue ? <Button label="Set value manually" variant="secondary" disabled={busy} onPress={editValue} /> : null}
+          {!externalPropertyLookupsOpen && !monthly ? <Text className="text-sm text-ink-600 dark:text-ink-400">
+            Property estimates are paused.
+          </Text> : null}
           {canEstimate ? <Button label="Get a RentCast estimate" variant="secondary" disabled={busy || recovery !== null}
             onPress={() => { setConsent({ id: account.id, version: details.updated_at }); setStatus(null); change.reset(); }} /> : null}
           {monthly ? <Button label="Turn off monthly estimates" variant="ghost" disabled={disabled} loading={change.isPending} onPress={() => submit({ type: 'disable' })} /> : null}

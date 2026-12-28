@@ -17,7 +17,7 @@ class EstimateResponseError extends Error {
   constructor(code, message = 'The estimate allowance is exhausted.') { super(message); this.code = code; }
 }
 
-function propertyCard({ estimateError, refetch, monthly = false } = {}) {
+function propertyCard({ estimateError, refetch, monthly = false, externalLookups = true } = {}) {
   const state = [];
   const writes = [];
   const estimates = [];
@@ -64,6 +64,7 @@ function propertyCard({ estimateError, refetch, monthly = false } = {}) {
       }),
     },
     '@mintea/core': {
+      externalPropertyLookupsOpen: externalLookups,
       EdgeFunctionResponseError: EstimateResponseError,
       propertyQuery: () => 'property', profileQuery: () => 'profile', isManualAccountCurrency: () => true,
       equityGain: noop, valuationRange: noop, propertyAddress: (row) => row.address_line,
@@ -110,6 +111,20 @@ function propertyCard({ estimateError, refetch, monthly = false } = {}) {
   }
   return { render, writes, estimates, stops, settle: () => mutation, estimateCalls: () => estimateCalls };
 }
+
+test('the installed hold keeps the last value, manual edit and existing withdrawal available', async () => {
+  const card = propertyCard({ monthly: true, externalLookups: false });
+  const view = card.render();
+  assert.ok(view.has('Monthly estimates paused'));
+  assert.ok(view.has('Set value manually'));
+  assert.equal(view.has('Get a RentCast estimate'), false);
+  view.get('Turn off monthly estimates').onPress();
+  await card.settle();
+  assert.deepEqual(card.stops, [{ accountId: account.id, householdId: account.household_id }]);
+  assert.equal(card.estimateCalls(), 0);
+  assert.equal(card.render().has('Monthly estimates paused'), false);
+  assert.match(card.render().text, /Property estimates are paused/);
+});
 
 test('an owner without a current grant sees only manual and one-time property values', async () => {
   const card = propertyCard();

@@ -57,7 +57,7 @@ const { outputText } = ts.transpileModule(readFileSync(new URL('../apps/mintea/a
 });
 const run = new Function('require', 'exports', outputText);
 
-function propertyForm(disk, { capture, read, invalidateQueries, preview } = {}) {
+function propertyForm(disk, { capture, read, invalidateQueries, preview, externalLookups = true } = {}) {
   const slots = [];
   const effects = [];
   let nextSlot;
@@ -130,6 +130,7 @@ function propertyForm(disk, { capture, read, invalidateQueries, preview } = {}) 
       } }),
     },
     '@mintea/core': {
+      externalPropertyLookupsOpen: externalLookups,
       profileQuery: () => ({ queryKey: ['profile'] }), firstInvalidAddressField: () => null,
       parseManualAccountAmount: (amount) => Number(amount) * 100, parsePropertyMeasurement: () => 0, PROPERTY_TYPES: [],
       async createProperty(_client, input, signal) { calls.saves.push(input); calls.writeSignals.push(signal); return capture?.(input, signal); },
@@ -182,6 +183,24 @@ function fillProperty(form) {
   fields.get('Street address').onChangeText('Fictional test street');
   fields.get('Property value (USD)').onChangeText('250000');
 }
+
+test('typing and manually saving a property leaves address and estimate providers unused during the hold', async () => {
+  const form = propertyForm(storage(), { externalLookups: false });
+  form.render();
+  await form.load();
+  fillProperty(form);
+  const view = form.render();
+  assert.match(view.text, /Address lookup and property estimates are paused/);
+  assert.equal(view.get('Look up address (optional)'), undefined);
+  assert.equal(view.get('Send address to RentCast'), undefined);
+  view.get('Add property').onPress();
+  await form.settle();
+  assert.deepEqual(form.calls.previews, []);
+  assert.equal(form.calls.saves.length, 1);
+  assert.equal(form.calls.saves[0].estimatedValueCents, 25_000_000);
+  assert.equal(form.calls.saves[0].estimate, undefined);
+  assert.equal(form.calls.saves[0].monthly, false);
+});
 
 test('a one-time RentCast preview saves its value without offering or requesting monthly access', async () => {
   const estimate = { priceCents: 31_000_000, lowCents: null, highCents: null };

@@ -1,5 +1,8 @@
 import { HttpError } from './http.ts';
 
+// Provider and market review is required before this release can send an address.
+export const externalPropertyLookupsOpen: boolean = false;
+
 export const propertyProviderEnabled = (value: string | undefined) => value === 'true';
 
 export function privatePropertyResponse(route: (request: Request) => Promise<Response>) {
