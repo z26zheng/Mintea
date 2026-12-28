@@ -101,6 +101,21 @@ test('a signup pause preserves only the pending confirmation and requested recov
   assert.throws(() => verifyHistory('HELD_RETURN', [history[1], history[0], history[2]]));
 });
 
+test('provider-only recovery sends exactly a recovery and password notice to the existing relay-shaped inbox', () => {
+  const inbox = 'p4d8w2n7kv@example.test';
+  const recovery = { kind: 'recovery', to: inbox };
+  const notice = { kind: 'password_changed_notification', to: inbox };
+  verifyHistory('HELD_PROVIDER', [recovery, notice]);
+  for (const invalid of [
+    [recovery], [notice], [notice, recovery], [recovery, recovery, notice],
+    [{ kind: 'confirmation', to: inbox }, recovery, notice],
+    [recovery, { ...notice, to: recipient }],
+    [{ ...recovery, to: recipient }, { ...notice, to: recipient }],
+  ]) {
+    assert.throws(() => verifyHistory('HELD_PROVIDER', invalid));
+  }
+});
+
 test('lost replies preserve exactly one requested email per action across signup, recovery and resend', () => {
   const confirmation = { kind: 'confirmation', to: recipient };
   const recovery = { kind: 'recovery', to: recipient };

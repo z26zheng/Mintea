@@ -3,15 +3,16 @@
  * SMTP traffic and redirects stay inside a fresh local fixture per scenario.
  * See docs/AUTH_EMAIL.md. Never log HTTP replies, SMTP bodies or action URLs.
  */
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import { emailChangeReturnPath } from '../apps/mintea/lib/signInEmailChange.ts';
 import { captureMail } from './local-auth-mail.mjs';
 import { startLocalGoTrue } from './local-gotrue-fixture.mjs';
@@ -20,6 +21,10 @@ import { canonicalMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 
 const host = '127.0.0.1';
 const address = 'fictional-owner@example.test';
+// An opaque address models a reader using an alias. SMTP accepts only example.test.
+const providerAddress = 'p4d8w2n7kv@example.test';
+const runFile = promisify(execFile);
+const usesGitLab = mode => mode === 'IDENTITY' || mode === 'HELD_PROVIDER';
 const uuid = '????????-????-4???-[89ab]???-????????????';
 const paths = ['auth/callback', 'auth/email-change', 'auth/callback[?]flow=signup&attempt=mail.' + uuid,
   'reset-password[?]flow=recovery&attempt=mail.' + uuid, 'reset-password[?]flow=recovery&attempt=signed-in.' + uuid];
@@ -29,6 +34,7 @@ const native = ['confirmation', 'recovery', 'recovery', 'password_changed_notifi
 // so compare exact multisets and separately check action order in the client.
 const expected = {
   HELD_RETURN: [['confirmation', 'recovery', 'password_changed_notification']],
+  HELD_PROVIDER: [['recovery', 'password_changed_notification']],
   RESET: [['recovery', 'password_changed_notification'], ['recovery', 'password_changed_notification'], ['recovery', 'recovery']],
   CONFIRM_RESEND: [['confirmation', 'confirmation']],
   THROTTLE: [['confirmation', 'recovery']],
@@ -57,7 +63,10 @@ export function verifyHistory(mode, history) {
   check(Object.hasOwn(expected, mode) && signature([...byRecipient.values()]) === signature(expected[mode]));
   if (mode === 'INVITATION') check(byRecipient.has('mintea-invite@example.test'));
   if (['IDENTITY', 'EXPIRY', 'HELD_RETURN'].includes(mode)) check(byRecipient.has(address));
-  if (mode === 'HELD_RETURN') check(history.every((message, index) => message.kind === expected.HELD_RETURN[0][index]));
+  if (mode === 'HELD_PROVIDER') check(byRecipient.has(providerAddress));
+  if (mode === 'HELD_RETURN' || mode === 'HELD_PROVIDER') {
+    check(history.every((message, index) => message.kind === expected[mode][0][index]));
+  }
   if (mode === 'EMAIL_CHANGE') {
     // Each security notice must go to the original address, even if the
     // second confirmation came from that same address.
@@ -96,9 +105,12 @@ function authGateway(fixture, signal) {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       return res.end(fixture.templates[key]);
     }
-    if (fixture.mode === 'IDENTITY') {
+    if (usesGitLab(fixture.mode)) {
       if (path === '/oauth/token') return respond(200, { access_token: 'local-only', token_type: 'Bearer', expires_in: 600 });
-      if (path === '/api/v4/user') return respond(200, { email: address, id: 43, confirmed_at: '2020-03-06T10:00:00Z', name: 'Fictional QA' });
+      if (path === '/api/v4/user') {
+        const identity = fixture.gitLabIdentity ?? { email: address, id: 43 };
+        return respond(200, { ...identity, confirmed_at: '2020-03-06T10:00:00Z', name: 'Fictional QA' });
+      }
       if (path === '/api/v4/user/emails') return respond(200, []);
     }
     const route = path.startsWith('/verify?') ? path : path.startsWith('/auth/v1/') ? path.slice('/auth/v1'.length) : '';
@@ -126,11 +138,12 @@ function mailEnvironment({ mode, origin, templates }, port) {
   };
   if (mode === 'EXPIRY') mail.GOTRUE_MAILER_OTP_EXP = '2';
   if (mode === 'THROTTLE') mail.GOTRUE_SMTP_MAX_FREQUENCY = '60s';
-  if (mode === 'IDENTITY') Object.assign(mail, {
+  if (usesGitLab(mode)) Object.assign(mail, {
     GOTRUE_EXTERNAL_GITLAB_ENABLED: 'true', GOTRUE_EXTERNAL_GITLAB_CLIENT_ID: 'local-fixture',
     GOTRUE_EXTERNAL_GITLAB_SECRET: randomUUID(), GOTRUE_EXTERNAL_GITLAB_URL: origin,
-    GOTRUE_EXTERNAL_GITLAB_REDIRECT_URI: origin + '/auth/v1/callback', GOTRUE_SECURITY_MANUAL_LINKING_ENABLED: 'true',
+    GOTRUE_EXTERNAL_GITLAB_REDIRECT_URI: origin + '/auth/v1/callback',
   });
+  if (mode === 'IDENTITY') mail.GOTRUE_SECURITY_MANUAL_LINKING_ENABLED = 'true';
   for (const key of ['CONFIRMATION', 'RECOVERY', 'INVITE', 'EMAIL_CHANGE']) mail['GOTRUE_MAILER_URLPATHS_' + key] = '/auth/v1/verify';
   for (const [key, value] of Object.entries(templates)) {
     if (key.endsWith('_content')) mail['GOTRUE_' + key.slice(0, -8).toUpperCase()] = origin + '/template/' + key;
@@ -157,14 +170,102 @@ async function launchClient({ mode, origin, capturePath }, anon, signal) {
   }
 }
 
-function emailAttempt(origin, recovery = false) {
+function pkceAttempt() {
   const verifier = randomBytes(48).toString('base64url');
-  const path = recovery ? '/reset-password?flow=recovery' : '/auth/callback?flow=signup';
   return {
     verifier,
-    redirect: '?redirect_to=' + encodeURIComponent(origin + path + '&attempt=mail.' + randomUUID()),
     challenge: { code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 's256' },
   };
+}
+
+function emailAttempt(origin, recovery = false) {
+  const path = recovery ? '/reset-password?flow=recovery' : '/auth/callback?flow=signup';
+  return { ...pkceAttempt(), redirect: '?redirect_to=' + encodeURIComponent(origin + path + '&attempt=mail.' + randomUUID()) };
+}
+
+function localAuth(fixture, signal) {
+  return (path, { token = fixture.anon, method = 'GET', body } = {}) => {
+    const url = new URL(path, fixture.origin + '/auth/v1/');
+    check(url.origin === fixture.origin && url.pathname.startsWith('/auth/v1/'));
+    const headers = { 'Content-Type': 'application/json' };
+    if (fixture.anon) headers.apikey = fixture.anon;
+    if (token) headers.Authorization = 'Bearer ' + token;
+    return fetch(url, { method, headers, body: body && JSON.stringify(body), redirect: 'manual', signal });
+  };
+}
+
+async function gitLabReturn(origin, requestLocal) {
+  const { verifier, challenge } = pkceAttempt();
+  const query = new URLSearchParams({ provider: 'gitlab', redirect_to: origin + '/auth/callback', ...challenge });
+  const start = await requestLocal('authorize?' + query);
+  check([302, 303].includes(start.status));
+  const target = new URL(start.headers.get('location'));
+  check(target.origin === origin && target.pathname === '/oauth/authorize' && target.searchParams.get('state'));
+  const callback = await requestLocal('callback?' + new URLSearchParams({
+    code: 'local-test', state: target.searchParams.get('state'),
+  }));
+  check([302, 303].includes(callback.status));
+  const landing = new URL(callback.headers.get('location'));
+  check(landing.origin === origin && landing.pathname === '/auth/callback');
+  return { landing, verifier };
+}
+
+async function exchangePkce(requestLocal, landing, verifier) {
+  const code = landing.searchParams.get('code');
+  check(code && !landing.hash && !landing.searchParams.has('error') && !landing.searchParams.has('access_token'));
+  const result = await requestLocal('token?grant_type=pkce', { method: 'POST',
+    body: { auth_code: code, code_verifier: verifier } });
+  check(result.ok);
+  const session = await result.json();
+  check(session.user?.id && session.access_token && session.refresh_token);
+  return session;
+}
+
+function providerIdentity(user) {
+  check(user?.email === providerAddress && user.email_confirmed_at);
+  const linked = user.identities?.filter(identity => identity.provider === 'gitlab');
+  check(linked?.length === 1 && linked[0].identity_id);
+  return linked[0].identity_id;
+}
+
+// PostgREST starts after enrollment migrations. Observe only the local
+// profile, roster, counts and password presence at the earlier boundary.
+async function providerHousehold(databaseUrl, signal) {
+  const prefix = 'postgresql://fixture_auth@/postgres?';
+  check(databaseUrl.startsWith(prefix));
+  const socket = new URLSearchParams(databaseUrl.slice(prefix.length)).get('host');
+  check(socket && dirname(socket) === resolve(tmpdir()) && basename(socket).startsWith('mt-ledger-'));
+  const psql = process.env.MINTEA_LOCAL_LEDGER_PSQL ??
+    (process.env.MINTEA_LOCAL_LEDGER_PG_BIN ? join(process.env.MINTEA_LOCAL_LEDGER_PG_BIN, 'psql') : 'psql');
+  const env = Object.fromEntries(['PATH', 'DYLD_FALLBACK_LIBRARY_PATH', 'LD_LIBRARY_PATH']
+    .filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
+  const { stdout } = await runFile(psql, ['--no-psqlrc', '--no-password', '--quiet', '--tuples-only', '--no-align',
+    '--set=ON_ERROR_STOP=1', '--host=' + socket, '--port=5432', '--username=fixture_admin', '--dbname=postgres',
+    '--command', `select json_build_object(
+      'user', u.id, 'household', p.household_id, 'hasPassword', nullif(u.encrypted_password, '') is not null,
+      'users', (select count(*) from auth.users), 'profiles', (select count(*) from public.profiles),
+      'households', (select count(*) from public.households), 'members', (select count(*) from public.household_members))
+      from auth.users u join public.profiles p on p.id = u.id
+      join public.household_members m on m.user_id = u.id and m.household_id = p.household_id
+      where m.role = 'owner'`],
+  { env: { ...env, PGOPTIONS: '-c default_transaction_read_only=on' }, signal, timeout: 5000 });
+  const state = JSON.parse(stdout);
+  check(state.household && state.users === 1 && state.profiles === 1 && state.households === 1 && state.members === 1);
+  return state;
+}
+
+async function beforeProviderHold(fixture, signal, setStage) {
+  setStage('initial provider-only sign-in');
+  fixture.gitLabIdentity = { email: providerAddress, id: 44 };
+  const requestLocal = localAuth(fixture, signal);
+  const { landing, verifier } = await gitLabReturn(fixture.origin, requestLocal);
+  const session = await exchangePkce(requestLocal, landing, verifier);
+  const identity = providerIdentity(session.user);
+  check(session.user.identities.length === 1 && !fixture.mail.history.length);
+  setStage('pre-hold provider household');
+  const original = await fixture.providerHousehold();
+  check(original.user === session.user.id && original.hasPassword === false);
+  fixture.returningProvider = { session, identity, original };
 }
 
 // A confirmed reader and a pending confirmation predate the signup hold.
@@ -203,12 +304,7 @@ async function beforeSignupHold(fixture, signal, serviceToken) {
 
 async function runScenario(fixture, edge, signal, setStage) {
   const { origin, mode, mail } = fixture;
-  const requestLocal = async (path, { token = edge.anonToken, method = 'GET', body } = {}) => {
-    const url = new URL(path, origin + '/auth/v1/');
-    check(url.origin === origin && url.pathname.startsWith('/auth/v1/'));
-    return fetch(url, { method, headers: { apikey: edge.anonToken, Authorization: 'Bearer ' + token,
-      'Content-Type': 'application/json' }, body: body && JSON.stringify(body), redirect: 'manual', signal });
-  };
+  const requestLocal = localAuth(fixture, signal);
   const follow = async link => {
     const url = new URL(link);
     check(url.origin === origin && ['/verify', '/auth/v1/verify'].includes(url.pathname));
@@ -219,6 +315,10 @@ async function runScenario(fixture, edge, signal, setStage) {
     return location;
   };
   const fields = url => new URLSearchParams(url.hash.slice(1));
+  if (mode === 'HELD_PROVIDER') {
+    await runProviderReturn(fixture, edge, requestLocal, follow, setStage);
+    return;
+  }
   if (mode === 'HELD_RETURN') {
     const { id, password, signup } = fixture.pending;
     const post = (path, body) => requestLocal(path, { method: 'POST', body });
@@ -323,8 +423,80 @@ async function runScenario(fixture, edge, signal, setStage) {
   }
 }
 
+async function runProviderReturn(fixture, edge, requestLocal, follow, setStage) {
+  const { origin, mail, returningProvider } = fixture;
+  const { original, identity, session } = returningProvider;
+  const post = (path, body) => requestLocal(path, { method: 'POST', body });
+  const sameReader = async token => {
+    const current = await requestLocal('user', { token });
+    check(current.ok);
+    const user = await current.json();
+    check(user.id === original.user && providerIdentity(user) === identity);
+    const profile = await edge.transport(edge.origin + '/rest/v1/profiles?select=id,household_id', {
+      headers: { Authorization: 'Bearer ' + token },
+    });
+    check(profile.ok);
+    const rows = await profile.json();
+    check(rows.length === 1 && rows[0].id === original.user && rows[0].household_id === original.household);
+  };
+
+  setStage('closed Auth settings with returning provider enabled');
+  const settings = await (await requestLocal('settings')).json();
+  check(settings.disable_signup === true && settings.mailer_autoconfirm === false &&
+    settings.external?.email === true && settings.external?.gitlab === true && settings.external?.anonymous_users === false);
+
+  setStage('new provider enrollment refused');
+  const existing = fixture.gitLabIdentity;
+  fixture.gitLabIdentity = { email: 'new-provider@example.test', id: 45 };
+  try {
+    const { landing } = await gitLabReturn(origin, requestLocal);
+    const fragment = new URLSearchParams(landing.hash.slice(1));
+    check([landing.searchParams, fragment].some(params => params.get('error_code') === 'signup_disabled') &&
+      [landing.searchParams, fragment].every(params => !params.has('code') && !params.has('access_token')));
+  } finally {
+    fixture.gitLabIdentity = existing;
+  }
+
+  setStage('returning provider session and a fresh provider sign-in');
+  await sameReader(session.access_token);
+  const signIn = async () => {
+    const { landing, verifier } = await gitLabReturn(origin, requestLocal);
+    const returned = await exchangePkce(requestLocal, landing, verifier);
+    await sameReader(returned.access_token);
+  };
+  await signIn();
+  check(!mail.history.length);
+
+  setStage('provider-only account recovery via signed-out PKCE');
+  const recovery = emailAttempt(origin, true);
+  const request = await post('recover' + recovery.redirect, { email: providerAddress, ...recovery.challenge });
+  check(request.ok && mail.queue.length === 1 && mail.queue[0].to === providerAddress);
+  setStage('provider recovery link and PKCE exchange');
+  const landing = await follow(mail.queue.shift().link);
+  const target = new URL(new URLSearchParams(recovery.redirect).get('redirect_to'));
+  check(landing.pathname === target.pathname && ['flow', 'attempt'].every(key =>
+    landing.searchParams.get(key) === target.searchParams.get(key)));
+  const recovered = await exchangePkce(requestLocal, landing, recovery.verifier);
+  await sameReader(recovered.access_token);
+  setStage('provider account password change with the recovery session');
+  const password = 'New-' + randomUUID();
+  const changed = await requestLocal('user', { method: 'PUT', token: recovered.access_token, body: { password } });
+  check(changed.ok && (await changed.json()).id === original.user);
+
+  setStage('password and provider sign-in after recovery');
+  const login = await post('token?grant_type=password', { email: providerAddress, password });
+  check(login.ok);
+  const signedIn = await login.json();
+  check(signedIn.access_token && signedIn.refresh_token);
+  await sameReader(signedIn.access_token);
+  await signIn();
+  const after = await fixture.providerHousehold();
+  check(after.user === original.user && after.household === original.household && after.hasPassword === true);
+}
+
 async function rehearse(mode, executable, stop, withLedgerFixture, setStage) {
   setStage('fixture setup');
+  const signupHeld = mode === 'HELD_RETURN' || mode === 'HELD_PROVIDER';
   // Both native clients wait out the real one-minute recovery interval.
   const signal = AbortSignal.any([stop, AbortSignal.timeout(mode === 'NATIVE' ? 270_000 : 150_000)]);
   const fixture = { mode, templates: await authEmailTemplatePatch(canonicalMinteaOrigin),
@@ -338,7 +510,8 @@ async function rehearse(mode, executable, stop, withLedgerFixture, setStage) {
     const port = await listen(mail.server, signal);
     const settings = mailEnvironment(fixture, port);
     fixture.upstream = await startLocalGoTrue(options, executable, signal, { mail: settings });
-    if (mode === 'HELD_RETURN') {
+    if (mode === 'HELD_PROVIDER') fixture.providerHousehold = () => providerHousehold(options.databaseUrl, signal);
+    if (signupHeld) {
       fixture.hold = async () => {
         fixture.upstream = await startLocalGoTrue(options, executable, signal, {
           mail: { ...settings, GOTRUE_DISABLE_SIGNUP: 'true' },
@@ -348,6 +521,7 @@ async function rehearse(mode, executable, stop, withLedgerFixture, setStage) {
   };
   try {
     const beforeEnrollment = mode === 'HELD_RETURN' ? serviceToken => beforeSignupHold(fixture, signal, serviceToken)
+      : mode === 'HELD_PROVIDER' ? () => beforeProviderHold(fixture, signal, setStage)
       : mode === 'INVITATION' ? async serviceToken => {
       const response = await fetch(fixture.upstream + '/invite', {
         method: 'POST', signal, redirect: 'error', headers: {
@@ -359,7 +533,7 @@ async function rehearse(mode, executable, stop, withLedgerFixture, setStage) {
     const fixtureSql = beforeEnrollment ? '' : 'update mintea_registration.launch set us_email = true;';
     await withLedgerFixture(async ({ edge, client }) => {
       fixture.anon = edge.anonToken;
-      if (mode === 'HELD_RETURN') {
+      if (signupHeld) {
         setStage('upstream signup hold');
         await fixture.hold();
         for (const name of ['mintea_signup_open', 'mintea_registration_available']) {
