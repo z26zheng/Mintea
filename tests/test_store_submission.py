@@ -451,6 +451,16 @@ globalThis.fetch = async (input, options) => {
     releaseChecks++;
     return Response.json(expected);
   }
+  if (options.method === 'GET') {
+    assert.equal(options.credentials, 'omit');
+    assert.deepEqual(options.headers, { apikey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY });
+    if (url.pathname === '/auth/v1/settings') {
+      return Response.json({ disable_signup: !process.env.FIXTURE_SIGNUP_OPEN, mailer_autoconfirm: false,
+        external: { email: true, anonymous_users: false } });
+    }
+    assert.ok(['/rest/v1/rpc/mintea_signup_open', '/rest/v1/rpc/mintea_registration_available'].includes(url.pathname));
+    return Response.json(false);
+  }
   const worker = url.pathname.split('/').at(-1);
   if (options.method === 'POST') {
     assert.ok(connectFunctions.includes(worker));
@@ -489,6 +499,7 @@ process.on('exit', () => {
         callback = IOS_PLAID_EXTRA["plaidIosLink"]
         for scenario, expectations, header, header_worker, stale_worker, expected_status in (
             ("matching callback", IOS_PLAID_EXTRA, callback, "plaid-link-token", "", 0),
+            ("signup open", IOS_PLAID_EXTRA, callback, "plaid-link-token", "", 1),
             ("different origin", IOS_PLAID_EXTRA, "https://other.example.com/link/ios", "plaid-link-token", "", 1),
             ("different URL", IOS_PLAID_EXTRA, callback + "/", "plaid-link-token", "", 1),
             ("disabled callback", IOS_PLAID_EXTRA, "disabled", "plaid-link-token", "", 1),
@@ -515,6 +526,7 @@ process.on('exit', () => {
                     ["node", "--input-type=module", "-e", fixture + SCRIPT["BACKEND_PROBE"], REVISION, *args],
                     cwd=ROOT, env={
                         **env, "FIXTURE_PLAID_WORKER": header_worker, "FIXTURE_PLAID_HEADER": header,
+                        "FIXTURE_SIGNUP_OPEN": "1" if scenario == "signup open" else "",
                         "FIXTURE_PLAID_HEADER_NAME": header_name,
                         "FIXTURE_STALE_WORKER": stale_worker, "FIXTURE_STATUS": str(expected_status),
                     }, capture_output=True, text=True, timeout=10,

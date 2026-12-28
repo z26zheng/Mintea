@@ -1,16 +1,6 @@
-import { optionalEmailHeldSql } from './notification-email.mjs';
-import { receiptPrivacyHeld } from './receipt-budget.mjs';
-
 export const enrollmentRelease = '20261228085500';
 export const enrollmentMigration = enrollmentRelease + '_review_new_account_eligibility.sql';
 export const enrollmentApplied = `exists (select from supabase_migrations.schema_migrations where version = '${enrollmentRelease}')`;
-
-// Run only on the fully migrated contract. An empty or unexpectedly open
-// launch policy must hold publication even at zero remaining capacity.
-export const launchHoldSql = `select (select count(*) = 1 and bool_and(singleton and not us_email
-  and not ca_outside_quebec_email) from mintea_registration.launch)
-  and (${receiptPrivacyHeld})
-  and (${optionalEmailHeldSql}) as held`;
 
 export function enrollmentGuard(migrationDigest) {
   const functions = [

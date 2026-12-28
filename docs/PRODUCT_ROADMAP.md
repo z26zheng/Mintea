@@ -8,6 +8,28 @@ Updated December 28, 2026 UTC. [Product and design review](PRODUCT_REVIEW.md) ·
 
 The weekly check-in is the test. Can I tell what changed, whether I have room in my plan and what needs attention before the next payday? Can I open the rows behind each answer, correct a mistake and see all affected totals update? Does the answer stay correct for a partner with different account access?
 
+## Market and privacy clearance
+
+**Registration stays closed in both the United States and Canada.** The
+current candidate is for verification and existing account access. Québec
+remains outside the proposed initial scope. An app-store country choice or
+a declared residence alone cannot establish that scope.
+
+1. **Existing accounts first.** Verify signed-out support and privacy,
+   recovery, withdrawal, export and deletion on both hosts and signed clients.
+   Preserve records and existing access while [new processing is paused](LAUNCH_SCOPE.md).
+2. **Review each market separately.** Record the operating entity, audience,
+   applicable rules, service providers, retention decisions and complaint
+   owner. Complete the rights and incident rehearsals. Test an opening with
+   fictional data before collecting account details. Keep unresolved markets
+   closed. [Account eligibility](ACCOUNT_ELIGIBILITY.md)
+3. **Open Free only after approval.** Check operating costs, support capacity,
+   hosting permission, recovery, notice delivery, signed builds and dated
+   disclosures. A later reviewed release must explicitly change the hold.
+   Family expansion, receipt capture, phone notifications, optional emails
+   and external services each need separate proof. Record the actual release
+   revision and recheck after a provider, market or purpose changes.
+
 ## Engineering order for the first public release
 
 The first release covers **manual accounts, reviewed file imports and the
@@ -32,7 +54,11 @@ or local rehearsal alone cannot qualify a client for distribution.
 **Local verification, December 28 UTC. Hosted delivery pending.** Give
 each person one clear explanation of important account or money changes.
 Keep the details behind sign-in. Free works without routine emails.
-Imported purchases stay in the app.
+Imported purchases stay in the app. New optional email must offer a
+[free signed-out stop](OPTIONAL_EMAIL_WITHDRAWAL.md) for at least 60 full
+days. Local checks cover pruning first, a suspended login, delayed delivery
+and repeated clicks. Keep the sender off until the identity, contact and
+consent evidence and real inbox results are approved.
 
 In the [sample week](AUTH_EMAIL.md#local-rehearsal), a reader requested a
 password reset and their Family role changed. With optional mail off,

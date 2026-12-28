@@ -1,5 +1,5 @@
 import { fictionalSignup } from '../scripts/local-ledger-enrollment.mjs';
-import { launchHoldSql } from '../scripts/release/enrollment.mjs';
+import { launchHoldSql } from '../scripts/release/launch-scope.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
@@ -599,11 +599,12 @@ test('the release check verifies the production Plaid connection pilot without r
     assert.equal(clean.contract, release);
     assert.equal(clean.plaid_exchange_guard, true);
     assert.equal(clean.plaid_pilot_guard, true);
-    assert.deepEqual(await rows(db, ledgerReadySql), [{ ready: 1 }]);
+    assert.deepEqual(await rows(db, ledgerReadySql), [], 'an inherited active bank pilot blocks publication');
     assert.deepEqual(await rows(db, 'select * from mintea_connect.policy'), []);
     assert.deepEqual(await rows(db, 'select enabled, spent from mintea_plaid_pilot.policy'), [{ enabled: true, spent: 1 }]);
     assert.deepEqual(await rows(db, 'select household_id, action from mintea_plaid_pilot.receipts'), [{ household_id: home, action: 'link' }]);
     await db.exec('update mintea_plaid_pilot.policy set enabled = false');
+    assert.deepEqual(await rows(db, ledgerReadySql), [{ ready: 1 }]);
     assert.deepEqual(await read(), clean);
 
     const oldReserve = readFileSync(plaidPilotMigration, 'utf8')
@@ -901,6 +902,9 @@ test('the release check verifies the private property estimate budget without re
     await db.exec(`update mintea_property_estimates.policy set enabled = true, household_monthly_limit = 2, service_monthly_limit = 3;
       insert into mintea_property_estimates.service_usage values ('2026-12-01', 1)`);
     assert.deepEqual(await read(), clean);
+    assert.deepEqual(await rows(db, launchHoldSql), [{ held: false }]);
+    await db.exec('update mintea_property_estimates.policy set enabled = false');
+    assert.deepEqual(await rows(db, launchHoldSql), [{ held: true }]);
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${propertyEstimateRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${monthlyConsentRelease}'`,
@@ -1079,7 +1083,15 @@ test('each deployed Edge entry point is in the release inventory with its expect
   }
   for (const name of connectFunctions) {
     assert.ok(!legacyFunctions.includes(name));
-    assert.match(readFileSync(join(directory, name, 'index.ts'), 'utf8'), /Deno\.serve\(handler\(/);
+    const source = readFileSync(join(directory, name, 'index.ts'), 'utf8');
+    if (name === 'connect-billing') {
+      // The loopback billing fixture explicitly opens sales. The deployed
+      // entry must use the closed default and retain the common handler.
+      assert.match(source, /function connectBillingHandler\(salesOpen = false\)\s*\{\s*return handler\(/);
+      assert.match(source, /^Deno\.serve\(connectBillingHandler\(\)\);\s*$/m);
+    } else {
+      assert.match(source, /Deno\.serve\(handler\(/);
+    }
   }
   assertConnectGatewayAuth(readFileSync('supabase/config.toml', 'utf8'));
 });
@@ -1095,6 +1107,13 @@ test('web promotion verifies the exact schema and all client endpoints without s
     if (url.endsWith('/rest/v1/rpc/mintea_release_version')) {
       assert.deepEqual(options.headers, { apikey: 'sb_publishable_fixture' });
       return Response.json(version);
+    }
+    if (options.method === 'GET') {
+      if (url.endsWith('/auth/v1/settings')) {
+        return Response.json({ disable_signup: true, external: { email: true, anonymous_users: false }, mailer_autoconfirm: false });
+      }
+      assert.match(url, /\/rest\/v1\/rpc\/mintea_(signup_open|registration_available)$/);
+      return Response.json(false);
     }
     if (options.method === 'POST') {
       authProbes.push(url.split('/').at(-1));
@@ -1258,6 +1277,13 @@ test('maintenance handles CORS without acknowledging an unprocessed webhook', as
   }
 });
 
+const earlyLaunchWorkers = ['transaction-receipt', 'native-push-dispatch'];
+const addedLaunchWorkers = [...earlyLaunchWorkers, 'savings-transfer-worker', 'credit-report', 'simplefin-connect', 'connect-billing'];
+const allLaunchWorkers = [
+  'address-search', 'email-welcome', 'notification-dispatch', 'plaid-exchange',
+  'plaid-link-token', 'plaid-sync', 'property-value', ...addedLaunchWorkers,
+];
+
 function harness({ populated = true, upgraded = false, fenced = upgraded, published = upgraded, fail, compatible = true,
   hook = true, postgres17 = true, activityCollation = true, agentEnvelope = false, recoveryRevision = revision,
   mainMovesAfter, through, runAttempt = '1', pauseNames = published ? bankCutoverFunctions : legacyFunctions } = {}) {
@@ -1294,6 +1320,8 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       return stdout([{ revision: fail === 'invalidate-revision' ? revision : null }]);
     }
     if (capture && args.at(-1).includes('update mintea_deploy.backend')) {
+      assert.ok(args.at(-1).includes(launchHoldSql));
+      if (fail === 'hold-changed') return stdout([]);
       order.push('confirm-revision');
       assert.match(args.at(-1), new RegExp(revision));
       return stdout([{ revision }]);
@@ -1512,7 +1540,7 @@ test('a merge preflights an original installation without maintenance until reco
 
 test('a populated unpublished deployment needs approval even after its deployment marker or bank fence exists', async () => {
   for (const fenced of [false, true]) {
-    const options = { upgraded: true, fenced, published: false, pauseNames: [...legacyFunctions, 'connect-balance'] };
+    const options = { upgraded: true, fenced, published: false, pauseNames: [...legacyFunctions, 'connect-balance', ...addedLaunchWorkers] };
     const merged = harness({ ...options, recoveryRevision: '' });
     assert.equal(await merged.run(), false);
     assert.deepEqual(merged.order, ['link', 'dry-run', 'check-publication']);
@@ -1532,7 +1560,7 @@ test('a populated unpublished deployment needs approval even after its deploymen
 
 test('a stopped compatibility upgrade drains every legacy handler and restores the hold only before its removal', async () => {
   for (const through of ['20261221046000', '20261221046400', '20261221047000']) {
-    const options = { upgraded: true, published: false, fenced: false, through };
+    const options = { upgraded: true, published: false, fenced: false, through, pauseNames: [...legacyFunctions, ...earlyLaunchWorkers] };
     const pending = harness({ ...options, recoveryRevision: '' });
     assert.equal(await pending.run(), false);
     assert.deepEqual(pending.order, ['link', 'dry-run', 'check-publication']);
@@ -1650,9 +1678,15 @@ test('permission, property, email and deletion upgrades drain old workers once a
     { through: mailCapacityRelease, pauseNames: [] },
     { through: mailHandoffRelease, pauseNames: [] },
     { through: waitingAlertRelease, pauseNames: [] },
+    ...[boundReceiptRelease, eligibilityRelease, expiryRelease, familyLaunchRelease, receiptPrivacyRelease]
+      .map(through => ({ through, pauseNames: [] })),
   ]) {
     const mail = config.through < mailCapacityRelease ? ['notification-dispatch'] : [];
-    const options = { upgraded: true, ...config, pauseNames: [...new Set([...config.pauseNames, ...mail, 'delete-account'])] };
+    const deletion = config.through < boundReceiptRelease ? ['delete-account'] : [];
+    const launch = allLaunchWorkers.filter(name => name !== 'connect-billing' || config.through >= connectBillingRelease);
+    const options = { upgraded: true, ...config,
+      pauseNames: [...new Set([...config.pauseNames, ...mail, ...deletion, ...launch])] };
+    for (const open of ['notification-email-feedback', 'connect-billing-webhook']) assert.ok(!options.pauseNames.includes(open));
     const cutover = ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'pause-cutover',
       'verify-pause', 420000, 'verify-pause'];
     const attempt = harness(options);
@@ -1665,10 +1699,10 @@ test('permission, property, email and deletion upgrades drain old workers once a
     assert.equal(changedWorker.clean(), true);
   }
   const resumed = harness({ upgraded: true, published: false, through: coordinationRelease,
-    pauseNames: [...legacyFunctions, 'connect-balance'] });
+    pauseNames: [...legacyFunctions, 'connect-balance', ...addedLaunchWorkers] });
   assert.equal(await resumed.run(), true);
   assert.equal(resumed.order.filter(step => step === 420000).length, 1);
-  const current = harness({ upgraded: true, through: boundReceiptRelease });
+  const current = harness({ upgraded: true, through: optionalEmailRelease });
   assert.equal(await current.run(), true);
   assert.equal(current.order.includes(420000), false);
 });
@@ -1836,6 +1870,9 @@ test('failures and unclear remote state stop before the next deployment step', a
     await assert.rejects(interrupted.run(), /Could not verify the production Plaid connection limits and private receipts/);
     assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
+  const changedDuringDeploy = harness({ upgraded: true, fail: 'hold-changed' });
+  await assert.rejects(changedDuringDeploy.run(), /verified revision could not be recorded/);
+  assert.equal(changedDuringDeploy.order.at(-1), 'verify-release');
   for (const fail of ['missing-launch-hold', 'open-registration']) {
     const interrupted = harness({ fail });
     await assert.rejects(interrupted.run(), /Could not confirm the launch holds/);

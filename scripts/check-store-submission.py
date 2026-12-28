@@ -16,7 +16,8 @@ ROOT = Path(__file__).resolve().parent.parent
 IDENTITY_FILE = "scripts/production-identity.json"
 MOBILE_FILES = (IDENTITY_FILE, "apps/mintea/app.json", "scripts/check-store-build.py",
                 "scripts/check-store-listings.mjs", "scripts/check-client-export.mjs")
-BACKEND_FILES = (IDENTITY_FILE, "scripts/check-client-export.mjs", "scripts/verify-production-readiness.mjs")
+BACKEND_FILES = (IDENTITY_FILE, "scripts/check-client-export.mjs", "scripts/verify-production-readiness.mjs",
+                 "scripts/release/public-metadata.mjs")
 EAS_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I | re.ASCII)
 GIT_REVISION = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})")
 SHA256 = re.compile(r"[a-f0-9]{64}", re.I | re.ASCII)

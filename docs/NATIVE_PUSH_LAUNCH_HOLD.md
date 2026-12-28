@@ -18,7 +18,9 @@ inventory to count existing registrations.
 ## Verify the release boundary
 
 1. In the approved environment, verify that `native_push_projects` has no
-   enabled rows. An older installed app can call the authenticated reserve,
+   enabled rows. [Publication checks](../scripts/release/launch-scope.mjs)
+   enforce this before replacing workers and in the final revision write.
+   An older installed app can call the authenticated reserve,
    activate and renew RPCs directly when an enabled project and valid account
    access are present. Use the existing project disable control and retain the
    proof-based revocation path for previous devices.

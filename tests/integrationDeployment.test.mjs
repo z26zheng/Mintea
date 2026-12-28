@@ -110,3 +110,37 @@ test('rejects arbitrary targets, keys, user sessions and ambiguous revisions bef
   }
   assert.equal(requests, 0);
 });
+
+test('the web and store release gate requires both signup reads closed and preserves returning email sign-in', async () => {
+  const { publicSignupHeld } = await import('../scripts/verify-production-readiness.mjs');
+  const current = origin + '/rest/v1/rpc/mintea_signup_open';
+  const legacy = origin + '/rest/v1/rpc/mintea_registration_available';
+  const closed = { ...settings, disable_signup: true };
+  const observed = [];
+  const held = (fault, response) => publicSignupHeld(async (url, options) => {
+    assert.equal(options.method, 'GET');
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.cache, 'no-store');
+    assert.deepEqual(options.headers, { apikey: config.EXPO_PUBLIC_SUPABASE_ANON_KEY });
+    assert.equal(options.body, undefined);
+    assert.ok([auth, current, legacy].includes(url));
+    observed.push(url);
+    return url === fault ? response() : Response.json(url === auth ? closed : false);
+  }, config.EXPO_PUBLIC_SUPABASE_ANON_KEY);
+  assert.equal(await held(), true);
+  assert.deepEqual(observed, [auth, current, legacy]);
+  for (const changed of [
+    settings, { ...closed, disable_signup: 'true' }, { ...closed, mailer_autoconfirm: true },
+    { ...closed, external: { email: true } }, { ...closed, external: { ...closed.external, anonymous_users: true } },
+    { ...closed, external: { ...closed.external, email: false } },
+  ]) assert.equal(await held(auth, () => Response.json(changed)), false);
+  for (const endpoint of [auth, current, legacy]) {
+    for (const fail of [
+      () => Response.json(true), () => Response.json('false'), () => Response.json(null),
+      () => Response.json(false, { status: 206 }), () => new Response('false'),
+      () => Response.json('x'.repeat(32769)), () => new Response(null, { status: 503 }),
+      () => { throw new TypeError('offline'); },
+    ]) assert.equal(await held(endpoint, fail), false);
+  }
+});

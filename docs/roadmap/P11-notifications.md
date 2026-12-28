@@ -813,7 +813,7 @@ needs somewhere to appear.
 
 ## Resend feedback setup
 
-On contract `20261228085000`, use `notification-email-feedback` in the same
+On contract `20261228090000`, use `notification-email-feedback` in the same
 project as the product dispatcher. In staging, subscribe the webhook at
 `/functions/v1/notification-email-feedback` to `email.delivered`,
 `email.delivery_delayed`, `email.failed`, `email.suppressed`, `email.bounced`

@@ -21,7 +21,10 @@ The current candidate requires contract `20261228090000` and the exact build
 revision on the schema and Edge Functions. A clean database has 340 migration
 records. A project with the [Family preview](#family-preview-history) has 343.
 
-Keep [new accounts on hold](ACCOUNT_ELIGIBILITY.md) at the Auth service and in both database markets before publishing. Verify returning sign-in separately.
+Keep [new accounts on hold](ACCOUNT_ELIGIBILITY.md) at the Auth service and
+in both database markets. Verify returning sign-in separately. Follow the
+[launch checklist](LAUNCH_SCOPE.md) before distributing any web or native
+build. A successful build or an earlier account does not authorize a market.
 
 Track [each integration's production approval](PRODUCTION_INTEGRATIONS.md)
 separately from the release revision. A deployed worker can be disabled,
@@ -311,7 +314,8 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    | Published installation before [monthly consent](PROPERTY_ESTIMATE_CONSENT.md) at `20261228074000` | Pause `property-value` to finish older work under the previous estimate and budget rules. |
    | Published installation before shared mail capacity at `20261228081000` | Pause `notification-dispatch` for both optional and Family mail. Let admitted requests finish before counting the retained attempts. |
    | Published installation before [deletion receipt binding](DELETION_RECEIPTS.md) at `20261228085000` | Pause `delete-account` so an older request cannot add a receipt after the registry has copied the pending requests. |
-   | Fresh empty installation or published installation at or after `20261228085000` with authorization fenced | Proceed to migration and verification without a drain. |
+   | Populated installation before `20261228090000` or a retry without a published revision | Also pause the [launch workers](../scripts/release/launch-scope.mjs). Hold address search, estimates, welcome and alert dispatch, Plaid setup, exchange and sync. Include receipt uploads, native push, transfers, credit, SimpleFIN and Connect billing when their schema is present. Keep email feedback and the billing webhook available. |
+   | Fresh empty installation or published installation at or after `20261228090000` with authorization fenced | Proceed to migration and verification without a drain. |
 
    Combine all applicable rows in a single pause. An unpublished installation
    with `connect-balance` also pauses that worker alongside the original eleven.
@@ -947,8 +951,23 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    Run both [deletion rehearsals](DELETION_RECEIPTS.md#local-verification).
    Verify that two requests cannot reuse a receipt, including after
    eviction, and that a lost reply can be checked after sign-out.
-   Require `20261228085000` and a cleared deployment revision before
-   deploying workers. Check the authenticated transaction read, hide
+   Apply the five following migrations in order. At each step verify
+   the exact previous contract was required and the revision is cleared.
+
+   | Contract | Required rehearsal |
+   |---|---|
+   | `20261228085500` | [New accounts](ACCOUNT_ELIGIBILITY.md) stay closed through email, social, invitation and old-client paths. Existing sign-in and recovery work. |
+   | `20261228085550` | A reader can review and withdraw their own declaration. Check expiry, the quiet-period preview and a lost response with fictional accounts. |
+   | `20261228085600` | Verify older clients cannot add Family members or expand an account audience. Revoke an old invitation, narrow access, and leave. |
+   | `20261228085700` | [Receipt intake](RECEIPT_LAUNCH_PRIVACY.md) blocks legacy and gallery reservations, pending object writes and activation. Preserve owner downloads and removal. |
+   | `20261228090000` | [Optional mail](OPTIONAL_EMAIL_WITHDRAWAL.md) has no active or future sender review. Prune before a signed-out stop on day 60, retry it and verify the saved choice with the test owner. |
+
+   Require `20261228090000` and a cleared deployment revision before
+   deploying workers. The [publication checks](../scripts/release/launch-scope.mjs)
+   test the closed settings after schema verification and in the final
+   revision write. Web and store checks also require Auth signup and
+   anonymous access disabled, email sign-in enabled, auto-confirm off and
+   explicit closed replies from both public status functions. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
    later bank posting can be compared, then hide the extra entry and

@@ -4,6 +4,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { checkProductionClientTarget } from './check-client-export.mjs';
+import { metadata } from './release/public-metadata.mjs';
 import project from './production-supabase.json' with { type: 'json' };
 
 export const release = '20261228090000';
@@ -94,6 +95,31 @@ async function publishedRelease(request, apiKey) {
   return result.json().catch(() => null);
 }
 
+// A matching deployment marker cannot prove the hosted Auth switch or the
+// behavior of the old and new anonymous status endpoints. Never attempt
+// registration or send a real sign-in request as part of this check.
+export async function publicSignupHeld(request, apiKey) {
+  async function read(path) {
+    const result = await probe(request, origin + path, {
+      method: 'GET', headers: { apikey: apiKey }, credentials: 'omit',
+    });
+    if (!result) return null;
+    try {
+      if (result.status !== 200 || result.redirected) return null;
+      return await metadata(result);
+    } catch {
+      return null;
+    } finally {
+      await result.body?.cancel().catch(() => {});
+    }
+  }
+  const auth = await read('/auth/v1/settings');
+  return auth?.disable_signup === true && auth?.external?.anonymous_users === false &&
+    auth?.mailer_autoconfirm === false && auth?.external?.email === true &&
+    await read('/rest/v1/rpc/mintea_signup_open') === false &&
+    await read('/rest/v1/rpc/mintea_registration_available') === false;
+}
+
 export async function ready(env, request = fetch, plaidCallbacks = {}) {
   checkProductionClientTarget(env);
   const expected = release + '@' + releaseRevision(env);
@@ -102,6 +128,7 @@ export async function ready(env, request = fetch, plaidCallbacks = {}) {
   // regional check. Recheck it after the local probes in case a rollout began.
   return await currentRelease() === expected &&
     await checkWorkers(clientFunctions, expected, request, undefined, plaidCallbacks) &&
+    await publicSignupHeld(request, env.EXPO_PUBLIC_SUPABASE_ANON_KEY) &&
     await currentRelease() === expected;
 }
 

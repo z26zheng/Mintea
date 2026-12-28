@@ -25,7 +25,7 @@ import { plaidExchangeGuard, plaidPilotGuard } from './release/plaid-exchange.mj
 import { monthlyConsentRelease, plaidCutoverRelease } from './release/privacy-guards.mjs';
 import { capacityRelease, notificationEmailGuard } from './release/notification-email.mjs';
 import { receiptBudgetGuard, receiptPrivacyGuard } from './release/receipt-budget.mjs';
-import { launchHoldSql } from './release/enrollment.mjs';
+import { launchCutoverWorkers, launchHoldSql } from './release/launch-scope.mjs';
 import { registrationBudgetGuard } from './release/registration-budget.mjs';
 import { serviceConsentGuard } from './release/service-consent.mjs';
 import { subscriptionRateReviewGuard } from './release/subscription-rate-review.mjs';
@@ -253,7 +253,7 @@ export function confirmRevision(run, env) {
   const revision = releaseRevision(env);
   const rows = linkedQueryRows(run, `
     update mintea_deploy.backend set revision = '${revision}'
-    where singleton and contract = '${release}' returning revision
+    where singleton and contract = '${release}' and (${launchHoldSql}) returning revision
   `);
   if (rows.length !== 1 || rows[0]?.revision !== revision) {
     throw new DeploymentError('The verified revision could not be recorded for this schema.');
@@ -2037,6 +2037,7 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
     ...(propertyEstimates ? ['property-value'] : []),
     ...(mailCapacity ? ['notification-dispatch'] : []),
     ...(pendingReceipts ? ['delete-account'] : []),
+    ...launchCutoverWorkers(state),
   ])];
   if (pausedWorkers.length > 0) {
     await checkMain();
@@ -2188,6 +2189,8 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   if (schema[0].receipt_upload_guard !== true) {
     throw new DeploymentError('Could not verify the receipt upload reservation and retirement. Keep the current workers in place.');
   }
+  // Check after the structural guards and again in the publication write
+  // in case settings change while regions converge.
   const launch = linkedQueryRows(run, launchHoldSql);
   if (launch.length !== 1 || launch[0].held !== true) {
     throw new DeploymentError('Could not confirm the launch holds. Keep the current workers in place.');
