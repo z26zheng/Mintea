@@ -54,7 +54,7 @@ async function createReview({ readers: { owner }, client, service, edge }) {
 
 // Only Auth is simulated. All reporting and inbox reads,
 // including the acknowledgement, use the signed-in role through a Unix socket.
-async function installRoutes(context, edge, session, { preferences = false, nextSession } = {}) {
+async function installRoutes(context, edge, session, { preferences = false, nextSession, family = false, signedOut = false } = {}) {
   const accepted = [];
   const saves = [];
   let blocked = 0;
@@ -64,7 +64,7 @@ async function installRoutes(context, edge, session, { preferences = false, next
   let active = session;
   const resumeBills = Promise.withResolvers();
   const key = 'sb-' + new URL(authOrigin).hostname.split('.')[0] + '-auth-token';
-  await context.addInitScript(({ origin, key, session }) => {
+  if (!signedOut) await context.addInitScript(({ origin, key, session }) => {
     if (location.origin === origin && !sessionStorage.getItem('fixture-loaded')) {
       localStorage.setItem(key, JSON.stringify(session));
       sessionStorage.setItem('fixture-loaded', '1');
@@ -100,7 +100,9 @@ async function installRoutes(context, edge, session, { preferences = false, next
     if (request.headers().authorization !== 'Bearer ' + active.access_token) return deny();
     if (url.pathname === '/auth/v1/user' && method === 'GET') return route.fulfill({ json: active.user, headers });
     const reading = ['GET', 'HEAD'].includes(method) && /^\/rest\/v1\/[a-z_]+$/.test(url.pathname);
-    const allowed = preferences ? preferenceRpcs.includes(url.pathname) : url.pathname === acknowledge;
+    const allowed = family
+      ? url.pathname === '/rest/v1/rpc/get_reviewable_family_members' || url.pathname === '/rest/v1/rpc/initialize_reporting_timezone'
+      : preferences ? preferenceRpcs.includes(url.pathname) : url.pathname === acknowledge;
     if (!reading && !(method === 'POST' && allowed)) return deny();
     if (pendingPreferences && url.pathname === '/rest/v1/notification_preferences'
       && url.searchParams.get('select')?.includes('email_choice_version')) await pendingPreferences.promise;
@@ -132,6 +134,48 @@ async function installRoutes(context, edge, session, { preferences = false, next
     },
     resume: resumeBills.resolve };
 }
+
+test('a Family notice opens People and clears the link marker, including after a sign-in reload', {
+  skip: !enabled, timeout: 120_000,
+}, async ({ signal }) => {
+  verifyBrowserExport();
+  const { webkit } = createRequire(import.meta.url)(process.env.MINTEA_EMAIL_PLAYWRIGHT_CORE || 'playwright-core');
+  await withLedgerFixture(async fixture => {
+    const { session } = await createReview(fixture);
+    const browser = await webkit.launch({
+      headless: true, executablePath: process.env.MINTEA_EMAIL_WEBKIT, proxy: { server: 'http://127.0.0.1:9' },
+    });
+    try {
+      for (const signedOut of [false, true]) {
+        const context = await browser.newContext({ viewport: { width: 320, height: 700 }, serviceWorkers: 'block' });
+        const api = await installRoutes(context, fixture.edge, session, {
+          family: true, signedOut, nextSession: signedOut ? session : undefined,
+        });
+        const page = await context.newPage();
+        page.setDefaultTimeout(12_000);
+        await page.goto(origin + '/family?from=email', { waitUntil: 'domcontentloaded' });
+        if (signedOut) {
+          const prompt = page.getByText('Sign in to review Family access.', { exact: true });
+          await prompt.waitFor();
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          await prompt.waitFor();
+          await page.getByRole('textbox', { name: 'Email address', exact: true }).fill(session.user.email);
+          await page.getByLabel('Password', { exact: true }).fill('fictional-only');
+          await page.getByRole('button', { name: 'Sign in', exact: true }).press('Enter');
+        }
+        await page.getByRole('heading', { name: 'Family members', exact: true }).waitFor();
+        await page.waitForURL(origin + '/family');
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        assert.deepEqual(api.authCalls, signedOut ? ['login'] : []);
+        assert.deepEqual(api.saves, []);
+        assert.equal(api.blocked(), 0);
+        await context.close();
+      }
+    } finally {
+      await browser.close();
+    }
+  }, signal, { serviceAccess: true, edgeAccess: true });
+});
 
 test('a deliberate switch from Alerts returns to the second reader’s preferences without changing either account', {
   skip: !enabled, timeout: 120_000,

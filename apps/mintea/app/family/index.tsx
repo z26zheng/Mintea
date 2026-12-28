@@ -29,7 +29,12 @@ const PANELS: { value: FamilyPanel; label: string }[] = [
 ];
 
 function FamilyScreen({ readerId }: { readerId: string }) {
-  const { task } = useLocalSearchParams<{ task?: string | string[] }>();
+  const params = useLocalSearchParams<{ task?: string | string[]; from?: string | string[] }>();
+  const { task, from } = params;
+  // A signed-in reader opens the email directly. Sign-in replaces the email
+  // marker with a fixed task. Neither form should select a person or action.
+  const peopleTask = (from === 'email' || task === 'people') &&
+    Object.values(params).filter(value => value !== undefined).length === 1;
   const focused = useIsFocused();
   const router = useRouter();
   const navigation = useNavigation();
@@ -50,9 +55,9 @@ function FamilyScreen({ readerId }: { readerId: string }) {
   const sidebar = useWorkspaceSidebar();
   const accountAccess = useFamilyAccess(client, readerId);
   const { width, fontScale } = useWindowDimensions();
-  const [panel, setPanel] = useState<FamilyPanel>(task === 'account-sharing' ? 'sharing' : 'money');
+  const [panel, setPanel] = useState<FamilyPanel>(task === 'account-sharing' ? 'sharing' : peopleTask ? 'people' : 'money');
   const [taskWidth, setTaskWidth] = useState(0);
-  const [visitedAccess, setVisitedAccess] = useState(panel === 'sharing');
+  const [visitedAccess, setVisitedAccess] = useState(panel !== 'money');
   const [expandedReviewFor, setExpandedReviewFor] = useState<string | null>(null);
   const scroll = useRef<ScrollView>(null);
   const scrollContent = useRef<View>(null);
@@ -73,13 +78,14 @@ function FamilyScreen({ readerId }: { readerId: string }) {
     return () => { retireExitVisit(); unsubscribe(); };
   }, [navigation, retireExitVisit]);
   const focus = useInlineFocus<FamilyPanel | 'separation'>();
-  const openSharingTask = useEffectEvent(() => {
-    openAccountSharing();
-    router.setParams({ task: undefined });
+  const openAccessTask = useEffectEvent(() => {
+    if (peopleTask) selectPanel('people', 'people');
+    else openAccountSharing();
+    router.setParams(peopleTask && from === 'email' ? { from: undefined } : { task: undefined });
   });
   useEffect(() => {
-    if (focused && task === 'account-sharing') openSharingTask();
-  }, [focused, task]);
+    if (focused && (task === 'account-sharing' || peopleTask)) openAccessTask();
+  }, [focused, task, peopleTask, from]);
   const verified = accountAccess.verified && !accountAccess.isError ? accountAccess.data : undefined;
   const [previousAccess, setPreviousAccess] = useState<typeof verified>(undefined);
   if (verified && verified !== previousAccess) setPreviousAccess(verified);

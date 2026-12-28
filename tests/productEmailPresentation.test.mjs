@@ -56,7 +56,9 @@ test('product mail has fixed notification previews and equivalent actions and co
     } else {
       assert.doesNotMatch(email.text, /Unsubscribe/);
     }
-    if (path === '/family?from=email') assert.match(email.text, /Membership in your Family changed/);
+    if (path === '/family?from=email') {
+      assert.match(email.text, /Membership in your Family changed.*People.*Account sharing/);
+    }
     assert.deepEqual(find('title').map(text), [title]);
     assert.deepEqual(find('h1').map(text), [title]);
     assert.equal(style(find('h1')[0])['overflow-wrap'], 'anywhere');
@@ -83,6 +85,10 @@ test('both Family access notices link to the fixed Family task and public Help',
   const expected = [['Review Family access', site + '/family?from=email'], ['Get help', site + '/help']];
   for (const kind of ['role', 'shared-reader']) {
     const email = accessNoticeEmail(site, kind);
+    for (const copy of [email.text, email.html]) {
+      assert.match(copy, /Family → People/);
+      if (kind === 'shared-reader') assert.match(copy, /Account sharing/);
+    }
     const links = [...elements(parse(email.html))].filter(node => node.tagName === 'a');
     assert.deepEqual(links.map(link => [text(link), attr(link, 'href')]), expected);
     for (const [label, url] of expected) assert.ok(email.text.includes(`${label}: ${url}`));

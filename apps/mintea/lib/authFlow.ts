@@ -201,7 +201,7 @@ const accountTasks = {
   'bill-subscriptions': { path: '/bills', params: { section: 'subscriptions' }, hint: 'Sign in to open Subscriptions.' },
   'bank-connections': { path: '/settings', params: { section: 'banks', task: 'connections' }, hint: 'Sign in to review bank connections.' },
   'alert-preferences': { path: '/notifications', params: { pane: 'preferences' }, hint: 'Sign in to open Alerts preferences.' },
-  'email-family': { path: '/family', params: null, hint: 'Sign in to review Family access.' },
+  'email-family': { path: '/family', params: { task: 'people' }, hint: 'Sign in to review Family access.' },
   'email-budget': { path: '/budget', params: null, hint: 'Sign in to open Budget.' },
   'email-weekly-review': { path: '/review', params: null, hint: 'Sign in to open Weekly review.' },
 } as const;

@@ -8,7 +8,7 @@ const { outputText } = ts.transpileModule(readFileSync(file, 'utf8') + '\nexport
   fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
 });
 
-function familyScreen({ solo = false, fontScale = 1, shared = [], platform = 'web', task,
+function familyScreen({ solo = false, fontScale = 1, shared = [], platform = 'web', task, from, extraParams = {},
   preparePlans = async () => {}, fetchProfile = async () => assert.fail('a successful exit needs no receipt check') } = {}) {
   const state = [];
   const focused = [];
@@ -65,7 +65,11 @@ function familyScreen({ solo = false, fontScale = 1, shared = [], platform = 'we
     },
   };
   const router = { push: (...args) => pushed.push(args), replace: (target) => replaced.push(target),
-    setParams: (next) => { params.push(next); task = next.task; } };
+    setParams: (next) => {
+      params.push(next);
+      if ('task' in next) task = next.task;
+      if ('from' in next) from = next.from;
+    } };
   const monitor = {
     async verifyAfterMembershipChange() { membership.push('verify'); },
   };
@@ -80,7 +84,7 @@ function familyScreen({ solo = false, fontScale = 1, shared = [], platform = 'we
       useWindowDimensions: () => ({ width: 390, fontScale }),
       AccessibilityInfo: { sendAccessibilityEvent: (target, event) => nativeEvents.push([event, target]) },
     },
-    'expo-router': { useIsFocused: () => routeFocused, useLocalSearchParams: () => ({ task }),
+    'expo-router': { useIsFocused: () => routeFocused, useLocalSearchParams: () => ({ ...extraParams, task, from }),
       useNavigation: () => navigation, useRouter: () => router },
     '@tanstack/react-query': {
       useMutation: () => ({ mutateAsync(input) {
@@ -110,6 +114,7 @@ function familyScreen({ solo = false, fontScale = 1, shared = [], platform = 'we
     access, focused, rechecks, pushed, replaced, departures, membership, nativeEvents, params,
     replaceLogin(nextUser = userId) { userId = nextUser; sessionScope = {}; epoch++; },
     openTask(next) { task = next; },
+    receiveEmail() { from = 'email'; },
     blur() {
       routeFocused = false;
       for (const listener of blurListeners) listener();
@@ -197,6 +202,37 @@ test('the account sharing task opens the visibility panel and can be used again'
   const malformed = familyScreen({ task: ['account-sharing'] });
   assert.equal(malformed.render()('SegmentedControl').value, 'money');
   assert.deepEqual(malformed.params, []);
+});
+
+test('Family email opens People once, whether already signed in or returning after login', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    for (const route of [{ from: 'email' }, { task: 'people' }]) {
+      const screen = familyScreen({ platform, ...route });
+      const first = screen.render();
+      assert.equal(first('SegmentedControl').value, 'people');
+      assert.equal(first('FamilyPeople').section, 'people');
+      assert.equal(first('FamilyPeople').afterMembers.props.expanded, false);
+      assert.deepEqual(screen.params, [route.from ? { from: undefined } : { task: undefined }]);
+      assert.deepEqual(screen.focused, ['people']);
+      first('SegmentedControl').onChange('money');
+      assert.equal(screen.render()('SegmentedControl').value, 'money');
+      screen.blur();
+      screen.receiveEmail();
+      assert.equal(screen.render()('SegmentedControl').value, 'money');
+      screen.refocus();
+      screen.render();
+      assert.equal(screen.render()('SegmentedControl').value, 'people');
+      assert.deepEqual(screen.focused, ['people', 'people']);
+      assert.deepEqual(screen.pushed, []);
+      assert.deepEqual(screen.departures, []);
+    }
+  }
+  for (const input of [{ from: ['email', 'email'] }, { task: ['people'] }, { from: 'email', task: 'people' },
+    { from: 'email', extraParams: { id: 'other' } }, { task: 'people', extraParams: { member: 'other' } }]) {
+    const screen = familyScreen(input);
+    assert.equal(screen.render()('SegmentedControl').value, 'money');
+    assert.deepEqual(screen.params, []);
+  }
 });
 
 test('a member can open Separation review from Account sharing without starting an exit', () => {

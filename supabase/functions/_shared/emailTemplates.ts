@@ -146,7 +146,7 @@ const alertCopy = {
     label: 'Open budget',
   },
   '/family': {
-    body: 'Membership in your Family changed. Check who can see shared accounts and review your sharing choices.',
+    body: 'Membership in your Family changed. Check Family → People to see who has access. Choose Account sharing to review which accounts you share.',
     label: 'Review Family',
   },
   '/notifications': {
@@ -172,8 +172,8 @@ export function notificationEmail(appUrl?: string, destination?: string) {
 export type AccessNoticeKind = 'role' | 'shared-reader';
 
 const accessNoticeCopy: Record<AccessNoticeKind, string> = {
-  role: 'Your role in Family changed. Open Family to review what you can manage.',
-  'shared-reader': 'Access to records you share in Family changed. Open Family to review who can see them.',
+  role: 'Your role in Family changed. Open Family → People to check your role and what you can manage.',
+  'shared-reader': 'Access to records you share in Family changed. Open Family → People to see who has access. Choose Account sharing to review which accounts you share.',
 };
 
 export function accessNoticeEmail(appUrl: string | undefined, kind: AccessNoticeKind) {

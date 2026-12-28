@@ -395,7 +395,8 @@ test('email links preserve only their allowlisted tasks through sign-in', () => 
       { pathname: '/(tabs)/notifications', params: { pane: 'preferences' } }],
     ['/settings', '?section=banks&task=connections', 'bank-connections', 'Sign in to review bank connections.',
       { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } }],
-    ['/family', '?from=email', 'email-family', 'Sign in to review Family access.', '/family'],
+    ['/family', '?from=email', 'email-family', 'Sign in to review Family access.',
+      { pathname: '/family', params: { task: 'people' } }],
     ['/budget', '?from=email', 'email-budget', 'Sign in to open Budget.', '/(tabs)/budget'],
     ['/review', '?from=email', 'email-weekly-review', 'Sign in to open Weekly review.', '/review'],
   ];

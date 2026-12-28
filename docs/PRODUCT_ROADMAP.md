@@ -89,6 +89,12 @@ Before release, repeat these interruption checks.
 - A reader leaving a Family or entering quiet hours during a capacity wait
   stops a stale delivery. Rejoining never revives old roster reminders.
   Check a repeated clock hour and a forward jump on email and phone.
+- Follow a Family access or membership email to **Family → People**.
+  Check the member list with an active session and after reloading during
+  sign-in. A link must never change a role or sharing choice.
+- Request a fresh confirmation on a replacement device. Complete it there.
+  Check a separate account invitation through **Set a Mintea password**
+  and verify that the final password change produces one security notice.
 
 Test [Help while signed out](PUBLIC_PRIVACY_RELEASE_CHECKS.md) on both
 published hosts and confirm a support reply from the approved mailbox.

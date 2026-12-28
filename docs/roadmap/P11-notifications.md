@@ -118,8 +118,12 @@ stops the old join email and prevents a stale phone alert. Rejoining
 creates a fresh event, even when the two memberships share a timestamp.
 Older joins without a verifiable membership stay in Alerts. Essential
 notices still record the access that was granted.
-Use a generic subject and direct people to Family
-after sign-in. Do not name anyone or include account details. These
+Use a generic subject and open **Family → People** so readers can check
+roles and membership. Include the same destination for optional membership
+emails. Verify an active session, a sign-in reload and a second visit after
+switching panels. Clear the email marker when People opens. Never select
+a person or change a role from the link. **Account sharing** shows the
+reader’s own sharing choices. Keep names and account details out of mail. Access
 notices have no unsubscribe link and use no optional allowance.
 
 Recheck the exact membership, confirmed address, pending deletion and
