@@ -48,11 +48,14 @@ const client = (endpoint) => `
       if (!event.isTrusted || !token || button.disabled) return;
       button.disabled = true;
       status.textContent = 'Saving your request…';
+      let timeout;
       try {
+        const controller = new AbortController();
+        timeout = setTimeout(() => controller.abort(), 15000);
         const response = await fetch(endpoint, {
           method: 'POST', body: new URLSearchParams({ token }), credentials: 'omit',
           cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
-          signal: AbortSignal.timeout(15000),
+          signal: controller.signal,
         });
         if (response.status !== 200) throw new Error();
         token = undefined;
@@ -63,6 +66,8 @@ const client = (endpoint) => `
         status.textContent = 'We couldn’t confirm your request. Try again or get help below.';
         button.disabled = false;
         button.focus();
+      } finally {
+        clearTimeout(timeout);
       }
     });
   })();`;

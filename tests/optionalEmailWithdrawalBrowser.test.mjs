@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { optionalEmailWithdrawalHtml } from '../scripts/optional-email-withdrawal-page.mjs';
 
 const enabled = process.env.MINTEA_WITHDRAWAL_BROWSER_QA === '1';
@@ -11,6 +12,56 @@ const project = process.env.MINTEA_WITHDRAWAL_BROWSER_PROJECT || 'https://mail-p
 const pagePath = '/static/email/withdrawal';
 const endpointPath = '/functions/v1/notification-email-feedback/withdrawal';
 const token = 'a0'.repeat(32);
+
+test('signed-out withdrawal times out and retries in a browser without AbortSignal.timeout', async () => {
+  const html = optionalEmailWithdrawalHtml({ projectUrl: project });
+  let click, expire, focused;
+  const button = {
+    hidden: true, disabled: false, focus: () => { focused = 'button'; },
+    addEventListener(name, handler) { assert.equal(name, 'click'); click = handler; },
+  };
+  const status = { focus: () => { focused = 'status'; } };
+  const requests = [];
+  runInNewContext(html.match(/<script>([\s\S]+?)<\/script>/)[1], {
+    location: { pathname: pagePath, hash: '#token=' + token },
+    history: { replaceState: (_state, _title, path) => assert.equal(path, pagePath) },
+    document: { getElementById: id => id === 'withdraw' ? button : status },
+    URLSearchParams, AbortController,
+    setTimeout(callback, ms) { assert.equal(ms, 15000); expire = callback; return 42; },
+    clearTimeout(handle) { assert.equal(handle, 42); expire = undefined; },
+    fetch(url, request) {
+      requests.push({ url, request });
+      return requests.length === 1
+        ? new Promise((_resolve, reject) => request.signal.addEventListener('abort', () => reject(new Error())))
+        : Promise.resolve({ status: 200 });
+    },
+  });
+  assert.equal(button.hidden, false);
+  assert.equal(requests.length, 0);
+  const first = click({ isTrusted: true });
+  await click({ isTrusted: true });
+  assert.equal(requests.length, 1, 'do not submit twice while waiting');
+  expire();
+  await first;
+  assert.equal(expire, undefined);
+  assert.equal(button.disabled, false);
+  assert.equal(focused, 'button');
+  assert.match(status.textContent, /Try again/);
+  await click({ isTrusted: true });
+  assert.equal(expire, undefined);
+  assert.equal(focused, 'status');
+  assert.equal(button.hidden, true);
+  assert.equal(requests.length, 2);
+  for (const { url, request } of requests) {
+    assert.equal(url, project + endpointPath);
+    assert.equal(request.method, 'POST');
+    assert.equal(request.body.toString(), 'token=' + token);
+    assert.equal(request.credentials, 'omit');
+    assert.equal(request.referrerPolicy, 'no-referrer');
+  }
+  assert.equal(requests[0].request.signal.aborted, true);
+  assert.equal(requests[1].request.signal.aborted, false);
+});
 
 async function browser() {
   const require = createRequire(import.meta.url);
@@ -53,6 +104,7 @@ test('the signed-out email page confirms with the keyboard, omits credentials an
   const instance = await browser();
   try {
     const context = await instance.newContext({ viewport: { width: 320, height: 650 }, serviceWorkers: 'block' });
+    await context.addInitScript(() => Object.defineProperty(AbortSignal, 'timeout', { value: undefined }));
     await context.addCookies([{ name: 'fictional', value: 'never-send', domain: new URL(project).hostname, path: '/' }]);
     const dir = process.env.MINTEA_WITHDRAWAL_BROWSER_DIST;
     const html = dir ? await readFile(join(dir, pagePath.slice(1) + '.html'), 'utf8')
