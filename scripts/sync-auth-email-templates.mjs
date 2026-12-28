@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { publicSupportEmail, publicSenderName } from '../supabase/functions/_shared/publicSender.mjs';
-import { canonicalMinteaOrigin, publishedMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
+import { canonicalMinteaOrigin, legacyMinteaOrigin, publishedMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 import project from './production-supabase.json' with { type: 'json' };
 import { checkProductionClientTarget } from './public-client.cjs';
 import { checkPublishedAuthAction } from './check-client-export.mjs';
@@ -117,51 +117,70 @@ async function requestAuth(url, options, { request, label, maxBytes }) {
 }
 
 const attempt = '????????-????-4???-[89ab]???-????????????';
+// A request that begins on the earlier web host needs its own browser's
+// verifier. A fallback to the canonical site cannot complete that request.
+const returnPrefixes = [canonicalMinteaOrigin + '/', legacyMinteaOrigin + '/', 'mintea://'];
 function hasEmailReturns(rules) {
   const paths = [
     `auth/callback[?]flow=signup&attempt=mail.${attempt}`,
     `reset-password[?]flow=recovery&attempt=mail.${attempt}`,
     `reset-password[?]flow=recovery&attempt=signed-in.${attempt}`,
   ];
-  return paths.every((path) => rules.has(`${canonicalMinteaOrigin}/${path}`) && rules.has(`mintea://${path}`));
+  return paths.every(path => returnPrefixes.every(prefix => rules.has(prefix + path)));
 }
 
-function approvedSender(settings) {
-  return settings.smtp_sender_name === publicSenderName && settings.smtp_admin_email === publicSupportEmail;
+// This check precedes the change to sign-in options. It has no dependency
+// on the new templates, the confirmation page or the state of new signup.
+function senderSettings(config, settings) {
+  return {
+    resendSmtpConfigured: config.smtp_host === 'smtp.resend.com' &&
+      (config.smtp_port === '465' || config.smtp_port === 465) && config.smtp_user === 'resend',
+    approvedSender: config.smtp_sender_name === publicSenderName && config.smtp_admin_email === publicSupportEmail,
+    emailSignIn: settings.external?.email === true,
+    emailConfirmationRequired: settings.mailer_autoconfirm === false,
+  };
 }
 
-function readiness(config, settings, patch, emailChangeRequired) {
+function publicationSettings(config, settings, emailChangeRequired) {
+  const redirectRules = new Set(typeof config.uri_allow_list === 'string'
+    ? config.uri_allow_list.split(',').map((rule) => rule.trim()) : []);
+  return {
+    ...senderSettings(config, settings),
+    canonicalSite: config.site_url === canonicalMinteaOrigin || config.site_url === `${canonicalMinteaOrigin}/`,
+    emailReturns: hasEmailReturns(redirectRules),
+    secureEmailChange: config.mailer_secure_email_change_enabled === true,
+    emailChangeRequired,
+    emailChangeReturns: returnPrefixes.every(prefix => redirectRules.has(prefix + 'auth/email-change')),
+    signupDisabled: typeof settings.disable_signup === 'boolean' ? settings.disable_signup : null,
+    anonymousDisabled: settings.external?.anonymous_users === false,
+  };
+}
+
+function canPublish(report) {
+  return report.resendSmtpConfigured && report.approvedSender && report.canonicalSite &&
+    report.emailReturns && report.emailSignIn && report.emailConfirmationRequired &&
+    report.secureEmailChange && report.signupDisabled === true && report.anonymousDisabled &&
+    (!report.emailChangeRequired || report.emailChangeReturns);
+}
+
+function templateSettings(config, patch) {
   const templates = Object.fromEntries(definitions.map(([name]) => [name,
     config[`mailer_subjects_${name}`] === patch[`mailer_subjects_${name}`] &&
     config[`mailer_templates_${name}_content`] === patch[`mailer_templates_${name}_content`],
   ]));
-  const redirectRules = new Set(typeof config.uri_allow_list === 'string'
-    ? config.uri_allow_list.split(',').map((rule) => rule.trim()) : []);
   return {
     templates,
     passwordChangeNotice: config.mailer_notifications_password_changed_enabled === true,
     emailChangeNotice: config.mailer_notifications_email_changed_enabled === true,
     securityNotices: Object.fromEntries(securityNotices.map(name =>
       [name, config[`mailer_notifications_${name}_enabled`] === true])),
-    resendSmtpConfigured: config.smtp_host === 'smtp.resend.com' &&
-      (config.smtp_port === '465' || config.smtp_port === 465) && config.smtp_user === 'resend',
-    approvedSender: approvedSender(config),
-    canonicalSite: config.site_url === canonicalMinteaOrigin || config.site_url === `${canonicalMinteaOrigin}/`,
-    emailReturns: hasEmailReturns(redirectRules),
-    secureEmailChange: config.mailer_secure_email_change_enabled === true,
-    emailChangeRequired,
-    emailChangeReturns: redirectRules.has(`${canonicalMinteaOrigin}/auth/email-change`) &&
-      redirectRules.has('mintea://auth/email-change'),
-    emailSignIn: settings.external?.email === true,
-    emailConfirmationRequired: settings.mailer_autoconfirm === false,
-    signupDisabled: typeof settings.disable_signup === 'boolean' ? settings.disable_signup : null,
   };
 }
 
 export async function runAuthEmailTemplates(args, env, request = fetch) {
   const [mode] = args;
-  if (args.length > 1 || (mode !== undefined && mode !== '--dry-run' && mode !== '--check-production')) {
-    throw new AuthEmailCommandError('Use no arguments to sync, --dry-run to validate, or --check-production to inspect.');
+  if (args.length > 1 || (args.length === 1 && !['--dry-run', '--check-transport', '--check-production'].includes(mode))) {
+    throw new AuthEmailCommandError('Use no arguments to sync, --dry-run to validate, --check-transport for the sender or --check-production to inspect.');
   }
   const projectRef = env.SUPABASE_PROJECT_REF;
   if (typeof projectRef !== 'string' || !/^[a-z0-9]{20}$/.test(projectRef)) {
@@ -179,7 +198,7 @@ export async function runAuthEmailTemplates(args, env, request = fetch) {
   let patch;
   try {
     site = publishedMinteaOrigin(env.EXPO_PUBLIC_MINTEA_SITE_URL ?? '');
-    patch = await authEmailTemplatePatch(site, projectRef);
+    if (mode !== '--check-transport') patch = await authEmailTemplatePatch(site, projectRef);
   } catch {
     throw new AuthEmailCommandError('Could not prepare the local Auth templates. Check the site origin and template files.');
   }
@@ -189,12 +208,22 @@ export async function runAuthEmailTemplates(args, env, request = fetch) {
 
   const managementUrl = `https://api.supabase.com/v1/projects/${projectRef}/config/auth`;
   const managementHeaders = { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' };
-  if (mode === '--check-production') {
+  if (mode === '--check-production' || mode === '--check-transport' || projectRef === project.projectRef) {
+    if (!mode && site !== canonicalMinteaOrigin) throw new AuthEmailCommandError('Use the canonical Mintea site for production Auth email.');
     try {
       if (projectRef !== project.projectRef || site !== canonicalMinteaOrigin) throw new Error();
       checkProductionClientTarget(env);
     } catch {
       throw new AuthEmailCommandError('Check the pinned production project, public client settings and canonical site origin.');
+    }
+    // Never send an operator credential to the page, and check the page
+    // before using management access for a production write.
+    if (!mode) {
+      try {
+        await checkPublishedAuthAction(request);
+      } catch {
+        throw new AuthEmailCommandError('Verify the protected email confirmation page before publishing Auth templates.');
+      }
     }
     const [config, settings, protectedActionPage] = await Promise.all([
       requestAuth(managementUrl, { method: 'GET', headers: managementHeaders }, {
@@ -203,25 +232,22 @@ export async function runAuthEmailTemplates(args, env, request = fetch) {
       requestAuth(`https://${project.projectRef}.supabase.co/auth/v1/settings`, {
         method: 'GET', headers: { apikey: env.EXPO_PUBLIC_SUPABASE_ANON_KEY, Accept: 'application/json' },
       }, { request, label: 'Public Auth settings', maxBytes: publicReplyLimit }),
-      checkPublishedAuthAction(request).then(() => true, () => false),
+      mode === '--check-production' ? checkPublishedAuthAction(request).then(() => true, () => false) : undefined,
     ]);
-    const report = { ...readiness(config, settings, patch, env.EXPO_PUBLIC_MINTEA_VERIFIED_EMAIL_CHANGE === 'true'), protectedActionPage };
-    const configurationMatches = protectedActionPage && Object.values(report.templates).every(Boolean) &&
-      Object.values(report.securityNotices).every(Boolean) && report.resendSmtpConfigured &&
-      report.approvedSender && report.canonicalSite && report.emailReturns && report.emailSignIn &&
-      report.emailConfirmationRequired && report.secureEmailChange && report.signupDisabled === true &&
-      (!report.emailChangeRequired || report.emailChangeReturns);
-    return { exitCode: configurationMatches ? 0 : 1, output: JSON.stringify({ configurationMatches, ...report }, null, 2) };
-  }
-
-  if (projectRef === project.projectRef) {
-    if (site !== canonicalMinteaOrigin) throw new AuthEmailCommandError('Use the canonical Mintea site for production Auth email.');
-    try {
-      // No token is attached. The page must already be live before changing
-      // any templates or newly requested actions could become unusable.
-      await checkPublishedAuthAction(request);
-    } catch {
-      throw new AuthEmailCommandError('Verify the protected email confirmation page before publishing Auth templates.');
+    if (mode === '--check-transport') {
+      const transport = senderSettings(config, settings);
+      const transportSettingsMatch = Object.values(transport).every(Boolean);
+      return { exitCode: transportSettingsMatch ? 0 : 1, output: JSON.stringify({ transportSettingsMatch, ...transport }, null, 2) };
+    }
+    const publication = publicationSettings(config, settings, env.EXPO_PUBLIC_MINTEA_VERIFIED_EMAIL_CHANGE === 'true');
+    if (mode === '--check-production') {
+      const report = { ...templateSettings(config, patch), ...publication, protectedActionPage };
+      const configurationMatches = protectedActionPage && canPublish(publication) &&
+        Object.values(report.templates).every(Boolean) && Object.values(report.securityNotices).every(Boolean);
+      return { exitCode: configurationMatches ? 0 : 1, output: JSON.stringify({ configurationMatches, ...report }, null, 2) };
+    }
+    if (!canPublish(publication)) {
+      throw new AuthEmailCommandError('Verify production sender, sign-in, signup hold and both web and native return settings before publishing Auth templates.');
     }
   }
   await requestAuth(managementUrl, {

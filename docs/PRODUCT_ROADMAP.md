@@ -75,11 +75,12 @@ change stayed in the app. Actual volume depends on events and preferences.
 | Before each paid or financial service opens | Assign one sender and a support owner per required notice for Mintea via Stripe, Apple, Google, transfers, credit and assisted bills. | [Reconcile actual deliveries](FINANCIAL_NOTICES.md) to authoritative events and recipients. For each purchase channel, pair receipts with sales, refunds and settlement. All six examples correctly block release without real evidence. |
 
 **Release order for email.** Keep working sign-in providers available.
-Verify the role mailbox and authenticated delivery with the current
-compatible return links. Prove [provider-only and relay recovery](AUTH_EMAIL.md#before-changing-sign-in-options)
+Check the [sender settings](AUTH_EMAIL.md#production-configuration) and verify
+authenticated delivery with the current compatible return links. Prove [provider-only and relay recovery](AUTH_EMAIL.md#before-changing-sign-in-options)
 on both sites and the signed apps before changing sign-in choices. If a
 return is missing, first review a compatible deployment that preserves
-existing access. Verify the [confirmation page](AUTH_EMAIL.md#protect-one-time-links)
+existing access. Rehearse fresh requests from earlier supported versions
+separately from links already in inboxes. Verify the [confirmation page](AUTH_EMAIL.md#protect-one-time-links)
 before syncing the new templates, then recheck delivery. Test a mailbox
 preview, expired action and a rate-limited resend on each client. Require
 a deliberate confirmation. Test a rejected signup resend, a lost reply

@@ -37,6 +37,20 @@ test('scoped Auth actions retain the issuing login attempt across web and native
   }
 });
 
+test('an earlier direct redirect cannot stand in for a fresh protected email from a supported build', () => {
+  for (const prefix of [...sites.map(site => site + '/'), 'mintea:///']) {
+    for (const [type, path] of [
+      ['signup', ''], ['signup', 'auth/callback?flow=signup'], ['signup', signup.replace('mail.', '')],
+      ['recovery', 'reset-password'], ['recovery', recovery.replace('mail.', '')],
+    ]) {
+      assert.equal(read(fragment(action(type, prefix + path))), null);
+    }
+  }
+  for (const [type, path] of tasks) {
+    assert.equal(read(fragment(action(type, 'mintea:///' + path))), null);
+  }
+});
+
 test('malformed or unrelated actions cannot turn the confirmation page into a redirect', () => {
   const original = action();
   for (const raw of [

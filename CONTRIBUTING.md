@@ -156,7 +156,7 @@ re-export it from wrapper modules that need runtime wiring.
 
 To start everything locally and check the ten message templates together,
 follow the [Auth email rehearsal](docs/AUTH_EMAIL.md#local-rehearsal).
-It runs eleven independent scenarios and also checks who received each
+It runs twelve independent scenarios and also checks who received each
 message, including the security notices. It requires no hosted project,
 mail provider or third-party login.
 

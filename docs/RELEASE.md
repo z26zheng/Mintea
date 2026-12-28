@@ -1981,6 +1981,15 @@ unprefixed UUID, copy the corresponding `mail.` rule and remove that prefix.
 If the installed build sends a different attempt shape, retain its scoped
 compatibility rule until that build and its issued links retire.
 
+These older forms have separate limits. The [protected email page](AUTH_EMAIL.md#protect-one-time-links)
+requires a current attempt for confirmation and recovery. It rejects the
+earlier forms even if Auth still accepts the redirect. Before a global
+template change, inventory the supported builds and rehearse new requests
+from each one, then check older, unexpired direct links separately. Keep
+current templates in place if any supported build needs an incompatible
+return. The release check requires all three current email patterns on
+both published web origins and the signed app scheme.
+
 Use a disposable account to check both the existing installed build and the
 candidate before changing the hosted **Site URL** or removing a compatibility
 rule. Verify the submitted URL first, then the return with Supabase’s code or
@@ -2006,7 +2015,13 @@ checks cannot establish access to a mailbox.
    return to the same existing identity, household and MFA state. Test each
    provider-only and relay address path in use. If a reader cannot recover,
    keep the affected release on hold and retain their current sign-in.
-2. After those checks, set `EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN=false`
+2. Leave the production switch unset while that evidence is missing.
+   The normal Vercel preview is an offline demo. It cannot confirm recovery.
+   The official production check refuses to remove the Google entry point
+   unless the operator has explicitly selected the email-only build. There
+   is no pause between the last automated check and the alias change.
+   Record recovery results privately **before** setting
+   `EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN=false`
    for the reviewed build. Repeat the controlled checks on the candidate
    and signed apps before public promotion. Keep the provider enabled
    upstream for existing clients. Verify pending links and callbacks again.

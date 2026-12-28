@@ -113,12 +113,16 @@ sender setup, working recovery and template publication as separate checks.
    template. Keep old callbacks usable. Verify authenticated SMTP delivery
    from the public role mailbox to an authorized external test inbox,
    tracking off, with the existing link format and the live provider still
-   available. Check mail transport independently of the template comparison.
+   available. Run the [sender check](#production-configuration) independently
+   of the template comparison.
    A missing protected page or mismatched template must still fail the full
    production check.
 2. Use a controlled, pre-existing account for each provider-only path in
-   use. Include a private relay address if offered. Check relay forwarding
-   and approved sender registration. Start recovery on each supported
+   use. Check whether any older build ever accepted a private relay address.
+   For an Apple-only identity, verify sender registration and relay forwarding.
+   Preserve the working session and use **Forgot your password?** in a separate
+   browser with the exact stored alias. Signed-in setup for a Google account
+   does not establish Apple recovery. Start recovery on each supported
    browser and signed client. Follow the newest message in the initiating
    client, complete the change and MFA, sign out and return. Verify the
    same user, membership and private history and no second account. Record
@@ -128,7 +132,16 @@ sender setup, working recovery and template publication as separate checks.
    while keeping prior access intact. Rehearse it first. Do not publish
    new templates that depend on a missing page or hide a working provider
    in the hope that a later email change will restore access.
-4. After the [protected page](#protect-one-time-links) is verified and
+4. Before syncing global templates, use the [isolated Auth rehearsal](#local-rehearsal)
+   to exercise **fresh** confirmation and recovery requests from each supported
+   client version with the proposed templates. Check both web hosts and each
+   installed build. A direct link issued earlier can still work while a fresh
+   link from the same build fails. See [earlier returns](RELEASE.md#auth-return-allowlist).
+   If a current client still requires a return with no attempt, an unprefixed
+   attempt or three native slashes, keep the compatible templates and that
+   client's existing access until the transition is reviewed and tested.
+   A redirect allowlist alone cannot prove the client can finish.
+5. After the [protected page](#protect-one-time-links) is verified and
    template publication is approved, check the new messages again. Recheck
    old unexpired links, recovery and MFA before changing public sign-in
    choices. A local capture or an HTTP success cannot establish inbox
@@ -245,6 +258,17 @@ and the approved published HTTPS origin for `EXPO_PUBLIC_MINTEA_SITE_URL`.
 Keep the Management API token out of shell history and deployment logs.
 
 ```sh
+node scripts/sync-auth-email-templates.mjs --check-transport
+```
+
+Before switching providers or templates, these two read-only requests check
+the configured Resend endpoint, sender, email sign-in and confirmation
+settings. They work while the previous templates, site and signup settings
+are still in place. A passing result says nothing about actual delivery.
+Use the [controlled return checks](#before-changing-sign-in-options) above.
+After the rollout, check the whole configuration separately.
+
+```sh
 node scripts/sync-auth-email-templates.mjs --check-production
 ```
 
@@ -254,12 +278,12 @@ configuration from the Supabase Management API and checks its public Auth
 settings. Require `protectedActionPage` to be true. The output compares the ten subjects and
 HTML bodies and reports all six security notice flags, the planned Resend SMTP
 host, port and username, the exact sender `Mintea <support@mintea-ai.app>`, the canonical Site URL,
-and the signup and recovery return rules for web and signed apps. When
-`EXPO_PUBLIC_MINTEA_VERIFIED_EMAIL_CHANGE=true`, it also requires the web and
-native email change rules. Secure Email Change is required even with the
+and the signup and recovery return rules for both web origins and signed
+apps. When `EXPO_PUBLIC_MINTEA_VERIFIED_EMAIL_CHANGE=true`, it also
+requires email change rules for all three destinations. Secure Email Change is required even with the
 client switch off, since confirmation links may still be in use. The current
-candidate also requires new signup disabled. Check anonymous creation and
-both database signup responses with the [public diagnostic](RELEASE.md#inspect-the-deployed-integrations).
+candidate requires signup and anonymous creation disabled. Check both
+database signup responses with the [public diagnostic](RELEASE.md#inspect-the-deployed-integrations).
 Review any additional redirect entries separately.
 
 Exit 0 means the observed configuration matches these checks. Exit 1 means a
@@ -309,9 +333,11 @@ That message covers both cases and makes no claim about whether a second
 factor remains. Exercise both cases separately. These notices contain a
 static support link and no provider, address, device or financial details.
 
-Run `npm run email:templates:push` only after the page is verified. For
-production, the command rejects a different public origin or a mismatched
-page before writing. Other projects and directly loaded HTML templates keep
+Run `npm run email:templates:push` only after the page and installed clients
+are verified. For production the command checks the pinned project, exact
+confirmation page, sender, site, sign-in, signup hold and return settings
+before writing. Existing template and notice differences are expected at
+this step. Other projects and directly loaded HTML templates keep
 the standard Auth verification URL. Use the selected project's own origin.
 Append `-- --dry-run` to validate the local templates without credentials or
 network access. Sync writes the template fields and six notice flags. If a

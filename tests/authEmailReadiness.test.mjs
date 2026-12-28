@@ -10,6 +10,7 @@ const noticeNames = [
   'identity_linked', 'identity_unlinked',
 ];
 const site = 'https://mintea-ai.app';
+const legacy = 'https://mintea-seven.vercel.app';
 const origin = `https://${project.projectRef}.supabase.co`;
 const managementUrl = `https://api.supabase.com/v1/projects/${project.projectRef}/config/auth`;
 const publicUrl = `${origin}/auth/v1/settings`;
@@ -26,14 +27,15 @@ const webReturns = [
   `${site}/reset-password[?]flow=recovery&attempt=mail.????????-????-4???-[89ab]???-????????????`,
   `${site}/reset-password[?]flow=recovery&attempt=signed-in.????????-????-4???-[89ab]???-????????????`,
 ];
-const returns = [...webReturns, ...webReturns.map((url) => url.replace(site + '/', 'mintea://'))];
+const returns = [...webReturns, ...webReturns.map(url => url.replace(site, legacy)),
+  ...webReturns.map((url) => url.replace(site + '/', 'mintea://'))];
 const config = {
   ...patch, site_url: site + '/', uri_allow_list: returns.join(', '), mailer_secure_email_change_enabled: true,
   smtp_host: 'smtp.resend.com', smtp_port: '465', smtp_user: 'resend',
   smtp_admin_email: 'support@mintea-ai.app', smtp_sender_name: 'Mintea', smtp_pass: 'fixture-smtp-password',
   external_google_secret: 'fixture-provider-secret',
 };
-const settings = { external: { email: true }, disable_signup: true, mailer_autoconfirm: false };
+const settings = { external: { email: true, anonymous_users: false }, disable_signup: true, mailer_autoconfirm: false };
 
 function publicAndManagement(overrides = {}, publicOverrides = {}) {
   const calls = [];
@@ -61,7 +63,7 @@ test('production verification reads pinned destinations and reports configuratio
     passwordChangeNotice: true, emailChangeNotice: true, resendSmtpConfigured: true,
     approvedSender: true, canonicalSite: true, emailReturns: true,
     secureEmailChange: true, emailChangeRequired: false, emailChangeReturns: false, emailSignIn: true,
-    emailConfirmationRequired: true, signupDisabled: true,
+    emailConfirmationRequired: true, signupDisabled: true, anonymousDisabled: true,
   });
   assert.doesNotMatch(result.output, /fixture|notify\.mintea|<html|[?]flow=/);
   assert.deepEqual(calls.map(({ url, init }) => [url, init.method ?? 'GET']),
@@ -76,6 +78,59 @@ test('production verification reads pinned destinations and reports configuratio
   assert.deepEqual(calls[0].init.headers, { Authorization: 'Bearer fixture-management-token', Accept: 'application/json' });
   assert.deepEqual(calls[1].init.headers, { apikey: 'sb_publishable_fixture_key', Accept: 'application/json' });
   assert.deepEqual(calls[2].init.headers, { Accept: 'text/html' });
+});
+
+test('sender settings can be checked before changing signup, return rules or production templates', async () => {
+  const oldConfig = { uri_allow_list: '', mailer_subjects_recovery: 'Earlier subject', site_url: legacy };
+  const { calls, request } = publicAndManagement(oldConfig, { disable_signup: false });
+  const { exitCode, output } = await runAuthEmailTemplates(['--check-transport'], fixture, request);
+  assert.equal(exitCode, 0);
+  assert.deepEqual(JSON.parse(output), {
+    transportSettingsMatch: true, resendSmtpConfigured: true, approvedSender: true,
+    emailSignIn: true, emailConfirmationRequired: true,
+  });
+  assert.deepEqual(calls.map(({ url, init }) => [url, init.method, init.body]),
+    [[managementUrl, 'GET', undefined], [publicUrl, 'GET', undefined]]);
+  assert.equal(calls[1].init.headers.Authorization, undefined);
+  assert.equal(calls[0].init.headers.apikey, undefined);
+  for (const [overrides, publicOverrides] of [
+    [{ smtp_port: '25' }], [{ smtp_admin_email: 'support@preview.mintea-ai.app' }],
+    [{ smtp_sender_name: 'Other' }], [{}, { external: {} }], [{}, { mailer_autoconfirm: true }],
+  ]) {
+    const current = publicAndManagement(overrides, publicOverrides);
+    const failed = await runAuthEmailTemplates(['--check-transport'], fixture, current.request);
+    assert.equal(failed.exitCode, 1);
+    assert.equal(JSON.parse(failed.output).transportSettingsMatch, false);
+    assert.doesNotMatch(failed.output, /@|fixture|\.app|Earlier|secret|password/i);
+    assert.equal(current.calls.every(({ init }) => init.method === 'GET'), true);
+  }
+});
+
+test('all three clients must be able to request fresh email before changing global templates', async () => {
+  for (const missing of returns) {
+    const limited = [...returns.filter(url => url !== missing), legacy + '/reset-password',
+      'mintea:///reset-password', legacy + '/auth/callback[?]flow=signup'];
+    const { calls, request } = publicAndManagement({ uri_allow_list: limited.join(',') });
+    const check = await runAuthEmailTemplates(['--check-production'], fixture, request);
+    assert.equal(check.exitCode, 1);
+    assert.equal(JSON.parse(check.output).emailReturns, false);
+    await assert.rejects(runAuthEmailTemplates([], fixture, request), /return settings/);
+    assert.equal(calls.every(({ init }) => (init.method ?? 'GET') === 'GET' && init.body === undefined), true);
+  }
+});
+
+test('a production sync stops before writing when sender, site, access or new-account settings have drifted', async () => {
+  for (const [overrides, publicOverrides] of [
+    [{ site_url: legacy }], [{ smtp_admin_email: 'other@mintea-ai.app' }], [{ smtp_host: '' }],
+    [{ mailer_secure_email_change_enabled: false }], [{}, { disable_signup: false }],
+    [{}, { disable_signup: undefined }], [{}, { mailer_autoconfirm: true }],
+    [{}, { external: { email: true } }], [{}, { external: { email: true, anonymous_users: true } }],
+    [{}, { external: { email: false, anonymous_users: false } }],
+  ]) {
+    const { calls, request } = publicAndManagement(overrides, publicOverrides);
+    await assert.rejects(runAuthEmailTemplates([], fixture, request), /Verify production sender/);
+    assert.equal(calls.every(({ init }) => (init.method ?? 'GET') === 'GET' && init.body === undefined), true);
+  }
 });
 
 test('production Auth requires the exact public role mailbox, brand and current signup hold', async () => {
@@ -125,11 +180,17 @@ test('only the exact live first-party confirmation route permits production temp
   const result = await runAuthEmailTemplates([], fixture, async (url, init) => {
     calls.push([url, init.method ?? 'GET']);
     if (url === authActionUrl) return actionResponse();
+    if (url === publicUrl) return Response.json(settings);
+    if (url === managementUrl && init.method === 'GET') {
+      // A stale template and a missing notice flag are what the patch fixes.
+      return Response.json({ ...config, mailer_subjects_recovery: 'Old subject',
+        mailer_notifications_password_changed_enabled: false });
+    }
     assert.deepEqual(JSON.parse(init.body), patch);
     return new Response(null, { status: 204 });
   });
   assert.equal(result.exitCode, 0);
-  assert.deepEqual(calls, [[authActionUrl, 'GET'], [managementUrl, 'PATCH']]);
+  assert.deepEqual(calls, [[authActionUrl, 'GET'], [managementUrl, 'GET'], [publicUrl, 'GET'], [managementUrl, 'PATCH']]);
   await assert.rejects(runAuthEmailTemplates([], { ...fixture, EXPO_PUBLIC_MINTEA_SITE_URL: 'https://another.example.com' },
     () => assert.fail('The wrong site must never publish production templates')), /canonical Mintea site/);
 });
@@ -182,12 +243,16 @@ test('missing notice, SMTP, sender, return, or public email configuration fails 
   assert.doesNotMatch(output, /evil\.test|vercel\.app|flow=signup/);
 });
 
-test('enabled email changes require the two scoped returns and secure confirmation', async () => {
+test('enabled email changes require both web origins, the native return and secure confirmation', async () => {
   const env = { ...fixture, EXPO_PUBLIC_MINTEA_VERIFIED_EMAIL_CHANGE: 'true' };
   const missing = publicAndManagement();
   assert.equal((await runAuthEmailTemplates(['--check-production'], env, missing.request)).exitCode, 1);
+  const originalRules = [...returns, `${site}/auth/email-change`, 'mintea://auth/email-change'];
+  const earlier = publicAndManagement({ uri_allow_list: originalRules.join(',') });
+  await assert.rejects(runAuthEmailTemplates([], env, earlier.request), /return settings/);
+  assert.equal(earlier.calls.every(({ init }) => (init.method ?? 'GET') === 'GET' && init.body === undefined), true);
   const verified = publicAndManagement({ smtp_port: 465, mailer_secure_email_change_enabled: true,
-    uri_allow_list: [...returns, `${site}/auth/email-change`, 'mintea://auth/email-change'].join(',') });
+    uri_allow_list: [...originalRules, `${legacy}/auth/email-change`].join(',') });
   const result = await runAuthEmailTemplates(['--check-production'], env, verified.request);
   assert.equal(result.exitCode, 0);
   assert.equal(JSON.parse(result.output).emailChangeReturns, true);
@@ -205,6 +270,7 @@ test('rejects ambiguous invocation, an unpinned client or project, and malformed
     { EXPO_PUBLIC_MINTEA_SITE_URL: 'https://another.example.com' },
   ]) {
     await assert.rejects(runAuthEmailTemplates(['--check-production'], { ...fixture, ...env }, offline), /pinned production/);
+    await assert.rejects(runAuthEmailTemplates(['--check-transport'], { ...fixture, ...env }, offline), /pinned production/);
   }
   for (const projectRef of ['..', 'path/with/query?', `${project.projectRef}\n`, project.projectRef.toUpperCase()]) {
     await assert.rejects(runAuthEmailTemplates([], { ...fixture, SUPABASE_PROJECT_REF: projectRef }, offline), /valid Supabase project reference/);
@@ -236,7 +302,11 @@ test('HTTP redirects, API errors, unchecked reply bodies, and expired requests f
     () => new Response('x'.repeat(262145)),
     () => { throw new Error('fixture-sensitive-error'); },
   ]) {
-    const request = url => Promise.resolve(url === authActionUrl ? actionResponse() : response());
+    const request = async (url, init) => {
+      if (init.method === 'PATCH') return response();
+      if (url === authActionUrl) return actionResponse();
+      return Response.json(url === publicUrl ? settings : config);
+    };
     await assert.rejects(runAuthEmailTemplates([], fixture, request), { message: 'Auth template sync could not be confirmed.' });
   }
   for (const response of [
