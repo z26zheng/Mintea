@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { confirmRevision } from '../scripts/deploy-backend.mjs';
+import { publishedLaunchSql } from '../scripts/check-hosted-backend.mjs';
 import { launchHoldSql } from '../scripts/release/launch-scope.mjs';
 import { home, owner, rows, scenario } from './support/household.mjs';
 import { notificationMailReviewSql } from './support/notificationMailCapacity.mjs';
@@ -14,7 +15,9 @@ test('every paused intake blocks publication, including late enablement, without
       return JSON.stringify([{ revision }]);
     }, { GITHUB_SHA: revision });
     const held = () => rows(db, launchHoldSql);
+    const published = () => rows(db, publishedLaunchSql({ GITHUB_SHA: revision }));
     assert.deepEqual(await held(), [{ held: true }]);
+    assert.deepEqual(await published(), [{ published_hold: false }], 'not yet published');
 
     // Disabled and expired settings or records needed for earlier customer
     // service must survive. Publication checks only the active approvals.
@@ -52,17 +55,32 @@ test('every paused intake blocks publication, including late enablement, without
         assert.deepEqual(await held(), [{ held: false }], change);
         assert.deepEqual(await rows(db, publication), [], change);
         assert.deepEqual(await rows(db, 'select revision from mintea_deploy.backend'), [{ revision: null }]);
+        // Model drift after an earlier successful publication. The read-only
+        // preflight must not accept the marker alone or clear it on failure.
+        await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+        assert.deepEqual(await published(), [{ published_hold: false }], change);
+        assert.deepEqual(await rows(db, 'select revision from mintea_deploy.backend'), [{ revision }]);
       } finally {
         await db.exec('rollback');
       }
     }
     assert.deepEqual(await rows(db, publication), [{ revision }]);
+    await db.exec('begin read only');
+    try {
+      assert.deepEqual(await published(), [{ published_hold: true }]);
+      assert.deepEqual(await rows(db, publishedLaunchSql({ GITHUB_SHA: 'b'.repeat(40) })), [{ published_hold: false }]);
+    } finally {
+      await db.exec('rollback');
+    }
   }, { launchHold: true }));
 
 test('a restricted operator cannot mistake hidden enrollment settings for an empty registry', () =>
   scenario(async db => {
     await db.exec(`
       create role fixture_observer;
+      update mintea_deploy.backend set revision = repeat('a', 40);
+      grant usage on schema mintea_deploy to fixture_observer;
+      grant select on mintea_deploy.backend to fixture_observer;
       grant usage on schema mintea_registration, mintea_receipt_budget, mintea_mail, mintea_plaid_pilot,
         mintea_bridge, mintea_property_estimates, bill_concierge, mintea_billing, mintea_credit to fixture_observer;
       grant select on public.native_push_projects, mintea_registration.launch, mintea_receipt_budget.policy,
@@ -81,6 +99,7 @@ test('a restricted operator cannot mistake hidden enrollment settings for an emp
     try {
       assert.deepEqual(await rows(db, 'select enabled from public.native_push_projects'), []);
       assert.deepEqual(await rows(db, launchHoldSql), [{ held: false }]);
+      assert.deepEqual(await rows(db, publishedLaunchSql({ GITHUB_SHA: 'a'.repeat(40) })), [{ published_hold: false }]);
     } finally {
       await db.exec('reset role');
     }

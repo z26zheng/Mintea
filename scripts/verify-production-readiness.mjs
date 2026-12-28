@@ -95,10 +95,10 @@ async function publishedRelease(request, apiKey) {
   return result.json().catch(() => null);
 }
 
-// A matching deployment marker cannot prove the hosted Auth switch or the
-// behavior of the old and new anonymous status endpoints. Never attempt
-// registration or send a real sign-in request as part of this check.
-export async function publicSignupHeld(request, apiKey) {
+// Use the same three reads in the launch gate and in the read-only operator
+// diagnostic. All three results matter even on an installation with no
+// publication marker. Never attempt registration or send a sign-in request.
+export async function inspectPublicSignup(request, apiKey) {
   async function read(path) {
     const result = await probe(request, origin + path, {
       method: 'GET', headers: { apikey: apiKey }, credentials: 'omit',
@@ -113,11 +113,29 @@ export async function publicSignupHeld(request, apiKey) {
       await result.body?.cancel().catch(() => {});
     }
   }
-  const auth = await read('/auth/v1/settings');
-  return auth?.disable_signup === true && auth?.external?.anonymous_users === false &&
-    auth?.mailer_autoconfirm === false && auth?.external?.email === true &&
-    await read('/rest/v1/rpc/mintea_signup_open') === false &&
-    await read('/rest/v1/rpc/mintea_registration_available') === false;
+  const flag = value => typeof value === 'boolean' ? value : null;
+  const settings = await read('/auth/v1/settings');
+  const auth = {
+    email: flag(settings?.external?.email),
+    google: flag(settings?.external?.google),
+    apple: flag(settings?.external?.apple),
+    phone: flag(settings?.external?.phone),
+    anonymous: flag(settings?.external?.anonymous_users),
+    signupDisabled: flag(settings?.disable_signup),
+    emailAutoconfirm: flag(settings?.mailer_autoconfirm),
+  };
+  const signup = {
+    currentOpen: flag(await read('/rest/v1/rpc/mintea_signup_open')),
+    legacyOpen: flag(await read('/rest/v1/rpc/mintea_registration_available')),
+  };
+  const signupHeld = auth.signupDisabled === true && auth.anonymous === false &&
+    auth.emailAutoconfirm === false && auth.email === true &&
+    signup.currentOpen === false && signup.legacyOpen === false;
+  return { auth, signup, signupHeld };
+}
+
+export async function publicSignupHeld(request, apiKey) {
+  return (await inspectPublicSignup(request, apiKey)).signupHeld;
 }
 
 export async function ready(env, request = fetch, plaidCallbacks = {}) {

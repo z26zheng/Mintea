@@ -3,6 +3,8 @@
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { checkBackendTarget } from './deploy-backend.mjs';
+import { launchHoldSql } from './release/launch-scope.mjs';
+import { release, releaseRevision } from './verify-production-readiness.mjs';
 import project from './production-supabase.json' with { type: 'json' };
 
 export const recoveryCatalogSql = `
@@ -173,7 +175,37 @@ function checkRecoveryInventory(run, log, populated) {
     : 'Some expected API or service roles are absent. Verify roles, grants, and RLS on the restored database.');
 }
 
-export async function checkHostedBackend({ token, request = fetch, run = runCli, log = console.log }) {
+// The revision may still match when an operator has reopened a feature.
+// Read that revision and the current settings in one statement. The only
+// parameter is a validated full commit. No operator or customer rows leave SQL.
+export function publishedLaunchSql(env) {
+  const revision = releaseRevision(env);
+  return `
+    select (not pg_catalog.row_security_active('mintea_deploy.backend'::regclass)
+      and (select count(*) = 1 and bool_and(singleton and contract = '${release}'
+        and revision is not distinct from '${revision}') from mintea_deploy.backend)
+      and (${launchHoldSql})) is true as published_hold
+  `;
+}
+
+function checkPublishedLaunch(run, state, env, log) {
+  if (!state.published || !state.plan.complete || state.plan.latest !== release) {
+    log('Launch settings are unverified. This database has no publication on the complete candidate schema.');
+    return;
+  }
+  try {
+    const flags = readInventoryFlags(run, publishedLaunchSql(env), ['published_hold']);
+    if (flags.published_hold) {
+      log('The published backend revision and launch settings matched at this check. Verify public Auth and schedules separately.');
+      return;
+    }
+  } catch {
+    // Do not expose SQL, operator settings, credential details or remote errors.
+  }
+  throw new Error('Could not verify the published backend revision and launch settings.');
+}
+
+export async function checkHostedBackend({ token, request = fetch, run = runCli, log = console.log, env = process.env }) {
   if (!token) throw new Error('The Supabase access token is missing.');
   let response;
   let metadata;
@@ -217,6 +249,7 @@ export async function checkHostedBackend({ token, request = fetch, run = runCli,
   const state = checkBackendTarget(standardRun, log);
   checkRecoveryInventory(standardRun, log, state.populated);
   reportWriterInventory(args => checkedRun(args, 10_000), log);
+  checkPublishedLaunch(standardRun, state, env, log);
   log('Hosted PostgreSQL compatibility check passed.');
   log('Verified the project, migration plan, PostgreSQL collation and gateway configuration.');
   if (!state.populated) log('The initial account schema is absent.');
@@ -231,7 +264,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } catch (error) {
     // Never forward a transport error or malformed response body to public CI.
     const safe = /^(?:The Supabase access token is missing\.|Supabase rejected the deployment token\.|Supabase failed the (?:project link|migration dry run|catalog check)\.|Mintea requires PostgreSQL 17|Verify the effective PostgREST|Unexpected migration (?:catalog|history)|Could not verify the linked database state|Could not verify the hosted (?:Auth )?recovery inventory\.|The linked Storage inventory is incomplete or unreadable\.)/;
-    console.error(safe.test(error.message) ? error.message : 'The hosted database check could not be completed.');
+    console.error(safe.test(error.message) || error.message === 'Could not verify the published backend revision and launch settings.'
+      ? error.message : 'The hosted database check could not be completed.');
     process.exitCode = 1;
   }
 }

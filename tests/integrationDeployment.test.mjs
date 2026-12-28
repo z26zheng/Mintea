@@ -12,6 +12,8 @@ const config = {
 };
 const marker = origin + '/rest/v1/rpc/mintea_release_version';
 const auth = origin + '/auth/v1/settings';
+const current = origin + '/rest/v1/rpc/mintea_signup_open';
+const legacy = origin + '/rest/v1/rpc/mintea_registration_available';
 const endpoints = clientFunctions.map((name) => origin + '/functions/v1/' + name);
 const settings = {
   external: { email: true, google: true, apple: false, phone: false, anonymous_users: false },
@@ -20,6 +22,7 @@ const settings = {
 function reply(url) {
   if (url === marker) return Response.json(version);
   if (url === auth) return Response.json(settings);
+  if (url === current || url === legacy) return Response.json(false);
   return new Response(null, { status: 204, headers: { 'x-mintea-release': version } });
 }
 
@@ -29,7 +32,7 @@ test('reads a public release marker around the complete worker inventory and rep
     calls.push({ url, options });
     return reply(url);
   });
-  assert.deepEqual(calls.map((call) => call.url), [marker, auth, ...endpoints, marker]);
+  assert.deepEqual(calls.map((call) => call.url), [marker, auth, current, legacy, ...endpoints, marker]);
   for (const { url, options } of calls) {
     const worker = endpoints.includes(url);
     assert.equal(options.method, worker ? 'OPTIONS' : 'GET');
@@ -42,6 +45,8 @@ test('reads a public release marker around the complete worker inventory and rep
   }
   assert.equal(result.revisionsMatch, true);
   assert.equal(result.authObserved, true);
+  assert.deepEqual(result.signup, { currentOpen: false, legacyOpen: false });
+  assert.equal(result.signupHeld, false, 'the upstream Auth setting must also be closed');
   assert.deepEqual(result.auth, {
     email: true, google: true, apple: false, phone: false, anonymous: false,
     signupDisabled: false, emailAutoconfirm: false,
@@ -50,6 +55,25 @@ test('reads a public release marker around the complete worker inventory and rep
   assert.equal(result.workers['notification-email-feedback'], 'matched');
   assert.deepEqual(connectFunctions.map((name) => result.workers[name]), ['matched', 'matched', 'matched']);
   assert.doesNotMatch(JSON.stringify(result), /never-echo|publishable|https:|aaaa|a4bd6100/);
+});
+
+test('the read-only diagnostic distinguishes a closed signup from an open or missing status', async () => {
+  const closed = { ...settings, disable_signup: true };
+  const inspect = fault => inspectDeployment(config, async url => {
+    if (url === auth) return Response.json(closed);
+    if (url === fault) return url === current
+      ? new Response('never-echo', { status: 404 })
+      : Response.json(true);
+    return reply(url);
+  });
+  assert.equal((await inspect()).signupHeld, true);
+  const unavailable = await inspect(current);
+  assert.deepEqual(unavailable.signup, { currentOpen: null, legacyOpen: false });
+  assert.equal(unavailable.signupHeld, false);
+  assert.doesNotMatch(JSON.stringify(unavailable), /never-echo/);
+  const open = await inspect(legacy);
+  assert.deepEqual(open.signup, { currentOpen: false, legacyOpen: true });
+  assert.equal(open.signupHeld, false);
 });
 
 test('inspects every service after a missing release RPC without echoing any server content', async () => {
@@ -113,8 +137,6 @@ test('rejects arbitrary targets, keys, user sessions and ambiguous revisions bef
 
 test('the web and store release gate requires both signup reads closed and preserves returning email sign-in', async () => {
   const { publicSignupHeld } = await import('../scripts/verify-production-readiness.mjs');
-  const current = origin + '/rest/v1/rpc/mintea_signup_open';
-  const legacy = origin + '/rest/v1/rpc/mintea_registration_available';
   const closed = { ...settings, disable_signup: true };
   const observed = [];
   const held = (fault, response) => publicSignupHeld(async (url, options) => {

@@ -31,8 +31,11 @@ actual installed version and current operators separately.
   unexpired Spinwheel approval. Separately verify scheduled jobs, previously
   issued checkout links, bank sessions and pending external commitments.
   An earlier permission to use a test service is insufficient for live use.
-  Keep provider callback and withdrawal routes reachable. Repeat checks after
-  any restore. Reconcile newer withdrawals and suppressions before sending.
+  Keep provider callback and withdrawal routes reachable. After publication,
+  [repeat the read-only check](RELEASE.md#recheck-launch-settings-after-deployment)
+  at the release revision before distribution and after any restore. An
+  unverified result is a stop. Reconcile newer withdrawals and suppressions
+  before sending.
 - **Engineering** verifies catalog checks, exact worker versions and both
   status endpoints. The final revision write checks the holds again.
   Public status only shows current availability. A depleted allowance can

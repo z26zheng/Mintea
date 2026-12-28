@@ -43,10 +43,12 @@ GITHUB_SHA="$(git rev-parse HEAD)" node scripts/check-integration-deployment.mjs
 The [read-only check](../scripts/check-integration-deployment.mjs) reports
 every Edge preflight, including when the version RPC is missing. It compares
 the database marker before and after the probes and reports a fixed set of
-public Auth flags. A missing flag appears as `null`. An inaccessible endpoint,
-an unknown flag or a revision mismatch gives a nonzero exit. A zero exit
-means the revision headers match and the flags were readable. Verify their
-values separately, especially email confirmation and anonymous access.
+public Auth flags. It also reads the current and legacy signup status. A
+missing or malformed Boolean appears as `null`. A zero exit requires matching
+revisions, readable Auth flags, email sign-in and confirmation enabled,
+upstream signup and anonymous creation disabled, and both signup responses
+closed. A missing response cannot count as closed. These reads create no
+account and cannot prove what a provider would do with a signup attempt.
 This check cannot confirm SMTP, social sign-in, provider contracts, regional
 rollout, secret values or the served web client. It sends no customer request.
 
@@ -56,6 +58,25 @@ personal or noncommercial use. A free app and low traffic alone do not
 establish eligibility. Confirm coverage or choose an approved hosting plan
 before serving the business release. Preserve existing email, domain proofs
 and sign-in returns if the host changes.
+
+### Recheck launch settings after deployment
+
+After the approved deployment, rerun the read-only hosted database check
+on protected `main` at the exact published revision. On a fully migrated,
+published database, the [preflight](../scripts/check-hosted-backend.mjs)
+compares that revision, the contract and the current
+[launch settings](../scripts/release/launch-scope.mjs) in one SQL statement.
+Only a Boolean leaves that query. Stale revisions, changed settings and
+ambiguous results stop the check. On an older or unpublished installation
+the preflight can still review the upgrade plan. It explicitly reports that
+launch settings remain unverified.
+
+Record the matching result and the [public checks](#inspect-the-deployed-integrations)
+when verifying the published website and before store distribution. Repeat
+after restoring data or changing configuration. An earlier pass cannot
+prove ongoing enforcement. Verify scheduled jobs, in-flight requests and
+previously issued links separately. Keep database credentials out of web
+and mobile build jobs.
 
 ## Backend deployment credentials
 

@@ -33,7 +33,9 @@ approved backend independently of what the new screens show. Use synthetic
 reviewers and provider fixtures. Inspect predecessor workers, in-flight
 requests, and prior permissions during the authorized [backend rollout](RELEASE.md).
 Stop promotion if a held path can start or an existing-account rights path
-fails.
+fails. Record the [database settings check](RELEASE.md#recheck-launch-settings-after-deployment)
+at the approved backend revision alongside the public and package checks.
+The signed-file verifier has no access to private operator settings.
 
 | Area | Evidence required before submission |
 | --- | --- |
