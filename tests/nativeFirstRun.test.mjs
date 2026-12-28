@@ -1524,6 +1524,7 @@ test('native Home dismisses a failed account switch and its previous destination
     authTask.receiveNative('mintea://bills', true);
     const failure = `Could not finish ${provider} sign-in. Try again.`;
     const auth = {
+      providers: platform === 'ios' ? ['google', 'apple'] : ['google'],
       authTask, linkError: failure,
       authReturn: { flow: 'oauth', outcome: 'failed', invite: null, retryAccountSwitch: true },
       clearLinkError: () => { auth.linkError = null; },
@@ -1559,6 +1560,7 @@ test('native Home exits a failed cold provider sign-in without discarding an inv
     authTask.receiveNative('mintea://bills', true);
     const message = `Could not finish ${provider} sign-in. Try again.`;
     const auth = {
+      providers: platform === 'ios' ? ['google', 'apple'] : ['google'],
       authTask, linkError: message, authReturn: { flow: 'oauth', outcome: 'failed', invite: null },
       clearLinkError: () => { auth.linkError = null; },
     };
@@ -1592,6 +1594,7 @@ test('native Home stays available after a provider returns to a signed-out sign-
   for (const [platform, provider] of [['ios', 'Apple'], ['android', 'Google']]) {
     const authTask = authFlow.createAuthTask();
     const auth = {
+      providers: platform === 'ios' ? ['google', 'apple'] : ['google'],
       authTask, linkError: null, authReturn: null,
       clearLinkError: () => { auth.linkError = null; },
     };
@@ -2200,6 +2203,7 @@ test('a confirmation resend failure leaves the entered email available to retry'
 
 test('a failed signed-out provider callback returns to sign-in without a signup resend', () => {
   const screen = view('app/(auth)/auth/callback.tsx', { auth: {
+    providers: ['google'],
     linkError: 'Could not open link.', authReturn: { flow: 'oauth', outcome: 'failed', invite: null },
   } });
   assert.match(screen.render(), /Google sign-in didn’t finish.*select “Continue with Google” to try again, or sign in with email/);
@@ -2225,6 +2229,79 @@ test('a failed Google callback returns to switch-account sign-in with a blank em
   assert.ok(screen.actions.has('Choose a Google account'));
   assert.equal(screen.fields.get('Email address').value, '');
 });
+
+for (const platform of ['web', 'android', 'ios']) {
+  test(`a stale Google return on email-only ${platform} points to existing-account recovery and Help`, async () => {
+    const retryAccountSwitch = platform !== 'ios';
+    const label = platform === 'web' ? 'Previously used Google?' : 'Used Google on the web?';
+    const linkError = 'Could not finish Google sign-in. Try again.';
+    const resets = [];
+    let draft = '';
+    const auth = {
+      providers: [], linkError,
+      authReturn: { flow: 'oauth', outcome: 'failed', invite: null, retryAccountSwitch },
+      resumeInvite: empty,
+      cancelWebSignIn: empty,
+      setPasswordResetDraft: address => { draft = address; },
+      requestPasswordReset: async address => resets.push(address),
+      signInWithProvider: () => assert.fail('The held build must not launch Google'),
+      signUp: () => assert.fail('Recovery must not create an account'),
+    };
+    const options = { platform, auth, familyScope: launchFamily };
+    const callback = view('app/(auth)/auth/callback.tsx', options);
+    const copy = callback.render();
+    assert.match(copy, /Google sign-in didn’t finish.*existing Mintea account/);
+    assert.ok(copy.includes(label));
+    assert.doesNotMatch(copy, /Continue with Google|Choose a Google account|Try again/);
+    assert.equal(callback.fields.size, 0);
+    assertAuthResources(callback);
+    callback.actions.get('Go to sign in').onPress();
+    const destination = { pathname: '/(auth)/sign-in', ...(retryAccountSwitch && { params: { status: 'switch-account' } }) };
+    assert.deepEqual(callback.calls, [['replace', destination]]);
+    assert.deepEqual(resets, []);
+
+    if (platform !== 'web') {
+      const home = view('app/index.tsx', options);
+      home.render();
+      assert.deepEqual(home.calls, [['redirect', destination]]);
+    }
+    const signIn = view('app/(auth)/sign-in.tsx', { ...options, params: destination.params, auth: {
+      ...auth, linkError: platform === 'web' ? null : linkError,
+    } });
+    const signInCopy = signIn.render();
+    assert.doesNotMatch(signInCopy, /Continue with Google|Choose a Google account|Try again/);
+    if (platform !== 'web') {
+      assert.ok(signInCopy.includes(`Provider sign-in didn’t finish. If you used Google, choose “${label}”`));
+    }
+    assert.ok(signIn.actions.has('Sign in'));
+    assert.equal(signIn.fields.get('Email address').value, '');
+    assertAuthResources(signIn);
+
+    signIn.fields.get('Email address').onChangeText('returning@example.test');
+    signIn.render();
+    signIn.actions.get(label).onPress();
+    const resetParams = { setup: 'google', ...destination.params };
+    assert.deepEqual(signIn.calls, [['push', { pathname: '/(auth)/forgot-password', params: resetParams }]]);
+    const recovery = view('app/(auth)/forgot-password.tsx', { ...options, params: resetParams, auth: { ...auth, passwordResetDraft: draft } });
+    assert.match(recovery.render(), /Set a Mintea password.*existing Mintea account/);
+    assertAuthResources(recovery);
+    assert.deepEqual(resets, []);
+    await recovery.actions.get('Send reset link').onPress();
+    assert.deepEqual(resets, ['returning@example.test']);
+    assert.match(recovery.render(), /Check your inbox/);
+
+    const signIns = [];
+    const returning = view('app/(auth)/sign-in.tsx', { ...options, params: destination.params, auth: {
+      ...auth, linkError: null, signIn: async (address, password) => signIns.push([address, password]),
+    } });
+    returning.render();
+    returning.fields.get('Email address').onChangeText('returning@example.test');
+    returning.fields.get('Password').onChangeText('fictional-password');
+    returning.render();
+    await returning.actions.get('Sign in').onPress();
+    assert.deepEqual(signIns, [['returning@example.test', 'fictional-password']]);
+  });
+}
 
 test('a failed callback with a different sign-in gives a fresh next step for the original flow', () => {
   const auth = { session: { user: { id: 'current', email: 'private@example.test' } }, mfaStatus: 'ready',

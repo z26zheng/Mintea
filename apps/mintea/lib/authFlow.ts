@@ -20,6 +20,10 @@ export function authenticatorCodeInput(value: string): string {
   return value.replace(/\D/g, '').slice(0, 6);
 }
 
+export function googlePasswordSetupLabel(platform: string): string {
+  return platform === 'web' ? 'Previously used Google?' : 'Used Google on the web?';
+}
+
 export type SignInStatusCopy = {
   googleLabel: string;
   notice: string;

@@ -16,6 +16,7 @@ import {
   FAMILY_SWITCH_RESUME, familyInviteDestination, familySwitchDestination,
   accountDeletionReviewPath,
   familyInviteFromFragment,
+  googlePasswordSetupLabel,
   normalizeAuthMode,
   normalizeInviteToken,
   normalizeSignInStatus,
@@ -343,6 +344,10 @@ export default function SignIn() {
   const passwordError = passwordTouched ? validateAuthPassword(password, isSignUp) : undefined;
   const failedNativeOAuth = Platform.OS !== 'web' && authReturn?.flow === 'oauth' && authReturn.outcome === 'failed' &&
     !authReturn.invite && !resumedInvite && !familySwitch && params.resume !== 'family';
+  const passwordSetupLabel = googlePasswordSetupLabel(Platform.OS);
+  const linkNotice = linkError && failedNativeOAuth && providers.length === 0
+    ? `Provider sign-in didn’t finish. If you used Google, choose “${passwordSetupLabel}” to set a password for your existing Mintea account.`
+    : linkError;
   const canLeaveFailedOAuth = failedNativeOAuth && (authReturn.retryAccountSwitch
     ? statusKey === 'switch-account'
     : (!statusKey || statusKey === 'signed-out') && !params.resume && !params.invite && !params['#']);
@@ -686,7 +691,7 @@ export default function SignIn() {
       description={invite || reviewFamily ? 'Use the email address your family invitation was sent to.'
         : compactSwitch ? undefined : status?.subtitle ?? (isSignUp ? undefined : signInDestinationHint(authTask.peek()))}
     >
-      {linkError ? <AuthNotice error>{linkError}</AuthNotice> : null}
+      {linkNotice ? <AuthNotice error>{linkNotice}</AuthNotice> : null}
       {notice ? <AuthNotice readWithHeading={Boolean(headingNotice)}>{notice}</AuthNotice> : null}
       {pastedWebInvite ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
         {providers.includes('google')
@@ -772,8 +777,7 @@ export default function SignIn() {
       }} /> : null}
       {!isSignUp && !providers.includes('google') ? (
         <View className="items-center">
-          <AuthTextButton label={Platform.OS === 'web' ? 'Previously used Google?' : 'Used Google on the web?'}
-            onPress={() => openPasswordHelp(true)} disabled={Boolean(busy)} />
+          <AuthTextButton label={passwordSetupLabel} onPress={() => openPasswordHelp(true)} disabled={Boolean(busy)} />
         </View>
       ) : null}
       {!compactWebForm ? providersAfterPassword : null}
