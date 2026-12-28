@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { validatePublicSupportContact } from '../apps/mintea/lib/publicSupportContact.js';
+import { publicSupportEmail, publicSenderName } from '../supabase/functions/_shared/publicSender.mjs';
 import { canonicalMinteaOrigin, publishedMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 import project from './production-supabase.json' with { type: 'json' };
 import { checkProductionClientTarget } from './public-client.cjs';
@@ -127,13 +127,7 @@ function hasEmailReturns(rules) {
 }
 
 function approvedSender(settings) {
-  const address = settings.smtp_admin_email;
-  if (settings.smtp_sender_name !== 'Mintea' || typeof address !== 'string' || address !== address.trim()) return false;
-  const contact = validatePublicSupportContact({ publisherName: 'Mintea', email: address });
-  if (!contact) return false;
-  const domain = contact.email.split('@')[1].toLowerCase();
-  const approvedDomain = new URL(canonicalMinteaOrigin).hostname;
-  return domain === approvedDomain || domain.endsWith('.' + approvedDomain);
+  return settings.smtp_sender_name === publicSenderName && settings.smtp_admin_email === publicSupportEmail;
 }
 
 function readiness(config, settings, patch, emailChangeRequired) {
@@ -215,7 +209,7 @@ export async function runAuthEmailTemplates(args, env, request = fetch) {
     const configurationMatches = protectedActionPage && Object.values(report.templates).every(Boolean) &&
       Object.values(report.securityNotices).every(Boolean) && report.resendSmtpConfigured &&
       report.approvedSender && report.canonicalSite && report.emailReturns && report.emailSignIn &&
-      report.emailConfirmationRequired && report.secureEmailChange && report.signupDisabled !== null &&
+      report.emailConfirmationRequired && report.secureEmailChange && report.signupDisabled === true &&
       (!report.emailChangeRequired || report.emailChangeReturns);
     return { exitCode: configurationMatches ? 0 : 1, output: JSON.stringify({ configurationMatches, ...report }, null, 2) };
   }

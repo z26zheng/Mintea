@@ -1981,13 +1981,19 @@ At Google or Apple, use the Supabase project's exact HTTPS
 Supabase allowlist. Family invitations and Plaid use their own routes.
 
 Google appears in a configured web build when
-`EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN` is unset, empty or `true`. Set it to
-`false` and rebuild for email-only web sign-in. A reader who previously used
+`EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN` is unset, empty or `true`. Before a
+public Google release, verify that the consent screen shows
+`support@mintea-ai.app`, the audience is approved and returning accounts
+work. If that is unavailable, first demonstrate email recovery with a
+controlled returning Google account on every affected client. Only then
+set the web flag to `false` and rebuild for email-only sign-in. A reader who previously used
 Google can choose **Previously used Google?**, enter their existing verified
 email and select **Send reset link**. Opening the link in the initiating
 browser uses the standard recovery flow to set a Mintea password for the
-existing account. Confirm live provider and mail behavior separately.
-Android and iOS use their independent provider switches.
+existing account. If Google is shown but fails, use **Forgot your password?**
+with that same address. Confirm live provider and mail behavior separately.
+Android and iOS use their independent provider switches. Changing a client
+switch does not change the provider's public consent screen.
 
 Serve the dedicated [confirmation page](AUTH_EMAIL.md#protect-one-time-links)
 at `https://mintea-ai.app/auth/confirm` before syncing Auth templates. The
@@ -2148,7 +2154,10 @@ hold. These offline checks neither send messages nor enable delivery.
 Keep both dispatchers paused during the upgrade. After verifying the
 sending domain, feedback signature, suppression and test recipient, configure
 `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_REPLY_TO` and the approved public
-`MINTEA_APP_URL` in the Edge environment. Set `RESEND_NOTIFICATION_WEBHOOK_SECRET` for feedback and an
+`MINTEA_APP_URL` in the Edge environment. Published workers require
+`Mintea <support@mintea-ai.app>` as From and `support@mintea-ai.app` as
+Reply-To before reading a recipient or reserving a delivery. Recheck both
+in the received message. Set `RESEND_NOTIFICATION_WEBHOOK_SECRET` for feedback and an
 independent `MINTEA_ALERT_UNSUBSCRIBE_SECRET` of 32 random bytes encoded
 as 64 hex characters. Keep these settings out of clients and logs.
 Verify that `SUPABASE_URL` is the same project's public HTTPS origin and

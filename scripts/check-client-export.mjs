@@ -11,6 +11,7 @@ import { landingImagePins, maximumLandingImageBytes } from './landing-webp.mjs';
 import { authActionFile, authActionHtml, authActionPath, authActionUrl } from './auth-email-action.mjs';
 import { optionalEmailWithdrawalHtml } from './optional-email-withdrawal-page.mjs';
 import { emailWithdrawalPageFile, emailWithdrawalPagePath } from '../supabase/functions/_shared/withdrawalPaths.mjs';
+import { publicSupportEmail as withdrawalSupport } from '../supabase/functions/_shared/publicSender.mjs';
 import project from './production-supabase.json' with { type: 'json' };
 import { checkIosAssociation } from './plaid-ios-association.mjs';
 import { configuredPlaidIosLink, PLAID_IOS_CALLBACK_PATH } from './plaid-ios-link.cjs';
@@ -54,7 +55,6 @@ const officialStoreOrigin = releaseIdentity.origin;
 // The promotion job has no copy of the Vercel environment. Verify the
 // standalone document independently against the approved public destination.
 const withdrawalProject = `https://${project.projectRef}.supabase.co`;
-const withdrawalSupport = 'support@mintea-ai.app';
 // Probe the client destination and both shapes of a provider return.
 // All parameters are constants without a real session or verifier. Never
 // execute the resulting page or send a request to an identity provider.

@@ -1,10 +1,11 @@
 import { alertUnsubscribeHeader } from './alertUnsubscribe.ts';
+import { publicMailFrom, publicSupportEmail } from './publicSender.mjs';
+import { workerRelease } from './release.ts';
 
 /**
  * P11 boundary: this module is delivery infrastructure, not a notification
- * generator. The authenticated welcome endpoint is the only current direct-
- * send exception; product alerts must originate in P11's in-app notification
- * store and use this module only as an email delivery channel.
+ * generator. The standalone welcome endpoint is paused. Product alerts
+ * originate in the in-app notification store.
  */
 const RESEND_EMAILS_URL = 'https://api.resend.com/emails';
 const RESEND_ERROR_MAX_BYTES = 4_096;
@@ -42,6 +43,12 @@ export type EmailConfig = {
   from?: string;
   replyTo?: string;
 };
+
+/** Only the local fixture may substitute a fictional sender. The deployer
+ * stamps the worker revision in its upload, independently of environment flags. */
+export function approvedDeliverySender(config: EmailConfig, revision: string = workerRelease): boolean {
+  return revision === 'local' || (config.from === publicMailFrom && config.replyTo === publicSupportEmail);
+}
 
 type DeliveryOptions = {
   config?: EmailConfig;
@@ -251,6 +258,8 @@ export async function prepareEmail(message: EmailMessage, options: DeliveryOptio
   if (!apiKey) throw new Error('RESEND_API_KEY is not configured');
   const from = config.from?.trim();
   if (!from) throw new Error('EMAIL_FROM is not configured');
+  const replyTo = message.replyTo ?? config.replyTo;
+  if (!approvedDeliverySender({ from, replyTo })) throw new Error('The public email sender is unavailable');
   const unsubscribe = message.unsubscribeUrl === undefined
     ? undefined
     : alertUnsubscribeHeader(message.unsubscribeUrl, options.env);
@@ -270,9 +279,7 @@ export async function prepareEmail(message: EmailMessage, options: DeliveryOptio
       'List-Unsubscribe': unsubscribe,
       'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
     } } : {}),
-    ...(message.replyTo ?? config.replyTo
-      ? { reply_to: message.replyTo ?? config.replyTo }
-      : {}),
+    ...(replyTo ? { reply_to: replyTo } : {}),
     ...(deliveryReference === undefined ? {} : { tags: [{ name: NOTIFICATION_DELIVERY_TAG, value: deliveryReference }] }),
   });
   const payloadDigest = await sha256Hex(body);

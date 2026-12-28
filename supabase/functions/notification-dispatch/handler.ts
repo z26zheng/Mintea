@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import { emailConfigFromEnv, type EmailConfig } from '../_shared/email.ts';
+import { approvedDeliverySender, emailConfigFromEnv, type EmailConfig } from '../_shared/email.ts';
 import { corsHeaders, handler, HttpError, json } from '../_shared/http.ts';
 
 const encoder = new TextEncoder();
@@ -36,7 +36,7 @@ export function createNotificationDispatchHandler(
 
       // Check before refreshing conditions, claiming deliveries or reading recipients.
       const config = allow() ? readConfig() : null;
-      if (config?.deliveryMode !== 'send') {
+      if (config?.deliveryMode !== 'send' || !approvedDeliverySender(config)) {
         return Response.json({ error: 'Notification email dispatch is paused. Try again after it is enabled.' }, {
           status: 503,
           headers: { ...corsHeaders, 'Cache-Control': 'no-store', 'Retry-After': '60' },

@@ -18,7 +18,8 @@ MOBILE_FILES = (IDENTITY_FILE, "apps/mintea/app.json", "scripts/check-store-buil
                 "scripts/check-store-listings.mjs", "scripts/check-client-export.mjs")
 BACKEND_FILES = (IDENTITY_FILE, "scripts/check-client-export.mjs", "scripts/verify-production-readiness.mjs",
                  "scripts/release/public-metadata.mjs", "scripts/optional-email-withdrawal-page.mjs",
-                 "supabase/functions/_shared/withdrawalPaths.mjs", "scripts/production-supabase.json")
+                 "supabase/functions/_shared/withdrawalPaths.mjs", "supabase/functions/_shared/publicSender.mjs",
+                 "scripts/production-supabase.json")
 EAS_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I | re.ASCII)
 GIT_REVISION = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})")
 SHA256 = re.compile(r"[a-f0-9]{64}", re.I | re.ASCII)

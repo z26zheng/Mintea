@@ -30,7 +30,7 @@ const returns = [...webReturns, ...webReturns.map((url) => url.replace(site + '/
 const config = {
   ...patch, site_url: site + '/', uri_allow_list: returns.join(', '), mailer_secure_email_change_enabled: true,
   smtp_host: 'smtp.resend.com', smtp_port: '465', smtp_user: 'resend',
-  smtp_admin_email: 'fixture@notify.mintea-ai.app', smtp_sender_name: 'Mintea', smtp_pass: 'fixture-smtp-password',
+  smtp_admin_email: 'support@mintea-ai.app', smtp_sender_name: 'Mintea', smtp_pass: 'fixture-smtp-password',
   external_google_secret: 'fixture-provider-secret',
 };
 const settings = { external: { email: true }, disable_signup: true, mailer_autoconfirm: false };
@@ -76,6 +76,28 @@ test('production verification reads pinned destinations and reports configuratio
   assert.deepEqual(calls[0].init.headers, { Authorization: 'Bearer fixture-management-token', Accept: 'application/json' });
   assert.deepEqual(calls[1].init.headers, { apikey: 'sb_publishable_fixture_key', Accept: 'application/json' });
   assert.deepEqual(calls[2].init.headers, { Accept: 'text/html' });
+});
+
+test('production Auth requires the exact public role mailbox, brand and current signup hold', async () => {
+  for (const override of [
+    { smtp_admin_email: 'fictional-founder@mintea-ai.app' },
+    { smtp_admin_email: 'support@notify.mintea-ai.app' },
+    { smtp_admin_email: 'support+alerts@mintea-ai.app' },
+    { smtp_admin_email: 'support@mintea-ai.app ' },
+    { smtp_admin_email: 'Support@mintea-ai.app' },
+    { smtp_admin_email: undefined },
+    { smtp_sender_name: 'Fictional Founder' },
+  ]) {
+    const { request } = publicAndManagement(override);
+    const { output, exitCode } = await runAuthEmailTemplates(['--check-production'], fixture, request);
+    assert.equal(exitCode, 1);
+    assert.equal(JSON.parse(output).approvedSender, false);
+    assert.doesNotMatch(output, /@|fictional/i);
+  }
+  const open = publicAndManagement({}, { disable_signup: false });
+  const result = await runAuthEmailTemplates(['--check-production'], fixture, open.request);
+  assert.equal(result.exitCode, 1);
+  assert.equal(JSON.parse(result.output).signupDisabled, false);
 });
 
 test('only the exact live first-party confirmation route permits production template publication', async () => {

@@ -208,22 +208,24 @@ page and privacy headers without credentials, reads the pinned project's Auth
 configuration from the Supabase Management API and checks its public Auth
 settings. Require `protectedActionPage` to be true. The output compares the ten subjects and
 HTML bodies and reports all six security notice flags, the planned Resend SMTP
-host, port and username, the Mintea sender name and domain, the canonical Site URL,
+host, port and username, the exact sender `Mintea <support@mintea-ai.app>`, the canonical Site URL,
 and the signup and recovery return rules for web and signed apps. When
 `EXPO_PUBLIC_MINTEA_VERIFIED_EMAIL_CHANGE=true`, it also requires the web and
 native email change rules. Secure Email Change is required even with the
-client switch off, since confirmation links may still be in use. Signup may
-remain paused while these checks pass. Review any additional redirect entries
-separately.
+client switch off, since confirmation links may still be in use. The current
+candidate also requires new signup disabled. Check anonymous creation and
+both database signup responses with the [public diagnostic](RELEASE.md#inspect-the-deployed-integrations).
+Review any additional redirect entries separately.
 
 Exit 0 means the observed configuration matches these checks. Exit 1 means a
 setting differs, required data is missing, or the check was unconfirmed.
 Requests reject redirects and have a 10-second deadline and bounded replies.
 The command prints only comparison results and fixed errors. SMTP credential
 validity, DNS, provider tracking, email links and inbox delivery require the
-separate rehearsal below. The sender check allows the Mintea domain or a
-subdomain. Verify the exact approved From address, the reply path and the
-monitored support inbox using a received message.
+separate rehearsal below. A different mailbox, alias or subdomain fails the
+production check. Verify the actual From address and reply path in a received
+message and confirm support can respond from the public role mailbox. Local
+mail captures continue to use fictional addresses.
 
 ### Signed-out support and inbox delivery
 
