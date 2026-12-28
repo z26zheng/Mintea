@@ -47,14 +47,27 @@ export async function runSavingsWorker(
   store: SavingsWorkerStore,
   provider: SavingsProcessor,
   loadProcessor: (work: TransferWork) => TransferProcessor,
+  { allowSubmission = true } = {},
 ) {
   const maxJobs = 8;
   const stopAt = Date.now() + 25_000;
-  const counts = { staged: await store.stage(provider), submitted: 0, reconciled: 0, skipped: 0, uncertain: 0, unsuccessful: 0 };
+  const counts = {
+    staged: allowSubmission ? await store.stage(provider) : 0,
+    submitted: 0, reconciled: 0, skipped: 0, uncertain: 0, unsuccessful: 0,
+  };
   for (let index = 0; index < maxJobs && Date.now() < stopAt; index += 1) {
     const work = await store.claim(provider);
     if (!work) break;
     if (work.intent.provider !== provider) throw new Error('Savings processor routing did not match the claim.');
+    if (!allowSubmission && work.kind !== 'reconcile') {
+      // Missing balance evidence makes the ledger record a skip and release
+      // the lease. Restored scheduled rows cannot crowd out reconciliation.
+      if (await store.authorize(work, null) !== null) {
+        throw new Error('A held savings occurrence unexpectedly became eligible.');
+      }
+      counts.skipped += 1;
+      continue;
+    }
     const processor = loadProcessor(work);
     let authorizeBy: string | undefined;
     let availability: SourceAvailability | null = null;

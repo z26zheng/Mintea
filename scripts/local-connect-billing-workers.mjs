@@ -17,9 +17,10 @@ globalThis.fetch = async (input, options) => {
 
 const routes = new Map();
 const serve = Deno.serve;
-let name = 'connect-billing';
+let name = 'connect-billing-held';
 Object.defineProperty(Deno, 'serve', { value: (handler) => routes.set(name, handler) });
-await import('../supabase/functions/connect-billing/index.ts');
+const { connectBillingHandler } = await import('../supabase/functions/connect-billing/index.ts');
+routes.set('connect-billing', connectBillingHandler(true));
 name = 'connect-billing-webhook';
 await import('../supabase/functions/connect-billing-webhook/index.ts');
 

@@ -460,11 +460,13 @@ test('the Sandbox operator and worker reconcile a lost Dwolla reply through link
       const { rows: [row] } = await db.query(`select to_json(public.${name}(${params})) as result`, Object.values(args));
       return row.result;
     });
-    const worker = createSavingsWorkerHandler({ env, createRpc: () => invoke, request: dwolla });
+    const worker = createSavingsWorkerHandler({ env, createRpc: () => invoke, request: dwolla, externalTransfersOpen: true });
+    const heldWorker = createSavingsWorkerHandler({ env, createRpc: () => invoke, request: dwolla });
+    let held = false;
     const operator = (args) => runSavingsOperator(args, { env, request: async (url, init) => {
       if (new URL(url).origin !== project) return dwolla(url, init);
       assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer fixture-service-key');
-      if (new URL(url).pathname === '/functions/v1/savings-transfer-worker') return worker(new Request(url, init));
+      if (new URL(url).pathname === '/functions/v1/savings-transfer-worker') return (held ? heldWorker : worker)(new Request(url, init));
       const operation = /^\/rest\/v1\/rpc\/([a-z_]+)$/.exec(new URL(url).pathname);
       assert.ok(operation);
       return Response.json(await invoke(operation[1], JSON.parse(init.body)));
@@ -524,8 +526,12 @@ test('the Sandbox operator and worker reconcile a lost Dwolla reply through link
     // against the same source and mandate while the first debit is unresolved.
     await db.query('update automated_savings_occurrences set due_on = current_date - 7 where id = $1', [correlationId]);
     await setDue(db, rule.id);
+    assert.equal(await invoke('stage_automated_savings', { p_provider: provider }), 1);
+    const blockedStart = dwollaCalls.length;
+    held = true;
     const blocked = await tick();
-    assert.deepEqual(JSON.parse(blocked.output), { staged: 1, submitted: 0, reconciled: 0, skipped: 1, uncertain: 0, unsuccessful: 0 });
+    assert.deepEqual(JSON.parse(blocked.output), { staged: 0, submitted: 0, reconciled: 0, skipped: 1, uncertain: 0, unsuccessful: 0 });
+    assert.equal(dwollaCalls.length, blockedStart);
     assert.deepEqual((await db.query('select status, reason from automated_savings_occurrences where id <> $1',
       [correlationId])).rows, [{ status: 'skipped', reason: 'another-transfer' }]);
 

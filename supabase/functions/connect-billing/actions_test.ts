@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { HttpError } from '../_shared/http.ts';
 import { billingAction } from './actions.ts';
 import type { BillingDatabase } from './repository.ts';
+import type { StripeAdapter } from './stripe.ts';
 
 const household = '584a122a-4918-4bf8-82e4-2d17e91cc0dc';
 const subject = '95db645f-9a3a-427b-a703-1301a54d1d31';
@@ -9,6 +10,65 @@ const checkoutId = 'a295632a-c003-4489-91fc-3da72efda13e';
 const restoreId = 'ace73710-8190-4832-94dc-2a0d21629ebf';
 const other = 'e9c4b051-6d96-495a-9e09-ff4fc013c2c9';
 const expiresAt = '2099-02-02T02:02:02.000Z';
+
+Deno.test('the release holds all new sales and Stripe continuation with legacy funding and flags enabled', async () => {
+  const fail = () => assert.fail('The sales hold must not reserve a purchase or contact its provider.');
+  const stripe = { verifyPrices: fail, checkout: fail, resume: fail } as unknown as StripeAdapter;
+  let waiting = false;
+  const reads: string[] = [];
+  const send = (action: 'status' | 'checkout' | 'resume', source: string) =>
+    billingAction(new Request('http://localhost', {
+      method: 'POST', body: JSON.stringify({
+        action, source, householdId: household,
+        ...(action === 'checkout' ? { cadence: 'monthly', confirmed: true } : {}),
+        ...(action === 'resume' ? { confirmed: true } : {}),
+      }),
+    }), {
+      scope: { p_household_id: household, p_user_id: subject, p_session_id: other, p_aal: 'aal1' },
+      stripe, get: name => name === 'MINTEA_CONNECT_COST_MODEL' ? 'a'.repeat(64) : 'true',
+      stores: { available: () => true, verify: fail },
+      db: {
+        check: fail,
+        one: <T>(name: Parameters<BillingDatabase['one']>[0]) => {
+          reads.push(name);
+          const saved = {
+            read_connect_billing: {
+              status: waiting ? 'checkout_pending' : 'free', checkout_available: true, coverage_ends_at: null,
+            },
+            read_connect_pending_checkout: {
+              can_resume: true, stripe_session: 'fixture-open-session', billing_subject: subject,
+              source: 'stripe', cadence: 'annual', expires_at: expiresAt,
+            },
+            read_connect_billing_owner: { billing_subject: subject },
+          };
+          assert.ok(name in saved);
+          return Promise.resolve(saved[name as keyof typeof saved] as T);
+        },
+      },
+    });
+  for (const source of ['stripe', 'apple', 'google']) {
+    const before = reads.length;
+    const checkout = await send('checkout', source);
+    assert.equal(checkout.status, 503);
+    assert.equal(checkout.headers.get('Cache-Control'), 'private, no-store');
+    assert.match((await checkout.json()).error, /Connect purchases are paused/);
+    assert.equal(reads.length, before);
+    const status = await (await send('status', source)).json();
+    assert.equal(status.available, false);
+    assert.equal(status.canResume, false);
+    assert.equal(status.canRestore, source !== 'stripe');
+    assert.equal(status.prices, undefined);
+    assert.equal(status.subject, undefined);
+  }
+  waiting = true;
+  const before = reads.length;
+  assert.equal((await send('resume', 'stripe')).status, 503);
+  assert.equal(reads.length, before);
+  const pending = await (await send('status', 'stripe')).json();
+  assert.equal(pending.status, 'checkout_pending');
+  assert.equal(pending.canResume, false);
+  assert.equal(pending.term, 'annual');
+});
 
 for (const store of ['apple', 'google'] as const) {
   Deno.test(store + ' advertises and grants restore only for the exact pending payer and store', async () => {
@@ -120,7 +180,7 @@ Deno.test('checkout submits the configured model and stops when the transactiona
     method: 'POST',
     body: JSON.stringify({ action: 'checkout', source: 'apple', householdId: household, cadence: 'annual', confirmed: true }),
   }), {
-    scope, stripe: null,
+    scope, stripe: null, salesOpen: true,
     get: name => name === 'MINTEA_CONNECT_COST_MODEL' ? model : 'true',
     stores: { available: () => true, verify: () => assert.fail('Checkout never calls the verifier') },
     db: {

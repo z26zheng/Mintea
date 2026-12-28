@@ -115,6 +115,7 @@ export async function withConnectStripeWorker({ edge, readers, signal, workerPat
     const json = { 'Content-Type': 'application/json' };
     return await run({
       action: (reader, body) => request('/billing', JSON.stringify(body), { ...json, Authorization: bearer(reader) }),
+      heldAction: (reader, body) => request('/billing-held', JSON.stringify(body), { ...json, Authorization: bearer(reader) }),
       webhook: (raw, signature) => request('/webhook', raw, { ...json, 'Stripe-Signature': signature }),
       async control(body) {
         const response = await request('/fixture', JSON.stringify(body), { ...json, 'X-Fixture-Control': controlKey });
