@@ -16,6 +16,7 @@ import {
 
 import { reviewAccounts, reviewCurrency, reviewDates, weeklyActivity, weeklyBills } from './reviewData';
 import { purchasesAboveEarlierHigh } from './purchaseReview';
+import { useAcknowledgeWeeklyReview } from './useAcknowledgeWeeklyReview';
 
 export type WeeklyComparisonStatus = 'unverified' | 'loading' | 'unavailable' | 'partial' | 'ready';
 
@@ -130,6 +131,16 @@ export function useWeeklyReview(client: MinteaClient, userId: string, requestedC
     paymentRevisions: paymentHistory?.paymentRevisions,
     detected: paymentHistory?.bills ?? [], ledger: paymentHistory?.payments ?? [],
   }) : null, [accessReady, accounts, currency.chosen, readablePlans, paymentHistory, hasAccounts, dates, userId, householdId]);
+  const billsReady = !!readablePlans && !tracked.isFetching && !tracked.isPending && !tracked.isError;
+  const currentReady = model?.kind === 'ready' &&
+    [model.current.netCents, model.current.inflowCents, model.current.outflowCents].every(Number.isSafeInteger) &&
+    !activity.isFetching && !activity.isPending && !activity.isPaused && !activity.isError &&
+    comparison !== 'loading' && comparison !== 'unverified';
+  const reviewPresented = accessReady && profile?.id === userId && !!householdId && !access.isFetching && !access.isError &&
+    billsReady && (currency.chosen
+      ? currentReady && !!bills && (!usesPaymentHistory || (!!paymentHistory && !detected.isFetching && !detected.isError))
+      : !hasAccounts);
+  useAcknowledgeWeeklyReview(client, userId, householdId, dates.current.end, profile?.timezone, reviewPresented);
 
   function retryBills() {
     return Promise.all([tracked.refetch(), ...(usesPaymentHistory ? [detected.refetch()] : [])]);

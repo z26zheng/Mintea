@@ -1643,6 +1643,10 @@ export type Database = {
         Args: { p_id: string; p_device_id: string };
         Returns: 'alerts' | 'review' | null;
       };
+      acknowledge_weekly_review: {
+        Args: { p_user_id: string; p_household_id: string; p_report_day: string; p_timezone: string };
+        Returns: boolean;
+      };
       mark_connection_notification_read: {
         Args: { p_user_id: string; p_household_id: string; p_key: string; p_severity: 'warning' | 'critical' };
         Returns: NotificationStateRow;

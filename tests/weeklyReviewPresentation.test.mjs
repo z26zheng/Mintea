@@ -23,14 +23,15 @@ const dates = {
 };
 
 function reviewHook(accounts = [{ id: 'checking' }]) {
-  const data = { profile: { id: 'reader', household_id: 'household', currency: 'USD' }, accounts };
+  const data = { profile: { id: 'reader', household_id: 'household', currency: 'USD', timezone: 'America/Denver' }, accounts };
   const refreshes = [];
+  const acknowledgments = [];
   const queryOptions = new Map();
   let checked = { isSuccess: true, data };
   let priorRead;
   const prior = { refetch: async () => { refreshes.push('prior'); } };
   const current = { isSuccess: true, isPending: false, isFetching: false, isError: false, isPaused: false,
-    data: { transactions: ['posted-entry'] },
+    data: { transactions: ['posted-entry'], inflowCents: 0, outflowCents: 0, netCents: 0 },
     refetch: async () => { refreshes.push('current'); } };
   const tracking = { isSuccess: true, data: { plans: [], overrides: [] }, refetch: async () => { refreshes.push('plans'); } };
   const history = { isSuccess: true, data: { bills: [], payments: [] }, refetch: async () => { refreshes.push('detected'); } };
@@ -62,13 +63,16 @@ function reviewHook(accounts = [{ id: 'checking' }]) {
       reviewDates: () => dates,
       reviewCurrency: (accounts, _requested, _preferred, billScope) => ({ chosen: accounts.length ? 'USD' : billScope?.plans[0]?.currency ?? null }),
       weeklyBills: ({ plans }) => ({ plans }),
-      weeklyActivity: ({ report, previousReport }) => ({ kind: 'ready', current: report, previous: previousReport }),
+      weeklyActivity: ({ report, previousReport }) => ({
+        kind: report.truncated ? 'partial' : 'ready', current: report, previous: previousReport,
+      }),
     },
     './purchaseReview': { purchasesAboveEarlierHigh: () => [] },
+    './useAcknowledgeWeeklyReview': { useAcknowledgeWeeklyReview: (_client, ...args) => acknowledgments.push(args) },
   });
   return {
     review: () => useWeeklyReview({}, 'reader', 'USD'),
-    prior, queryOptions, tracking,
+    prior, current, queryOptions, tracking, history, acknowledgments,
     read: (signal = new AbortController().signal) => priorRead({ signal }),
     setScope: (accounts) => { checked = { isSuccess: true, data: { ...data, accounts } }; },
     refreshes,
@@ -86,6 +90,11 @@ test('Weekly review loads and refreshes schedules even before it has accounts or
   assert.equal(view.queryOptions.get('detected').enabled, false);
   await result.refresh();
   assert.deepEqual(view.refreshes, ['access', 'plans']);
+  assert.equal(view.acknowledgments.at(-1).at(-1), false);
+
+  Object.assign(view.tracking, { isSuccess: true, isPending: false, data: { plans: [], overrides: [] } });
+  view.review();
+  assert.deepEqual(view.acknowledgments.at(-1), ['reader', 'household', dates.current.end, 'America/Denver', true]);
 
   const tracked = { id: 'cad-bill', currency: 'CAD' };
   Object.assign(view.tracking, { isSuccess: true, isPending: false, data: { plans: [tracked], overrides: [] } });
@@ -120,6 +129,197 @@ test('a failed prior read with changed account access leaves the comparison unav
   await assert.rejects(view.read(), /Prior read failed/);
   view.prior.isError = true;
   assert.equal(view.review().activity.error, true);
+});
+
+test('only a complete current review with checked bills is eligible to acknowledge', () => {
+  const view = reviewHook();
+  const eligible = () => { view.review(); return view.acknowledgments.at(-1).at(-1); };
+  Object.assign(view.prior, { isSuccess: true, data: { report: null } });
+  assert.equal(eligible(), true, 'a verified current review can stand without the prior comparison');
+  Object.assign(view.prior, { isFetching: true });
+  assert.equal(eligible(), false);
+  Object.assign(view.prior, { isFetching: false, isError: true });
+  assert.equal(eligible(), false);
+  view.prior.isError = false;
+  view.current.data.truncated = true;
+  assert.equal(eligible(), false);
+  view.current.data.truncated = false;
+  view.current.data.netCents = null;
+  assert.equal(eligible(), false);
+  view.current.data.netCents = 0;
+  view.current.isPaused = true;
+  assert.equal(eligible(), false);
+  view.current.isPaused = false;
+  view.history.data.truncated = true;
+  assert.equal(eligible(), false);
+  view.history.data.truncated = false;
+  view.tracking.isError = true;
+  assert.equal(eligible(), false);
+  view.tracking.isError = false;
+  assert.equal(eligible(), true);
+});
+
+function acknowledgmentHook({ platform = 'ios' } = {}) {
+  const attempts = [], refreshes = [];
+  const frames = new Map();
+  let frameId = 0;
+  const document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  const appState = { currentState: 'active', addEventListener(_event, listener) {
+    appState.listener = listener;
+    return { remove() { appState.listener = undefined; } };
+  } };
+  let focused = true, eligibleSession = true, started, unmount, attemptRef;
+  let householdId = 'household', localDate = dates.current.end;
+  const cache = { invalidateQueries: async (filters) => { refreshes.push(filters); } };
+  const state = { status: 'ready', revision: 2, cache };
+  const monitor = { getSnapshot: () => state, lastVerifiedHousehold: () => householdId };
+  const sessionScope = {};
+  const { useAcknowledgeWeeklyReview } = load('useAcknowledgeWeeklyReview.ts', {
+    react: { useCallback: (value) => value, useRef: (current) => attemptRef ??= { current } },
+    'expo-router': { useFocusEffect: (effect) => { started = effect; }, useNavigation: () => ({ isFocused: () => focused }) },
+    'react-native': { AppState: appState, Platform: { OS: platform } },
+    '@tanstack/react-query': { onlineManager: { isOnline: () => true } },
+    '@mintea/core': {
+      queryKeys: { notifications: ['notifications'] },
+      tryToIsoDateInTimeZone: () => localDate,
+      addBillDays(date, days) {
+        const result = new Date(date + 'T00:00:00Z');
+        result.setUTCDate(result.getUTCDate() + days);
+        return result.toISOString().slice(0, 10);
+      },
+    },
+    '../../lib/accountAccessBoundary': { useAccountAccess: () => ({ ...state, managed: true, monitor }) },
+    '../../lib/auth': { useAuth: () => ({ queryViewer: 'reader', sessionScope, isCurrentSession: () => eligibleSession }) },
+  }, {
+    document,
+    requestAnimationFrame(callback) { frames.set(++frameId, callback); return frameId; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+  });
+  const client = { rpc(name, args) {
+    assert.equal(name, 'acknowledge_weekly_review');
+    return { abortSignal(signal) {
+      const { promise, resolve: finish, reject } = Promise.withResolvers();
+      attempts.push({ args, signal, finish, reject });
+      return promise;
+    } };
+  } };
+  return {
+    attempts, refreshes, state,
+    render({ presented = true, day = dates.current.end } = {}) {
+      useAcknowledgeWeeklyReview(client, 'reader', 'household', day, 'America/Denver', presented);
+      unmount?.();
+      unmount = started();
+    },
+    frame() {
+      const next = [...frames.values()];
+      frames.clear();
+      next.forEach((callback) => callback());
+    },
+    blur() { focused = false; unmount?.(); },
+    replaceSession() { eligibleSession = false; },
+    changeHousehold() { householdId = 'other-household'; },
+    changeDate(next) { localDate = next; },
+    background() {
+      if (platform === 'web') {
+        document.visibilityState = 'hidden';
+        document.dispatchEvent(new Event('visibilitychange'));
+      } else {
+        appState.currentState = 'background';
+        appState.listener?.('background');
+      }
+    },
+  };
+}
+
+const settle = () => new Promise(setImmediate);
+
+test('a presented review acknowledges once per household week and refreshes only Alerts on a first read', async () => {
+  const hook = acknowledgmentHook();
+  hook.render({ presented: false });
+  hook.frame();
+  hook.frame();
+  assert.deepEqual(hook.attempts, []);
+  hook.render();
+  hook.frame();
+  assert.deepEqual(hook.attempts, []);
+  hook.frame();
+  assert.deepEqual(hook.attempts[0].args, {
+    p_user_id: 'reader', p_household_id: 'household', p_report_day: '2026-12-21', p_timezone: 'America/Denver',
+  });
+  hook.attempts[0].finish({ data: true, error: null });
+  await settle();
+  assert.deepEqual(hook.refreshes, [{ queryKey: ['notifications'], exact: true }]);
+  hook.render();
+  hook.changeDate('2026-12-22');
+  hook.render({ day: '2026-12-22' });
+  hook.frame();
+  hook.frame();
+  assert.equal(hook.attempts.length, 1);
+  hook.changeDate('2026-12-28');
+  hook.render({ day: '2026-12-28' });
+  hook.frame();
+  hook.frame();
+  assert.equal(hook.attempts.length, 2);
+  hook.attempts[1].finish({ data: false, error: null });
+  await settle();
+  assert.equal(hook.refreshes.length, 1);
+  hook.changeDate('2027-01-04');
+  hook.render({ day: '2027-01-04' });
+  hook.frame();
+  hook.frame();
+  hook.attempts[2].reject(new Error('Connection lost'));
+  await settle();
+  assert.equal(hook.refreshes.length, 1);
+  for (const outcome of [{ error: { code: 'interrupted' } }, { data: false, error: null }]) {
+    const pending = hook.attempts.length;
+    hook.render({ day: '2027-01-04' });
+    hook.frame();
+    hook.frame();
+    assert.equal(hook.attempts.length, pending + 1);
+    hook.attempts[pending].finish(outcome);
+    await settle();
+  }
+  hook.render({ day: '2027-01-04' });
+  hook.frame();
+  hook.frame();
+  assert.equal(hook.attempts.length, 5, 'a definitive no-op settles the week');
+  assert.equal(hook.refreshes.length, 1);
+});
+
+test('leaving before paint, stale scope and background views cannot acknowledge or refresh a different inbox', async () => {
+  const staleDate = acknowledgmentHook();
+  staleDate.render({ day: '2026-12-20' });
+  staleDate.frame();
+  staleDate.frame();
+  assert.deepEqual(staleDate.attempts, []);
+
+  for (const stop of ['blur', 'replaceSession', 'changeHousehold', 'background']) {
+    const hook = acknowledgmentHook();
+    hook.render();
+    hook.frame();
+    hook[stop]();
+    hook.frame();
+    assert.deepEqual(hook.attempts, [], stop);
+  }
+  for (const [platform, stop] of [['ios', 'background'], ['web', 'background'], ['ios', 'replaceSession'], ['ios', 'changeHousehold']]) {
+    const hook = acknowledgmentHook({ platform });
+    hook.render();
+    hook.frame();
+    hook.frame();
+    hook[stop]();
+    if (stop === 'background') assert.equal(hook.attempts[0].signal.aborted, true);
+    hook.attempts[0].finish({ data: true, error: null });
+    await settle();
+    assert.deepEqual(hook.refreshes, [], platform + ' ' + stop);
+  }
+  const changedAccess = acknowledgmentHook();
+  changedAccess.render();
+  changedAccess.frame();
+  changedAccess.frame();
+  changedAccess.state.revision++;
+  changedAccess.attempts[0].finish({ data: true, error: null });
+  await settle();
+  assert.deepEqual(changedAccess.refreshes, []);
 });
 
 function elements(node) {
