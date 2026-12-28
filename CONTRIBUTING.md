@@ -154,7 +154,14 @@ re-export it from wrapper modules that need runtime wiring.
 
 ### Optional local authentication integration check
 
-Use a disposable GoTrue database and loopback SMTP capture for this check.
+To start everything locally and check the ten message templates together,
+follow the [Auth email rehearsal](docs/AUTH_EMAIL.md#local-rehearsal).
+It runs eight independent scenarios and also checks who received each
+message, including the security notices. It requires no hosted project,
+mail provider or third-party login.
+
+To use an existing fixture, start a disposable GoTrue database and a
+loopback SMTP capture.
 Configure GoTrue with email autoconfirm, a fresh signing key, and the loopback
 origin as its site URL. If the fixture uses a separate return origin, allow its
 exact password recovery rules from the [Auth return allowlist](docs/RELEASE.md#auth-return-allowlist).
@@ -295,8 +302,10 @@ MINTEA_LOCAL_LEDGER_QA=1 MINTEA_LOCAL_MAIL_WORKERS=1 node --experimental-strip-t
 
 The fixtures exercise the actual dispatch and feedback handlers with
 fictional Auth and Resend responses. They cover competing claims, limits,
-membership and consent changes, personal quiet hours, one-click unsubscribe, lost replies,
-delayed signed complaints and bounces. No external inbox or key is needed.
+membership and consent changes, personal quiet hours, one-click unsubscribe,
+lost replies, delayed signed complaints and bounces. They also race a bank
+warning against a login failure and a weekly push tap against login expiry.
+No external inbox or key is needed.
 See [Auth email](docs/AUTH_EMAIL.md) for the preview gallery and
 [delivery checks](docs/roadmap/P11-notifications.md#customer-email-release-plan)
 for the separate hosted rehearsal.

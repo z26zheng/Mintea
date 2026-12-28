@@ -28,18 +28,51 @@ layout checks included 280-pixel inboxes with doubled text and embedded
 stylesheets removed. All 27 message links were reachable in keyboard
 order. Check actual mail clients separately.
 
-A loopback GoTrue v2.200.0 and PostgreSQL
-17 rehearsal validated 42 messages at a local SMTP sink. Seven runs covered
-password recovery, authenticator enrollment, verified removal and discard,
-both email-change confirmation orders, confirmation resend, iOS and Android
-return handlers, invitation acceptance and linking and unlinking a simulated
-identity provider. Each address change produced a single notice to the
-previous inbox. Accepting an invitation led to instructions for a fresh
-password reset and rejected reuse of the invitation. These runs used
-fictional recipients. Verify hosted domain authentication, inbox placement,
-real provider callbacks and signed-device behavior separately.
+Run the [local mail rehearsal](../scripts/test-local-auth-email.mjs) with
+Node 22, Python 3, PostgreSQL 17 and PostgREST 16. Follow the [local database
+setup](../CONTRIBUTING.md#optional-local-account-deletion-check) and use a
+[verified Supabase Auth v2.200.0 release](DELETION_RECEIPTS.md#real-gotrue-rehearsal)
+with its `migrations` directory alongside the executable. No hosted keys,
+real inbox or mail subscription are needed.
+
+```sh
+MINTEA_LOCAL_AUTH_EMAIL_QA=1 \
+MINTEA_LOCAL_AUTH_GOTRUE="$LOCAL_GOTRUE_EXE" \
+node --experimental-strip-types scripts/test-local-auth-email.mjs
+```
+
+Each scenario gets a separate local database, signing key, Auth instance
+and loopback SMTP capture. The client consumes the action links and checks
+the account that signed in. The capture checks the SMTP recipient against
+the headers, validates the subject, template and link, and compares the
+exact message mix per address. It discards links and removes temporary
+credentials after the run. The support link is checked without following it.
+Append one or more scenario names to narrow a local investigation.
+
+| Scenario | Messages | What it checks |
+|---|---:|---|
+| `RESET` | 6 | Separate accounts, four reset requests and two actual password changes |
+| `CONFIRM_RESEND` | 2 | Initial signup and an explicit resend |
+| `MFA` | 4 | Signup, discarded setup, verified enrollment and verified removal |
+| `INVITATION` | 3 | An Auth invitation, an intentional reset and one password change |
+| `EMAIL_CHANGE` | 8 | Two readers, both confirmation orders, one notice to each old address |
+| `NATIVE` | 16 | Signup, resend and recovery in both native client harnesses |
+| `IDENTITY` | 3 | Signup, linking and unlinking a local identity provider |
+| `EXPIRY` | 2 | An expired signup link and its working replacement |
+
+The December 28 UTC rehearsal verified all 44 messages with fictional
+recipients. A two-second lifetime on an isolated instance confirmed that an
+expired signup link could not create a session. Accepting an invitation
+led to instructions for a fresh password reset. Reusing the invitation
+failed. Check hosted domain authentication, inbox placement, real provider
+callbacks and signed-device behavior separately.
 
 ### Check the sending domain
+
+On December 28 UTC both Vercel nameservers, Google Public DNS and
+Cloudflare returned a single `v=DMARC1; p=none;` policy. It requests
+neither enforcement nor reports. All ten public DNS checks passed.
+Received headers and actual inbox delivery still need verification.
 
 Run `node scripts/check-email-dns.mjs` to compare the public DNS records
 for the [production host](../scripts/production-identity.json) with the
@@ -52,9 +85,8 @@ An exit code of 1 means review the reported items. A resolver outage is
 different from a missing record. Compare changes with the current provider
 instructions, including after a key rotation. The check recognizes a simple
 DMARC policy. Inspect policies with extra tags manually. A `none` policy
-requests monitoring without asking receiving servers to quarantine or
-reject failing mail. Verify ownership and the actual signing key with the
-provider. Inspect authentication results in received messages to verify
+lets receivers evaluate alignment without requesting quarantine or rejection.
+Verify ownership and the actual signing key with the provider. Inspect authentication results in received messages to verify
 alignment, signed unsubscribe headers and inbox delivery.
 
 ### Production configuration

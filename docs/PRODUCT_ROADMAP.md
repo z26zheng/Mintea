@@ -29,16 +29,16 @@ or local rehearsal alone cannot qualify a client for distribution.
 
 ## Before release · Customer email
 
-**Local verification, December 27. Hosted delivery pending.** Give every important account or money event
+**Local verification, December 28 UTC. Hosted delivery pending.** Give every important account or money event
 one clear explanation, with the details behind sign-in. A household can
 use Free without receiving routine mail. Importing a statement should
 never generate an email for every purchase.
 
 | When | Engineering work | Exit check |
 |---|---|---|
-| Current release candidate | Review the [19 examples](AUTH_EMAIL.md), the opt-out on web, iOS and Android and the limit of one optional email per 24 hours and three per seven days across topics, including weekly review. | Narrow and desktop previews, 42 local Auth messages, simultaneous dispatch, priority, lost replies, delayed signed feedback and renewed consent passed locally. Repeat in real inboxes. |
+| Current release candidate | Review the [19 examples](AUTH_EMAIL.md), the opt-out on web, iOS and Android and the limit of one optional email per 24 hours and three per seven days across topics, including weekly review. | Narrow and desktop previews, 44 local Auth messages, [native opt-out and quiet hours](roadmap/P11-notifications.md#personal-quiet-hours), simultaneous dispatch, priority, lost replies, signed feedback and renewed consent passed locally. Repeat in real inboxes. |
 | Before opening Free signup | Verify sign-in, recovery, account changes, invitations, deletion and support. Review role changes and new readers of shared Family accounts separately from ordinary membership alerts. | Use controlled inboxes to prove each required notice reaches the right person. Check signed-in recovery, permanent bounce handling, receipt cleanup, the protected Family schedule and in-app history with routine emails off. |
-| Before enabling optional delivery | Verify fresh opt-in, weekly timing, [personal Quiet hours](roadmap/P11-notifications.md#personal-quiet-hours), expiry, one-click unsubscribe, complaints and delayed provider replies. [Reserve recovery and security capacity](roadmap/P11-notifications.md#protect-sign-in-and-recovery-capacity) before enabling alerts or adding seats. | Verify no backlog burst, duplicate send or email after an item is handled. Check the [mail health report](roadmap/P11-notifications.md#check-mail-volume) daily during the first week. Keep product sending paused until these checks pass. |
+| Before enabling optional delivery | Verify fresh opt-in, weekly timing, [personal Quiet hours](roadmap/P11-notifications.md#personal-quiet-hours), expiry, one-click unsubscribe, complaints and delayed provider replies. [Reserve recovery and security capacity](roadmap/P11-notifications.md#protect-sign-in-and-recovery-capacity) before enabling alerts or adding seats. | Verify that handled items stop pending reminders, a bank warning can become urgent once and the queue cannot cause a burst. Check the [mail health report](roadmap/P11-notifications.md#check-mail-volume) daily during the first week. Keep product sending paused until these checks pass. |
 | Before each paid or financial service opens | Assign one sender and a support owner per required notice for Stripe, Apple, Google, transfers, credit and assisted bills. | [Reconcile actual deliveries](FINANCIAL_NOTICES.md) to authoritative events and recipients. For each seller, pair receipts with sales, refunds and settlement. All six examples correctly block release without real evidence. |
 
 See the [message inventory, frequency policy and acceptance tests](roadmap/P11-notifications.md#customer-email-release-plan).

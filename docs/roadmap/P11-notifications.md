@@ -165,6 +165,16 @@ Cleaning delivery evidence leaves in-app history intact.
 
 ### Personal Quiet hours
 
+**Local checks, December 28 UTC.** On an iPhone 17e simulator and Pixel 8
+emulator, we enabled weekly mail and saved 11 PM to 8 AM UTC. A cold launch
+restored the chosen topic and the schedule on all four topics. Turning
+off optional mail kept quiet hours intact. Turning off quiet hours then
+left every topic and schedule off. The iOS check included dark mode and
+Accessibility Large. Android used 160% text and another cold launch.
+The web check covered keyboard navigation, conflicting saves and lost
+responses at 320, 390 and 1200 pixels. All three used fictional readers.
+Signed physical devices and hosted mail remain separate release checks.
+
 Open **Alerts → Preferences → Quiet hours** on web, iOS or Android.
 The schedule starts off. Choose an overnight preset or enter two different
 times, then save. For example, **10 PM to 7 AM** pauses new handoffs from
@@ -328,6 +338,23 @@ recheck the remaining entry for each recipient. An eligible exact repost
 restores the match. Verify that the two linked entries no longer count
 toward income or spending before enabling delivery.
 
+### Bank warnings and actions
+
+The [alert coordination update](../../supabase/migrations/20261228071000_coordinate_alert_delivery.sql)
+checks live bank health for the same reader and household before updating
+both connection notices. A worker with a delayed reply can no longer
+retire a newer problem. Pending setup and missing balance coverage alone
+do not call for a new bank login. Consent can still expire. A known
+deadline takes effect even while the bank reports a pending expiry.
+
+A warning read covers that warning. If access fails, the failure is a
+fresh alert, subject to the same opt-in, snooze, quiet hours and shared
+delivery limits. Opening an old warning cannot mark a later failure read.
+A reader who already saw the failure in the live Inbox should receive no
+second reminder. Test an old card, two simultaneous workers, a recovery,
+a fresh failure and a snooze. Compare what the Inbox shows with what
+the email and native workers consider eligible.
+
 ### Weekly review reminders
 
 After `20261221012100`, a member can opt into a weekly alert and email.
@@ -339,6 +366,15 @@ precede the financial details. In the review, closing a supporting
 transaction returns focus to that evidence after access is verified.
 Check quiet hours, an address change and opt-out while a delivery is
 queued. Hosted scheduling and delivery still need verification.
+
+Opening the review from a valid push records a read and stops its pending
+email. A retry after a lost reply can reopen the same review for the
+original device and login. It cannot undo **Mark unread**, use a different
+week or consume an unrelated notification. Other push taps open Alerts
+and leave individual cards for the reader. A message already handed to
+the provider cannot be recalled. The local rehearsal also expired a login
+while a tap waited on an uncommitted read. The read rolled back, and the
+original reminder remained eligible.
 
 ## Model
 
