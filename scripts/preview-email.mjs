@@ -86,10 +86,10 @@ function exampleWeek() {
       <p>${count} optional · 1 reset link · 1 Family access notice</p><ol>${items}</ol></section>`;
   }).join('\n');
   return `<details id="cadence"><summary>Compare a week of email</summary>
-    <p>Try three settings for the same fictional week. Quiet hours run from 10 PM to 7 AM. This example starts with no alerts in the previous seven days.</p>
+    <p>Try three settings for the same fictional week. Each optional alert is checked at the time shown. Quiet hours run from 10 PM to 7 AM. The example starts with no optional emails in the previous seven days.</p>
     <fieldset><legend>Optional alert emails</legend>${controls}</fieldset>
     ${examples}
-    <p>Mintea checks the previous 24 hours and seven days before each optional email. There’s no catch-up batch.</p>
+    <p>Mintea checks the previous 24 hours and seven days before each optional email. When a check hits a limit, that alert stays in the app if its in-app topic is on.</p>
   </details>`;
 }
 
@@ -269,7 +269,7 @@ export async function renderEmailGallery() {
   <p>These messages use fictional data. Email links are inactive. This review sends nothing.</p>
   <section class="policy" aria-label="When Mintea emails you">
     <p><strong>Account and security</strong>Existing readers can request a password link or confirm an address change. Account security and Family access changes have separate notices. New signups, account invitations and Family invitations are paused. The signup and invitation previews show how those messages look when available.</p>
-    <p><strong>Only if you opt in</strong>Four optional topics share a limit of one email in 24 hours and three in seven days. Weekly review can start Monday at 9 AM in your household’s time zone. Turn off optional email for free without signing in. Live optional sends require sender and delivery approval.</p>
+    <p><strong>Only if you opt in</strong>Four optional topics share a limit of one email in any 24 hours and three in any seven days. You can get one weekly reminder per household week, starting Monday at 9 AM in your household’s time zone. Turn off optional email for free without signing in. Live optional sends require sender and delivery approval.</p>
     <p><strong>In the app</strong>Everyday purchases, imports and balance changes stay out of your inbox. The welcome example is for design review. Standalone welcome mail is off for launch.</p>
   </section>
   ${exampleWeek()}

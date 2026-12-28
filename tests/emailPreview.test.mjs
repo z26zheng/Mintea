@@ -104,7 +104,9 @@ test('the same offline week separates account mail, quiet hours and both optiona
   const html = await renderEmailGallery();
   const example = html.match(/<details id="cadence">([\s\S]*?)<\/details>/)?.[1];
   assert.match(example, /name="cadence" value="off" checked/);
+  assert.match(example, /Each optional alert is checked at the time shown/);
   assert.match(example, /10 PM to 7 AM/);
+  assert.match(example, /When a check hits a limit, that alert stays in the app if its in-app topic is on/);
   assert.doesNotMatch(example, /<(?:script|form|iframe|img)\b|https?:/i);
   const expected = new Map([
     ['off', ['Reset link', 'Essential access notice']],
@@ -131,7 +133,8 @@ test('the same offline week separates account mail, quiet hours and both optiona
 
 test('the offline financial review covers every proposed event without sending or duplicating seller mail', async () => {
   const html = await renderEmailGallery();
-  assert.match(html, /Only if you opt in.*one email in 24 hours and three in seven days/);
+  assert.match(html, /Only if you opt in.*one email in any 24 hours and three in any seven days/);
+  assert.match(html, /one weekly reminder per household week, starting Monday at 9 AM in your household’s time zone/);
   assert.match(html, /Standalone welcome mail is off for launch/);
   assert.match(html, /52 proposed messages across 6 delivery channels/);
   assert.match(html, /Web subscription · \d+<\/summary>\s*<dl>.*Proposed sender<\/dt><dd>Mintea via Stripe<\/dd>/);

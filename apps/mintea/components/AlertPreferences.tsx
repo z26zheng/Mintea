@@ -68,7 +68,8 @@ const EMAIL_ALERT_TYPES = ALERT_TYPES.filter(({ kind }) => isOptionalAlertEmailK
     switch (topic.kind) {
       case 'connection-health': return { ...topic, description: 'When a bank needs attention.' };
       case 'budget': return { ...topic, description: 'Overspending or unassigned income.' };
-      case 'family-membership': return { ...topic, description: 'When someone joins or leaves.' };
+      case 'family-membership': return { ...topic, description: 'When someone joins or leaves. A join that grants access to accounts you share is covered by a Family access notice.' };
+      case 'weekly-review': return { ...topic, description: 'Up to one email per household week, eligible from Monday at 9 AM in your household’s time zone.' };
       default: return topic;
     }
   });
@@ -374,6 +375,7 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing,
           </SessionSettings>
         ) : null}
         <Text className={detail}>When email delivery is available, all topics including weekly reminders share a limit of 1 email in any 24 hours and 3 in any 7 days.</Text>
+        <Text className={detail}>Connection, budget and Family emails can go out at the next delivery check after an event.</Text>
         <Text className={detail}>Security emails and messages you request are separate.</Text>
       </View>
       {preferences.isPending ? <Skeleton className="h-24" /> : null}
@@ -399,7 +401,7 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing,
             {!narrow ? <IconBadge name="moon-outline" size={36} /> : null}
             <View className="min-w-0 flex-1 gap-1">
               <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Quiet hours</Text>
-              <Text className={detail}>Pause optional alert emails and supported phone notifications during a window you choose. In-app alerts and essential emails stay available.</Text>
+              <Text className={detail}>Pause optional alert emails, including urgent bank alerts, and supported phone notifications during a window you choose. Afterward, Mintea checks which alerts are still eligible. In-app alerts and essential emails stay available.</Text>
               {savedQuiet.kind === 'scheduled' ? <>
                 <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
                   {formatAlertQuietTime(savedQuiet.start)} to {formatAlertQuietTime(savedQuiet.end)}{savedQuiet.end < savedQuiet.start ? ' the next day' : ''}

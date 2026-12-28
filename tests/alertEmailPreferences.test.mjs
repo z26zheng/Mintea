@@ -431,6 +431,8 @@ test('alert email settings show four opt-ins, their shared cadence and independe
   const copy = initial.filter(({ type }) => type === 'Text').map(({ props }) => [props.children].flat().join('')).join(' ');
   assert.match(copy, /Signed in as first@example\.test/);
   assert.match(copy, /When email delivery is available, all topics including weekly reminders share a limit of 1 email in any 24 hours and 3 in any 7 days/);
+  assert.match(copy, /Connection, budget and Family emails can go out at the next delivery check after an event/);
+  assert.match(copy, /Pause optional alert emails, including urgent bank alerts.*Afterward, Mintea checks which alerts are still eligible/);
   assert.match(copy, /Security emails and messages you request are separate/);
   assert.match(copy, /Family access notices.*In-app notices are always on.*your Family role/);
   assert.match(copy, /email your verified address even when optional alert emails are off/);
@@ -523,8 +525,8 @@ test('the summary reflects only verified optional choices and timing stays besid
   for (const [label, hint] of [
     ['Connection health by email', /bank needs attention/],
     ['Budget updates by email', /Overspending/],
-    ['Family membership by email', /joins or leaves/],
-    ['Weekly review reminder by email', /Mondays from 9 AM in your household’s time zone/],
+    ['Family membership by email', /joins or leaves.*grants access to accounts you share.*covered by a Family access notice/],
+    ['Weekly review reminder by email', /Up to one email per household week, eligible from Monday at 9 AM in your household’s time zone/],
     ['Upcoming bills in app', /three days/], ['Savings deadlines in app', /seven days/],
     ['Upcoming irregular expenses in app', /three days/],
   ]) assert.match(find(initial, 'Switch', label).accessibilityHint, hint);
@@ -548,7 +550,7 @@ test('a web switch keeps keyboard focus during readback and blocks writes until 
   assert.equal(input().disabled, false);
   assert.equal(input()['aria-disabled'], true);
   assert.equal(input()['aria-busy'], true);
-  assert.match(input()['aria-description'], /Mondays from 9 AM/);
+  assert.match(input()['aria-description'], /eligible from Monday at 9 AM/);
   input().onChange({ currentTarget: { checked: false } });
   assert.equal(screen.writes.length, 0);
   screen.setBusy(false);

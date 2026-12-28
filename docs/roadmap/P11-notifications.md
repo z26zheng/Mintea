@@ -54,11 +54,11 @@ each channel. [Customer email release sequence](../PRODUCT_ROADMAP.md#before-rel
 | Customer event | Sender and timing | Release work |
 |---|---|---|
 | Confirm signup, reset a password, accept an Auth invite or change a sign-in address | Supabase Auth sends the requested action promptly. Secure email changes need both confirmations. Respect request rate limits, expiry and intentional resends. | Four action templates cover these requests. Verify secure links and both confirmation orders on the approved site and signed apps. |
-| Password or email changed, authenticator added or removed, sign-in provider linked or unlinked | Supabase Auth sends one security notice to each required address after a verified change. Keep recovery and support easy to find. | Verify all six notice switches, the old inbox after email changes and the removal wording for both verified and discarded factors before Free. |
+| Password or email changed, authenticator added or removed, sign-in provider linked or unlinked | Supabase Auth sends one security notice per event to each required address. Discarding an unfinished authenticator setup can also generate a removal notice. | Verify all six notice switches, the old inbox after email changes and the removal wording for both verified and discarded factors before Free. |
 | Family invitation | New invitations and joins are paused. Owners can still revoke pending invitations. The Supabase Auth invite is a separate flow. | Check lost replies, expired and revoked links, session changes and the joined Family name. Never send another invitation from the alert queue. |
 | Account deletion requested or completed | Show the review and any outstanding cleanup in the app. Confirm completion only when the data cleanup and Auth removal both commit. Offer a [same-device receipt](../DELETION_RECEIPTS.md) for up to seven days. | Rehearse a lost reply, fresh sign-in, expiry and soft deletion. Never retain a deleted profile just to send a follow-up. |
 | Family role change or new reader of shared accounts | Record the change in Alerts. Queue a private notice to the affected member or sharing owner, independently of optional mail. Ordinary sharing edits stay in the app. | Before Free, verify [Family access notices](#family-access-notices), changed membership, suppression and cleanup. |
-| Purchase, renewal, payment failure, trial or price change if offered, cancellation, refund | Check the payer's purchase channel. Use Mintea via Stripe on web or the applicable Apple or Google receipt. Assign one sender for any required event that lacks coverage. | Before sales, verify delivery, amounts, tax, effective dates and remedy against each enabled provider. One failure notice per unresolved episode except required reminders. Test recovery, delayed approval, grace and charge reversals. |
+| Purchase, renewal, payment failure, trial or price change if offered, cancellation, refund | Check the payer's purchase channel. Use Mintea via Stripe on web or the applicable Apple or Google receipt. Assign one sender for any required event that lacks coverage. | Before sales, verify delivery, amounts, tax, effective dates and remedy against each enabled provider. Allow one failure notice per unresolved episode. If a seller requires an additional reminder, document and verify it as a separate purpose before enabling that channel. Test recovery, delayed approval, grace and charge reversals. |
 | Transfer consent, scheduled debit or change, completion, failure, cancellation or return | The designated provider or Mintea confirms each required state transition to the authorized person. A submitted transfer has not settled. | Before transfers, verify required lead times, reversals and delivery evidence with the provider. Include mandated disclosures. |
 | Credit consent, report readiness, assistance authorization and service outcome | Use provider-required notices and one private status change when action is needed. Open the signed-in record for reports, terms and supporting evidence. | Before each service, test refusal, withdrawal, revocation, disputes and support. No score or financial details in a preview. |
 | Optional alert or weekly review | Mintea sends only for explicitly selected topics and within the shared limits below. | Verify the dispatcher, preferences, unsubscribe and feedback before enabling scheduling. |
@@ -151,15 +151,17 @@ changes across scheduler calls, when separate access emails can still be sent.
 - Start with **zero** optional email. Offer connection health, budget,
   Family membership and weekly review individually. Turning off all alert
   emails keeps in-app choices, push permissions and account mail intact.
-- A weekly-only reader gets at most one review per household week,
-  eligible from Monday 9 a.m. household time. All four topics together
+- A weekly-only reader gets at most one reminder per household week,
+  eligible from Monday 9 a.m. household time. The other topics are considered
+  at delivery checks after their events. All four topics together
   share **one email in any 24 hours and three in any 168 hours per
   recipient**. These are ceilings. An empty queue sends nothing.
 - Recheck the latest consent, address, household, source version,
   quiet hours, provider suppression and read, snooze or dismissal state
-  before handing off. A quiet period waits. Once a limit is reached,
-  keep further items in Alerts according to the reader's preferences.
-  Never build a queue of catch-up emails.
+  before handing off. Quiet hours can delay any eligible optional email,
+  including urgent bank alerts. When a delivery check hits a limit, that alert
+  stays in Alerts according to the reader's in-app preferences. A delayed first
+  check can send only a still-eligible alert less than 24 hours old.
 - Count an uncertain handoff conservatively. A retry must use the same
   delivery key inside the provider's safe window. A new problem,
   renewed opt-in or change of household does not reset a personal limit.
