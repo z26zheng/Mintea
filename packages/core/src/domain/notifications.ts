@@ -20,12 +20,16 @@ export type NotificationKind =
 
 export type AlertPreferenceKind = Exclude<NotificationKind, CurrentAccountAlert['kind'] | 'family-access'>;
 export type AlertPreference = Pick<NotificationPreferenceRow,
-  'notification_kind' | 'in_app_enabled' | 'email_enabled' | 'quiet_hours_start' | 'quiet_hours_end' | 'timezone'>;
+  'notification_kind' | 'in_app_enabled' | 'email_enabled' | 'email_choice_version' | 'quiet_hours_start' | 'quiet_hours_end' | 'timezone'>;
 
 export const OPTIONAL_ALERT_EMAIL_KINDS = ['connection-health', 'budget', 'family-membership', 'weekly-review'] as const;
 export type OptionalAlertEmailKind = typeof OPTIONAL_ALERT_EMAIL_KINDS[number];
 export type AlertQuietHoursSnapshot = Partial<Record<OptionalAlertEmailKind,
   [start: string | null, end: string | null, timeZone: string]>>;
+
+export function isOptionalAlertEmailKind(kind: string): kind is OptionalAlertEmailKind {
+  return OPTIONAL_ALERT_EMAIL_KINDS.some((topic) => topic === kind);
+}
 
 /** Preserve the saved values for the server's compare-and-save check. */
 export function alertQuietHoursSnapshot(rows: readonly AlertPreference[]): AlertQuietHoursSnapshot {
@@ -96,7 +100,7 @@ export function isBudgetReminderKind(kind: string): kind is BudgetReminderKind {
   return kind === 'budget-funding-due' || kind === 'budget-expense-due';
 }
 
-export function isAlertEnabled(kind: NotificationKind, preferences: readonly AlertPreference[]) {
+export function isAlertEnabled(kind: NotificationKind, preferences: readonly Pick<AlertPreference, 'notification_kind' | 'in_app_enabled'>[]) {
   if (kind === 'family-access') return true;
   const defaultEnabled = kind !== 'bill-due' && kind !== 'weekly-review' && !isBudgetReminderKind(kind);
   return preferences.find((preference) => preference.notification_kind === kind)?.in_app_enabled ?? defaultEnabled;

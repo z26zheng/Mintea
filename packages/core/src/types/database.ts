@@ -1237,6 +1237,7 @@ export type NotificationPreferenceRow = {
   user_id: string;
   notification_kind: string;
   email_enabled: boolean;
+  email_choice_version: string | null;
   in_app_enabled: boolean;
   quiet_hours_start: string | null;
   quiet_hours_end: string | null;
@@ -1433,6 +1434,7 @@ export type Database = {
         | 'created_at'
         | 'updated_at'
         | 'email_enabled'
+        | 'email_choice_version'
         | 'in_app_enabled'
         | 'quiet_hours_start'
         | 'quiet_hours_end'
@@ -1653,6 +1655,10 @@ export type Database = {
       };
       set_weekly_review_preference: {
         Args: { p_in_app_enabled: boolean | null; p_email_enabled: boolean | null };
+        Returns: undefined;
+      };
+      set_alert_email_preference: {
+        Args: { p_user_id: string; p_household_id: string; p_kind: string | null; p_enabled: boolean; p_expected: string | null };
         Returns: undefined;
       };
       set_alert_quiet_hours: {

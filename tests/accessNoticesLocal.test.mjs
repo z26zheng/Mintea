@@ -374,13 +374,55 @@ test('a new role notice groups a prior Auth-only retry but preserves a real prov
   }, signal);
 });
 
+function familyRoster(client, owner, householdId) {
+  const actor = client(owner);
+  return {
+    async join(reader) {
+      const [{ token }] = data(await actor.rpc('create_family_invitation', { p_email: reader.email }));
+      const invited = client(reader);
+      const review = data(await invited.rpc('preview_family_invitation', { p_token: token }).single());
+      assert.equal(review.status, 'ready');
+      assert.deepEqual(data(await invited.rpc('accept_reviewed_family_invitation', {
+        p_token: token, p_revision: review.revision,
+      }).single()), { household_id: householdId, role: 'member' });
+    },
+    async leave(reader) {
+      const api = client(reader);
+      const { status, revision } = data(await api.rpc('preview_family_exit', { p_household_id: householdId }).single());
+      assert.equal(status, 'ready');
+      assert.notEqual(data(await api.rpc('commit_family_exit', {
+        p_household_id: householdId, p_revision: revision,
+      }).single()).household_id, householdId);
+    },
+  };
+}
+
+async function familyPushDevice(actor, service, owner, householdId) {
+  const project = randomUUID();
+  const device = randomUUID();
+  const token = 'ExpoPushToken[LocalFamilyRejoin]';
+  data(await service.from('native_push_projects').insert({ id: project, enabled: true }));
+  assert.equal(data(await actor.rpc('reserve_native_push_device', {
+    p_id: device, p_installation_id: randomUUID(), p_project_id: project, p_proof: '46'.repeat(32),
+  })), true);
+  assert.equal(data(await actor.rpc('activate_native_push_device', { p_id: device, p_token: token })), true);
+  const target = { p_user_id: owner.id, p_household_id: householdId };
+  return {
+    token,
+    enqueue: () => service.rpc('enqueue_native_push_deliveries', target).then(data),
+    claim: () => service.rpc('begin_native_push_handoff', target).then(data),
+    deliveries: () => service.from('native_push_deliveries')
+      .select('id,notification_id,status,attempts').eq('device_id', device).then(data),
+  };
+}
+
 test('a Family rejoin retires the unsent departure email and push but keeps other alerts and inbox history', local, async ({ signal }) => {
   await runFixture(async (fixture) => {
     const { client, service, readers: { owner, member, newcomer } } = fixture;
     const actor = client(owner);
-    const recipient = client(member);
     const scope = await accessFixture(fixture);
     const { householdId } = scope;
+    const roster = familyRoster(client, owner, householdId);
     const rosterOptIn = () => service.from('notification_preferences').upsert({
       user_id: owner.id, notification_kind: 'family-membership', email_enabled: true,
     }).then(data);
@@ -389,43 +431,15 @@ test('a Family rejoin retires the unsent departure email and push but keeps othe
       .eq('recipient_user_id', owner.id).eq('household_id', householdId)
       .like('notification_key', 'event:family-member-left:%').then(data);
 
-    const rosterMember = async (reader) => {
-      const [{ token }] = data(await actor.rpc('create_family_invitation', { p_email: reader.email }));
-      const invited = client(reader);
-      const review = data(await invited.rpc('preview_family_invitation', { p_token: token }).single());
-      assert.equal(review.status, 'ready');
-      assert.deepEqual(data(await invited.rpc('accept_reviewed_family_invitation', {
-        p_token: token, p_revision: review.revision,
-      }).single()), { household_id: householdId, role: 'member' });
-    };
-    const leave = async (reader) => {
-      const { status, revision } = data(await reader.rpc('preview_family_exit', { p_household_id: householdId }).single());
-      assert.equal(status, 'ready');
-      assert.notEqual(data(await reader.rpc('commit_family_exit', {
-        p_household_id: householdId, p_revision: revision,
-      }).single()).household_id, householdId);
-    };
-
-    await rosterMember(newcomer);
+    await roster.join(newcomer);
     await rosterOptIn();
-    const project = randomUUID();
-    const device = randomUUID();
-    data(await service.from('native_push_projects').insert({ id: project, enabled: true }));
-    assert.equal(data(await actor.rpc('reserve_native_push_device', {
-      p_id: device, p_installation_id: randomUUID(), p_project_id: project, p_proof: '46'.repeat(32),
-    })), true);
-    assert.equal(data(await actor.rpc('activate_native_push_device', {
-      p_id: device, p_token: 'ExpoPushToken[LocalFamilyRejoin]',
-    })), true);
-    const target = { p_user_id: owner.id, p_household_id: householdId };
-    const enqueue = () => service.rpc('enqueue_native_push_deliveries', target).then(data);
-    const claim = () => service.rpc('begin_native_push_handoff', target).then(data);
-    await leave(recipient);
+    const { enqueue, claim, deliveries } = await familyPushDevice(actor, service, owner, householdId);
+    await roster.leave(member);
     assert.equal(await enqueue(), 1);
     const [before] = await departures();
     assert.equal(before.notification_deliveries[0].status, 'pending');
     // Keep one other member's newer departure pending so the rejoin's scope is observable.
-    await leave(client(newcomer));
+    await roster.leave(newcomer);
     const otherDeparture = (await departures()).find(({ id }) => id !== before.id);
     assert.equal(otherDeparture.notification_deliveries[0].status, 'pending');
 
@@ -440,7 +454,7 @@ test('a Family rejoin retires the unsent departure email and push but keeps othe
         account_id: account.id, expected_visibility: 'private', expected_updated_at: review.updated_at, visibility: 'family',
       }],
     }));
-    await rosterMember(member);
+    await roster.join(member);
 
     const after = await departures();
     assert.equal(after.length, 2);
@@ -448,8 +462,7 @@ test('a Family rejoin retires the unsent departure email and push but keeps othe
     const [valid] = await claim();
     assert.ok(valid);
     assert.deepEqual(await claim(), [], 'the original departure cannot reach a phone');
-    const pushes = data(await service.from('native_push_deliveries')
-      .select('id,notification_id,status,attempts').eq('device_id', device));
+    const pushes = await deliveries();
     assert.equal(pushes.find(row => row.id === valid.id)?.notification_id, otherDeparture.id);
     const stopped = pushes.find(row => row.notification_id === before.id);
     assert.equal(stopped?.status, 'suppressed');
@@ -473,5 +486,91 @@ test('a Family rejoin retires the unsent departure email and push but keeps othe
     const delivered = await departures();
     assert.equal(delivered.find(({ id }) => id === before.id).notification_deliveries[0].status, 'suppressed');
     assert.equal(delivered.find(({ id }) => id === otherDeparture.id).notification_deliveries[0].status, 'sent');
+  }, signal);
+});
+
+test('a Family rejoin during email lookup retires the old join and departure, and delivers the current join once', local, async ({ signal }) => {
+  await runFixture(async (fixture) => {
+    const { client, service, readers: { owner, member, newcomer } } = fixture;
+    const actor = client(owner);
+    const { householdId } = await accessFixture(fixture);
+    const roster = familyRoster(client, owner, householdId);
+    const push = await familyPushDevice(actor, service, owner, householdId);
+    data(await service.from('notification_preferences').upsert([owner, member].map(({ id }) => ({
+      user_id: id, notification_kind: 'family-membership', in_app_enabled: true, email_enabled: true,
+    }))));
+    const alerts = (api, reader) => api.from('notifications')
+      .select('id,notification_key,version,notification_deliveries(status)')
+      .eq('recipient_user_id', reader.id).eq('household_id', householdId)
+      .like('notification_key', 'event:family-member-%').order('id').then(data);
+
+    await roster.join(newcomer);
+    const before = await alerts(service, owner);
+    assert.equal(before.length, 1);
+    const [original] = before;
+    assert.match(original.notification_key, /^event:family-member-joined:/);
+    assert.deepEqual(original.notification_deliveries, [{ status: 'pending' }]);
+    assert.equal(await push.enqueue(), 1);
+
+    const gate = new EventEmitter();
+    const bounded = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
+    const checking = once(gate, 'checking', { signal: bounded });
+    const released = once(gate, 'released', { signal: bounded });
+    const provider = localProvider();
+    const getUserById = async id => {
+      assert.equal(id, owner.id);
+      return authResponse(id, owner.email);
+    };
+    const admin = {
+      from: service.from.bind(service), rpc: service.rpc.bind(service),
+      auth: { admin: { async getUserById(id) {
+        gate.emit('checking');
+        await released;
+        return getUserById(id);
+      } } },
+    };
+    const dispatch = () => dispatchRecipient({ admin, userId: owner.id, householdId }, config, { env, fetcher: provider.fetcher });
+    const pending = dispatch();
+    try {
+      await checking;
+      await roster.leave(newcomer);
+      await roster.join(newcomer);
+    } finally {
+      gate.emit('released');
+      const previous = await pending;
+      assert.equal(previous.sent, 0);
+      assert.deepEqual(provider.requests, []);
+    }
+
+    const history = await alerts(service, owner);
+    assert.equal(history.length, 3);
+    const departure = history.find(row => row.notification_key.startsWith('event:family-member-left:'));
+    const current = history.find(row => row.id !== original.id && row.notification_key.startsWith('event:family-member-joined:'));
+    assert.ok(departure && current);
+    assert.deepEqual(history.find(row => row.id === original.id).notification_deliveries, [{ status: 'suppressed' }]);
+    assert.deepEqual(departure.notification_deliveries, [{ status: 'suppressed' }]);
+    assert.deepEqual(current.notification_deliveries, [{ status: 'pending' }]);
+    const inbox = data(await actor.from('notifications').select('id').eq('household_id', householdId)
+      .in('id', history.map(({ id }) => id)));
+    assert.deepEqual(inbox.map(({ id }) => id).sort(), history.map(({ id }) => id).sort());
+
+    assert.equal(await push.enqueue(), 1);
+    const [claim] = await push.claim();
+    assert.equal(claim?.token, push.token);
+    assert.deepEqual(await push.claim(), []);
+    const pushes = await push.deliveries();
+    assert.equal(pushes.find(row => row.id === claim.id)?.notification_id, current.id);
+    const oldPush = pushes.find(row => row.notification_id === original.id);
+    assert.deepEqual([oldPush?.status, oldPush?.attempts], ['suppressed', 0]);
+
+    const otherRecipient = await alerts(service, member);
+    assert.equal(otherRecipient.filter(row => row.notification_deliveries[0]?.status === 'pending').length, 1);
+    admin.auth.admin.getUserById = getUserById;
+    assert.equal((await dispatch()).sent, 1);
+    assert.equal((await dispatch()).sent, 0);
+    assert.deepEqual(provider.requests.map(({ key, body }) => [key, JSON.parse(body).to]), [
+      [`notification/${current.id}/${current.version}`, owner.email],
+    ]);
+    assert.deepEqual(await alerts(service, member), otherRecipient);
   }, signal);
 });

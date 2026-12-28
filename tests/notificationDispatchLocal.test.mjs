@@ -8,6 +8,7 @@ import { buildDerivedNotifications } from '../packages/core/src/domain/notificat
 import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
 import { refreshNotificationConditions } from '../supabase/functions/_shared/notificationEvaluation.ts';
 import { dispatchRecipient } from '../supabase/functions/notification-dispatch/delivery.ts';
+import { enableWeeklyReviewEmail, setAlertEmailChoice } from './support/alertChoices.mjs';
 import { withNotificationMailFixture } from './support/notificationMailCapacity.mjs';
 
 // Only PostgREST is real. Neither the Auth adapter nor the provider stub has a network path.
@@ -325,8 +326,7 @@ test('only the committed opt-ins at issue can be stopped, and re-enabling never 
     const selected = data(await api.from('notification_preferences').select('notification_kind')
       .eq('user_id', owner.id).eq('email_enabled', true));
     assert.deepEqual(selected, [{ notification_kind: 'budget' }]);
-    data(await api.from('notification_preferences').update({ email_enabled: true })
-      .eq('user_id', owner.id).eq('notification_kind', 'family-membership'));
+    await setAlertEmailChoice(api, owner.id, view.scope.householdId, 'family-membership', true);
     assert.equal((await view.deliveries()).filter(item => item.status === 'pending').length, 1);
     assert.equal((await dispatch()).suppressed, 1);
     assert.equal(calls, 1);
@@ -546,7 +546,7 @@ test('opening a weekly push cancels pending mail once, including a lost-reply re
     data(await service.from('native_push_projects').insert({ id: project, enabled: true }));
     assert.equal(data(await api.rpc('reserve_native_push_device', binding)), true);
     assert.equal(data(await api.rpc('activate_native_push_device', { p_id: device, p_token: 'ExpoPushToken[LocalOnly123]' })), true);
-    data(await api.rpc('set_weekly_review_preference', { p_in_app_enabled: true, p_email_enabled: true }));
+    await enableWeeklyReviewEmail(api, member.id, home);
     await refreshNotificationConditions(view.scope);
     const target = { p_user_id: member.id, p_household_id: home };
     assert.equal(data(await service.rpc('enqueue_native_push_deliveries', target)), 1);
@@ -683,7 +683,7 @@ test('a weekly tap stalled at its first read cannot consume email after the logi
     data(await service.from('native_push_projects').insert({ id: project, enabled: true }));
     assert.equal(data(await api.rpc('reserve_native_push_device', binding)), true);
     assert.equal(data(await api.rpc('activate_native_push_device', { p_id: device, p_token: 'ExpoPushToken[LocalOnly456]' })), true);
-    data(await api.rpc('set_weekly_review_preference', { p_in_app_enabled: true, p_email_enabled: true }));
+    await enableWeeklyReviewEmail(api, owner.id, householdId);
     await refreshNotificationConditions(view.scope);
     const target = { p_user_id: owner.id, p_household_id: householdId };
     assert.equal(data(await service.rpc('enqueue_native_push_deliveries', target)), 1);
@@ -723,12 +723,10 @@ test('direct weekly reviews honor the household day and opt-in, race safely and 
     const states = async user => data(await service.from('notification_states').select('notification_key,read_at,dismissed_until')
       .eq('user_id', user.id).like('notification_key','weekly-review:%'));
     assert.equal(await open(member), false, 'no preference');
-    const choose = (app, email) => client(member).rpc('set_weekly_review_preference', {
-      p_in_app_enabled: app, p_email_enabled: email,
-    });
-    data(await choose(false, false));
+    const memberApi = client(member);
+    data(await memberApi.rpc('set_weekly_review_preference', { p_in_app_enabled: false, p_email_enabled: false }));
     assert.equal(await open(member), false, 'both channels off');
-    data(await choose(false, true));
+    await enableWeeklyReviewEmail(memberApi, member.id, home, false);
     for (const api of [client(null), service]) {
       assert.equal((await api.rpc('acknowledge_weekly_review', args)).error?.code, '42501');
     }
@@ -759,7 +757,7 @@ test('direct weekly reviews honor the household day and opt-in, race safely and 
     assert.equal(await memberMail(), 'suppressed');
     assert.equal(await open(member), false);
     assert.deepEqual(await states(member), [read]);
-    data(await choose(true, true));
+    data(await memberApi.rpc('set_weekly_review_preference', { p_in_app_enabled: true, p_email_enabled: null }));
     const edit = patch => client(member).from('notification_states').update(patch).eq('notification_key', read.notification_key);
     data(await edit({ read_at: null }));
     assert.equal(await open(memberAgain), false);
@@ -784,7 +782,7 @@ test('a direct weekly review before generation stops future delivery and uses lo
     const { householdId: home } = view.scope;
     const api = client(owner);
     data(await service.from('households').update({ timezone: 'America/Los_Angeles' }).eq('id', home));
-    data(await api.rpc('set_weekly_review_preference', { p_in_app_enabled: true, p_email_enabled: true }));
+    await enableWeeklyReviewEmail(api, owner.id, home);
     const before = 'weekly-review:' + home + ':2026-03-02';
     const after = 'weekly-review:' + home + ':2026-03-09';
     const key = async (time, date) => data(await api.rpc('fixture_review_key', {
@@ -831,7 +829,7 @@ test('a direct weekly review rolls back its read and pending email suppression w
     const timezone = availableReviewZone();
     const api = client(owner);
     data(await service.from('households').update({ timezone }).eq('id', home));
-    data(await api.rpc('set_weekly_review_preference', { p_in_app_enabled: true, p_email_enabled: true }));
+    await enableWeeklyReviewEmail(api, owner.id, home);
     await refreshNotificationConditions(view.scope);
     const saved = await expireDuringRead(service, owner, signal, true, () => api.rpc('acknowledge_weekly_review', {
       p_user_id: owner.id, p_household_id: home, p_report_day: toIsoDateInTimeZone(new Date(), timezone), p_timezone: timezone,

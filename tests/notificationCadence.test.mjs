@@ -90,6 +90,49 @@ test('quiet hours require a current login and preserve an earlier unsubscribe ev
     assert.deepEqual(await settings(), saved);
   }));
 
+test('email and phone quiet hours stay continuous through repeated, missing and half-hour transitions', () =>
+  mailScenario(async db => {
+    await db.query(`insert into public.notification_preferences(user_id, notification_kind, email_enabled)
+      values ($1,'family-membership',true)`, [owner]);
+    const delivery = await prepare(db);
+    const [{ notification_id: notice }] = await rows(db, 'select notification_id from public.notification_deliveries where id = $1', [delivery]);
+    const windows = [
+      // 01:30 opens on the first pass. A return to 01:00 never wakes the reader.
+      ['America/New_York', '01:30', '07:00', '2026-11-01', [
+        ['05:29',false], ['05:30',true], ['06:00',true], ['06:29',true], ['06:30',true], ['11:59',true], ['12:00',false],
+      ]],
+      // An ambiguous end uses the last occurrence, including for a short window.
+      ['America/New_York', '22:00', '01:30', '2026-11-01', [
+        ['05:30',true], ['05:59',true], ['06:00',true], ['06:29',true], ['06:30',false],
+      ]],
+      ['America/New_York', '01:15', '01:30', '2026-11-01', [
+        ['05:14',false], ['05:15',true], ['05:55',true], ['06:01',true], ['06:29',true], ['06:30',false],
+      ]],
+      ['America/New_York', '02:30', '07:00', '2026-03-08', [
+        ['06:59',false], ['07:00',true], ['10:59',true], ['11:00',false],
+      ]],
+      ['America/New_York', '22:00', '02:30', '2026-03-08', [
+        ['06:59',true], ['07:00',false],
+      ]],
+      ['Australia/Lord_Howe', '01:45', '02:30', '2026-04-04', [
+        ['14:44',false], ['14:45',true], ['15:00',true], ['15:14',true], ['15:59',true], ['16:00',false],
+      ]],
+    ];
+    for (const [zone, start, end, day, instants] of windows) {
+      await db.query(`update public.notification_preferences set timezone = $1, quiet_hours_start = $2,
+        quiet_hours_end = $3 where user_id = $4`, [zone, start, end, owner]);
+      const checks = await rows(db, `select
+        mintea_mail.push_source_at($1,1,$2,$3,true,moment) as phone,
+        mintea_mail.alert_source_at($1,1,$2,$3,true,moment,true) as mail,
+        mintea_mail.push_source_at($1,1,$2,$3,false,moment) as opened
+        from unnest($4::timestamptz[]) with ordinality as instants(moment, position) order by position`,
+      [notice, owner, home, instants.map(([time]) => day + 'T' + time + ':00Z')]);
+      assert.deepEqual(checks, instants.map(([, quiet]) => ({
+        phone: quiet ? 'quiet' : 'ready', mail: quiet ? 'quiet' : 'ready', opened: 'ready',
+      })), zone + ' ' + day + ' ' + start + '–' + end);
+    }
+  }));
+
 test('the mail health report detects rolling breaches without exporting readers, links or errors', () =>
   scenario(async db => {
     const sql = readFileSync(new URL('../scripts/notification-email-health.sql', import.meta.url), 'utf8');
@@ -313,11 +356,17 @@ test('one-click unsubscribe is private, bound to the address, preserves later ch
     await db.query("update auth.users set email = 'new@example.test' where id = $1", [owner]);
     assert.equal(await stop(db, digest(1)), false);
     await db.query('update auth.users set email = $2 where id = $1', [owner, addresses[owner]]);
+    const session = randomUUID();
+    await db.query("insert into auth.sessions(id,user_id,aal) values ($1,$2,'aal1')", [session, owner]);
+    await db.query("select set_config('request.jwt.claims',$1,false)", [JSON.stringify({session_id: session, aal: 'aal1'})]);
     await asUser(db, owner, async () => {
       await db.query(`update public.notification_preferences set in_app_enabled = false,
         email_consent_id = gen_random_uuid() where user_id = $1 and notification_kind = 'family-membership'`, [owner]);
-      for (const enabled of [false,true]) await db.query(`update public.notification_preferences set email_enabled = $2,
-        email_consent_id = null where user_id = $1 and notification_kind = 'budget'`, [owner, enabled]);
+      await db.query(`update public.notification_preferences set email_enabled = false,
+        email_consent_id = null where user_id = $1 and notification_kind = 'budget'`, [owner]);
+      const [{ version }] = await rows(db, `select email_choice_version as version from public.notification_preferences
+        where user_id = $1 and notification_kind = 'budget'`, [owner]);
+      await db.query("select public.set_alert_email_preference($1,$2,'budget',true,$3)", [owner, home, version]);
     });
     assert.equal(await stop(db, digest(1)), true);
     const enabled = user => rows(db, 'select notification_kind from public.notification_preferences where user_id = $1 and email_enabled', [user]);
@@ -349,9 +398,41 @@ test('the mail upgrade counts pre-existing uncertain attempts and never reuses t
     assert.equal(await stop(db, digest(3)), true);
   }, { deferFrom: migration }));
 
-test('a transaction that began before quiet hours waits without spending an attempt or a slot', () =>
+test('a newly eligible weekly review gets priority over a Family job selected before Monday at nine', () =>
   mailScenario(async db => {
     await optIn(db);
+    const family = await prepare(db);
+    await db.query("update public.notification_deliveries set status = 'pending', attempts = 0 where id = $1", [family]);
+    // Pick a zone where this week's opening is already past, including when
+    // this check runs during the first nine hours of a UTC Monday.
+    const [{ opening }] = await rows(db, `update public.households set timezone = case
+        when extract(isodow from now() at time zone 'UTC') = 1 and (now() at time zone 'UTC')::time < '09:00'
+        then 'Pacific/Kiritimati' else 'UTC' end where id = $1
+      returning (date_trunc('week', now() at time zone timezone) + interval '9 hours') at time zone timezone as opening`, [home]);
+    assert.deepEqual(await rows(db, `select public.refresh_weekly_review_notification($1,$2,
+      $3::timestamptz - interval '1 second') as created`, [home, owner, opening]), [{ created: 0 }]);
+    const page = () => asWorker(db, async () =>
+      (await rows(db, 'select public.notification_email_page($1,$2) as jobs', [owner, home]))[0].jobs);
+    const claim = id => asWorker(db, async () =>
+      (await rows(db, 'select public.begin_notification_email_handoff($1,$2,$3,1,1,$4,$5,$6) as decision',
+        [id, owner, home, addresses[owner], digest(1), digest(2)]))[0].decision);
+    assert.equal((await page())[0].id, family);
+    assert.equal(await claim(family), 'skipped');
+    assert.deepEqual(await rows(db, 'select attempts, status from public.notification_deliveries where id = $1', [family]),
+      [{ attempts: 0, status: 'pending' }]);
+    assert.deepEqual(await rows(db, 'select * from mintea_mail.send_counts'), []);
+    const jobs = await page();
+    assert.deepEqual(jobs.map(job => job.notification_kind), ['weekly-review','family-membership']);
+    assert.equal(await claim(jobs[0].id), 'ready');
+    assert.equal(await claim(family), 'suppressed');
+    assert.deepEqual(await rows(db, 'select delivery_id from mintea_mail.handoffs'), [{ delivery_id: jobs[0].id }]);
+  }));
+
+test('a transaction that began before quiet hours waits without spending an attempt or a slot', () =>
+  mailScenario(async db => {
+    // Keep this the only pending topic. Weekly takes precedence when enabled.
+    await db.query(`insert into public.notification_preferences(user_id, notification_kind, email_enabled)
+      values ($1,'family-membership',true)`, [owner]);
     const id = await prepare(db);
     await db.query("update public.notification_deliveries set status = 'pending', attempts = 0 where id = $1", [id]);
     await db.exec('begin');

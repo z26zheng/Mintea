@@ -72,7 +72,7 @@ test('a native push claim stalled at its delivery write cannot hand off after th
 
     const seedNotice = async () => data(await service.from('notifications').insert({
       household_id: household, recipient_user_id: member.id,
-      notification_key: 'event:family-member-joined:' + randomUUID(),
+      notification_key: 'event:fixture-family-membership:' + randomUUID(),
       notification_kind: 'family-membership', notification_class: 'event', severity: 'info',
       icon: 'people-outline', title: 'Fictional Family change', message: 'Review this fixture in Family.',
       action_label: 'Open', href: '/family',

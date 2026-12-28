@@ -11,6 +11,9 @@ const addressApplied = `exists (select 1 from supabase_migrations.schema_migrati
 const capacityRelease = '20261228081000';
 const capacityMigration = capacityRelease + '_protect_product_email_capacity.sql';
 const capacityApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${capacityRelease}')`;
+const choiceRelease = '20261228082000';
+const choiceMigration = choiceRelease + '_guard_alert_email_choices.sql';
+const choiceApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${choiceRelease}')`;
 const functions = [
   ['mintea_mail', 'queue_access', 'uuid,uuid,uuid,text,text', 'p_household,p_recipient,p_membership,p_kind,p_message', 'void', false],
   ['mintea_mail', 'observe_role_change', '', '', 'trigger', false],
@@ -28,13 +31,16 @@ const functions = [
 export function accessNoticeGuard(migrationDigest) {
   const expected = functions.map(([schema, name, args, names, result, worker]) => {
     const original = `'${migrationDigest(migration, name, schema)}'`;
-    const digest = name === 'queue_access' || name === 'queue_family_member_joined_notification'
+    const previous = name === 'queue_access' || name === 'queue_family_member_joined_notification'
       ? `case when ${groupingApplied} then '${migrationDigest(groupingMigration, name, schema)}' else ${original} end`
       : name === 'begin_access_notice_handoff'
         ? `case when ${addressApplied} then '${migrationDigest(addressMigration, name, schema)}' else ${original} end`
         : name === 'prune_notification_email_history' || name === 'access_notice_page'
           ? `case when ${capacityApplied} then '${migrationDigest(capacityMigration, name, schema)}' else ${original} end`
           : original;
+    const digest = name === 'queue_family_member_joined_notification'
+      ? `case when ${choiceApplied} then '${migrationDigest(choiceMigration, name, schema)}' else ${previous} end`
+      : previous;
     return `('${schema}.${name}(${args})','${names}','${result}'::regtype,${worker},${name !== 'queue_access'},${digest})`;
   }).join(',\n        ');
   return `

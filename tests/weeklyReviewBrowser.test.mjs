@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import { canonicalMinteaOrigin as origin } from '../apps/mintea/lib/siteUrl.js';
 import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
+import { enableWeeklyReviewEmail } from './support/alertChoices.mjs';
 import { authOrigin, directory, serveWebFile, verifyBrowserExport } from './support/isolatedWebExport.mjs';
 
 const enabled = directory && process.env.MINTEA_EMAIL_WEBKIT_QA === '1' && process.env.MINTEA_LOCAL_LEDGER_QA === '1';
@@ -24,7 +25,7 @@ async function createReview({ readers: { owner }, client, service, edge }) {
     household_id: home, owner_user_id: owner.id, name: 'Fictional savings', type: 'depository',
     is_asset: true, is_manual: true, visibility: 'private',
   }));
-  data(await actor.rpc('set_weekly_review_preference', { p_in_app_enabled: true, p_email_enabled: true }));
+  await enableWeeklyReviewEmail(actor, owner.id, home);
   assert.equal(data(await service.rpc('refresh_weekly_review_notification', {
     p_household_id: home, p_recipient_user_id: owner.id,
   })), 1);

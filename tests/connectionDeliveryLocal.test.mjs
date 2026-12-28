@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { enableWeeklyReviewEmail } from './support/alertChoices.mjs';
 import { withNotificationMailFixture } from './support/notificationMailCapacity.mjs';
 import { dispatchRecipient } from '../supabase/functions/notification-dispatch/delivery.ts';
 
@@ -112,7 +113,7 @@ async function bankFixture({ service, client }, reader, status, project, { expir
     const now = new Date();
     const timezone = now.getUTCDay() === 1 && now.getUTCHours() < 9 ? 'Etc/GMT+12' : 'UTC';
     data(await service.from('households').update({ timezone }).eq('id', householdId));
-    data(await api.rpc('set_weekly_review_preference', { p_in_app_enabled: true, p_email_enabled: true }));
+    await enableWeeklyReviewEmail(api, reader.id, householdId);
   }
 
   const readBankAlert = async severity => data(await api.rpc('mark_connection_notification_read', {

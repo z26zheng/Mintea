@@ -121,6 +121,15 @@ async function asAuthenticated(db, user, run) {
   }
 }
 
+async function enableTopic(db, reader, kind) {
+  await db.query("select set_config('request.jwt.claims', $1, false)", [
+    JSON.stringify({ session_id: reader, aal: 'aal1' }),
+  ]);
+  await db.query(`select public.set_alert_email_preference($1, $2, $3, true,
+      (select email_choice_version from public.notification_preferences
+        where user_id = $1 and notification_kind = $3))`, [reader, household, kind]);
+}
+
 async function optIntoBudgetEmail(db) {
   await db.exec(`insert into public.notification_preferences (user_id, notification_kind, email_enabled)
     values ('${alice}', 'budget', true), ('${bob}', 'budget', true)`);
@@ -329,10 +338,18 @@ test('controls retire legacy connection copy and require fresh opt-in for email'
     assert.deepEqual(await canRead(bob), []);
     assert.equal((await rows(db, 'select count(*)::int as count from public.notification_deliveries'))[0].count, 1);
 
-    await asAuthenticated(db, alice, () => db.exec(`
+    await db.exec(`
+      insert into public.profiles (id, household_id) values ('${alice}', '${household}');
+      insert into auth.sessions (id, user_id, aal) values ('${alice}', '${alice}', 'aal1');
+      -- A historical unsupported topic still must not produce mail.
       insert into public.notification_preferences (user_id, notification_kind, in_app_enabled, email_enabled)
-        values ('${alice}', 'family-membership', false, true), ('${alice}', 'bill-due', true, true)
-    `));
+        values ('${alice}', 'bill-due', true, true)
+    `);
+    await asAuthenticated(db, alice, async () => {
+      await db.exec(`insert into public.notification_preferences (user_id, notification_kind, in_app_enabled)
+        values ('${alice}', 'family-membership', false)`);
+      await enableTopic(db, alice, 'family-membership');
+    });
     assert.deepEqual(await canRead(alice), []);
     assert.deepEqual(await asAuthenticated(db, bob, () => rows(db, 'select * from public.notification_preferences')), []);
     await assert.rejects(asAuthenticated(db, bob, () => db.exec(`
@@ -352,11 +369,15 @@ test('controls retire legacy connection copy and require fresh opt-in for email'
     `));
     assert.deepEqual(await deliverable(), [{ ok: false }]);
     assert.deepEqual(await rows(db, `select status from public.notification_deliveries where id = '${delivery.id}'`), [{ status: 'suppressed' }]);
-    await asAuthenticated(db, alice, () => db.exec(`
-      update public.notification_preferences set email_enabled = true where notification_kind = 'family-membership'
-    `));
+    await asAuthenticated(db, alice, async () => {
+      await assert.rejects(db.exec("update public.notification_preferences set email_enabled = true where notification_kind = 'family-membership'"),
+        { code: '42501' });
+      await enableTopic(db, alice, 'family-membership');
+    });
     const deletedOptIn = await insertAlert(db, alice, 'family-membership', 'event:before-preference-delete');
-    await asAuthenticated(db, alice, () => db.exec(`delete from public.notification_preferences where notification_kind = 'family-membership'`));
+    await assert.rejects(asAuthenticated(db, alice, () => db.exec(
+      "delete from public.notification_preferences where notification_kind = 'family-membership'")), { code: '42501' });
+    await db.exec("delete from public.notification_preferences where notification_kind = 'family-membership'");
     assert.deepEqual(await rows(db, `select status from public.notification_deliveries where notification_id = '${deletedOptIn}'`), [{ status: 'suppressed' }]);
   }, async (db) => {
     await db.exec(`insert into public.notification_preferences (user_id, notification_kind)
@@ -628,6 +649,7 @@ test('weekly reminders start once per household-local ISO week and preserve priv
   await withDb(async (db) => {
     await db.exec(`
       insert into public.profiles (id, household_id) values ('${alice}', '${household}'), ('${bob}', '${household}');
+      insert into auth.sessions (id, user_id, aal) values ('${alice}', '${alice}', 'aal1'), ('${bob}', '${bob}', 'aal1');
       update public.households set timezone = case
         when extract(isodow from now() at time zone 'UTC') = 1 and (now() at time zone 'UTC')::time < '09:00'
         then 'Pacific/Kiritimati' else 'UTC' end where id = '${household}'
@@ -652,11 +674,15 @@ test('weekly reminders start once per household-local ISO week and preserve priv
     assert.equal(await refresh(alice), 0);
     await asAuthenticated(db, alice, async () => {
       await assert.rejects(rows(db, `select public.refresh_weekly_review_notification('${household}', '${bob}')`), /permission denied/);
-      await rows(db, 'select public.set_weekly_review_preference(null, true)');
+      await assert.rejects(rows(db, 'select public.set_weekly_review_preference(null, true)'), { code: '42501' });
+      await enableTopic(db, alice, 'weekly-review');
       assert.deepEqual(await rows(db, "select in_app_enabled,email_enabled from public.notification_preferences where notification_kind = 'weekly-review'"),
         [{ in_app_enabled: false, email_enabled: true }]);
     });
-    await asAuthenticated(db, bob, () => rows(db, 'select public.set_weekly_review_preference(true, true)'));
+    await asAuthenticated(db, bob, async () => {
+      await rows(db, 'select public.set_weekly_review_preference(true, null)');
+      await enableTopic(db, bob, 'weekly-review');
+    });
     await db.exec('set role service_role');
     try {
       assert.deepEqual(await rows(db, 'select user_id, household_id from public.notification_dispatch_recipients(null,10)'), [
@@ -723,7 +749,7 @@ test('weekly reminders start once per household-local ISO week and preserve priv
 
     await asAuthenticated(db, alice, async () => {
       await rows(db, 'select public.set_weekly_review_preference(null, false)');
-      await rows(db, 'select public.set_weekly_review_preference(null, true)');
+      await enableTopic(db, alice, 'weekly-review');
     });
     assert.equal(await refresh(alice), 0);
     assert.equal((await delivery(aliceNotice.id)).status, 'suppressed');

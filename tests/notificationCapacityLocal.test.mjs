@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { withNotificationMailFixture } from './support/notificationMailCapacity.mjs';
 import { dispatchAccessNotices } from '../supabase/functions/notification-dispatch/access.ts';
 import { dispatchRecipient } from '../supabase/functions/notification-dispatch/delivery.ts';
@@ -21,8 +22,8 @@ const inspect = `
       'optional', (select coalesce(sum(optional),0) from mintea_mail.send_counts),
       'receipts', (select count(*) from mintea_mail.handoffs),
       'paused', (select paused_until > now() from mintea_mail.send_capacity),
-      'family', (select jsonb_build_array(state, attempts) from mintea_mail.access_outbox),
-      'alerts', (select jsonb_build_array(status, attempts) from public.notification_deliveries where channel = 'email')
+      'family', (select jsonb_build_array(state, attempts) from mintea_mail.access_outbox where state <> 'grouped'),
+      'alerts', (select jsonb_build_array(status, attempts) from public.notification_deliveries where channel = 'email' order by created_at,id limit 1)
     );
   $$;
   revoke all on function public.fixture_mail_usage() from public,anon,authenticated;
@@ -38,6 +39,101 @@ const recover = `
   revoke all on function public.fixture_elapsed() from public,anon,authenticated;
   grant execute on function public.fixture_elapsed() to service_role;
 `;
+
+// Create real receipts on the disposable ledger, then retire their jobs.
+const priorReceipts = `
+  do $seed$
+  declare
+    target record;
+    delivery uuid;
+  begin
+    for target in
+      select u.id,lower(u.email) as email,m.household_id,m.membership_token from auth.users u
+        join public.household_members m on m.user_id = u.id
+        where u.email in ('owner@example.test','member@example.test')
+    loop
+      perform mintea_mail.queue_access(target.household_id,target.id,target.membership_token,'role','Earlier notice');
+      select id into strict delivery from mintea_mail.access_outbox where recipient_id = target.id;
+      if public.begin_access_notice_handoff(delivery,target.id,target.household_id,'role',1,target.email,repeat('a',64)) <> 'ready'
+        or not public.finish_access_notice_handoff(delivery,target.id,1,gen_random_uuid())
+      then raise exception 'Could not seed an accepted receipt'; end if;
+      delete from public.notifications where id = delivery;
+    end loop;
+  end
+  $seed$;
+`;
+
+// Wait for an actual blocked claim before making the competing change.
+// This runs only in the disposable database and never alters worker code.
+const admissionGate = `
+  create function public.fixture_capacity_waiting() returns text
+  language sql security definer set search_path = '' as $$
+    select case when exists (
+        select 1 from pg_locks owner join pg_locks waiter on not waiter.granted
+        where owner.locktype = 'advisory' and owner.classid = 860 and owner.objid = 1
+          and owner.granted and owner.pid = any(pg_blocking_pids(waiter.pid))
+      ) then 'claim'
+      when not pg_try_advisory_xact_lock(860, 1) then 'capacity' else 'open' end;
+  $$;
+  create function public.fixture_during_capacity(p_reader uuid, p_reason text) returns boolean
+  language plpgsql security definer set search_path = '' as $$
+  declare
+    provider uuid;
+    address text;
+    deadline timestamptz := clock_timestamp() + interval '10 seconds';
+  begin
+    perform 1 from mintea_mail.send_capacity where singleton for update;
+    perform pg_advisory_xact_lock(860,1);
+    loop
+      exit when exists (select 1 from pg_locks l where not l.granted
+        and pg_backend_pid() = any(pg_blocking_pids(l.pid)));
+      if clock_timestamp() >= deadline then raise exception 'No competing mail claim'; end if;
+      perform pg_sleep(0.005);
+    end loop;
+    if p_reason = 'exit' then
+      loop
+        exit when not exists (select 1 from mintea_mail.access_outbox j join public.household_members m
+          on m.user_id = j.recipient_id and m.membership_token = j.membership_token where j.recipient_id = p_reader);
+        if clock_timestamp() >= deadline then raise exception 'No Family exit'; end if;
+        perform pg_sleep(0.005);
+      end loop;
+      return true;
+    end if;
+    if p_reason = 'quiet' then
+      update public.notification_preferences set timezone = 'UTC',
+        quiet_hours_start = ((clock_timestamp() at time zone 'UTC') - interval '1 hour')::time,
+        quiet_hours_end = ((clock_timestamp() at time zone 'UTC') + interval '1 hour')::time
+        where user_id = p_reader and notification_kind = 'family-membership';
+      return found;
+    end if;
+    select h.provider_id, lower(u.email) into strict provider, address
+      from mintea_mail.handoffs h join auth.users u on u.id = h.recipient_id
+      where u.id = p_reader;
+    perform public.record_notification_email_feedback(provider,address,p_reason);
+    return exists (select 1 from public.notification_email_suppressions where email = address and reason = p_reason);
+  end;
+  $$;
+  revoke all on function public.fixture_capacity_waiting(),public.fixture_during_capacity(uuid,text) from public,anon,authenticated;
+  grant execute on function public.fixture_capacity_waiting(),public.fixture_during_capacity(uuid,text) to service_role;
+`;
+
+async function interruptClaim(service, reader, reason, dispatch, whileWaiting) {
+  const wait = async stage => {
+    const deadline = Date.now() + 5000;
+    while (data(await service.rpc('fixture_capacity_waiting')) !== stage) {
+      assert.ok(Date.now() < deadline, 'could not reach ' + stage);
+      await delay(5);
+    }
+  };
+  const gate = Promise.resolve(service.rpc('fixture_during_capacity', { p_reader: reader.id, p_reason: reason }));
+  await wait('capacity');
+  const [result, committed] = await Promise.all([dispatch(), gate, whileWaiting && wait('claim').then(whileWaiting)]);
+  assert.equal(data(committed), true);
+  assert.equal(result.deferred, 1);
+  assert.equal(result.attempted, 0);
+  assert.equal(result.retryAfterSeconds, 1);
+}
+
 const data = response => {
   assert.ifError(response.error);
   return response.data;
@@ -94,6 +190,59 @@ async function queues({ client, readers: { owner, member }, service }, respond) 
     },
   };
 }
+
+test('a complaint or hard bounce during a capacity wait cancels both kinds of mail before a POST', local,
+  async ({ signal }) => {
+    await withNotificationMailFixture(async fixture => {
+      const { readers, service } = fixture;
+      const q = await queues(fixture);
+      const initial = await q.usage();
+      assert.deepEqual(initial, { product: 2, optional: 0, receipts: 2, paused: false,
+        alerts: ['pending', 0], family: ['pending', 0] });
+      for (const [dispatch, reader, reason] of [
+        [q.alert, readers.owner, 'complaint'],
+        [q.security, readers.member, 'hard-bounce'],
+      ]) {
+        await interruptClaim(service, reader, reason, dispatch);
+        assert.deepEqual(await q.usage(), initial);
+        assert.deepEqual(q.requests, []);
+      }
+      assert.deepEqual(q.denied.map(({ name }) => name), ['begin_notification_email_handoff', 'begin_access_notice_handoff']);
+      assert.equal((await q.alert()).suppressed, 1);
+      assert.equal((await q.security()).held, 1);
+      assert.deepEqual(q.requests, []);
+      assert.deepEqual(await q.usage(), { ...initial, alerts: ['suppressed', 1], family: ['held', 0] });
+    }, signal, { serviceAccess: true, fixtureSql: inspect + priorReceipts + admissionGate });
+  });
+
+test('optional quiet hours and a committed Family exit still block a claim stalled on shared capacity', local,
+  async ({ signal }) => {
+    await withNotificationMailFixture(async fixture => {
+      const { client, readers: { owner, member }, service } = fixture;
+      const q = await queues(fixture);
+      const initial = await q.usage();
+      await interruptClaim(service, owner, 'quiet', q.alert);
+      assert.deepEqual(await q.usage(), initial);
+      assert.equal((await q.alert()).attempted, 0);
+      // Restore a non-owner role so the recipient can leave. This replaces
+      // the earlier unsent promotion with one current role notice.
+      data(await client(owner).rpc('update_family_member_role', { p_user_id: member.id, p_role: 'member' }));
+      const actor = client(member);
+      const { household_id } = data(await service.from('profiles').select('household_id').eq('id', member.id).single());
+      const review = data(await actor.rpc('preview_family_exit', { p_household_id: household_id }).single());
+      assert.equal(review.status, 'ready');
+      await interruptClaim(service, member, 'exit', q.security, async () => {
+        const moved = data(await actor.rpc('commit_family_exit', {
+          p_household_id: household_id, p_revision: review.revision,
+        }).single());
+        assert.notEqual(moved.household_id, household_id);
+      });
+      assert.equal((await q.security()).held, 1);
+      assert.deepEqual(q.requests, []);
+      const after = await q.usage();
+      assert.deepEqual([after.family, after.receipts, after.product, after.optional], [['held', 0], 0, 0, 0]);
+    }, signal, { serviceAccess: true, fixtureSql: inspect + admissionGate });
+  });
 
 test('different workers racing on the last product slot make a single POST and leave the other job untouched', local,
   async ({ signal }) => {

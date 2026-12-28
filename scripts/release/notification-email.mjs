@@ -27,7 +27,13 @@ const outcomeApplied = `exists (select 1 from supabase_migrations.schema_migrati
 export const capacityRelease = '20261228081000';
 const capacityMigration = capacityRelease + '_protect_product_email_capacity.sql';
 const capacityApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${capacityRelease}')`;
+const choiceRelease = '20261228082000';
+const choiceMigration = choiceRelease + '_guard_alert_email_choices.sql';
+const choiceApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${choiceRelease}')`;
 const replacements = new Map([
+  ['assign_consent', [choiceApplied, choiceMigration]],
+  ['begin_notification_email_handoff', [choiceApplied, choiceMigration]],
+  ['reserve_capacity', [choiceApplied, choiceMigration]],
   ['notification_connection_conditions', [holdApplied, legacyHoldMigration]],
   ['reserve', [recheckApplied, recheckMigration]],
   ['prune_handoffs', [outcomeApplied, outcomeMigration]],
@@ -35,7 +41,8 @@ const replacements = new Map([
 ]);
 const priorityChanges = new Set(['version_connection_notification', 'reopen_connection_notification',
   'due', 'reserve', 'begin_notification_email_handoff', 'notification_connection_conditions']);
-const readerCalls = new Set(['open_native_push_delivery', 'mark_connection_notification_read', 'acknowledge_weekly_review']);
+const readerCalls = new Set(['open_native_push_delivery', 'mark_connection_notification_read', 'acknowledge_weekly_review',
+  'set_alert_email_preference', 'set_weekly_review_preference']);
 const reopen = '20261221005000_keep_notification_delivery_current.sql';
 const oldStatus = '20261221011500_recheck_notification_dispatch.sql';
 const oldCancel = '20261221001600_private_alert_controls.sql';
@@ -47,6 +54,18 @@ const currentNames = 'p_delivery_id,p_recipient_user_id,p_version,p_attempt';
 const handoffArgs = 'uuid,uuid,uuid,integer,integer,text,text,text';
 const handoffNames = 'p_delivery_id,p_recipient_user_id,p_household_id,p_version,p_attempt,p_email,p_token_digest,p_payload_digest';
 const functions = [
+  ['public', 'set_alert_email_preference', 'uuid,uuid,text,boolean,uuid',
+    'p_user_id,p_household_id,p_kind,p_enabled,p_expected', 'void', false, choiceMigration],
+  ['public', 'set_weekly_review_preference', 'boolean,boolean',
+    'p_in_app_enabled,p_email_enabled', 'void', false, choiceMigration],
+  ['mintea_mail', 'lock_suppression_address', '', '', 'trigger', false, choiceMigration],
+  ['mintea_mail', 'legacy_email_choice', '', '', 'trigger', false, choiceMigration],
+  ['mintea_mail', 'quiet_at', 'text,time,time,timestamptz', 'p_zone,p_start,p_end,p_at', 'boolean', false, choiceMigration],
+  ['mintea_mail', 'family_event_key', 'boolean,uuid,uuid', 'p_joined,p_reader,p_membership', 'text', false, choiceMigration],
+  ['mintea_mail', 'family_event_current', 'public.notifications', 'p_notice', 'boolean', false, choiceMigration],
+  ['public', 'queue_family_member_left_notification', '', '', 'trigger', false, choiceMigration],
+  ['mintea_mail', 'alert_source_at', 'uuid,integer,uuid,uuid,boolean,timestamptz,boolean',
+    'p_notification_id,p_version,p_user_id,p_household_id,p_for_delivery,p_at,p_email', 'text', false, choiceMigration],
   ['public', 'native_push_session_current', 'uuid,uuid,uuid', 'p_user_id,p_household_id,p_session_id', 'boolean', false, nativePush],
   ['public', 'native_push_request_session', '', '', 'uuid', false, nativePush],
   ['public', 'native_push_device_current', 'public.native_push_devices', 'device', 'boolean', false, nativePush],
@@ -98,7 +117,7 @@ const functions = [
 
 export function notificationEmailGuard(migrationDigest) {
   const expected = functions.map(([schema, name, args, names, result, worker, file = migration]) => {
-    const first = file === capacityMigration ? 'capacity' : file === outcomeMigration ? 'outcome'
+    const first = file === choiceMigration ? 'choice' : file === capacityMigration ? 'capacity' : file === outcomeMigration ? 'outcome'
       : file === reviewMigration || file === nativePush ? 'review' : file === priorityMigration ? 'priority'
       : file === coordinationMigration || file === reopen ? 'coordination' : 'initial';
     const original = `'${migrationDigest(file, name, schema)}'`;
@@ -106,15 +125,21 @@ export function notificationEmailGuard(migrationDigest) {
       ? `case when ${priorityApplied} then '${migrationDigest(priorityMigration, name, schema)}' else ${original} end`
       : original;
     const replacement = replacements.get(name);
-    const digest = replacement
+    const existing = replacement
       ? `case when ${replacement[0]} then '${migrationDigest(replacement[1], name, schema)}' else ${prior} end`
       : prior;
-    const definer = schema === 'public' && file !== nativePush && name !== 'native_push_source_status';
+    const digest = ['reserve', 'push_source_at'].includes(name)
+      ? `case when ${choiceApplied} then '${migrationDigest(choiceMigration, name, schema)}' else ${existing} end`
+      : existing;
+    const definer = name === 'legacy_email_choice'
+      || (schema === 'public' && file !== nativePush && name !== 'native_push_source_status');
     const stable = file === nativePush || file === oldStatus || file === scope || (file === weekly && result !== 'trigger')
-      || ['due', 'reader_current', 'review_key', 'native_push_source_status', 'push_source_at'].includes(name)
+      || ['due', 'reader_current', 'review_key', 'native_push_source_status', 'push_source_at', 'alert_source_at',
+        'family_event_key', 'family_event_current'].includes(name)
       || (result === 'record' && name !== 'begin_native_push_handoff');
+    const attributes = name === 'quiet_at' ? "'plpgsql','s'" : stable ? "'sql','s'" : "'plpgsql','v'";
     return `('${schema}.${name}(${args})','${names}','${result}'::regtype,${worker},
-      ${definer},${readerCalls.has(name)},'${first}',${stable ? "'sql','s'" : "'plpgsql','v'"},${digest})`;
+      ${definer},${readerCalls.has(name)},'${first}',${attributes},${digest})`;
   }).join(',\n        ');
   return `
     (split_part(public.mintea_release_version(), '@', 1) < '${release}' or ${applied})
@@ -126,6 +151,35 @@ export function notificationEmailGuard(migrationDigest) {
     and (split_part(public.mintea_release_version(), '@', 1) < '${recheckRelease}' or ${recheckApplied})
     and (split_part(public.mintea_release_version(), '@', 1) < '${outcomeRelease}' or ${outcomeApplied})
     and (split_part(public.mintea_release_version(), '@', 1) < '${capacityRelease}' or ${capacityApplied})
+    and (split_part(public.mintea_release_version(), '@', 1) < '${choiceRelease}' or ${choiceApplied})
+    and (not ${choiceApplied} or (${capacityApplied}
+      and exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = to_regclass('public.notification_preferences')
+        and a.attname = 'email_choice_version' and a.atttypid = 'uuid'::regtype
+        and not a.attisdropped and not a.attnotnull and not a.atthasdef)
+      and not has_table_privilege('authenticated','public.notification_preferences','DELETE,TRUNCATE')
+      and not has_table_privilege('anon','public.notification_preferences','DELETE,TRUNCATE')
+      and exists (select 1 from pg_catalog.pg_trigger t
+        where t.tgrelid = to_regclass('public.household_members') and t.tgname = 'household_members_notification_left'
+          and t.tgenabled in ('O','A') and not t.tgisinternal and t.tgnargs = 0
+          and t.tgfoid = to_regprocedure('public.queue_family_member_left_notification()')
+          and t.tgtype = 9 and t.tgattr = ''::int2vector and t.tgqual is null
+          and t.tgoldtable is null and t.tgnewtable is null)
+      and not exists (select 1 from (values
+        ('mail_legacy_email_lock', 'BEFORE'), ('mail_legacy_email_versions', 'AFTER')
+      ) stage(name,timing) where not exists (
+        select 1 from pg_catalog.pg_trigger t
+          where t.tgrelid = to_regclass('public.notification_preferences') and t.tgname = stage.name
+            and t.tgenabled in ('O','A') and not t.tgisinternal and t.tgnargs = 0
+            and t.tgfoid = to_regprocedure('mintea_mail.legacy_email_choice()')
+            and split_part(pg_get_triggerdef(t.oid),' EXECUTE FUNCTION ',1) =
+              ('CREATE TRIGGER ' || stage.name || ' ' || stage.timing ||
+                $trigger$ UPDATE OF email_enabled ON public.notification_preferences FOR EACH STATEMENT WHEN ((CURRENT_USER = 'authenticated'::name))$trigger$)))
+      and exists (select 1 from pg_catalog.pg_trigger t
+        where t.tgrelid = to_regclass('public.notification_email_suppressions')
+          and t.tgname = 'mail_lock_suppression_address' and t.tgenabled in ('O','A') and not t.tgisinternal
+          and t.tgfoid = to_regprocedure('mintea_mail.lock_suppression_address()') and t.tgnargs = 0 and t.tgqual is null
+          and t.tgtype = 23 and t.tgattr::text = '1')
+    ))
     and (not ${capacityApplied} or (${outcomeApplied}
       and exists (select 1 from pg_catalog.pg_trigger t
         where t.tgrelid = to_regclass('mintea_mail.handoffs')
@@ -312,6 +366,7 @@ export function notificationEmailGuard(migrationDigest) {
         ${expected}
       ) expected(signature,names,result,worker,definer,reader,first_stage,language,volatility,digest)
       where case expected.first_stage
+        when 'choice' then ${choiceApplied}
         when 'capacity' then ${capacityApplied}
         when 'outcome' then ${outcomeApplied}
         when 'priority' then ${priorityApplied}

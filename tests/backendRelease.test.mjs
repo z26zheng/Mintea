@@ -170,6 +170,9 @@ const outcomeRelease = '20261228080000';
 const outcomeMigration = 'supabase/migrations/20261228080000_track_notification_delivery_outcomes.sql';
 const mailCapacityRelease = '20261228081000';
 const mailCapacityMigration = 'supabase/migrations/20261228081000_protect_product_email_capacity.sql';
+const mailChoiceRelease = '20261228082000';
+const mailChoiceMigration = 'supabase/migrations/20261228082000_guard_alert_email_choices.sql';
+const mailChoiceRpc = 'public.set_alert_email_preference(uuid,uuid,text,boolean,uuid)';
 const outcomeRpc = 'public.record_notification_email_outcome(uuid,text,text,timestamptz,text)';
 const reviewReadRpc = 'public.acknowledge_weekly_review(uuid,uuid,date,text)';
 const pushTapRpc = 'public.open_native_push_delivery(uuid,uuid)';
@@ -1317,7 +1320,8 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         initialHistoryRelease, closureRelease, retirementRelease, automationRelease, creditConsentRelease, storeRetirementsRelease,
         mailRelease, deletionReceiptRelease, familyVisibilityRelease, familyRoleRelease, accessNoticeRelease, accessGroupingRelease,
         quietRelease, coordinationRelease, permissionRelease, inviteRetentionRelease, monthlyConsentRelease,
-        reviewReadRelease, accessAddressRelease, alertPriorityRelease, legacyHoldRelease, priorityRecheckRelease, outcomeRelease, mailCapacityRelease]) {
+        reviewReadRelease, accessAddressRelease, alertPriorityRelease, legacyHoldRelease, priorityRecheckRelease, outcomeRelease,
+        mailCapacityRelease, mailChoiceRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1962,7 +1966,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= mailCapacityRelease ? mailCapacityRelease
+        const expected = step >= mailChoiceRelease ? mailChoiceRelease
+          : step >= mailCapacityRelease ? mailCapacityRelease
           : step >= outcomeRelease ? outcomeRelease
           : step >= priorityRecheckRelease ? priorityRecheckRelease
           : step >= legacyHoldRelease ? legacyHoldRelease
@@ -2238,6 +2243,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [legacyHoldRelease, priorityRecheckMigration, alertPriorityRelease],
           [priorityRecheckRelease, outcomeMigration, legacyHoldRelease],
           [outcomeRelease, mailCapacityMigration, priorityRecheckRelease],
+          [mailCapacityRelease, mailChoiceMigration, outcomeRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -2755,6 +2761,24 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       `delete from supabase_migrations.schema_migrations where version = '${priorityRecheckRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${outcomeRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${mailCapacityRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${mailChoiceRelease}'`,
+      `grant execute on function ${mailChoiceRpc} to service_role`,
+      `revoke execute on function ${mailChoiceRpc} from authenticated`,
+      `alter function ${mailChoiceRpc} security invoker`,
+      'grant execute on function public.set_weekly_review_preference(boolean,boolean) to anon',
+      'grant delete on public.notification_preferences to authenticated',
+      'alter table public.notification_preferences alter column email_choice_version set default gen_random_uuid()',
+      'alter table public.notification_email_suppressions disable trigger mail_lock_suppression_address',
+      'grant execute on function mintea_mail.lock_suppression_address() to authenticated',
+      'alter table public.notification_preferences disable trigger mail_legacy_email_lock',
+      'drop trigger mail_legacy_email_versions on public.notification_preferences',
+      'grant execute on function mintea_mail.legacy_email_choice() to authenticated',
+      'grant execute on function mintea_mail.quiet_at(text,time,time,timestamptz) to authenticated',
+      'grant execute on function mintea_mail.family_event_key(boolean,uuid,uuid) to anon',
+      'grant execute on function mintea_mail.family_event_current(public.notifications) to service_role',
+      'alter function public.queue_family_member_left_notification() security invoker',
+      'alter table public.household_members disable trigger household_members_notification_left',
+      'alter function mintea_mail.alert_source_at(uuid,integer,uuid,uuid,boolean,timestamptz,boolean) security definer',
       'alter table mintea_mail.handoffs disable trigger mail_reserve_capacity',
       'drop trigger mail_reserve_capacity on mintea_mail.handoffs',
       'alter table mintea_mail.send_counts disable row level security',

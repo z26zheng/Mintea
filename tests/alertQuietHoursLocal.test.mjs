@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
+import { setAlertEmailChoice } from './support/alertChoices.mjs';
 import { withNotificationMailFixture } from './support/notificationMailCapacity.mjs';
 import { dispatchAccessNotices } from '../supabase/functions/notification-dispatch/access.ts';
 import { dispatchRecipient } from '../supabase/functions/notification-dispatch/delivery.ts';
@@ -28,11 +30,11 @@ async function loadAlertClient() {
     },
   });
   try {
-    const [{ fetchAlertPreferences, setAlertQuietHours }, { alertQuietHoursSnapshot }] = await Promise.all([
+    const [db, { alertQuietHoursSnapshot }] = await Promise.all([
       import('../packages/core/src/db/notifications.ts'),
       import('../packages/core/src/domain/notifications.ts'),
     ]);
-    return { fetchAlertPreferences, setAlertQuietHours, alertQuietHoursSnapshot };
+    return { ...db, alertQuietHoursSnapshot };
   } finally {
     hooks.deregister();
   }
@@ -60,6 +62,185 @@ function quietHoursRequest(scope, start, end, expected) {
   return { p_user_id: scope.userId, p_household_id: scope.householdId, p_timezone: scope.timeZone,
     p_start: start, p_end: end, p_expected: expected };
 }
+
+test('a delayed opt-in cannot undo a verified all-off on another login, including an absent topic', local, async ({ signal }) => {
+  await withLedgerFixture(async ({ client, readers: { owner, member, outsider }, memberAgain, service }) => {
+    const scope = await readerScope(service, member);
+    const one = client(member), two = client(memberAgain);
+    const read = api => alertClient.fetchAlertPreferences(api, member.id, signal);
+    const choose = (api, kind, enabled, expected = null) =>
+      alertClient.setAlertEmailPreference(api, { ...scope, kind, enabled, expected }, signal);
+    const allOff = () => alertClient.turnOffAllAlertEmails(two, member.id, scope.householdId, signal);
+    await alertClient.setInAppAlertPreference(one, member.id, 'family-membership', false, signal);
+    await choose(one, 'family-membership', true);
+    assert.equal((await read(one)).some(row => row.notification_kind === 'weekly-review'), false);
+
+    // Hold the first client's already-serialized request before PostgREST.
+    const started = Promise.withResolvers(), release = Promise.withResolvers();
+    const delayed = client(member, transport => async (input, init) => {
+      started.resolve();
+      await release.promise;
+      return transport(input, init);
+    });
+    const rejected = assert.rejects(choose(delayed, 'weekly-review', true), /Could not save the alert email/);
+    let stopped;
+    try {
+      await started.promise;
+      await allOff();
+      stopped = await read(two);
+      assert.deepEqual(stopped.map(row => row.notification_kind).sort(), topics);
+      assert.ok(stopped.every(row => !row.email_enabled && row.email_choice_version));
+      assert.equal(stopped.find(row => row.notification_kind === 'family-membership').in_app_enabled, false);
+      assert.equal(stopped.find(row => row.notification_kind === 'weekly-review').in_app_enabled, false);
+    } finally { release.resolve(); }
+    await rejected;
+    const ordered = rows => [...rows].sort((a, b) => a.notification_kind.localeCompare(b.notification_kind));
+    assert.deepEqual(ordered(await read(one)), ordered(stopped));
+
+    const version = async kind => (await read(one)).find(row => row.notification_kind === kind).email_choice_version;
+    const before = await version('weekly-review');
+    await allOff(); // Off-to-off still invalidates an earlier screen.
+    await assert.rejects(choose(one, 'weekly-review', true, before), /Could not save/);
+    const fresh = await version('weekly-review');
+    assert.notEqual(fresh, before);
+    await choose(one, 'weekly-review', true, fresh);
+    const active = await version('weekly-review');
+    assert.notEqual(active, fresh);
+    await alertClient.setInAppAlertPreference(one, member.id, 'weekly-review', true, signal);
+    await alertClient.setAlertQuietHours(one, { ...scope, start: '22:00', end: '07:00', expected: {} }, signal);
+    assert.equal(await version('weekly-review'), active);
+    await choose(two, 'weekly-review', false, before); // A stale opt-out is safe.
+    await assert.rejects(choose(one, 'weekly-review', true, active), /Could not save/);
+    const last = (await read(two)).find(row => row.notification_kind === 'weekly-review');
+    assert.equal(last.in_app_enabled, true);
+    assert.equal(last.email_enabled, false);
+    assert.equal(last.quiet_hours_start, '22:00:00');
+
+    await choose(one, 'budget', true, await version('budget'));
+    const pref = () => one.from('notification_preferences');
+    assert.equal((await pref().update({ notification_kind: 'renamed' }).eq('notification_kind', 'budget')).error?.code, '22023');
+    assert.equal((await pref().delete().eq('notification_kind', 'budget')).error?.code, '42501');
+    assert.equal((await pref().update({ email_enabled: true }).eq('notification_kind', 'weekly-review')).error?.code, '42501');
+    assert.equal((await one.rpc('set_weekly_review_preference', { p_in_app_enabled: null, p_email_enabled: true })).error?.code, '42501');
+    data(await pref().update({ email_choice_version: null }).eq('notification_kind', 'weekly-review'));
+    assert.equal(await version('weekly-review'), last.email_choice_version);
+    const request = { p_user_id: member.id, p_household_id: scope.householdId, p_kind: 'weekly-review',
+      p_enabled: true, p_expected: last.email_choice_version };
+    const save = (api, change = {}) => api.rpc('set_alert_email_preference', { ...request, ...change });
+    for (const api of [client(owner), client(outsider), client(null), service, client({ ...member, session: randomUUID() })]) {
+      assert.equal((await save(api)).error?.code, '42501');
+    }
+    assert.equal((await save(one, { p_household_id: randomUUID() })).error?.code, '42501');
+    for (const change of [{ p_kind: null }, { p_kind: 'family-access' }, { p_kind: 'bill-due' }, { p_enabled: null }]) {
+      assert.equal((await save(one, change)).error?.code, '22023');
+    }
+    assert.deepEqual((await read(two)).filter(row => row.email_enabled).map(row => row.notification_kind), ['budget']);
+  }, signal, { serviceAccess: true });
+});
+
+test('an installed client stopping mail also retires delayed opt-ins on absent and already-off topics', local, async ({ signal }) => {
+  await withLedgerFixture(async ({ client, readers: { owner, member }, memberAgain, service }) => {
+    const old = client(member), current = client(memberAgain);
+    const scope = await readerScope(service, member);
+    const choose = (kind, expected = null) =>
+      alertClient.setAlertEmailPreference(current, { ...scope, kind, enabled: true, expected }, signal);
+    const saved = () => alertClient.fetchAlertPreferences(current, member.id, signal);
+    const patch = () => old.from('notification_preferences')
+      .update({ email_enabled: false }).eq('user_id', member.id).eq('email_enabled', true).then(data);
+    await choose('family-membership');
+    await alertClient.setInAppAlertPreference(current, member.id, 'budget', false, signal);
+    assert.deepEqual((await saved()).map(row => row.notification_kind).sort(), ['budget', 'family-membership']);
+    await patch();
+    const stopped = await saved();
+    assert.deepEqual(stopped.map(row => row.notification_kind).sort(), topics);
+    assert.ok(stopped.every(row => !row.email_enabled && row.email_choice_version));
+    assert.equal(stopped.find(row => row.notification_kind === 'budget').in_app_enabled, false);
+    assert.equal(stopped.find(row => row.notification_kind === 'weekly-review').in_app_enabled, false);
+    for (const kind of ['budget', 'weekly-review']) await assert.rejects(choose(kind), /Could not save/);
+    const weekly = rows => rows.find(row => row.notification_kind === 'weekly-review').email_choice_version;
+    await patch(); // The old client can send its PATCH after the last topic is already off.
+    await assert.rejects(choose('weekly-review', weekly(stopped)), /Could not save/);
+    await choose('weekly-review', weekly(await saved()));
+    const issued = weekly(await saved());
+    data(await old.from('notification_preferences').upsert({
+      user_id: member.id, notification_kind: 'budget', email_enabled: false,
+    }));
+    await alertClient.setInAppAlertPreference(old, member.id, 'budget', true, signal);
+    const final = await saved();
+    assert.equal(weekly(final), issued);
+    assert.deepEqual(final.filter(row => row.email_enabled).map(row => row.notification_kind), ['weekly-review']);
+    assert.deepEqual(await alertClient.fetchAlertPreferences(client(owner), owner.id, signal), []);
+  }, signal, { serviceAccess: true });
+});
+
+// Hold an opt-in after it takes the reader lock but before it commits.
+// A legacy filtered UPDATE has already taken a statement snapshot at this
+// point. Waiting on the lock alone can make it report a false success.
+const conflictingChoice = `
+  create table public.fixture_choice_release (finished boolean primary key);
+  revoke all on public.fixture_choice_release from public,anon,authenticated;
+  create function public.fixture_pause_enable() returns trigger
+  language plpgsql security definer set search_path = '' as $$
+  declare
+    deadline timestamptz := clock_timestamp() + interval '6 seconds';
+  begin
+    perform pg_advisory_xact_lock(151,955);
+    while not exists (select 1 from public.fixture_choice_release) loop
+      if clock_timestamp() >= deadline then raise exception 'No release of concurrent opt-in'; end if;
+      perform pg_sleep(0.01);
+    end loop;
+    return new;
+  end;
+  $$;
+  create trigger pause_enable after insert or update on public.notification_preferences
+    for each row when (new.email_enabled) execute function public.fixture_pause_enable();
+  create function public.fixture_choice_stage() returns text
+  language sql security definer set search_path = '' as $$
+    select case when exists (
+        select 1 from pg_locks holder join pg_locks waiter on not waiter.granted
+        where holder.locktype = 'advisory' and holder.classid = 151 and holder.objid = 955
+          and holder.granted and holder.pid = any(pg_blocking_pids(waiter.pid))
+      ) then 'blocked'
+      when not pg_try_advisory_xact_lock(151,955) then 'active' else 'idle' end;
+  $$;
+  revoke all on function public.fixture_choice_stage(),public.fixture_pause_enable() from public,anon,authenticated;
+  grant execute on function public.fixture_choice_stage() to service_role;
+`;
+
+test('an installed opt-out cannot report success from an older snapshot during a concurrent enrollment', local, async ({ signal }) => {
+  await withLedgerFixture(async ({ client, readers: { member }, memberAgain, service }) => {
+    const old = client(member), current = client(memberAgain);
+    const scope = await readerScope(service, member);
+    const patch = () => old.from('notification_preferences')
+      .update({ email_enabled: false }).eq('user_id', member.id).eq('email_enabled', true);
+    const enable = current.rpc('set_alert_email_preference', {
+      p_user_id: member.id, p_household_id: scope.householdId,
+      p_kind: 'weekly-review', p_enabled: true, p_expected: null,
+    }).then(reply => reply);
+    let pending, replied = false;
+    try {
+      for (let i = 0; data(await service.rpc('fixture_choice_stage')) !== 'active'; i++) {
+        assert.ok(i < 200, 'opt-in did not take the reader lock');
+        await delay(10, undefined, { signal });
+      }
+      pending = patch().then(response => { replied = true; return response; });
+      for (let i = 0; !replied && data(await service.rpc('fixture_choice_stage')) !== 'blocked'; i++) {
+        assert.ok(i < 200, 'concurrent opt-out did not arrive');
+        await delay(10, undefined, { signal });
+      }
+    } finally {
+      data(await service.from('fixture_choice_release').insert({ finished: true }));
+      data(await enable);
+    }
+    const saved = () => alertClient.fetchAlertPreferences(current, member.id, signal);
+    assert.equal((await saved()).some(row => row.email_enabled), true);
+    assert.equal((await pending).error?.code, '40001');
+    data(await patch());
+    const reloaded = await saved();
+    assert.equal(reloaded.length, topics.length);
+    assert.ok(reloaded.every(row => !row.email_enabled && row.email_choice_version));
+  }, signal, { serviceAccess: true, fixtureSql: conflictingChoice });
+});
 
 test('quiet hours preserve consent and defaults and reject stale or out-of-scope edits', local, async ({ signal }) => {
   await withLedgerFixture(async ({ client, readers: { owner, member, outsider }, service }) => {
@@ -207,9 +388,10 @@ test('quiet hours allow essential Family mail and never replay a handled alert o
     scope.timeZone = data(await service.rpc('fixture_alert_window_zone', {
       p_household: scope.householdId, p_before_midnight: true,
     }));
-    const optIn = enabled => api.from('notification_preferences').upsert({
-      user_id: member.id, notification_kind: 'family-membership', email_enabled: enabled, in_app_enabled: true,
-    }).then(data);
+    data(await api.from('notification_preferences').upsert({
+      user_id: member.id, notification_kind: 'family-membership', in_app_enabled: true,
+    }));
+    const optIn = enabled => setAlertEmailChoice(api, member.id, scope.householdId, 'family-membership', enabled);
     await optIn(true);
     await alertClient.setAlertQuietHours(api, { ...scope, start: '22:00', end: '07:00', expected: {} }, signal);
     const { seed, provider, check, access } = mailFixture(service, member, scope.householdId);
@@ -256,8 +438,9 @@ test('saved overnight hours defer email and supported push without spending an e
       }));
       const api = client(reader);
       data(await api.from('notification_preferences').upsert({
-        user_id: reader.id, notification_kind: 'family-membership', email_enabled: true, in_app_enabled: true,
+        user_id: reader.id, notification_kind: 'family-membership', in_app_enabled: true,
       }));
+      await setAlertEmailChoice(api, reader.id, scope.householdId, 'family-membership', true);
       await alertClient.setAlertQuietHours(api, { ...scope, start: '22:00', end: '06:00', expected: {} }, signal);
       const { seed, provider, check } = mailFixture(service, reader, scope.householdId);
       const notice = await seed();
