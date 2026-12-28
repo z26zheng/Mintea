@@ -30,6 +30,10 @@ const capacityApplied = `exists (select 1 from supabase_migrations.schema_migrat
 const choiceRelease = '20261228082000';
 const choiceMigration = choiceRelease + '_guard_alert_email_choices.sql';
 const choiceApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${choiceRelease}')`;
+const handoffRelease = '20261228083000';
+const handoffMigration = handoffRelease + '_recheck_alert_handoff.sql';
+const handoffApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${handoffRelease}')`;
+const handoffChanges = new Set(['alert_source_at', 'begin_notification_email_handoff', 'reserve_capacity']);
 const replacements = new Map([
   ['assign_consent', [choiceApplied, choiceMigration]],
   ['begin_notification_email_handoff', [choiceApplied, choiceMigration]],
@@ -54,6 +58,11 @@ const currentNames = 'p_delivery_id,p_recipient_user_id,p_version,p_attempt';
 const handoffArgs = 'uuid,uuid,uuid,integer,integer,text,text,text';
 const handoffNames = 'p_delivery_id,p_recipient_user_id,p_household_id,p_version,p_attempt,p_email,p_token_digest,p_payload_digest';
 const functions = [
+  ['mintea_mail', 'budget_notification_conditions', 'uuid,uuid,date',
+    'p_household_id,p_recipient_user_id,p_reporting_day,key,severity,icon,title,message,action_label,payload,accounts',
+    'record', false, handoffMigration],
+  ['public', 'refresh_budget_notifications', 'uuid,uuid',
+    'p_household_id,p_recipient_user_id,month,upserted,resolved', 'record', true, handoffMigration],
   ['public', 'set_alert_email_preference', 'uuid,uuid,text,boolean,uuid',
     'p_user_id,p_household_id,p_kind,p_enabled,p_expected', 'void', false, choiceMigration],
   ['public', 'set_weekly_review_preference', 'boolean,boolean',
@@ -117,7 +126,8 @@ const functions = [
 
 export function notificationEmailGuard(migrationDigest) {
   const expected = functions.map(([schema, name, args, names, result, worker, file = migration]) => {
-    const first = file === choiceMigration ? 'choice' : file === capacityMigration ? 'capacity' : file === outcomeMigration ? 'outcome'
+    const first = file === handoffMigration ? 'handoff'
+      : file === choiceMigration ? 'choice' : file === capacityMigration ? 'capacity' : file === outcomeMigration ? 'outcome'
       : file === reviewMigration || file === nativePush ? 'review' : file === priorityMigration ? 'priority'
       : file === coordinationMigration || file === reopen ? 'coordination' : 'initial';
     const original = `'${migrationDigest(file, name, schema)}'`;
@@ -128,15 +138,18 @@ export function notificationEmailGuard(migrationDigest) {
     const existing = replacement
       ? `case when ${replacement[0]} then '${migrationDigest(replacement[1], name, schema)}' else ${prior} end`
       : prior;
-    const digest = ['reserve', 'push_source_at'].includes(name)
+    const byChoice = ['reserve', 'push_source_at'].includes(name)
       ? `case when ${choiceApplied} then '${migrationDigest(choiceMigration, name, schema)}' else ${existing} end`
       : existing;
+    const digest = handoffChanges.has(name)
+      ? `case when ${handoffApplied} then '${migrationDigest(handoffMigration, name, schema)}' else ${byChoice} end`
+      : byChoice;
     const definer = name === 'legacy_email_choice'
       || (schema === 'public' && file !== nativePush && name !== 'native_push_source_status');
     const stable = file === nativePush || file === oldStatus || file === scope || (file === weekly && result !== 'trigger')
       || ['due', 'reader_current', 'review_key', 'native_push_source_status', 'push_source_at', 'alert_source_at',
         'family_event_key', 'family_event_current'].includes(name)
-      || (result === 'record' && name !== 'begin_native_push_handoff');
+      || (result === 'record' && !['begin_native_push_handoff', 'refresh_budget_notifications'].includes(name));
     const attributes = name === 'quiet_at' ? "'plpgsql','s'" : stable ? "'sql','s'" : "'plpgsql','v'";
     return `('${schema}.${name}(${args})','${names}','${result}'::regtype,${worker},
       ${definer},${readerCalls.has(name)},'${first}',${attributes},${digest})`;
@@ -152,6 +165,8 @@ export function notificationEmailGuard(migrationDigest) {
     and (split_part(public.mintea_release_version(), '@', 1) < '${outcomeRelease}' or ${outcomeApplied})
     and (split_part(public.mintea_release_version(), '@', 1) < '${capacityRelease}' or ${capacityApplied})
     and (split_part(public.mintea_release_version(), '@', 1) < '${choiceRelease}' or ${choiceApplied})
+    and (split_part(public.mintea_release_version(), '@', 1) < '${handoffRelease}' or ${handoffApplied})
+    and (not ${handoffApplied} or ${choiceApplied})
     and (not ${choiceApplied} or (${capacityApplied}
       and exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = to_regclass('public.notification_preferences')
         and a.attname = 'email_choice_version' and a.atttypid = 'uuid'::regtype
@@ -366,6 +381,7 @@ export function notificationEmailGuard(migrationDigest) {
         ${expected}
       ) expected(signature,names,result,worker,definer,reader,first_stage,language,volatility,digest)
       where case expected.first_stage
+        when 'handoff' then ${handoffApplied}
         when 'choice' then ${choiceApplied}
         when 'capacity' then ${capacityApplied}
         when 'outcome' then ${outcomeApplied}
@@ -378,7 +394,15 @@ export function notificationEmailGuard(migrationDigest) {
           and p.prosecdef = expected.definer and not p.proisstrict and not p.proleakproof
           and p.proowner = (select relowner from pg_catalog.pg_class where oid = to_regclass('mintea_mail.handoffs'))
           and p.proargnames is not distinct from string_to_array(nullif(expected.names, ''), ',')
-          and case when expected.first_stage = 'priority' and expected.result = 'record'::regtype then
+          and case when expected.first_stage = 'handoff' and expected.worker then
+            p.proretset and p.proargmodes = '{i,i,t,t,t}'::"char"[] and p.proallargtypes = array[
+              'uuid'::regtype::oid,'uuid'::regtype::oid,'date'::regtype::oid,'integer'::regtype::oid,'integer'::regtype::oid]
+            when expected.first_stage = 'handoff' then
+            p.proretset and p.proargmodes = '{i,i,i,t,t,t,t,t,t,t,t}'::"char"[] and p.proallargtypes = array[
+              'uuid'::regtype::oid,'uuid'::regtype::oid,'date'::regtype::oid,
+              'text'::regtype::oid,'text'::regtype::oid,'text'::regtype::oid,'text'::regtype::oid,
+              'text'::regtype::oid,'text'::regtype::oid,'jsonb'::regtype::oid,'uuid[]'::regtype::oid]
+            when expected.first_stage = 'priority' and expected.result = 'record'::regtype then
             p.proretset and p.proargmodes = '{i,i,t,t,t}'::"char"[] and p.proallargtypes = array[
               'uuid'::regtype::oid,'uuid'::regtype::oid,'uuid'::regtype::oid,'text'::regtype::oid,'integer'::regtype::oid]
             when expected.first_stage = 'coordination' and expected.result = 'record'::regtype then

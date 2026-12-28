@@ -172,6 +172,9 @@ const mailCapacityRelease = '20261228081000';
 const mailCapacityMigration = 'supabase/migrations/20261228081000_protect_product_email_capacity.sql';
 const mailChoiceRelease = '20261228082000';
 const mailChoiceMigration = 'supabase/migrations/20261228082000_guard_alert_email_choices.sql';
+const mailHandoffRelease = '20261228083000';
+const mailHandoffMigration = 'supabase/migrations/20261228083000_recheck_alert_handoff.sql';
+const budgetConditions = 'mintea_mail.budget_notification_conditions(uuid,uuid,date)';
 const mailChoiceRpc = 'public.set_alert_email_preference(uuid,uuid,text,boolean,uuid)';
 const outcomeRpc = 'public.record_notification_email_outcome(uuid,text,text,timestamptz,text)';
 const reviewReadRpc = 'public.acknowledge_weekly_review(uuid,uuid,date,text)';
@@ -1321,7 +1324,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         mailRelease, deletionReceiptRelease, familyVisibilityRelease, familyRoleRelease, accessNoticeRelease, accessGroupingRelease,
         quietRelease, coordinationRelease, permissionRelease, inviteRetentionRelease, monthlyConsentRelease,
         reviewReadRelease, accessAddressRelease, alertPriorityRelease, legacyHoldRelease, priorityRecheckRelease, outcomeRelease,
-        mailCapacityRelease, mailChoiceRelease]) {
+        mailCapacityRelease, mailChoiceRelease, mailHandoffRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1966,7 +1969,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= mailChoiceRelease ? mailChoiceRelease
+        const expected = step >= mailHandoffRelease ? mailHandoffRelease
+          : step >= mailChoiceRelease ? mailChoiceRelease
           : step >= mailCapacityRelease ? mailCapacityRelease
           : step >= outcomeRelease ? outcomeRelease
           : step >= priorityRecheckRelease ? priorityRecheckRelease
@@ -2244,6 +2248,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [priorityRecheckRelease, outcomeMigration, legacyHoldRelease],
           [outcomeRelease, mailCapacityMigration, priorityRecheckRelease],
           [mailCapacityRelease, mailChoiceMigration, outcomeRelease],
+          [mailChoiceRelease, mailHandoffMigration, mailCapacityRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -2762,6 +2767,19 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       `delete from supabase_migrations.schema_migrations where version = '${outcomeRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${mailCapacityRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${mailChoiceRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${mailHandoffRelease}'`,
+      `grant execute on function ${budgetConditions} to service_role`,
+      `alter function ${budgetConditions} security definer`,
+      `alter function ${budgetConditions} volatile`,
+      'grant execute on function public.refresh_budget_notifications(uuid,uuid) to authenticated',
+      'revoke execute on function public.refresh_budget_notifications(uuid,uuid) from service_role',
+      `create or replace function mintea_mail.budget_notification_conditions(
+        p_household_id uuid, p_recipient_user_id uuid, p_reporting_day date
+      ) returns table (
+        key text, severity text, icon text, title text, message text, action_label text, payload jsonb, accounts uuid[]
+      ) language sql stable set search_path = '' as $$
+        select null::text,null::text,null::text,null::text,null::text,null::text,null::jsonb,null::uuid[] where false
+      $$`,
       `grant execute on function ${mailChoiceRpc} to service_role`,
       `revoke execute on function ${mailChoiceRpc} from authenticated`,
       `alter function ${mailChoiceRpc} security invoker`,

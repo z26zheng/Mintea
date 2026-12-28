@@ -173,13 +173,28 @@ test('an accepted invitation sends access notices only to peers with active shar
            ($1,$2,'Retired shared savings','depository','family',now(),true,true)
   `, [home, member]);
   await upgrade();
-  const prefs = (user) => asUser(db, user, () => db.query(`
-    insert into public.notification_preferences (user_id, notification_kind, in_app_enabled, email_enabled)
-    values ($1,'family-membership',true,true),($1,'family-access',false,false)
-  `, [user]));
-  await prefs(owner);
-  await prefs(member);
-  await prefs(outsider);
+  // Use the same login-bound opt-in that a Family reader sees in Settings.
+  // A direct authenticated insert can disable email but cannot grant consent.
+  const prefs = async (user, household) => {
+    await db.query("insert into auth.sessions (id,user_id,aal) values ($1,$1,'aal1')", [user]);
+    await asUser(db, user, async () => {
+      await db.query("select set_config('request.jwt.claims', $1, false)", [
+        JSON.stringify({ session_id: user, aal: 'aal1' }),
+      ]);
+      try {
+        await db.query("select public.set_alert_email_preference($1,$2,'family-membership',true,null)", [user, household]);
+        await db.query(`
+          insert into public.notification_preferences (user_id, notification_kind, in_app_enabled, email_enabled)
+          values ($1,'family-access',false,false)
+        `, [user]);
+      } finally {
+        await db.query("select set_config('request.jwt.claims','{}',false)");
+      }
+    });
+  };
+  await prefs(owner, home);
+  await prefs(member, home);
+  await prefs(outsider, otherHome);
   const optionalBefore = await notices(db, 'family-membership');
   const [invite] = await asUser(db, owner, () => rows(db, `
     select id, token from public.create_family_invitation($1)

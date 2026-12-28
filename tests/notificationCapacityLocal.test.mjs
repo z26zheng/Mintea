@@ -106,6 +106,14 @@ const admissionGate = `
         where user_id = p_reader and notification_kind = 'family-membership';
       return found;
     end if;
+    if p_reason = 'budget-refund' then
+      insert into public.transactions (household_id, account_id, date, amount_cents, description, currency, category_id)
+      select n.household_id, n.budget_account_ids[1], (clock_timestamp() at time zone h.timezone)::date,
+        750, 'Fictional refund', 'USD', (n.payload->>'category_id')::uuid
+      from public.notifications n join public.households h on h.id = n.household_id
+      where n.recipient_user_id = p_reader and n.notification_kind = 'budget' and n.resolved_at is null;
+      return found;
+    end if;
     select h.provider_id, lower(u.email) into strict provider, address
       from mintea_mail.handoffs h join auth.users u on u.id = h.recipient_id
       where u.id = p_reader;
@@ -242,6 +250,60 @@ test('optional quiet hours and a committed Family exit still block a claim stall
       const after = await q.usage();
       assert.deepEqual([after.family, after.receipts, after.product, after.optional], [['held', 0], 0, 0, 0]);
     }, signal, { serviceAccess: true, fixtureSql: inspect + admissionGate });
+  });
+
+const overBudget = `
+  do $seed$
+  declare
+    recipient uuid;
+    home uuid;
+    report_day date;
+    account_id uuid := gen_random_uuid();
+    category_group_id uuid := gen_random_uuid();
+    category_id uuid := gen_random_uuid();
+  begin
+    select p.id, h.id, (clock_timestamp() at time zone h.timezone)::date into strict recipient, home, report_day
+      from auth.users u join public.profiles p on p.id = u.id
+      join public.households h on h.id = p.household_id where u.email = 'owner@example.test';
+    insert into public.accounts(id, household_id, owner_user_id, name, type, is_manual, visibility)
+      values (account_id, home, recipient, 'Budget mail fixture', 'depository', true, 'private');
+    insert into public.category_groups(id, household_id, name, type)
+      values (category_group_id, home, 'Budget mail fixture', 'expense');
+    insert into public.categories(id, household_id, group_id, name)
+      values (category_id, home, category_group_id, 'Budget mail fixture');
+    insert into public.budget_category_plans(household_id, category_id, month, planned_cents)
+      values (home, category_id, date_trunc('month', report_day)::date, 1000);
+    insert into public.transactions(household_id, account_id, date, amount_cents, description, currency, category_id)
+      values (home, account_id, report_day, -1500, 'Fictional expense', 'USD', category_id);
+    insert into public.notification_preferences(user_id, notification_kind, in_app_enabled, email_enabled)
+      values (recipient, 'budget', false, true);
+  end
+  $seed$;
+`;
+
+test('a refund committed while Budget email waits for capacity releases the tentative claim', local,
+  async ({ signal }) => {
+    await withNotificationMailFixture(async ({ readers: { owner }, service }) => {
+      const { household_id: householdId } = data(await service.from('profiles').select('household_id').eq('id', owner.id).single());
+      const admin = {
+        from: service.from.bind(service),
+        rpc: service.rpc.bind(service),
+        auth: { admin: { async getUserById(id) {
+          assert.equal(id, owner.id);
+          return { data: { user: { id, email: owner.email, email_confirmed_at: new Date().toISOString() } } };
+        } } },
+      };
+      const dispatch = () => dispatchRecipient({ admin, userId: owner.id, householdId }, config, {
+        env, fetcher: async () => assert.fail('No email request should reach the provider'),
+      });
+      const usage = () => service.rpc('fixture_mail_usage').then(data);
+      await interruptClaim(service, owner, 'budget-refund', dispatch);
+      assert.deepEqual(await usage(), { product: 0, optional: 0, receipts: 0,
+        paused: false, family: null, alerts: ['pending', 0] });
+      assert.equal((await dispatch()).attempted, 0);
+      assert.deepEqual(await usage(), { product: 0, optional: 0, receipts: 0,
+        paused: false, family: null, alerts: ['suppressed', 0] });
+    }, signal, { serviceAccess: true, fixtureSql: inspect + admissionGate + overBudget });
   });
 
 test('different workers racing on the last product slot make a single POST and leave the other job untouched', local,
