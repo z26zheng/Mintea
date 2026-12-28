@@ -2551,6 +2551,50 @@ function webOAuthReturn(launch, index = 0) {
   return `${callback.pathname}${callback.search}&code=oauth-fixture`;
 }
 
+test('Google sign-in started before the email-only cutover completes on both web origins', async (t) => {
+  const siteUrl = 'https://mintea-ai.app';
+  const destination = flow.accountDeletionReviewPath;
+  for (const browserOrigin of [siteUrl, 'https://mintea-seven.vercel.app']) {
+    await t.test(new URL(browserOrigin).hostname, async () => {
+      const options = { browserOrigin, siteUrl };
+      const launch = authProvider(destination, null, null, { ...options, webGoogleSignIn: 'true' });
+      launch.render();
+      await tick();
+      openTaskSignIn(launch);
+      assert.deepEqual(launch.render().providers, ['google']);
+      await launch.render().signInWithProvider('google');
+      const [authorization] = launch.authorizations;
+      const redirect = new URL(authorization.options.redirectTo);
+      const oauthKey = `${launch.key}-web-oauth`;
+      const attempt = JSON.parse(launch.tabItems.get(oauthKey));
+      assert.equal(redirect.origin, browserOrigin);
+      assert.equal(redirect.searchParams.get('attempt'), attempt.id);
+
+      const existing = knownSession('returning-google-reader');
+      const reader = { ...existing, user: { ...existing.user, app_metadata: { provider: 'google' } } };
+      const returned = authProvider(webOAuthReturn(launch), null, reader, {
+        ...options, webGoogleSignIn: 'false', familyScope: launchFamily,
+        sharedItems: launch.items, tabStored: launch.tabItems,
+      });
+      returned.render();
+      await tick();
+      const auth = returned.render();
+      assert.deepEqual(auth.providers, []);
+      assert.deepEqual(returned.authorizations, []);
+      assert.deepEqual(returned.oauthExchanges, [['oauth-fixture', attempt.verifier]]);
+      assert.deepEqual(auth.session, reader);
+      assert.equal(auth.authReturn?.outcome, 'success');
+      assert.deepEqual(JSON.parse(returned.items.get(returned.key)), reader);
+      assert.equal(returned.browser.location.href, `${browserOrigin}/auth/callback?flow=oauth`);
+      assert.equal(returned.tabItems.has(oauthKey), false);
+      assert.equal(auth.finishAuthTask('different-reader'), null);
+      assert.deepEqual(auth.finishAuthTask(reader.user.id), { path: destination });
+      assert.deepEqual(auth.finishAuthTask(reader.user.id), { path: null });
+      assert.equal(returned.tabItems.has('mintea.auth-task'), false);
+    });
+  }
+});
+
 test('a declined Google account choice restores only the matching browser switch prompt', async () => {
   for (const switching of [true, false]) {
     const launch = authProvider(switching ? '/sign-in?status=switch-account' : '/sign-in', null);
