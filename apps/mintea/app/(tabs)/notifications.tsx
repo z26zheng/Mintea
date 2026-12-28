@@ -78,7 +78,7 @@ export default function Notifications() {
   const userId = session?.user.id;
   const householdId = profile.data?.id === userId ? profile.data?.household_id : undefined;
   const params = useLocalSearchParams<{ pane?: string | string[] }>();
-  const knownParams = Object.keys(params).every((name) => name === 'pane');
+  const knownParams = Object.entries(params).every(([name, value]) => name === 'pane' || value === undefined);
   const pane: AlertPane = knownParams && params.pane === 'preferences' ? 'preferences' : 'inbox';
   const [checkingVisibility, setCheckingVisibility] = useState(true);
   const inboxScope = useMemo(() => ({ pending: new Set<string>() }), [userId, householdId, sessionScope]);

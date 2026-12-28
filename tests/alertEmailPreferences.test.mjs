@@ -339,6 +339,10 @@ test('notification links select Preferences with only the known query and preser
   assert.equal(ui.render(Notifications).find(({ type }) => type === 'SegmentedControl').props.value, 'inbox');
   params = { pane: ['preferences', 'inbox'] };
   assert.equal(ui.render(Notifications).some(({ type }) => type === 'AlertPreferences'), false);
+  params = { pane: 'preferences', previous: undefined };
+  assert.equal(ui.render(Notifications).some(({ type }) => type === 'AlertPreferences'), true);
+  params = { pane: 'preferences', previous: '' };
+  assert.equal(ui.render(Notifications).some(({ type }) => type === 'AlertPreferences'), false);
   params = { pane: 'preferences', accountId: 'private' };
   const fallback = ui.render(Notifications);
   assert.equal(fallback.some(({ type }) => type === 'AlertPreferences'), false);

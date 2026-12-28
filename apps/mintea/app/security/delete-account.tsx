@@ -120,10 +120,12 @@ const bankConnections = { pathname: '/(tabs)/settings', params: { section: 'bank
 const accounts = Platform.OS === 'ios' ? { pathname: '/(tabs)/accounts', params: { fromDeletionReview: '1' } } as const : '/(tabs)/accounts';
 const banks = Platform.OS === 'ios'
   ? { ...bankConnections, params: { ...bankConnections.params, fromDeletionReview: '1' } } : bankConnections;
-const devicePlans = {
+const reviewGoals = (goalLocation: 'local' | 'synced') => ({
   pathname: '/(tabs)/plan',
-  params: { section: 'goals', goalLocation: 'local', ...(Platform.OS === 'ios' ? { fromDeletionReview: '1' } : {}) },
-} as const;
+  params: { section: 'goals', goalLocation, ...(Platform.OS === 'ios' ? { fromDeletionReview: '1' } : {}) },
+} as const);
+const devicePlans = reviewGoals('local');
+const syncedGoals = reviewGoals('synced');
 
 function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDeletionStatus, clearDeviceDeletion }: {
   resumeOnly: boolean;
@@ -567,7 +569,7 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
                   {preview.blockedReason === 'credit-session' ? <Button ref={creditOpener} label="Open Credit center" variant="secondary"
                     onPress={() => openReviewDestination('/credit', creditOpener.current)} /> : null}
                   {preview.blockedReason === 'savings-pending' ? <Button label="View savings goals" variant="secondary"
-                    onPress={() => router.navigate({ pathname: '/(tabs)/plan', params: { section: 'goals', goalLocation: 'synced' } })} /> : null}
+                    onPress={() => openReviewDestination(syncedGoals)} /> : null}
                   {preview.blockedReason === 'bank-review' ? <Button label="Open Bank connections" variant="secondary"
                     onPress={() => openReviewDestination(banks)} /> : null}
                   {preview.blockedReason === 'bank-review' || preview.blockedReason === 'household-review' ||

@@ -123,7 +123,10 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
     'react-native': { Platform: { OS: platform }, ScrollView: 'ScrollView', Text: 'Text', View: 'View' },
     'expo-router': {
       useIsFocused: () => focused, useLocalSearchParams: () => ({ resume }),
-      useRouter: () => ({ replace: (location) => finishes.push(['replace', location]), push: (location) => destinations.push(location) }),
+      useRouter: () => ({
+        replace: (location) => finishes.push(['replace', location]),
+        push: (location) => destinations.push(location),
+      }),
     },
     '@tanstack/react-query': {
       onlineManager,
@@ -377,6 +380,7 @@ test('iOS review destinations can pop their workspace to the same deletion revie
     { label: 'View bank connections', blockedReason: null, tab: 'settings', params: banks },
     { label: 'View accounts', blockedReason: 'shared-owned-history', tab: 'accounts', params: accounts },
     { label: 'Open Bank connections', blockedReason: 'bank-review', tab: 'settings', params: banks },
+    { label: 'View savings goals', blockedReason: 'savings-pending', tab: 'plan', params: { ...plans, goalLocation: 'synced' } },
     { label: 'Open device plans', blockedReason: null, tab: 'plan', params: plans },
   ]) {
     const resume = blockedReason ? '1' : undefined;
@@ -398,7 +402,9 @@ test('iOS review destinations can pop their workspace to the same deletion revie
     const stack = { index: 2, key: 'app-stack', routes: [{ name: '(tabs)', key: 'main-workspace' }, origin, workspace] };
     const root = { routes: [{ name: '__root', state: stack }] };
     const actions = [];
-    let params = destination.params;
+    // The destination consumes the one-time expansion before returning.
+    const retained = tab === 'settings' ? { ...destination.params, task: undefined } : destination.params;
+    let params = retained;
     const node = (type, props) => ({ type, props });
     const { TabScene } = loadTabScene({
       'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
@@ -420,7 +426,7 @@ test('iOS review destinations can pop their workspace to the same deletion revie
     assert.equal(back.props.label, 'Back to deletion review');
     params = { ...params, fromDeletionReview: undefined };
     assert.equal(getReturn(), undefined);
-    params = destination.params;
+    params = retained;
     stack.routes[1] = { ...origin, name: 'credit' };
     assert.equal(getReturn(), undefined);
     stack.routes[1] = origin;
@@ -430,6 +436,34 @@ test('iOS review destinations can pop their workspace to the same deletion revie
     assert.equal(getReturn(), undefined);
     back.props.onPress();
     assert.equal(actions.length, 1);
+  }
+});
+
+test('pending savings opens synced goals once and leaves device plans and replacement logins alone', async () => {
+  for (const platform of ['web', 'android', 'ios']) {
+    const screen = deletionScreen({ platform, initial: { ...preview, blockedReason: 'savings-pending' } });
+    screen.render();
+    await screen.read();
+    const open = screen.render()('Button', 'View savings goals').onPress;
+    open();
+    open();
+    assert.deepEqual(screen.destinations, [{
+      pathname: '/(tabs)/plan',
+      params: { section: 'goals', goalLocation: 'synced', ...(platform === 'ios' ? { fromDeletionReview: '1' } : {}) },
+    }]);
+    screen.setFocused(false);
+    screen.render();
+    screen.setFocused(true);
+    const stale = screen.render()('Button', 'View savings goals').onPress;
+    assert.equal(screen.requests.length, 1);
+    screen.replaceStorage('other');
+    screen.publishReplacement();
+    stale();
+    await screen.read();
+    assert.equal(screen.destinations.length, 1);
+    assert.deepEqual(screen.deviceRemovals, []);
+    assert.deepEqual(screen.finishes, []);
+    assert.deepEqual(screen.writes, []);
   }
 });
 

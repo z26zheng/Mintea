@@ -50,7 +50,11 @@ export default function Settings() {
 function SettingsWorkspace() {
   const params = useLocalSearchParams<{ section?: string; task?: string }>();
   const { section, task } = params;
-  const unrelatedConnectionParams = task === 'connections' && Object.keys(params).some((name) => name !== 'section' && name !== 'task');
+  // Expo keeps cleared keys with undefined values. The iOS return button
+  // also needs its marker after this screen consumes the one-time task.
+  const unrelatedConnectionParams = task === 'connections' && Object.entries(params).some(([name, value]) =>
+    value !== undefined && name !== 'section' && name !== 'task' &&
+    !(Platform.OS === 'ios' && name === 'fromDeletionReview' && value === '1'));
   const focused = useIsFocused();
   const isWeb = Platform.OS === 'web';
   const resultsId = useId();
