@@ -11,6 +11,7 @@ const MIGRATIONS = join(ROOT, 'supabase', 'migrations');
 
 const ids = {
   user: '30000000-0000-4000-8000-000000000001',
+  existingMember: '30000000-0000-4000-8000-000000000013',
   household: '30000000-0000-4000-8000-000000000002',
   otherHousehold: '30000000-0000-4000-8000-000000000003',
   account: '30000000-0000-4000-8000-000000000004',
@@ -47,6 +48,9 @@ async function applyMigrations(db) {
     .sort();
 
   for (const name of names) {
+    // Exercise private transactions held by a pre-existing Family member.
+    // The current release must refuse a new member after this migration.
+    if (name.startsWith('20261228085600_')) await seed(db);
     let sql = await readFile(join(MIGRATIONS, name), 'utf8');
 
     if (name === '20260727000100_initial_schema.sql') {
@@ -63,7 +67,8 @@ async function applyMigrations(db) {
 async function seed(db) {
   await db.exec(`
     alter table auth.users disable trigger on_auth_user_created;
-    insert into auth.users (id, email) values ('${ids.user}', 'groups@example.com');
+    insert into auth.users (id, email) values ('${ids.user}', 'groups@example.com'), ('${ids.existingMember}', 'private@example.test');
+    alter table auth.users enable trigger on_auth_user_created;
 
     create or replace function auth.uid()
     returns uuid language sql stable as $$ select '${ids.user}'::uuid $$;
@@ -73,7 +78,7 @@ async function seed(db) {
       ('${ids.otherHousehold}', 'Other Household');
 
     insert into household_members (household_id, user_id, role)
-    values ('${ids.household}', '${ids.user}', 'owner');
+    values ('${ids.household}', '${ids.user}', 'owner'), ('${ids.household}', '${ids.existingMember}', 'member');
 
     insert into accounts (id, household_id, name, type, current_balance_cents, is_asset, is_manual)
     values ('${ids.account}', '${ids.household}', 'Checking', 'depository', 100000, true, true);
@@ -98,7 +103,6 @@ async function withDb(run) {
   const db = new PGlite();
   try {
     await applyMigrations(db);
-    await seed(db);
     await run(db);
   } finally {
     await db.close();
@@ -151,7 +155,7 @@ test('authenticated clients use the reviewed removal functions and cannot cascad
 
 test('category removal rolls back when saved budgets or inaccessible transactions use it', async () => {
   await withDb(async (db) => {
-    const privateUser = '30000000-0000-4000-8000-000000000013';
+    const privateUser = ids.existingMember;
     const privateAccount = '30000000-0000-4000-8000-000000000014';
     await db.exec(`insert into budget_category_plans (household_id, category_id, month, planned_cents)
       values ('${ids.household}', '${ids.catGroceries}', '2026-07-01', 2000)`);
@@ -159,8 +163,6 @@ test('category removal rolls back when saved budgets or inaccessible transaction
     assert.equal((await rows(db, `select id from budget_category_plans where category_id = '${ids.catGroceries}'`)).length, 1);
     await db.exec(`
       delete from budget_category_plans where category_id = '${ids.catGroceries}';
-      insert into auth.users (id, email) values ('${privateUser}', 'private@example.com');
-      insert into household_members (household_id, user_id, role) values ('${ids.household}', '${privateUser}', 'member');
       insert into accounts (id, household_id, owner_user_id, visibility, name, type, current_balance_cents, is_asset, is_manual)
       values ('${privateAccount}', '${ids.household}', '${privateUser}', 'private', 'Private cash', 'depository', 100000, true, true);
       insert into transactions (household_id, account_id, date, amount_cents, description, category_id)
