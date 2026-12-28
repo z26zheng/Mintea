@@ -19,12 +19,15 @@ const tag = id(8);
 const merchant = id(9);
 const otherItem = id(10);
 const otherAccount = id(11);
+const splitReviewer = id(103);
+const transferPartner = id(119);
 const signature = 'public.apply_plaid_transaction_sync(uuid, uuid, text, text, timestamptz, jsonb, jsonb, text[])';
 const firstReleaseMigration = '20260809000700_scope_budget_notifications.sql';
 const choiceMigration = '20261221004700_preserve_transaction_category_and_review_choices.sql';
 const postingMigration = '20261221004800_honor_transaction_choices_when_posting.sql';
 const splitReconciliationMigration = '20261221042000_reconcile_legacy_plaid_split_amounts.sql';
 const splitVisibilityMigration = '20261221042100_sync_plaid_split_adjustment_visibility.sql';
+const signupHold = '20261228085500_review_new_account_eligibility.sql';
 
 async function applyMigrations(db, { from = '', before } = {}) {
   for (const name of (await readdir(migrations)).filter((file) => file.endsWith('.sql')).sort()) {
@@ -40,7 +43,7 @@ async function applyMigrations(db, { from = '', before } = {}) {
   }
 }
 
-async function withDatabase(callback, { before, legacy = false } = {}) {
+async function withDatabase(callback, { before, legacy = false, shared = false, familyMember } = {}) {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -58,10 +61,18 @@ async function withDatabase(callback, { before, legacy = false } = {}) {
       );
       create function auth.uid() returns uuid language sql stable as $$ select '${user}'::uuid $$;
     `);
-    await applyMigrations(db, { before: legacy ? firstReleaseMigration : before });
+    const target = legacy ? firstReleaseMigration : before;
+    const seedBefore = target && target < signupHold ? target : signupHold;
+    await applyMigrations(db, { before: seedBefore });
     await db.exec(`
       alter table auth.users disable trigger on_auth_user_created;
       insert into auth.users (id, email) values ('${user}', 'plaid-migration@example.test');
+    `);
+    if (familyMember) {
+      await db.query('insert into auth.users (id,email) values ($1,$2)', [familyMember.id, familyMember.email]);
+    }
+    await db.exec(`
+      alter table auth.users enable trigger on_auth_user_created;
       insert into households (id, name) values ('${household}', 'Fixture');
       insert into household_members (household_id, user_id, role) values ('${household}', '${user}', 'owner');
       insert into plaid_items (id, household_id, owner_user_id, plaid_item_id, plaid_environment)
@@ -78,6 +89,16 @@ async function withDatabase(callback, { before, legacy = false } = {}) {
       await db.query("insert into merchants (id, household_id, account_id, name) values ($1, $2, $3, 'Edited merchant')",
         [merchant, household, account]);
     }
+    if (shared || familyMember) {
+      await db.query('insert into profiles (id,household_id) values ($1,$2)', [user, household]);
+    }
+    if (familyMember) {
+      await db.query('insert into profiles (id,household_id) values ($1,$2)', [familyMember.id, household]);
+      await db.query("insert into household_members (household_id,user_id,role) values ($1,$2,'member')", [household, familyMember.id]);
+    }
+    if (shared) await db.query("update accounts set visibility = 'family' where id = $1", [account]);
+    // Rehearse existing sharing on the held schema, while keeping older migration-specific tests at their original boundary.
+    if (seedBefore === signupHold) await applyMigrations(db, { from: signupHold, before: target });
     await callback(db);
   } finally {
     await db.close();
@@ -159,8 +180,6 @@ test('bulk merchant assignments and explicit clears survive the real pending-to-
 }));
 
 test('a Family attribution follows the canonical pending entry through provider removal, posting, and replay', () => withDatabase(async (db) => {
-  await db.query('insert into profiles (id, household_id) values ($1, $2)', [user, household]);
-  await db.query("update accounts set visibility = 'family' where id = $1", [account]);
   await apply(db, { changes: [change({ plaid_transaction_id: 'pending-family', is_pending: true })] });
   const { rows: [{ id: transactionId }] } = await db.query('select id from transactions where plaid_transaction_id = $1', ['pending-family']);
   async function readAsMember(set = false) {
@@ -204,7 +223,7 @@ test('a Family attribution follows the canonical pending entry through provider 
   }
   await apply(db, { start: 'archived-cursor', next: 'return-cursor', changes: [posting] });
   assert.equal((await readAsMember()).revision, original.revision);
-}));
+}, { shared: true }));
 
 async function apply(db, options = {}) {
   const { rows } = await db.query(
@@ -1017,11 +1036,6 @@ test('a cross-currency repost waits for exact owner approval and saves original 
   const root = id(100);
   const first = id(101);
   const second = id(102);
-  const member = id(103);
-  await db.query('insert into auth.users (id, email) values ($1, $2)', [member, 'shared-review@example.test']);
-  await db.query('insert into profiles (id, household_id) values ($1,$3),($2,$3)', [user, member, household]);
-  await db.query("insert into household_members (user_id,household_id,role) values ($1,$2,'member')", [member, household]);
-  await db.query("update accounts set visibility = 'family' where id = $1", [account]);
   await db.exec(`
     create or replace function auth.uid() returns uuid language sql stable as
       $$ select coalesce(nullif(current_setting('request.jwt.claim.sub', true), '')::uuid, '${user}'::uuid) $$;
@@ -1054,7 +1068,7 @@ test('a cross-currency repost waits for exact owner approval and saves original 
   assert.equal(review.kind, 'split_currency');
   assert.deepEqual([review.old_amount, review.old_currency, review.bank_amount, review.bank_currency], [-1300, 'USD', -1850, 'CAD']);
   assert.deepEqual(review.allocations.map(({ currency }) => currency), ['USD', 'USD', 'USD']);
-  await db.query("select set_config('request.jwt.claim.sub', $1, false)", [member]);
+  await db.query("select set_config('request.jwt.claim.sub', $1, false)", [splitReviewer]);
   await db.exec('set role authenticated');
   try {
     assert.deepEqual(await reviews(), []);
@@ -1103,7 +1117,7 @@ test('a cross-currency repost waits for exact owner approval and saves original 
   await db.query('select restore_plaid_activity_allocations($1,$2)', [restorable.id, restorable.revision]);
   assert.equal((await reviews())[0].state, 'restored');
   assert.deepEqual((await snapshot()).slice(1), original.slice(1));
-}));
+}, { shared: true, familyMember: { id: splitReviewer, email: 'shared-review@example.test' } }));
 
 test('a bank correction pauses an invalid paired transfer before changing either ledger row', () => withDatabase(async (db) => {
   const root = id(110);
@@ -1129,7 +1143,6 @@ test('a bank correction pauses an invalid paired transfer before changing either
 test('a paired removal waits for current owner approval and an exact repost restores the original pair once', () => withDatabase(async (db) => {
   const root = id(120);
   const peer = id(121);
-  await db.query('insert into profiles (id, household_id) values ($1,$2)', [user, household]);
   await db.query(`insert into transactions (id,household_id,account_id,date,description,amount_cents,currency,plaid_transaction_id,transfer_pair_id,needs_review)
     values ($1,$3,$4,'2026-12-20','Outgoing',-1200,'USD','paired-bank', $2,false),
       ($2,$3,$5,'2026-12-21','Private counterpart',1200,'USD','peer', $1,false)`, [root, peer, household, account, otherAccount]);
@@ -1148,11 +1161,7 @@ test('a paired removal waits for current owner approval and an exact repost rest
   assert.deepEqual(requested.allocations, []);
   assert.doesNotMatch(JSON.stringify(requested), /Private counterpart|2026-12-21/);
   assert.ok(!JSON.stringify(requested).includes(peer));
-  const partner = id(119);
-  await db.query('insert into auth.users (id,email) values ($1,$2)', [partner, 'paired-partner@example.test']);
-  await db.query('insert into household_members (household_id,user_id,role) values ($1,$2,$3)', [household, partner, 'member']);
-  await db.query('insert into profiles (id,household_id) values ($1,$2)', [partner, household]);
-  await db.exec(`create or replace function auth.uid() returns uuid language sql stable as $$ select '${partner}'::uuid $$;`);
+  await db.exec(`create or replace function auth.uid() returns uuid language sql stable as $$ select '${transferPartner}'::uuid $$;`);
   try {
     assert.deepEqual(await reviews(), []);
     await assert.rejects(approve(requested), /bank update is unavailable/i);
@@ -1199,8 +1208,8 @@ test('a paired removal waits for current owner approval and an exact repost rest
   // This fixture models an administrative ownership change between refreshes.
   await db.exec('create or replace function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;');
   try {
-    await db.query('update plaid_items set owner_user_id = $1 where id = $2', [partner, otherItem]);
-    await db.query('update accounts set owner_user_id = $1 where id = $2', [partner, otherAccount]);
+    await db.query('update plaid_items set owner_user_id = $1 where id = $2', [transferPartner, otherItem]);
+    await db.query('update accounts set owner_user_id = $1 where id = $2', [transferPartner, otherAccount]);
   } finally {
     await db.exec(`create or replace function auth.uid() returns uuid language sql stable as $$ select '${user}'::uuid $$;`);
   }
@@ -1209,7 +1218,7 @@ test('a paired removal waits for current owner approval and an exact repost rest
     [root, null, true], [peer, null, true],
   ]);
   assert.deepEqual((await reviews()).map((row) => row.state).sort(), ['applied', 'restored', 'restored']);
-}));
+}, { familyMember: { id: transferPartner, email: 'paired-partner@example.test' } }));
 
 test('paired removal sync distinguishes changed peers, replacements, corrections, and pending adoptions', () => withDatabase(async (db) => {
   await db.query('insert into profiles (id, household_id) values ($1,$2)', [user, household]);

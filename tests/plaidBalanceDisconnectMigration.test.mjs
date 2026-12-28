@@ -4,13 +4,15 @@ import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 
 const migrations = new URL('../supabase/migrations/', import.meta.url);
+const signupHold = '20261228085500_review_new_account_eligibility.sql';
+const familyHold = '20261228085600_hold_new_family_access.sql';
 const id = (n) => '81a60000-0000-4000-8000-' + String(n).padStart(12, '0');
 const [owner, member, household, item, otherItem, cash, card, archived, untouched, tx, tag] =
   Array.from({ length: 11 }, (_, index) => id(index + 1));
 const login = id(12);
 const rows = async (db, sql, args) => (await db.query(sql, args)).rows;
 
-async function scenario(run) {
+async function scenario(run, { beforeFamilyHold = false } = {}) {
   const db = new PGlite();
   try {
     await db.exec("create role anon; create role authenticated; create role service_role; create schema auth; grant usage on schema auth to authenticated; "
@@ -18,7 +20,8 @@ async function scenario(run) {
       + "create table auth.mfa_factors (user_id uuid not null,status text not null); "
       + "create table auth.sessions (id uuid primary key,user_id uuid not null,aal text); "
       + "create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;");
-    for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) {
+    const files = (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort();
+    for (const name of files.filter((file) => file < signupHold)) {
       let sql = await readFile(new URL(name, migrations), 'utf8');
       if (name === '20260727000100_initial_schema.sql') {
         sql = sql.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
@@ -29,6 +32,7 @@ async function scenario(run) {
 
     await db.exec('alter table auth.users disable trigger on_auth_user_created');
     await db.query("insert into auth.users (id,email) values ($1,'owner@example.test'),($2,'member@example.test')", [owner, member]);
+    await db.exec('alter table auth.users enable trigger on_auth_user_created');
     await db.query("insert into auth.sessions (id,user_id,aal) values ($1,$2,'aal1')", [login, owner]);
     await db.query("insert into households (id,name,timezone,plaid_environment) values ($1,'Home','Etc/GMT+12','sandbox')", [household]);
     await db.query('insert into profiles (id,household_id) values ($1,$3),($2,$3)', [owner, member, household]);
@@ -49,7 +53,15 @@ async function scenario(run) {
       + "values ($1,$2,$3,'synthetic-tx','2025-01-01','Original activity',-120)", [tx, household, cash]);
     await db.query("insert into tags (id,household_id,name) values ($1,$2,'Trips')", [tag, household]);
     await db.query('insert into transaction_tags (household_id,transaction_id,tag_id) values ($1,$2,$3)', [household, tx, tag]);
-    await run(db);
+    for (const name of files.filter((file) => file >= signupHold && (!beforeFamilyHold || file < familyHold))) {
+      await db.exec(await readFile(new URL(name, migrations), 'utf8'));
+    }
+    await run(db, async () => {
+      await db.exec('reset request.jwt.claim.sub');
+      for (const name of files.filter((file) => file >= familyHold)) {
+        await db.exec(await readFile(new URL(name, migrations), 'utf8'));
+      }
+    });
   } finally {
     await db.close();
   }
@@ -368,19 +380,25 @@ test('Production coverage retains live evidence and only reports recovery from c
   });
   await asAccountReader(db, owner, () => assert.rejects(
     rows(db, 'update plaid_items set cached_balance_incomplete=false where id=$1', [item]), /permission denied/));
-  const changeVisibility = (visibility) => asAccountReader(db, owner, async () => {
+  const changeVisibility = (visibility, accountId = cash) => asAccountReader(db, owner, async () => {
     const [review] = await rows(db,
       'select audience_key, visibility, updated_at::text from preview_family_account_visibility($1,$2::uuid[])',
-      [household, [cash]]);
+      [household, [accountId]]);
     await rows(db, 'select * from apply_family_account_visibility($1,$2,$3::jsonb)', [
       household, review.audience_key, JSON.stringify([{
-        account_id: cash, expected_visibility: review.visibility, expected_updated_at: review.updated_at, visibility,
+        account_id: accountId, expected_visibility: review.visibility, expected_updated_at: review.updated_at, visibility,
       }]),
     ]);
   });
-  await changeVisibility('private');
-  for (const rpc of readers) assert.deepEqual(await visible(member, rpc), []);
-  await changeVisibility('family');
+  await assert.rejects(changeVisibility('family', card), { code: '42501', message: /sharing is paused/i });
+  // Test removing the share, then roll back to the existing shared account for the remaining balance checks.
+  await db.exec('begin');
+  try {
+    await changeVisibility('private');
+    for (const rpc of readers) assert.deepEqual(await visible(member, rpc), []);
+  } finally {
+    await db.exec('rollback');
+  }
 
   await db.query("update plaid_items set status='login_required', error_code='ITEM_LOGIN_REQUIRED' where id=$1", [item]);
   assert.deepEqual(await visible(owner, readers[0]), [{ status: 'login_required', error_code: 'ITEM_LOGIN_REQUIRED' }]);
@@ -593,7 +611,7 @@ test('explicit archive detaches accounts and removes their chart contribution wh
   }
 }));
 
-test('initial Link receipt rejects unrelated household access and resumes one partial setup', () => scenario(async (db) => {
+test('initial Link receipt rejects unrelated household access and resumes one partial setup', () => scenario(async (db, upgrade) => {
   const digest = 'a'.repeat(64);
   await rows(db, "insert into auth.mfa_factors values ($1,'verified')", [owner]);
   const start = async (target = household, environment = 'sandbox', aal = 'aal2') =>
@@ -651,6 +669,8 @@ test('initial Link receipt rejects unrelated household access and resumes one pa
     [{ balance_currency: 'USD' }]);
   await db.query("select set_config('request.jwt.claim.sub', $1, false)", [owner]);
   await db.query("update accounts set visibility = 'family', current_balance_cents = 12500 where id = $1", [known.id]);
+  // The account was shared before the hold while its existing connection was still being set up.
+  await upgrade();
   // A repaired login may project a good Item before setup can import all accounts.
   await db.query("update plaid_items set status='good',error_code=null where id=$1", [attached.saved_item_id]);
   const pendingStatus = async (reader) => asAccountReader(db, reader, () => rows(db,
@@ -665,7 +685,7 @@ test('initial Link receipt rejects unrelated household access and resumes one pa
   assert.equal((await rows(db, 'select visibility from accounts where id = $1', [known.id]))[0].visibility, 'family');
   assert.equal((await rows(db, 'select count(*)::int as n from account_balances where account_id = $1', [known.id]))[0].n, 1);
   assert.equal((await finish([first])).accounts_imported, 0);
-}));
+}, { beforeFamilyHold: true }));
 
 test('complete setup clears only a current setup-specific coverage rejection', () => scenario(async (db) => {
   const setupCode = 'SETUP_ACCOUNTS_UNSUPPORTED';
