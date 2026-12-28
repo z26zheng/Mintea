@@ -134,7 +134,16 @@ in build configuration and keep invitation tokens out of it.
 
 ## Native provider sign-in
 
-Store and preview builds offer email and password by default. Set
+Store and preview builds offer email and password by default. For the held
+submission, leave both native provider switches below unset or `false` in the
+build and verification environments. The submission check also verifies the
+settings embedded in the signed package. Complete the
+[existing-account recovery rehearsal](#moving-an-existing-login-to-a-phone)
+on both signed platforms. Before approving a future public Google release,
+verify `support@mintea-ai.app` on the consent screen, the approved audience
+and returning access on the exact release builds.
+
+For a separate approved build, set
 `EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN=true` to enable Google on Android.
 For iOS builds outside the store profile, set
 `EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN=true` to enable Google and Apple

@@ -191,16 +191,43 @@ class StoreSubmissionTest(unittest.TestCase):
             with self.subTest(platform=platform):
                 self.calls.clear()
                 env = {
+                    "EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN": "false",
+                    "EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN": "false",
                     "EXPO_PUBLIC_MINTEA_NATIVE_PUSH": "false",
                     "MINTEA_NATIVE_SIMPLEFIN": "false",
                     "MINTEA_WALLET_PICKER": "0",
                     f"EXPO_PUBLIC_REVENUECAT_{billing_key}_KEY": "appl_fixture" if platform == "ios" else "goog_fixture",
                     "EXPO_PUBLIC_MINTEA_CONNECT": "true",
                 }
-                self.verify(platform, self.package(platform, extra={"nativeSimplefin": False}), env=env)
+                self.verify(platform, self.package(platform, extra={
+                    "nativeSignIn": {"androidGoogle": False, "iosGoogleAndApple": False},
+                    "nativeSimplefin": False,
+                }), env=env)
                 command, child, _ = self.calls[0]
                 self.assertEqual(command[1], "scripts/check-store-build.py")
                 self.assertEqual({key: child[key] for key in env}, env)
+
+    def test_held_submission_rejects_native_google_in_the_package_or_verification_settings(self):
+        for platform in ENTRIES:
+            for setting, variable in (
+                ("androidGoogle", "EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN"),
+                ("iosGoogleAndApple", "EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN"),
+            ):
+                enabled = {"nativeSignIn": {setting: True}}
+                for extra, env in (
+                    (enabled, {}),
+                    (enabled, {variable: "false"}),
+                    (enabled, {variable: "true"}),
+                    ({}, {variable: "true"}),
+                    ({}, {variable: "False"}),
+                    ({"nativeSignIn": {setting: "false"}}, {}),
+                    ({"nativeSignIn": {setting: 0}}, {}),
+                    ({"nativeSignIn": None}, {}),
+                ):
+                    with self.subTest(platform=platform, setting=setting, extra=extra, env=env):
+                        with self.assertRaisesRegex(ValueError, "requires Google sign-in off"):
+                            self.verify(platform, self.package(platform, extra=extra), env=env)
+        self.assertEqual(self.calls, [])
 
     def test_exact_project_and_file_for_both_platforms(self):
         for platform in ENTRIES:

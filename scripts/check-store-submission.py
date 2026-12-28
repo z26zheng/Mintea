@@ -65,6 +65,13 @@ def verify_eas_build(artifact, platform, project_id, build_id, revision):
 def check_held_store_features(extra, env):
     # The generic signed-package check follows the supplied settings. For this
     # submission, those settings must select the closed launch configuration.
+    native_sign_in = extra.get("nativeSignIn", {})
+    if (not isinstance(native_sign_in, dict)
+            or native_sign_in.get("androidGoogle", False) is not False
+            or native_sign_in.get("iosGoogleAndApple", False) is not False
+            or (env.get("EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN") or "false") != "false"
+            or (env.get("EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN") or "false") != "false"):
+        raise ValueError("The held store release requires Google sign-in off in the package and verification settings.")
     if "nativePushProjectId" in extra or (env.get("EXPO_PUBLIC_MINTEA_NATIVE_PUSH") or "false") != "false":
         raise ValueError("The held store release requires native push off in the package and verification settings.")
     if extra.get("nativeSimplefin", False) is not False or env.get("MINTEA_NATIVE_SIMPLEFIN", "false") != "false":
