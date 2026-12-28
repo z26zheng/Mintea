@@ -71,6 +71,14 @@ test('quiet hours require a current login and preserve an earlier unsubscribe ev
     await assert.rejects(save(null, null), { code: '40001' });
     const expected = Object.fromEntries(['budget','connection-health','family-membership','weekly-review']
       .map(kind => [kind, ['22:00:00','07:00:00','Etc/GMT+12']]));
+    // Old installations may have no expiry column. A time-boxed Auth
+    // session must stop working even if its row has not been cleaned up.
+    await db.exec('alter table auth.sessions add column not_after timestamptz');
+    await db.query("update auth.sessions set not_after = now() - interval '1 minute' where id = $1", [session]);
+    await assert.rejects(save(null, null, expected), { code: '42501' });
+    assert.deepEqual(await settings(), saved);
+    await db.query("update auth.sessions set not_after = now() + interval '1 hour' where id = $1", [session]);
+    await save('22:00', '07:00', expected);
     await db.query('delete from auth.sessions where id = $1', [session]);
     await assert.rejects(save(null, null, expected), { code: '42501' });
     assert.deepEqual(await settings(), saved);

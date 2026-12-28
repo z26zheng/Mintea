@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
+import { dispatchAccessNotices } from '../supabase/functions/notification-dispatch/access.ts';
 import { dispatchRecipient } from '../supabase/functions/notification-dispatch/delivery.ts';
 
 const enabled = process.env.MINTEA_LOCAL_LEDGER_QA === '1';
@@ -170,11 +171,83 @@ const fixtureSql = `
     public.fixture_alert_push_status(uuid,uuid,uuid) to service_role;
 `;
 
+function mailFixture(service, reader, householdId) {
+  const seed = async () => data(await service.from('notifications').insert({
+    household_id: householdId, recipient_user_id: reader.id, notification_key: 'fixture:' + randomUUID(),
+    notification_class: 'event', notification_kind: 'family-membership', severity: 'info', icon: 'people',
+    title: 'Fixture', message: 'Fixture', action_label: 'Open', href: '/family',
+  }).select('id,notification_key').single());
+  const provider = [];
+  const config = { deliveryMode: 'send', from: 'Mintea <alerts@example.test>', apiKey: 'local-only' };
+  const admin = {
+    from: service.from.bind(service), rpc: service.rpc.bind(service),
+    auth: { admin: { async getUserById(id) {
+      assert.equal(id, reader.id);
+      return { data: { user: { id, email: reader.email, email_confirmed_at: new Date().toISOString() } }, error: null };
+    } } },
+  };
+  const options = {
+    env: name => ({ MINTEA_APP_URL: 'https://app.example.com', SUPABASE_URL: 'https://project.example.com',
+      MINTEA_ALERT_UNSUBSCRIBE_SECRET: 'ab'.repeat(32) })[name],
+    fetcher: async (_url, init) => {
+      const id = randomUUID();
+      provider.push({ ...JSON.parse(init.body), providerId: id });
+      return Response.json({ id });
+    },
+  };
+  const check = () => dispatchRecipient({ admin, userId: reader.id, householdId }, config, options);
+  return { seed, provider, check, access: () => dispatchAccessNotices(admin, config, options) };
+}
+
+test('quiet hours allow essential Family mail and never replay a handled alert or a previous opt-in', local, async ({ signal }) => {
+  await withLedgerFixture(async ({ client, readers: { owner, member }, service }) => {
+    const api = client(member);
+    const scope = await readerScope(service, member);
+    scope.timeZone = data(await service.rpc('fixture_alert_window_zone', {
+      p_household: scope.householdId, p_before_midnight: true,
+    }));
+    const optIn = enabled => api.from('notification_preferences').upsert({
+      user_id: member.id, notification_kind: 'family-membership', email_enabled: enabled, in_app_enabled: true,
+    }).then(data);
+    await optIn(true);
+    await alertClient.setAlertQuietHours(api, { ...scope, start: '22:00', end: '07:00', expected: {} }, signal);
+    const { seed, provider, check, access } = mailFixture(service, member, scope.householdId);
+    const retired = await seed();
+    assert.equal((await check()).attempted, 0);
+    await optIn(false);
+    await optIn(true);
+    const read = await seed(), dismissed = await seed();
+    assert.equal((await check()).attempted, 0);
+    assert.equal(provider.length, 0);
+
+    data(await client(owner).rpc('update_family_member_role', { p_user_id: member.id, p_role: 'owner' }));
+    assert.equal((await access()).sent, 1);
+    assert.equal((await access()).attempted, 0);
+    assert.deepEqual(provider.map(message => [message.to, message.subject, message.headers]),
+      [[member.email, 'Mintea security notice', undefined]]);
+
+    const now = new Date().toISOString();
+    for (const [notice, state] of [[read, { read_at: now }], [dismissed, { dismissed_at: now }]]) {
+      data(await api.from('notification_states').insert({ user_id: member.id, household_id: scope.householdId,
+        notification_key: notice.notification_key, ...state }));
+    }
+    await alertClient.setAlertQuietHours(api, { ...scope, start: null, end: null,
+      expected: await snapshot(api, member.id, signal) }, signal);
+    const ids = [retired.id, read.id, dismissed.id];
+    data(await service.from('notification_deliveries').update({ available_at: new Date(0).toISOString() }).in('notification_id', ids));
+    assert.equal((await check()).sent, 0);
+    const outcomes = data(await service.from('notification_deliveries').select('status').in('notification_id', ids));
+    assert.deepEqual(outcomes.map(row => row.status), ['suppressed', 'suppressed', 'suppressed']);
+    assert.equal(provider.length, 1);
+    await seed();
+    assert.equal((await check()).sent, 1, 'the essential message did not spend the optional allowance');
+    assert.equal(provider.length, 2);
+    assert.equal(provider[1].headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
+  }, signal, { serviceAccess: true, fixtureSql });
+});
+
 test('saved overnight hours defer email and supported push without spending an email attempt', local, async ({ signal }) => {
   await withLedgerFixture(async ({ client, readers: { owner, outsider }, service }) => {
-    const config = { deliveryMode: 'send', from: 'Mintea <alerts@example.test>', apiKey: 'local-only' };
-    const env = (name) => ({ MINTEA_APP_URL: 'https://app.example.com', SUPABASE_URL: 'https://project.example.com',
-      MINTEA_ALERT_UNSUBSCRIBE_SECRET: 'ab'.repeat(32) })[name];
     for (const [reader, beforeMidnight] of [[owner, true], [outsider, false]]) {
       const scope = await readerScope(service, reader);
       scope.timeZone = data(await service.rpc('fixture_alert_window_zone', {
@@ -185,51 +258,33 @@ test('saved overnight hours defer email and supported push without spending an e
         user_id: reader.id, notification_kind: 'family-membership', email_enabled: true, in_app_enabled: true,
       }));
       await alertClient.setAlertQuietHours(api, { ...scope, start: '22:00', end: '06:00', expected: {} }, signal);
-      const notice = data(await service.from('notifications').insert({
-        household_id: scope.householdId, recipient_user_id: reader.id, notification_key: 'fixture:' + randomUUID(),
-        notification_class: 'event', notification_kind: 'family-membership', severity: 'info', icon: 'people',
-        title: 'Fixture', message: 'Fixture', action_label: 'Open', href: '/family',
-      }).select('id').single());
+      const { seed, provider, check } = mailFixture(service, reader, scope.householdId);
+      const notice = await seed();
       const delivery = () => service.from('notification_deliveries').select('id,status,attempts,last_error,available_at,provider_id')
         .eq('notification_id', notice.id).single().then(data);
       const push = () => service.rpc('fixture_alert_push_status', {
         p_notice: notice.id, p_recipient: reader.id, p_household: scope.householdId,
       }).then(data);
 
-      const id = randomUUID();
-      const requests = [];
-      const admin = {
-        from: service.from.bind(service), rpc: service.rpc.bind(service),
-        auth: { admin: { async getUserById(userId) {
-          return { data: { user: { id: reader.id, email: userId === reader.id ? reader.email : null,
-            email_confirmed_at: new Date().toISOString() } }, error: null };
-        } } },
-      };
-      const dispatch = () => dispatchRecipient({ admin, userId: reader.id, householdId: scope.householdId }, config, {
-        env, fetcher: async (_url, init) => {
-          requests.push(JSON.parse(init.body));
-          return Response.json({ id });
-        },
-      });
       assert.equal(await push(), 'quiet');
-      assert.deepEqual(await dispatch(), { attempted: 0, sent: 0, suppressed: 0, failed: 0 });
+      assert.deepEqual(await check(), { attempted: 0, sent: 0, suppressed: 0, failed: 0 });
       const delayed = await delivery();
       assert.equal(delayed.status, 'pending');
       assert.equal(delayed.attempts, 0);
       assert.equal(delayed.last_error, 'Held for quiet hours');
       assert.ok(Date.parse(delayed.available_at) > Date.now());
-      assert.deepEqual(requests, []);
+      assert.deepEqual(provider, []);
 
       await alertClient.setAlertQuietHours(api, { ...scope, start: null, end: null,
         expected: await snapshot(api, reader.id, signal) }, signal);
       assert.equal(await push(), 'ready');
       data(await service.from('notification_deliveries').update({ available_at: new Date(0).toISOString() }).eq('id', delayed.id));
-      assert.deepEqual(await dispatch(), { attempted: 1, sent: 1, suppressed: 0, failed: 0 });
+      assert.deepEqual(await check(), { attempted: 1, sent: 1, suppressed: 0, failed: 0 });
       const sent = await delivery();
       assert.equal(sent.attempts, 1);
-      assert.equal(sent.provider_id, id);
-      assert.equal(requests.length, 1);
-      assert.equal(requests[0].to, reader.email);
+      assert.equal(provider.length, 1);
+      assert.equal(sent.provider_id, provider[0].providerId);
+      assert.equal(provider[0].to, reader.email);
     }
   }, signal, { serviceAccess: true, fixtureSql });
 });

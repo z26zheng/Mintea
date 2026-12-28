@@ -192,16 +192,18 @@ function deliveryScreen() {
   let focused = true;
   let timeZone = 'America/New_York';
   let profileZone = timeZone;
+  let profileRefreshing = false;
+  let readStatus = 'success';
   let rows = fixtures.filter((row) => row.user_id === userId);
   const writes = [];
   const refreshes = [];
   const retries = [];
   const queryClient = {
     getQueryState: (key) => ({
-      status: 'success', fetchStatus: 'idle',
+      status: key === queryKeys.profile ? 'success' : readStatus, fetchStatus: 'idle',
       data: key === queryKeys.profile ? { id: userId, household_id: householdId, timezone: profileZone } : rows,
     }),
-    invalidateQueries: ({ queryKey }) => { refreshes.push(queryKey); return Promise.resolve(); },
+    invalidateQueries: ({ queryKey, exact }) => { refreshes.push(exact ? queryKey : ['all', ...queryKey]); return Promise.resolve(); },
     setQueryData: (_key, update) => { rows = update(rows); },
   };
   function write(change, signal) {
@@ -247,8 +249,11 @@ function deliveryScreen() {
     setFocused(value) { focused = value; },
     reportTimeZone(value) { timeZone = value; profileZone = value; },
     changeProfileZone(value) { profileZone = value; },
+    refreshProfile(value) { profileRefreshing = value; },
     savedRows: () => rows,
     replaceRows(next) { rows = next; },
+    confirmBulkOff() { rows = rows.map(row => ({ ...row, email_enabled: false })); },
+    failReadback() { readStatus = 'error'; },
     applyQuietHours({ start, end, timeZone: savedZone }) {
       const topics = alerts.OPTIONAL_ALERT_EMAIL_KINDS;
       rows = rows.filter(({ notification_kind }) => !topics.includes(notification_kind)).concat(topics.map((kind) => {
@@ -267,7 +272,7 @@ function deliveryScreen() {
       request.resolve({ isSuccess: result === 'success', fetchStatus: 'idle', data: replacement });
     },
     render() {
-      const root = AlertPreferences({ userId, householdId, timeZone }).props.children[0];
+      const root = AlertPreferences({ userId, householdId, timeZone, profileRefreshing }).props.children[0];
       return ui.render(root.type, root.props);
     },
   };
@@ -299,6 +304,7 @@ test('alert email settings show four opt-ins, their shared cadence and independe
   all.onPress();
   all.onPress();
   assert.deepEqual(screen.writes.map(({ change }) => change), [{ reader: 'first', off: true }]);
+  screen.confirmBulkOff();
   screen.writes[0].resolve();
   await settle();
   const saved = screen.render();
@@ -307,11 +313,53 @@ test('alert email settings show four opt-ins, their shared cadence and independe
   assert.equal(find(saved, 'Switch', 'Weekly review reminder in app').value, false);
   assert.equal(find(saved, 'Switch', 'Shared account updates in app').value, true);
   assert.equal(find(saved, 'Button', bulkEmailLabel).disabled, true);
-  assert.deepEqual(screen.refreshes, [queryKeys.notifications]);
+  assert.deepEqual(screen.refreshes, [['notifications', 'preferences', 'first']]);
   find(saved, 'Switch', 'Shared account updates in app').onValueChange(false);
   assert.deepEqual(screen.writes[1].change, { reader: 'first', kind: 'family-sharing', change: { in_app_enabled: false } });
   screen.writes[1].resolve();
   await settle();
+  assert.deepEqual(screen.refreshes.slice(1), [['notifications', 'preferences', 'first'], queryKeys.notifications]);
+});
+
+test('email and quiet hours saves read only the signed-in reader’s delivery preferences', async () => {
+  const screen = deliveryScreen();
+  const key = [...queryKeys.notifications, 'preferences', 'first'];
+  find(screen.render(), 'Switch', 'Weekly review reminder by email').onValueChange(false);
+  screen.writes[0].resolve();
+  await settle();
+  assert.deepEqual(screen.refreshes, [key]);
+  find(screen.render(), 'Button', 'Set quiet hours').onPress();
+  find(screen.render(), 'Button', 'Save quiet hours').onPress();
+  screen.applyQuietHours(screen.writes[1].change);
+  screen.writes[1].reject(new Error('Lost reply'));
+  await settle();
+  assert.deepEqual(screen.refreshes, [key, key]);
+  assert.match(copy(screen.render()), /Quiet hours saved/);
+});
+
+test('a late opt-out response cannot overwrite a newer choice or claim success after failed readback', async () => {
+  for (const failed of [true, false]) {
+    const screen = deliveryScreen();
+    find(screen.render(), 'Button', bulkEmailLabel).onPress();
+    screen.confirmBulkOff();
+    const newer = screen.savedRows().map(row => ({ ...row, email_enabled: row.notification_kind === 'budget' }));
+    screen.replaceRows(newer);
+    if (failed) screen.failReadback();
+    screen.writes[0].resolve();
+    await settle();
+    assert.deepEqual(screen.savedRows(), newer);
+    const view = screen.render();
+    assert.doesNotMatch(copy(view), /Optional alert emails are off/);
+    assert.equal(find(view, 'Switch', 'Budget updates by email').value, true);
+    assert.match(view.find(({ type }) => type === 'ErrorNotice').props.message, /Could not confirm/);
+  }
+  const screen = deliveryScreen();
+  find(screen.render(), 'Button', bulkEmailLabel).onPress();
+  screen.confirmBulkOff();
+  screen.failReadback();
+  screen.writes[0].resolve();
+  await settle();
+  assert.doesNotMatch(copy(screen.render()), /Optional alert emails are off/);
 });
 
 test('a successful retry clears the warning and confirms a lost bulk opt-out response from saved settings', async () => {
@@ -361,7 +409,7 @@ test('a changed reader retires old preference actions and an unconfirmed write a
   const failed = screen.render();
   assert.equal(find(failed, 'Switch', 'Family membership by email').value, true);
   assert.match(failed.find(({ type }) => type === 'ErrorNotice').props.message, /Could not confirm the change/);
-  assert.deepEqual(screen.refreshes, [queryKeys.notifications]);
+  assert.deepEqual(screen.refreshes, [['notifications', 'preferences', 'second']]);
 });
 
 test('a stale retry cannot clear a warning in another reader, household, session or mounted view', async () => {
@@ -441,6 +489,32 @@ test('quiet hours start off, save an explicit overnight window, and keep its sav
   assert.match(copy(view()), /Quiet hours are off/);
 });
 
+test('another tab can retire a saved or cleared schedule confirmation without leaving the editor disabled', async () => {
+  const screen = deliveryScreen();
+  find(screen.render(), 'Button', 'Set quiet hours').onPress();
+  screen.refreshProfile(true);
+  assert.equal(find(screen.render(), 'Button', 'Save quiet hours').disabled, true);
+  screen.refreshProfile(false);
+  assert.equal(find(screen.render(), 'Button', 'Save quiet hours').disabled, false);
+  find(screen.render(), 'Button', 'Save quiet hours').onPress();
+  const change = screen.writes[0].change;
+  screen.applyQuietHours(change);
+  screen.writes[0].resolve();
+  await settle();
+  assert.match(copy(screen.render()), /Quiet hours saved/);
+  screen.applyQuietHours({ ...change, start: null, end: null });
+  assert.doesNotMatch(copy(screen.render()), /Quiet hours saved/);
+  screen.applyQuietHours({ ...change, start: '23:45' });
+  find(screen.render(), 'Button', 'Turn off quiet hours').onPress();
+  screen.applyQuietHours(screen.writes[1].change);
+  screen.writes[1].resolve();
+  await settle();
+  assert.match(copy(screen.render()), /Quiet hours are off/);
+  screen.applyQuietHours(change);
+  assert.doesNotMatch(copy(screen.render()), /Quiet hours are off/);
+  assert.equal(find(screen.render(), 'Button', 'Edit quiet hours').disabled, false);
+});
+
 test('mixed and invalid quiet hours are shown honestly, and a stale draft cannot replace newer saved windows', () => {
   const screen = deliveryScreen();
   const apply = (kind, fields) => screen.replaceRows(screen.savedRows().map((row) =>
@@ -486,6 +560,7 @@ test('unconfirmed quiet hours can be checked without disabling a verified bulk e
   assert.equal(find(pending, 'Button', bulkEmailLabel).disabled, false);
   find(pending, 'Button', bulkEmailLabel).onPress();
   assert.deepEqual(screen.writes[1].change, { reader: 'first', off: true });
+  screen.confirmBulkOff();
   screen.writes[1].resolve();
   await settle();
   assert.match(copy(screen.render()), /Optional alert emails are off/);
@@ -493,6 +568,7 @@ test('unconfirmed quiet hours can be checked without disabling a verified bulk e
   retry();
   retry();
   assert.equal(screen.retries.length, 1);
+  assert.deepEqual(screen.refreshes.at(-1), queryKeys.profile);
   screen.settleRetry(0, 'success');
   await settle();
   assert.match(copy(screen.render()), /Review your saved quiet hours/);
@@ -532,6 +608,8 @@ test('notification links select Preferences with only the known query and preser
   const reader = { id: 'first', household_id: 'home', timezone: 'America/New_York' };
   const sessionScope = {};
   let params = { pane: 'preferences' };
+  const inboxReads = [];
+  let refreshing = false;
   const { default: Notifications } = load(routeCode, {
     react: ui.react, 'react/jsx-runtime': runtime, 'react-native': named('Text', 'View'),
     'expo-router': {
@@ -539,11 +617,11 @@ test('notification links select Preferences with only the known query and preser
       useFocusEffect() {}, useLocalSearchParams: () => params,
     },
     '@tanstack/react-query': {
-      useQueryClient: () => ({}), useQuery: () => ({ data: reader, isSuccess: true }), useMutation: () => ({}),
+      useQueryClient: () => ({}), useQuery: () => ({ data: reader, isSuccess: true, isFetching: refreshing }), useMutation: () => ({}),
     },
     '@mintea/core': {
       queryKeys, buildAlertInbox: () => [], countUnreadNotifications: () => 0, toIsoDateInTimeZone() {},
-      notificationsQuery: () => ({}), profileQuery: () => ({}),
+      notificationsQuery: (_client, enabled = true) => { inboxReads.push(enabled); return {}; }, profileQuery: () => ({}),
     },
     '../../lib/auth': { useAuth: () => ({ session: { user: reader }, sessionScope }) },
     '../../lib/useEvidenceFocus': { useEvidenceFocus: () => ({}) },
@@ -553,14 +631,21 @@ test('notification links select Preferences with only the known query and preser
   const link = ui.render(Notifications);
   const pane = link.find(({ type }) => type === 'SegmentedControl').props;
   assert.equal(pane.value, 'preferences');
+  assert.deepEqual(inboxReads, [false]);
   assert.equal(link.find(({ type }) => type === 'AlertPreferences').props.userId, 'first');
   assert.equal(link.find(({ type }) => type === 'AlertPreferences').props.timeZone, 'America/New_York');
   pane.onChange('inbox');
   assert.equal(ui.render(Notifications).find(({ type }) => type === 'SegmentedControl').props.value, 'inbox');
+  assert.deepEqual(inboxReads, [false, true]);
   params = { pane: ['preferences', 'inbox'] };
   assert.equal(ui.render(Notifications).some(({ type }) => type === 'AlertPreferences'), false);
   params = { pane: 'preferences', previous: undefined };
-  assert.equal(ui.render(Notifications).some(({ type }) => type === 'AlertPreferences'), true);
+  for (const state of [true, false]) {
+    refreshing = state;
+    const preferences = ui.render(Notifications).find(({ type }) => type === 'AlertPreferences').props;
+    assert.equal(preferences.profileRefreshing, state);
+    assert.equal(preferences.timeZone, reader.timezone);
+  }
   params = { pane: 'preferences', previous: '' };
   assert.equal(ui.render(Notifications).some(({ type }) => type === 'AlertPreferences'), false);
   params = { pane: 'preferences', accountId: 'private' };

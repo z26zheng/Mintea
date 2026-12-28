@@ -73,13 +73,13 @@ export default function Notifications() {
   const router = useRouter();
   const navigation = useNavigation();
   const queryClient = useQueryClient();
-  const notifications = useQuery(notificationsQuery(client));
   const profile = useQuery(profileQuery(client));
   const userId = session?.user.id;
   const householdId = profile.data?.id === userId ? profile.data?.household_id : undefined;
   const params = useLocalSearchParams<{ pane?: string | string[] }>();
   const knownParams = Object.entries(params).every(([name, value]) => name === 'pane' || value === undefined);
   const pane: AlertPane = knownParams && params.pane === 'preferences' ? 'preferences' : 'inbox';
+  const notifications = useQuery(notificationsQuery(client, pane === 'inbox'));
   const [checkingVisibility, setCheckingVisibility] = useState(true);
   const inboxScope = useMemo(() => ({ pending: new Set<string>() }), [userId, householdId, sessionScope]);
   const focusScope = useMemo(() => ({ inboxScope, pane }), [inboxScope, pane]);
@@ -121,6 +121,9 @@ export default function Notifications() {
   });
 
   useFocusEffect(useCallback(() => {
+    // A direct preference link should not generate or poll the inbox.
+    // The sidebar owns its badge. Recheck visibility on return to Inbox.
+    if (pane !== 'inbox') return;
     let active = true;
     let generation = 0;
     const verify = () => {
@@ -144,7 +147,7 @@ export default function Notifications() {
       subscription.remove();
       setCheckingVisibility(true);
     };
-  }, [inboxScope, queryClient]));
+  }, [inboxScope, pane, queryClient]));
   const [actionError, setActionError] = useState<{ scope: object; message: string }>();
   const [pending, setPending] = useState<{ scope: object; keys: ReadonlySet<string> }>();
   const accountScope = userId && householdId ? { userId, householdId } : null;
@@ -294,7 +297,7 @@ export default function Notifications() {
         {pane === 'preferences' ? (
           profileUnavailable ? <ErrorNotice message="Could not load your alert preferences." onRetry={() => { void profile.refetch(); }} /> :
             userId && householdId ? <AlertPreferences key={`${userId}:${householdId}`} userId={userId} householdId={householdId}
-              timeZone={profile.isSuccess && !profile.isPlaceholderData ? timeZone : undefined} /> :
+              timeZone={profile.isSuccess && !profile.isPlaceholderData ? timeZone : undefined} profileRefreshing={profile.isFetching} /> :
               <Loading label="Loading preferences…" />
         ) : (
           <>
