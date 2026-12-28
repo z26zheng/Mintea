@@ -1,23 +1,34 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import test from 'node:test';
+import { pathToFileURL } from 'node:url';
+import test, { after } from 'node:test';
 import vercel from '../vercel.json' with { type: 'json' };
 import project from '../scripts/production-supabase.json' with { type: 'json' };
-import { packageCloudflarePages } from '../scripts/package-cloudflare-pages.mjs';
-import { packageNetlify } from '../scripts/package-netlify.mjs';
 import { writeIosAssociation } from '../scripts/plaid-ios-association.mjs';
+import { copyPublicVerifier } from './publicIdentityFixture.mjs';
 
 const site = 'https://mintea-ai.app';
+const publisher = 'Mintea Hosting Fixture';
+const support = 'hosting-fixture@example.test';
 const env = {
   GITHUB_SHA: 'a'.repeat(40), EXPO_PUBLIC_MINTEA_SITE_URL: site,
+  EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: publisher, EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: support,
   EXPO_PUBLIC_SUPABASE_URL: `https://${project.projectRef}.supabase.co`,
   EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fake_fixture_key',
 };
+const verifierRoot = mkdtempSync(join(tmpdir(), 'mintea-static-hosting-verifier-'));
+after(() => rmSync(verifierRoot, { recursive: true, force: true }));
+copyPublicVerifier(verifierRoot, env);
+for (const name of ['static-hosting.mjs', 'package-cloudflare-pages.mjs', 'package-netlify.mjs']) {
+  copyFileSync(new URL('../scripts/' + name, import.meta.url), join(verifierRoot, 'scripts', name));
+}
+const netlifyScript = realpathSync(join(verifierRoot, 'scripts/package-netlify.mjs'));
+const { packageCloudflarePages } = await import(pathToFileURL(join(verifierRoot, 'scripts/package-cloudflare-pages.mjs')).href);
+const { packageNetlify } = await import(pathToFileURL(netlifyScript).href);
 const entry = '/_expo/static/js/web/entry.js';
 const css = '/_expo/static/css/entry.css';
 const appRoutes = ['/accounts', '/security/delete-account', '/verify-mfa', '/sign-in', '/family/accept', '/link/ios',
@@ -47,7 +58,7 @@ function fixture(t, { entryPath = entry, deletionLink = true } = {}) {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, contents);
   }
-  const script = `console.log(${JSON.stringify(env.EXPO_PUBLIC_SUPABASE_URL)}, ${JSON.stringify(env.EXPO_PUBLIC_SUPABASE_ANON_KEY)}, "${site}", "mintea-personal-site-v1");`;
+  const script = `console.log(${JSON.stringify(Object.values(env))}, "mintea-publisher-site-v1");`;
   const signature = createHash('sha256').update(script).digest('base64');
   const html = (heading = '', fallback = '') => `<!doctype html><html><head>${heading}<link rel="stylesheet" href="${css}"></head><body>
     ${fallback}<div id="root"></div><script data-mintea-revision="${env.GITHUB_SHA}" integrity="sha256-${signature}" src="${entryPath}"></script></body></html>`;
@@ -62,8 +73,12 @@ function fixture(t, { entryPath = entry, deletionLink = true } = {}) {
       `<meta property="og:site_name" content="Mintea"><meta property="og:title" content="${title}"><meta name="twitter:title" content="${title}">`;
     const resource = name === 'home' ? '' : ` data-mintea-resource="${name}"`;
     const link = deletionLink && name === 'delete-account' ? '<a href="/security/delete-account">Review account deletion</a>' : '';
+    const byline = name === 'home'
+      ? `<section id="about"><p data-mintea-publisher-contact>Mintea is operated by ${publisher}.</p>`
+      : `<section data-mintea-publisher-contact><p>Published by ${publisher}</p>`;
+    const contact = `${byline}<a href="mailto:${support}">${support}</a></section>`;
     write(`/static/resources/${name}.html`, html(heading,
-      `<noscript><main class="mintea-resource"${resource}><h1>${title}</h1>${link}</main></noscript>`));
+      `<noscript><main class="mintea-resource"${resource}><h1>${title}</h1>${contact}${link}</main></noscript>`));
   }
   for (const image of ['glass-mint-v1.webp', 'tea-still-v1.webp']) {
     const path = `/static/landing/${image}`;
@@ -102,6 +117,7 @@ test('the Pages package preserves the public documents, Expo assets, and private
     assert.ok(body.includes(`<title>${title}</title>`));
     assert.ok(body.includes(`<link rel="canonical" href="${site + path}">`));
     if (name === 'delete-account') assert.ok(body.includes('href="/security/delete-account"'));
+    if (name === 'help') assert.ok(body.includes(`href="mailto:${support}"`));
     assert.deepEqual(body, readFileSync(join(source, file)));
   }
   const legacy = serve('/?code=fixture&error=access_denied');
@@ -124,8 +140,7 @@ test('the Netlify command produces internal rewrites, asset shadowing, and a pri
   const { source, output } = fixture(t);
   const appEnv = { ...env, MINTEA_PLAID_IOS_TEAM_ID: 'ABCDEFGHIJ' };
   await writeIosAssociation(source, appEnv);
-  const script = fileURLToPath(new URL('../scripts/package-netlify.mjs', import.meta.url));
-  const result = spawnSync(process.execPath, [script, source, output], { env: appEnv, encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [netlifyScript, source, output], { env: appEnv, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, new RegExp(`Verified the offline Netlify package for revision ${env.GITHUB_SHA}`));
   assert.equal(readFileSync(join(output, '_headers'), 'utf8'), headersWithAssociation);
@@ -243,6 +258,7 @@ test('requires the pinned client and revision, preserves existing output, and re
   for (const packageExport of [packageCloudflarePages, packageNetlify]) {
     assert.throws(() => packageExport(source, output, { ...env, EXPO_PUBLIC_MINTEA_SITE_URL: 'https://wrong.example.com' }), /canonical/);
     assert.throws(() => packageExport(source, output, { ...env, EXPO_PUBLIC_SUPABASE_URL: 'https://wrong.example.com' }), /production client URL/);
+    assert.throws(() => packageExport(source, output, { ...env, EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: '' }), /valid public publisher name and support email/);
     assert.throws(() => packageExport(source, output, { ...env, GITHUB_SHA: 'b'.repeat(40) }), /approved revision/);
     assert.equal(existsSync(output), false);
     assert.throws(() => packageExport(source, join(source, 'publish'), env), /outside the source/);
@@ -265,7 +281,7 @@ test('requires root-relative entries, internal navigation, and a link into the d
   for (const packageExport of [packageCloudflarePages, packageNetlify]) {
     assert.throws(() => packageExport(relative.source, relative.output, env), /root-relative paths/);
     assert.equal(existsSync(relative.output), false);
-    assert.throws(() => packageExport(withoutReview.source, withoutReview.output, env), /signed-in review/);
+    assert.throws(() => packageExport(withoutReview.source, withoutReview.output, env), /browser deletion review/);
     assert.equal(existsSync(withoutReview.output), false);
     assert.throws(() => packageExport(refresh.source, refresh.output, env), /preserve the requested browser address/);
     assert.equal(existsSync(refresh.output), false);

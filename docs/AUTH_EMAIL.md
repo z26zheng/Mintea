@@ -139,7 +139,8 @@ separate rehearsal below.
 
 Before sending customer mail or opening Free signup, verify the site
 even if neither mobile app is ready. Every security notice links to
-`/help`. The personal site may omit public contact details. Use the
+`/help`. The canonical Mintea site requires a verified contact even before
+store enrollment. Rehearse the [signed-out links](PUBLIC_PRIVACY_RELEASE_CHECKS.md), then use the
 [approved publisher, support address and public settings](STORE_SUBMISSION.md#public-urls)
 for this check against the exact deployed web and backend revision.
 

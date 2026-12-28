@@ -152,12 +152,12 @@ function checkProductionWebsite(env, runner) {
   if (env.MINTEA_STORE_BUILD && !['0', '1'].includes(env.MINTEA_STORE_BUILD)) {
     throw new Error('Use 1 for MINTEA_STORE_BUILD on a store release, or 0 for a personal site.');
   }
-  const publisher = env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME;
-  const email = env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL;
-  // A private project can use the public hostname before store enrollment.
-  if (!publisher && !email) {
-    console.log('Personal site only. Store distribution requires verified publisher and support details.');
-    return;
+  // Account security mail sends signed-out readers to Help on this site.
+  if (!validatePublicSupportContact({
+    publisherName: env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME,
+    email: env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL,
+  })) {
+    throw new Error('The canonical Mintea site requires a valid public publisher name and support email. Set EXPO_PUBLIC_MINTEA_PUBLISHER_NAME and EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL.');
   }
   return checkReleaseIdentity(env);
 }
