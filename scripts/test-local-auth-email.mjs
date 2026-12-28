@@ -30,6 +30,7 @@ const native = ['confirmation', 'recovery', 'recovery', 'password_changed_notifi
 const expected = {
   RESET: [['recovery', 'password_changed_notification'], ['recovery', 'password_changed_notification'], ['recovery', 'recovery']],
   CONFIRM_RESEND: [['confirmation', 'confirmation']],
+  THROTTLE: [['confirmation', 'recovery']],
   MFA: [['confirmation', 'mfa_factor_unenrolled_notification', 'mfa_factor_enrolled_notification', 'mfa_factor_unenrolled_notification']],
   INVITATION: [['invite', 'recovery', 'password_changed_notification']],
   EMAIL_CHANGE: Array.from({ length: 2 }, () => [
@@ -116,6 +117,7 @@ function mailEnvironment({ mode, origin, templates }, port) {
     GOTRUE_URI_ALLOW_LIST: paths.flatMap(path => [origin + '/' + path, 'mintea://' + path]).join(','),
   };
   if (mode === 'EXPIRY') mail.GOTRUE_MAILER_OTP_EXP = '2';
+  if (mode === 'THROTTLE') mail.GOTRUE_SMTP_MAX_FREQUENCY = '60s';
   if (mode === 'IDENTITY') Object.assign(mail, {
     GOTRUE_EXTERNAL_GITLAB_ENABLED: 'true', GOTRUE_EXTERNAL_GITLAB_CLIENT_ID: 'local-fixture',
     GOTRUE_EXTERNAL_GITLAB_SECRET: randomUUID(), GOTRUE_EXTERNAL_GITLAB_URL: origin,
@@ -232,7 +234,8 @@ async function runScenario(fixture, edge, signal) {
 
 async function rehearse(mode, executable, stop, withLedgerFixture, setStage) {
   setStage('fixture setup');
-  const signal = AbortSignal.any([stop, AbortSignal.timeout(150_000)]);
+  // Both native clients wait out the real one-minute recovery interval.
+  const signal = AbortSignal.any([stop, AbortSignal.timeout(mode === 'NATIVE' ? 270_000 : 150_000)]);
   const fixture = { mode, templates: await authEmailTemplatePatch(canonicalMinteaOrigin),
     help: canonicalMinteaOrigin + '/help', capturePath: '/capture/' + randomUUID() };
   const gateway = authGateway(fixture, signal);

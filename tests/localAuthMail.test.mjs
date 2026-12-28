@@ -40,6 +40,16 @@ test('local Auth mail requires a single matching inbox, rendered template and on
   assert.throws(() => message({}, 'other@example.test'));
 });
 
+test('an email change includes the exact support link after its one protected action', () => {
+  const action = raw.replace('type=signup', 'type=email_change') + '&redirect_to=' + encodeURIComponent(origin + '/auth/email-change');
+  const check = links => checkMail({ ...confirmation, subject: templates.mailer_subjects_email_change, links }, recipient, options);
+  assert.deepEqual(check([wrap(action), help]), { to: recipient, kind: 'email_change', link: action });
+  for (const links of [[wrap(action)], [help, wrap(action)], [wrap(action), help + '?extra'], [wrap(action), help, help],
+    [wrap(link), help], [wrap(action), wrap(action)], [wrap(action), 'https://example.test/help']]) {
+    assert.throws(() => check(links), { message: 'Unexpected Auth email content or recipient.' });
+  }
+});
+
 test('a security notice may link only to the reviewed support page', () => {
   const notice = { ...confirmation, subject: templates.mailer_subjects_password_changed_notification, links: [help] };
   assert.deepEqual(checkMail(notice, recipient, options), { to: recipient, kind: 'password_changed_notification' });
@@ -66,6 +76,16 @@ test('the rehearsal fails on an extra reminder, missing notice or recipient swap
   assert.throws(() => verifyHistory('EMAIL_CHANGE', history.with(3, history[7]).with(7, history[3])));
   const reset = ['recovery', 'password_changed_notification'].map(kind => ({ kind, to: recipient }));
   assert.throws(() => verifyHistory('RESET', [...reset, ...reset, reset[0], reset[0]]));
+});
+
+test('two rejected retries leave just the original confirmation and recovery for one inbox', () => {
+  const signup = { kind: 'confirmation', to: recipient };
+  const recovery = { kind: 'recovery', to: recipient };
+  verifyHistory('THROTTLE', [signup, recovery]);
+  for (const history of [[signup], [recovery], [signup, signup, recovery], [signup, recovery, recovery],
+    [signup, { ...recovery, to: 'another@example.test' }]]) {
+    assert.throws(() => verifyHistory('THROTTLE', history));
+  }
 });
 
 test('local Auth email rehearsal requires explicit opt-in and suppresses untrusted diagnostics', () => {

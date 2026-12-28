@@ -37,7 +37,7 @@ function screenFixture() {
   class AuthActionError extends Error {
     retryHint = 'email-cooldown';
   }
-  const message = 'Too many attempts to send email. Request a new link later.';
+  const message = 'Too many attempts to send email. Check your inbox and spam folder before requesting another link.';
   const auth = { AuthActionError, EMAIL_REQUEST_THROTTLED: message };
   const modules = {
     react, 'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
@@ -178,6 +178,8 @@ test('a throttled password reset never announces a send and blocks the form keyb
   await show()('Field').onSubmitEditing();
   assert.equal(show()('AuthFrame').title, 'Reset your password');
   assert.equal(show()('AuthButton').disabled, true);
+  show()('Field').onChangeText('other@example.test');
+  assert.equal(show()('AuthButton').disabled, true, 'editing the address cannot clear an upstream rate limit');
   await show()('Field').onSubmitEditing();
   assert.equal(requests, 1);
   t.mock.timers.tick(authFlow.CONFIRMATION_RESEND_DELAY_MS);
@@ -189,4 +191,29 @@ test('a throttled password reset never announces a send and blocks the form keyb
   assert.equal(show()('AuthFrame').title, 'Reset your password');
   assert.equal(show()('AuthNotice').children, fixture.message);
   assert.equal(requests, 3);
+});
+
+test('a local reset countdown keeps only the original remaining seconds and can clear on an address change', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 5_000 });
+  const fixture = screenFixture();
+  const local = Object.assign(new fixture.auth.AuthActionError('Recently requested.'), { retryAt: Date.now() + 5_200 });
+  const show = () => {
+    let cooldown;
+    fixture.render(() => {
+      cooldown = fixture.useEmailCooldown(0, 'password-reset');
+      return { type: 'View', props: {} };
+    });
+    return cooldown;
+  };
+  assert.equal(show().applyThrottle(local), true);
+  assert.equal(show().seconds, 6);
+  assert.equal(show().throttled, false);
+  assert.equal(show().canResend(), false);
+  show().clear();
+  assert.equal(show().canResend(), true);
+  assert.equal(show().applyThrottle(local), true);
+  t.mock.timers.tick(5_199);
+  assert.equal(show().canResend(), false);
+  t.mock.timers.tick(1);
+  assert.equal(show().canResend(), true);
 });

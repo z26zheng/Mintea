@@ -4,6 +4,8 @@
  * Set MINTEA_LOCAL_AUTH_CONFIRM_RESEND=1 to test signup confirmation instead.
  * This mode requires email autoconfirm off, an empty SMTP capture queue, and
  * the fixture's minimum SMTP frequency set to 1 second or less.
+ * Set MINTEA_LOCAL_AUTH_THROTTLE=1 with a 60-second SMTP interval and
+ * email confirmation required to verify rejected retries and original links.
  * Set MINTEA_LOCAL_AUTH_MFA=1 with signup confirmation required and TOTP enrollment and verification enabled.
  * Set MINTEA_LOCAL_AUTH_INVITATION=1 with the isolated Auth invite described in CONTRIBUTING.md.
  * Set MINTEA_LOCAL_AUTH_EMAIL_CHANGE=1 to check secure email changes. That mode
@@ -274,7 +276,7 @@ async function run() {
   check(process.env.MINTEA_LOCAL_AUTH_QA === '1', 'Set MINTEA_LOCAL_AUTH_QA=1 to run against your isolated GoTrue fixture.');
   const nativeMode = process.env.MINTEA_LOCAL_AUTH_NATIVE === '1';
   const modes = ['MINTEA_LOCAL_AUTH_MFA', 'MINTEA_LOCAL_AUTH_EMAIL_CHANGE', 'MINTEA_LOCAL_AUTH_CONFIRM_RESEND',
-    'MINTEA_LOCAL_AUTH_NATIVE', 'MINTEA_LOCAL_AUTH_INVITATION'];
+    'MINTEA_LOCAL_AUTH_NATIVE', 'MINTEA_LOCAL_AUTH_INVITATION', 'MINTEA_LOCAL_AUTH_THROTTLE'];
   check(modes.filter((mode) => process.env[mode] === '1').length <= 1,
     'Run each local email rehearsal separately from the other auth modes.');
   const local = loopback(process.env.MINTEA_LOCAL_AUTH_URL);
@@ -480,7 +482,7 @@ async function run() {
       await sleep(1100); // The disposable SMTP fixture permits one request per second.
       await recover.requestPasswordReset(reader.email);
       const previous = await callback('recovery');
-      await sleep(1100);
+      await sleep(authFlow.CONFIRMATION_RESEND_DELAY_MS + 100);
       await recover.requestPasswordReset(reader.email);
       const current = await callback('recovery');
       check(current.attempt !== previous.attempt, 'Each native recovery email must have a separate attempt.');
@@ -613,7 +615,7 @@ async function run() {
       const start = await untilState(signup, (state) => !state.session, 'The new reader should sign out.');
       await start.requestPasswordReset(reader.email);
       const first = await verifyEmail(await captureEmail());
-      await sleep(1100); // The local SMTP fixture permits one request per second.
+      await sleep(authFlow.CONFIRMATION_RESEND_DELAY_MS + 100);
       await start.requestPasswordReset(reader.email);
       const latest = await verifyEmail(await captureEmail());
       const attempt = authFlow.readAuthReturn(latest.href).attempt;
@@ -687,6 +689,74 @@ async function run() {
       originalView.dispose();
       replacementView.dispose();
       callbackView?.dispose();
+    }
+  }
+
+  async function verifyThrottledEmail() {
+    const user = fixtureUser();
+    const invite = randomBytes(32).toString('hex');
+    const device = createDevice();
+    const verifierKey = `${storageKey}-code-verifier`;
+    const rejected = [];
+    const authFetch = async (input, init) => {
+      const response = await localFetch(input, init);
+      if (response.status === 429 && init?.method === 'POST') {
+        rejected.push(loopback(response.url).pathname);
+      }
+      return response;
+    };
+    const open = (href) => mountProvider({ ...device, storageKey, href, makeSdk, env, authFetch });
+    async function rejectRetry(endpoint, retry) {
+      const original = device.shared.get(verifierKey);
+      const exchanges = codeExchanges;
+      const attempts = resetRequests;
+      let cooldown = false;
+      try { await retry(); }
+      catch (error) {
+        cooldown = error.retryHint === 'email-cooldown' && (endpoint === 'resend' || error.retryAt > Date.now());
+      }
+      if (endpoint === 'resend') {
+        check(cooldown && rejected.length === 1 && rejected.shift() === '/auth/v1/resend',
+          'The actual confirmation resend must be rate limited and produce a cooldown.');
+      } else {
+        check(cooldown && attempts === 1 && resetRequests === attempts && rejected.length === 0,
+          'A recent reset must stop locally before another request reaches Auth.');
+      }
+      check(original && original === device.shared.get(verifierKey) && codeExchanges === exchanges,
+        'A rejected email retry must leave the original proof untouched.');
+    }
+    let view = open(`${base}/sign-in`);
+    try {
+      const signup = await untilState(view, state => !state.isLoading, 'The signup view should be ready.');
+      const created = await signup.signUp(user.email, user.password, invite);
+      check(created.status === 'confirmation-required', 'Confirmation must be required for the retry rehearsal.');
+      const confirmation = await captureEmail(user.email);
+      await rejectRetry('resend', () => signup.resendConfirmation(user.email, invite));
+      const returned = await verifyEmail(confirmation);
+      view.dispose();
+      view = open(returned.href);
+      const confirmed = await untilState(view, state => state.queryViewer && state.authReturn?.outcome === 'success',
+        'The original signup link must still sign in after the rejected resend.');
+      check(confirmed.session.user.email === user.email && confirmed.authReturn.invite === invite &&
+        !device.shared.has(verifierKey) && !view.location.searchParams.has('code') && codeExchanges === 1,
+      'The original signup must consume its proof once and keep the original invitation.');
+      await confirmed.requestPasswordReset(user.email);
+      const reset = await captureEmail(user.email);
+      view.dispose();
+      view = open(`${base}/settings`);
+      const restored = await untilState(view, state => state.queryViewer === confirmed.queryViewer,
+        'Reloading settings should restore the signed-in reader.');
+      await rejectRetry('recover', () => restored.requestPasswordReset(user.email));
+      const callback = await verifyEmail(reset);
+      view.dispose();
+      view = open(callback.href);
+      const recovery = await untilState(view, state => state.isRecoveringPassword && state.mfaStatus === 'ready',
+        'The first reset link must still open recovery after a rejected retry.');
+      check(!recovery.queryViewer && recovery.session.user.id === confirmed.session.user.id &&
+        !device.shared.has(verifierKey) && !view.location.searchParams.has('code') && codeExchanges === 2,
+      'The original reset must enter protected recovery once for the correct login.');
+    } finally {
+      view.dispose();
     }
   }
 
@@ -943,6 +1013,11 @@ async function run() {
 
   if (process.env.MINTEA_LOCAL_AUTH_CONFIRM_RESEND === '1') {
     await verifyConfirmationResend();
+    return;
+  }
+
+  if (process.env.MINTEA_LOCAL_AUTH_THROTTLE === '1') {
+    await verifyThrottledEmail();
     return;
   }
 

@@ -51,6 +51,13 @@ export function useEmailCooldown(resumeUntil = 0, action: EmailAction = 'confirm
     },
     applyThrottle(error: unknown) {
       if (!(error instanceof AuthActionError) || error.retryHint !== 'email-cooldown') return false;
+      if (error.retryAt !== undefined) {
+        // A same-address retry found the original request on this device.
+        // Continue its remaining wait without throttling a different address.
+        deadline.current = error.retryAt;
+        setSeconds(remainingSeconds(error.retryAt));
+        return true;
+      }
       throttledUntil[action] = Date.now() + CONFIRMATION_RESEND_DELAY_MS;
       for (const listener of listeners) listener();
       return true;

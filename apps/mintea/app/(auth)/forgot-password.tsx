@@ -163,7 +163,11 @@ function ResetRequest({ setup, fromAccountInvite }: { setup?: string | string[];
         ref={input}
         label="Email address"
         value={email}
-        onChangeText={(value) => { setEmail(value); setError(null); }}
+        onChangeText={(value) => {
+          if (value.trim().toLowerCase() !== email.trim().toLowerCase()) cooldown.clear();
+          setEmail(value);
+          setError(null);
+        }}
         onBlur={() => { if (email) setTouched(true); }}
         autoCapitalize="none"
         autoCorrect={false}

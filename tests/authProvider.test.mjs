@@ -139,6 +139,7 @@ function authProvider(path, first, callback, {
   }
   function sendSdkConfirmation(method, credentials, publishVerifier, signal, beforeRequest, emailThrottle) {
     return sendSdkEmail(publishVerifier, async (url, init) => {
+      await beforeConfirmationSend?.();
       await beforeRequest();
       return reportEmailThrottle(confirmationHttp(url, init, signal), emailThrottle);
     }, (auth) => auth[method](credentials));
@@ -297,7 +298,7 @@ function authProvider(path, first, callback, {
             storedCodeExchanges.push([code, verifier]);
           }
           if (deferExchange) await deferExchange;
-          const recovery = info.flow === 'recovery' || verifier?.endsWith('/recovery');
+          const recovery = info.flow === 'recovery' || /\/recovery"?$/.test(verifier ?? '');
           return callback ? { data: { session: callback, redirectType: recovery ? 'recovery' : null }, error: null }
             : { data: { session: null }, error: { message: 'Expired' } };
         },
@@ -3706,7 +3707,8 @@ test('a password reset accepts refreshes of the same login before its verifier i
   assert.equal(view.calls.length, 1);
 });
 
-test('a pending reset across tabs cannot replace a newer reset or clear its verifier on error', async () => {
+test('a pending reset across tabs cannot replace a newer reset or clear its verifier on error', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   for (const [waitingFor, responseError, message] of [
     ['verifier', { status: 429, message: 'Rate limit' }, /session changed/i],
     ['response', { status: 429, message: 'Rate limit' }, /too many attempts/i],
@@ -3730,6 +3732,11 @@ test('a pending reset across tabs cannot replace a newer reset or clear its veri
     await tick();
     const old = assert.rejects(oldView.render().requestPasswordReset(first.user.email), message);
     await oldStarted.promise;
+    if (waitingFor === 'response') {
+      await assert.rejects(newView.render().requestPasswordReset(first.user.email), { retryHint: 'email-cooldown' });
+      assert.equal(newView.calls.length, 0);
+      t.mock.timers.tick(flow.CONFIRMATION_RESEND_DELAY_MS);
+    }
     await newView.render().requestPasswordReset(first.user.email);
     const newerReset = sharedItems.get('mintea.auth-signed-in-reset');
     assert.ok(newerReset);
@@ -3814,6 +3821,530 @@ test('a rejected reset email clears its own verifier and reports the server reje
   await assert.rejects(view.render().requestPasswordReset('reader@example.test'), /too many attempts/i);
   assert.equal(view.items.has('mintea.auth-signed-in-reset'), false);
   assert.equal(view.items.has(`${view.key}-code-verifier`), false);
+});
+
+test('a reset survives reopening the app and a premature retry stops before the SDK on every client', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  for (const platform of ['web', 'ios', 'android']) {
+    const { nativeStorage } = platform === 'web' ? {} : nativeStartupStorage();
+    const reader = knownSession('reader');
+    const first = authProvider('/forgot-password', null, null, { platform, nativeStorage });
+    first.render();
+    await tick();
+    await first.render().requestPasswordReset(reader.user.email, 'a'.repeat(64));
+    const read = key => nativeStorage ? nativeStorage.getItem(key) : first.items.get(key);
+    const names = ['mintea.auth-signed-in-reset', 'mintea.auth-intent', 'mintea.auth-email-link-sent', `${first.key}-code-verifier`];
+    const saved = await Promise.all(names.map(read));
+    assert.ok(saved.every(Boolean), platform);
+    assert.doesNotMatch(JSON.stringify(saved), /reader@example\.test/i);
+    const until = Date.now() + flow.CONFIRMATION_RESEND_DELAY_MS;
+    const receipt = JSON.parse(saved[2]);
+    assert.equal(receipt.confirmed, true);
+    assert.equal(receipt.retryAt, until);
+    let generated = 0;
+    const next = authProvider('/forgot-password', null, null, {
+      platform, nativeStorage, sharedItems: first.items, beforeResetVerifier: () => { generated++; },
+    });
+    next.render();
+    await tick();
+    t.mock.timers.tick(flow.CONFIRMATION_RESEND_DELAY_MS - 1);
+    await assert.rejects(next.render().requestPasswordReset(' READER@EXAMPLE.TEST ', 'b'.repeat(64)), {
+      retryHint: 'email-cooldown', retryAt: until, message: /requested recently/i,
+    });
+    assert.equal(generated, 0);
+    assert.equal(next.calls.length, 0);
+    assert.deepEqual(await Promise.all(names.map(read)), saved);
+    t.mock.timers.tick(1);
+    await next.render().requestPasswordReset(reader.user.email);
+    assert.equal(generated, 1);
+    assert.equal(next.calls.length, 1);
+    assert.notEqual(await read(names[0]), saved[0]);
+  }
+});
+
+test('a definitively rejected repeat email preserves the earlier issued link and Family continuation', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  for (const platform of ['web', 'ios', 'android']) {
+    for (const action of ['signup', 'resend', 'reset']) {
+      const label = `${platform} ${action}`;
+      const reader = knownSession('reader');
+      const originalInvite = 'a'.repeat(64);
+      const { nativeStorage } = platform === 'web' ? {} : nativeStartupStorage();
+      let originalReturn;
+      let rejected = false;
+      const respond = (url) => {
+        if (rejected) return new Response('Rate limited', { status: 429 });
+        originalReturn = new URL(url).searchParams.get('redirect_to');
+        return Response.json({});
+      };
+      const launch = authProvider('/sign-in', null, reader, {
+        platform, nativeStorage, confirmationHttp: respond, resetVerifier: 'issued-verifier/recovery',
+        resetRequest: () => ({ error: rejected ? { status: 429, message: 'Rate limited' } : null }),
+      });
+      const read = (key) => nativeStorage ? nativeStorage.getItem(key) : launch.items.get(key) ?? null;
+      launch.render();
+      await tick();
+      const send = (kind, address, invite) => kind === 'reset' ? launch.render().requestPasswordReset(address, invite)
+        : kind === 'resend' ? launch.render().resendConfirmation(address, invite)
+          : launch.render().signUp(address, 'Fictional password', invite);
+      await send(action, reader.user.email, originalInvite);
+      if (action === 'reset') originalReturn = launch.calls[0][1];
+      const verifier = await read(`${launch.key}-code-verifier`);
+      const attempt = await read('mintea.auth-signed-in-reset');
+      const marker = await read('mintea.auth-email-link-sent');
+      assert.ok(verifier && attempt && originalReturn, label);
+      assert.match(action === 'reset' ? JSON.parse(marker).marker : marker, /^[a-f0-9]{64}$/, label);
+      t.mock.timers.tick(flow.CONFIRMATION_RESEND_DELAY_MS);
+      assert.doesNotMatch(attempt, /reader@example\.test/, label);
+      rejected = true;
+      const retryAction = action === 'signup' ? 'resend' : action === 'resend' ? 'signup' : action;
+      await assert.rejects(send(retryAction, ` ${reader.user.email.toUpperCase()} `, 'b'.repeat(64)), /too many attempts/i, label);
+      assert.equal(await read(`${launch.key}-code-verifier`), verifier, label);
+      assert.equal(await read('mintea.auth-signed-in-reset'), attempt, label);
+      assert.equal(await read('mintea.auth-email-link-sent'), marker, label);
+
+      const link = new URL(originalReturn);
+      link.searchParams.set('code', 'issued-email-code');
+      const returned = platform === 'web'
+        ? authProvider(link.pathname + link.search, null, reader, { sharedItems: launch.items, tabStored: launch.tabItems })
+        : launch;
+      if (platform === 'web') returned.render();
+      else returned.link(link.href);
+      await tick();
+      assert.deepEqual(returned.storedCodeExchanges, [['issued-email-code', verifier]], label);
+      assert.equal(returned.render().authReturn?.outcome, 'success', label);
+      assert.equal(returned.render().authReturn?.invite, originalInvite, label);
+      assert.equal(await read('mintea.auth-email-link-sent'), null, label);
+    }
+  }
+});
+
+test('a rejected request cannot restore another address, another flow or an expired mail attempt', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    for (const [first, retry, address, expired] of [
+      ['signup', 'reset', 'reader@example.test', false],
+      ['reset', 'signup', 'reader@example.test', false],
+      ['signup', 'signup', 'another@example.test', false],
+      ['reset', 'reset', 'another@example.test', false],
+      ['reset', 'reset', 'reader@example.test', true],
+    ]) {
+      const label = `${platform} ${first} ${retry} ${address} ${expired}`;
+      const { nativeStorage } = platform === 'web' ? {} : nativeStartupStorage();
+      const invite = 'a'.repeat(64);
+      let rejected = false;
+      const view = authProvider('/sign-in', null, null, {
+        platform, nativeStorage,
+        confirmationHttp: () => rejected ? new Response(null, { status: 429 }) : Response.json({}),
+        resetRequest: () => ({ error: rejected ? { status: 429, message: 'Rate limited' } : null }),
+      });
+      const read = (key) => nativeStorage ? nativeStorage.getItem(key) : view.items.get(key) ?? null;
+      const recordKey = 'mintea.auth-signed-in-reset';
+      const send = (kind, email) => kind === 'reset' ? view.render().requestPasswordReset(email, invite)
+        : view.render().resendConfirmation(email, invite);
+      view.render();
+      await tick();
+      await send(first, 'reader@example.test');
+      assert.ok(await read('mintea.auth-email-link-sent'), label);
+      if (expired) {
+        const record = JSON.stringify({ ...JSON.parse(await read(recordKey)), expiresAt: Date.now() - 1 });
+        if (nativeStorage) await nativeStorage.setItem(recordKey, record);
+        else view.items.set(recordKey, record);
+      }
+      rejected = true;
+      await assert.rejects(send(retry, address), /too many attempts/i, label);
+      for (const key of [recordKey, `${view.key}-code-verifier`, 'mintea.auth-intent', 'mintea.auth-email-link-sent']) {
+        assert.equal(await read(key), null, `${label} ${key}`);
+      }
+    }
+  }
+});
+
+test('a failed mail preflight restores the earlier issued attempt without sending another request', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  for (const platform of ['web', 'ios', 'android']) {
+    for (const action of ['signup', 'reset']) {
+      const label = `${platform} ${action}`;
+      const { nativeStorage } = platform === 'web' ? {} : nativeStartupStorage();
+      let repeat = false;
+      let failNextCheck = false;
+      let sends = 0;
+      const beforeSend = () => { failNextCheck = repeat; };
+      function checkStorage() {
+        if (!failNextCheck) return;
+        failNextCheck = false;
+        throw new Error('Fixture preflight storage unavailable');
+      }
+      const transport = () => { sends++; return Response.json({}); };
+      const view = authProvider('/sign-in', null, null, {
+        platform, beforeStorageWrite: checkStorage, beforeConfirmationSend: beforeSend, beforeResetSend: beforeSend,
+        confirmationHttp: transport, resetHttp: transport,
+        nativeStorage: nativeStorage && {
+          ...nativeStorage,
+          async updateIfCurrent(...args) {
+            checkStorage();
+            return nativeStorage.updateIfCurrent(...args);
+          },
+        },
+      });
+      const keys = [`${view.key}-code-verifier`, 'mintea.auth-signed-in-reset', 'mintea.auth-intent', 'mintea.auth-email-link-sent'];
+      const read = () => Promise.all(keys.map((key) => nativeStorage ? nativeStorage.getItem(key) : view.items.get(key) ?? null));
+      const send = () => action === 'signup' ? view.render().resendConfirmation('reader@example.test', 'a'.repeat(64))
+        : view.render().requestPasswordReset('reader@example.test', 'a'.repeat(64));
+      view.render();
+      await tick();
+      await send();
+      const before = await read();
+      assert.ok(before.every(Boolean), label);
+
+      t.mock.timers.tick(flow.CONFIRMATION_RESEND_DELAY_MS);
+      repeat = true;
+      await assert.rejects(send(), /session changed|reset request changed/i, label);
+      assert.equal(sends, 1, label);
+      assert.deepEqual(await read(), before, label);
+    }
+  }
+});
+
+test('canceling a repeat email request preserves the earlier link when the retry could not send', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  for (const platform of ['web', 'ios', 'android']) {
+    for (const action of ['signup', 'reset']) {
+      for (const phase of ['preflight', 'response']) {
+        const label = `${platform} ${action} ${phase}`;
+        const { nativeStorage } = platform === 'web' ? {} : nativeStartupStorage();
+        const started = Promise.withResolvers();
+        const release = Promise.withResolvers();
+        let retrying = false;
+        let sends = 0;
+        function pause() {
+          started.resolve();
+          return release.promise;
+        }
+        const beforeSend = () => retrying && phase === 'preflight' ? pause() : undefined;
+        const transport = async () => {
+          sends++;
+          if (!retrying) return Response.json({});
+          await pause();
+          return new Response(null, { status: 429 });
+        };
+        const view = authProvider('/sign-in', null, null, {
+          platform, nativeStorage, beforeConfirmationSend: beforeSend, beforeResetSend: beforeSend,
+          confirmationHttp: transport, resetHttp: transport,
+        });
+        const keys = [`${view.key}-code-verifier`, 'mintea.auth-signed-in-reset', 'mintea.auth-intent', 'mintea.auth-email-link-sent'];
+        const read = () => Promise.all(keys.map((key) => nativeStorage ? nativeStorage.getItem(key) : view.items.get(key) ?? null));
+        view.render();
+        await tick();
+        const address = 'reader@example.test';
+        const invite = 'a'.repeat(64);
+        const send = (signal) => action === 'signup' ? view.render().resendConfirmation(address, invite, signal)
+          : view.render().requestPasswordReset(address, invite, signal);
+        await send();
+        const first = await read();
+        assert.ok(first.every(Boolean), label);
+
+        t.mock.timers.tick(flow.CONFIRMATION_RESEND_DELAY_MS);
+        retrying = true;
+        const stop = new AbortController();
+        const pending = assert.rejects(send(stop.signal), /session changed|stopped waiting/i);
+        await started.promise;
+        assert.notDeepEqual(await read(), first, label);
+        stop.abort();
+        if (platform === 'web') view.browser.location.pathname = '/help';
+        await pending;
+        if (phase === 'preflight') {
+          const restored = await read();
+          assert.ok(restored.every((value, index) => value === first[index]), label);
+        }
+        release.resolve();
+        await tick();
+        assert.equal(sends, phase === 'preflight' ? 1 : 2, label);
+        const restored = await read();
+        assert.ok(restored.every((value, index) => value === first[index]), label);
+      }
+    }
+  }
+});
+
+test('an earlier email return waits for a matching retry to reject and exchanges only the restored proof', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  for (const platform of ['web', 'ios', 'android']) {
+    for (const action of ['signup', 'reset']) {
+      const label = `${platform} ${action}`;
+      const { nativeStorage } = platform === 'web' ? {} : nativeStartupStorage();
+      const reader = knownSession('reader');
+      const started = Promise.withResolvers();
+      const response = Promise.withResolvers();
+      const invite = 'a'.repeat(64);
+      let firstUrl;
+      const respond = (url) => {
+        if (!firstUrl) {
+          firstUrl = new URL(url).searchParams.get('redirect_to');
+          return Response.json({});
+        }
+        started.resolve();
+        return response.promise;
+      };
+      const launch = authProvider('/sign-in', null, reader, { platform, nativeStorage, confirmationHttp: respond, resetHttp: respond });
+      const read = (key) => nativeStorage ? nativeStorage.getItem(key) : launch.items.get(key) ?? null;
+      const send = (address, continuation) => action === 'signup' ? launch.render().resendConfirmation(address, continuation)
+        : launch.render().requestPasswordReset(address, continuation);
+      launch.render();
+      await tick();
+      await send(reader.user.email, invite);
+      const firstVerifier = await read(`${launch.key}-code-verifier`);
+      t.mock.timers.tick(flow.CONFIRMATION_RESEND_DELAY_MS);
+      const retry = assert.rejects(send(` ${reader.user.email.toUpperCase()} `, 'b'.repeat(64)), /too many attempts/i);
+      await started.promise;
+      const waiting = JSON.parse(await read('mintea.auth-email-retry'));
+      const link = new URL(firstUrl);
+      assert.equal(waiting.replaces, link.searchParams.get('attempt'), label);
+      assert.deepEqual(Object.keys(waiting).sort(), ['attempt', 'expiresAt', 'replaces', 'reservation'], label);
+      assert.ok(await read(`${launch.key}-code-verifier`) !== firstVerifier, label);
+      link.searchParams.set('code', 'earlier-code');
+      const returned = platform === 'web' ? authProvider(link.pathname + link.search, null, reader, { sharedItems: launch.items }) : launch;
+      if (platform === 'web') returned.render();
+      else returned.link(link.href);
+      await tick();
+      assert.equal(returned.render().authReturn, null, label);
+      assert.equal(returned.storedCodeExchanges.length, 0, label);
+
+      response.resolve(new Response(null, { status: 429 }));
+      await retry;
+      t.mock.timers.tick(100);
+      await tick();
+      assert.equal(returned.storedCodeExchanges.length, 1, label);
+      assert.equal(returned.storedCodeExchanges[0][0], 'earlier-code', label);
+      assert.ok(returned.storedCodeExchanges[0][1] === firstVerifier, label);
+      assert.equal(returned.render().authReturn?.invite, invite, label);
+      assert.equal(returned.render().isRecoveringPassword, action === 'reset', label);
+      assert.equal(await read('mintea.auth-email-retry'), null, label);
+    }
+  }
+});
+
+test('a waiting earlier browser reset stops on a competing request, new login, expiry or an unresolved send', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  for (const outcome of ['newer reset', 'replacement login', 'expired proof', 'successful retry', 'ambiguous retry', 'cancel retry', 'leave return', 'timeout']) {
+    const reader = knownSession('reader');
+    const started = Promise.withResolvers();
+    const response = Promise.withResolvers();
+    const urls = [];
+    const respond = (url) => {
+      urls.push(new URL(url).searchParams.get('redirect_to'));
+      if (urls.length === 1) return Response.json({});
+      started.resolve();
+      return response.promise;
+    };
+    const view = authProvider('/settings', reader, null, { resetHttp: respond });
+    view.render();
+    await tick();
+    view.render();
+    await tick();
+    await view.render().requestPasswordReset(reader.user.email);
+    t.mock.timers.tick(flow.CONFIRMATION_RESEND_DELAY_MS);
+    const recordKey = 'mintea.auth-signed-in-reset';
+    if (outcome === 'expired proof') {
+      view.items.set(recordKey, JSON.stringify({ ...JSON.parse(view.items.get(recordKey)), expiresAt: Date.now() + 50 }));
+    }
+    const stop = new AbortController();
+    const request = view.render().requestPasswordReset(reader.user.email, null, stop.signal);
+    const retry = outcome === 'successful retry' ? request : assert.rejects(request, /too many attempts|session changed|confirm the reset email|stopped waiting/i);
+    await started.promise;
+    function open(url, code) {
+      const link = new URL(url);
+      link.searchParams.set('code', code);
+      const returned = authProvider(link.pathname + link.search, null, reader, { sharedItems: view.items });
+      returned.render();
+      return returned;
+    }
+    const returned = open(urls[0], 'earlier-code');
+    await tick();
+    assert.equal(returned.render().authReturn, null, outcome);
+
+    if (outcome === 'newer reset') {
+      // An older tab has no knowledge of the new local retry deadline.
+      view.items.delete('mintea.auth-email-link-sent');
+      const next = authProvider('/settings', null, null, { sharedItems: view.items });
+      next.render();
+      await tick();
+      next.render();
+      await tick();
+      await next.render().requestPasswordReset(reader.user.email);
+    } else if (outcome === 'replacement login') view.store(knownSession('replacement'));
+    else if (outcome === 'cancel retry') stop.abort();
+    else if (outcome === 'leave return') returned.visit('/help');
+    else if (outcome === 'successful retry') response.resolve(Response.json({}));
+    else if (outcome === 'ambiguous retry') response.resolve(new Response(null, { status: 502 }));
+
+    if (['successful retry', 'ambiguous retry', 'cancel retry'].includes(outcome)) await retry;
+    t.mock.timers.tick(outcome === 'timeout' ? 20_000 : 100);
+    await tick();
+    assert.equal(returned.storedCodeExchanges.length, 0, outcome);
+    if (outcome === 'leave return' || outcome === 'replacement login') assert.equal(returned.render().authReturn, null, outcome);
+    else assert.equal(returned.render().authReturn?.outcome, 'failed', outcome);
+
+    if (outcome !== 'successful retry' && outcome !== 'ambiguous retry') response.resolve(new Response(null, { status: 429 }));
+    await retry;
+    if (outcome === 'successful retry' || outcome === 'ambiguous retry') {
+      const newest = open(urls[1], 'newer-code');
+      await tick();
+      assert.equal(newest.storedCodeExchanges.length, 1, outcome);
+      assert.equal(newest.render().isRecoveringPassword, true, outcome);
+    }
+  }
+});
+
+test('an existing-address signup stays generic and preserves a previously issued confirmation', async () => {
+  let exists = false;
+  const view = authProvider('/sign-in', null, null, {
+    confirmationHttp: () => exists
+      ? Response.json({ code: 'user_already_exists', message: 'Existing user' },
+        { status: 422, headers: { 'X-Supabase-Api-Version': '2024-01-01' } })
+      : Response.json({}),
+  });
+  view.render();
+  await tick();
+  await view.render().resendConfirmation('reader@example.test');
+  const issued = new Map(view.items);
+  exists = true;
+  assert.deepEqual(await view.render().signUp('reader@example.test', 'Fictional password'), { status: 'confirmation-required' });
+  assert.deepEqual(view.items, issued);
+});
+
+test('a failed send-marker write leaves the accepted signup link usable', async () => {
+  let failWrite = false;
+  const view = authProvider('/sign-in', null, null, {
+    afterConfirmationRequest() { failWrite = true; },
+    beforeStorageWrite() {
+      if (failWrite) {
+        failWrite = false;
+        throw new Error('Fixture marker storage unavailable');
+      }
+    },
+  });
+  view.render();
+  await tick();
+  assert.deepEqual(await view.render().signUp('reader@example.test', 'Fictional password'), { status: 'confirmation-required' });
+  assert.equal(view.items.has('mintea.auth-email-link-sent'), false);
+  const returned = authProvider(mailReturn(view, 'accepted-code'), null, knownSession('reader'), { sharedItems: view.items });
+  returned.render();
+  await tick();
+  assert.deepEqual(returned.storedCodeExchanges, [['accepted-code', 'confirmation-verifier']]);
+  assert.equal(returned.render().authReturn?.outcome, 'success');
+});
+
+test('a rejected repeat reset preserves the earlier task on its requesting browser or app', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  for (const platform of ['web', 'ios', 'android']) {
+    const reader = knownSession('reader');
+    let rejected = false;
+    const launch = authProvider('/forgot-password', null, reader, {
+      platform, resetVerifier: 'issued-verifier/recovery', resetRequest: () => ({ error: rejected ? { status: 429, message: 'Rate limited' } : null }),
+    });
+    launch.render();
+    await tick();
+    launch.render().authTask.rememberGuarded('/security/delete-account');
+    await launch.render().requestPasswordReset(reader.user.email);
+    const link = new URL(launch.calls[0][1]);
+    link.searchParams.set('code', 'earlier-reset-code');
+    const taskStorage = platform === 'web' ? launch.tabItems : launch.items;
+    const originalTask = taskStorage.get('mintea.auth-task');
+    assert.equal(JSON.parse(originalTask).path, '/security/delete-account', platform);
+    launch.render().authTask.rememberGuarded('/settings');
+    t.mock.timers.tick(flow.CONFIRMATION_RESEND_DELAY_MS);
+    rejected = true;
+    await assert.rejects(launch.render().requestPasswordReset(reader.user.email), /too many attempts/i, platform);
+    assert.equal(taskStorage.get('mintea.auth-task'), originalTask, platform);
+
+    const returned = platform === 'web'
+      ? authProvider(link.pathname + link.search, null, reader, { sharedItems: launch.items, tabStored: launch.tabItems })
+      : launch;
+    if (platform === 'web') returned.render();
+    else returned.link(link.href);
+    await tick();
+    assert.equal(returned.render().isRecoveringPassword, true, platform);
+    assert.equal(returned.render().authTask.peek(), '/security/delete-account', platform);
+  }
+});
+
+test('a late reset rejection cannot restore an issued attempt over a newer request or login', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  for (const change of ['new request', 'replacement login', 'sign-out']) {
+    const reader = knownSession('reader');
+    const started = Promise.withResolvers();
+    const response = Promise.withResolvers();
+    let hold = false;
+    const launch = authProvider('/settings', reader, null, {
+      resetRequest() {
+        if (!hold) return { error: null };
+        started.resolve();
+        return response.promise;
+      },
+    });
+    launch.render();
+    await tick();
+    launch.render();
+    await tick();
+    await launch.render().requestPasswordReset(reader.user.email);
+    const original = launch.items.get('mintea.auth-signed-in-reset');
+    assert.ok(original);
+    t.mock.timers.tick(flow.CONFIRMATION_RESEND_DELAY_MS);
+    hold = true;
+    const late = assert.rejects(launch.render().requestPasswordReset(reader.user.email), /too many attempts|session changed/i);
+    await started.promise;
+    if (change === 'new request') {
+      t.mock.timers.tick(flow.CONFIRMATION_RESEND_DELAY_MS);
+      const next = authProvider('/settings', reader, null, { sharedItems: launch.items, resetVerifier: 'newer-verifier' });
+      next.render();
+      await tick();
+      next.render();
+      await tick();
+      await next.render().requestPasswordReset(reader.user.email);
+    } else if (change === 'replacement login') {
+      launch.store(knownSession('reader', 1, 'different-login'));
+    } else {
+      await launch.render().signOut();
+    }
+    const latest = new Map(launch.items);
+    assert.notEqual(latest.get('mintea.auth-signed-in-reset'), original, change);
+    response.resolve({ error: { status: 429, message: 'Rate limited' } });
+    await late;
+    assert.deepEqual(launch.items, latest, change);
+  }
+});
+
+test('a reset retry never restores an unconfirmed send or supersedes an ambiguously sent retry', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  for (const firstStatus of [null, 502]) {
+    let status = firstStatus;
+    const view = authProvider('/forgot-password', null, null, {
+      resetRequest: () => ({ error: status ? { status, message: 'Request failed' } : null }),
+    });
+    view.render();
+    await tick();
+    const send = () => view.render().requestPasswordReset('reader@example.test');
+    if (status) await assert.rejects(send(), /confirm the reset email/i);
+    else await send();
+    const first = view.items.get('mintea.auth-signed-in-reset');
+    assert.ok(first);
+    const firstMarker = view.items.get('mintea.auth-email-link-sent');
+    assert.equal(JSON.parse(firstMarker).confirmed, firstStatus === null);
+    await assert.rejects(send(), { retryHint: 'email-cooldown' });
+    assert.equal(view.calls.length, 1);
+    t.mock.timers.tick(flow.CONFIRMATION_RESEND_DELAY_MS);
+    status = firstStatus ? 429 : 502;
+    await assert.rejects(send(), firstStatus ? /too many attempts/i : /confirm the reset email/i);
+    assert.notEqual(view.items.get('mintea.auth-signed-in-reset'), first);
+    assert.equal(view.items.has('mintea.auth-signed-in-reset'), !firstStatus);
+    assert.equal(JSON.parse(view.items.get('mintea.auth-email-link-sent') ?? 'null')?.confirmed, firstStatus ? undefined : false);
+
+    status = null;
+    t.mock.timers.tick(flow.CONFIRMATION_RESEND_DELAY_MS);
+    await send();
+    assert.match(JSON.parse(view.items.get('mintea.auth-email-link-sent')).marker, /^[a-f0-9]{64}$/);
+    assert.notEqual(view.items.get('mintea.auth-email-link-sent'), firstMarker);
+  }
 });
 
 test('stalled reset mail stops waiting on timeout and leaves its issued link usable', async (t) => {
@@ -4987,11 +5518,13 @@ for (const [flowName, configuration] of [['signup', ios], ['recovery', android]]
     const verifierKey = `${view.key}-code-verifier`;
     const verifier = await nativeStorage.getItem(verifierKey);
     assert.ok(verifier);
+    assert.ok(await nativeStorage.getItem('mintea.auth-email-link-sent'));
     assert.equal(JSON.parse(verifier).endsWith('/recovery'), flowName === 'recovery');
     view.link(url.href);
     await tick();
     assert.deepEqual(view.storedCodeExchanges, [['interrupted-code', verifier]]);
     assert.equal(await nativeStorage.getItem(verifierKey), null, 'the exchange spends the local verifier before contacting Auth');
+    assert.equal(await nativeStorage.getItem('mintea.auth-email-link-sent'), null);
     exchange.reject(new TypeError('fixture transport disconnected'));
     await tick();
     const failed = view.render();
@@ -6100,7 +6633,7 @@ test('account and email restrictions avoid repeating a blocked action', async ()
   for (const [code, expected] of [
     ['signup_disabled', /New accounts are unavailable.*sign in/i],
     ['email_provider_disabled', /Email sign-in is unavailable.*Help/i],
-    ['over_email_send_rate_limit', /Too many attempts.*email.*new link later/i],
+    ['over_email_send_rate_limit', /Too many attempts.*email.*Check your inbox and spam folder before requesting another link/i],
   ]) {
     const view = authProvider('/sign-in', null, null, {
       confirmationHttp: () => Response.json({ code, message: 'Private response' },
