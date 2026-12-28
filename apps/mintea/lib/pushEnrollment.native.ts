@@ -4,6 +4,7 @@ import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
+import { nativePushEnrollmentApproved } from './nativePushRelease';
 import { createPushEnrollment, PUSH_CHANNEL, PUSH_ID, type PushBinding } from './nativePushState';
 
 const bindingKey = 'mintea.native-push.binding';
@@ -14,7 +15,7 @@ const deviceOnly = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_O
 const extra = Constants.expoConfig?.extra;
 const expoProject: unknown = extra?.nativePushProjectId;
 const boundProject = Constants.easConfig?.projectId;
-export const pushProjectId = typeof expoProject === 'string' && PUSH_ID.test(expoProject) &&
+export const pushProjectId = nativePushEnrollmentApproved && typeof expoProject === 'string' && PUSH_ID.test(expoProject) &&
   expoProject === extra?.eas?.projectId && (boundProject == null || expoProject === boundProject) &&
   Constants.executionEnvironment !== ExecutionEnvironment.StoreClient ? expoProject : null;
 
@@ -61,6 +62,7 @@ export async function nativePushPermissionStatus() {
 }
 
 async function getPermissionFromSettingsAction() {
+  if (!pushProjectId) return false;
   const current = await Notifications.getPermissionsAsync();
   if (!isAllowed(current) && !canRequest(current)) return false;
   if (Platform.OS === 'android') {
@@ -81,6 +83,7 @@ async function getPermissionFromSettingsAction() {
 }
 
 export const pushEnrollment = createPushEnrollment({
+  registrationAllowed: Boolean(pushProjectId),
   load: async () => {
     const value = await SecureStore.getItemAsync(bindingKey, deviceOnly);
     if (!value) return null;

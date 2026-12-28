@@ -9,6 +9,8 @@ const PAGE_SIZE = 4;
 const MAX_SENDS_PER_RECIPIENT = 3;
 const USER_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const encoder = new TextEncoder();
+// Reopening delivery requires a reviewed worker release as well as provider access.
+const nativePushDeliveryApproved = false;
 
 function matchesSecret(provided: string | null, expected: string | undefined) {
   if (!provided || !expected) return false;
@@ -72,6 +74,10 @@ Deno.serve(withServicePreflight(async (request) => {
     }
     if (mode !== 'dry-run' && mode !== 'send' && mode !== 'receipts') {
       throw new HttpError(400, 'Invalid scheduler mode');
+    }
+    if (!nativePushDeliveryApproved) {
+      if (mode === 'dry-run') return json({ eligibleRecipients: 0, nextCursor: null, held: true });
+      throw new HttpError(409, 'Native push is paused for this release');
     }
 
     const admin = serviceClient();

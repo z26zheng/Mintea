@@ -13,13 +13,15 @@ import { useAuth } from './auth';
 import { useAccountAccess } from './accountAccessBoundary';
 import { useDeviceLock } from './deviceLock';
 import { deviceLockCoversSession } from './deviceLockState';
+import { nativePushEnrollmentApproved } from './nativePushRelease';
 import {
   PUSH_ID, PUSH_TAP_TTL_MS, pushDeliveryId, samePushReader, waitForPushPermissionReturn, type PushReader,
 } from './nativePushState';
-import { nativePushPermission, nativePushPermissionStatus, pushEnrollment, pushProjectId, withPushTimeout } from './pushEnrollment.native';
+import { nativePushPermission, nativePushPermissionStatus, pushEnrollment, pushProjectId as configuredPushProjectId, withPushTimeout } from './pushEnrollment.native';
 import { nativeTabHandoff } from './nativeTabIntent';
 
 const PushContext = createContext<PushSettings | null>(null);
+const pushProjectId = nativePushEnrollmentApproved ? configuredPushProjectId : null;
 const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener);
 const readOnline = () => onlineManager.isOnline();
 const TAP_RETRY_DELAY_MS = 1_000;
@@ -288,7 +290,7 @@ export function NativePushProvider({ children }: PropsWithChildren) {
   const enrollmentError = snapshot.enrollmentError;
   const enrollmentMessage = enrollmentError && samePushReader(reader, enrollmentError.reader) ? enrollmentError.message : null;
   const controls: PushSettings = {
-    status: !pushProjectId ? 'unsupported'
+    status: !pushProjectId ? (binding?.phase === 'active' ? 'on' : binding ? 'removing' : 'unsupported')
       : !snapshot.loaded ? 'checking'
       : binding?.phase === 'revoking' ? 'removing'
       : deviceId && samePushReader(reader, binding) ? 'on'
@@ -297,6 +299,7 @@ export function NativePushProvider({ children }: PropsWithChildren) {
       : 'off',
     busy: snapshot.busy,
     canEnable,
+    held: !nativePushEnrollmentApproved,
     message: snapshot.removalFailed ? 'Removal is pending. Connect to the internet and try again.'
       : permissionStatus === 'blocked' && samePushReader(reader, settingsError)
         ? 'Could not open device settings. Open the Settings app to allow Mintea notifications, then return here.'
