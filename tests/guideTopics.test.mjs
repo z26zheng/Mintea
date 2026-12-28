@@ -741,7 +741,7 @@ test('public account deletion explains support for lockouts and records that may
   assert.match(retention.paragraphs.join(' '), /Service logs and backups may retain information.*Copies you downloaded or shared/);
   assert.match(retention.paragraphs.join(' '), /bank connection pilot.*provider charges.*after account deletion.*no bank passwords/);
   assert.match(retention.paragraphs.join(' '), /expiry.*confirmation of cleanup.*resolving open requests.*billing period/);
-  assert.match(retention.paragraphs.join(' '), /in memory for up to two minutes.*does not save.*device storage/);
+  assert.match(retention.paragraphs.join(' '), /New live bank connections and repairs are paused.*in memory for up to two minutes.*does not save.*device storage/);
   assert.match(deletionSections.flatMap(({ paragraphs }) => paragraphs).join(' '), /bank sign-in was interrupted.*before deletion can finish.*contact support/);
   assert.match(deletionSections.flatMap(({ paragraphs }) => paragraphs).join(' '), /bank connection pilot.*after deletion.*provider charges/);
   assert.match(deletionSections.flatMap(({ paragraphs }) => paragraphs).join(' '), /service logs, backups or records held by providers.*outside Mintea/);
