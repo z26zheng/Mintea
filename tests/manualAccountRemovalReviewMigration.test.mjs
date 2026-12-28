@@ -155,7 +155,7 @@ test('manual saves advance revisions within one transaction and enforce MFA on t
   });
 }));
 
-test('manual removal makes receipt work reachable and rejects both unseen and unfinished attachments until recovery', () => scenario(async (db) => {
+test('manual removal makes receipt work reachable and rejects both unseen and unfinished attachments until recovery', () => scenario(async (db, upgrade) => {
   await db.exec('create schema storage; create table storage.objects (bucket_id text, name text)');
   await db.query("update accounts set currency='USD' where id=$1", [cash]);
   const purchase = await asUser(db, owner, () => entry(db, cash, 'Receipt-backed purchase', -550));
@@ -177,9 +177,13 @@ test('manual removal makes receipt work reachable and rejects both unseen and un
   assert.equal(await preview(db, cash, member), undefined);
   assert.deepEqual(await asUser(db, member, () => rows(db, 'select id from list_transaction_receipts($1)', [purchase.id])), []);
 
-  // The upload can recover using its original reservation while removal is blocked.
+  // Finish the historical reservation before intake closes. The owner can
+  // still see and remove it afterward, while any new upload is rejected.
   await db.query("insert into storage.objects values ('transaction-receipts',$1)", [attachment.id]);
   await rows(db, 'select activate_transaction_receipt($1,$2)', [owner, attachment.id]);
+  await upgrade();
+  await assert.rejects(db.query("insert into storage.objects values ('transaction-receipts',$1)", [attachment.id]),
+    { code: 'MTR02', message: /uploads are unavailable/ });
   const available = await preview(db);
   assert.notEqual(available.revision, pending.revision);
   assert.equal(available.available_receipts, 1);
@@ -198,4 +202,4 @@ test('manual removal makes receipt work reachable and rejects both unseen and un
   assert.deepEqual(ready.receipt_transactions, []);
   await remove(db, ready);
   assert.equal(await preview(db), undefined);
-}));
+}, { deferFrom: '20261228085700_hold_new_receipt_attachments.sql', launchHold: true }));

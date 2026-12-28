@@ -21,7 +21,7 @@ async function asReader(db, reader = owner) {
   await db.exec('set role authenticated');
 }
 
-async function withLedger(run, { beforeManualRules = false, beforeSkipCapture = false } = {}) {
+async function withLedger(run, { beforeManualRules = false, beforeSkipCapture = false, priorShare = false } = {}) {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -34,9 +34,14 @@ async function withLedger(run, { beforeManualRules = false, beforeSkipCapture = 
         as $$ select nullif(current_setting('request.jwt.claim.sub', true),'')::uuid $$;
       grant usage on schema auth to authenticated;
     `);
+    const afterSeed = [];
     for (const file of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) {
       if (beforeManualRules && file >= manualRulesMigration) break;
       if (beforeSkipCapture && file >= skipCaptureMigration) break;
+      if (file >= '20261228085600') {
+        afterSeed.push(file);
+        continue;
+      }
       let sql = await readFile(new URL(file, migrations), 'utf8');
       if (file === '20260727000100_initial_schema.sql') {
         sql = sql.replace(/create extension if not exists (pgcrypto|pg_trgm);\s*/g, '')
@@ -51,6 +56,7 @@ async function withLedger(run, { beforeManualRules = false, beforeSkipCapture = 
     await db.exec(`
       alter table auth.users disable trigger on_auth_user_created;
       insert into auth.users (id, email) values ('${owner}', 'rule-owner@example.test'), ('${member}', 'rule-member@example.test');
+      alter table auth.users enable trigger on_auth_user_created;
       insert into households (id, name) values ('${home}', 'Private rule fixture'), ('${otherHome}', 'Other home');
       insert into profiles (id, household_id, currency) values ('${owner}', '${home}', 'USD'), ('${member}', '${home}', 'USD');
       insert into household_members (household_id, user_id, role) values
@@ -79,8 +85,16 @@ async function withLedger(run, { beforeManualRules = false, beforeSkipCapture = 
         ('${walletPaymentSource}', '${home}', '${card}', '2026-02-02', 'Wallet Payment', null, 900, null, null, false),
         ('${unclassified}', '${home}', '${cash}', '2026-02-02', 'Cafe Example', 'Cafe Example', -600, null, null, false);
     `);
+    // Only a pre-pause reader can make a formerly private account shared.
+    // All subsequent rule lookups run with the current hold installed.
+    const upgrade = async () => {
+      for (const file of afterSeed) await db.exec(await readFile(new URL(file, migrations), 'utf8'));
+      afterSeed.length = 0;
+    };
+    if (!priorShare) await upgrade();
     await asReader(db);
-    await run(db);
+    await run(db, upgrade);
+    assert.equal(afterSeed.length, 0);
   } finally {
     await db.close();
   }
@@ -200,7 +214,7 @@ test('manual settings reject an impossible currency and still match entries and 
   assert.deepEqual(await getPosted(db, cash, date), entry);
 }));
 
-test('rule lookup finds the exact PostgreSQL Unicode match for current private transactions', () => withLedger(async (db) => {
+test('rule lookup finds the exact PostgreSQL Unicode match for current private transactions', () => withLedger(async (db, upgrade) => {
   await db.exec('reset role');
   await rows(db, 'update transactions set original_description = $2 where id = $1', [source, '  ΟΣ  ']);
   await rows(db, 'update transactions set original_description = $2 where id = $1', [unclassified, 'οσ']);
@@ -221,11 +235,12 @@ test('rule lookup finds the exact PostgreSQL Unicode match for current private t
 
   await db.exec('reset role');
   await rows(db, "update accounts set visibility = 'family' where id = $1", [cash]);
+  await upgrade();
   await asReader(db, member);
   assert.deepEqual(await lookup(source), []);
-}));
+}, { priorShare: true }));
 
-test('only future eligible captures use an opted-in rule, including after tags are finalized', () => withLedger(async (db) => {
+test('only future eligible captures use an opted-in rule, including after tags are finalized', () => withLedger(async (db, upgrade) => {
   const legacy = await one(db, 'select * from save_transaction_rule($1,$2,$3,false)', [source, merchant, coffee]);
   await assert.rejects(createRule(db), { code: '23505' });
   const legacyCapture = await capture(db, 'legacy');
@@ -258,6 +273,7 @@ test('only future eligible captures use an opted-in rule, including after tags a
 
   await db.exec('reset role');
   await rows(db, "update accounts set visibility = 'family' where id = $1", [cash]);
+  await upgrade();
   await rows(db, 'update transaction_rules set enabled = true where id = $1', [rule]);
   await asReader(db);
   const nowShared = await capture(db, 'shared', { visibility: 'family' });
@@ -265,7 +281,7 @@ test('only future eligible captures use an opted-in rule, including after tags a
   await asReader(db, member);
   assert.deepEqual(await rows(db, 'select id from transaction_rules where id = $1', [rule]), []);
   await assert.rejects(rows(db, "select * from apply_reviewed_transaction_rule_action($1,$2,'delete')", [rule, revision]));
-}));
+}, { priorShare: true }));
 
 test('a capture exception keeps the receipt choice, leaves the rule active and accepts old receipts', () =>
   withLedger(async (db) => {
@@ -307,11 +323,12 @@ test('a capture exception keeps the receipt choice, leaves the rule active and a
     await assert.rejects(capture(db, 'member-skip', { ...opts, account: shared, visibility: 'family' }), { code: '22023' });
   }, { beforeSkipCapture: true }));
 
-test('sharing a manual account leaves both old and current rule editors private to its owner', () => withLedger(async (db) => {
+test('sharing a manual account leaves both old and current rule editors private to its owner', () => withLedger(async (db, upgrade) => {
   const rule = await createRule(db);
   const { revision } = await one(db, 'select updated_at::text as revision from transaction_rules where id = $1', [rule]);
   await db.exec('reset role');
   await rows(db, "update accounts set visibility = 'family' where id = $1", [cash]);
+  await upgrade();
   await asReader(db, member);
   assert.deepEqual(await rows(db, 'select id from transactions where id = $1', [source]), [{ id: source }]);
   assert.deepEqual(await rows(db, 'select * from transaction_rule_history_preview($1)', [rule]), []);
@@ -335,7 +352,7 @@ test('sharing a manual account leaves both old and current rule editors private 
   const paused = await one(db, "select * from apply_reviewed_transaction_rule_action($1,$2,'disable')", [rule, revision]);
   assert.equal(paused.enabled, false);
   assert.equal(paused.tag_id, ruleTag);
-}));
+}, { priorShare: true }));
 
 test('CSV, reviewed bank files and Apple Card apply only to their newly inserted rows', () => withLedger(async (db) => {
   const cashRule = await createRule(db);
