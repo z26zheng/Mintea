@@ -31,6 +31,10 @@ Deno.test('optional dispatch authorizes the frozen tag for the delivery row and 
       return query;
     },
     async rpc(name: string, args: Record<string, unknown>) {
+      if (name === 'refresh_connection_notifications') {
+        assert.deepEqual(args, { p_household_id: householdId, p_user_id: userId });
+        return { data: { upserted: 0, resolved: 0 } };
+      }
       if (name === 'refresh_weekly_review_notification') return { data: 0 };
       if (name === 'notification_email_page') return { data: [delivery] };
       calls.push(name);

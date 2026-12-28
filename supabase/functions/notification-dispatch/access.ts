@@ -4,6 +4,7 @@ import { accessNoticeEmail, type AccessNoticeKind } from '../_shared/emailTempla
 import type { SupabaseClient } from '../_shared/supabase.ts';
 
 const PAGE_SIZE = 5;
+const REQUEST_TIMEOUT_MS = 4_000;
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const isUuid = (value: unknown): value is string => typeof value === 'string' && UUID.test(value);
 
@@ -24,21 +25,36 @@ function isAccessNotice(row: unknown): row is AccessNotice {
     && notice.attempts >= 0 && notice.attempts < 5;
 }
 
-async function confirmedEmail(admin: SupabaseClient, recipient: string) {
-  const lookup = await admin.auth.admin.getUserById(recipient).catch(() => null);
+async function requestWithin<T>(start: () => PromiseLike<T>, timeoutMs: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([start(), new Promise<null>(resolve => {
+      timer = setTimeout(resolve, timeoutMs, null);
+    })]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function confirmedEmail(admin: SupabaseClient, recipient: string, timeoutMs: number) {
+  const lookup = await requestWithin(() => admin.auth.admin.getUserById(recipient), timeoutMs);
   const user = lookup?.data?.user;
   if (lookup?.error || user?.id !== recipient || !user.email_confirmed_at || user.is_anonymous
-    || user.deleted_at || (user.banned_until && !(Date.parse(user.banned_until) <= Date.now()))) return null;
-  const email = user.email?.trim().toLowerCase();
+    || user.deleted_at || (user.banned_until && !(Date.parse(user.banned_until) <= Date.now()))
+    || typeof user.email !== 'string') return null;
+  const email = user.email.trim().toLowerCase();
   return email && email.length <= 254 && /^[^@\s]+@[^@\s]+$/.test(email) ? email : null;
 }
 
 export async function dispatchAccessNotices(
   admin: SupabaseClient,
   config: EmailConfig,
-  { env = (name) => Deno.env.get(name), fetcher }: {
+  { env = (name) => Deno.env.get(name), fetcher, requestTimeoutMs = REQUEST_TIMEOUT_MS }: {
     env?: (name: string) => string | undefined;
     fetcher?: typeof fetch;
+    requestTimeoutMs?: number;
   } = {},
 ) {
   if (config.deliveryMode !== 'send') throw new Error('Access email dispatch is paused');
@@ -51,7 +67,7 @@ export async function dispatchAccessNotices(
 
   const result = { attempted: 0, sent: 0, skipped: 0, held: 0, failed: 0, uncertain: 0 };
   for (const notice of page) {
-    const email = await confirmedEmail(admin, notice.recipient_id);
+    const email = await confirmedEmail(admin, notice.recipient_id, requestTimeoutMs);
     const prepared = email ? await prepareEmail({
       ...accessNoticeEmail(appUrl, notice.kind),
       to: email,
@@ -59,20 +75,28 @@ export async function dispatchAccessNotices(
       deliveryReference: await notificationDeliveryReference(notice.id, 1),
     }, { config, fetcher }) : null;
     const attempt = { p_id: notice.id, p_recipient_id: notice.recipient_id, p_attempt: notice.attempts + 1 };
-    const { data: decision, error: claimError } = await admin.rpc('begin_access_notice_handoff', {
+    const claim = await requestWithin(() => admin.rpc('begin_access_notice_handoff', {
       ...attempt,
       p_household_id: notice.household_id,
       p_kind: notice.kind,
       p_email: email,
       p_payload_digest: prepared?.payloadDigest ?? null,
-    });
-    if (claimError) throw new Error('Could not authorize access notice');
-    const status: unknown = decision;
+    }), requestTimeoutMs);
+    // The database may have committed even when its reply was lost. Only an
+    // explicit authorization can start a provider request.
+    if (!claim || claim.error) {
+      result.uncertain++;
+      continue;
+    }
+    const status: unknown = claim.data;
     if (status === 'skipped' || status === 'held' || status === 'failed') {
       result[status]++;
       continue;
     }
-    if (status !== 'ready' || !prepared?.payloadDigest) throw new Error('Unrecognized access notice decision');
+    if (status !== 'ready' || !prepared?.payloadDigest) {
+      result.uncertain++;
+      continue;
+    }
 
     result.attempted++;
     let providerId: string | null;
@@ -86,19 +110,15 @@ export async function dispatchAccessNotices(
 
     // An uncertain receipt write must never trigger a second send or a
     // failure write. A later claim can enforce the original handoff policy.
-    try {
-      const { data: saved, error: finishError } = await admin.rpc('finish_access_notice_handoff', {
-        ...attempt, p_provider_id: providerId,
-      });
-      if (finishError || saved !== true) {
-        result.uncertain++;
-      } else if (providerId) {
-        result.sent++;
-      } else {
-        result.failed++;
-      }
-    } catch {
+    const finish = await requestWithin(() => admin.rpc('finish_access_notice_handoff', {
+      ...attempt, p_provider_id: providerId,
+    }), requestTimeoutMs);
+    if (finish?.error || finish?.data !== true) {
       result.uncertain++;
+    } else if (providerId) {
+      result.sent++;
+    } else {
+      result.failed++;
     }
   }
   return result;

@@ -20,10 +20,20 @@ export async function refreshNotificationConditions(caller: Caller, now = new Da
 
   // Derive and retire both connection cards together under the recipient
   // lock. A delayed evaluator must never resolve a more recent failure.
-  const { data: connections, error: connectionError } = await admin.rpc('refresh_connection_notifications', {
+  const evaluateBanks = () => admin.rpc('refresh_connection_notifications', {
     p_household_id: householdId,
     p_user_id: userId,
   });
+  let bankResult = await evaluateBanks();
+  // A simultaneous budget evaluation briefly locks the same membership.
+  // NOWAIT prevents a lock cycle. Only a confirmed lock refusal is safe
+  // to retry, with a fresh membership and permission check each time.
+  for (const delayMs of [50, 150]) {
+    if (bankResult.error?.code !== '55P03') break;
+    await new Promise(resolve => setTimeout(resolve, delayMs));
+    bankResult = await evaluateBanks();
+  }
+  const { data: connections, error: connectionError } = bankResult;
   if (connectionError || !Number.isInteger(connections?.upserted) || !Number.isInteger(connections?.resolved)) {
     throw new Error('Could not refresh connection alerts');
   }

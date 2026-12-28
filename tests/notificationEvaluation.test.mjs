@@ -53,6 +53,42 @@ test('email-only budgets refresh and the server evaluates bank preferences with 
   }
 });
 
+test('only a confirmed membership lock retries the bank evaluation, with bounded delay and fresh evidence', async () => {
+  for (const [code, contention, expected, successful] of [
+    ['55P03', 1, 2, true], ['55P03', 2, 3, true], ['55P03', 3, 3, false],
+    ['42501', 1, 1, false], ['40001', 1, 1, false], ['', 1, 1, false],
+  ]) {
+    let checks = 0;
+    let budgets = 0;
+    let reminders = 0;
+    const admin = {
+      from(table) {
+        assert.equal(table, 'notification_preferences');
+        const query = { select: () => query, eq: () => query, in: () => ({ data: [] }) };
+        return query;
+      },
+      rpc(name, args) {
+        if (name === 'refresh_budget_notifications') {
+          budgets++;
+          return { single: async () => ({ data: { month: '2026-12-01', upserted: 0, resolved: 0 } }) };
+        }
+        if (name === 'refresh_connection_notifications') {
+          assert.deepEqual(args, { p_household_id: scope.householdId, p_user_id: scope.userId });
+          checks++;
+          return checks <= contention ? { error: { code } } : { data: { upserted: 2, resolved: 1 } };
+        }
+        assert.equal(name, 'refresh_weekly_review_notification');
+        reminders++;
+        return { data: 0 };
+      },
+    };
+    const pending = refreshNotificationConditions({ admin, ...scope }, now);
+    if (successful) assert.equal((await pending).notificationsUpserted, 2);
+    else await assert.rejects(pending, /Could not refresh connection alerts/);
+    assert.deepEqual({ checks, budgets, reminders }, { checks: expected, budgets: 1, reminders: successful ? 1 : 0 });
+  }
+});
+
 test('condition resolution scans beyond short pages and changes only the missing scoped version', async () => {
   const pages = [
     { id: 'a', notification_key: 'condition:weekly-example', version: 1, updated_at: 'earlier' },

@@ -16,6 +16,7 @@ const env = () => 'https://mintea-ai.app';
 const accepted = (receipt = providerId) => Response.json({ id: receipt });
 
 type Call = { name: string; args: Record<string, unknown> | undefined };
+type ClaimReply = string | { error: unknown };
 
 function worker(
   page: unknown,
@@ -24,25 +25,30 @@ function worker(
     finish = (_args: Record<string, unknown> | undefined): boolean => true,
     getUser = verifiedUser,
     fetcher = () => Promise.resolve(accepted()),
+    requestTimeoutMs,
   }: {
-    claim?: (args: Record<string, unknown> | undefined) => string;
-    finish?: (args: Record<string, unknown> | undefined) => boolean;
+    claim?: (args: Record<string, unknown> | undefined) => ClaimReply | Promise<ClaimReply>;
+    finish?: (args: Record<string, unknown> | undefined) => boolean | Promise<boolean>;
     getUser?: (userId: string) => unknown;
     fetcher?: typeof fetch;
+    requestTimeoutMs?: number;
   } = {},
 ) {
   const calls: Call[] = [];
   const admin = {
-    rpc: (name: string, args?: Record<string, unknown>) => {
+    async rpc(name: string, args?: Record<string, unknown>) {
       calls.push({ name, args });
-      if (name === 'access_notice_page') return Promise.resolve({ data: page });
-      if (name === 'begin_access_notice_handoff') return Promise.resolve({ data: claim(args) });
+      if (name === 'access_notice_page') return { data: page };
+      if (name === 'begin_access_notice_handoff') {
+        const reply = await claim(args);
+        return typeof reply === 'string' ? { data: reply } : reply;
+      }
       assert.equal(name, 'finish_access_notice_handoff');
-      return Promise.resolve({ data: finish(args) });
+      return { data: await finish(args) };
     },
-    auth: { admin: { getUserById: async (userId: string) => ({ data: { user: getUser(userId) } }) } },
+    auth: { admin: { getUserById: async (userId: string) => ({ data: { user: await getUser(userId) } }) } },
   } as unknown as SupabaseClient;
-  return { calls, run: () => dispatchAccessNotices(admin, config, { env, fetcher }) };
+  return { calls, run: () => dispatchAccessNotices(admin, config, { env, fetcher, requestTimeoutMs }) };
 }
 
 Deno.test('access notices prepare the exact immutable message and send only after authorization', async () => {
@@ -143,6 +149,60 @@ Deno.test('provider failures are finalized once and a lost acceptance response d
   ]).flat()]);
   assert.deepEqual(calls.filter(({ name }) => name === 'finish_access_notice_handoff')
     .map(({ args }) => args?.p_provider_id), [providerId, null, null]);
+});
+
+Deno.test('a slow Auth lookup and failed or uncertain claims do not stall later Family recipients', async () => {
+  const lateUser = Promise.withResolvers<ReturnType<typeof verifiedUser>>();
+  const lateClaim = Promise.withResolvers<string>();
+  const sends: (string | null)[] = [];
+  const { calls, run } = worker([row(1), row(2), row(3), row(4), row(5)], {
+    requestTimeoutMs: 20,
+    getUser: recipient => recipient === id(11) ? lateUser.promise : verifiedUser(recipient),
+    claim: args => {
+      switch (args?.p_id) {
+        case id(1): return 'failed';
+        case id(2): return lateClaim.promise;
+        case id(3): return { error: new Error('fixture RPC error') };
+        case id(4): throw new Error('fixture lost the claim response');
+        default: return 'ready';
+      }
+    },
+    fetcher: (_url, init) => {
+      sends.push(new Headers(init?.headers).get('Idempotency-Key'));
+      return Promise.resolve(accepted());
+    },
+  });
+
+  assert.deepEqual(await run(), { attempted: 1, sent: 1, skipped: 0, held: 0, failed: 1, uncertain: 3 });
+  lateUser.resolve(verifiedUser(id(11)));
+  lateClaim.resolve('ready');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(sends, ['access/' + id(5)]);
+  assert.deepEqual(calls.filter(({ name }) => name === 'begin_access_notice_handoff').map(({ args }) => args?.p_id),
+    [id(1), id(2), id(3), id(4), id(5)]);
+  assert.equal(calls[1].args?.p_email, null);
+  assert.equal(calls[1].args?.p_payload_digest, null);
+  assert.deepEqual(calls.filter(({ name }) => name === 'finish_access_notice_handoff').map(({ args }) => args?.p_id), [id(5)]);
+});
+
+Deno.test('an unrecognized claim and a stalled receipt write are uncertain without a second provider request', async () => {
+  const lateReceipt = Promise.withResolvers<boolean>();
+  const sends: (string | null)[] = [];
+  const { calls, run } = worker([row(1), row(2), row(3)], {
+    requestTimeoutMs: 20,
+    claim: args => args?.p_id === id(1) ? 'unrecognized' : 'ready',
+    finish: args => args?.p_id === id(2) ? lateReceipt.promise : true,
+    fetcher: (_url, init) => {
+      sends.push(new Headers(init?.headers).get('Idempotency-Key'));
+      return Promise.resolve(accepted());
+    },
+  });
+
+  assert.deepEqual(await run(), { attempted: 2, sent: 1, skipped: 0, held: 0, failed: 0, uncertain: 2 });
+  lateReceipt.resolve(true);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(sends, ['access/' + id(2), 'access/' + id(3)]);
+  assert.deepEqual(calls.filter(({ name }) => name === 'finish_access_notice_handoff').map(({ args }) => args?.p_id), [id(2), id(3)]);
 });
 
 Deno.test('an invalid or duplicate access notice page fails before authorization', async () => {
