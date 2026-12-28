@@ -33,7 +33,8 @@ const preferencesLabel = 'Manage email preferences';
 const preferencesInstruction = 'Use the account that received this email.';
 export const alertEmailFooter = {
   reason: 'You chose optional alert emails. Security and access notices continue if you turn alerts off.',
-  detail: 'Unsubscribe without signing in. The link works for at least 60 days and stops choices that have stayed on since this email.',
+  detail: 'Unsubscribe for free without signing in. The link works for at least 60 days while the receiving address is your sign-in address. '
+    + 'It covers topics you have kept on since this email. Use Manage email preferences for later choices or a new address.',
 };
 
 /** Produces inbox-safe table markup with inline styles and a plaintext peer. */

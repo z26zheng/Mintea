@@ -59,7 +59,7 @@ const client = (endpoint) => `
         });
         if (response.status !== 200) throw new Error();
         token = undefined;
-        status.textContent = 'Request received. If this email link is still valid, the choices it covers are off. For help with an older link or a later choice, contact Mintea below.';
+        status.textContent = 'Request received. If this email link is still valid, the choices it covers are off. You can sign in below to check your current choices, or contact Mintea for help.';
         status.focus();
         button.hidden = true;
       } catch {
@@ -97,10 +97,11 @@ export function optionalEmailWithdrawalHtml({ projectUrl, supportEmail } = {}) {
 <style>${stylesheet}</style>
 </head><body><main>
 <h1>Stop optional alert emails</h1>
-<p>No sign-in is needed. This stops any optional alert choices that have stayed on since the email. If you choose to turn on a topic again later, that new choice stays on. Security and access notices continue.</p>
+<p>Turn off optional alert emails for free without signing in. This link works while the receiving address is your sign-in address and covers topics you have kept on since the email. Security and access notices continue.</p>
 <button id="withdraw" type="button" hidden>Turn off optional alert emails</button>
 <p id="result" role="status" tabindex="-1"></p>
 <noscript><p>Enable JavaScript to use this page or choose Unsubscribe in your inbox. For help, use the contact below.</p></noscript>
+<p>For an older link, a new address or a later email choice, <a href="/notifications?pane=preferences">sign in to manage email preferences</a>.</p>
 ${contact}
 <a href="/help">Get help with email preferences</a>
 </main><script>${script}</script></body></html>`;

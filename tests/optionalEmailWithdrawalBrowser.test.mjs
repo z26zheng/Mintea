@@ -13,6 +13,16 @@ const pagePath = '/static/email/withdrawal';
 const endpointPath = '/functions/v1/notification-email-feedback/withdrawal';
 const token = 'a0'.repeat(32);
 
+test('withdrawal offers a free signed-out stop and a fixed sign-in fallback in static HTML', () => {
+  for (const options of [{}, { projectUrl: project }]) {
+    const html = optionalEmailWithdrawalHtml(options);
+    assert.match(html, /for free without signing in/);
+    assert.match(html, /while the receiving address is your sign-in address/);
+    assert.match(html, /For an older link, a new address or a later email choice, <a href="\/notifications\?pane=preferences">sign in to manage email preferences<\/a>/);
+    assert.match(html, /<a href="\/help">Get help with email preferences<\/a>/);
+  }
+});
+
 test('signed-out withdrawal times out and retries in a browser without AbortSignal.timeout', async () => {
   const html = optionalEmailWithdrawalHtml({ projectUrl: project });
   let click, expire, focused;
@@ -51,6 +61,7 @@ test('signed-out withdrawal times out and retries in a browser without AbortSign
   assert.equal(expire, undefined);
   assert.equal(focused, 'status');
   assert.equal(button.hidden, true);
+  assert.match(status.textContent, /^Request received\. If this email link is still valid,/);
   assert.equal(requests.length, 2);
   for (const { url, request } of requests) {
     assert.equal(url, project + endpointPath);

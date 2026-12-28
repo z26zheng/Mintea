@@ -54,8 +54,8 @@ test('product mail has fixed notification previews and equivalent actions and co
       assert.doesNotMatch(email.html.slice(0, email.html.indexOf('</h1>')), /family changed|budget|connections/i);
     }
     if (path !== '/') {
-      assert.match(email.text, /Unsubscribe without signing in\. The link works for at least 60 days/);
-      assert.match(email.text, /stops choices that have stayed on since this email/);
+      assert.match(email.text, /Unsubscribe for free without signing in\. The link works for at least 60 days while the receiving address is your sign-in address/);
+      assert.match(email.text, /covers topics you have kept on since this email\. Use Manage email preferences for later choices or a new address/);
       assert.match(email.text, /Security and access notices continue if you turn alerts off/);
       for (const value of [optional.legalName, optional.postalAddress, optional.contactEmail]) assert.ok(email.text.includes(value));
     } else {

@@ -81,7 +81,8 @@ test('optional previews use the signed-out withdrawal and reviewed sender in bot
     assert.equal(actions[3][1], 'mailto:' + fromAddress, label);
     for (const content of [html, text]) {
       assert.ok(content.includes('Security and access notices continue'), label);
-      assert.ok(content.includes('Unsubscribe without signing in. The link works for at least 60 days'), label);
+      assert.ok(content.includes('Unsubscribe for free without signing in.'), label);
+      assert.ok(content.includes('at least 60 days while the receiving address is your sign-in address'), label);
       assert.ok(content.includes('Example Finance LLC'), label);
       assert.ok(content.includes(address), label);
     }
