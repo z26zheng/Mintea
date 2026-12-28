@@ -91,6 +91,42 @@ Deno.test('verified Resend tags pass one exact delivery reference and leave unta
   ]);
 });
 
+Deno.test('verified delivery outcomes keep only the original receipt identity and signed event time', async () => {
+  const { handler, calls } = fixture();
+  const reference = 'bc'.repeat(32);
+  const occurredAt = '2026-11-22T23:41:12.126789Z';
+  const expected = [];
+  for (const [type, outcome] of [
+    ['email.delivered', 'delivered'], ['email.delivery_delayed', 'delayed'],
+    ['email.failed', 'failed'], ['email.suppressed', 'suppressed'],
+  ]) {
+    const event = { ...example(type, { tags: { mintea_delivery: reference, ignored: 'private' } }),
+      created_at: occurredAt.replace('Z', '+00:00') };
+    const original = JSON.stringify(event);
+    const reply = await handler(signedRequest(original));
+    assert.equal(reply.status, 200);
+    assert.equal(reply.headers.get('Cache-Control'), 'no-store');
+    assert.equal(await reply.text(), '');
+    assert.equal((await handler(signedRequest(original, { replacement: original.replace(occurredAt.slice(0, -1), '2026-11-23T12:00:00') }))).status, 401);
+    expected.push({ providerId, email: address.toLowerCase(), outcome, occurredAt, reference });
+  }
+  assert.equal((await handler(signedRequest(JSON.stringify(example('email.failed'))))).status, 200);
+  expected.push({ providerId, email: address.toLowerCase(), outcome: 'failed', occurredAt: '2026-11-22T23:41:12.126Z' });
+  assert.deepEqual(calls, expected);
+});
+
+Deno.test('outcomes require an exact UTC event time and cannot downgrade a malformed tag to an untagged event', async () => {
+  const { handler, calls } = fixture();
+  for (const created_at of [undefined, null, 1763854872000, '0000-01-01T00:00:00Z', '2026-02-29T23:41:12Z', '2026-11-22T24:00:00Z',
+    '2026-11-22T23:41:12Z\n', '2026-11-22T23:41:12', '2026-11-22T23:41:12.123456789Z']) {
+    const original = JSON.stringify({ ...example('email.delivered'), created_at });
+    assert.equal((await handler(signedRequest(original))).status, 400);
+  }
+  const malformed = JSON.stringify(example('email.delivered', { tags: { mintea_delivery: null } }));
+  assert.equal((await handler(signedRequest(malformed))).status, 400);
+  assert.deepEqual(calls, []);
+});
+
 Deno.test('malformed delivery tags cannot fall back to provider-ID feedback', async () => {
   const { handler, calls } = fixture();
   const reference = 'bc'.repeat(32);
@@ -114,8 +150,8 @@ Deno.test('transient, temporary, unsupported and multiple-recipient events have 
     example('email.bounced', { bounce: { type: 'Temporary' } }),
     example('email.bounced', { bounce: { type: 'Transient' } }),
     example('email.bounced', { bounce: { type: 'Undetermined' } }),
-    example('email.delivery_delayed'), example('email.delivered'), example('email.failed'),
-    example('email.suppressed'), example('suppression.added'),
+    example('email.sent'), example('suppression.added'),
+    example('email.failed', { to: [address, 'another@example.test'] }),
     example('email.complained', { to: [address, 'another@example.test'] }),
   ];
 
@@ -175,11 +211,13 @@ Deno.test('a temporary storage failure or early callback receives an empty retry
     () => Promise.reject(new Error(`Storage could not write ${address}`)),
   ]) {
     const handler = createEmailFeedbackHandler({ getSigningSecret: () => secret, record, unsubscribe: unexpectedUnsubscribe });
-    for (const tags of [undefined, { mintea_delivery: 'ab'.repeat(32) }]) {
-      const body = JSON.stringify(example('email.complained', { tags }));
-      const result = await handler(signedRequest(body));
-      assert.equal(result.status, 503);
-      assert.equal(await result.text(), '');
+    for (const type of ['email.complained', 'email.failed']) {
+      for (const tags of [undefined, { mintea_delivery: 'ab'.repeat(32) }]) {
+        const body = JSON.stringify(example(type, { tags }));
+        const result = await handler(signedRequest(body));
+        assert.equal(result.status, 503);
+        assert.equal(await result.text(), '');
+      }
     }
   }
 });

@@ -6,15 +6,23 @@ const MAX_BODY_BYTES = 64 * 1024;
 const MAX_UNSUBSCRIBE_BODY_BYTES = 2 * 1024;
 const PROVIDER_EMAIL_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const MESSAGE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const EVENT_TIME = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d{1,6})?(?:Z|\+00:00)$/;
 const LOCAL_PART = /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/i;
 const DOMAIN_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+
+type DeliveryOutcome = 'delivered' | 'delayed' | 'failed' | 'suppressed';
+const deliveryOutcomes = new Map<string, DeliveryOutcome>([
+  ['email.delivered', 'delivered'],
+  ['email.delivery_delayed', 'delayed'],
+  ['email.failed', 'failed'],
+  ['email.suppressed', 'suppressed'],
+]);
 
 type Feedback = {
   providerId: string;
   email: string;
-  reason: 'hard-bounce' | 'complaint';
   reference?: string;
-};
+} & ({ reason: 'hard-bounce' | 'complaint' } | { outcome: DeliveryOutcome; occurredAt: string });
 
 function response(status: number, headers: Record<string, string> = {}) {
   return new Response(null, { status, headers: { 'Cache-Control': 'no-store', ...headers } });
@@ -33,10 +41,21 @@ function normalizeRecipient(value: unknown): string | null {
   return value.toLowerCase();
 }
 
+function providerEventTime(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const match = EVENT_TIME.exec(value);
+  if (!match || match[0] !== value || value.startsWith('0000-')) return null;
+  const time = new Date(value);
+  if (!Number.isFinite(time.getTime()) || time.toISOString().slice(0, 19) !== match[1]) return null;
+  // Preserve signed sub-millisecond ordering when the provider supplies it.
+  return value.replace(/\+00:00$/, 'Z');
+}
+
 function pickFeedback(value: unknown): Feedback | 'invalid' | null {
   const event = object(value);
   if (typeof event?.type !== 'string' || !event.type) return 'invalid';
-  if (event.type !== 'email.bounced' && event.type !== 'email.complained') return null;
+  const outcome = deliveryOutcomes.get(event.type);
+  if (!outcome && event.type !== 'email.bounced' && event.type !== 'email.complained') return null;
 
   const data = object(event.data);
   if (!data) return 'invalid';
@@ -55,12 +74,16 @@ function pickFeedback(value: unknown): Feedback | 'invalid' | null {
   if (data.to.length !== 1) return null;
   const email = normalizeRecipient(data.to[0]);
   if (!email || typeof data.email_id !== 'string' || !PROVIDER_EMAIL_ID.test(data.email_id)) return 'invalid';
-  return {
+  const delivery = {
     providerId: data.email_id.toLowerCase(),
     email,
-    reason: event.type === 'email.bounced' ? 'hard-bounce' : 'complaint',
     ...(reference === undefined ? {} : { reference }),
   };
+  if (outcome) {
+    const occurredAt = providerEventTime(event.created_at);
+    return occurredAt ? { ...delivery, outcome, occurredAt } : 'invalid';
+  }
+  return { ...delivery, reason: event.type === 'email.bounced' ? 'hard-bounce' : 'complaint' };
 }
 
 async function readOriginalPayload(request: Request, maximumBytes = MAX_BODY_BYTES): Promise<string | null> {
