@@ -11,7 +11,7 @@ import { settingsAccountDeletionKey } from '../../components/settings/settingsMu
 import { Button, Card, ErrorNotice, Field, ModalHeader, Screen } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
 import { canConfirmDeletion, deletionBlocked, deletionScopeMatches, isDeletionStatus } from '../../lib/deletionReview';
-import { checkDeletionReceipt, deletionReceiptLogin, forgetDeletionReceipt, readDeletionReceipt, rememberDeletionReceipt } from '../../lib/deletionReceipt';
+import { checkDeletionReceipt, deletionReceiptLogin, forgetDeletionReceipt, readDeletionReceiptDetails, rememberDeletionReceipt } from '../../lib/deletionReceipt';
 import { withRequestDeadline } from '../../lib/requestDeadline';
 import { useRouteModal } from '../../lib/routeModal';
 import { useDismiss } from '../../lib/useDismiss';
@@ -87,7 +87,7 @@ type DeletionReviewResult = { preview: DeleteAccountPreview; pauseUnreadable: bo
 type CleanupChoice = 'after' | 'before' | 'unverified';
 type Confirmation = { review: DeletionReviewResult; text: string; cleanup: CleanupChoice };
 type CompletedDeletion = {
-  userId: string; householdId?: string; deviceCopiesRemoved: boolean; report?: ReturnType<TrackDeletion>;
+  userId: string; householdId?: string; deviceCopiesRemoved: boolean; receipt?: string | null; report?: ReturnType<TrackDeletion>;
 };
 class UnverifiedDevicePlanCleanup extends Error {}
 const changedReview = 'Your deletion details changed. Review them again before confirming.';
@@ -258,7 +258,9 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
             : removeDevicePlans(deletion.userId, deletion.householdId, queries),
             'Saved plan cleanup could not be confirmed.', 10_000);
           plansCleared.current = true;
-          deletion.report?.('deleted', true);
+          deletion.report?.('deleted', Platform.OS === 'web' || Boolean(deletion.householdId));
+          // Keep the receipt available through sign-out if local cleanup fails.
+          if (deletion.receipt) void forgetDeletionReceipt(deletion.receipt).catch(() => {});
         } catch {
           if (sameSessionScope()) setFinishError('plans');
           return;
@@ -333,7 +335,9 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
 
         const login = deletionReceiptLogin(session);
         const receipt = login ? await withRequestDeadline(
-          (signal) => rememberDeletionReceipt(login, () => !signal.aborted && sameSessionScope() && active.current && isCurrentSession()),
+          (signal) => rememberDeletionReceipt(login,
+            () => !signal.aborted && sameSessionScope() && active.current && isCurrentSession(),
+            Platform.OS === 'web' ? undefined : { userId: user, householdId: cleanupHouseholdId }),
           'Could not save a deletion receipt.', 3_000,
         ).catch(() => null) : null;
         if (receipt) await deletionCredential();
@@ -346,9 +350,8 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
           'Mintea stopped waiting for account deletion. Check its status before retrying.', deletionDeadlineMs);
         if (result.deleted !== true) throw new Error('Deletion couldn’t be confirmed. Review the current status before retrying.');
         confirmedDeleted = true;
-        if (receipt) void forgetDeletionReceipt(receipt).catch(() => {});
         reportDeletion?.('deleted');
-        return { userId: user, householdId: cleanupHouseholdId, deviceCopiesRemoved: Boolean(deviceRemoval), report: reportDeletion };
+        return { userId: user, householdId: cleanupHouseholdId, deviceCopiesRemoved: Boolean(deviceRemoval), receipt, report: reportDeletion };
       } catch (error) {
         reportDeletion?.(dispatched ? 'unconfirmed' : 'not-sent');
         throw error;
@@ -424,18 +427,23 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
     setStatusUnverified(false);
     try {
       const login = deletionReceiptLogin(session);
-      const receipt = login ? await readDeletionReceipt(login).catch(() => null) : null;
+      const readSaved = () => withRequestDeadline(() => readDeletionReceiptDetails(login), reviewTimeout, 3_000).catch(() => null);
+      const saved = login ? await readSaved() : null;
       if (!stillCurrent(before)) return;
-      if (receipt) {
+      if (saved && (!saved.plans || saved.plans.userId === user)) {
+        const receipt = saved.token;
         const verified = await withRequestDeadline((signal) => checkDeletionReceipt(receipt, signal), reviewTimeout).catch(() => false);
         if (!stillCurrent(before)) return;
         if (verified) {
-          const householdId = await devicePlanHousehold(user) ?? (Platform.OS === 'web'
+          const householdId = saved.plans?.householdId ?? await devicePlanHousehold(user) ?? (Platform.OS === 'web'
             ? undefined : await readDevicePlanCleanup(user).catch(() => undefined));
-          if (await readDeletionReceipt(login).catch(() => null) !== receipt || !stillCurrent(before)) return;
+          const current = await readSaved();
+          if (current?.token !== receipt || current.plans?.userId !== saved.plans?.userId ||
+              current.plans?.householdId !== saved.plans?.householdId || !stillCurrent(before)) return;
           const report = trackDeviceDeletion('deleted', removedDeviceCopies);
-          const deletion = { userId: user, householdId, deviceCopiesRemoved: removedDeviceCopies, report };
-          void forgetDeletionReceipt(receipt).catch(() => {});
+          // An uncertain dispatch left a pause, even if it removed the files
+          // first. Re-run owner cleanup to mark it complete and clear the pause.
+          const deletion = { userId: user, householdId, deviceCopiesRemoved: false, receipt, report };
           setCompleted(deletion);
           await finish(deletion);
           return;

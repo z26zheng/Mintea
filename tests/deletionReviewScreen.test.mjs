@@ -41,6 +41,7 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
   const receiptChecks = [];
   let verifiedReceipt = async () => false;
   let savedReceipt = null;
+  let clearPlans = () => {};
   const finishes = [];
   const cleanupMarkers = [];
   const deviceRemovals = [];
@@ -160,12 +161,12 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
     '../../lib/deletionReview': reviewHelpers,
     '../../lib/deletionReceipt': {
       deletionReceiptLogin: (active) => token && active?.access_token,
-      rememberDeletionReceipt: async (login, current) => {
+      rememberDeletionReceipt: async (login, current, plans) => {
         if (!current()) return null;
-        savedReceipt = { login, token };
+        savedReceipt = { login, token, plans };
         return token;
       },
-      readDeletionReceipt: async (login) => savedReceipt?.login === login ? token : null,
+      readDeletionReceiptDetails: async (login) => savedReceipt?.login === login ? savedReceipt : null,
       checkDeletionReceipt: async (receipt, signal) => {
         assert.ok(signal instanceof AbortSignal);
         receiptChecks.push(receipt);
@@ -212,6 +213,7 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
       },
       removeDevicePlans: async (user, household) => {
         finishes.push(household ? ['plans', user, household] : ['plans', user]);
+        await clearPlans();
       },
     },
   });
@@ -245,6 +247,8 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
   return {
     cache, requests, finishes, replies, recoveryReplies, destinations, routeOpeners, profileReads, cleanupMarkers, cleanupMarkerReads, deviceRemovals, receiptChecks,
     setReceiptCheck(next) { verifiedReceipt = next; },
+    savedReceipt: () => savedReceipt,
+    setClearPlans(next) { clearPlans = next; },
     render, clearedGenerations, finishedDevicePauses, setPreview(next) { currentPreview = next; },
     setPrepareDispatch(next) { prepareDispatch = next; },
     setRestorePause(next) { restorePause = next; },
@@ -1256,6 +1260,47 @@ test('a lost web deletion reply can be verified without the expired login or a s
   assert.deepEqual(screen.finishes, [['plans', 'reader'],
     ['replace', { pathname: '/(auth)/sign-in', params: { status: 'signed-out' } }]]);
   assert.equal(screen.writes.length, 1);
+});
+
+test('a verified native receipt finishes an uncertain pre-removal after the profile disappears', async () => {
+  const screen = deletionScreen({ token: 'e'.repeat(64), platform: 'ios',
+    profile: { id: 'reader', household_id: planHousehold } });
+  screen.render();
+  await screen.read();
+  screen.render()('Switch').onValueChange(true);
+  screen.confirm();
+  screen.setDeleteReply(() => { throw new Error('Reply lost'); });
+  screen.render()('Button', beforeDelete).onPress();
+  await screen.mutation();
+  await screen.read();
+  assert.deepEqual(screen.savedReceipt().plans, { userId: 'reader', householdId: planHousehold });
+  screen.setProfileReply(() => ({ data: null, error: null }));
+  screen.setReceiptCheck(async () => true);
+  screen.render()('Button', 'Check deletion status').onPress();
+  await screen.checkedStatus();
+  assert.equal(screen.savedReceipt(), null);
+  assert.equal(screen.writes.length, 1);
+  assert.deepEqual(screen.finishedDevicePauses, []);
+  assert.deepEqual(screen.finishes[0], ['plans', 'reader', planHousehold]);
+});
+
+test('an acknowledged deletion keeps the device receipt until local cleanup succeeds', async () => {
+  const token = 'f'.repeat(64);
+  const screen = deletionScreen({ token, platform: 'android', profile: { id: 'reader', household_id: planHousehold } });
+  screen.render();
+  await screen.read();
+  screen.confirm();
+  screen.setClearPlans(() => { throw new Error('Device storage unavailable'); });
+  screen.render()('Button', 'Delete permanently').onPress();
+  await screen.mutation();
+  assert.equal(screen.savedReceipt().token, token);
+  assert.deepEqual(screen.savedReceipt().plans, { userId: 'reader', householdId: planHousehold });
+  screen.setClearPlans(() => {});
+  screen.render()('Button', 'Retry cleanup and sign out').onPress();
+  await new Promise(setImmediate);
+  assert.equal(screen.savedReceipt(), null);
+  assert.equal(screen.writes.length, 1);
+  assert.deepEqual(screen.finishes.slice(0, 2), [['plans', 'reader', planHousehold], ['plans', 'reader', planHousehold]]);
 });
 
 test('a delayed deletion receipt cannot confirm or clean up the next sign-in', async () => {

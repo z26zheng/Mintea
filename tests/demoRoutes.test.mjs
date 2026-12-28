@@ -1056,6 +1056,7 @@ test('deletion information offers account review and a private status check in c
       'expo-router': { useFocusEffect: empty, useIsFocused: () => true },
       '../components/ui': { Button: ({ label }) => createElement('button', null, label) },
       '../lib/deletionReceipt': { deletionReceiptLogin: () => null },
+      '@tanstack/react-query': { useQueryClient: () => ({}) }, '../lib/usePlanningWorkspace': {},
       '../lib/requestDeadline': { withRequestDeadline },
       'react-native': { Platform: { OS: platform }, ScrollView: pass, View: pass,
         useWindowDimensions: () => ({ width: 320, fontScale: 2 }), Text: ({ accessibilityRole, 'aria-level': level, children }) =>
@@ -1126,6 +1127,7 @@ test('the signed-out public guides show the configured contact on web and native
       '../lib/workspaceCommands': { workspaceCommands: [] }, './PublicResources': resources,
       '../components/PublicResources': resources, './ui': { DecorativeIcon: empty }, ...billGuideComponents,
       '../components/ui': { Button: empty }, '../lib/deletionReceipt': {}, '../lib/requestDeadline': { withRequestDeadline },
+      '../lib/usePlanningWorkspace': {},
     };
     const { Guide } = loadRoute('components/Guide.tsx', modules);
     const { default: DeleteAccount } = loadRoute('app/delete-account.tsx', modules);
