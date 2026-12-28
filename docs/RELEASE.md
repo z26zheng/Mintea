@@ -17,9 +17,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261228083000` and the exact build
-revision on the schema and Edge Functions. A clean database has 333 migration
-records. A project with the [Family preview](#family-preview-history) has 336.
+The current candidate requires contract `20261228085000` and the exact build
+revision on the schema and Edge Functions. A clean database has 335 migration
+records. A project with the [Family preview](#family-preview-history) has 338.
 
 Track [each integration's production approval](PRODUCTION_INTEGRATIONS.md)
 separately from the release revision. A deployed worker can be disabled,
@@ -308,7 +308,8 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    | Published installation before the [legacy bank permission check](PLAID_PERMISSIONS.md) at `20261228078000` | Pause `plaid-link-token`, `plaid-exchange`, `plaid-sync` and `plaid-webhook`. If installed from `20261228030000` onward, also pause `connect-balance`. |
    | Published installation before [monthly consent](PROPERTY_ESTIMATE_CONSENT.md) at `20261228074000` | Pause `property-value` to finish older work under the previous estimate and budget rules. |
    | Published installation before shared mail capacity at `20261228081000` | Pause `notification-dispatch` for both optional and Family mail. Let admitted requests finish before counting the retained attempts. |
-   | Fresh empty installation or published installation at or after `20261228081000` with authorization fenced | Proceed to migration and verification without a drain. |
+   | Published installation before [deletion receipt binding](DELETION_RECEIPTS.md) at `20261228085000` | Pause `delete-account` so an older request cannot add a receipt after the registry has copied the pending requests. |
+   | Fresh empty installation or published installation at or after `20261228085000` with authorization fenced | Proceed to migration and verification without a drain. |
 
    Combine all applicable rows in a single pause. An unpublished installation
    with `connect-balance` also pauses that worker alongside the original eleven.
@@ -936,7 +937,15 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    neither obsolete warning reaches the provider or spends an email slot.
    Repeat with a current warning. Check that the provider allowance and
    the handoff receipt record the same time after the wait.
-   Require `20261228083000` and a cleared deployment revision before
+   Apply the [priority recheck](../supabase/migrations/20261228084000_recheck_waiting_alert_priority.sql).
+   While routine Family mail waits for capacity, trigger an urgent bank
+   warning. Confirm that only the warning sends and the waiting message
+   keeps its attempt and allowance. Repeat with an exact provider retry.
+   Apply the [deletion receipt binding](../supabase/migrations/20261228085000_bind_deletion_receipt_to_request.sql).
+   Run both [deletion rehearsals](DELETION_RECEIPTS.md#local-verification).
+   Verify that two requests cannot reuse a receipt, including after
+   eviction, and that a lost reply can be checked after sign-out.
+   Require `20261228085000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -1151,7 +1160,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    all 20 Edge preflights. The push scheduler and email feedback handler
    return the release header on an empty response without reading credentials,
    processing an event or sending anything. Each result must equal
-   `20261228083000@<full commit SHA>` for the exact build.
+   `20261228085000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait

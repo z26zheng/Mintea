@@ -174,6 +174,11 @@ const mailChoiceRelease = '20261228082000';
 const mailChoiceMigration = 'supabase/migrations/20261228082000_guard_alert_email_choices.sql';
 const mailHandoffRelease = '20261228083000';
 const mailHandoffMigration = 'supabase/migrations/20261228083000_recheck_alert_handoff.sql';
+const waitingAlertRelease = '20261228084000';
+const waitingAlertMigration = 'supabase/migrations/20261228084000_recheck_waiting_alert_priority.sql';
+const higherPriorityConnection = 'mintea_mail.higher_priority_connection_at(uuid,uuid,text,text,timestamptz)';
+const boundReceiptRelease = '20261228085000';
+const boundReceiptMigration = 'supabase/migrations/20261228085000_bind_deletion_receipt_to_request.sql';
 const budgetConditions = 'mintea_mail.budget_notification_conditions(uuid,uuid,date)';
 const mailChoiceRpc = 'public.set_alert_email_preference(uuid,uuid,text,boolean,uuid)';
 const outcomeRpc = 'public.record_notification_email_outcome(uuid,text,text,timestamptz,text)';
@@ -1324,7 +1329,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         mailRelease, deletionReceiptRelease, familyVisibilityRelease, familyRoleRelease, accessNoticeRelease, accessGroupingRelease,
         quietRelease, coordinationRelease, permissionRelease, inviteRetentionRelease, monthlyConsentRelease,
         reviewReadRelease, accessAddressRelease, alertPriorityRelease, legacyHoldRelease, priorityRecheckRelease, outcomeRelease,
-        mailCapacityRelease, mailChoiceRelease, mailHandoffRelease]) {
+        mailCapacityRelease, mailChoiceRelease, mailHandoffRelease, waitingAlertRelease, boundReceiptRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1596,7 +1601,7 @@ test('a populated upgrade from the old exchange protocol drains bank writers onc
   assert.deepEqual(retry.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', ...publish]);
 });
 
-test('permission, property and email upgrades drain old workers once and recheck every paused handler', async () => {
+test('permission, property, email and deletion upgrades drain old workers once and recheck every paused handler', async () => {
   const bankReads = ['plaid-link-token', 'plaid-exchange', 'plaid-sync', 'plaid-webhook'];
   for (const config of [
     { through: manualRuleRelease, pauseNames: [...bankReads, 'property-value'] },
@@ -1608,8 +1613,12 @@ test('permission, property and email upgrades drain old workers once and recheck
     { through: alertPriorityRelease, pauseNames: [...bankReads, 'connect-balance'] },
     { through: legacyHoldRelease, pauseNames: [] },
     { through: outcomeRelease, pauseNames: [] },
+    { through: mailCapacityRelease, pauseNames: [] },
+    { through: mailHandoffRelease, pauseNames: [] },
+    { through: waitingAlertRelease, pauseNames: [] },
   ]) {
-    const options = { upgraded: true, ...config, pauseNames: [...config.pauseNames, 'notification-dispatch'] };
+    const mail = config.through < mailCapacityRelease ? ['notification-dispatch'] : [];
+    const options = { upgraded: true, ...config, pauseNames: [...new Set([...config.pauseNames, ...mail, 'delete-account'])] };
     const cutover = ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'pause-cutover',
       'verify-pause', 420000, 'verify-pause'];
     const attempt = harness(options);
@@ -1625,7 +1634,7 @@ test('permission, property and email upgrades drain old workers once and recheck
     pauseNames: [...legacyFunctions, 'connect-balance'] });
   assert.equal(await resumed.run(), true);
   assert.equal(resumed.order.filter(step => step === 420000).length, 1);
-  const current = harness({ upgraded: true, through: mailCapacityRelease });
+  const current = harness({ upgraded: true, through: boundReceiptRelease });
   assert.equal(await current.run(), true);
   assert.equal(current.order.includes(420000), false);
 });
@@ -1969,7 +1978,9 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= mailHandoffRelease ? mailHandoffRelease
+        const expected = step >= boundReceiptRelease ? boundReceiptRelease
+          : step >= waitingAlertRelease ? waitingAlertRelease
+          : step >= mailHandoffRelease ? mailHandoffRelease
           : step >= mailChoiceRelease ? mailChoiceRelease
           : step >= mailCapacityRelease ? mailCapacityRelease
           : step >= outcomeRelease ? outcomeRelease
@@ -2249,6 +2260,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [outcomeRelease, mailCapacityMigration, priorityRecheckRelease],
           [mailCapacityRelease, mailChoiceMigration, outcomeRelease],
           [mailChoiceRelease, mailHandoffMigration, mailCapacityRelease],
+          [mailHandoffRelease, waitingAlertMigration, mailChoiceRelease],
+          [waitingAlertRelease, boundReceiptMigration, mailHandoffRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -2644,11 +2657,18 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     }
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${deletionReceiptRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${boundReceiptRelease}'`,
       'grant usage on schema mintea_account_deletion to anon',
       'grant select (token_digest) on mintea_account_deletion.outcome_receipts to service_role',
       'alter table mintea_account_deletion.outcome_receipts disable row level security',
       'alter table mintea_account_deletion.outcome_receipts add column identity_alias uuid',
-      'alter table mintea_account_deletion.outcome_receipts alter column expires_at drop not null',
+      'alter table mintea_account_deletion.outcome_receipts alter column expires_at set not null',
+      'alter table mintea_account_deletion.outcome_receipts alter column is_confirmed set default true',
+      'alter table mintea_account_deletion.outcome_receipts drop constraint outcome_receipts_state',
+      'alter table mintea_account_deletion.outcome_receipts alter constraint outcome_receipts_pending_user_id_fkey not deferrable',
+      'alter table mintea_account_deletion.outcome_receipts drop constraint outcome_receipts_pending_user_id_fkey',
+      'drop index mintea_account_deletion.outcome_receipts_pending_user',
+      'alter table mintea_account_deletion.outcome_receipts set unlogged',
       'alter table mintea_account_deletion.outcome_receipts drop constraint outcome_receipts_token_digest_check',
       'alter table public.account_deletion_requests drop constraint account_deletion_receipt_limit',
       'alter table public.account_deletion_requests disable trigger account_deletion_record_outcome_receipt',
@@ -2768,6 +2788,12 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       `delete from supabase_migrations.schema_migrations where version = '${mailCapacityRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${mailChoiceRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${mailHandoffRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${waitingAlertRelease}'`,
+      `grant execute on function ${higherPriorityConnection} to authenticated`,
+      `alter function ${higherPriorityConnection} volatile`,
+      `create or replace function mintea_mail.higher_priority_connection_at(
+        p_user_id uuid, p_household_id uuid, p_kind text, p_severity text, p_at timestamptz
+      ) returns boolean language sql stable set search_path = '' as $$ select false $$`,
       `grant execute on function ${budgetConditions} to service_role`,
       `alter function ${budgetConditions} security definer`,
       `alter function ${budgetConditions} volatile`,

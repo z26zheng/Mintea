@@ -17,7 +17,7 @@ import { creditConsentGuard } from './release/credit-consent.mjs';
 import { accessNoticeGuard } from './release/access-notices.mjs';
 import { familyRoleGuard } from './release/family-role.mjs';
 import { familyVisibilityGuard } from './release/family-visibility.mjs';
-import { deletionReceiptGuard } from './release/deletion-receipts.mjs';
+import { bindingRelease, deletionReceiptGuard } from './release/deletion-receipts.mjs';
 import { manualCaptureSkipApplied, manualRuleGuard, manualRulesApplied, withManualRules } from './release/manual-account-rules.mjs';
 import { migrationDigest } from './release/migration-digest.mjs';
 import { checkMigrationHistory, pushMigrations } from './release/migration-history.mjs';
@@ -2025,12 +2025,17 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   // Let already authorized requests finish before the shared usage snapshot.
   // Both optional and essential Family notices use this same worker.
   const mailCapacity = state.populated && state.plan.latest < capacityRelease;
+  // Complete old prepare calls before copying pending receipt bindings.
+  // A call waiting inside the previous function can otherwise write to
+  // the old digest array after the new registry has taken its snapshot.
+  const pendingReceipts = state.populated && state.plan.latest < bindingRelease;
   const pausedWorkers = [...new Set([
     ...(drainLegacy ? legacyFunctions : exchange ? bankCutoverFunctions : []),
     ...(bankPermissions ? ['plaid-link-token', 'plaid-exchange', 'plaid-sync', 'plaid-webhook'] : []),
     ...(currentBalances ? ['connect-balance'] : []),
     ...(propertyEstimates ? ['property-value'] : []),
     ...(mailCapacity ? ['notification-dispatch'] : []),
+    ...(pendingReceipts ? ['delete-account'] : []),
   ])];
   if (pausedWorkers.length > 0) {
     await checkMain();

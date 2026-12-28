@@ -120,12 +120,14 @@ test('the worker binds the digest to the authenticated review and requests a har
   const { createHash } = await import('node:crypto');
   const operations = [];
   const result = { outcome: 'left-household', connectionsRemoved: 0 };
+  let preparationError = null;
   let cleanupError = null;
   let cleanupResult = result;
   let authError = null;
   const admin = {
     rpc: async (name, args) => {
       operations.push([name, args]);
+      if (name === 'prepare_account_deletion_with_receipt' && preparationError) return { error: preparationError };
       if (name === 'finish_account_deletion') return { data: cleanupResult, error: cleanupError };
       if (name === 'prepare_gallery_account_cleanup') return { data: [] };
       return { data: { blockedReason: null, itemIds: [] } };
@@ -151,6 +153,14 @@ test('the worker binds the digest to the authenticated review and requests a har
   }));
   assert.equal((await send({ receiptToken: receiptToken + '\n' })).status, 400);
   assert.deepEqual(operations, []);
+
+  preparationError = { code: '22023', message: 'Private fixture binding error' };
+  const conflict = await send({ receiptToken });
+  assert.equal(conflict.status, 503);
+  assert.deepEqual(await conflict.json(), { error: 'Could not prepare deletion. Try again.' });
+  assert.deepEqual(operations.map(([name]) => name), ['prepare_account_deletion_with_receipt']);
+  operations.length = 0;
+  preparationError = null;
 
   cleanupError = { code: 'locked' };
   assert.equal((await send({ receiptToken })).status, 409);

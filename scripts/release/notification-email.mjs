@@ -34,6 +34,9 @@ const handoffRelease = '20261228083000';
 const handoffMigration = handoffRelease + '_recheck_alert_handoff.sql';
 const handoffApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${handoffRelease}')`;
 const handoffChanges = new Set(['alert_source_at', 'begin_notification_email_handoff', 'reserve_capacity']);
+const waitingRelease = '20261228084000';
+const waitingMigration = waitingRelease + '_recheck_waiting_alert_priority.sql';
+const waitingApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${waitingRelease}')`;
 const replacements = new Map([
   ['assign_consent', [choiceApplied, choiceMigration]],
   ['begin_notification_email_handoff', [choiceApplied, choiceMigration]],
@@ -58,6 +61,8 @@ const currentNames = 'p_delivery_id,p_recipient_user_id,p_version,p_attempt';
 const handoffArgs = 'uuid,uuid,uuid,integer,integer,text,text,text';
 const handoffNames = 'p_delivery_id,p_recipient_user_id,p_household_id,p_version,p_attempt,p_email,p_token_digest,p_payload_digest';
 const functions = [
+  ['mintea_mail', 'higher_priority_connection_at', 'uuid,uuid,text,text,timestamptz',
+    'p_user_id,p_household_id,p_kind,p_severity,p_at', 'boolean', false, waitingMigration],
   ['mintea_mail', 'budget_notification_conditions', 'uuid,uuid,date',
     'p_household_id,p_recipient_user_id,p_reporting_day,key,severity,icon,title,message,action_label,payload,accounts',
     'record', false, handoffMigration],
@@ -126,7 +131,8 @@ const functions = [
 
 export function notificationEmailGuard(migrationDigest) {
   const expected = functions.map(([schema, name, args, names, result, worker, file = migration]) => {
-    const first = file === handoffMigration ? 'handoff'
+    const first = file === waitingMigration ? 'waiting'
+      : file === handoffMigration ? 'handoff'
       : file === choiceMigration ? 'choice' : file === capacityMigration ? 'capacity' : file === outcomeMigration ? 'outcome'
       : file === reviewMigration || file === nativePush ? 'review' : file === priorityMigration ? 'priority'
       : file === coordinationMigration || file === reopen ? 'coordination' : 'initial';
@@ -141,14 +147,17 @@ export function notificationEmailGuard(migrationDigest) {
     const byChoice = ['reserve', 'push_source_at'].includes(name)
       ? `case when ${choiceApplied} then '${migrationDigest(choiceMigration, name, schema)}' else ${existing} end`
       : existing;
-    const digest = handoffChanges.has(name)
+    const byHandoff = handoffChanges.has(name)
       ? `case when ${handoffApplied} then '${migrationDigest(handoffMigration, name, schema)}' else ${byChoice} end`
       : byChoice;
+    const digest = ['reserve', 'reserve_capacity'].includes(name)
+      ? `case when ${waitingApplied} then '${migrationDigest(waitingMigration, name, schema)}' else ${byHandoff} end`
+      : byHandoff;
     const definer = name === 'legacy_email_choice'
       || (schema === 'public' && file !== nativePush && name !== 'native_push_source_status');
     const stable = file === nativePush || file === oldStatus || file === scope || (file === weekly && result !== 'trigger')
       || ['due', 'reader_current', 'review_key', 'native_push_source_status', 'push_source_at', 'alert_source_at',
-        'family_event_key', 'family_event_current'].includes(name)
+        'family_event_key', 'family_event_current', 'higher_priority_connection_at'].includes(name)
       || (result === 'record' && !['begin_native_push_handoff', 'refresh_budget_notifications'].includes(name));
     const attributes = name === 'quiet_at' ? "'plpgsql','s'" : stable ? "'sql','s'" : "'plpgsql','v'";
     return `('${schema}.${name}(${args})','${names}','${result}'::regtype,${worker},
@@ -166,6 +175,8 @@ export function notificationEmailGuard(migrationDigest) {
     and (split_part(public.mintea_release_version(), '@', 1) < '${capacityRelease}' or ${capacityApplied})
     and (split_part(public.mintea_release_version(), '@', 1) < '${choiceRelease}' or ${choiceApplied})
     and (split_part(public.mintea_release_version(), '@', 1) < '${handoffRelease}' or ${handoffApplied})
+    and (split_part(public.mintea_release_version(), '@', 1) < '${waitingRelease}' or ${waitingApplied})
+    and (not ${waitingApplied} or ${handoffApplied})
     and (not ${handoffApplied} or ${choiceApplied})
     and (not ${choiceApplied} or (${capacityApplied}
       and exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = to_regclass('public.notification_preferences')
@@ -381,6 +392,7 @@ export function notificationEmailGuard(migrationDigest) {
         ${expected}
       ) expected(signature,names,result,worker,definer,reader,first_stage,language,volatility,digest)
       where case expected.first_stage
+        when 'waiting' then ${waitingApplied}
         when 'handoff' then ${handoffApplied}
         when 'choice' then ${choiceApplied}
         when 'capacity' then ${capacityApplied}

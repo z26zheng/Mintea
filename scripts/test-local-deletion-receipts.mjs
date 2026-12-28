@@ -22,7 +22,7 @@ const fixtureSql = `
   $$;
   create function public.qa_deletion_receipt_count() returns bigint
   language sql security definer set search_path = '' as $$
-    select count(*) from mintea_account_deletion.outcome_receipts
+    select count(*) from mintea_account_deletion.outcome_receipts where is_confirmed
   $$;
   revoke all on function public.qa_delete_identity(uuid,boolean), public.qa_delete_request(uuid),
     public.qa_expire_deletion_receipt(text), public.qa_deletion_receipt_count()
@@ -58,11 +58,20 @@ async function run({ service, client, readers, edge }) {
   const bind = (args, revision, token) => rpc('prepare_account_deletion_with_receipt', {
     ...args, p_review_revision: revision, p_receipt_digest: digest(token),
   });
+  async function rejectBinding(args, revision, token) {
+    const { error } = await service.rpc('prepare_account_deletion_with_receipt', {
+      ...args, p_review_revision: revision, p_receipt_digest: digest(token),
+    });
+    assert.equal(error?.code, '22023');
+    assert.equal(error?.message, 'Invalid deletion receipt');
+  }
   const count = () => rpc('qa_deletion_receipt_count');
   const finish = (args) => rpc('finish_account_deletion', args);
   const removeIdentity = (args) => rpc('qa_delete_identity', { ...args, p_rollback: false });
+  const oldest = capability();
   const token = capability();
   const secondDevice = capability();
+  const moreDevices = Array.from({ length: 14 }, capability);
   const directRemoval = capability();
   const incomplete = capability();
   const before = await review(member);
@@ -77,9 +86,18 @@ async function run({ service, client, readers, edge }) {
   await check(token, false);
   assert.deepEqual(await bind(member, 'a'.repeat(64), token), { blockedReason: 'scope-changed' });
   assert.equal((await review(member)).inProgress, false);
-  assert.deepEqual(await bind(member, before.reviewRevision, token), { blockedReason: null, itemIds: [] });
+  assert.deepEqual(await bind(member, before.reviewRevision, oldest), { blockedReason: null, itemIds: [] });
   const pending = await review(member);
+  assert.deepEqual(await bind(member, pending.reviewRevision, token), { blockedReason: null, itemIds: [] });
+  await rejectBinding(outsider, (await review(outsider)).reviewRevision, token);
+  assert.equal((await review(outsider)).inProgress, false);
   assert.deepEqual(await bind(member, pending.reviewRevision, secondDevice), { blockedReason: null, itemIds: [] });
+  assert.deepEqual(await bind(member, pending.reviewRevision, oldest), { blockedReason: null, itemIds: [] });
+  for (const device of moreDevices) {
+    assert.deepEqual(await bind(member, pending.reviewRevision, device), { blockedReason: null, itemIds: [] });
+  }
+  await rejectBinding(outsider, (await review(outsider)).reviewRevision, oldest);
+  assert.equal((await review(outsider)).inProgress, false);
   assert.deepEqual(await bind(member, pending.reviewRevision, token), { blockedReason: null, itemIds: [] });
   await finish(member);
   await finish(member);
@@ -97,25 +115,34 @@ async function run({ service, client, readers, edge }) {
   });
   await check(token, true);
   await check(secondDevice, true);
+  await check(moreDevices.at(-1), true);
+  await check(oldest, false);
   await check(capability(), false);
-  assert.equal(await count(), 2);
+  assert.equal(await count(), 16);
   await removeIdentity(member);
-  assert.equal(await count(), 2);
+  assert.equal(await count(), 16);
 
+  await rejectBinding(outsider, (await review(outsider)).reviewRevision, token);
+  await rejectBinding(outsider, (await review(outsider)).reviewRevision, oldest);
+  assert.equal((await review(outsider)).inProgress, false);
   await rpc('qa_expire_deletion_receipt', { p_digest: digest(token) });
   await check(token, false);
-  assert.equal(await count(), 2);
+  assert.equal(await count(), 16);
   await bind(outsider, (await review(outsider)).reviewRevision, directRemoval);
-  assert.equal(await count(), 1);
+  assert.equal(await count(), 15);
+  await bind(outsider, (await review(outsider)).reviewRevision, token);
+  await check(token, false);
   await finish(outsider);
   await rpc('qa_delete_request', outsider);
   await removeIdentity(outsider);
   await check(directRemoval, false);
+  await rejectBinding(newcomer, (await review(newcomer)).reviewRevision, directRemoval);
+  assert.equal((await review(newcomer)).inProgress, false);
   await bind(newcomer, (await review(newcomer)).reviewRevision, incomplete);
   await removeIdentity(newcomer);
   await check(incomplete, false);
   await check(secondDevice, true);
-  console.log('Passed anonymous POST and expiry, stale reviews, failed and repeated Auth deletion, committed cascade, direct request removal and incomplete deletion.');
+  console.log('Passed anonymous POST, expiry, exact receipt binding, oldest device retirement, failed and repeated Auth deletion, committed cascade, direct request removal and incomplete deletion.');
 }
 
 if (process.env.MINTEA_LOCAL_DELETION_RECEIPT_QA !== '1') {

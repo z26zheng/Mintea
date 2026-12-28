@@ -106,6 +106,11 @@ const admissionGate = `
         where user_id = p_reader and notification_kind = 'family-membership';
       return found;
     end if;
+    if p_reason = 'bank-login-required' then
+      update public.plaid_items set status = 'login_required', error_code = 'ITEM_LOGIN_REQUIRED'
+        where owner_user_id = p_reader and plaid_item_id = 'fictional-admission-bank';
+      return found;
+    end if;
     if p_reason = 'budget-refund' then
       insert into public.transactions (household_id, account_id, date, amount_cents, description, currency, category_id)
       select n.household_id, n.budget_account_ids[1], (clock_timestamp() at time zone h.timezone)::date,
@@ -249,6 +254,37 @@ test('optional quiet hours and a committed Family exit still block a claim stall
       assert.deepEqual(q.requests, []);
       const after = await q.usage();
       assert.deepEqual([after.family, after.receipts, after.product, after.optional], [['held', 0], 0, 0, 0]);
+    }, signal, { serviceAccess: true, fixtureSql: inspect + admissionGate });
+  });
+
+test('a new critical bank alert takes priority over Family mail waiting for capacity', local,
+  async ({ signal }) => {
+    await withNotificationMailFixture(async fixture => {
+      const { readers: { owner }, service } = fixture;
+      const q = await queues(fixture);
+      const { household_id: householdId } = data(await service.from('profiles')
+        .select('household_id').eq('id', owner.id).single());
+      data(await service.from('notification_preferences').upsert({
+        user_id: owner.id, notification_kind: 'connection-health', email_enabled: true,
+      }));
+      data(await service.from('plaid_items').insert({
+        household_id: householdId, owner_user_id: owner.id, plaid_item_id: 'fictional-admission-bank',
+        plaid_environment: 'sandbox', status: 'good', last_synced_at: new Date().toISOString(),
+        consent_expires_at: new Date(Date.now() + 60 * 86400000).toISOString(),
+      }));
+      const initial = await q.usage();
+
+      await interruptClaim(service, owner, 'bank-login-required', q.alert);
+      assert.deepEqual(await q.usage(), initial, 'the lower-ranked claim spent no attempt or slot');
+      assert.deepEqual(q.requests, []);
+
+      assert.equal((await q.alert()).sent, 1);
+      const critical = data(await service.from('notifications').select('id,version,severity')
+        .eq('recipient_user_id', owner.id).eq('notification_key', 'condition:connection-reconnect').single());
+      assert.equal(critical.severity, 'critical');
+      assert.deepEqual(q.requests.map(({ key }) => key), [`notification/${critical.id}/${critical.version}`]);
+      const usage = await q.usage();
+      assert.deepEqual([usage.product, usage.optional, usage.receipts], [1,1,1]);
     }, signal, { serviceAccess: true, fixtureSql: inspect + admissionGate });
   });
 

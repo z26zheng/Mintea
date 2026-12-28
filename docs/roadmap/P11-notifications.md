@@ -4,7 +4,7 @@
 
 **Release status.** Alerts includes a private inbox, per-reader delivery
 preferences, bill reminders and free account thresholds. The candidate uses
-backend contract `20261228083000`. Keep both product email senders and their
+backend contract `20261228085000`. Keep both product email senders and their
 schedules off in production pending the separate delivery checks below.
 
 Routine email is opt-in. Eligibility, account visibility and the recipient's
@@ -19,6 +19,10 @@ uses the same posted spending and income as the original budget evaluation.
 A refund, corrected category or revised plan can clear an alert while it
 waits. Recheck after looking up the address and after waiting for a send
 slot. Count a send against the provider limits when the final check passes.
+The [priority check](../../supabase/migrations/20261228084000_recheck_waiting_alert_priority.sql)
+also runs after a wait. If a more urgent bank issue appears, the routine
+message gives up its place without using an attempt or the reader's daily
+allowance. Exact retries keep their original place while still eligible.
 A change after handoff cannot recall an email.
 
 Local delivery tests use fictional recipients and a simulated provider.
@@ -792,7 +796,7 @@ needs somewhere to appear.
 
 ## Resend feedback setup
 
-On contract `20261228083000`, use `notification-email-feedback` in the same
+On contract `20261228085000`, use `notification-email-feedback` in the same
 project as the product dispatcher. In staging, subscribe the webhook at
 `/functions/v1/notification-email-feedback` to `email.delivered`,
 `email.delivery_delayed`, `email.failed`, `email.suppressed`, `email.bounced`

@@ -132,6 +132,12 @@ async function run({ edge, service, auth, signal, withLedgerEdgeWorker }) {
     assert.deepEqual(awaitingAuth, { identity: true, softDeleted: false, sessions: 1, profile: false, request: true, completed: true });
     assert.deepEqual(await data(service.from('accounts').select('id').eq('id', account.id)), []);
     await check(firstReceipt, false);
+    const independent = await signUp('receipt-independent@example.test', randomBytes(24).toString('base64url'));
+    assert.equal((await confirm(independent.token, await preview(independent.token), firstReceipt)).status, 503);
+    assert.deepEqual(await state(independent.id), { identity: true, softDeleted: false, sessions: 1,
+      profile: true, request: false, completed: false });
+    assert.equal(deleteCalls, 1);
+    await check(firstReceipt, false);
 
     fault = 'after-delete';
     const retry = await preview(original.token);
@@ -149,6 +155,7 @@ async function run({ edge, service, auth, signal, withLedgerEdgeWorker }) {
     const fresh = await signUp(email, randomBytes(24).toString('base64url'));
     assert.notEqual(fresh.id, original.id);
     assert.equal((await confirm(fresh.token, retry, lostReplyReceipt)).status, 409);
+    assert.equal((await confirm(fresh.token, await preview(fresh.token), lostReplyReceipt)).status, 503);
     assert.equal(deleteCalls, committedDeleteCalls);
     const freshState = await state(fresh.id);
     assert.equal(freshState.identity && freshState.profile && !freshState.request, true);
@@ -177,7 +184,7 @@ async function run({ edge, service, auth, signal, withLedgerEdgeWorker }) {
     const softState = await state(soft.id);
     assert.equal(softState.identity && softState.softDeleted && softState.request && softState.completed, true);
     await check(softReceipt, false);
-    console.log('Passed stale review, failed Auth deletion, lost Auth and worker replies, identity and session removal, anonymous receipts, a fresh same-email identity, and a soft delete without a receipt.');
+    console.log('Passed stale review, failed Auth deletion, lost Auth and worker replies, identity and session removal, anonymous receipts, a fresh same-email identity, rejection of reused pending and confirmed receipts, and a soft delete without a receipt.');
   });
 }
 
