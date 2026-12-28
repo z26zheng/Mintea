@@ -1169,6 +1169,7 @@ async function creditRoute({ platform = 'ios', timezone, initialRead } = {}) {
     'expo-router': { useIsFocused: () => reader.focused, useNavigation: () => route },
     '@mintea/core': { ...journalDomain, ...journalApi, profileQuery() {}, tryToIsoDateInTimeZone },
     '../components/accounts/CardPaymentWhatIf': { CardPaymentWhatIf: 'CardPaymentWhatIf' },
+    '../components/cardSchedules/CardActivityPlanner': { CardActivityPlanner: 'CardActivityPlanner' },
     '../components/credit/CreditReportSession': { CreditReportSession: 'CreditReportSession' },
     '../components/credit/CreditReports': { CreditReports: 'CreditReports' },
     '../components/credit/CreditScores': { CreditScores: 'CreditScores', CreditScoreHelp: 'CreditScoreHelp' },
@@ -1262,6 +1263,65 @@ async function creditRoute({ platform = 'ios', timezone, initialRead } = {}) {
 
 const manualDraft = { kind: 'score', original: { id: original.id, revision: original.revision },
   fields: { bureau: original.bureau, model: original.model, date: original.asOf, score: '735' } };
+
+test('free card planning on Credit requires no reporting time zone or payment method', async t => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const route = await creditRoute({ platform, timezone: 'Not/A_Zone' });
+    t.after(route.close);
+    route.reader.profileError = true;
+    assert.ok(route.find('CardActivityPlanner').prepareHandoff()());
+    assert.equal(route.find('CardScheduleLab'), undefined);
+    assert.deepEqual(route.reads, []);
+    assert.deepEqual(route.writes, []);
+  }
+});
+
+test('Credit keeps the calendar draft through native resume and clears it on navigation or sign-in change', async t => {
+  const route = await creditRoute({ platform: 'android' });
+  t.after(route.close);
+  const draft = { expanded: true, months: 6, first: '2028-02-29', prepared: { key: 'preview', content: 'calendar' } };
+  const planner = () => route.find('CardActivityPlanner');
+  planner().draftState[1](draft);
+  const ready = planner().prepareHandoff();
+  route.reader.appState = 'background';
+  assert.equal(planner(), undefined);
+  assert.equal(ready(), false);
+  route.reader.appState = 'active';
+  route.reader.resume++;
+  assert.strictEqual(planner().draftState[0], draft);
+  assert.equal(ready(), false);
+
+  const revisit = planner().prepareHandoff();
+  assert.equal(revisit(), true);
+  route.routeBlur();
+  assert.equal(revisit(), false);
+  assert.equal(planner().draftState[0], null);
+  planner().draftState[1](draft);
+  const oldSignIn = planner().prepareHandoff();
+  route.reader.scope = {};
+  assert.equal(oldSignIn(), false);
+  assert.equal(planner().draftState[0], null);
+});
+
+test('Credit checks the live device lock and retires handoffs on page exit before React updates', async t => {
+  const native = await creditRoute({ platform: 'ios' });
+  t.after(native.close);
+  const unlocked = native.find('CardActivityPlanner').prepareHandoff();
+  assert.equal(unlocked(), true);
+  native.reader.locked = true;
+  assert.equal(unlocked(), false);
+  native.reader.locked = false;
+  native.reader.resume++;
+  assert.equal(unlocked(), false);
+  assert.equal(native.find('CardActivityPlanner').prepareHandoff()(), true);
+
+  const web = await creditRoute({ platform: 'web' });
+  t.after(web.close);
+  const visible = web.find('CardActivityPlanner').prepareHandoff();
+  assert.equal(visible(), true);
+  web.pageHide();
+  assert.equal(visible(), false);
+});
 
 test('a reporting zone change updates both date limits and keeps the dates the user entered', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-12-24T20:00:00Z') });
