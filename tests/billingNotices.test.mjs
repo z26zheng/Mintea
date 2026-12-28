@@ -63,6 +63,54 @@ test('a scheduled store change does not close the plan at the predecessor bounda
   assert.throws(() => kinds('stripe', [paid(1), change]), rejected);
 });
 
+test('a verified withdrawal resolves the exact native change with one notice and no extra receipt', () => {
+  const scheduled = { ...paid(1), fact: 'change_scheduled', change: 10 };
+  const withdrawn = { ...paid(1), fact: 'change_withdrawn', change: 10 };
+  const cancelled = { ...withdrawn, status: 'cancelling' };
+  const waiting = { ...scheduled, status: 'lapsed', fact: 'change_pending', closed: true };
+  const closed = { ...withdrawn, status: 'lapsed', closed: true };
+  for (const store of ['apple', 'google']) {
+    assert.deepEqual(billingPolicy(store).derive([paid(1), scheduled, withdrawn, paid(1), paid(2)]), [
+      { index: 0, kind: 'purchase', entry: 'sale' },
+      { index: 1, kind: 'plan_change', untilIndex: 2 },
+      { index: 2, kind: 'plan_change_withdrawn', untilIndex: 4 },
+      { index: 4, kind: 'renewal', entry: 'sale' },
+    ]);
+    assert.deepEqual(kinds(store, [paid(1), scheduled, cancelled, stopped, ended]),
+      ['purchase', 'plan_change', 'cancellation']);
+    assert.deepEqual(billingPolicy(store).derive([paid(1), scheduled, waiting, closed, ended]), [
+      { index: 0, kind: 'purchase', entry: 'sale' },
+      { index: 1, kind: 'plan_change', untilIndex: 2 },
+      { index: 3, kind: 'ended' },
+    ]);
+
+    const rescheduled = { ...scheduled, change: 11 };
+    assert.deepEqual(billingPolicy(store).derive([paid(1), scheduled, withdrawn, rescheduled, { ...withdrawn, change: 11 }]), [
+      { index: 0, kind: 'purchase', entry: 'sale' },
+      { index: 1, kind: 'plan_change', untilIndex: 2 },
+      { index: 2, kind: 'plan_change_withdrawn', untilIndex: 3 },
+      { index: 3, kind: 'plan_change', untilIndex: 4 },
+      { index: 4, kind: 'plan_change_withdrawn' },
+    ]);
+    const { change: _, ...oldSchedule } = scheduled;
+    for (const history of [
+      [paid(1), withdrawn],
+      [paid(1), oldSchedule, withdrawn],
+      [paid(1), scheduled, paid(1)],
+      [paid(1), scheduled, stopped],
+      [paid(1), scheduled, ended],
+      [paid(1), scheduled, { ...withdrawn, charge: 2 }],
+      [paid(1), scheduled, { ...withdrawn, change: 0 }],
+      [paid(1), scheduled, { ...waiting, change: 11 }],
+      [paid(1), scheduled, waiting, withdrawn],
+      [paid(1), scheduled, waiting, { ...closed, closed: false }],
+      [paid(1), scheduled, withdrawn, scheduled],
+      [paid(1), scheduled, withdrawn, rescheduled, withdrawn],
+    ]) assert.throws(() => kinds(store, history), rejected);
+  }
+  assert.throws(() => kinds('stripe', [paid(1), withdrawn]), rejected);
+});
+
 test('cancellation, provider-confirmed resumption and a final expiry are different verified decisions', () => {
   const resumed = { ...paid(1), fact: 'renewal_resumed' };
   assert.deepEqual(kinds('stripe', [paid(1), stopped, stopped, ended, ended]), ['purchase', 'cancellation']);

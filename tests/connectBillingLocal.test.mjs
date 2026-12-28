@@ -258,7 +258,8 @@ async function exerciseBilling(store, interactive) {
           // The real confirmation throttle remains active even after a restore.
           await sleep(5_050, undefined, { signal });
           const restored = await settle('active', view => view.restore());
-          assert.equal(restored.renewalAmountCents, 499);
+          assert.equal(restored.state.term, 'monthly');
+          assert.equal(restored.renewalAmountCents, undefined);
           assert.equal(restored.remainingBalanceChecks, 1);
           assert.equal(restored.source, source);
           assert.deepEqual(await notices('paid'), ['purchase']);

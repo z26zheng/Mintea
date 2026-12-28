@@ -137,6 +137,14 @@ read. Retry verification after the records agree. Do not retry payment.
 
 ### Scheduled store changes
 
+Show the payer the verified current term and paid-through date. A store
+can have a different next term, a pause or a price awaiting consent.
+Direct the payer to Apple or Google Play to check renewal details. Never
+quote the old term as the next store charge or infer cancellation from an
+ambiguous store state. For Stripe, check the plan price and the confirmed
+cancellation date separately. Other household members see coverage
+without the payment source, payer or price.
+
 A new period on the same store subscription must be full price and
 non-overlapping. A different RevenueCat subscription ID requires a previously
 verified schedule, the same storefront, app, purchaser and membership,

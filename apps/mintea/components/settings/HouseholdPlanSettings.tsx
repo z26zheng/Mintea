@@ -127,7 +127,7 @@ function CheckoutOptions({ offer, checkout, busy, opening }: {
   );
 }
 
-function paidStatus(state: ConnectBillingState, stale: boolean, billingOwner: boolean) {
+function paidStatus(state: ConnectBillingState, stale: boolean, billingOwner: boolean, source: ConnectBillingView['source']) {
   if (state.kind !== 'active' && state.kind !== 'cancelled' && state.kind !== 'grace') return null;
   const term = billingOwner && state.term ? terms[state.term] : null;
   if (stale) return { label: 'Last known plan', detail: term };
@@ -140,8 +140,12 @@ function paidStatus(state: ConnectBillingState, stale: boolean, billingOwner: bo
   }
   const end = dateLabel(state.periodEndsAt);
   if (state.kind === 'cancelled') {
-    const expires = end ? `Access ends ${end} (UTC)` : 'Access through the current period';
-    return { label: 'Renewal canceled', detail: term ? `${term} · ${expires}` : expires };
+    const confirmedCancellation = billingOwner && source === 'stripe';
+    const label = confirmedCancellation ? 'Renewal canceled' : billingOwner ? 'Check renewal status' : 'Current paid period';
+    const coverage = end
+      ? `${confirmedCancellation ? 'Access ends' : 'Paid through'} ${end} (UTC)`
+      : 'Access through the current period';
+    return { label, detail: term ? `${term} · ${coverage}` : coverage };
   }
   return { label: 'Active for your household', detail: term && end ? `${term} · Paid through ${end} (UTC)` : term };
 }
@@ -172,7 +176,7 @@ export function HouseholdPlanView({ billing }: { billing: ConnectBillingView }) 
   const busy = action !== undefined;
   const purchaser = billing.isBillingOwner === true;
   const matchesPlatform = source !== undefined && sourcePlatforms[source] === Platform.OS;
-  const paid = paidStatus(state, stale, purchaser);
+  const paid = paidStatus(state, stale, purchaser, source);
   const offer = state.kind === 'available' && checkout && !stale && matchesPlatform ? state.offer : null;
   const showPlan = Boolean(paid || offer);
   const currentFree = !stale && (state.kind === 'off' || state.kind === 'free' || state.kind === 'available' || state.kind === 'pending' ||
@@ -195,7 +199,7 @@ export function HouseholdPlanView({ billing }: { billing: ConnectBillingView }) 
   const quota = billing.remainingBalanceChecks;
   const showQuota = paid && !stale && (quota === 0 || quota === 1 || billing.balanceStatus !== undefined);
   const renewalCents = billing.renewalAmountCents;
-  const showRenewal = state.kind === 'active' && purchaser && !stale && renewalCents !== undefined &&
+  const showRenewal = state.kind === 'active' && purchaser && source === 'stripe' && !stale && renewalCents !== undefined &&
     Number.isSafeInteger(renewalCents) && renewalCents > 0;
   const missingManagement = paid && purchaser && !stale && matchesPlatform && !canManage;
   const billingPrivacy = paid && !stale && (purchaser && source

@@ -83,6 +83,35 @@ for (const store of ['apple', 'google'] as const) {
   });
 }
 
+Deno.test('paid status preserves the current term and only quotes a renewal amount for a Stripe purchase', async () => {
+  for (const origin of ['stripe', 'apple', 'google']) {
+    const response = await billingAction(new Request('http://localhost', {
+      method: 'POST', body: JSON.stringify({ action: 'status', source: 'stripe', householdId: household }),
+    }), {
+      scope: { p_household_id: household, p_user_id: subject, p_session_id: other, p_aal: 'aal1' },
+      stripe: null,
+      get: () => undefined,
+      stores: { available: () => false, verify: () => assert.fail('Status reads the saved period') },
+      db: {
+        one: <T>(name: Parameters<BillingDatabase['one']>[0]) => {
+          if (name === 'read_connect_balance_quota') return Promise.resolve(null);
+          assert.equal(name, 'read_connect_billing');
+          return Promise.resolve({
+            status: 'active', checkout_available: false, is_billing_owner: true, purchase_source: origin,
+            cadence: 'monthly', coverage_ends_at: expiresAt, provider_open: true,
+          } as T);
+        },
+        check: () => assert.fail('Status does not authorize another payment'),
+      },
+    });
+    const body = await response.json();
+    assert.equal(body.source, origin);
+    assert.equal(body.term, 'monthly');
+    assert.equal(body.endsAt, expiresAt);
+    assert.equal(body.renewalAmountCents, origin === 'stripe' ? 499 : undefined);
+  }
+});
+
 Deno.test('checkout submits the configured model and stops when the transactional review no longer qualifies', async () => {
   const model = 'a'.repeat(64);
   const scope = { p_household_id: household, p_user_id: subject, p_session_id: other, p_aal: 'aal1' };

@@ -82,11 +82,11 @@ test('the offline financial review covers every proposed event without sending o
   const html = await renderEmailGallery();
   assert.match(html, /Only if you opt in.*one email in 24 hours and three in seven days/);
   assert.match(html, /Standalone welcome mail is off for launch/);
-  assert.match(html, /50 proposed messages across 6 delivery channels/);
+  assert.match(html, /52 proposed messages across 6 delivery channels/);
   assert.match(html, /Web subscription · \d+<\/summary>\s*<dl>.*Proposed sender<\/dt><dd>Mintea via Stripe<\/dd>/);
   assert.match(html, /These drafts are on hold.*should not send a second copy/);
   const entries = Array.from(html.matchAll(/<li data-notice="([^"]+)">([\s\S]*?)<\/li>/g));
-  assert.equal(entries.length, 50);
+  assert.equal(entries.length, 52);
   const cards = new Map(entries.map(([, event, copy]) => [event, copy]));
   assert.equal(cards.size, entries.length);
   for (const channel of channels) {

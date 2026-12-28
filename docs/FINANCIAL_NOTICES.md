@@ -125,6 +125,13 @@ payment or null before payment, `fact` from the corroborating source, and
 term and adjustment needs its own alias across the file. A reversal uses
 the original adjustment alias.
 
+For a scheduled store switch, record a positive integer `change` identifying
+that specific schedule within the checkout. Carry it through any pending
+state and withdrawal. A later schedule on the same charge needs a new
+identifier. Historical switches without that identifier can establish a
+verified successor only. A fresh read of the old plan cannot establish
+that a pending change was withdrawn.
+
 | Verified facts | Required evidence |
 | --- | --- |
 | Pending with `none`, including delayed approval | No purchase receipt. A restore or repeated read of an existing payment adds none. |
@@ -133,6 +140,7 @@ the original adjustment alias.
 | Cancelling with `renewal_stopped`, or closed lapse with `cancelled` | Confirm cancellation once. The earlier cancellation covers the scheduled expiry. A verified `renewal_resumed` confirms the return to automatic renewal. |
 | Closed lapse with `ended` | Confirm final expiry when no cancellation already covered it. Verify pending approvals and scheduled replacements first. |
 | Native active with `change_scheduled` | Confirm the store's recorded change to the other term. A closed predecessor with `change_pending` keeps the switch open. A verified successor gets one renewal receipt. |
+| Native `change_withdrawn` | Require explicit evidence matching the scheduled change, current charge and paid term. If the original renewal continues, confirm the correction once. If renewal stopped, issue one cancellation. A verified closed lapse with no possible successor gets one expiry notice. A closed predecessor cannot resume on the same charge. |
 | Refunded with `refund` | One per successful adjustment, including partial refunds. Match the original charge. Pending, failed and cancelled refund requests do not count. |
 | Stripe revoked with `dispute`, then active with `dispute_won` | One review notice and one restoration after the exact charge wins and coverage returns. |
 | Apple `refund_reversed` | Require a newer authenticated signal and a fresh restored term for the identical transaction, period and app. Preserve the earlier refund on ambiguity. |
@@ -183,7 +191,11 @@ seller's `payer`, original checkout `record`, verified `event` and one
 Copy `occurredAt` from the authoritative transaction, equal to the verified
 event time. Record the receipt's positive or zero `baseCents` and `taxCents`
 for that sale or refund. Verify the original amount, tax, cadence, refund
-allocation and settlement. Separately reconcile disputes, reversals,
+allocation and settlement. Each refund receipt must include the tax
+returned by the provider. Across refunds on one invoice, the merchant's
+share of returned tax cannot exceed the tax retained by the merchant on
+the sale. Check both amounts even when the gross and deposit reconcile.
+Separately reconcile disputes, reversals,
 chargebacks or other adjustments that the sale/refund statement format
 cannot represent. Never omit a payout discrepancy to obtain a match.
 

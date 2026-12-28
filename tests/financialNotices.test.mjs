@@ -167,6 +167,34 @@ test('superseding transitions stop stale notices even inside the approved time b
   }
 });
 
+test('both stores require one verified correction and reject the withdrawn schedule as stale', () => {
+  for (const store of ['apple', 'google']) {
+    const input = syntheticEvidence(store);
+    const correction = one(input, 'plan_change_withdrawn');
+    const withdrawn = eventFor(input, correction);
+    const schedule = input.records.find(row => row.record === correction.record).events
+      .find(row => row.state.fact === 'change_scheduled' && row.state.change === withdrawn.state.change);
+    const original = input.receipts.find(row => row.event === schedule.event && row.kind === 'plan_change');
+
+    const replayed = structuredClone(input);
+    replayed.records[0].events.push(structuredClone(withdrawn));
+    assert.equal(checkFinancialNotices(replayed).decision, 'matched');
+
+    const missing = structuredClone(input);
+    missing.receipts = missing.receipts.filter(row => row.receipt !== correction.receipt);
+    missing.counts.receipts--;
+    hold(missing, 'missing_notice');
+
+    const duplicate = structuredClone(input);
+    duplicate.receipts.push({ ...correction, receipt: ++duplicate.counts.receipts });
+    hold(duplicate, 'duplicate_notice');
+
+    input.rules.find(row => row.kind === 'plan_change').maxDelaySeconds = 30 * 86_400;
+    original.at = withdrawn.at;
+    hold(input, 'stale_or_premature_delivery');
+  }
+});
+
 test('debit lead time runs from actual delivery to earliest execution, including changed schedules', () => {
   for (const kind of ['transfer_debit_scheduled', 'transfer_schedule_changed']) {
     const input = syntheticEvidence('transfers');

@@ -64,6 +64,89 @@ test('one settlement and one verified receipt for every new payment and successf
   }
 });
 
+test('refund receipts cover the tax returned by the store even when gross and settlement match', () => {
+  for (const channel of ['apple', 'google']) {
+    const data = sample(channel);
+    const refund = data.settlement.entries.find(row => row.kind === 'refund');
+    const sale = data.settlement.entries.find(row => row.kind === 'sale' && row.charge === refund.charge);
+    const binding = data.bindings.find(row => row.entry === refund.entry);
+    sale.withheldTaxCents = refund.withheldTaxCents = 10;
+    sale.netCents -= sale.withheldTaxCents;
+    refund.netCents += refund.withheldTaxCents;
+    assert.equal(checkSettlement(data.settlement).decision, 'matched');
+    assert.equal(checkSettlementWithNotices(data).decision, 'matched');
+
+    binding.baseCents += binding.taxCents;
+    binding.taxCents = 0;
+    const report = checkSettlementWithNotices(data);
+    assert.equal(report.decision, 'hold');
+    assert.deepEqual(report.issues, ['receipt_mismatch']);
+  }
+
+  // The merchant can refund customer tax even when the processor withheld none.
+  assert.equal(checkSettlementWithNotices(sample('stripe')).decision, 'matched');
+});
+
+test('the merchant portion of multiple tax refunds cannot exceed the original tax it received', () => {
+  for (const channel of ['apple', 'google']) {
+    for (const [withheld, receiptTax, matched] of [
+      [401, [20, 30], true],
+      [401, [20, 31], false],
+      [396, [22, 33], true],
+      [396, [23, 33], false],
+      [396, [19, 34], false],
+    ]) {
+      const data = sample(channel);
+      const { settlement, notices, bindings } = data;
+      const first = settlement.entries.find(row => row.kind === 'refund');
+      const sale = settlement.entries.find(row => row.kind === 'sale' && row.charge === first.charge);
+      const invoice = settlement.invoices.find(row => row.charge === first.charge);
+      const firstBinding = bindings.find(row => row.entry === first.entry);
+      const history = notices.records.find(row => row.record === firstBinding.record);
+      const secondAt = '2023-04-02T12:00:00.000Z';
+      const secondEvent = {
+        ...history.events[1], event: ++notices.counts.events, version: history.events.length + 1,
+        at: secondAt, state: { ...history.events[1].state, adjustment: 2 },
+      };
+      const firstReceipt = notices.receipts.find(row => row.receipt === firstBinding.receipt);
+      const secondReceipt = {
+        ...firstReceipt, event: secondEvent.event, receipt: ++notices.counts.receipts, at: '2023-04-02T12:01:00.000Z',
+      };
+      history.events.push(secondEvent);
+      notices.receipts.push(secondReceipt);
+      const second = { ...first, entry: 1000, date: secondAt.slice(0, 10) };
+      settlement.entries.push(second);
+      bindings.push({
+        ...firstBinding, entry: second.entry, event: secondEvent.event,
+        receipt: secondReceipt.receipt, adjustment: 2, occurredAt: secondAt,
+      });
+      invoice.refundedCents += second.grossCents;
+      settlement.counts.refunds++;
+      sale.withheldTaxCents = withheld;
+      sale.netCents -= withheld;
+      for (const [index, entry] of [first, second].entries()) {
+        entry.withheldTaxCents = index === 0 ? 20 : 30;
+        entry.netCents += entry.withheldTaxCents;
+        const binding = bindings.find(row => row.entry === entry.entry);
+        binding.taxCents = receiptTax[index];
+        binding.baseCents = entry.grossCents - binding.taxCents;
+      }
+      const payout = settlement.payouts[0];
+      payout.refundCents += second.grossCents;
+      payout.withheldTaxCents = sale.withheldTaxCents - first.withheldTaxCents - second.withheldTaxCents;
+      payout.netCents = settlement.entries.reduce((total, entry) => total + entry.netCents, 0);
+      settlement.deposits[0].netCents = payout.netCents;
+      assert.equal(checkSettlement(settlement).decision, 'matched');
+
+      const report = checkSettlementWithNotices(data);
+      assert.equal(report.decision, matched ? 'matched' : 'hold');
+      assert.deepEqual(report.issues, matched ? [] : ['receipt_mismatch']);
+      for (const list of [settlement.entries, settlement.invoices, bindings, notices.receipts, history.events]) list.reverse();
+      assert.deepEqual(checkSettlementWithNotices(data), report);
+    }
+  }
+});
+
 test('a balanced statement and individually valid receipts cannot substitute a different payer, term or charge', () => {
   for (const [issue, mutate] of [
     ['payment_binding_mismatch', d => { d.bindings[0].payer = 102; }],

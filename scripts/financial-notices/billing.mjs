@@ -3,6 +3,7 @@
 const positive = value => Number.isSafeInteger(value) && value > 0 && value <= 1_000_000_000;
 const invalid = () => { throw new Error('Unverified billing history.'); };
 const fields = ['status', 'cadence', 'charge', 'closed', 'fact', 'adjustment'];
+const changeFacts = ['change_scheduled', 'change_pending', 'change_withdrawn'];
 const message = (subject, preview, body) => ({
   subject, preview, body, action: 'Review household plan', timing: 'at_event',
 });
@@ -30,27 +31,37 @@ const reversal = message('Your Mintea coverage was restored', 'Your plan status 
   'Your billing provider confirmed a change to a previous payment. Sign in to review your coverage. Contact your billing provider if you did not expect this.');
 const planChange = message('Your Mintea billing schedule will change', 'Review the upcoming change with your store.',
   'Your store confirmed a change to your next plan period. Review the price, start date and renewal settings in your store subscriptions. Contact your store if you did not request this change.');
+const planChangeWithdrawn = message('Your scheduled Mintea plan change was withdrawn', 'Check your current renewal settings.',
+  'Your store confirmed the scheduled change was withdrawn and your existing plan is set to renew. Check your store subscriptions for the current price and next charge date.');
 
 function validate(row) {
-  if (!row || typeof row !== 'object' || Array.isArray(row) || Object.keys(row).length !== fields.length ||
+  if (!row || typeof row !== 'object' || Array.isArray(row)) invalid();
+  const hasChange = Object.hasOwn(row, 'change');
+  if (Object.keys(row).length !== fields.length + Number(hasChange) ||
       !fields.every(field => Object.hasOwn(row, field))) invalid();
   const { status, cadence, charge, fact, closed, adjustment } = row;
   const adjusted = ['refund', 'refund_reversed', 'dispute', 'dispute_won'].includes(fact);
   if (!['monthly', 'annual'].includes(cadence) || typeof closed !== 'boolean' ||
       (charge !== null && !positive(charge)) || (adjusted ? !positive(adjustment) : adjustment !== null) ||
-      (closed && !['lapsed', 'refunded'].includes(status))) invalid();
+      (closed && !['lapsed', 'refunded'].includes(status)) ||
+      (hasChange && (!changeFacts.includes(fact) || !positive(row.change))) ||
+      (fact === 'change_withdrawn' && !hasChange)) invalid();
 }
 
 export function billingPolicy(source) {
   if (!['stripe', 'apple', 'google'].includes(source)) invalid();
-  const notices = { ...common, ...(source === 'stripe' ? { dispute } : { plan_change: planChange }),
-    ...(source === 'google' ? {} : { reversal }) };
+  const notices = {
+    ...common,
+    ...(source === 'stripe' ? { dispute } : { plan_change: planChange, plan_change_withdrawn: planChangeWithdrawn }),
+    ...(source === 'google' ? {} : { reversal }),
+  };
 
   function derive(states) {
     if (!Array.isArray(states) || !states.length) invalid();
     const result = [];
     const charges = new Map();
     const adjustments = new Map();
+    const scheduledChanges = new Set();
     let current = null;
     let stopped = false;
     let closed = false;
@@ -76,19 +87,38 @@ export function billingPolicy(source) {
       // A retired store predecessor may be closed while a verified switch
       // is outstanding on the same checkout. It is not a final plan expiry.
       if (fact === 'change_scheduled' || fact === 'change_pending') {
-        if (source === 'stripe' || !charge || charge !== current || stopped || failure || denied || closed) invalid();
+        const ref = row.change ?? null;
+        if (source === 'stripe' || !charge || charge !== current || stopped || failure || denied || closed ||
+            (change && change.ref !== ref)) invalid();
         if (fact === 'change_scheduled') {
-          if (status !== 'active' || change?.untilIndex !== undefined) invalid();
-          change ??= add(index, 'plan_change');
+          if (status !== 'active' || change?.notice.untilIndex !== undefined) invalid();
+          if (!change) {
+            if (ref !== null && scheduledChanges.has(ref)) invalid();
+            if (ref !== null) scheduledChanges.add(ref);
+            if (renewal?.kind === 'plan_change_withdrawn') end(index, renewal);
+            change = { ref, notice: add(index, 'plan_change') };
+          }
         } else {
           if (!change || status !== 'lapsed' || !row.closed) invalid();
-          end(index, change);
+          end(index, change.notice);
         }
         continue;
       }
+      const withdrawn = fact === 'change_withdrawn';
+      if (withdrawn) {
+        // A fresh paid-term read alone cannot prove the store withdrew this switch.
+        if (!change || change.ref !== row.change || charge !== current ||
+            !['active', 'cancelling', 'lapsed'].includes(status) ||
+            (change.notice.untilIndex !== undefined && status !== 'lapsed')) invalid();
+        if (status === 'active') {
+          end(index, renewal);
+          renewal = add(index, 'plan_change_withdrawn');
+        }
+      } else if (change && (!['active', 'cancelling'].includes(status) || !charge || cadence === charges.get(current))) {
+        invalid();
+      }
       if (change) {
-        if (!['active', 'cancelling'].includes(status) || !charge || cadence === charges.get(current)) invalid();
-        end(index, change);
+        end(index, change.notice);
         change = undefined;
       }
       if (status === 'pending') {
@@ -103,7 +133,7 @@ export function billingPolicy(source) {
         continue;
       }
       if (status === 'lapsed') {
-        if (!row.closed || !['ended', 'cancelled'].includes(fact) || charge !== current) invalid();
+        if (!row.closed || (!withdrawn && !['ended', 'cancelled'].includes(fact)) || charge !== current) invalid();
         if (!closed && current && !stopped && !denied) add(index, fact === 'cancelled' ? 'cancellation' : 'ended');
         end(index, failure);
         end(index, coverage);
@@ -171,7 +201,7 @@ export function billingPolicy(source) {
           // that term again cannot by itself prove a recovery or resumption.
           if (denied || failure) invalid();
           if (!stopped && !cancelling && fact === 'renewal_resumed' && renewal?.kind === 'renewal_resumed') continue;
-          if (fact !== (cancelling ? 'renewal_stopped' : stopped ? 'renewal_resumed' : 'paid')) invalid();
+          if (!withdrawn && fact !== (cancelling ? 'renewal_stopped' : stopped ? 'renewal_resumed' : 'paid')) invalid();
           if (stopped && !cancelling) {
             end(index, renewal);
             renewal = add(index, 'renewal_resumed');
@@ -203,7 +233,9 @@ export function billingPolicy(source) {
   if (source === 'stripe') examples.push([active(5), state('revoked', 5, 'dispute', false, 2),
     state('active', 5, 'dispute_won', false, 2)]);
   else {
-    examples[0][2] = state('active', 1, 'change_scheduled');
+    examples[0][2] = { ...state('active', 1, 'change_scheduled'), change: 1 };
+    examples[0].splice(-1, 0, { ...state('active', 3, 'change_scheduled'), change: 2 },
+      { ...state('active', 3, 'change_withdrawn'), change: 2 });
     examples[0] = examples[0].map((row, i) => i >= 3 ? annual(row) : row);
   }
   return { notices, derive, examples };

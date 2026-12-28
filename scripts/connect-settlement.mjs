@@ -147,6 +147,7 @@ export function checkSettlementWithNotices(input, now = Date.now()) {
   if (ledger.untested.length) issues.add('untested_settlement');
   const invoices = new Map(settlement.invoices.map(row => [row.invoice, row]));
   const entries = new Map(settlement.entries.map(row => [row.entry, row]));
+  const sales = new Map(settlement.entries.filter(row => row.kind === 'sale').map(row => [row.charge, row]));
   const used = new Set();
   const payments = new Map();
   const refunded = new Map();
@@ -164,10 +165,16 @@ export function checkSettlementWithNotices(input, now = Date.now()) {
     if (entry.kind === 'sale') {
       if (invoice.baseCents !== row.baseCents || invoice.taxCents !== row.taxCents) issues.add('receipt_mismatch');
     } else {
-      const total = refunded.get(row.invoice) ?? { base: 0, tax: 0 };
+      const sale = sales.get(entry.charge);
+      const merchantTax = row.taxCents - entry.withheldTaxCents;
+      if (merchantTax < 0) issues.add('receipt_mismatch');
+      const total = refunded.get(row.invoice) ?? { base: 0, tax: 0, merchantTax: 0 };
       total.base += row.baseCents;
       total.tax += row.taxCents;
-      if (total.base > invoice.baseCents || total.tax > invoice.taxCents) issues.add('receipt_mismatch');
+      total.merchantTax += Math.max(0, merchantTax);
+      // Only the portion of the original tax the merchant received can fund its refunds.
+      if (total.base > invoice.baseCents || total.tax > invoice.taxCents ||
+          (sale && total.merchantTax > invoice.taxCents - sale.withheldTaxCents)) issues.add('receipt_mismatch');
       refunded.set(row.invoice, total);
     }
     payments.set(row.receipt, { ...row, kind: entry.kind, charge: entry.charge, cadence: invoice.cadence });
