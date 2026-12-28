@@ -184,7 +184,7 @@ function hooks() {
 
 const preferencesCode = compile('apps/mintea/components/AlertPreferences.tsx');
 const queryKeys = { profile: ['profile'], notifications: ['notifications'] };
-function deliveryScreen() {
+function deliveryScreen(platform = 'web') {
   const ui = hooks();
   let userId = 'first';
   let householdId = 'home';
@@ -194,6 +194,12 @@ function deliveryScreen() {
   let profileZone = timeZone;
   let profileRefreshing = false;
   let readStatus = 'success';
+  let busy = false;
+  const focusRequests = [];
+  const focus = {
+    cancel() {}, captureOrigin: () => 'origin', target: key => key,
+    request: (key, from) => focusRequests.push([key, from]),
+  };
   let rows = fixtures.filter((row) => row.user_id === userId);
   const writes = [];
   const refreshes = [];
@@ -212,10 +218,11 @@ function deliveryScreen() {
     return result.promise;
   }
   const { AlertPreferences } = load(preferencesCode, {
-    react: ui.react, 'react/jsx-runtime': runtime, 'react-native': named('Pressable', 'Text', 'View'),
+    react: ui.react, 'react/jsx-runtime': runtime, 'react-native': { ...named('Pressable', 'Text', 'View'), Platform: { OS: platform } },
+    '../lib/useInlineFocus': { useInlineFocus: () => focus },
     'expo-router': { useNavigation: () => ({ isFocused: () => focused }), useIsFocused: () => focused },
     '@tanstack/react-query': {
-      useQueryClient: () => queryClient, useQuery: () => ({ data: rows, isSuccess: true, refetch: () => {
+      useQueryClient: () => queryClient, useQuery: () => ({ data: rows, isSuccess: readStatus === 'success', isFetching: busy, refetch: () => {
         const result = Promise.withResolvers();
         retries.push({ userId, ...result });
         return result.promise;
@@ -237,7 +244,8 @@ function deliveryScreen() {
     './Switch': named('Switch'), './ui': named('Button', 'Card', 'ErrorNotice', 'Field', 'IconBadge', 'Skeleton'),
   });
   return {
-    writes, refreshes, retries,
+    writes, refreshes, retries, focusRequests,
+    setBusy(value) { busy = value; },
     switchReader() {
       userId = 'second';
       householdId = 'other';
@@ -295,8 +303,8 @@ test('alert email settings show four opt-ins, their shared cadence and independe
   assert.equal(find(initial, 'Switch', 'Shared account updates in app').value, true);
   const copy = initial.filter(({ type }) => type === 'Text').map(({ props }) => [props.children].flat().join('')).join(' ');
   assert.match(copy, /Signed in as first@example\.test/);
-  assert.match(copy, /one alert email per rolling 24 hours and three per rolling seven days, including weekly review reminders/);
-  assert.match(copy, /Account security emails and emails you request follow their own delivery rules/);
+  assert.match(copy, /Up to 1 email in any 24 hours and 3 in any 7 days across all topics, including weekly reminders/);
+  assert.match(copy, /Security emails and messages you request are separate/);
   assert.match(copy, /Family access notices.*In-app notices are always on.*your Family role/);
   assert.match(copy, /email your verified address even when optional alert emails are off/);
   assert.match(copy, /Family access notices are outside the optional email limits/);
@@ -313,6 +321,7 @@ test('alert email settings show four opt-ins, their shared cadence and independe
   assert.equal(find(saved, 'Switch', 'Weekly review reminder in app').value, false);
   assert.equal(find(saved, 'Switch', 'Shared account updates in app').value, true);
   assert.equal(find(saved, 'Button', bulkEmailLabel).disabled, true);
+  assert.deepEqual(screen.focusRequests, [['email-result', 'origin']]);
   assert.deepEqual(screen.refreshes, [['notifications', 'preferences', 'first']]);
   find(saved, 'Switch', 'Shared account updates in app').onValueChange(false);
   assert.deepEqual(screen.writes[1].change, { reader: 'first', kind: 'family-sharing', change: { in_app_enabled: false } });
@@ -325,6 +334,7 @@ test('email and quiet hours saves read only the signed-in reader’s delivery pr
   const screen = deliveryScreen();
   const key = [...queryKeys.notifications, 'preferences', 'first'];
   find(screen.render(), 'Switch', 'Weekly review reminder by email').onValueChange(false);
+  screen.replaceRows(screen.savedRows().map((row) => row.notification_kind === 'weekly-review' ? { ...row, email_enabled: false } : row));
   screen.writes[0].resolve();
   await settle();
   assert.deepEqual(screen.refreshes, [key]);
@@ -335,6 +345,70 @@ test('email and quiet hours saves read only the signed-in reader’s delivery pr
   await settle();
   assert.deepEqual(screen.refreshes, [key, key]);
   assert.match(copy(screen.render()), /Quiet hours saved/);
+  assert.deepEqual(screen.focusRequests, [['quiet-result', 'origin']]);
+});
+
+test('the summary reflects only verified optional choices and timing stays beside the relevant switches', () => {
+  const screen = deliveryScreen();
+  const initial = screen.render();
+  assert.match(copy(initial), /2 of 4 on/);
+  for (const [label, hint] of [
+    ['Connection health by email', /bank needs attention/],
+    ['Budget updates by email', /Overspending/],
+    ['Family membership by email', /joins or leaves/],
+    ['Weekly review reminder by email', /Mondays from 9 AM in your household’s time zone/],
+    ['Upcoming bills in app', /three days/], ['Savings deadlines in app', /seven days/],
+    ['Upcoming irregular expenses in app', /three days/],
+  ]) assert.match(find(initial, 'Switch', label).accessibilityHint, hint);
+  screen.replaceRows(screen.savedRows().filter(row => row.notification_kind === 'weekly-review'));
+  assert.match(copy(screen.render()), /Weekly only/);
+  screen.confirmBulkOff();
+  assert.match(copy(screen.render()), /All topics off/);
+  screen.setBusy(true);
+  assert.doesNotMatch(copy(screen.render()), /All topics off/);
+  screen.setBusy(false);
+  screen.failReadback();
+  assert.doesNotMatch(copy(screen.render()), /All topics off/);
+});
+
+test('a web switch keeps keyboard focus during readback and blocks writes until it is ready', async () => {
+  const { Switch } = load(compile('apps/mintea/components/Switch.web.tsx'), { 'react/jsx-runtime': runtime });
+  const label = 'Weekly review reminder by email';
+  const screen = deliveryScreen();
+  const input = () => Switch(find(screen.render(), 'Switch', label)).props.children[0].props;
+  screen.setBusy(true);
+  assert.equal(input().disabled, false);
+  assert.equal(input()['aria-disabled'], true);
+  assert.equal(input()['aria-busy'], true);
+  assert.match(input()['aria-description'], /Mondays from 9 AM/);
+  input().onChange({ currentTarget: { checked: false } });
+  assert.equal(screen.writes.length, 0);
+  screen.setBusy(false);
+  assert.equal(input()['aria-disabled'], undefined);
+  input().onChange({ currentTarget: { checked: false } });
+  assert.equal(screen.writes.length, 1);
+  screen.confirmBulkOff();
+  screen.writes[0].reject(new Error('Response lost'));
+  await settle();
+  assert.equal(input().checked, false);
+  assert.equal(screen.render().some(({ type }) => type === 'ErrorNotice'), false);
+  for (const platform of ['ios', 'android']) {
+    const native = deliveryScreen(platform);
+    native.setBusy(true);
+    assert.equal(find(native.render(), 'Switch', label).disabled, true);
+  }
+});
+
+test('a later choice on another device supersedes a successful individual write', async () => {
+  const screen = deliveryScreen();
+  const label = 'Weekly review reminder by email';
+  find(screen.render(), 'Switch', label).onValueChange(false);
+  screen.writes[0].resolve();
+  await settle();
+  const current = screen.render();
+  assert.ok(find(current, 'Switch', label).value);
+  assert.match(current.find(({ type }) => type === 'ErrorNotice').props.message, /Could not confirm/);
+  assert.deepEqual(screen.focusRequests, [['email-retry', 'origin']]);
 });
 
 test('a late opt-out response cannot overwrite a newer choice or claim success after failed readback', async () => {
@@ -385,6 +459,7 @@ test('a successful retry clears the warning and confirms a lost bulk opt-out res
   assert.equal(find(saved, 'Button', bulkEmailLabel).disabled, true);
   assert.equal(find(saved, 'Switch', 'Shared account updates in app').value, false);
   assert.ok(saved.some(({ props }) => props.role === 'status' && props.children === 'Optional alert emails are off.'));
+  assert.deepEqual(screen.focusRequests.map(([key]) => key), ['email-retry', 'email-result']);
 });
 
 test('a changed reader retires old preference actions and an unconfirmed write asks for a fresh read', async () => {

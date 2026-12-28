@@ -46,8 +46,10 @@
 .mintea-switch input:checked + span { background: var(--on); }
 .mintea-switch input:checked + span::after { transform: translateX(18px); }
 .dark .mintea-switch input:checked + span::after { background: #0c2e24; }
-.mintea-switch input:disabled { cursor: default; }
-.mintea-switch input:disabled + span { opacity: 0.52; }
+.mintea-switch input:disabled,
+.mintea-switch input[aria-disabled="true"] { cursor: default; }
+.mintea-switch input:disabled + span,
+.mintea-switch input[aria-disabled="true"] + span { opacity: 0.52; }
 .mintea-switch input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 3px; }
 @media (prefers-reduced-motion: no-preference) {
   .mintea-switch span { transition: background-color 160ms ease; }

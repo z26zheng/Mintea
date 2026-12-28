@@ -146,6 +146,14 @@ verify the sending domain signs both List-Unsubscribe headers with DKIM.
 The visible preference link works independently of inbox support.
 Search Help, Settings or the app for **stop alert emails** to open
 **Alerts → Preferences**. Test single topics and **Turn off optional alert emails**.
+The status beside the heading shows whether every topic is off, only the
+weekly reminder is on, or several topics are on. Each save reads the
+preferences back from the server. Test a lost reply before and after a
+write and a second device changing a topic during opt-out. Only a current
+read with all four topics off can confirm the opt-out. On the web, check
+that Space toggles the same switch again after saving. When a bulk action
+finishes, focus should move to the result or retry button unless the
+reader already moved elsewhere.
 
 Run `public.prune_notification_email_history()` from a protected service
 at least daily, including when both senders are paused. It returns only
@@ -600,7 +608,9 @@ revocation separately on the configured release build.
 ## Non-goals
 
 - Real-time transport. Alerts refresh on focus and periodically while the
-  app is open. Schedule and preference changes refresh the inbox immediately.
+  app is open. Changing an in-app topic also refreshes the inbox. Saving
+  email choices or quiet hours reloads just the preferences. Returning to
+  the inbox checks for current alerts.
 - Marketing, onboarding drips, or product announcements. P11 carries statements
   about a household's own money.
 - Per-notification snooze durations chosen by the user, beyond a single sensible

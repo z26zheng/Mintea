@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useIsFocused, useNavigation } from 'expo-router';
-import { Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import { Switch } from './Switch';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -29,6 +29,7 @@ import {
 import { useAuth, useClient } from '../lib/auth';
 import { decimalFormAmount } from '../lib/formKeyboard';
 import { useTheme } from '../lib/theme';
+import { useInlineFocus } from '../lib/useInlineFocus';
 import { Button, Card, ErrorNotice, Field, IconBadge, Skeleton } from './ui';
 
 type Channel = 'in_app_enabled' | 'email_enabled';
@@ -46,18 +47,33 @@ const ALERT_TYPES: { kind: AlertPreferenceKind; label: string; description?: str
   { kind: 'family-membership', label: 'Family membership' },
   { kind: 'family-sharing', label: 'Shared account updates', description: 'When another member changes which accounts they share.' },
   { kind: 'duplicate-accounts', label: 'Possible duplicate accounts' },
-  { kind: 'bill-due', label: 'Upcoming bills' },
-  { kind: 'budget-funding-due', label: 'Savings deadlines' },
-  { kind: 'budget-expense-due', label: 'Upcoming irregular expenses' },
-  { kind: 'weekly-review', label: 'Weekly review reminder' },
+  { kind: 'bill-due', label: 'Upcoming bills', description: 'On the due date and up to three days before.' },
+  { kind: 'budget-funding-due', label: 'Savings deadlines', description: 'Up to seven days before a Budget target is due.' },
+  { kind: 'budget-expense-due', label: 'Upcoming irregular expenses', description: 'Up to three days before the expense is due.' },
+  { kind: 'weekly-review', label: 'Weekly review reminder', description: 'Mondays from 9 AM in your household’s time zone.' },
 ];
-const EMAIL_ALERT_TYPES = ALERT_TYPES.filter(({ kind }) => OPTIONAL_ALERT_EMAIL_KINDS.some((topic) => topic === kind));
+const EMAIL_ALERT_TYPES = ALERT_TYPES.filter(({ kind }) => OPTIONAL_ALERT_EMAIL_KINDS.some((topic) => topic === kind))
+  .map((topic) => {
+    switch (topic.kind) {
+      case 'connection-health': return { ...topic, description: 'When a bank needs attention.' };
+      case 'budget': return { ...topic, description: 'Overspending or unassigned income.' };
+      case 'family-membership': return { ...topic, description: 'When someone joins or leaves.' };
+      default: return topic;
+    }
+  });
 const QUIET_HOURS_PRESETS = [['22:00', '07:00'], ['23:00', '08:00']] as const;
 const NO_PREFERENCES: readonly AlertPreference[] = [];
 
-function hasOptionalEmails(rows: readonly AlertPreference[]) {
-  return rows.some(({ notification_kind, email_enabled }) =>
-    email_enabled && EMAIL_ALERT_TYPES.some(({ kind }) => kind === notification_kind));
+function selectedEmailTopics(rows: readonly AlertPreference[]) {
+  return EMAIL_ALERT_TYPES.filter(({ kind }) => rows.some((row) => row.notification_kind === kind && row.email_enabled));
+}
+
+function matchesChoice(rows: readonly AlertPreference[], choice: DeliveryChoice) {
+  if (choice === 'off') return selectedEmailTopics(rows).length === 0;
+  const enabled = choice.channel === 'in_app_enabled'
+    ? isAlertEnabled(choice.kind, rows)
+    : rows.some((row) => row.notification_kind === choice.kind && row.email_enabled);
+  return enabled === choice.enabled;
 }
 
 function quietHoursMatch(rows: readonly AlertPreference[], change: AlertQuietHoursUpdate) {
@@ -76,6 +92,7 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing 
   const focused = useIsFocused();
   const queryClient = useQueryClient();
   const { colors } = useTheme();
+  const focus = useInlineFocus<'quiet-result' | 'quiet-retry' | 'topics' | 'email-result' | 'email-retry'>();
   const active = useRef<AbortController | null>(null);
   const reading = useRef<object | null>(null);
   const wasFocused = useRef(focused);
@@ -84,7 +101,6 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing 
   const [notice, setNotice] = useState<DeliveryNotice | null>(null);
   const [quietNotice, setQuietNotice] = useState<QuietHoursNotice | null>(null);
   const [quietDraft, setQuietDraft] = useState<QuietHoursDraft | null>(null);
-  const visibleNotice = notice?.view.scope === scope ? notice : null;
   const email = queryViewer === userId && session?.user.id === userId ? session.user.email : undefined;
   const key = [...queryKeys.notifications, 'preferences', userId] as const;
   const preferences = useQuery({
@@ -100,11 +116,12 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing 
     setQuietDraft(null);
     return () => {
       view.current = null;
+      focus.cancel();
       active.current?.abort();
       active.current = null;
       reading.current = null;
     };
-  }, [focused, scope]);
+  }, [focused, scope, focus.cancel]);
   useLayoutEffect(() => {
     if (focused && !wasFocused.current) {
       void queryClient.invalidateQueries({ queryKey: [...queryKeys.notifications, 'preferences', userId], exact: true });
@@ -121,8 +138,18 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing 
     },
   });
   const rows = preferences.data ?? NO_PREFERENCES;
-  const optionalEmailsEnabled = hasOptionalEmails(rows);
+  const selectedTopics = selectedEmailTopics(rows);
+  const optionalEmailsEnabled = selectedTopics.length > 0;
+  const visibleNotice = notice?.view.scope === scope && (notice.status !== 'off' || !optionalEmailsEnabled) ? notice : null;
+  useLayoutEffect(() => {
+    if (notice && !visibleNotice) setNotice(null);
+  }, [notice, visibleNotice]);
   const disabled = !preferences.isSuccess || preferences.isFetching || preferences.isPaused || mutation.isPending || queryViewer !== userId;
+  const saving = mutation.isPending || preferences.isFetching;
+  const selection = mutation.isPending ? 'Saving…' : preferences.isFetching ? 'Checking…'
+    : disabled ? null : !optionalEmailsEnabled ? 'All topics off'
+    : selectedTopics.length === 1 && selectedTopics[0].kind === 'weekly-review' ? 'Weekly only'
+    : `${selectedTopics.length} of ${EMAIL_ALERT_TYPES.length} on`;
   const expected = useMemo(() => alertQuietHoursSnapshot(rows), [rows]);
   const snapshotKey = JSON.stringify(expected);
   const savedQuiet = useMemo(() => savedAlertQuietHours(expected), [expected]);
@@ -162,6 +189,7 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing 
 
   async function retry(entry: DeliveryView | null, quietChange?: AlertQuietHoursUpdate) {
     if (!isCurrentView(entry) || reading.current || active.current) return;
+    const origin = focus.captureOrigin();
     const attempt = {};
     reading.current = attempt;
     try {
@@ -173,12 +201,15 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing 
       ]);
       if (!isCurrentView(entry) || reading.current !== attempt || !result.isSuccess || result.fetchStatus !== 'idle') return;
       if (quietChange) {
+        focus.request('quiet-result', origin);
         showQuietResult(entry, quietChange, quietHoursMatch(result.data, quietChange));
         return;
       }
+      focus.request(visibleNotice?.status === 'unconfirmed' && visibleNotice.change === 'off' && matchesChoice(result.data, 'off')
+        ? 'email-result' : 'topics', origin);
       setNotice((pending) => {
         if (pending?.view !== entry || pending.status !== 'unconfirmed') return pending;
-        return pending.change === 'off' && !hasOptionalEmails(result.data) ? { view: entry, status: 'off' } : null;
+        return pending.change === 'off' && matchesChoice(result.data, 'off') ? { view: entry, status: 'off' } : null;
       });
     } catch {
       // Keep the existing notice until a current read verifies the saved settings.
@@ -196,13 +227,14 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing 
         read?.status !== 'success' || read.fetchStatus !== 'idle' || read.isInvalidated || read.data !== preferences.data ||
         (change === 'off' && !optionalEmailsEnabled)) return;
     const controller = new AbortController();
+    const origin = focus.captureOrigin();
     active.current = controller;
     if (quietHours) setQuietNotice(null);
     else setNotice(null);
     try {
       await mutation.mutateAsync({ change, signal: controller.signal, current });
     } catch {
-      if (change !== 'off' && 'channel' in change && current()) setNotice({ view: entry, status: 'unconfirmed', change });
+      // The same readback below can confirm a committed write after a lost response.
     } finally {
       // The response can be lost after the write commits. Check the saved
       // settings before accepting another change.
@@ -215,17 +247,25 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing 
         }
         await Promise.allSettled(checks);
       }
-      if ((change === 'off' || quietHours) && isCurrentView(entry)) {
+      if (isCurrentView(entry)) {
         const saved = queryClient.getQueryState<AlertPreference[]>(key);
         const verified = saved?.status === 'success' && saved.fetchStatus === 'idle' && !saved.isInvalidated
           ? saved.data : undefined;
-        if (change === 'off') {
+        if (change !== 'off' && 'quietHours' in change) {
+          const matches = !!verified && quietHoursMatch(verified, change.quietHours);
+          focus.request(matches ? 'quiet-result' : 'quiet-retry', origin);
+          if (matches) showQuietResult(entry, change.quietHours, true);
+          else setQuietNotice({ view: entry, status: 'unconfirmed', change: change.quietHours });
+        } else {
           // A second device may have opted back in while the reply was in transit.
-          setNotice(verified && !hasOptionalEmails(verified)
-            ? { view: entry, status: 'off' } : { view: entry, status: 'unconfirmed', change });
-        } else if (quietHours) {
-          if (verified && quietHoursMatch(verified, quietHours)) showQuietResult(entry, quietHours, true);
-          else setQuietNotice({ view: entry, status: 'unconfirmed', change: quietHours });
+          const matches = !!verified && matchesChoice(verified, change);
+          if (!matches) {
+            focus.request('email-retry', origin);
+            setNotice({ view: entry, status: 'unconfirmed', change });
+          } else if (change === 'off') {
+            focus.request('email-result', origin);
+            setNotice({ view: entry, status: 'off' });
+          }
         }
       }
       if (active.current === controller) active.current = null;
@@ -263,7 +303,9 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing 
       <Switch accessibilityLabel={`${label} ${channel === 'email_enabled' ? 'by email' : 'in app'}`}
         accessibilityHint={description}
         value={channel === 'in_app_enabled' ? isAlertEnabled(kind, rows) : rows.some((row) => row.notification_kind === kind && row.email_enabled)}
-        disabled={disabled} onValueChange={(enabled) => { void save({ kind, channel, enabled }); }}
+        disabled={disabled && !(Platform.OS === 'web' && saving)}
+        aria-disabled={disabled || undefined} aria-busy={saving || undefined}
+        onValueChange={(enabled) => { void save({ kind, channel, enabled }); }}
         trackColor={{ true: colors.accent }} />
     </View>;
   }
@@ -271,21 +313,30 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing 
   return (
     <Card className="gap-3 p-4 sm:p-5">
       <View className="gap-1">
-        <Text accessibilityRole="header" aria-level={2} className={heading}>Optional alert emails</Text>
+        <View className="flex-row flex-wrap items-center justify-between gap-2">
+          <Text ref={focus.target('topics')} tabIndex={-1} accessibilityRole="header" aria-level={2} className={`${heading} shrink`}>Optional alert emails</Text>
+          {selection ? (
+            <View className={optionalEmailsEnabled && !disabled ? 'rounded-full bg-mint-50 px-3 py-1 dark:bg-mint-950' : 'rounded-full bg-ink-100 px-3 py-1 dark:bg-ink-800'}>
+              <Text className={optionalEmailsEnabled && !disabled ? 'text-xs font-semibold text-mint-800 dark:text-mint-200' : 'text-xs font-semibold text-ink-700 dark:text-ink-200'}>{selection}</Text>
+            </View>
+          ) : null}
+        </View>
         {email ? <Text className={`${detail} web:[overflow-wrap:anywhere]`}>Signed in as {email}</Text> : null}
-        <Text className={detail}>Choose the topics you want by email. The four topics share a limit of one alert email per rolling 24 hours and three per rolling seven days, including weekly review reminders.</Text>
-        <Text className={detail}>Account security emails and emails you request follow their own delivery rules.</Text>
+        <Text className={detail}>Up to 1 email in any 24 hours and 3 in any 7 days across all topics, including weekly reminders.</Text>
+        <Text className={detail}>Security emails and messages you request are separate.</Text>
       </View>
       {preferences.isPending ? <Skeleton className="h-24" /> : null}
       {visibleNotice?.status === 'unconfirmed' ? <ErrorNotice message="Could not confirm the change. Check the saved preferences before trying again."
-        onRetry={() => { void retry(visibleNotice.view); }} /> : preferences.isError || preferences.isPaused ?
+        retryRef={focus.target('email-retry')} onRetry={() => { void retry(visibleNotice.view); }} /> : preferences.isError || preferences.isPaused ?
         <ErrorNotice message="Could not load delivery preferences." onRetry={() => { void retry(view.current); }} /> : null}
       {preferences.data ? <>
         <View>{EMAIL_ALERT_TYPES.map((topic) => preferenceSwitch(topic, 'email_enabled'))}</View>
         <Button label="Turn off optional alert emails" variant="secondary" className="self-start"
           disabled={disabled || !optionalEmailsEnabled} loading={mutation.isPending && mutation.variables.change === 'off'}
           onPress={() => { void save('off'); }} />
-        {visibleNotice?.status === 'off' && !disabled && !optionalEmailsEnabled ? <Text role="status" accessibilityLiveRegion="polite" className={detail}>Optional alert emails are off.</Text> : null}
+        {visibleNotice?.status === 'off' && !disabled ? (
+          <Text ref={focus.target('email-result')} tabIndex={-1} role="status" accessibilityLiveRegion="polite" className={detail}>Optional alert emails are off.</Text>
+        ) : null}
       </> : null}
       {preferences.data ? (
         <View className="gap-3 rounded-xl border border-ink-200 bg-ink-50 p-3 dark:border-ink-700 dark:bg-ink-950 sm:p-4">
@@ -310,10 +361,10 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing 
           </View>
           {visibleQuietNotice?.status === 'unconfirmed' ? (
             <ErrorNotice message="Couldn’t confirm the quiet hours change. Check the saved schedule before saving again."
-              onRetry={() => { void retry(visibleQuietNotice.view, visibleQuietNotice.change); }} />
+              retryRef={focus.target('quiet-retry')} onRetry={() => { void retry(visibleQuietNotice.view, visibleQuietNotice.change); }} />
           ) : null}
           {visibleQuietNotice && visibleQuietNotice.status !== 'unconfirmed' ? (
-            <Text role="status" accessibilityLiveRegion="polite" className={detail}>
+            <Text ref={focus.target('quiet-result')} tabIndex={-1} role="status" accessibilityLiveRegion="polite" className={detail}>
               {visibleQuietNotice.status === 'saved' ? 'Quiet hours saved.' : visibleQuietNotice.status === 'cleared'
                 ? 'Quiet hours are off.' : 'Review your saved quiet hours before making another change.'}
             </Text>
@@ -370,15 +421,6 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing 
         </View>
         <View>{ALERT_TYPES.map((topic) => preferenceSwitch(topic, 'in_app_enabled'))}</View>
       </> : null}
-      <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">
-        Weekly reminders start Mondays at 9 AM in your household’s time zone. Your review covers the last seven days, including today.
-      </Text>
-      <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">
-        Bill reminders appear on the due date and up to three days before it, based on your tracked Bills schedule.
-      </Text>
-      <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">
-        Savings deadline reminders can appear up to seven days before a Budget target is due. Irregular expense reminders can appear up to three days before.
-      </Text>
     </Card>
   );
 }
