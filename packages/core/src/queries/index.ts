@@ -137,6 +137,16 @@ export const plaidItemsQuery = (client: MinteaClient) =>
     staleTime: REFERENCE_DATA_STALE_MS,
   });
 
+// The environment is available only to the connection owner. Keep those
+// results separate when switching people or moving to another household.
+export const bankStatusItemsQuery = (client: MinteaClient, userId?: string, householdId?: string) =>
+  queryOptions({
+    queryKey: [...queryKeys.plaidItems, 'owner-environment', userId, householdId] as const,
+    queryFn: ({ signal }) => fetchPlaidItems(client, signal, { includeEnvironment: true }),
+    enabled: !!userId && !!householdId,
+    staleTime: REFERENCE_DATA_STALE_MS,
+  });
+
 /**
  * Accounts joined to their institutions. Kept as its own query so the two
  * halves stay independently cacheable while consumers get one list.

@@ -78,7 +78,7 @@ function accountsPage(rows, width = 390, fontScale = 1) {
     '@mintea/core': {
       ...accounts, assessConnectionForLaunch, filterAccountsForList, reportCurrencyCode, isValidTimeZone: () => true, visibleCreditCards,
       attachInstitutions: (rows) => rows.map((row) => ({ ...row, institution: null })),
-      accountsQuery: query('accounts'), profileQuery: query('profile'), propertiesQuery: query('properties'), plaidItemsQuery: query('institutions'),
+      accountsQuery: query('accounts'), profileQuery: query('profile'), propertiesQuery: query('properties'), bankStatusItemsQuery: query('institutions'),
     },
     '../../lib/choiceKeyboard': {},
     '../../lib/accountDisambiguation': accountDisambiguation,

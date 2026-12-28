@@ -5,8 +5,8 @@ import { useIsFocused, useLocalSearchParams, useNavigation, useRouter, type Href
 import { onlineManager, useQuery } from '@tanstack/react-query';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
-  accountsQuery, assessConnectionForLaunch, attachInstitutions, fetchPlaidItems, filterAccountsForList,
-  groupAccounts, groupAccountsByCurrency, isValidTimeZone, matchesAccountSearch, plaidItemsQuery, profileQuery, propertiesQuery, propertyAddress,
+  accountsQuery, assessConnectionForLaunch, attachInstitutions, bankStatusItemsQuery, filterAccountsForList,
+  groupAccounts, groupAccountsByCurrency, isValidTimeZone, matchesAccountSearch, profileQuery, propertiesQuery, propertyAddress,
   reportCurrencyCode, summarizeNetWorth, visibleCreditCards, type AccountWithInstitution,
 } from '@mintea/core';
 
@@ -182,17 +182,13 @@ export default function Accounts() {
   const profile = useQuery(profileQuery(client));
   const accounts = useQuery(accountsQuery(client));
   const readerId = session?.user.id;
-  const bankItems = plaidItemsQuery(client);
-  const institutions = useQuery({
-    ...bankItems,
-    queryKey: [...bankItems.queryKey, 'owner-environment', readerId],
-    queryFn: ({ signal }) => fetchPlaidItems(client, signal, { includeEnvironment: true }),
-  });
   const properties = useQuery(propertiesQuery(client));
   const householdId = !profile.isError && !profile.isPaused && !profile.isPlaceholderData && profile.data?.id === readerId
     ? profile.data?.household_id : undefined;
-  const connections = (institutions.data ?? []).filter((item) =>
-    item.owner_user_id === readerId && item.household_id === householdId);
+  const institutions = useQuery(bankStatusItemsQuery(client, readerId, householdId));
+  const visibleItems = readerId && householdId && !institutions.isPlaceholderData
+    ? (institutions.data ?? []).filter((item) => item.household_id === householdId) : [];
+  const connections = visibleItems.filter((item) => item.owner_user_id === readerId);
   const hasOwnedBanks = Boolean(householdId && (connections.length > 0 ||
     accounts.data?.some((a) => a.plaid_item_id && a.owner_user_id === readerId)));
   const sync = useAccountRefresh(hasOwnedBanks, householdId);
@@ -204,7 +200,7 @@ export default function Accounts() {
     if (Platform.OS !== 'web') creditFocus.remember('credit');
     openModal('/credit', creditLink.current, () => creditLink.current ?? heading.current);
   };
-  const accountQualifiers = useAccountDisambiguation(accounts.data, readerId, householdId, institutions.data);
+  const accountQualifiers = useAccountDisambiguation(accounts.data, readerId, householdId, visibleItems);
   const verifiedAccounts = accounts.isSuccess && !accounts.isPaused && !accounts.isPlaceholderData ? accounts.data : undefined;
   const waitingForRecovery = outcome?.kind === 'recovery' && outcome.viewer === readerId && outcome.householdId === householdId &&
     revision >= outcome.revision && revision <= outcome.revision + 1 && !verifiedOutcomeAccount(outcome, verifiedAccounts, readerId, revision);
@@ -291,7 +287,7 @@ export default function Accounts() {
   const currencies = accountCurrencies(eligible);
   const combined = currencies.length > 1 && choice === 'combined';
   const currency = activeCurrency(currencies, choice ?? null, profile.data?.currency ?? 'USD');
-  const allAccounts = attachInstitutions(eligible, institutions.data ?? []);
+  const allAccounts = attachInstitutions(eligible, visibleItems);
   const selected = combined ? allAccounts : allAccounts.filter((account) => account.currency === currency);
   const cardScope = readerId && householdId && profile.isSuccess && !profile.isPlaceholderData &&
     isValidTimeZone(profile.data.timezone) && mfaStatus === 'ready'
@@ -322,9 +318,7 @@ export default function Accounts() {
   const matchCount = showing.length + hiddenMatches.length;
   const zeroBalancesFiltered = hideZero && zeros > 0;
   const listFilteredEmpty = !searchTerms.length && matchCount === 0 && (hidden.length > 0 || zeroBalancesFiltered);
-  const connectionLabels = bankConnectionLabels(
-    (institutions.data ?? []).filter((item) => item.household_id === householdId), readerId,
-  );
+  const connectionLabels = bankConnectionLabels(visibleItems, readerId);
   const connectionHealth = connections.map((item) => ({
     item, health: assessConnectionForLaunch(item, new Date()),
     label: connectionLabels.get(item.id) ?? (item.institution_name || 'Bank connection'),
