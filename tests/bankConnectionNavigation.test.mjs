@@ -146,7 +146,7 @@ function bankPanel() {
         if (child.type === 'Button') buttons.set(child.props.label, child.props);
         if (child.type === 'BankAvailability') buttons.set('Check availability', child.props);
         if (child.type === 'SimplefinBankOption') buttons.set(simplefinAccessLabel, child.props);
-        if (child.type === 'SimplefinConnection') buttons.set('Manage SimpleFIN connection', child.props);
+        if (child.type === 'SimplefinConnection') buttons.set('SimplefinConnection', child.props);
         visit(child.props.children);
       }
       visit(tree);
@@ -180,8 +180,8 @@ test('Bank settings opens the SimpleFIN status shortcut without overlooking an u
   assert.equal(review.get('Check availability').scope, pending);
   assert.equal(review.get('Check availability').reviewRequired, true);
   assert.ok(!review.get('Check availability').automatic);
-  assert.equal(review.get('Manage SimpleFIN connection').managementOnly, true);
-  assert.equal(review.get('Manage SimpleFIN connection').disabled, false);
+  assert.equal(review.get('SimplefinConnection').managementOnly, true);
+  assert.equal(review.get('SimplefinConnection').disabled, false);
   assert.deepEqual(panel.modals, []);
 });
 
@@ -192,7 +192,7 @@ test('an unresolved Plaid decision or unavailable item list still allows scoped 
     panel.data.items = { isError: true, isSuccess: false };
     const buttons = panel.render().buttons;
     assert.equal(buttons.has(simplefinAccessLabel), false);
-    const management = buttons.get('Manage SimpleFIN connection');
+    const management = buttons.get('SimplefinConnection');
     const working = ['exchanging', 'recovering'].includes(phase);
     assert.equal(management.disabled, working);
     assert.equal(management.isAccessCurrent(), !working);
@@ -202,10 +202,10 @@ test('an unresolved Plaid decision or unavailable item list still allows scoped 
     assert.equal(management.isAccessCurrent(), false);
     panel.data.focused = true;
     panel.data.profile.isPlaceholderData = true;
-    assert.equal(panel.render().buttons.get('Manage SimpleFIN connection').disabled, true);
+    assert.equal(panel.render().buttons.get('SimplefinConnection').disabled, true);
     panel.data.profile.isPlaceholderData = false;
     panel.data.userId = 'another-reader';
-    assert.equal(panel.render().buttons.get('Manage SimpleFIN connection').disabled, true);
+    assert.equal(panel.render().buttons.get('SimplefinConnection').disabled, true);
     assert.deepEqual(panel.modals, []);
   }
 });

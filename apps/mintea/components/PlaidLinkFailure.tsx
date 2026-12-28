@@ -51,12 +51,11 @@ export function SimplefinBankOption({ onPress, allowManagement = false, disabled
 }) {
   const allowsActivity = allowsSimplefinActivity(Platform.OS, Constants.expoConfig?.extra?.nativeSimplefin);
   if (!allowsActivity && !allowManagement) return null;
-  const guidance = allowsActivity ? 'Requires an existing paid SimpleFIN Bridge subscription. Availability depends on your Mintea account.'
-    : 'Check SimpleFIN availability for browser setup or manage a saved connection.';
+  const guidance = 'New SimpleFIN setup is paused. You can review or forget saved access.';
   return (
     <View className="gap-1">
       <Text className={detail}>{guidance}</Text>
-      <Button ref={ref} label={allowsActivity ? simplefinAccessLabel : 'Manage SimpleFIN connection'} accessibilityHint={guidance}
+      <Button ref={ref} label={simplefinAccessLabel} accessibilityHint={guidance}
         variant="ghost" disabled={disabled} onPress={onPress} />
     </View>
   );

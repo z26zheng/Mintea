@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import * as familyLaunchScope from '../apps/mintea/lib/familyLaunchScope.ts';
 
-function setup() {
+function setup(familyScope = { familySharingOpen: true }) {
   const file = new URL('../apps/mintea/components/family/NewAccountAudience.tsx', import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
     fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
@@ -11,6 +12,7 @@ function setup() {
   const query = { data: [], isSuccess: true, isFetchedAfterMount: true };
   const element = (type, props) => ({ type, props });
   let confirmed = null;
+  let queryOptions;
   const modules = {
     react: {
       useState: () => [confirmed, (next) => { confirmed = typeof next === 'function' ? next(confirmed) : next; }],
@@ -18,16 +20,29 @@ function setup() {
     },
     'react/jsx-runtime': { jsx: element, jsxs: element },
     'react-native': { Text: 'Text', Pressable: 'Pressable', View: 'View' },
-    '@tanstack/react-query': { useQuery: () => query },
-    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' }, '@mintea/core': {}, '../ui': { ErrorNotice: 'ErrorNotice' },
+    '@tanstack/react-query': { useQuery: (options) => { queryOptions = options; return query; } },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' }, '@mintea/core': {
+      fetchFamilyReportRecipients: () => assert.fail('Unexpected audience query'),
+    }, '../ui': { ErrorNotice: 'ErrorNotice' },
+    '../../lib/familyLaunchScope': familyScope,
   };
   const exports = {};
   new Function('require', 'exports', outputText)((key) => modules[key], exports);
   function read(visibility = 'family', id = 'reader') {
     return exports.useNewAccountAudience({}, { id, household_id: 'home' }, visibility);
   }
-  return { query, read, render: (busy) => exports.NewAccountAudience({ audience: read(), busy, records: 'this address' }) };
+  return { query, read, get options() { return queryOptions; },
+    render: (busy) => exports.NewAccountAudience({ audience: read(), busy, records: 'this address' }) };
 }
+
+test('the released account audience ignores an old Family draft and skips the recipient lookup', async () => {
+  const held = setup(familyLaunchScope);
+  held.query.data = [{ display_name: 'Fictional reader', membership_token: 'fixture' }];
+  assert.equal(held.read().names, undefined);
+  assert.equal(held.options.enabled, false);
+  assert.deepEqual(await held.options.queryFn({}), []);
+  assert.equal(held.render(false), null);
+});
 
 test('new account sharing binds confirmation to the reader and membership instances across a refresh', () => {
   const { query, read, render } = setup();

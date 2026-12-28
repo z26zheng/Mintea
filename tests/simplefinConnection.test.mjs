@@ -266,7 +266,7 @@ test('a bank setup shortcut opens the status panel once after access verificatio
     assert.deepEqual(actions, ['status']);
     assert.equal(app.ui.buttons.has('Connect SimpleFIN'), platform === 'web');
     assert.equal(app.ui.buttons.has('Preview transactions'), false);
-    if (platform === 'web') assert.match(app.ui.text.join(' '), /separate paid service/);
+    if (platform === 'web') assert.match(app.ui.text.join(' '), /Check or forget saved access.*File imports are free/);
     app.press('Close SimpleFIN');
     app.render();
     await app.settle();

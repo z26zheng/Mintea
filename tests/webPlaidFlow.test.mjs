@@ -214,12 +214,12 @@ test('default native Plaid fallbacks offer SimpleFIN management after free state
     statementHelp().actions.get('Can’t find your bank?').onPress();
     const help = statementHelp();
     assert.deepEqual([...help.actions.keys()], ['Can’t find your bank?', 'Import a statement', label]);
-    assert.match(help.copy, /import it for free.*availability for browser setup/);
+    assert.match(help.copy, /import it for free.*New SimpleFIN setup is paused.*review or forget saved access/);
     help.actions.get(label).onPress({ currentTarget: opener });
 
     const failure = linkFailure();
     assert.deepEqual([...failure.actions.keys()], ['Import statements', 'Record activity', label]);
-    assert.match(failure.copy, /File imports are free.*availability for browser setup/);
+    assert.match(failure.copy, /File imports are free.*New SimpleFIN setup is paused.*review or forget saved access/);
     failure.actions.get(label).onPress({ currentTarget: opener });
     assert.deepEqual(routes.map(([href, target]) => [href, target]), [[simplefinImportHref, opener], [simplefinImportHref, opener]]);
     assert.deepEqual([...linkFailure({ reviewConnections: true }).actions.keys()], ['Review bank connections']);
@@ -282,7 +282,7 @@ test('an expired browser return offers statement and manual entry only after its
   assert.equal(checks.length, 1);
 });
 
-test('a known unsupported bank return offers statement and SimpleFIN import only after checking for a saved connection', async () => {
+test('a known unsupported bank return offers statement import and saved SimpleFIN management only after checking for a saved connection', async () => {
   for (const outcome of ['none', 'uncertain']) {
     const { expire, flow, checks, render, routes, beginAttempt } = returnFixture({
       support: { publisherName: 'Fixture Publisher', email: 'support@example.test' },
@@ -297,7 +297,7 @@ test('a known unsupported bank return offers statement and SimpleFIN import only
     if (outcome === 'none') {
       assert.deepEqual([...actions.keys()], [importLabel, 'Record activity', simplefinAccessLabel, reviewLabel, coverageLabel]);
       assert.equal(actions.get(importLabel).variant, 'primary');
-      assert.match(copy, /File imports are free.*existing paid SimpleFIN Bridge subscription/);
+      assert.match(copy, /File imports are free.*New SimpleFIN setup is paused.*review or forget saved access/);
       actions.get(importLabel).onPress();
       const recordAction = actions.get('Record activity');
       recordAction.onPress();

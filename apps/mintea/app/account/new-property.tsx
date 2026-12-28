@@ -35,6 +35,7 @@ import { useDismiss } from '../../lib/useDismiss';
 import { sessionStorage } from '../../lib/sessionStorage';
 import { withRequestDeadline } from '../../lib/requestDeadline';
 import { useAccountSaveFocus } from '../../lib/useAccountSaveFocus';
+import { familySharingOpen } from '../../lib/familyLaunchScope';
 import {
   createAccountRecoveryStore, findAccountCreation, newAccountCreationAttempt, waitForAccountRecoveryStorage,
   type AccountCreationAttempt, type AccountCreationScope,
@@ -106,7 +107,8 @@ function NewProperty() {
   const [value, setValue] = useState('');
   const [purchasePrice, setPurchasePrice] = useState('');
   const [purchaseDate, setPurchaseDate] = useState('');
-  const [visibility, setVisibility] = useState<AccountVisibility>('private');
+  const [visibilityChoice, setVisibility] = useState<AccountVisibility>('private');
+  const visibility = familySharingOpen ? visibilityChoice : 'private';
   const audience = useNewAccountAudience(client, household, visibility);
   const [propertyType, setPropertyType] = useState<PropertyType>();
   const [bedrooms, setBedrooms] = useState('');
@@ -438,8 +440,11 @@ function NewProperty() {
             </Card>
 
             <Card className="gap-3 p-4">
-              <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Sharing</Text>
-              <SegmentedControl disabled={busy} options={SHARING} value={visibility} onChange={(next) => { if (!busy) setVisibility(next); }} />
+              <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">
+                {familySharingOpen ? 'Sharing' : 'Property visibility'}
+              </Text>
+              {familySharingOpen ? <SegmentedControl disabled={busy} options={SHARING} value={visibility} onChange={(next) => { if (!busy) setVisibility(next); }} />
+                : <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">Only you can see this property’s address, value, and history.</Text>}
               {visibility === 'family' ? <NewAccountAudience audience={audience} busy={busy} records="this property’s address, value, and history" /> : null}
             </Card>
           </View>

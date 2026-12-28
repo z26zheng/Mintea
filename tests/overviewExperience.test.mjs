@@ -10,6 +10,7 @@ import ts from 'typescript';
 import { mountDomFixture } from './support/mountDomFixture.mjs';
 
 import * as overviewReadScope from '../apps/mintea/components/overview/overviewReadScope.ts';
+import * as familyLaunchScope from '../apps/mintea/lib/familyLaunchScope.ts';
 import { overviewBillScopeMatches, overviewEmptyActivity, overviewHistoryScope, overviewReviewAction } from '../apps/mintea/components/overview/overviewReadScope.ts';
 import { addBillDays, recurringTotals } from '../packages/core/src/domain/recurring.ts';
 import * as dates from '../packages/core/src/domain/dates.ts';
@@ -970,7 +971,9 @@ test('first-account setup keeps manual and budget actions available while bank a
   let offerInvite = true;
   let currentInviteSession = true;
   let inviteScreenFocused = true;
+  const familyFixture = { familyInvitationsOpen: true };
   const { FamilyInvitationFirst } = loadOverview('../family/FamilyInvitationFirst.tsx', {
+    '../../lib/familyLaunchScope': familyFixture,
     'expo-router': { useNavigation: () => ({ isFocused: () => inviteScreenFocused }) },
     'react-native': {
       Platform: platform, View: pass,
@@ -1179,6 +1182,10 @@ test('first-account setup keeps manual and budget actions available while bank a
   renderSetup(ready);
   controls.get('Join a family').onPress();
   assert.deepEqual(routes.slice(routeCount), ['/family/accept']);
+  familyFixture.familyInvitationsOpen = familyLaunchScope.familyInvitationsOpen;
+  assert.doesNotMatch(renderSetup(ready), /Join a family/);
+  openInvitation();
+  assert.equal(routes.length, routeCount + 1);
 
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const queries = new QueryClient();
@@ -1368,7 +1375,6 @@ test('first-account bank checks keep setup controls and an open Plaid profile dr
 
 test('Plaid offers a free statement route and gates setup while an exchange saves or needs review', async () => {
   for (const [platform, nativeSimplefin] of [['web', false], ['ios', false], ['android', false], ['ios', true]]) {
-    const canStartSimplefin = platform === 'web' || nativeSimplefin;
     const actions = new Map();
     const modals = [];
     const setupRoutes = [];
@@ -1475,15 +1481,9 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     const statementOpener = {};
     actions.get('Import a statement').onPress({ currentTarget: statementOpener });
     assert.deepEqual(modals.pop().slice(0, 2), ['/import', statementOpener]);
-    if (canStartSimplefin) {
-      assert.match(expanded, /existing paid SimpleFIN Bridge subscription.*Availability depends on your Mintea account/);
-      assert.equal(actions.has('Manage SimpleFIN connection'), false);
-    } else {
-      assert.match(expanded, /Check SimpleFIN availability for browser setup or manage a saved connection/);
-      assert.doesNotMatch(expanded, /existing paid SimpleFIN Bridge subscription/);
-      assert.equal(actions.has(simplefinAccessLabel), false);
-    }
-    const bridgeAction = canStartSimplefin ? simplefinAccessLabel : 'Manage SimpleFIN connection';
+    assert.match(expanded, /New SimpleFIN setup is paused.*review or forget saved access/);
+    assert.doesNotMatch(expanded, /existing paid SimpleFIN Bridge subscription|browser setup/);
+    const bridgeAction = simplefinAccessLabel;
     actions.get(bridgeAction).onPress({ currentTarget: statementOpener });
     assert.deepEqual(modals.pop().slice(0, 2), [simplefinImportHref, statementOpener]);
     actions.get('Can’t find your bank?').onPress();
@@ -1506,11 +1506,10 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     assert.equal(actions.has('Can’t find your bank?'), false);
     assert.equal(actions.get(recoveryLabel).expanded, false);
     assert.equal(actions.has(simplefinAccessLabel), false);
-    assert.equal(actions.has('Manage SimpleFIN connection'), false);
     actions.get(recoveryLabel).onPress();
     assert.match(render({ beforeLink, statementHelp: true }), /Other ways to add activity.*Use Import statements/);
     assert.equal(actions.has('Import a statement'), false);
-    assert.equal(actions.has(simplefinAccessLabel), canStartSimplefin);
+    assert.equal(actions.has(simplefinAccessLabel), true);
     render({ statementHelp: true });
     assert.equal(actions.has('Import statements'), true, 'the failure panel offers import without first setup');
     assert.equal(actions.has('Import a statement'), false);
@@ -1557,15 +1556,11 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     assert.deepEqual(modals, []);
     actions.get('Record activity').onPress({ currentTarget: importOpener });
     assert.deepEqual(modals.pop().slice(0, 2), ['/transaction/new', importOpener]);
-    if (canStartSimplefin) {
-      actions.get(simplefinAccessLabel).onPress({ currentTarget: importOpener });
-      const [bridgeDestination, bridgeOpener, bridgeFallback] = modals.pop();
-      assert.deepEqual(bridgeDestination, simplefinImportHref);
-      assert.equal(bridgeOpener, importOpener);
-      assert.equal(bridgeFallback(), heading);
-    } else {
-      assert.equal(actions.has(simplefinAccessLabel), false);
-    }
+    actions.get(simplefinAccessLabel).onPress({ currentTarget: importOpener });
+    const [bridgeDestination, bridgeOpener, bridgeFallback] = modals.pop();
+    assert.deepEqual(bridgeDestination, simplefinImportHref);
+    assert.equal(bridgeOpener, importOpener);
+    assert.equal(bridgeFallback(), heading);
 
     hook.failToOpen('Your bank is unavailable through Plaid right now. Try again later or import a statement.', 'retry-first');
     assert.match(render(reconnect), /Reconnect.*Your bank is unavailable.*File imports are free.*Import statements/);

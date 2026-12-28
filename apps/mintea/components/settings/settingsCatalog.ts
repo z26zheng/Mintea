@@ -19,7 +19,7 @@ export const settingsTopics = {
   name: { label: 'Display name', detail: 'Your Family can see your name and sign-in email.', section: 'profile', icon: 'person-outline', keywords: 'edit profile identity change remove clear' },
   timezone: { label: 'Reporting time zone', detail: 'Set the reporting day for your household.', section: 'profile', icon: 'time-outline', keywords: 'timezone calendar day city location' },
   appearance: { label: 'Appearance', detail: 'Choose a theme for this device.', section: 'profile', icon: 'contrast-outline', keywords: 'theme dark light mode system display' },
-  'household-plan': { label: 'Household plan', detail: 'See what’s included and manage your plan.', section: 'profile',
+  'household-plan': { label: 'Household plan', detail: 'See what’s included with Free or manage an existing Connect subscription.', section: 'profile',
     icon: 'leaf-outline', keywords: '' },
   session: { label: 'Sign out or switch account', detail: 'Manage your session on this device.', section: 'access', icon: 'log-out-outline',
     keywords: 'logout log off signout logoff change accounts user users another different profile session end sign in mintea shared computer browser phone this device here on',
@@ -28,9 +28,9 @@ export const settingsTopics = {
     keywords: 'logout logoff sessions revoke lost stolen phone shared computer everywhere remote forgot left' },
   declaration: { label: 'Signup declaration', detail: 'Review your region or withdraw your declaration after a move.', section: 'access',
     icon: 'map-outline', keywords: 'eligibility adult withdrawal moved residence country region location province state' },
-  connect: { label: 'Bank linking availability', detail: 'See whether you can start a new Plaid connection.', section: 'banks', icon: 'add-circle-outline',
+  connect: { label: 'Bank linking availability', detail: 'New live bank connections are paused.', section: 'banks', icon: 'add-circle-outline',
     keywords: 'check connect a bank add link plaid institution account different phone', exactAliases: ['connect bank', 'link bank'] },
-  connections: { label: 'Bank connections', detail: 'See connection status or update a connection.', section: 'banks', icon: 'business-outline', keywords: 'plaid sync refresh balances balance disconnect remove reconnect edit change phone number' },
+  connections: { label: 'Bank connections', detail: 'Review saved connections, refresh eligible accounts or disconnect.', section: 'banks', icon: 'business-outline', keywords: 'plaid sync refresh balances balance disconnect remove reconnect repair edit change phone number' },
   email: { label: 'Sign-in email', detail: 'Review the email you use for Mintea.', section: 'access', icon: 'mail-outline', keywords: 'email address change update new login mail confirmation verify' },
   password: { label: 'Password and sign-in', detail: 'Find your sign-in method or change your Mintea password by email.', section: 'access', icon: 'lock-open-outline', keywords: 'change forgot reset recover recovery email google apple login password update credentials resend link' },
   device: { label: 'Device app lock', detail: 'Use your device biometrics or passcode.', section: 'access', icon: 'lock-closed-outline',
@@ -58,8 +58,8 @@ export type SettingsDestination = {
 };
 
 export const profileLinks = [
-  { id: 'family', label: 'Family sharing', detail: 'Invite members and choose which accounts to share.', path: '/family', icon: 'people-outline', keywords: 'household partner invite account visibility permissions separation leave family stop sharing' },
-  { id: 'notifications', label: 'Alerts', detail: 'Review alerts and choose how you hear from Mintea.', path: '/(tabs)/notifications', icon: 'notifications-outline', keywords: 'notifications emails reminders inbox' },
+  { id: 'family', label: 'Family sharing', detail: 'Review members, invitations and existing access.', path: '/family', icon: 'people-outline', keywords: 'household partner invite invitations revoke member account visibility permissions separation leave family stop sharing' },
+  { id: 'notifications', label: 'Alerts', detail: 'Read alerts and review delivery preferences.', path: '/(tabs)/notifications', icon: 'notifications-outline', keywords: 'notifications emails reminders inbox' },
 ] as const satisfies readonly SettingsDestination[];
 export const organizeLinks = [
   { id: 'categories', label: 'Categories', detail: 'Group income, expenses and transfers.', path: '/categories', icon: 'shapes-outline', keywords: 'category groups uncategorized' },
@@ -75,7 +75,7 @@ export const dataLinks = [
   { id: 'duplicates', label: 'Review duplicate accounts', detail: 'Compare possible matches and review merge history.', path: '/account/duplicates', icon: 'copy-outline', keywords: 'merge history duplicate' },
   { id: 'import', label: 'Import transactions', detail: 'Review a statement file without linking a bank.', path: '/import',
     icon: 'cloud-upload-outline', keywords: 'csv upload bank statement file ofx qfx qbo quickbooks quick books web connect camt camt053 camt.053.001.08 camt.053.001.10 iso 20022 xml simplefin simple fin bridge apple card wallet monthly statement',
-    exactAliases: ['t find bank', 'cannot find bank', 'bank not supported', 'unsupported bank', 'bank unavailable',
+    exactAliases: ['import statements', 'import statement', 't find bank', 'cannot find bank', 'bank not supported', 'unsupported bank', 'bank unavailable',
       'bank not listed', 'bank isn t listed', 'bank isn t supported'] },
   exportLink,
 ] as const satisfies readonly SettingsDestination[];
@@ -83,7 +83,7 @@ export const dataLinks = [
 export const securityLinks = [
   { id: 'mfa', label: 'Two-factor sign-in', detail: 'Manage authenticator apps and backup access.', path: '/security/mfa', icon: 'key-outline', keywords: 'security 2fa mfa authentication authenticator login' },
   { id: 'privacy', label: 'Privacy policy', detail: 'See what’s stored and who can see it.', path: '/privacy', icon: 'lock-closed-outline', keywords: 'family sharing permissions retention storage controls', exactAliases: ['privacy and data'] },
-  { id: 'help', label: 'Help', detail: 'Find answers about accounts, totals and sign-in.', path: '/help', icon: 'help-circle-outline', keywords: 'support questions guide troubleshooting faq' },
+  { id: 'help', label: 'Help', detail: 'Find answers about accounts, totals and sign-in.', path: '/help', icon: 'help-circle-outline', keywords: 'contact support questions guide troubleshooting faq' },
 ] as const satisfies readonly SettingsDestination[];
 export const exitLinks = [
   { ...exportLink, label: 'Export your data', detail: 'Download accounts and activity before you leave.' },
@@ -110,9 +110,9 @@ const searchIndex: SettingsResult[] = [
     ...settingsTopics[topic], id: topic, topic,
   })),
   ...destinations('profile', profileLinks),
-  { id: 'alert-preferences', label: 'Alert preferences', detail: 'Set Quiet hours or choose optional alert emails.', section: 'profile',
+  { id: 'alert-preferences', label: 'Alert preferences', detail: 'Set Quiet hours, review delivery or turn off optional emails.', section: 'profile',
     icon: 'mail-outline', path: { pathname: '/(tabs)/notifications', params: { pane: 'preferences' } }, keywords: '' },
-  { id: 'account-sharing', label: 'Account sharing', detail: 'Family → Choose who can see your accounts.', section: 'profile', icon: 'people-outline',
+  { id: 'account-sharing', label: 'Account sharing', detail: 'Review who can see your accounts or make them private.', section: 'profile', icon: 'people-outline',
     path: { pathname: '/family', params: { task: 'account-sharing' } }, keywords: 'private visibility privacy family share',
     exactAliases: ['make account private', 'make accounts private', 'keep account private', 'keep accounts private', 'stop sharing',
       'stop sharing account', 'stop sharing accounts', 'account visibility', 'family visibility', 'account privacy',

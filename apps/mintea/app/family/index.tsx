@@ -19,6 +19,7 @@ import { useFamilyAccess } from '../../lib/useFamilyMoney';
 import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { useInlineFocus } from '../../lib/useInlineFocus';
 import { preparePlanningForFamilyJoin } from '../../lib/usePlanningWorkspace';
+import { familyInvitationsOpen, familySharingOpen } from '../../lib/familyLaunchScope';
 
 type FamilyPanel = 'money' | 'sharing' | 'people' | 'invitations';
 const PANELS: { value: FamilyPanel; label: string }[] = [
@@ -205,8 +206,8 @@ function FamilyScreen({ readerId }: { readerId: string }) {
                 </Text>
               </View>
               <View className="flex-row flex-wrap items-center gap-2">
-                <Button label="Join a family" variant="secondary" onPress={(event) =>
-                  openModal('/family/accept', event.currentTarget, () => heading.current)} />
+                {familyInvitationsOpen ? <Button label="Join a family" variant="secondary" onPress={(event) =>
+                  openModal('/family/accept', event.currentTarget, () => heading.current)} /> : null}
                 <IconButton name="refresh-outline" label="Refresh family" disabled={accountAccess.isFetching} onPress={() => {
                   void accountAccess.refetch();
                 }} />
@@ -221,12 +222,16 @@ function FamilyScreen({ readerId }: { readerId: string }) {
               <Card className="items-start gap-4 rounded-[22px] p-5 sm:p-6">
                 <IconBadge name="people-outline" size={46} />
                 <View className="gap-1">
-                  <Text accessibilityRole="header" aria-level={3} className="text-lg font-semibold text-ink-900 dark:text-ink-50">Set up family sharing</Text>
-                  <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Private accounts stay with you. People who join can see Family accounts and their history.</Text>
+                  <Text accessibilityRole="header" aria-level={3} className="text-lg font-semibold text-ink-900 dark:text-ink-50">
+                    {familySharingOpen ? 'Set up family sharing' : 'Manage Family access'}
+                  </Text>
+                  <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{familySharingOpen
+                    ? 'Private accounts stay with you. People who join can see Family accounts and their history.'
+                    : 'New Family sharing is paused. You can still review your accounts and make shared accounts Private.'}</Text>
                 </View>
                 <View className="flex-row flex-wrap gap-2">
-                  <Button label="Choose account access" disabled={checking} onPress={openAccountSharing} />
-                  {access.reader.role === 'owner' ? <Button label="Invite someone" variant="secondary" disabled={checking}
+                  <Button label={familySharingOpen ? 'Choose account access' : 'Review account access'} disabled={checking} onPress={openAccountSharing} />
+                  {access.reader.role === 'owner' ? <Button label={familyInvitationsOpen ? 'Invite someone' : 'Review invitations'} variant="secondary" disabled={checking}
                     onPress={() => selectPanel('invitations', 'invitations')} /> : null}
                 </View>
               </Card>

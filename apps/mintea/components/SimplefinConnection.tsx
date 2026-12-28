@@ -204,8 +204,7 @@ export function SimplefinConnection({ disabled, managementOnly = false, headingR
     <View className="gap-2 border-t border-ink-200 pt-4 dark:border-ink-800">
       <Text ref={(node) => { if (headingRef) headingRef.current = node; focusHeading(node); }} tabIndex={-1} accessibilityRole="header" aria-level={3} className={balanceHeading}>SimpleFIN Bridge</Text>
       {managementOnly ? <Text className={detail}>Check or forget saved SimpleFIN access here. Your Plaid connection stays under review.</Text>
-        : activityAllowed || !visible ? <Text className={detail}>{activityAllowed ? 'For existing subscribers to this separate paid service. File imports are free.'
-        : 'Check or forget existing access. File imports are free.'}</Text> : null}
+        : activityAllowed || !visible ? <Text className={detail}>Check or forget saved access. File imports are free.</Text> : null}
       {!visible || householdChanged ? <Button ref={focus.target('trigger')} label={activityAllowed ? 'Open SimpleFIN' : 'Manage SimpleFIN connection'}
         variant="secondary" disabled={disabled || !ready || !focused} onPress={open} />
         : <>

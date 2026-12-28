@@ -4,6 +4,7 @@ import test from 'node:test';
 import ts from 'typescript';
 
 import * as recovery from '../apps/mintea/lib/accountCreationRecovery.ts';
+import * as familyLaunchScope from '../apps/mintea/lib/familyLaunchScope.ts';
 import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 
 const scope = { viewerId: 'owner', householdId: 'household' };
@@ -137,6 +138,7 @@ function propertyForm(disk, { capture, read, invalidateQueries, preview, externa
       async previewPropertyValue(_client, input, signal) { calls.previews.push({ input, signal }); return preview(input, signal); },
     },
     '../../lib/auth': { useAuth: () => ({ client, session: { user: { id: viewer } }, queryViewer: viewer, sessionScope: session }) },
+    '../../lib/familyLaunchScope': familyLaunchScope,
     '../../lib/accountCreationRecovery': recovery,
     '../../lib/useAccountSaveFocus': { useAccountSaveFocus: () => ({ request: empty }) },
     '../../lib/requestDeadline': { withRequestDeadline },
@@ -193,12 +195,14 @@ test('typing and manually saving a property leaves address and estimate provider
   assert.match(view.text, /Address lookup and property estimates are paused/);
   assert.equal(view.get('Look up address (optional)'), undefined);
   assert.equal(view.get('Send address to RentCast'), undefined);
+  assert.match(view.text, /Only you can see this property/);
   view.get('Add property').onPress();
   await form.settle();
   assert.deepEqual(form.calls.previews, []);
   assert.equal(form.calls.saves.length, 1);
   assert.equal(form.calls.saves[0].estimatedValueCents, 25_000_000);
   assert.equal(form.calls.saves[0].estimate, undefined);
+  assert.equal(form.calls.saves[0].visibility, 'private');
   assert.equal(form.calls.saves[0].monthly, false);
 });
 

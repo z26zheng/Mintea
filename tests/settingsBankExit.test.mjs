@@ -507,14 +507,14 @@ test('a saving exchange also blocks statement import from Settings and stale pre
   bank.queryClient.clear();
 });
 
-test('Bank Settings keeps saved SimpleFIN management on native and identifies paid access on web', () => {
+test('Bank Settings keeps saved SimpleFIN management available while new setup is paused', () => {
   for (const platform of ['ios', 'android', 'web']) {
     const bank = bankAction('BankSettings', 'BankSettings', platform);
     bank.reads.set('profile', { isSuccess: true, data: { id: 'reader', household_id: 'household' } });
     bank.reads.set('plaid-items', { isSuccess: true, isFetchedAfterMount: true, data: [], refetch() {} });
     const props = { topic: 'connect', phoneDrafts: {} };
-    const label = platform === 'web' ? simplefinAccessLabel : 'Manage SimpleFIN connection';
-    const guidance = platform === 'web' ? /existing paid SimpleFIN Bridge subscription.*depends on your Mintea account/ : /availability for browser setup.*manage a saved connection/i;
+    const label = simplefinAccessLabel;
+    const guidance = /New SimpleFIN setup is paused.*review or forget saved access/;
     assert.equal(bank.find(props, 'Button', 'Import statements').disabled, false);
     const button = bank.find(props, 'Button', label);
     assert.match(button.accessibilityHint, guidance);

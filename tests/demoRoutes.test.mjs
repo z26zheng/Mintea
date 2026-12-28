@@ -13,6 +13,7 @@ import {
   isAccessRecovery, keepPersonalPlans, verifiedTransactionMoveRecovery,
 } from '../apps/mintea/lib/accountAccess.ts';
 import * as appDestinations from '../apps/mintea/lib/appDestinations.ts';
+import * as familyLaunchScope from '../apps/mintea/lib/familyLaunchScope.ts';
 import * as transactionEditorExit from '../apps/mintea/lib/transactionEditorExit.ts';
 import * as sample from '../apps/mintea/lib/sample.ts';
 import * as graph from '../apps/mintea/components/landing/sampleGraph.ts';
@@ -251,8 +252,44 @@ test('native layout failure can recover without a navigator or a working workspa
 });
 
 function loadFamilyInviteRoute(modules, deadline = withRequestDeadline) {
-  return loadRoute('app/family/accept.tsx', { '../../lib/requestDeadline': { withRequestDeadline: deadline }, ...modules });
+  return loadRoute('app/family/accept.tsx', {
+    '../../lib/requestDeadline': { withRequestDeadline: deadline },
+    '../../lib/familyLaunchScope': { familyInvitationsOpen: true }, ...modules,
+  });
 }
+
+test('released Family links stop before reading a token and preserve clean sign-in and password recovery', () => {
+  const replaced = [];
+  const buttons = new Map();
+  const auth = { session: null, isRecoveringPassword: false };
+  const redirect = () => null;
+  const { default: Route } = loadFamilyInviteRoute({
+    '@mintea/core': {},
+    '../../lib/familyLaunchScope': familyLaunchScope,
+    '../../lib/auth': { useAuth: () => auth, useClient: unexpected },
+    '../../lib/authFlow': { familyInviteFromLinkParams: unexpected },
+    '../../lib/accountAccessBoundary': {},
+    '../../lib/usePlanningWorkspace': {},
+    '../../components/auth/VerificationExit': {},
+    '../../components/settings/SessionSettings': {},
+    '../../lib/useDismiss': { useDismiss: () => empty },
+    '../../lib/supabase': { isSupabaseConfigured: true },
+    'expo-router': { useLocalSearchParams: unexpected, Redirect: redirect, useRouter: () => ({ replace: (route) => replaced.push(route) }) },
+    'react-native': { Text: pass, ScrollView: pass },
+    '../../components/ui': {
+      Screen: pass, Card: pass, ModalHeader: empty, Field: unexpected,
+      Button: ({ label, onPress }) => { buttons.set(label, onPress); return null; },
+    },
+  });
+  assert.match(renderToStaticMarkup(createElement(Route)), /Family invitations are paused/);
+  buttons.get('Sign in')();
+  auth.session = { user: { id: 'reader' } };
+  renderToStaticMarkup(createElement(Route));
+  buttons.get('Open Family')();
+  assert.deepEqual(replaced, ['/(auth)/sign-in', { pathname: '/family', params: { task: 'people' } }]);
+  auth.isRecoveringPassword = true;
+  assert.equal(Route().type().props.href, '/(auth)/reset-password');
+});
 
 test('closing an invitation returns to Family, with Overview as the fallback for a direct link', () => {
   for (const hasBack of [true, false]) {

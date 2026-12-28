@@ -1,13 +1,12 @@
 # Mintea store submission drafts
 
 These English (U.S.) drafts describe the free personal finance app. The
-proposed first market is the U.S., where the account-link and official
-credit report materials apply. Both app identifiers are `com.mintea.app`.
-The [source marketing version](../apps/mintea/app.json) is 0.1.0.
-**Mintea** is the public app name. Before creating store records, confirm
-the territories and the [publishing organization](#publisher-setup-and-remaining-gates).
-Match the listing, sign-in methods and privacy disclosures to the exact
-[signed builds](STORE_BUILDS.md) and the deployed services they will use.
+launch-review candidate keeps new registration closed in the United States
+and Canada and defers Québec. The drafts can support a closed-registration
+review after publisher approval. Confirm distribution and legal scope
+separately. Store country settings alone cannot exclude Québec. Both app
+identifiers are `com.mintea.app` and the [source marketing version](../apps/mintea/app.json)
+is 0.1.0. **Mintea** is the public app name.
 
 | Console work | Draft |
 | --- | --- |
@@ -24,23 +23,50 @@ It also checks the Free review paths and flags common claims about
 unavailable services. Read the final copy alongside the build. A text
 check cannot establish which features the server allows.
 
-The [local checks](PRODUCT_REVIEW.md#current-release-candidate) at
-`1448b110` covered both app labels, switching households, sign-out after
-restart and recovery of an interrupted receipt upload. Repeat these
-checks on the exact store-signed files. The local builds used a simulator
-and emulator with fictional data and test services.
+## Verify the held release
+
+Record the exact app version and build, approved mobile and backend revisions,
+each serving worker's revision, published web revision, track and device/OS
+for every result. Check new and existing installs of the signed iOS and
+Play candidates. Verify older distributed client requests against the
+approved backend independently of what the new screens show. Use synthetic
+reviewers and provider fixtures. Inspect predecessor workers, in-flight
+requests, and prior permissions during the authorized [backend rollout](RELEASE.md).
+Stop promotion if a held path can start or an existing-account rights path
+fails.
+
+| Area | Evidence required before submission |
+| --- | --- |
+| Registration and account access | Both market switches and upstream Auth signup and anonymous creation are off. Check the same closed or unavailable screen on both approved web hosts and signed apps. Exercise cold and warm returns, older direct Auth requests, email confirmation for existing identities, OAuth, outstanding invitations and other account creation paths. Check disabled signup before credential entry on the current app. An old client can send fields to Auth even if a database trigger rejects persistence. Keep returning sign-in, recovery, MFA and rights reachable. Verify no new identity, household, session or declaration can be created through a held route. Confirm Québec as deferred in review materials. |
+| Family and banks | Try legacy Family new-invite, accept and shared-account writes. Check existing audience, withdrawal, leave, owner transfer and pending deletion. Verify no new live Plaid Link, repair, exchange or staged attachment, and no new SimpleFIN setup, preview or import. Keep authorized scoped bank sync, saved history, private phone-label editing, checking prior attempts, unlinking and forgetting existing grants usable. Review provider revocation and unresolved staged connections separately. Test any Link path only in an operator-confirmed Sandbox household. |
+| Other optional processing | Prove external address search and one-time or monthly external estimates, external credit requests, new automated transfers and bill intake or staff work stay held. Exercise prior consent, old endpoints, queued work and recovery. Confirm manual property, credit, transfer planning and self-service bill guides. Keep cleanup, revocation and private outcomes reachable. |
+| Paid service | Block new checkout and checkout resumption. Check an ordinary Free household, and separately verify existing subscriptions with the original Apple, Play or Stripe provider. Exercise payer-only management, authorized restore, cancellation and departure or deletion with reconciliation. Confirm package and console products cannot start purchases for this release, including any public purchase surface outside the app. |
+| Receipts and push | Verify both receipt upload request shapes fail, private storage stays private, new picker/scan entry points are held and existing receipt preview/download/removal works for the owner. Inspect old installed builds for offline recognition. Verify push app/worker controls are off, no enabled native push project rows, dispatch/receipt schedules disabled and prior device revocation still works. Exercise a signed fresh install and an old binding. |
+| Mail and rights | Verify optional and welcome sends stay disabled in each release and restored configuration independently of necessary Auth, security and access mail. Exercise historical eligible signed-out opt-out and inbox withdrawal, including days 44, 45, 46, 59 and 60, replay, pruning and suppression after restore. Rehearse declaration withdrawal, a locked-out deletion request, access/correction/export, Family and non-user requests, and review of any residual provider or invite records. |
+| Public policy and disclosures | Verify Help, Privacy policy and Delete account before sign-in on signed apps and both origins. Verify the policy's effective date and change notices, working privacy and deletion intake, accurate descriptions of credentials and tracking, the sole public mailbox below, and a usable browser deletion flow without the app. Have the publisher reconcile Apple App Privacy, Play Data safety and financial declarations with actual data flows, packaged SDKs and each distributed track. |
+
+[Account eligibility](ACCOUNT_ELIGIBILITY.md) · [Bank transport](PLAID_TRANSPORT.md#bank-connections-during-the-market-review) · [Family retention](FAMILY_INVITATION_RETENTION.md) · [Receipt hold](RECEIPT_LAUNCH_PRIVACY.md) · [Native push hold](NATIVE_PUSH_LAUNCH_HOLD.md) · [Optional email withdrawal](OPTIONAL_EMAIL_WITHDRAWAL.md) · [Rights rehearsal](RIGHTS_OPERATIONS.md)
+
+Inspect the IPA's privacy manifests and required-reason API declarations
+and the signed Play install's merged permissions and packaged SDKs. Compare
+their behavior during fresh launch, existing sign-in and cleanup with the
+declared uses. Record the exact signed-device and hosted results, publisher
+and store enrollment decisions, and independent operator, processor and
+privacy/legal approval. Keep credentials, verification links and customer
+records out of the worksheet. [Local test record](PRODUCT_REVIEW.md#current-release-candidate)
 
 ## Verify the upload file
 
 The [mobile test record](IOS_ANDROID_PLAN.md#current-state) separates
-local email-link checks from store verification. Test a cold signup return,
-sign out from Profile, then test a warm password-reset return on each
-signed candidate. Confirm that returning to an earlier email link cannot
-replace a newer login. Record outcomes without email contents or codes.
+local email-link checks from store verification. With an existing synthetic
+account, check a cold return for an earlier permitted email confirmation
+without reopening signup. Sign out from Profile, then test a warm
+password-reset return. Confirm that an earlier email link cannot replace a
+newer login. Record outcomes without email contents or codes.
 
-On December 27, the [six EAS Production settings](IOS_ANDROID_PLAN.md#current-state)
-matched the approved project and public client configuration. The local
-store target check passed. Verify them again on the signed upload file.
+Verify the [EAS Production settings](IOS_ANDROID_PLAN.md#current-state)
+and public identity on the exact signed upload file. Check the public role
+mailbox independently in the signed build and console listing.
 
 Confirm the release owner's EAS project UUID and set `MINTEA_EAS_PROJECT_ID`
 in the shell that starts the EAS build and in its production environment.
@@ -241,17 +267,12 @@ to check duplicate review. Verify that a second preview alone leaves
 Activity unchanged. Also test a supported OFX, QFX, QBO or CAMT.053
 statement using a compatible account.
 
-Verify **Settings → Profile → Household plan** shows Mintea Free. The
-submission must work with new public Plaid enrollment, SimpleFIN setup,
-Connect purchases, in-app bureau reports, automated transfers and staffed
-bill intake disabled. Keep manual credit records and savings plans usable.
-Test the release backend and the exact signed build together.
-
-If a distributed track exposes existing read-only bank activity or recovery
-of a saved authorization, disclose it and supply a separate synthetic
-review fixture. Before starting any Link session, have a maintainer confirm
-the household is in Plaid Sandbox. Document new enrollment only if a later
-approved release offers it. Give reviewers specific access for that release.
+Verify **Settings → Profile → Household plan** shows Mintea Free.
+Use the [held release checklist](#verify-the-held-release) for the exact
+signed build and approved backend. If a distributed track exposes existing
+authorized bank history or checking the outcome of a saved attempt, disclose
+it and supply a separate synthetic review fixture. Do not start a live Link
+or Production repair for review.
 [Native sign-in guard](../apps/mintea/app/%28auth%29/sign-in.tsx) · [Apple login rules, §4.8](https://developer.apple.com/app-store/review/guidelines/#login-services) · [Plaid connection](../supabase/functions/plaid-link-token/index.ts) · [Statement import](../apps/mintea/app/import/index.tsx)
 
 In the dedicated review account, open **More → Credit center** on a phone or
@@ -343,25 +364,12 @@ declarations.
 
 ## Public URLs
 
-The production project serves `https://mintea-ai.app` and keeps the original
-Vercel host available for existing sign-in links. The domain passed HTTPS
-checks on December 25. The public site still served the previous client.
-The four listing pages and deletion review returned HTML. The listing
-pages lacked their canonical links and support contact. All 15 checks of the five account
-return destinations served HTML but failed the privacy header check,
-including the sample success and error variants. Test messages reached
-both named email addresses through forwarding. Verify outbound support
-replies from the business domain separately.
-On December 26 a signed-out Chrome check on both hosts opened the older
-home page at `/help`, `/privacy`, `/delete-account` and
-`/security/delete-account`. None of those four links was ready for
-review. In the local candidate, the three public guides opened separately
-and Privacy linked to the deletion guide. Validate the authenticated
-review and the full round trip on the deployed site before submission.
-On December 27, both hosts still served the previous HTML without the
-candidate's canonical links or publisher information. Domain verification
-in Play succeeded independently. Keep the store URLs in draft until the
-deployed pages pass their checks.
+The two configured production origins are `https://mintea-ai.app` and
+the original `https://mintea-seven.vercel.app` for older sign-in links.
+Earlier production checks served the previous Home screen at the Help,
+Privacy and deletion routes. The local candidate's distinct pages and
+successful domain verification do not establish hosted readiness. Keep the
+store URLs in draft until the approved deployment passes the checks below.
 
 Verify each candidate URL signed out after the [custom domain rollout](RELEASE.md#custom-public-domain)
 before using it in either console.
@@ -390,15 +398,18 @@ actual deployment.
 
 Set `EXPO_PUBLIC_MINTEA_PUBLISHER_NAME` and `EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL`
 in the production Vercel and EAS build environments. Use the organization's
-exact verified legal name as the publisher. Use a monitored role mailbox
-approved for public Mintea support, privacy and account deletion. Enter a
-plain email address without a display name, list of recipients or URL
-parameters.
+exact verified legal name as the publisher and
+`support@mintea-ai.app` as the sole public email for support, privacy,
+deletion and public developer-contact fields. Enter the address without a
+display name, list of recipients or URL parameters. Confirm the published
+value separately in both store listing previews, public web pages and app
+guides. Private review, organization verification and billing contacts
+use their designated private fields.
 
-When both values are valid, the app, web routes and static fallbacks show the
-publisher and the same email address. The link opens a blank message
-addressed to the mailbox. Missing or invalid configuration leaves the
-existing guides, recovery steps and public general-issues link available.
+With verified values, check that the app, web routes and static fallbacks
+show the same publisher and address and the link opens a blank message
+addressed to the mailbox. Missing or invalid configuration keeps these
+surfaces unready for store review.
 Before entering the store URLs, verify the signed-out pages with JavaScript
 enabled and disabled, check the native guides, and confirm the release owner
 receives and can respond to messages sent to the published address.
@@ -411,7 +422,7 @@ and confirm the response uses that role address for both From and Reply-To.
 - Set the OAuth consent screen app name to **Mintea** for Google and any
   enabled Apple sign-in flow. Preview the name presented on the actual release
   sign-in paths.
-- Verify [custom SMTP and all ten hosted templates](../README.md#transactional-email) before opening public sign-up. Keep click and open tracking off. Use controlled recipients outside the project team to check sign-up, password recovery, both email change confirmations, invitations and all six security notices. A test to a team member alone can pass on the restricted built-in sender.
+- Keep click and open tracking off. Verify [custom SMTP and the hosted templates](../README.md#transactional-email) for existing confirmations, password recovery, both email-change confirmations and security notices with controlled recipients outside the project team. Confirm necessary Family access safety notices. Test any future signup or new invitation email separately in an approved fixture while public registration and invitations stay closed.
 - Set the sender display name to **Mintea** for Supabase Auth SMTP, Resend
   product email (`EMAIL_FROM`), and support replies. Check the visible
   sender, reply address, and link destination in controlled messages before
@@ -496,7 +507,7 @@ fields. Review which organization details will be public before paying.
 | Field | Value to confirm |
 | --- | --- |
 | Work or account verification contact | Use the authorized representative's company-domain work email and a reachable work number where requested. These are for organization validation or account administration. |
-| Public support or developer contact | Use the approved Mintea support URL and a monitored publisher-controlled role mailbox. Confirm any public business phone or address the platform asks to display. Check the listing preview and test replies before publishing. |
+| Public support or developer contact | Use the approved Mintea Support URL and `support@mintea-ai.app`. Verify inbound delivery and branded replies and confirm any public business phone or address the platform displays. |
 | Private App Review contact and App access | Use the secure console fields for the review contact details it requests and the fictional review account credentials. Keep these details out of public listing text, repository drafts and QA artifacts. |
 | Apple Copyright | Confirm the person or organization that owns the exclusive app rights, the year the rights were obtained and the authority to publish under that copyright. Verify this separately from the seller name. |
 
@@ -504,14 +515,10 @@ fields. Review which organization details will be public before paying.
 
 ### Release checks
 
-On December 25 the production site returned HTML with HTTP 200 at
-`/`, `/help`, `/privacy`, `/delete-account` and `/security/delete-account`.
-The first four pages lacked their required canonical links and the
-configured support address in the HTML. Verify each public page with
-and without JavaScript. Verify the signed-out deletion review opens in
-the app shell before using these URLs in a listing. Incoming test mail
-reached both named aliases. Outbound replies from the support address
-still need verification.
+Record publisher approval and independently verify each [public URL](#public-urls),
+including the role contact with and without JavaScript and the actual browser
+deletion review. Complete the [held release checks](#verify-the-held-release)
+before preparing any public submission.
 
 - **Apple organization.** Confirm the eligible entity and authorized Account Holder, D-U-N-S record (with Apple's government exception), two-factor Apple Account, domain email, functional public website and authority to sign the agreement. Apple uses the verified legal entity name as the seller name. Its current standard membership is USD 99 per year or the regional equivalent. Review guidelines 5.1.1(ix) and 3.2.1(viii) on financial services and money-management submissions. Confirm any licensing or publisher obligations for Mintea's actual services with the publisher before claiming an exemption or submitting. [Apple organization enrollment](https://developer.apple.com/programs/enroll/) · [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/)
 - **Google organization.** Use the existing Organization account. Verify the linked organization payments profile against the same legal entity and business address in the D&B record. Keep **Mintea** as the app name and the accepted developer display name on the account. Check which organization details Play will display publicly. The 12 continuously opted-in testers for 14 days requirement is for new personal developer accounts covered by Google's testing rule. Complete the applicable verification and production-access requirements for the account actually used. [Account types](https://support.google.com/googleplay/android-developer/answer/13634885?hl=en) · [Console requirements](https://support.google.com/googleplay/android-developer/answer/10788890?hl=en) · [Personal account testing](https://support.google.com/googleplay/android-developer/answer/14151465?hl=en)

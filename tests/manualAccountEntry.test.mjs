@@ -14,6 +14,7 @@ import {
 } from '../packages/core/src/domain/connectionHealth.ts';
 import { formatExactMoney, formatMoney } from '../packages/core/src/domain/money.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
+import * as familyLaunchScope from '../apps/mintea/lib/familyLaunchScope.ts';
 import { bankConnectionsHref, createBankConnectionIntent } from '../apps/mintea/lib/bankConnectionNavigation.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as recordingOutcome from '../apps/mintea/lib/recordedActivityOutcome.ts';
@@ -123,7 +124,8 @@ function recoveryStorage() {
 }
 
 function accountEntry(platform, { transferSetup, recordActivity, activityReturn, invalidateQueries, verifyAfterReturn, destinationCurrency,
-  width = 1280, fontScale = 1, storage = recoveryStorage(), capture, previousRoute, fromStatement, verifiedAccountAdded, inlineSetup } = {}) {
+  width = 1280, fontScale = 1, storage = recoveryStorage(), capture, previousRoute, fromStatement, verifiedAccountAdded, inlineSetup,
+  familyScope = { familySharingOpen: true } } = {}) {
   const virtual = (type, props) => ({ type, props });
   const profile = { data: { id: 'viewer', household_id: 'home' }, isSuccess: true, isPaused: false };
   const defaultCurrency = { data: 'USD', isPaused: false };
@@ -281,6 +283,7 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
     },
     '../../lib/accountAccess': { verifiedOutcomeAccount },
     '../../lib/accountCreationRecovery': accountCreationRecovery,
+    '../../lib/familyLaunchScope': familyScope,
     '../../lib/useAccountSaveFocus': { useAccountSaveFocus: () => ({ request: noop }) },
     '../../lib/requestDeadline': { withRequestDeadline },
     '../../lib/sessionStorage': { sessionStorage: storage },
@@ -398,6 +401,20 @@ const createdAccount = {
   id: 'created', name: 'Checking', owner_user_id: 'viewer', household_id: 'home', type: 'depository',
   currency: 'USD', is_manual: true, is_asset: true, visibility: 'private', current_balance_cents: 0,
 };
+
+test('new manual accounts stay Private during the Family release hold', async () => {
+  const entry = accountEntry('web', { familyScope: familyLaunchScope });
+  const form = entry.render();
+  assert.equal(form('Only me'), undefined);
+  assert.equal(form('Family'), undefined);
+  form('Account name').onChangeText('Fictional checking');
+  form('Balance held (USD)').onChangeText('0');
+  entry.render()('Add account').onPress();
+  await entry.settle();
+  assert.equal(entry.rpcWrites.length, 1);
+  assert.equal(entry.rpcWrites[0].visibility, 'private');
+  assert.equal(entry.rpcWrites[0].expectedReaders, undefined);
+});
 
 test('compact first-account setup keeps its defaults visible and follows the expanded keyboard order', () => {
   for (const [platform, width, fontScale] of [['web', 320, 1], ['android', 390, 1.25], ['ios', 1024, 1.6]]) {
@@ -1672,7 +1689,8 @@ test('the reviewed card RPC transmits a separate nullable limit and a signed bal
 
 function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', siblings = [], familyVisibility,
   { focus, accountRead = {}, initialSnapshot = null, removeManual, balanceTransport = (commit) => commit(),
-    balanceDeadline = withRequestDeadline, refreshBarrier, canGoBack = false, readBalance, reportingDate, importAccess } = {}) {
+    balanceDeadline = withRequestDeadline, refreshBarrier, canGoBack = false, readBalance, reportingDate, importAccess,
+    familyScope = { familySharingOpen: true } } = {}) {
   let account = {
     id: 'card', household_id: 'home', owner_user_id: owner, visibility: 'family', name: 'Card', type: 'credit', currency: 'CAD',
     updated_at: 'revision', is_manual: true, is_asset: false, current_balance_cents: -1_100, limit_cents: 2_000,
@@ -1905,6 +1923,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
   if (familyVisibility) {
     const { AccountVisibilityReview } = load('components/family/FamilyVisibility.tsx', {
       ...modules,
+      '../../lib/familyLaunchScope': familyScope,
       '@mintea/core': { reportCurrencyCode: (currency) => currency, ...familyVisibility },
       '../SceneModal': hosts,
       '../DialogFocusReturn': hosts,
@@ -2761,7 +2780,7 @@ test('account privacy can be confirmed while other account controls remain locke
       writes.push(reviewed);
       return response.promise;
     },
-  });
+  }, { familyScope: familyLaunchScope });
   editor.render()('Review privacy').onPress();
   await editor.visibilityDone;
   editor.render();
@@ -2785,7 +2804,7 @@ test('account privacy can be confirmed while other account controls remain locke
   editor.render();
   find = editor.render();
   assert.equal(find('Confirm private access'), undefined);
-  assert.equal(find('Review sharing').disabled, false);
+  assert.equal(find('Review sharing'), undefined);
   assert.equal(find('Name').editable, true);
 });
 

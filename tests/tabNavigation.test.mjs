@@ -6,6 +6,7 @@ import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import * as familyLaunchScope from '../apps/mintea/lib/familyLaunchScope.ts';
 import { dismissalHarness } from './support/iosDismissal.mjs';
 
 import * as appDestinations from '../apps/mintea/lib/appDestinations.ts';
@@ -785,6 +786,7 @@ function browserTitles(loadFont = async () => {}, fonts, initialTitle = publicRe
     'expo-router': { useSegments: () => segments },
     '../lib/appDestinations': { destinations, workspacePages },
     '../lib/publicResources': publicResources,
+    '../lib/familyLaunchScope': familyLaunchScope,
     react: { useEffect(effect) { effect(); }, useRef: () => ref },
   }, document);
   return {
@@ -835,7 +837,7 @@ test('root title follows direct links and the active destination through nested 
   assert.equal(browser.open('account', 'history'), 'Balance history · Mintea');
   assert.equal(browser.open('holdings'), 'Investments · Mintea');
   assert.equal(browser.open('family'), 'Family · Mintea');
-  assert.equal(browser.open('family', 'accept'), 'Join a family · Mintea');
+  assert.equal(browser.open('family', 'accept'), 'Family invitations · Mintea');
   assert.equal(browser.open('(tabs)', 'accounts'), 'Accounts · Mintea');
   assert.equal(browser.open('account', '[id]'), 'Account details · Mintea');
   assert.equal(browser.open('(tabs)', 'accounts'), 'Accounts · Mintea');

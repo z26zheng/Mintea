@@ -383,7 +383,7 @@ test('Plan keeps bank transfers and contribution review distinct from the test-o
   const profile = { isSuccess: true, data: reader };
   plan.setParams({ section: 'goals', goalLocation: 'synced', task: 'automated-savings' });
   const sandbox = plan.render(profile);
-  assert.match(sandbox, /Test savings transfers.*enrolled test workspaces.*Dwolla Sandbox.*No real funds move/);
+  assert.match(sandbox, /Test savings transfers.*Review existing test schedules.*New Dwolla Sandbox transfers are paused.*simulator uses fictional funds/);
   plan.limitControls.get('Plan recurring savings').onPress();
   assert.deepEqual(plan.paramChanges.at(-1), { task: 'recurring-contributions' });
   const ordinary = plan.render(profile);

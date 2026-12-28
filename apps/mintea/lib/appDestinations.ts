@@ -45,7 +45,7 @@ export const more = { route: 'more', label: 'More', icon: 'ellipsis-horizontal',
 const investments = { route: 'holdings', label: 'Investments', short: 'Portfolio', modal: '/holdings', icon: 'trending-up-outline',
   selectedIcon: 'trending-up', detail: 'Positions, returns and cost basis' } as const;
 const family = { route: 'family', label: 'Family', modal: '/family', icon: 'people-outline',
-  selectedIcon: 'people', detail: 'Members and account sharing' } as const;
+  selectedIcon: 'people', detail: 'Review members and account access' } as const;
 
 // Keep a single URL for each of these destinations. They have a workspace
 // sidebar on larger browsers and present as sheets on native.

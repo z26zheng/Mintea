@@ -9,6 +9,7 @@ import {
 
 import { SceneModal } from '../SceneModal';
 import { useTheme } from '../../lib/theme';
+import { familySharingOpen } from '../../lib/familyLaunchScope';
 import { DialogFocusReturn } from '../DialogFocusReturn';
 import { Badge, Button, Card, ErrorNotice, IconBadge, Money } from '../ui';
 
@@ -22,6 +23,10 @@ function visibilityLabel(value: AccountVisibility) {
 
 function otherMembersLabel(count: number) {
   return count === 1 ? '1 other family member' : `${count.toLocaleString()} other family members`;
+}
+
+function canChangeVisibility(next: AccountVisibility) {
+  return familySharingOpen || next === 'private';
 }
 
 function VisibilityReview({ review, confirming, checking, cancel, confirm }: {
@@ -120,7 +125,10 @@ function useVisibilityReview(
   const preview = useMutation({
     meta: { shareChanges: false },
     mutationFn: (choices: FamilyVisibilityChoice[]) => previewFamilyVisibility(client, householdId, choices),
-    onSuccess: setReview,
+    onSuccess: (next) => {
+      if (next.accounts.every((row) => canChangeVisibility(row.nextVisibility))) setReview(next);
+      else onFailure?.(new Error('New Family sharing is paused.'));
+    },
     onError: onFailure,
     onSettled: () => { inFlight.current = false; },
   });
@@ -147,7 +155,7 @@ function useVisibilityReview(
   }
 
   function openReview(choices: FamilyVisibilityChoice[]) {
-    if (busy || inFlight.current || !choices.length) return;
+    if (busy || inFlight.current || !choices.length || choices.some(({ visibility }) => !canChangeVisibility(visibility))) return;
     inFlight.current = true;
     reset();
     preview.mutate(choices);
@@ -157,7 +165,7 @@ function useVisibilityReview(
     preview, busy, error, openReview, reset, working: working || review !== null,
     modal: review ? <VisibilityReview review={review} confirming={apply.isPending} checking={checking}
       cancel={() => setReview(null)} confirm={() => {
-        if (working || checking || inFlight.current) return;
+        if (working || checking || inFlight.current || review.accounts.some((row) => !canChangeVisibility(row.nextVisibility))) return;
         inFlight.current = true;
         apply.mutate(review);
       }} /> : null,
@@ -181,6 +189,7 @@ export function AccountVisibilityReview({ client, account, expectedVersion, disa
   }, [onBusy, working]);
   const { colors } = useTheme();
   const next: AccountVisibility = account.visibility === 'family' ? 'private' : 'family';
+  if (!canChangeVisibility(next)) return <Badge label="Private" tone="neutral" />;
   return (
     <View className="max-w-[49%] items-end">
       <Pressable accessibilityRole="button" accessibilityLabel={next === 'family' ? 'Review sharing' : 'Review privacy'}
@@ -216,7 +225,7 @@ export function FamilyVisibility({ client, accounts, householdId, readerId, chec
   const familyAccounts = owned.filter((row) => row.visibility === 'family');
   const changes = owned.flatMap((account) => {
     const visibility = draft[account.id];
-    return visibility && visibility !== account.visibility ? [{ accountId: account.id, visibility }] : [];
+    return visibility && visibility !== account.visibility && canChangeVisibility(visibility) ? [{ accountId: account.id, visibility }] : [];
   });
   const { preview, busy, error, openReview, reset, modal } = useVisibilityReview(client, householdId, checking, (updated) => {
     setDraft({});
@@ -224,6 +233,7 @@ export function FamilyVisibility({ client, accounts, householdId, readerId, chec
   });
 
   function reviewAll(list: AccountRow[], visibility: AccountVisibility) {
+    if (!canChangeVisibility(visibility)) return;
     const choices = list.map(({ id }) => ({ accountId: id, visibility }));
     setDraft(Object.fromEntries(choices.map((choice) => [choice.accountId, choice.visibility])));
     setNotice(null);
@@ -236,7 +246,10 @@ export function FamilyVisibility({ client, accounts, householdId, readerId, chec
         <IconBadge name="lock-closed-outline" size={42} />
         <View className="min-w-0 flex-1">
           <Text ref={visibilityHeading} tabIndex={-1} accessibilityRole="header" aria-level={3} className={title}>Accounts you own</Text>
-          <Text className={detail}>Private accounts stay with you. Select accounts to review changes before applying them.</Text>
+          <Text className={detail}>{familySharingOpen
+            ? 'Private accounts stay with you. Select accounts to review changes before applying them.'
+            : familyAccounts.length ? 'New Family sharing is paused. Select a shared account to review making it Private.'
+              : 'New Family sharing is paused.'}</Text>
         </View>
       </View>
       {onReviewSeparation ? <Button label="Separation review" variant="ghost" disabled={checking} onPress={onReviewSeparation} className="self-start" /> : null}
@@ -250,7 +263,7 @@ export function FamilyVisibility({ client, accounts, householdId, readerId, chec
       ) : (
         <>
           <View className="flex-row flex-wrap gap-2">
-            {privateAccounts.length > 1 ? <Button label="Review sharing private accounts" variant="secondary" disabled={busy} className="max-w-full"
+            {familySharingOpen && privateAccounts.length > 1 ? <Button label="Review sharing private accounts" variant="secondary" disabled={busy} className="max-w-full"
               onPress={() => reviewAll(privateAccounts, 'family')} /> : null}
             {familyAccounts.length > 1 ? <Button label="Review making shared accounts private" variant="ghost" disabled={busy} className="max-w-full"
               onPress={() => reviewAll(familyAccounts, 'private')} /> : null}
@@ -259,8 +272,23 @@ export function FamilyVisibility({ client, accounts, householdId, readerId, chec
             {owned.map((row) => {
               const next: AccountVisibility = row.visibility === 'private' ? 'family' : 'private';
               const selected = draft[row.id] === next;
+              const mayChange = canChangeVisibility(next);
               const balance = accountDisplayBalance(row);
               const currency = reportCurrencyCode(row.currency);
+              const rowClass = 'min-h-14 flex-row flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border px-3 py-2.5';
+              const contents = <>
+                {mayChange ? <View aria-hidden className={`h-5 w-5 items-center justify-center rounded border ${selected ? 'border-mint-700 bg-mint-700 dark:border-mint-500 dark:bg-mint-700' : 'border-ink-400 dark:border-ink-600'}`}>
+                  {selected ? <Ionicons name="checkmark" color="white" size={14} /> : null}
+                </View> : null}
+                <View className="min-w-[105px] flex-1">
+                  <Text className={smallTitle}>{row.name}</Text>
+                  <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">{row.subtype || row.type}{row.mask ? ` · •••• ${row.mask}` : ''}{row.is_hidden ? ' · Hidden in Accounts' : ''}</Text>
+                </View>
+                {currency && Number.isSafeInteger(balance.cents) ? <Money cents={balance.cents} currency={currency} size="sm" /> : null}
+                <Badge label={selected ? `${visibilityLabel(row.visibility)} → ${visibilityLabel(next)}` : visibilityLabel(row.visibility)}
+                  tone={selected || row.visibility === 'family' ? 'accent' : 'neutral'} />
+              </>;
+              if (!mayChange) return <View key={row.id} className={`${rowClass} border-transparent`}>{contents}</View>;
               return (
                 <Pressable key={row.id} accessibilityRole="checkbox" accessibilityState={{ checked: selected, disabled: busy }} aria-checked={selected}
                   accessibilityLabel={`${row.name}, ${visibilityLabel(row.visibility)}. Select to ${next === 'family' ? 'share' : 'make private'}.`}
@@ -269,27 +297,18 @@ export function FamilyVisibility({ client, accounts, householdId, readerId, chec
                     reset();
                     setDraft((previous) => ({ ...previous, [row.id]: selected ? row.visibility : next }));
                   }}
-                  className={`min-h-14 flex-row flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border px-3 py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${selected
+                  className={`${rowClass} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${selected
                     ? 'border-mint-400 bg-mint-50 dark:border-mint-700 dark:bg-mint-950' : 'border-transparent hover:bg-ink-50 dark:hover:bg-ink-800'}`}>
-                  <View aria-hidden className={`h-5 w-5 items-center justify-center rounded border ${selected ? 'border-mint-700 bg-mint-700 dark:border-mint-500 dark:bg-mint-700' : 'border-ink-400 dark:border-ink-600'}`}>
-                    {selected ? <Ionicons name="checkmark" color="white" size={14} /> : null}
-                  </View>
-                  <View className="min-w-[105px] flex-1">
-                    <Text className={smallTitle}>{row.name}</Text>
-                    <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">{row.subtype || row.type}{row.mask ? ` · •••• ${row.mask}` : ''}{row.is_hidden ? ' · Hidden in Accounts' : ''}</Text>
-                  </View>
-                  {currency && Number.isSafeInteger(balance.cents) ? <Money cents={balance.cents} currency={currency} size="sm" /> : null}
-                  <Badge label={selected ? `${visibilityLabel(row.visibility)} → ${visibilityLabel(next)}` : visibilityLabel(row.visibility)}
-                    tone={selected || row.visibility === 'family' ? 'accent' : 'neutral'} />
+                  {contents}
                 </Pressable>
               );
             })}
           </View>
-          <View className="flex-row flex-wrap items-center gap-2">
+          {familySharingOpen || familyAccounts.length > 0 ? <View className="flex-row flex-wrap items-center gap-2">
             <Button label={changes.length ? `Review ${changes.length} ${changes.length === 1 ? 'change' : 'changes'}` : 'Review changes'}
               disabled={busy || !changes.length} loading={preview.isPending} onPress={() => { setNotice(null); openReview(changes); }} />
             {changes.length ? <Button label="Clear selection" variant="ghost" disabled={busy} onPress={() => { setDraft({}); reset(); }} /> : null}
-          </View>
+          </View> : null}
         </>
       )}
       {reviewVisible && modal ? <><DialogFocusReturn fallback={visibilityHeading} />{modal}</> : null}

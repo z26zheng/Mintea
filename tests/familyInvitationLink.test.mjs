@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { setImmediate as settle } from 'node:timers/promises';
 import test from 'node:test';
 import ts from 'typescript';
+import * as familyLaunchScope from '../apps/mintea/lib/familyLaunchScope.ts';
 
 import * as authFlow from '../apps/mintea/lib/authFlow.ts';
 import { legacyMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
@@ -109,13 +110,14 @@ test('loopback browser invitations require isolated Auth or an exact preview set
   assert.equal(authFlow.readFamilyInvitationInput(link, { previewOrigin: localBrowser }), token);
 });
 
-function familyOwnerEditor() {
+function familyOwnerEditor(familyScope = { familyInvitationsOpen: true }) {
   const exports = {};
   const nodes = (tree) => Array.isArray(tree) ? tree.flatMap(nodes) : tree?.props ? [tree, ...nodes(tree.props.children)] : [];
   const node = (type, props) => ({ type, props });
   const slots = [];
   const opened = [];
   const requests = [];
+  const revocations = [];
   const roleChanges = [];
   const refreshes = [];
   let cursor = 0;
@@ -148,6 +150,7 @@ function familyOwnerEditor() {
         requests.push({ ...reply, email });
         return reply.promise;
       },
+      revokeFamilyInvitation: async (_client, id) => { revocations.push(id); return true; },
       updateReviewedFamilyMemberRole: async (_client, review) => { roleChanges.push(review); },
     },
     '@tanstack/react-query': {
@@ -161,12 +164,13 @@ function familyOwnerEditor() {
       return { client: {}, sessionScope, isCurrentSession: () => captured === sessionScope };
     } },
     '../../lib/authFlow': authFlow,
+    '../../lib/familyLaunchScope': familyScope,
     './useFamilyReveal': { useFamilyReveal: () => ({ reveal() {}, rowRef() {} }) },
     '../ui': { Button: 'Button', Card: 'Card', Field: 'Field' },
   };
   new Function('require', 'exports', 'process', outputText)((id) => modules[id] ?? {}, exports, { env: {} });
   return {
-    opened, requests, roleChanges, refreshes, workspace,
+    opened, requests, revocations, roleChanges, refreshes, workspace,
     switchSession() { sessionScope = {}; },
     render(section = 'invitations') {
       cursor = 0;
@@ -178,6 +182,23 @@ function familyOwnerEditor() {
     },
   };
 }
+
+test('the released invitation panel keeps existing revocation without accepting a new address or generating a link', async () => {
+  const editor = familyOwnerEditor(familyLaunchScope);
+  const invitation = { id: 'pending', email: 'existing@example.test', expires_at: '2099-12-01T00:00:00Z', household_id: 'home' };
+  editor.workspace.invitations = [invitation];
+  const view = editor.render();
+  assert.match(view.copy, /New invitations are paused/);
+  assert.equal(view.control('Field', 'Email address'), undefined);
+  assert.equal(view.control('Button', 'Create invitation'), undefined);
+  assert.equal(view.control('Pressable', `Replace invitation for ${invitation.email}`), undefined);
+  view.control('Pressable', `Revoke invitation for ${invitation.email}`).onPress();
+  editor.render().control('Button', 'Revoke invitation').onPress();
+  await settle();
+  assert.deepEqual(editor.revocations, ['pending']);
+  assert.deepEqual(editor.requests, []);
+  assert.deepEqual(editor.opened, []);
+});
 
 test('owners send their own invitation draft and a previous login cannot reveal its private link', async () => {
   for (const switched of [false, true]) {

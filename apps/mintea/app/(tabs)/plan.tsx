@@ -405,7 +405,7 @@ function Plan({ calendar }: { calendar: Calendar }) {
                     <Text ref={savingsGuideHeading} nativeID="automated-savings" tabIndex={-1} accessibilityRole="header" aria-level={2}
                       className="text-base font-semibold text-ink-950 dark:text-ink-50">Test savings transfers</Text>
                     <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
-                      Transfer schedules appear on eligible goals in enrolled test workspaces. They use the simulator or Dwolla Sandbox. No real funds move.
+                      Review existing test schedules here. New Dwolla Sandbox transfers are paused. The simulator uses fictional funds in enrolled local test workspaces.
                     </Text>
                     <Button label="Plan recurring savings" variant="secondary" onPress={() => router.setParams({ task: 'recurring-contributions' })} />
                   </Card>

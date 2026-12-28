@@ -4,6 +4,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { destinations, workspacePages } from '../lib/appDestinations';
 import { landingSiteTitle, publicResources } from '../lib/publicResources';
+import { familyInvitationsOpen } from '../lib/familyLaunchScope';
 
 const titles = new Map<string, string>([
   ...destinations.map(({ route, label }): [string, string] => [`(tabs)/${route}`, label]),
@@ -33,7 +34,7 @@ const titles = new Map<string, string>([
   ['categories', 'Categories'],
   ['tags', 'Tags'],
   ['rules', 'Transaction rules'],
-  ['family/accept', 'Join a family'],
+  ['family/accept', familyInvitationsOpen ? 'Join a family' : 'Family invitations'],
   ['import', 'Import transactions'],
   ['export', 'Export data'],
   ['export/archive', 'Data archive'],
