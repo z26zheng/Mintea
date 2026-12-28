@@ -17,9 +17,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261228071000` and the exact build
-revision on the schema and Edge Functions. A clean database has 321 migration
-records. A project with the [Family preview](#family-preview-history) has 324.
+The current candidate requires contract `20261228072000` and the exact build
+revision on the schema and Edge Functions. A clean database has 322 migration
+records. A project with the [Family preview](#family-preview-history) has 325.
 
 Track [each integration's production approval](PRODUCTION_INTEGRATIONS.md)
 separately from the release revision. A deployed worker can be disabled,
@@ -1092,7 +1092,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    all 20 Edge preflights. The push scheduler and email feedback handler
    return the release header on an empty response without reading credentials,
    processing an event or sending anything. Each result must equal
-   `20261228071000@<full commit SHA>` for the exact build.
+   `20261228072000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait

@@ -28,6 +28,23 @@ test('a healthy, freshly synced connection is quiet', () => {
   assert.equal(health.action, null);
 });
 
+test('a partial bank withdrawal preserves history and distinguishes paused and expired permissions', () => {
+  const partial = item({ error_code: 'BANK_ACCESS_CHANGED' });
+  const pending = item({ status: 'error', error_code: 'BANK_PERMISSION_REVIEW' });
+  const owner = assessConnection(partial, NOW);
+  assert.equal(owner.label, 'Bank access changed');
+  assert.equal(owner.action, 'reconnect');
+  assert.match(owner.detail, /Some accounts or balances/);
+  assert.match(owner.detail, /Saved history/);
+  assert.equal(assessConnection(pending, NOW).label, 'Bank updates paused');
+  for (const state of [partial, pending]) {
+    const family = assessConnection(state, NOW, false);
+    assert.equal(family.action, null);
+    assert.doesNotMatch(family.detail, /review access|saved history|reconnect/i);
+    assert.equal(assessConnection({ ...state, consent_expires_at: NOW.toISOString() }, NOW).label, 'Access expired');
+  }
+});
+
 test('translates a Plaid error code into something actionable', () => {
   const health = assessConnection(
     item({ status: 'login_required', error_code: 'ITEM_LOGIN_REQUIRED' }),

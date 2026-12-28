@@ -1,6 +1,7 @@
 import { connectBalance, type BalanceReceipt } from './action.ts';
 import { handler, HttpError } from '../_shared/http.ts';
-import { plaid } from '../_shared/plaid.ts';
+import { plaid, type PlaidAccount } from '../_shared/plaid.ts';
+import { plaidAccountOptions, plaidPermissionDispatch, scopedPlaidAccounts } from '../_shared/plaidAutomation.ts';
 import { requireCaller, requireCallerSession } from '../_shared/supabase.ts';
 
 Deno.serve(handler(async (req) => {
@@ -13,8 +14,15 @@ Deno.serve(handler(async (req) => {
       if (error || !data) throw new HttpError(503, 'Could not verify the current balance request.');
       return data;
     },
-    load: (accessToken, dispatchBefore) => plaid(
-      '/accounts/balance/get', { access_token: accessToken }, 'production', undefined, dispatchBefore,
-    ),
+    load: async (accessToken, dispatchBefore, itemId, leaseId) => {
+      const dispatch = await plaidPermissionDispatch(caller.admin, {
+        id: itemId, householdId: caller.householdId, plaidEnvironment: 'production',
+      }, { kind: 'current', leaseId });
+      const { accounts } = await plaid<{ accounts: PlaidAccount[] }>(
+        '/accounts/balance/get', { access_token: accessToken, ...plaidAccountOptions(dispatch) },
+        'production', dispatch.signal, dispatchBefore,
+      );
+      return { accounts: scopedPlaidAccounts(accounts, dispatch) };
+    },
   });
 }));

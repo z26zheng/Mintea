@@ -22,7 +22,7 @@ export async function claimManualRefresh(
   itemId: string,
   reconnect: boolean,
   signal: AbortSignal,
-): Promise<{ finish: (succeeded: boolean) => Promise<void> } | { deferral: RefreshDeferral } | null> {
+): Promise<{ leaseId: string; finish: (succeeded: boolean) => Promise<void> } | { deferral: RefreshDeferral } | null> {
   if (signal.aborted) return null;
   const leaseId = crypto.randomUUID();
   const settle = (succeeded: boolean) => finish(caller, itemId, leaseId, succeeded);
@@ -33,7 +33,7 @@ export async function claimManualRefresh(
       p_lease_id: leaseId, p_reconnect: reconnect,
     }).abortSignal(deadline).single<{ outcome: string; retry_after_seconds: number | null }>();
     if (!deadline.aborted && !error && claim) {
-      if (claim.outcome === 'granted' && claim.retry_after_seconds === null) return { finish: settle };
+      if (claim.outcome === 'granted' && claim.retry_after_seconds === null) return { leaseId, finish: settle };
       if (claim.outcome === 'unavailable' && claim.retry_after_seconds === null) return null;
       const reason = claim.outcome;
       const seconds = claim.retry_after_seconds;

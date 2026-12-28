@@ -24,10 +24,11 @@ const providerAccounts = [
   providerAccount('not-in-mintea', 10),
 ];
 
-function fixture({ applied = true, expected = 2, updated = 1, realtime = true, claim = true, retry = false, productionClaim,
+function fixture({ applied = true, expected = 2, updated = 1, realtime = true, claim = true, retry = false, productionClaim, onDispatch,
   observation = startedAt }:
   { applied?: boolean; expected?: number | null; updated?: number; realtime?: boolean; claim?: boolean; retry?: boolean;
-    productionClaim?: (signal: AbortSignal | null | undefined) => Response | Promise<Response>; observation?: string } = {}) {
+    productionClaim?: (signal: AbortSignal | null | undefined) => Response | Promise<Response>;
+    observation?: string; onDispatch?: () => void } = {}) {
   const calls: string[] = [];
   const writes: Record<string, unknown>[] = [];
   const healthWrites: Record<string, unknown>[] = [];
@@ -49,7 +50,12 @@ function fixture({ applied = true, expected = 2, updated = 1, realtime = true, c
       assert.equal(init?.method, 'POST');
       assert.equal(body.p_item_id, item.id);
       assert.equal(body.p_household_id, item.householdId);
-      if (path === 'read_plaid_automation_budget_v1') return Promise.resolve(Response.json(null));
+      if (path === 'read_plaid_permission_dispatch') {
+        assert.equal(body.p_kind, 'balance');
+        assert.equal(body.p_observation_at, observation);
+        onDispatch?.();
+        return Promise.resolve(Response.json({ budget_ms: null, revision: null, account_ids: null }));
+      }
       if (path === 'claim_plaid_production_balance' && productionClaim) {
         assert.deepEqual(Object.keys(body).sort(), ['p_household_id', 'p_item_id']);
         return Promise.resolve(productionClaim(init?.signal));
@@ -109,7 +115,7 @@ Deno.test('real-time refresh uses the write receipt for partial, empty, and comp
         accountsUpdated: updated, refreshed: applied, skipped: false,
         missingObservation: missing, partialObservation: partial,
       });
-      assert.deepEqual(calls, ['begin_plaid_balance_observation', 'apply_plaid_realtime_balance_observation']);
+      assert.deepEqual(calls, ['begin_plaid_balance_observation', 'read_plaid_permission_dispatch', 'apply_plaid_realtime_balance_observation']);
       assert.deepEqual(writes[0]?.p_accounts, providerAccounts.map(({ account_id, balances }) => ({
         plaid_account_id: account_id, currency: balances.iso_currency_code,
         current_cents: balances.current === null ? null : balances.current * 100,
@@ -140,6 +146,7 @@ Deno.test('a transient write failure replays the original paid observation witho
   assert.equal(providerCalls, 1);
   assert.deepEqual(calls, [
     'begin_plaid_balance_observation',
+    'read_plaid_permission_dispatch',
     'apply_plaid_realtime_balance_observation',
     'apply_plaid_realtime_balance_observation',
   ]);
@@ -152,7 +159,7 @@ Deno.test('cached webhook refresh keeps the original balance RPC and free provid
     assert.equal(await syncCachedBalances(admin, item, now), 1);
   });
   assert.equal(providerCalls, 1);
-  assert.deepEqual(calls, ['begin_plaid_balance_observation', 'apply_plaid_balance_observation']);
+  assert.deepEqual(calls, ['begin_plaid_balance_observation', 'read_plaid_permission_dispatch', 'apply_plaid_balance_observation']);
 });
 
 Deno.test('production uses cached balances when a paid reservation is denied, invalid, expired or unavailable', async () => {
@@ -169,7 +176,7 @@ Deno.test('production uses cached balances when a paid reservation is denied, in
         accountsUpdated: 1, refreshed: false, skipped: false, cachedOnly: true,
       });
       assert.deepEqual(calls, ['claim_plaid_production_balance', 'begin_plaid_balance_observation',
-        'read_plaid_automation_budget_v1', 'apply_plaid_balance_observation']);
+        'read_plaid_permission_dispatch', 'apply_plaid_balance_observation']);
     }
   }, 'production');
   assert.equal(providerCalls, outcomes.length);
@@ -229,7 +236,7 @@ Deno.test('a timed-out reservation cannot dispatch even when a late reply grants
       assert.equal(readCount, lateReply ? 0 : 1);
       assert.equal(writes.length, lateReply ? 0 : 1);
       assert.deepEqual(calls, ['claim_plaid_production_balance', 'begin_plaid_balance_observation',
-        ...(lateReply ? [] : ['read_plaid_automation_budget_v1', 'apply_plaid_balance_observation'])]);
+        ...(lateReply ? [] : ['read_plaid_permission_dispatch', 'apply_plaid_balance_observation'])]);
     }
   } finally {
     AbortSignal.timeout = originalTimeout;
@@ -253,9 +260,32 @@ Deno.test('cached fallback propagates health outcomes with one guarded write and
     }, 'production', () => Response.json({ error_code: code }, { status }));
     assert.equal(requestCount, 1);
     assert.deepEqual(calls, ['claim_plaid_production_balance', 'begin_plaid_balance_observation',
-      'read_plaid_automation_budget_v1', ...(update ? ['plaid_items'] : [])]);
+      'read_plaid_permission_dispatch', ...(update ? ['plaid_items'] : [])]);
     assert.deepEqual(healthWrites, update ? [{ ...update, balance_health_started_at: null }] : []);
     assert.deepEqual(writes, []);
+  }
+});
+
+Deno.test('a permission read cannot extend a paid reservation past the provider dispatch deadline', async () => {
+  const original = Object.getOwnPropertyDescriptor(performance, 'now');
+  const start = Date.now();
+  const observation = new Date(start).toISOString();
+  const expires = new Date(start + 30_000).toISOString();
+  let elapsed = 0;
+  try {
+    Object.defineProperty(performance, 'now', { configurable: true, value: () => elapsed });
+    const { admin, calls, writes } = fixture({ observation, onDispatch: () => { elapsed = 30_000; },
+      productionClaim: () => Response.json({ started_at: observation, expires_at: expires, cached_only: false }) });
+    const providerCalls = await providerResponse('/accounts/balance/get', async () => {
+      await assert.rejects(refreshRealtimeBalancesIfDue(admin, { ...item, plaidEnvironment: 'production' }, now),
+        /request window closed before dispatch/);
+    }, 'production');
+    assert.equal(providerCalls, 0);
+    assert.deepEqual(calls, ['claim_plaid_production_balance', 'read_plaid_permission_dispatch']);
+    assert.deepEqual(writes, []);
+  } finally {
+    if (original) Object.defineProperty(performance, 'now', original);
+    else Reflect.deleteProperty(performance, 'now');
   }
 });
 
@@ -269,7 +299,7 @@ Deno.test('a production reservation authorizes one Plaid call even when the bala
     assert.equal((await refreshRealtimeBalancesIfDue(admin, { ...item, plaidEnvironment: 'production' }, now)).refreshed, true);
   }, 'production');
   assert.equal(providerCalls, 1);
-  assert.deepEqual(calls, ['claim_plaid_production_balance', 'apply_plaid_realtime_balance_observation', 'apply_plaid_realtime_balance_observation']);
+  assert.deepEqual(calls, ['claim_plaid_production_balance', 'read_plaid_permission_dispatch', 'apply_plaid_realtime_balance_observation', 'apply_plaid_realtime_balance_observation']);
   assert.deepEqual(writes[0], writes[1]);
 });
 
@@ -284,6 +314,6 @@ Deno.test('an unapplied Production response reports an incomplete refresh withou
       (error) => syncFailureInfo(error).stage === 'balance-commit');
   }, 'production');
   assert.equal(providerCalls, 1);
-  assert.deepEqual(calls, ['claim_plaid_production_balance', 'apply_plaid_realtime_balance_observation']);
+  assert.deepEqual(calls, ['claim_plaid_production_balance', 'read_plaid_permission_dispatch', 'apply_plaid_realtime_balance_observation']);
   assert.deepEqual(healthWrites, []);
 });

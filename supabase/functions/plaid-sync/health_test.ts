@@ -76,6 +76,9 @@ Deno.test('mandatory setup preserves real provider health against the exact pend
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     global: { fetch(input, init) {
       const url = new URL(String(input));
+      if (url.pathname === '/rest/v1/rpc/read_plaid_permission_dispatch') {
+        return Promise.resolve(Response.json({ budget_ms: null, revision: null, account_ids: null }));
+      }
       assert.equal(url.pathname, '/rest/v1/plaid_items');
       if (init?.method === 'GET') return Promise.resolve(Response.json([{
         setup_pending: true, institution_name: null, status: currentStatus, error_code: currentCode, updated_at: revision,
@@ -128,6 +131,9 @@ Deno.test('setup sends the pre-request revision with microsecond precision and s
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     global: { fetch(input, init) {
       const url = new URL(String(input));
+      if (url.pathname === '/rest/v1/rpc/read_plaid_permission_dispatch') {
+        return Promise.resolve(Response.json({ budget_ms: null, revision: null, account_ids: null }));
+      }
       requests.push(url.pathname);
       if (init?.method === 'GET') {
         assert.equal(url.pathname, '/rest/v1/plaid_items');
@@ -148,6 +154,9 @@ Deno.test('setup sends the pre-request revision with microsecond precision and s
     Deno.env.get = () => 'synthetic';
     globalThis.fetch = (input) => {
       const url = new URL(String(input));
+      if (url.pathname === '/rest/v1/rpc/read_plaid_permission_dispatch') {
+        return Promise.resolve(Response.json({ budget_ms: null, revision: null, account_ids: null }));
+      }
       assert.equal(url.origin, 'https://sandbox.plaid.com');
       requests.push(url.pathname);
       return Promise.resolve(Response.json({ accounts: [{ account_id: 'cash', name: 'Cash', type: 'depository',
@@ -177,6 +186,9 @@ Deno.test('account discovery cannot turn a cached balance denial into a transact
         auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
         global: { fetch(input, init) {
           const url = new URL(String(input));
+          if (url.pathname === '/rest/v1/rpc/read_plaid_permission_dispatch') {
+            return Promise.resolve(Response.json({ budget_ms: null, revision: null, account_ids: null }));
+          }
           assert.ok(['/rest/v1/plaid_items', '/rest/v1/accounts', '/rest/v1/categories'].includes(url.pathname));
           if (init?.method === 'GET') return Promise.resolve(Response.json(url.pathname.endsWith('plaid_items')
             ? [{ updated_at: startedAt, transactions_cursor: cursor,
@@ -235,6 +247,9 @@ for (const [scenario, realtime, status, code, health] of [
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
       global: { fetch(input, init) {
         const url = new URL(String(input));
+        if (url.pathname === '/rest/v1/rpc/read_plaid_permission_dispatch') {
+          return Promise.resolve(Response.json({ budget_ms: null, revision: null, account_ids: null }));
+        }
         requests.push({ url, method: init?.method, body: JSON.parse(String(init?.body)) });
         return Promise.resolve(url.pathname.endsWith('/begin_plaid_balance_observation')
           ? Response.json(startedAt) : init?.method === 'PATCH' ? Response.json({ id: item.id }) : new Response(null, { status: 204 }));

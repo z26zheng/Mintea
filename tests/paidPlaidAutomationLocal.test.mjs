@@ -219,8 +219,14 @@ test('paid Plaid automation commits stop on consent expiry, paid expiry, and ver
     assert.equal((await current(pendingSetup)).setup_pending, true);
 
     for (const item of [await scope(readers.outsider), await scope(readers.newcomer, true)]) {
-      await consent(item, -60);
       assert.equal(data(await rpc('read_plaid_automation_budget_v1', item)), null);
+      await consent(item, -60);
+      assert.equal(data(await rpc('read_plaid_automation_budget_v1', item)), 0);
+      paused(await sync(item, null, 'must-not-apply'));
+      assert.equal((await current(item)).initial_history_complete, false);
+      await consent(item, 60);
+      const restored = data(await rpc('read_plaid_automation_budget_v1', item));
+      assert.ok(restored > 0 && restored <= 60_000);
       assert.equal(data(await sync(item, null, 'available')).applied, true);
       assert.equal((await current(item)).initial_history_complete, true);
     }

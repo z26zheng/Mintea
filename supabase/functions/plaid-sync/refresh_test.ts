@@ -32,6 +32,9 @@ async function refreshFixture(body: unknown, {
   const originalFetch = globalThis.fetch;
   const originalEnv = Deno.env.get;
   const providerPaths: string[] = [];
+  const providerItem = { item_id: 'provider-item', error: null, consent_expiration_time: null };
+  const reviewId = crypto.randomUUID();
+  let reviewed = false;
   let budgetChecks = 0;
   const balanceCalls: Array<[string, boolean | undefined]> = [];
   const claimsRequested: Array<{ p_item_id: string; p_owner_id: string; p_household_id: string; p_lease_id: string;
@@ -60,7 +63,7 @@ async function refreshFixture(body: unknown, {
           init?.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
         });
         if (path === '/item/get') {
-          return Promise.resolve(Response.json({ item: { item_id: 'provider-item', error: null } }));
+          return Promise.resolve(Response.json({ item: providerItem }));
         }
         if (path === '/transactions/sync') {
           if (transactionError) return Promise.resolve(Response.json({ error_code: transactionError }, { status: 400 }));
@@ -74,7 +77,7 @@ async function refreshFixture(body: unknown, {
         }
         const accounts = path === '/accounts/get' && !cachedReceipt.accounts_updated ? [] : [{ account_id: 'checking',
           balances: { current: 1.23, available: null, limit: null, iso_currency_code: 'USD' } }];
-        return Promise.resolve(Response.json({ accounts }));
+        return Promise.resolve(Response.json({ accounts, item: providerItem }));
       }
 
       if (path === '/auth/v1/user') return Promise.resolve(Response.json({ id: owner }));
@@ -87,11 +90,29 @@ async function refreshFixture(body: unknown, {
       const rpc = path.split('/').at(-1)!;
       switch (rpc) {
         case 'financial_mfa_authorized_for_session': return Promise.resolve(Response.json(true));
-        case 'read_plaid_automation_budget_v1': {
-          assert.deepEqual(JSON.parse(String(init?.body)), {
-            p_item_id: claimsRequested.at(-1)?.p_item_id, p_household_id: household,
-          });
-          return Promise.resolve(Response.json(automationBudgets[budgetChecks++] ?? automationBudget));
+        case 'begin_plaid_permission_review': {
+          const args = JSON.parse(String(init?.body));
+          assert.equal(args.p_owner_id, owner);
+          assert.equal(args.p_expected_updated_at, observedAt);
+          assert.equal(args.p_lease_id, claimsRequested.at(-1)?.p_lease_id);
+          return Promise.resolve(Response.json({ review_id: reviewId, access_token: 'synthetic', consent_expires_at: null }));
+        }
+        case 'finish_plaid_permission_review': {
+          const args = JSON.parse(String(init?.body));
+          assert.equal(args.p_review_id, reviewId);
+          if (args.p_outcome === 'deferred') return Promise.resolve(Response.json('deferred'));
+          assert.deepEqual(args.p_account_ids, ['checking']);
+          reviewed = true;
+          return Promise.resolve(Response.json('active'));
+        }
+        case 'read_plaid_permission_dispatch': {
+          const args = JSON.parse(String(init?.body));
+          assert.equal(args.p_item_id, claimsRequested.at(-1)?.p_item_id);
+          assert.equal(args.p_household_id, household);
+          return Promise.resolve(Response.json({
+            budget_ms: automationBudgets[budgetChecks++] ?? automationBudget,
+            revision: args.p_kind === 'review' || reviewed ? reviewId : null, account_ids: reviewed ? ['checking'] : null,
+          }));
         }
         case 'claim_manual_plaid_refresh': {
           claimsRequested.push(JSON.parse(String(init?.body)));
@@ -100,7 +121,7 @@ async function refreshFixture(body: unknown, {
         case 'finish_manual_plaid_refresh':
           finishes.push(JSON.parse(String(init?.body)));
           return Promise.resolve(Response.json(true));
-        case 'apply_reviewed_plaid_transaction_sync_with_history':
+        case 'apply_scoped_plaid_transaction_sync':
           if (transactionCommitError) return Promise.resolve(Response.json({ code: 'MPC01', message: 'Paused' }, { status: 400 }));
           return Promise.resolve(Response.json({ applied: true, added: 0, modified: 0, removed: 0, accounts_imported: 0 }));
         case 'claim_plaid_production_balance':
@@ -183,7 +204,7 @@ Deno.test('reconnect verifies consent and syncs without a live balance even with
   for (const environment of ['production', 'sandbox']) {
     for (const options of [{}, { transactionsOnly: false }, { transactionsOnly: true }]) {
       const { result, providerPaths, balanceCalls } = await refreshFixture({ itemId, afterReconnect: true, ...options }, { environment });
-      assert.deepEqual(providerPaths, ['/item/get', '/transactions/sync']);
+      assert.deepEqual(providerPaths, ['/item/get', '/accounts/get', '/transactions/sync']);
       assert.deepEqual(balanceCalls, []);
       assert.equal(result.reconnectVerified, true);
       assert.equal(result.transactionsSynced, 1);
@@ -193,7 +214,7 @@ Deno.test('reconnect verifies consent and syncs without a live balance even with
   }
 });
 
-Deno.test('paused paid coverage stops refresh while verified repair can still restore consent', async () => {
+Deno.test('paused paid coverage permits Item verification but waits for account evidence before completing repair', async () => {
   const paused = await refreshFixture({ itemId }, { automationBudget: 0 });
   assert.deepEqual(paused.providerPaths, []);
   assert.deepEqual(paused.balanceCalls, []);
@@ -203,7 +224,7 @@ Deno.test('paused paid coverage stops refresh while verified repair can still re
 
   const repaired = await refreshFixture({ itemId, afterReconnect: true }, { automationBudget: 0 });
   assert.deepEqual(repaired.providerPaths, ['/item/get']);
-  assert.equal(repaired.result.reconnectVerified, true);
+  assert.equal(repaired.result.reconnectVerified, false);
   assert.equal(repaired.result.pausedConnections, 1);
 
   const active = await refreshFixture({ itemId, transactionsOnly: true }, { automationBudget: 15_000 });

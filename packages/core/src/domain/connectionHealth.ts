@@ -146,6 +146,14 @@ export function assessConnection(
       action: null,
     };
   }
+  if (item.error_code === 'BANK_PERMISSION_REVIEW' && !consentExpired) {
+    return {
+      severity: 'critical',
+      label: 'Bank updates paused',
+      detail: 'Mintea couldn’t confirm which accounts your bank can share. Reconnect to review access. Your saved history is still here.',
+      action: 'reconnect',
+    };
+  }
   if (isUnsupportedBankConnection(item)) {
     return {
       severity: 'critical',
@@ -158,7 +166,7 @@ export function assessConnection(
   const balanceRefreshUnsupported = isBalanceRefreshUnsupported(item);
   const setupPending = isPlaidSetupPending(item);
   // The pending status can outlast the bank's known consent deadline.
-  if (item.status !== 'good' && !balanceRefreshUnsupported && !setupPending &&
+  if (item.status !== 'good' && !balanceRefreshUnsupported && !setupPending && item.error_code !== 'BANK_PERMISSION_REVIEW' &&
       !(pendingExpiration && consentExpired)) {
     const copy =
       (item.error_code ? ERROR_COPY[item.error_code] : undefined) ??
@@ -222,6 +230,16 @@ export function assessConnection(
     };
   }
 
+  if (item.error_code === 'BANK_ACCESS_CHANGED') {
+    return canManage ? {
+      severity: 'warning',
+      label: 'Bank access changed',
+      detail: 'Some accounts or balances have stopped updating. Saved history is still here. Reconnect to review access.',
+      action: 'reconnect',
+    } : {
+      severity: 'warning', label: 'Needs attention', detail: 'Some updates from this bank may be incomplete.', action: null,
+    };
+  }
   const age = item.last_synced_at ? daysBetween(new Date(item.last_synced_at), now) : null;
   if (age !== null && age >= STALE_AFTER_DAYS) {
     return {

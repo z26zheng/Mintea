@@ -15,7 +15,9 @@ import {
   type PlaidAccount,
   type TransactionsSyncResponse,
 } from './plaid.ts';
-import { plaidAutomationDispatchSignal, PlaidAutomationPaused } from './plaidAutomation.ts';
+import {
+  plaidAccountOptions, PlaidAutomationPaused, type PlaidDispatch, plaidPermissionDispatch, scopedPlaidAccounts,
+} from './plaidAutomation.ts';
 import { collectPlaidTransactionDelta } from './plaidTransactionDelta.ts';
 import { plaidTransactionCurrency } from './plaidTransactionCurrency.ts';
 import { isPermanentPlaidCoverageError } from './plaidConsent.ts';
@@ -101,16 +103,23 @@ export async function syncTransactions(
   }
   const startedAt = new Date().toISOString();
   try {
+    let revision: string | null | undefined;
     const delta = await collectPlaidTransactionDelta(
-      async (cursor) => plaid<TransactionsSyncResponse>(
-        '/transactions/sync',
-        {
+      async (cursor) => {
+        const dispatch = await plaidPermissionDispatch(admin, item, { kind: 'transactions' }, signal);
+        if (revision !== undefined && dispatch.revision !== revision) throw new PlaidAutomationPaused();
+        revision = dispatch.revision;
+        const page = await plaid<TransactionsSyncResponse>('/transactions/sync', {
           access_token: item.accessToken,
           ...(cursor ? { cursor } : {}),
           count: PAGE_SIZE,
-        },
-        item.plaidEnvironment, await plaidAutomationDispatchSignal(admin, item, signal),
-      ),
+        }, item.plaidEnvironment, dispatch.signal);
+        // This cursor is Item-wide. Retain the provider's cursor but discard
+        // withdrawn changes before discovery, currency checks or categorization.
+        // ID-only removals are resolved against the ledger under the Item lock.
+        return { ...page, added: scopedPlaidAccounts(page.added, dispatch),
+          modified: scopedPlaidAccounts(page.modified, dispatch) };
+      },
       item.cursor,
       (error) => error instanceof PlaidApiError && error.code === 'TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION',
     );
@@ -165,7 +174,9 @@ export async function syncTransactions(
         // Plaid's billable real-time Balance endpoint.
         let available: PlaidAccount[];
         try {
-          available = await loadBalancesFromPlaid(item, '/accounts/get', await plaidAutomationDispatchSignal(admin, item, signal));
+          const dispatch = await plaidPermissionDispatch(admin, item, { kind: 'setup' }, signal);
+          if (dispatch.revision !== revision) throw new PlaidAutomationPaused();
+          available = await loadBalancesFromPlaid(item, '/accounts/get', dispatch);
         } catch (failure) {
           if (!(failure instanceof PlaidApiError) || !isPermanentPlaidCoverageError(failure.code)) throw failure;
           // /transactions/sync succeeded. A rejection during discovery
@@ -217,7 +228,8 @@ export async function syncTransactions(
       };
     });
 
-    const { data, error } = await admin.rpc('apply_reviewed_plaid_transaction_sync_with_history', {
+    const { data, error } = await admin.rpc('apply_scoped_plaid_transaction_sync', {
+      p_permission_revision: revision,
       p_item_id: item.id,
       p_household_id: item.householdId,
       p_start_cursor: item.cursor,
@@ -292,7 +304,8 @@ async function observeCachedBalances(
   const startedAt = await beginBalanceObservation(admin, item, false);
   if (!startedAt) return null;
   try {
-    const accounts = await loadBalancesFromPlaid(item, '/accounts/get', await plaidAutomationDispatchSignal(admin, item, signal));
+    const dispatch = await plaidPermissionDispatch(admin, item, { kind: 'balance', observedAt: startedAt }, signal);
+    const accounts = await loadBalancesFromPlaid(item, '/accounts/get', dispatch);
     return await persistBalances(admin, item, accounts, startedAt, includeCoverage ? 'cached-coverage' : 'cached');
   } catch (error) {
     const saved = await recordItemError(admin, item, error, { startedAt, balance: 'cached' });
@@ -333,20 +346,23 @@ export async function refreshRealtimeBalancesIfDue(
   }
 
   let startedAt: string | null;
+  let dispatchBefore: number | undefined;
   if (item.plaidEnvironment === 'production') {
     const claim = await claimProductionBalance(admin, item);
     if (claim.cachedOnly) {
-      const accountsUpdated = await syncCachedBalances(admin, item, now);
+      const accountsUpdated = await syncCachedBalances(admin, item, now, signal);
       return { accountsUpdated, refreshed: false, skipped: false, cachedOnly: true };
     }
     startedAt = claim.startedAt;
+    dispatchBefore = claim.dispatchBefore;
   } else {
     startedAt = await beginBalanceObservation(admin, item, true);
   }
   if (!startedAt) return { accountsUpdated: 0, refreshed: false, skipped: true };
 
   try {
-    const accounts = await loadBalancesFromPlaid(item, '/accounts/balance/get', signal);
+    const dispatch = await plaidPermissionDispatch(admin, item, { kind: 'balance', observedAt: startedAt }, signal);
+    const accounts = await loadBalancesFromPlaid(item, '/accounts/balance/get', dispatch, dispatchBefore);
     const result = await persistBalances(admin, item, accounts, startedAt, 'realtime');
     if (item.plaidEnvironment === 'production' && !result.applied) {
       throw new BalanceSyncError('balance-commit');
@@ -378,6 +394,7 @@ export async function refreshRealtimeBalancesIfDue(
 export const balanceRefreshCooldownSeconds = BALANCE_REFRESH_COOLDOWN_SECONDS;
 
 async function claimProductionBalance(admin: SupabaseClient, item: BalanceItem) {
+  const requestedAt = performance.now();
   const signal = AbortSignal.timeout(PRODUCTION_BALANCE_CLAIM_TIMEOUT_MS);
   const { data, error } = await admin.rpc('claim_plaid_production_balance', {
     p_item_id: item.id, p_household_id: item.householdId,
@@ -388,9 +405,14 @@ async function claimProductionBalance(admin: SupabaseClient, item: BalanceItem) 
   if (!signal.aborted && !error && data?.cached_only === false) {
     const { started_at, expires_at } = data;
     if (started_at === null && expires_at === null) return { startedAt: null, cachedOnly: false };
-    if (typeof started_at === 'string' && typeof expires_at === 'string' &&
-        Date.parse(started_at) < Date.parse(expires_at) && Date.now() < Date.parse(expires_at)) {
-      return { startedAt: started_at, cachedOnly: false };
+    if (typeof started_at === 'string' && typeof expires_at === 'string') {
+      // A second permission read can outlast the paid reservation. Carry
+      // its original upper bound through to the transport's dispatch check.
+      const lifetime = Date.parse(expires_at) - Date.parse(started_at);
+      const dispatchBefore = Math.min(requestedAt + lifetime, performance.now() + Date.parse(expires_at) - Date.now());
+      if (lifetime > 0 && lifetime <= 30_000 && performance.now() < dispatchBefore) {
+        return { startedAt: started_at, cachedOnly: false, dispatchBefore };
+      }
     }
   }
   return { startedAt: null, cachedOnly: true };
@@ -407,15 +429,16 @@ async function beginBalanceObservation(admin: SupabaseClient, item: BalanceItem,
 async function loadBalancesFromPlaid(
   item: { accessToken: string; plaidEnvironment: PlaidEnvironment },
   endpoint: '/accounts/get' | '/accounts/balance/get',
-  signal?: AbortSignal,
+  dispatch: PlaidDispatch,
+  dispatchBefore?: number,
 ): Promise<PlaidAccount[]> {
   const { accounts } = await plaid<{ accounts: PlaidAccount[] }>(
     endpoint,
-    { access_token: item.accessToken },
-    item.plaidEnvironment, signal,
+    { access_token: item.accessToken, ...plaidAccountOptions(dispatch) },
+    item.plaidEnvironment, dispatch.signal, dispatchBefore,
   );
 
-  return accounts;
+  return scopedPlaidAccounts(accounts, dispatch);
 }
 
 function observedCents(amount: number | null | undefined): number | null {

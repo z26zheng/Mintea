@@ -150,6 +150,8 @@ const accessGroupingRelease = '20261228068000';
 const accessGroupingMigration = 'supabase/migrations/20261228068000_coalesce_unsent_family_notices.sql';
 const coordinationRelease = '20261228071000';
 const coordinationMigration = 'supabase/migrations/20261228071000_coordinate_alert_delivery.sql';
+const permissionRelease = '20261228072000';
+const permissionMigration = 'supabase/migrations/20261228072000_reconcile_plaid_permissions.sql';
 const pushTapRpc = 'public.open_native_push_delivery(uuid,uuid)';
 const quietRelease = '20261228070000';
 const quietMigration = 'supabase/migrations/20261228070000_set_alert_quiet_hours.sql';
@@ -1275,7 +1277,8 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         receiptBudgetRelease, adjacentCsvRelease, connectSeatsRelease, csvOverrideRelease, linkPreviewRelease, incompleteCoverageRelease,
         csvPostingLockRelease, privatePlaidItemsRelease, manualRefreshRelease, connectBillingRelease, connectBalanceRelease,
         initialHistoryRelease, closureRelease, retirementRelease, automationRelease, creditConsentRelease, storeRetirementsRelease,
-        mailRelease, deletionReceiptRelease, familyVisibilityRelease, familyRoleRelease, accessNoticeRelease, accessGroupingRelease, quietRelease, coordinationRelease]) {
+        mailRelease, deletionReceiptRelease, familyVisibilityRelease, familyRoleRelease, accessNoticeRelease, accessGroupingRelease,
+        quietRelease, coordinationRelease, permissionRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1905,7 +1908,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= coordinationRelease ? coordinationRelease
+        const expected = step >= permissionRelease ? permissionRelease
+          : step >= coordinationRelease ? coordinationRelease
           : step >= quietRelease ? quietRelease
           : step >= accessGroupingRelease ? accessGroupingRelease
           : step >= accessNoticeRelease ? accessNoticeRelease
@@ -2161,6 +2165,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [accessNoticeRelease, accessGroupingMigration, familyRoleRelease],
           [accessGroupingRelease, quietMigration, accessNoticeRelease],
           [quietRelease, coordinationMigration, accessGroupingRelease],
+          [coordinationRelease, permissionMigration, quietRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -2506,6 +2511,16 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     }
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${automationRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${permissionRelease}'`,
+      'grant select (account_ids) on mintea_plaid_permissions.scopes to service_role',
+      'alter table mintea_plaid_permissions.scopes disable row level security',
+      'alter table mintea_plaid_permissions.scopes drop constraint scopes_item_id_fkey',
+      'alter table public.plaid_items disable trigger plaid_full_withdrawal',
+      'grant execute on function public.begin_plaid_permission_review(uuid,uuid,text,text,text,text,uuid,timestamptz,uuid) to authenticated',
+      'revoke execute on function public.finish_plaid_permission_review(uuid,uuid,uuid,text,timestamptz,text[],boolean,boolean) from service_role',
+      'alter function public.read_plaid_permission_dispatch(uuid,uuid,text,uuid,timestamptz,timestamptz) security invoker',
+      'grant execute on function mintea_plaid_permissions.authorized(public.plaid_items,text,text) to service_role',
+      'alter function public.apply_scoped_plaid_transaction_sync(uuid,uuid,text,text,timestamptz,jsonb,jsonb,text[],boolean,uuid) stable',
       'alter table mintea_billing.policy disable trigger connect_automation_lock_billing_opt_in',
       'grant execute on function mintea_connect.apply_plaid_balance_observation(uuid,uuid,timestamptz,boolean,jsonb) to authenticated',
     ]) {

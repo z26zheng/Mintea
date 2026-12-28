@@ -1,3 +1,5 @@
+import { plaidPermissionGuard, privacyDigest } from './privacy-guards.mjs';
+
 const receiptMigration = '20261225084000_record_plaid_balance_refresh_coverage.sql';
 const coverageMigration = '20261225134000_retain_plaid_balance_coverage_loss.sql';
 const costRelease = '20261227070000';
@@ -124,6 +126,7 @@ function verifyFunctions(functions, migrationDigest) {
     if (schema === 'public' && guardedWriters.has(name)) {
       digest = `case when ${automationApplied} then '${migrationDigest(automationMigration, name)}' else ${digest} end`;
     }
+    digest = privacyDigest(migrationDigest, schema, name, digest);
     return `('${signature}', ${names}, ${types}::regtype[], ${modes}::pg_catalog."char"[],
         '${returnType}'::regtype, ${returnsTable}, ${digest}, ${access === 'reader'}, ${access === 'worker'})`;
   }).join(',\n      ');
@@ -165,6 +168,7 @@ function verifyFunctions(functions, migrationDigest) {
 export function balanceCoverageGuard(migrationDigest) {
   return `
   exists (select 1 from supabase_migrations.schema_migrations where version = '20261225084000')
+  and ${plaidPermissionGuard(migrationDigest)}
   and exists (select 1 from supabase_migrations.schema_migrations where version = '20261225134000')
   and (split_part(public.mintea_release_version(), '@', 1) < '${costRelease}' or ${costApplied})
   and (split_part(public.mintea_release_version(), '@', 1) < '${cachedCoverageRelease}' or ${cachedCoverageApplied})

@@ -1,5 +1,8 @@
 # Plaid transport checks
 
+See [Bank permission changes](PLAID_PERMISSIONS.md) for signed account
+withdrawals, renewed consent, scoped refresh and owner repairs.
+
 The Edge worker chooses the Plaid host from the household or stored Item
 environment. It sends credentials only to approved Plaid API routes and rejects
 redirects. The transport allows 256 KiB of request JSON, 8 MiB of successful

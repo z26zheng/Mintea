@@ -1,5 +1,5 @@
 import { isAssetAccount, mapAccountType, plaid, PlaidApiError, preparePlaidRequest, toCents, type InstitutionResponse, type PlaidAccount } from './plaid.ts';
-import { plaidAutomationDispatchSignal, PlaidAutomationPaused } from './plaidAutomation.ts';
+import { plaidAccountOptions, PlaidAutomationPaused, plaidPermissionDispatch, scopedPlaidAccounts } from './plaidAutomation.ts';
 import type { PlaidEnvironment } from './plaidEnvironment.ts';
 import { HttpError } from './http.ts';
 import type { SupabaseClient } from './supabase.ts';
@@ -39,15 +39,17 @@ export async function finishPlaidSetup(
   if (current.setup_pending) {
     const readMetadata = async <T>(path: string, body: Record<string, unknown>) => {
       const request = preparePlaidRequest<T>(path, body, item.plaidEnvironment, { timeoutMs: 7_000 });
-      return request(await plaidAutomationDispatchSignal(admin, item, signal));
+      return request((await plaidPermissionDispatch(admin, item, { kind: 'setup' }, signal)).signal);
     };
     const startedAt = new Date().toISOString();
     let accounts: PlaidAccount[];
     try {
-      ({ accounts } = await plaid<{ accounts: PlaidAccount[] }>(
-        '/accounts/get', { access_token: item.accessToken }, item.plaidEnvironment,
-        await plaidAutomationDispatchSignal(admin, item, signal),
-      ));
+      const dispatch = await plaidPermissionDispatch(admin, item, { kind: 'setup' }, signal);
+      const snapshot = await plaid<{ accounts: PlaidAccount[] }>(
+        '/accounts/get', { access_token: item.accessToken, ...plaidAccountOptions(dispatch) }, item.plaidEnvironment,
+        dispatch.signal,
+      );
+      accounts = scopedPlaidAccounts(snapshot.accounts, dispatch);
     } catch (failure) {
       if (failure instanceof PlaidApiError) {
         const eligible = (current.status === 'good' && current.error_code === null) ||
