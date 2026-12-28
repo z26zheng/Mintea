@@ -19,6 +19,7 @@ import {
   upcomingBillReminderEvents,
   type AlertPreference,
   type AlertPreferenceKind,
+  type AlertQuietHoursSnapshot,
   type InAppNotification,
   type StoredNotification,
 } from '../domain/notifications';
@@ -105,8 +106,32 @@ export async function fetchStoredNotifications(
 
 export async function fetchAlertPreferences(client: MinteaClient, userId: string, signal?: RequestSignal): Promise<AlertPreference[]> {
   const request = client.from('notification_preferences')
-    .select('notification_kind,in_app_enabled,email_enabled').eq('user_id', userId);
+    .select('notification_kind,in_app_enabled,email_enabled,quiet_hours_start,quiet_hours_end,timezone').eq('user_id', userId);
   return unwrap(await (signal ? request.abortSignal(signal) : request));
+}
+
+export type AlertQuietHoursUpdate = {
+  userId: string;
+  householdId: string;
+  timeZone: string;
+  expected: AlertQuietHoursSnapshot;
+} & ({ start: string; end: string } | { start: null; end: null });
+
+export async function setAlertQuietHours(
+  client: MinteaClient,
+  { userId, householdId, timeZone, start, end, expected }: AlertQuietHoursUpdate,
+  signal?: RequestSignal,
+): Promise<void> {
+  const request = client.rpc('set_alert_quiet_hours', {
+    p_user_id: userId,
+    p_household_id: householdId,
+    p_timezone: timeZone,
+    p_start: start,
+    p_end: end,
+    p_expected: expected,
+  });
+  const { error } = await (signal ? request.abortSignal(signal) : request);
+  if (error) throw new Error('Could not save quiet hours.');
 }
 
 export async function setAlertPreference(

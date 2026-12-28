@@ -1646,6 +1646,17 @@ export type Database = {
         Args: { p_in_app_enabled: boolean | null; p_email_enabled: boolean | null };
         Returns: undefined;
       };
+      set_alert_quiet_hours: {
+        Args: {
+          p_user_id: string;
+          p_household_id: string;
+          p_timezone: string;
+          p_start: string | null;
+          p_end: string | null;
+          p_expected: Json;
+        };
+        Returns: undefined;
+      };
       refresh_my_weekly_review_notification: {
         Args: Record<string, never>;
         Returns: undefined;

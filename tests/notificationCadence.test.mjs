@@ -37,6 +37,45 @@ const unsubscribe = async (db, token) =>
   (await rows(db, 'select public.unsubscribe_notification_email($1) as ok', [token]))[0].ok;
 const stop = (db, token) => asWorker(db, () => unsubscribe(db, token));
 
+test('quiet hours require a current login and preserve an earlier unsubscribe even when a draft was already open', () =>
+  scenario(async db => {
+    const session = randomUUID();
+    const setLogin = (id, aal = 'aal1') => db.query("select set_config('request.jwt.claims', $1, false)",
+      [JSON.stringify({ session_id: id, aal })]);
+    const save = (start, end, expected = {}) => asUser(db, owner, () => db.query(
+      "select public.set_alert_quiet_hours($1, $2, 'Etc/GMT+12', $3, $4, $5::jsonb)",
+      [owner, home, start, end, JSON.stringify(expected)]));
+    await setLogin(session);
+    await assert.rejects(save('22:00', '07:00'), { code: '42501' });
+    await db.query("insert into auth.sessions (id, user_id, aal) values ($1,$2,'aal1')", [session, owner]);
+    await db.query("update auth.users set banned_until = now() + interval '1 hour' where id = $1", [owner]);
+    await assert.rejects(save('22:00', '07:00'), { code: '42501' });
+    await db.query('update auth.users set banned_until = null, deleted_at = now() where id = $1', [owner]);
+    await assert.rejects(save('22:00', '07:00'), { code: '42501' });
+    await db.query('update auth.users set deleted_at = null where id = $1', [owner]);
+    await db.query("insert into auth.mfa_factors (user_id, status) values ($1,'verified')", [owner]);
+    await assert.rejects(save('22:00', '07:00'), { code: '42501' });
+    assert.deepEqual(await rows(db, 'select * from public.notification_preferences'), []);
+    await setLogin(session, 'aal2');
+    await db.query("update auth.sessions set aal = 'aal2' where id = $1", [session]);
+    await optIn(db);
+    assert.equal(await reserve(db, await prepare(db), digest(1)), 'ready');
+    assert.equal(await stop(db, digest(1)), true);
+    // A stale preference view must not re-enable any email while saving a schedule.
+    await save('22:00', '07:00');
+    const settings = () => rows(db, `select distinct email_enabled, email_consent_id, quiet_hours_start,
+      quiet_hours_end, timezone from public.notification_preferences where user_id = $1`, [owner]);
+    const saved = [{ email_enabled: false, email_consent_id: null, quiet_hours_start: '22:00:00',
+      quiet_hours_end: '07:00:00', timezone: 'Etc/GMT+12' }];
+    assert.deepEqual(await settings(), saved);
+    await assert.rejects(save(null, null), { code: '40001' });
+    const expected = Object.fromEntries(['budget','connection-health','family-membership','weekly-review']
+      .map(kind => [kind, ['22:00:00','07:00:00','Etc/GMT+12']]));
+    await db.query('delete from auth.sessions where id = $1', [session]);
+    await assert.rejects(save(null, null, expected), { code: '42501' });
+    assert.deepEqual(await settings(), saved);
+  }));
+
 test('the mail health report detects rolling breaches without exporting readers, links or errors', () =>
   scenario(async db => {
     const sql = readFileSync(new URL('../scripts/notification-email-health.sql', import.meta.url), 'utf8');

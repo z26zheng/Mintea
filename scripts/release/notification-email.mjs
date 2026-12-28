@@ -3,6 +3,9 @@
 const release = '20261228063000';
 const migration = `${release}_limit_optional_notification_email.sql`;
 const applied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${release}')`;
+const quietRelease = '20261228070000';
+const quietMigration = quietRelease + '_set_alert_quiet_hours.sql';
+const quietApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${quietRelease}')`;
 const oldStatus = '20261221011500_recheck_notification_dispatch.sql';
 const oldCancel = '20261221001600_private_alert_controls.sql';
 const weekly = '20261221012100_private_weekly_review_reminders.sql';
@@ -42,6 +45,27 @@ export function notificationEmailGuard(migrationDigest) {
   ).join(',\n        ');
   return `
     (split_part(public.mintea_release_version(), '@', 1) < '${release}' or ${applied})
+    and (split_part(public.mintea_release_version(), '@', 1) < '${quietRelease}' or ${quietApplied})
+    and (not ${quietApplied} or (${applied} and exists (
+      select 1 from pg_catalog.pg_proc p join pg_catalog.pg_language lang on lang.oid = p.prolang
+      where p.oid = to_regprocedure('public.set_alert_quiet_hours(uuid,uuid,text,text,text,jsonb)')
+        and p.prokind = 'f' and lang.lanname = 'plpgsql' and p.provolatile = 'v' and p.prosecdef
+        and p.proowner = (select relowner from pg_catalog.pg_class where oid = to_regclass('mintea_mail.handoffs'))
+        and p.proargnames = array['p_user_id','p_household_id','p_timezone','p_start','p_end','p_expected']
+        and p.prorettype = 'void'::regtype and not p.proretset and not p.proisstrict and not p.proleakproof
+        and p.proargmodes is null and p.proallargtypes is null and p.pronargdefaults = 0 and p.provariadic = 0
+        and p.proparallel = 'u' and p.proconfig = array['search_path=""']
+        and encode(sha256(convert_to(replace(p.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') =
+          '${migrationDigest(quietMigration, 'set_alert_quiet_hours')}'
+        and has_function_privilege('authenticated', p.oid, 'EXECUTE')
+        and not has_function_privilege('anon', p.oid, 'EXECUTE')
+        and not has_function_privilege('service_role', p.oid, 'EXECUTE')
+        and not exists (select 1 from pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) acl
+          where acl.grantee <> p.proowner and acl.privilege_type = 'EXECUTE'
+            and (acl.is_grantable or acl.grantee <> 'authenticated'::regrole::oid))
+        and not exists (select 1 from pg_catalog.pg_proc other
+          where other.pronamespace = p.pronamespace and other.proname = p.proname and other.oid <> p.oid)
+    )))
     and (not ${applied} or (
       exists (
         select 1 from pg_catalog.pg_class t

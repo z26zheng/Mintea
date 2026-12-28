@@ -148,6 +148,9 @@ const accessNoticeRelease = '20261228067000';
 const accessNoticeMigration = 'supabase/migrations/20261228067000_confirm_family_access_changes.sql';
 const accessGroupingRelease = '20261228068000';
 const accessGroupingMigration = 'supabase/migrations/20261228068000_coalesce_unsent_family_notices.sql';
+const quietRelease = '20261228070000';
+const quietMigration = 'supabase/migrations/20261228070000_set_alert_quiet_hours.sql';
+const quietRpc = 'public.set_alert_quiet_hours(uuid,uuid,text,text,text,jsonb)';
 const familyRoleRelease = '20261228066000';
 const familyRoleMigration = 'supabase/migrations/20261228066000_review_family_member_role_changes.sql';
 const familyVisibilityRelease = '20261228065000';
@@ -1269,7 +1272,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         receiptBudgetRelease, adjacentCsvRelease, connectSeatsRelease, csvOverrideRelease, linkPreviewRelease, incompleteCoverageRelease,
         csvPostingLockRelease, privatePlaidItemsRelease, manualRefreshRelease, connectBillingRelease, connectBalanceRelease,
         initialHistoryRelease, closureRelease, retirementRelease, automationRelease, creditConsentRelease, storeRetirementsRelease,
-        mailRelease, deletionReceiptRelease, familyVisibilityRelease, familyRoleRelease, accessNoticeRelease, accessGroupingRelease]) {
+        mailRelease, deletionReceiptRelease, familyVisibilityRelease, familyRoleRelease, accessNoticeRelease, accessGroupingRelease, quietRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1899,7 +1902,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= accessGroupingRelease ? accessGroupingRelease
+        const expected = step >= quietRelease ? quietRelease
+          : step >= accessGroupingRelease ? accessGroupingRelease
           : step >= accessNoticeRelease ? accessNoticeRelease
           : step >= familyRoleRelease ? familyRoleRelease
           : step >= familyVisibilityRelease ? familyVisibilityRelease
@@ -2151,6 +2155,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [familyVisibilityRelease, familyRoleMigration, deletionReceiptRelease],
           [familyRoleRelease, accessNoticeMigration, familyVisibilityRelease],
           [accessNoticeRelease, accessGroupingMigration, familyRoleRelease],
+          [accessGroupingRelease, quietMigration, accessNoticeRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -2185,7 +2190,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.equal(previous.receipt_upload_guard, step >= receiptUploadRelease);
           if (step >= automationRelease) assert.equal(previous.credit_review_guard, true);
           if (step >= creditConsentRelease) assert.equal(previous.connect_billing_guard, true);
-          if (step === storeRetirementsRelease) assert.equal(previous.notification_email_guard, true);
+          if (step >= storeRetirementsRelease) assert.equal(previous.notification_email_guard, true);
           if (step >= familyRoleRelease) assert.equal(previous.access_notice_guard, true);
           if (step >= familyVisibilityRelease) assert.equal(previous.family_role_guard, true);
           if (step >= deletionReceiptRelease) assert.equal(previous.family_visibility_guard, true);
@@ -2632,6 +2637,16 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     }
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${mailRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${quietRelease}'`,
+      `grant execute on function ${quietRpc} to anon`,
+      `grant execute on function ${quietRpc} to service_role`,
+      `revoke execute on function ${quietRpc} from authenticated`,
+      `alter function ${quietRpc} strict`,
+      `alter function ${quietRpc} security invoker`,
+      "create function public.set_alert_quiet_hours(text) returns void language plpgsql as $$ begin return; end; $$",
+      `create or replace function public.set_alert_quiet_hours(
+        p_user_id uuid,p_household_id uuid,p_timezone text,p_start text,p_end text,p_expected jsonb
+      ) returns void language plpgsql security definer set search_path = '' as $$ begin return; end; $$`,
       'grant usage on schema mintea_mail to anon',
       'grant select (token_digest) on mintea_mail.handoffs to service_role',
       'alter table public.notification_preferences disable trigger notification_preferences_assign_consent',

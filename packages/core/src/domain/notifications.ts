@@ -19,7 +19,78 @@ export type NotificationKind =
   | 'large-transaction';
 
 export type AlertPreferenceKind = Exclude<NotificationKind, CurrentAccountAlert['kind'] | 'family-access'>;
-export type AlertPreference = Pick<NotificationPreferenceRow, 'notification_kind' | 'in_app_enabled' | 'email_enabled'>;
+export type AlertPreference = Pick<NotificationPreferenceRow,
+  'notification_kind' | 'in_app_enabled' | 'email_enabled' | 'quiet_hours_start' | 'quiet_hours_end' | 'timezone'>;
+
+export const OPTIONAL_ALERT_EMAIL_KINDS = ['connection-health', 'budget', 'family-membership', 'weekly-review'] as const;
+export type OptionalAlertEmailKind = typeof OPTIONAL_ALERT_EMAIL_KINDS[number];
+export type AlertQuietHoursSnapshot = Partial<Record<OptionalAlertEmailKind,
+  [start: string | null, end: string | null, timeZone: string]>>;
+
+/** Preserve the saved values for the server's compare-and-save check. */
+export function alertQuietHoursSnapshot(rows: readonly AlertPreference[]): AlertQuietHoursSnapshot {
+  const snapshot: AlertQuietHoursSnapshot = {};
+  for (const kind of OPTIONAL_ALERT_EMAIL_KINDS) {
+    const row = rows.find(({ notification_kind }) => notification_kind === kind);
+    if (!row || (row.quiet_hours_start == null && row.quiet_hours_end == null)) continue;
+    snapshot[kind] = [row.quiet_hours_start, row.quiet_hours_end, row.timezone];
+  }
+  return snapshot;
+}
+
+const quietTime24Hour = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
+
+export function parseAlertQuietTime(input: string): string | null {
+  const time = input.trim();
+  if (quietTime24Hour.test(time)) return time;
+  const match = /^(0?[1-9]|1[0-2])(?::([0-5][0-9]))?\s*(am|pm)$/i.exec(time);
+  if (!match) return null;
+  const hour = Number(match[1]) % 12 + (match[3]?.toLowerCase() === 'pm' ? 12 : 0);
+  return `${String(hour).padStart(2, '0')}:${match[2] ?? '00'}`;
+}
+
+export function formatAlertQuietTime(time: string): string {
+  const hour = Number(time.slice(0, 2));
+  return `${hour % 12 || 12}:${time.slice(3, 5)} ${hour < 12 ? 'AM' : 'PM'}`;
+}
+
+type AlertQuietHours =
+  | { kind: 'off' | 'mixed' | 'invalid' }
+  | { kind: 'scheduled'; start: string; end: string; timeZone: string };
+
+function readSavedQuietTime(value: string | null): string | null {
+  if (value === null) return null;
+  const minute = value.replace(/:00(?:\.0+)?$/, '');
+  return quietTime24Hour.test(value) ? value : quietTime24Hour.test(minute) ? minute : null;
+}
+
+function canDisplayQuietTimeZone(timeZone: string): boolean {
+  if (!/^[A-Za-z][A-Za-z0-9_+/-]*$/.test(timeZone)) return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function savedAlertQuietHours(snapshot: AlertQuietHoursSnapshot): AlertQuietHours {
+  const entries = Object.values(snapshot);
+  if (!entries.length) return { kind: 'off' };
+  const windows = entries.map(([rawStart, rawEnd, timeZone]) => ({
+    start: readSavedQuietTime(rawStart), end: readSavedQuietTime(rawEnd), timeZone,
+  }));
+  const [first] = windows;
+  if (!first?.start || !first.end || windows.some(({ start, end, timeZone }) => !start || !end || start === end ||
+      !canDisplayQuietTimeZone(timeZone))) {
+    return { kind: 'invalid' };
+  }
+  if (windows.length !== OPTIONAL_ALERT_EMAIL_KINDS.length ||
+      windows.some(({ start, end, timeZone }) => start !== first.start || end !== first.end || timeZone !== first.timeZone)) {
+    return { kind: 'mixed' };
+  }
+  return { kind: 'scheduled', start: first.start, end: first.end, timeZone: first.timeZone };
+}
 
 export function isBudgetReminderKind(kind: string): kind is BudgetReminderKind {
   return kind === 'budget-funding-due' || kind === 'budget-expense-due';
