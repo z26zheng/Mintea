@@ -69,3 +69,16 @@ node --experimental-strip-types --test --test-concurrency=1 \
   tests/propertyMigration.test.mjs tests/propertyConsentRoutes.test.mjs \
   tests/propertyCardRecovery.test.mjs tests/propertyCreationRecovery.test.mjs
 ```
+
+With the [local ledger tools](../CONTRIBUTING.md#optional-local-ledger-integration-check)
+and cached Deno dependencies, run the shared clients against a loopback-only
+property worker and disposable PostgreSQL database. A fictional RentCast
+response waits while the owner presses **Turn off monthly estimates**.
+The test checks that the delayed value cannot save, the next bulk refresh
+sends nothing, and a new one-time estimate still works. It also checks
+the legacy monthly flag, stale reviews and stopping while spending is paused.
+
+```sh
+MINTEA_LOCAL_PROPERTY_CONSENT_WORKER=1 \
+  node --experimental-strip-types --test --test-concurrency=1 tests/propertyConsentLocal.test.mjs
+```
