@@ -2,16 +2,16 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import test from 'node:test';
-import { withNotificationMailFixture } from './support/notificationMailCapacity.mjs';
+import { fixtureReplyTo, mailReviewId, withNotificationMailFixture } from './support/notificationMailCapacity.mjs';
 import { dispatchAccessNotices } from '../supabase/functions/notification-dispatch/access.ts';
 import { dispatchRecipient } from '../supabase/functions/notification-dispatch/delivery.ts';
 
 const local = { skip: process.env.MINTEA_LOCAL_LEDGER_QA !== '1', timeout: 120_000 };
-const config = { deliveryMode: 'send', from: 'Mintea <alerts@example.test>', apiKey: 'local-only' };
+const config = { deliveryMode: 'send', from: 'Mintea <alerts@example.test>', replyTo: fixtureReplyTo, apiKey: 'local-only' };
 const env = name => ({
   MINTEA_APP_URL: 'https://mintea.example.com',
   SUPABASE_URL: 'https://mintea-project.example.com',
-  MINTEA_ALERT_UNSUBSCRIBE_SECRET: 'ab'.repeat(32),
+  MINTEA_OPTIONAL_EMAIL_REVIEW_ID: mailReviewId, MINTEA_ALERT_UNSUBSCRIBE_SECRET: 'ab'.repeat(32),
 })[name];
 const data = result => {
   assert.ifError(result.error);
@@ -46,7 +46,7 @@ const fixtureSql = `
     public.fixture_access_state(uuid), public.fixture_access_has_handoff(uuid) to service_role;
 `;
 
-const runFixture = (run, signal) => withNotificationMailFixture(run, signal, { serviceAccess: true, fixtureSql });
+const runFixture = (run, signal) => withNotificationMailFixture(run, signal, { serviceAccess: true, app: 'https://mintea.example.com', project: 'https://mintea-project.example.com', fixtureSql });
 const authResponse = (id, email) => ({ data: { user: { id, email, email_confirmed_at: new Date().toISOString() } }, error: null });
 const result = (counts = {}) => ({ attempted: 0, sent: 0, skipped: 0, held: 0, failed: 0, uncertain: 0, ...counts });
 

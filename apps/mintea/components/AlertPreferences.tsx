@@ -8,6 +8,7 @@ import {
   alertQuietHoursSnapshot,
   fetchAccountAlertSettings,
   fetchAlertDeliverySettings,
+  fetchOptionalEmailConsentOffer,
   formatAlertQuietTime,
   formatBudgetAmount,
   isAlertEnabled,
@@ -24,7 +25,6 @@ import {
   turnOffAllAlertEmails,
   turnOffLegacyAlertEmails,
   type AccountAlertRuleRow,
-  type AlertDeliverySettings,
   type AlertPreference,
   type AlertPreferenceKind,
   type AlertQuietHoursUpdate,
@@ -41,13 +41,16 @@ type Channel = 'in_app_enabled' | 'email_enabled';
 type Scope = { userId: string; householdId: string; timeZone?: string; profileRefreshing?: boolean; narrow?: boolean };
 type DeliveryChoice =
   | { kind: AlertPreferenceKind; channel: 'in_app_enabled'; enabled: boolean }
-  | { kind: OptionalAlertEmailKind; channel: 'email_enabled'; enabled: boolean; expected: AlertPreference['email_choice_version'] }
+  | { kind: OptionalAlertEmailKind; channel: 'email_enabled'; enabled: boolean; expected: AlertPreference['email_choice_version']; reviewId?: string }
   | 'off';
 type DeliveryChange = DeliveryChoice | { quietHours: AlertQuietHoursUpdate };
 type DeliveryView = { scope: object };
 type DeliveryNotice = { view: DeliveryView } & ({ status: 'unconfirmed'; change: DeliveryChoice } | { status: 'off' });
 type QuietHoursNotice = { view: DeliveryView; change: AlertQuietHoursUpdate; status: 'unconfirmed' | 'saved' | 'cleared' | 'different' };
 type QuietHoursDraft = { view: DeliveryView; basis: string; start: string; end: string };
+type DeliverySettings = Awaited<ReturnType<typeof fetchAlertDeliverySettings>> & {
+  emailOffer: Awaited<ReturnType<typeof fetchOptionalEmailConsentOffer>>;
+};
 
 const ALERT_TYPES: { kind: AlertPreferenceKind; label: string; description?: string }[] = [
   { kind: 'connection-health', label: 'Connection health' },
@@ -114,9 +117,14 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing,
   const [quietDraft, setQuietDraft] = useState<QuietHoursDraft | null>(null);
   const email = queryViewer === userId && session?.user.id === userId ? session.user.email : undefined;
   const key = [...queryKeys.notifications, 'preferences', userId] as const;
-  const preferences = useQuery({
+  const preferences = useQuery<DeliverySettings>({
     queryKey: key,
-    queryFn: ({ signal }) => fetchAlertDeliverySettings(client, userId, signal),
+    queryFn: async ({ signal }) => {
+      const [settings, emailOffer] = await Promise.all([
+        fetchAlertDeliverySettings(client, userId, signal), fetchOptionalEmailConsentOffer(client, signal),
+      ]);
+      return { ...settings, emailOffer };
+    },
     enabled: queryViewer === userId,
     refetchOnMount: 'always',
   });
@@ -150,18 +158,19 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing,
         : turnOffLegacyAlertEmails(client, userId, null, signal);
       if ('quietHours' in change) return setAlertQuietHours(client, change.quietHours, signal);
       if (change.channel === 'email_enabled') {
-        const { kind, enabled, expected } = change;
+        const { kind, enabled, expected, reviewId } = change;
         if (!versionedEmailChoices) {
           if (enabled) throw new Error('Turning on optional alert emails is temporarily unavailable.');
           return turnOffLegacyAlertEmails(client, userId, kind, signal);
         }
-        return setAlertEmailPreference(client, { userId, householdId, kind, enabled, expected }, signal);
+        return setAlertEmailPreference(client, { userId, householdId, kind, enabled, expected, ...(enabled ? { reviewId } : {}) }, signal);
       }
       return setInAppAlertPreference(client, userId, change.kind, change.enabled, signal);
     },
   });
   const rows = preferences.data?.rows ?? NO_PREFERENCES;
   const versionedEmailChoices = preferences.data?.versionedEmailChoices ?? false;
+  const emailOffer = versionedEmailChoices ? preferences.data?.emailOffer : null;
   const selectedTopics = selectedEmailTopics(rows);
   const optionalEmailsEnabled = selectedTopics.length > 0;
   const visibleNotice = notice?.view.scope === scope ? notice : null;
@@ -252,7 +261,7 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing,
     const entry = view.current;
     const quietHours = change !== 'off' && 'quietHours' in change ? change.quietHours : null;
     const current = () => isCurrentView(entry) && (!quietHours || verifiedQuietTimeZone(quietHours.timeZone));
-    const read = queryClient.getQueryState<AlertDeliverySettings>(key);
+    const read = queryClient.getQueryState<DeliverySettings>(key);
     if (disabled || (quietHours && quietUnconfirmed) || active.current || reading.current || !isCurrentView(entry) || !current() ||
         read?.status !== 'success' || read.fetchStatus !== 'idle' || read.isInvalidated || read.data !== preferences.data ||
         (change === 'off' && !optionalEmailsEnabled)) return;
@@ -278,7 +287,7 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing,
         await Promise.allSettled(checks);
       }
       if (isCurrentView(entry)) {
-        const saved = queryClient.getQueryState<AlertDeliverySettings>(key);
+        const saved = queryClient.getQueryState<DeliverySettings>(key);
         const verified = saved?.status === 'success' && saved.fetchStatus === 'idle' && !saved.isInvalidated
           ? saved.data?.rows : undefined;
         if (change !== 'off' && 'quietHours' in change) {
@@ -326,7 +335,7 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing,
 
   function preferenceSwitch({ kind, label, description }: typeof ALERT_TYPES[number], channel: Channel) {
     const preference = rows.find((row) => row.notification_kind === kind);
-    const emailStartUnavailable = channel === 'email_enabled' && !versionedEmailChoices && !preference?.email_enabled;
+    const emailStartUnavailable = channel === 'email_enabled' && !emailOffer && !preference?.email_enabled;
     return <View key={kind} className="min-h-[56px] flex-row flex-wrap items-center gap-x-[12px] gap-y-[4px] border-t border-ink-100 py-[8px] dark:border-ink-800">
       <View className="min-w-0 flex-1 gap-0.5">
         <Text className="text-sm font-medium text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{label}</Text>
@@ -339,8 +348,8 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing,
         aria-disabled={disabled || emailStartUnavailable || undefined} aria-busy={saving || undefined}
         onValueChange={(enabled) => {
           if (channel === 'in_app_enabled') void save({ kind, channel, enabled });
-          else if (isOptionalAlertEmailKind(kind) && (versionedEmailChoices || (!enabled && preference?.email_enabled))) {
-            void save({ kind, channel, enabled, expected: preference?.email_choice_version ?? null });
+          else if (isOptionalAlertEmailKind(kind) && (enabled ? emailOffer : preference?.email_enabled)) {
+            void save({ kind, channel, enabled, expected: preference?.email_choice_version ?? null, reviewId: emailOffer?.review_id });
           }
         }}
         trackColor={{ true: colors.accent }} />
@@ -372,7 +381,9 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing,
         retryRef={focus.target('email-retry')} onRetry={() => { void retry(visibleNotice.view); }} /> : preferences.isError || preferences.isPaused ?
         <ErrorNotice message="Could not load delivery preferences." onRetry={() => { void retry(view.current); }} /> : null}
       {preferences.data ? <>
-        {!versionedEmailChoices ? <Text className={detail}>You can turn optional emails off. Turning them on is temporarily unavailable.</Text> : null}
+        {emailOffer ? <Text className={detail}>Turn on a topic to receive optional Mintea alerts from {emailOffer.legal_name}, {emailOffer.postal_address}.
+          You can turn them off here or from an email. For help, contact {emailOffer.reply_to}.</Text>
+          : <Text className={detail}>You can turn optional emails off. Turning them on is temporarily unavailable.</Text>}
         <View>{EMAIL_ALERT_TYPES.map((topic) => preferenceSwitch(topic, 'email_enabled'))}</View>
         <Button label="Turn off optional alert emails" variant="secondary" className={narrow ? narrowButton : 'self-start'}
           disabled={disabled || !optionalEmailsEnabled} loading={mutation.isPending && mutation.variables.change === 'off'}

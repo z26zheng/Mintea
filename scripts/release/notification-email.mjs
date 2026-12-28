@@ -1,6 +1,9 @@
 // Inspect the deployed authorization boundary without loading a recipient,
 // preference, suppression, provider key or unsubscribe token.
 import { legacyHoldMigration, plaidCutoverRelease } from './privacy-guards.mjs';
+import { optionalEmailSchemaSql } from './optional-email.mjs';
+
+export { optionalEmailHeldSql } from './optional-email.mjs';
 
 const release = '20261228063000';
 const migration = `${release}_limit_optional_notification_email.sql`;
@@ -37,6 +40,10 @@ const handoffChanges = new Set(['alert_source_at', 'begin_notification_email_han
 const waitingRelease = '20261228084000';
 const waitingMigration = waitingRelease + '_recheck_waiting_alert_priority.sql';
 const waitingApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${waitingRelease}')`;
+export const optionalEmailRelease = '20261228090000';
+const withdrawalMigration = optionalEmailRelease + '_control_optional_email_withdrawal.sql';
+const withdrawalApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${optionalEmailRelease}')`;
+const withdrawalChanges = new Set(['prune_handoffs', 'unsubscribe_notification_email']);
 const replacements = new Map([
   ['assign_consent', [choiceApplied, choiceMigration]],
   ['begin_notification_email_handoff', [choiceApplied, choiceMigration]],
@@ -49,7 +56,8 @@ const replacements = new Map([
 const priorityChanges = new Set(['version_connection_notification', 'reopen_connection_notification',
   'due', 'reserve', 'begin_notification_email_handoff', 'notification_connection_conditions']);
 const readerCalls = new Set(['open_native_push_delivery', 'mark_connection_notification_read', 'acknowledge_weekly_review',
-  'set_alert_email_preference', 'set_weekly_review_preference']);
+  'set_alert_email_preference', 'set_weekly_review_preference', 'read_optional_email_consent_offer',
+  'consent_optional_notification_email']);
 const reopen = '20261221005000_keep_notification_delivery_current.sql';
 const oldStatus = '20261221011500_recheck_notification_dispatch.sql';
 const oldCancel = '20261221001600_private_alert_controls.sql';
@@ -61,6 +69,16 @@ const currentNames = 'p_delivery_id,p_recipient_user_id,p_version,p_attempt';
 const handoffArgs = 'uuid,uuid,uuid,integer,integer,text,text,text';
 const handoffNames = 'p_delivery_id,p_recipient_user_id,p_household_id,p_version,p_attempt,p_email,p_token_digest,p_payload_digest';
 const functions = [
+  ['public', 'begin_notification_email_handoff', handoffArgs + ',uuid', handoffNames + ',p_sender_review_id', 'text', true,
+    withdrawalMigration, ['plpgsql', 'v', true]],
+  ['public', 'read_optional_email_review', '', '', 'jsonb', true, withdrawalMigration, ['sql', 'v', true]],
+  ['public', 'read_optional_email_consent_offer', '', '', 'jsonb', false, withdrawalMigration, ['sql', 'v', true]],
+  ['public', 'consent_optional_notification_email', 'uuid,uuid,text,uuid,text,uuid',
+    'p_user_id,p_household_id,p_kind,p_expected,p_disclosure,p_review_id', 'void', false, withdrawalMigration, ['plpgsql', 'v', true]],
+  ['mintea_mail', 'optional_sender_review_identity', '', '', 'trigger', false, withdrawalMigration, ['plpgsql', 'v', false]],
+  ['mintea_mail', 'end_optional_consent', '', '', 'trigger', false, withdrawalMigration, ['plpgsql', 'v', true]],
+  ['mintea_mail', 'optional_withdrawal_until', 'mintea_mail.handoffs', 'h', 'timestamptz', false,
+    withdrawalMigration, ['sql', 'i', false]],
   ['mintea_mail', 'higher_priority_connection_at', 'uuid,uuid,text,text,timestamptz',
     'p_user_id,p_household_id,p_kind,p_severity,p_at', 'boolean', false, waitingMigration],
   ['mintea_mail', 'budget_notification_conditions', 'uuid,uuid,date',
@@ -130,38 +148,50 @@ const functions = [
 ];
 
 export function notificationEmailGuard(migrationDigest) {
-  const expected = functions.map(([schema, name, args, names, result, worker, file = migration]) => {
-    const first = file === waitingMigration ? 'waiting'
+  const expected = functions.map(([schema, name, args, names, result, worker, file = migration, declaration]) => {
+    const first = file === withdrawalMigration ? 'withdrawal' : file === waitingMigration ? 'waiting'
       : file === handoffMigration ? 'handoff'
       : file === choiceMigration ? 'choice' : file === capacityMigration ? 'capacity' : file === outcomeMigration ? 'outcome'
       : file === reviewMigration || file === nativePush ? 'review' : file === priorityMigration ? 'priority'
       : file === coordinationMigration || file === reopen ? 'coordination' : 'initial';
     const original = `'${migrationDigest(file, name, schema)}'`;
-    const prior = priorityChanges.has(name)
+    const prior = first !== 'withdrawal' && priorityChanges.has(name)
       ? `case when ${priorityApplied} then '${migrationDigest(priorityMigration, name, schema)}' else ${original} end`
       : original;
-    const replacement = replacements.get(name);
+    const replacement = first === 'withdrawal' ? undefined : replacements.get(name);
     const existing = replacement
       ? `case when ${replacement[0]} then '${migrationDigest(replacement[1], name, schema)}' else ${prior} end`
       : prior;
     const byChoice = ['reserve', 'push_source_at'].includes(name)
       ? `case when ${choiceApplied} then '${migrationDigest(choiceMigration, name, schema)}' else ${existing} end`
       : existing;
-    const byHandoff = handoffChanges.has(name)
+    const byHandoff = first !== 'withdrawal' && handoffChanges.has(name)
       ? `case when ${handoffApplied} then '${migrationDigest(handoffMigration, name, schema)}' else ${byChoice} end`
       : byChoice;
-    const digest = ['reserve', 'reserve_capacity'].includes(name)
+    const byWaiting = ['reserve', 'reserve_capacity'].includes(name)
       ? `case when ${waitingApplied} then '${migrationDigest(waitingMigration, name, schema)}' else ${byHandoff} end`
       : byHandoff;
+    const digest = withdrawalChanges.has(name)
+      ? `case when ${withdrawalApplied} then '${migrationDigest(withdrawalMigration, name, schema)}' else ${byWaiting} end`
+      : byWaiting;
     const definer = name === 'legacy_email_choice'
       || (schema === 'public' && file !== nativePush && name !== 'native_push_source_status');
     const stable = file === nativePush || file === oldStatus || file === scope || (file === weekly && result !== 'trigger')
       || ['due', 'reader_current', 'review_key', 'native_push_source_status', 'push_source_at', 'alert_source_at',
         'family_event_key', 'family_event_current', 'higher_priority_connection_at'].includes(name)
       || (result === 'record' && !['begin_native_push_handoff', 'refresh_budget_notifications'].includes(name));
-    const attributes = name === 'quiet_at' ? "'plpgsql','s'" : stable ? "'sql','s'" : "'plpgsql','v'";
-    return `('${schema}.${name}(${args})','${names}','${result}'::regtype,${worker},
-      ${definer},${readerCalls.has(name)},'${first}',${attributes},${digest})`;
+    const [language, volatility, securityDefiner] = declaration ?? [
+      stable && name !== 'quiet_at' ? 'sql' : 'plpgsql', stable || name === 'quiet_at' ? 's' : 'v', definer,
+    ];
+    const oldHandoff = name === 'begin_notification_email_handoff' && args === handoffArgs;
+    const signature = `'${schema}.${name}(${args})'`;
+    const currentSignature = oldHandoff
+      ? `case when ${withdrawalApplied} then 'mintea_mail.${name}(${args})' else ${signature} end`
+      : signature;
+    const currentWorker = oldHandoff ? `(not ${withdrawalApplied})` : worker;
+    const withdrawalRoutine = first === 'withdrawal' || oldHandoff || withdrawalChanges.has(name);
+    return `(${currentSignature},'${names}','${result}'::regtype,${currentWorker},
+      ${securityDefiner},${readerCalls.has(name)},'${first}','${language}','${volatility}',${digest},${withdrawalRoutine})`;
   }).join(',\n        ');
   return `
     (split_part(public.mintea_release_version(), '@', 1) < '${release}' or ${applied})
@@ -176,6 +206,8 @@ export function notificationEmailGuard(migrationDigest) {
     and (split_part(public.mintea_release_version(), '@', 1) < '${choiceRelease}' or ${choiceApplied})
     and (split_part(public.mintea_release_version(), '@', 1) < '${handoffRelease}' or ${handoffApplied})
     and (split_part(public.mintea_release_version(), '@', 1) < '${waitingRelease}' or ${waitingApplied})
+    and (split_part(public.mintea_release_version(), '@', 1) < '${optionalEmailRelease}' or ${withdrawalApplied})
+    and (not ${withdrawalApplied} or (${waitingApplied} and (${optionalEmailSchemaSql})))
     and (not ${waitingApplied} or ${handoffApplied})
     and (not ${handoffApplied} or ${choiceApplied})
     and (not ${choiceApplied} or (${capacityApplied}
@@ -390,8 +422,9 @@ export function notificationEmailGuard(migrationDigest) {
         and has_function_privilege('service_role', p.oid, 'EXECUTE'))
       and not exists (select 1 from (values
         ${expected}
-      ) expected(signature,names,result,worker,definer,reader,first_stage,language,volatility,digest)
+      ) expected(signature,names,result,worker,definer,reader,first_stage,language,volatility,digest,withdrawal_routine)
       where case expected.first_stage
+        when 'withdrawal' then ${withdrawalApplied}
         when 'waiting' then ${waitingApplied}
         when 'handoff' then ${handoffApplied}
         when 'choice' then ${choiceApplied}
@@ -427,6 +460,7 @@ export function notificationEmailGuard(migrationDigest) {
             else not p.proretset and p.proargmodes is null and p.proallargtypes is null end
           and p.pronargdefaults = 0 and p.provariadic = 0 and p.proconfig = case when expected.first_stage = 'capacity'
             then array['search_path=""','lock_timeout=1s'] else array['search_path=""'] end
+          and (not expected.withdrawal_routine or not ${withdrawalApplied} or (p.proparallel = 'u' and p.prosupport = 0))
           and lang.lanname = expected.language and p.provolatile::text = expected.volatility and p.prorettype = expected.result
           and encode(sha256(convert_to(replace(p.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
           and has_function_privilege('service_role', p.oid, 'EXECUTE') = expected.worker

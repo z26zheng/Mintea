@@ -1,6 +1,8 @@
 const canonicalMinteaOrigin = 'https://mintea-ai.app';
 export const legacyMinteaOrigin = 'https://mintea-seven.vercel.app';
 export const emailPreferencesPath = '/notifications?pane=preferences';
+export const emailWithdrawalPagePath = '/static/email/withdrawal';
+export const emailWithdrawalPageFile = `${emailWithdrawalPagePath.slice(1)}.html`;
 const reservedSuffixes = new Set(['example', 'home', 'internal', 'invalid', 'lan', 'local', 'localhost', 'onion', 'test']);
 
 // Keep the default and origin format in sync with apps/mintea/lib/siteUrl.js.

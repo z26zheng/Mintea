@@ -2,16 +2,16 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { withNotificationMailFixture } from './support/notificationMailCapacity.mjs';
+import { fixtureReplyTo, mailReviewId, withNotificationMailFixture } from './support/notificationMailCapacity.mjs';
 import { dispatchAccessNotices } from '../supabase/functions/notification-dispatch/access.ts';
 import { dispatchRecipient } from '../supabase/functions/notification-dispatch/delivery.ts';
 import { dispatchScheduledOptionalNotices } from '../supabase/functions/notification-dispatch/scheduler.ts';
 
 const local = { skip: process.env.MINTEA_LOCAL_LEDGER_QA !== '1', timeout: 120_000 };
-const config = { deliveryMode: 'send', from: 'Mintea <alerts@example.test>', apiKey: 'local-only' };
+const config = { deliveryMode: 'send', from: 'Mintea <alerts@example.test>', replyTo: fixtureReplyTo, apiKey: 'local-only' };
 const env = key => ({
   MINTEA_APP_URL: 'https://accounts.example.com', SUPABASE_URL: 'https://db.example.com',
-  MINTEA_ALERT_UNSUBSCRIBE_SECRET: 'ab'.repeat(32),
+  MINTEA_OPTIONAL_EMAIL_REVIEW_ID: mailReviewId, MINTEA_ALERT_UNSUBSCRIBE_SECRET: 'ab'.repeat(32),
 })[key];
 
 const inspect = `
@@ -225,7 +225,7 @@ test('a complaint or hard bounce during a capacity wait cancels both kinds of ma
       assert.equal((await q.security()).held, 1);
       assert.deepEqual(q.requests, []);
       assert.deepEqual(await q.usage(), { ...initial, alerts: ['suppressed', 1], family: ['held', 0] });
-    }, signal, { serviceAccess: true, fixtureSql: inspect + priorReceipts + admissionGate });
+    }, signal, { serviceAccess: true, project: 'https://db.example.com', fixtureSql: inspect + priorReceipts + admissionGate });
   });
 
 test('optional quiet hours and a committed Family exit still block a claim stalled on shared capacity', local,
@@ -254,7 +254,7 @@ test('optional quiet hours and a committed Family exit still block a claim stall
       assert.deepEqual(q.requests, []);
       const after = await q.usage();
       assert.deepEqual([after.family, after.receipts, after.product, after.optional], [['held', 0], 0, 0, 0]);
-    }, signal, { serviceAccess: true, fixtureSql: inspect + admissionGate });
+    }, signal, { serviceAccess: true, project: 'https://db.example.com', fixtureSql: inspect + admissionGate });
   });
 
 test('a new critical bank alert takes priority over Family mail waiting for capacity', local,
@@ -285,7 +285,7 @@ test('a new critical bank alert takes priority over Family mail waiting for capa
       assert.deepEqual(q.requests.map(({ key }) => key), [`notification/${critical.id}/${critical.version}`]);
       const usage = await q.usage();
       assert.deepEqual([usage.product, usage.optional, usage.receipts], [1,1,1]);
-    }, signal, { serviceAccess: true, fixtureSql: inspect + admissionGate });
+    }, signal, { serviceAccess: true, project: 'https://db.example.com', fixtureSql: inspect + admissionGate });
   });
 
 const overBudget = `
@@ -339,7 +339,7 @@ test('a refund committed while Budget email waits for capacity releases the tent
       assert.equal((await dispatch()).attempted, 0);
       assert.deepEqual(await usage(), { product: 0, optional: 0, receipts: 0,
         paused: false, family: null, alerts: ['suppressed', 0] });
-    }, signal, { serviceAccess: true, fixtureSql: inspect + admissionGate + overBudget });
+    }, signal, { serviceAccess: true, project: 'https://db.example.com', fixtureSql: inspect + admissionGate + overBudget });
   });
 
 test('different workers racing on the last product slot make a single POST and leave the other job untouched', local,
@@ -364,7 +364,7 @@ test('different workers racing on the last product slot make a single POST and l
       assert.equal((await (alert.sent ? q.security() : q.alert())).deferred, 1);
       assert.equal(q.lookup.length, 2, 'a closed queue must not spend an address retry');
       assert.equal(q.requests.length, 1);
-    }, signal, { serviceAccess: true, fixtureSql: inspect + `
+    }, signal, { serviceAccess: true, project: 'https://db.example.com', fixtureSql: inspect + `
       update mintea_mail.send_capacity set product_24h = 2, optional_24h = 1;
       insert into mintea_mail.send_counts values(date_bin('1 hour',now(),timestamptz 'epoch'),1,0);
       create function public.fixture_slow_commit() returns trigger language plpgsql as $$
@@ -389,7 +389,7 @@ test('a full optional budget preserves a Family slot and the optional scheduler 
       assert.match(q.requests[0].key, /^access\//);
       assert.deepEqual(await q.usage(), { product: 2, optional: 1, receipts: 1, paused: false,
         alerts: ['pending',0], family: ['sent',1] });
-    }, signal, { serviceAccess: true, fixtureSql: inspect + `
+    }, signal, { serviceAccess: true, project: 'https://db.example.com', fixtureSql: inspect + `
       update mintea_mail.send_capacity set product_24h = 2, optional_24h = 1;
       insert into mintea_mail.send_counts values(date_bin('1 hour',now(),timestamptz 'epoch'),1,1);
     ` });
@@ -432,7 +432,7 @@ test('a monthly provider limit pauses both queues and holds a Family notice that
         alerts: ['failed', 1], family: ['held', 0] });
       assert.deepEqual(data(await fixture.service.from('notification_deliveries')
         .select('id,idempotency_key,attempts').eq('id', retried[0].id)), retried);
-    }, signal, { serviceAccess: true, fixtureSql: inspect + `
+    }, signal, { serviceAccess: true, project: 'https://db.example.com', fixtureSql: inspect + `
       create function public.fixture_elapse_monthly_pause() returns void
       language sql security definer set search_path = '' as $$
         update mintea_mail.send_capacity
@@ -484,6 +484,6 @@ for (const origin of ['security', 'alert']) {
           product: 3, optional: origin === 'security' ? 1 : 2, receipts: 2, paused: false,
           alerts: ['sent',origin === 'security' ? 1 : 2], family: ['sent',origin === 'security' ? 2 : 1],
         });
-      }, signal, { serviceAccess: true, fixtureSql: inspect + recover });
+      }, signal, { serviceAccess: true, project: 'https://db.example.com', fixtureSql: inspect + recover });
     });
 }

@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { withNotificationMailFixture } from './support/notificationMailCapacity.mjs';
+import { fixtureReplyTo, mailReviewId, withNotificationMailFixture } from './support/notificationMailCapacity.mjs';
 import { dispatchRecipient } from '../supabase/functions/notification-dispatch/delivery.ts';
 
-const config = { deliveryMode: 'send', from: 'Mintea <alerts@example.test>', apiKey: 'local-only' };
+const config = { deliveryMode: 'send', from: 'Mintea <alerts@example.test>', replyTo: fixtureReplyTo, apiKey: 'local-only' };
 const env = name => ({
   MINTEA_APP_URL: 'https://accounts.example.com',
   SUPABASE_URL: 'https://mintea.example.com',
-  MINTEA_ALERT_UNSUBSCRIBE_SECRET: 'ab'.repeat(32),
+  MINTEA_OPTIONAL_EMAIL_REVIEW_ID: mailReviewId, MINTEA_ALERT_UNSUBSCRIBE_SECRET: 'ab'.repeat(32),
 })[name];
 const data = response => {
   assert.ifError(response.error);
@@ -78,7 +78,7 @@ async function optionalNotice(service, reader) {
   };
 }
 
-test('an optional alert refreshes a stale address only before any provider handoff', {
+test('an optional alert refreshes a stale address without reusing earlier consent or handoff', {
   skip: process.env.MINTEA_LOCAL_LEDGER_QA !== '1', timeout: 120_000,
 }, async ({ signal }) => {
   await withNotificationMailFixture(async ({ service, readers }) => {
@@ -92,10 +92,10 @@ test('an optional alert refreshes a stale address only before any provider hando
     assert.equal((await owner.dispatch()).attempted, 0, 'respect the Auth retry delay');
 
     await owner.due();
-    assert.equal((await owner.dispatch()).sent, 1);
-    assert.deepEqual(await owner.state(), { ...original, status: 'sent', attempts: 2 });
-    assert.deepEqual(owner.requests, [{ to: replacement, key: original.idempotency_key }]);
-    assert.deepEqual(await owner.handoffs(), [{ id: original.id, admitted: [2], provider_id: owner.providerId }]);
+    assert.equal((await owner.dispatch()).suppressed, 1);
+    assert.deepEqual(await owner.state(), { ...original, status: 'suppressed', attempts: 1 });
+    assert.deepEqual(owner.requests, []);
+    assert.deepEqual(await owner.handoffs(), [], 'address change requires new reviewed consent');
 
     const member = await optionalNotice(service, readers.member);
     const memberOriginal = await member.state();

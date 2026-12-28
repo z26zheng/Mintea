@@ -1,7 +1,7 @@
 import { requestWithin } from './deadline.ts';
 import { getEmailProviderStatus, notificationDeliveryReference, prepareEmail, type EmailConfig } from '../_shared/email.ts';
 import { alertUnsubscribe, requireAlertUnsubscribe } from '../_shared/alertUnsubscribe.ts';
-import { emailOrigin } from '../_shared/emailOrigin.ts';
+import { emailOrigin, emailWithdrawalPagePath } from '../_shared/emailOrigin.ts';
 import { notificationEmail } from '../_shared/emailTemplates.ts';
 import { weeklyReviewEmail } from '../_shared/weeklyReviewEmail.ts';
 import { refreshNotificationConditions } from '../_shared/notificationEvaluation.ts';
@@ -25,6 +25,16 @@ type DeliveryOutcome = 'sent' | 'suppressed' | 'failed' | 'skipped' | 'uncertain
   | { state: 'deferred'; retryAfterSeconds: number }
   | { state: 'rate-limited'; retryAfterSeconds: number; failureRecorded: boolean; pauseRecorded: boolean };
 
+type OptionalEmailReview = {
+  review_id: string;
+  sender: string;
+  reply_to: string;
+  legal_name: string;
+  postal_address: string;
+  app_origin: string;
+  project_origin: string;
+};
+
 type RecipientResult = {
   attempted: number;
   sent: number;
@@ -44,14 +54,36 @@ const EMAIL_DESTINATIONS: Record<string, string> = {
   'family-membership': '/family',
 };
 
+function approvedSender(value: unknown, config: EmailConfig, env: NonNullable<DeliveryOptions['env']>): OptionalEmailReview | undefined {
+  const review = value as Partial<OptionalEmailReview> | null;
+  const appUrl = env('MINTEA_APP_URL');
+  const projectUrl = env('SUPABASE_URL');
+  if (!review || !appUrl || !projectUrl || typeof review.review_id !== 'string' ||
+      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(review.review_id) ||
+      review.review_id !== env('MINTEA_OPTIONAL_EMAIL_REVIEW_ID') ||
+      typeof review.sender !== 'string' || review.sender !== config.from ||
+      typeof review.reply_to !== 'string' || review.reply_to !== config.replyTo ||
+      !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(review.reply_to) ||
+      typeof review.legal_name !== 'string' || !review.legal_name.trim() ||
+      typeof review.postal_address !== 'string' || !review.postal_address.trim() ||
+      review.app_origin !== emailOrigin(appUrl) || review.project_origin !== emailOrigin(projectUrl)) return;
+  return review as OptionalEmailReview;
+}
+
 async function prepare(
-  delivery: DeliveryRow, userId: string, email: string, config: EmailConfig, options: DeliveryOptions,
+  delivery: DeliveryRow, userId: string, email: string, config: EmailConfig, review: OptionalEmailReview, options: DeliveryOptions,
 ) {
   const optOut = await alertUnsubscribe({ userId, idempotencyKey: delivery.idempotency_key, email }, options.env);
-  const site = options.env?.('MINTEA_APP_URL');
+  const site = review.app_origin;
+  const footer = {
+    withdrawalUrl: `${site}${emailWithdrawalPagePath}#token=${optOut.token}`,
+    legalName: review.legal_name,
+    postalAddress: review.postal_address,
+    contactEmail: review.reply_to,
+  };
   const content = delivery.notification_kind === 'weekly-review'
-    ? weeklyReviewEmail(site)
-    : notificationEmail(site, EMAIL_DESTINATIONS[delivery.notification_kind]);
+    ? weeklyReviewEmail(site, footer)
+    : notificationEmail(site, EMAIL_DESTINATIONS[delivery.notification_kind], footer);
   const prepared = await prepareEmail({
     to: email,
     subject: content.subject,
@@ -69,12 +101,13 @@ async function dispatchOne(
   caller: Caller,
   delivery: DeliveryRow,
   config: EmailConfig,
+  review: OptionalEmailReview,
   options: DeliveryOptions,
   email: string | undefined,
 ): Promise<DeliveryOutcome> {
   const { admin, userId, householdId } = caller;
   const attempt = delivery.attempts + 1;
-  const prepared = email ? await prepare(delivery, userId, email, config, options) : null;
+  const prepared = email ? await prepare(delivery, userId, email, config, review, options) : null;
   const claim = {
     p_delivery_id: delivery.id,
     p_recipient_user_id: userId,
@@ -89,6 +122,7 @@ async function dispatchOne(
     p_email: email ?? null,
     p_token_digest: prepared?.tokenDigest ?? null,
     p_payload_digest: prepared?.payloadDigest ?? null,
+    p_sender_review_id: review.review_id,
   }), options.requestTimeoutMs);
   const claimRetry = claimRetryAfterSeconds(authorization?.error);
   if (claimRetry !== undefined) return { state: 'deferred', retryAfterSeconds: claimRetry };
@@ -148,13 +182,15 @@ export async function dispatchRecipient(caller: Caller, config: EmailConfig, opt
   const deadline = performance.now() + RECIPIENT_WORK_WINDOW_MS;
   const env = options.env ?? ((name: string) => Deno.env.get(name));
   requireAlertUnsubscribe(env);
-  emailOrigin(env('MINTEA_APP_URL'));
+  const results = { attempted: 0, sent: 0, suppressed: 0, failed: 0 };
+  const approved = await requestWithin(() => caller.admin.rpc('read_optional_email_review'), options.requestTimeoutMs);
+  const review = approved?.error ? undefined : approvedSender(approved?.data, config, env);
+  if (!review) return { ...results, deferred: 1, retryAfterSeconds: 3600 };
   const evaluation = await requestWithin(() => refreshNotificationConditions(caller), options.requestTimeoutMs);
   if (!evaluation) throw new Error('Could not refresh alert conditions');
   const page = await requestWithin(() => caller.admin.rpc('notification_email_page', {
     p_recipient_user_id: caller.userId, p_household_id: caller.householdId,
   }), options.requestTimeoutMs);
-  const results = { attempted: 0, sent: 0, suppressed: 0, failed: 0 };
   const pageRetry = claimRetryAfterSeconds(page?.error);
   if (pageRetry !== undefined) return { ...results, deferred: 1, retryAfterSeconds: pageRetry };
   const deliveries = page?.data;
@@ -167,7 +203,7 @@ export async function dispatchRecipient(caller: Caller, config: EmailConfig, opt
     ? user.email.trim().toLowerCase() : undefined;
   for (const delivery of deliveries as DeliveryRow[]) {
     if (performance.now() >= deadline) break;
-    const result = await dispatchOne(caller, delivery, config, { ...options, env }, email);
+    const result = await dispatchOne(caller, delivery, config, review, { ...options, env }, email);
     if (typeof result !== 'string' && result.state === 'deferred') {
       return { ...results, deferred: 1, retryAfterSeconds: result.retryAfterSeconds };
     }

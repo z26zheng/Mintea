@@ -8,6 +8,8 @@ import * as alerts from '../packages/core/src/domain/notifications.ts';
 import { isValidTimeZone } from '../packages/core/src/domain/dates.ts';
 
 const choiceVersion = (number) => `a1000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
+const reviewId = choiceVersion(80);
+const emailOffer = { review_id: reviewId, legal_name: 'Fictional Sender', reply_to: 'help@example.test', postal_address: '1 Fixture Lane, Testville' };
 const fixtures = [
   { user_id: 'first', notification_kind: 'connection-health', email_enabled: true, in_app_enabled: true,
     timezone: 'UTC', email_choice_version: choiceVersion(1) },
@@ -61,16 +63,16 @@ const {
 test('optional email saves use only the scoped RPC and expose a generic failure', async () => {
   const signal = new AbortController().signal;
   const { calls, client } = fixtureClient();
-  const weekly = { userId: 'first', householdId: 'home', kind: 'weekly-review', enabled: true, expected: choiceVersion(2) };
+  const weekly = { userId: 'first', householdId: 'home', kind: 'weekly-review', enabled: true, expected: choiceVersion(2), reviewId };
   await setAlertEmailPreference(client, weekly, signal);
   await setAlertEmailPreference(client, { ...weekly, kind: 'budget', expected: null });
   await setAlertEmailPreference(client, { ...weekly, enabled: false }, signal);
   await turnOffAllAlertEmails(client, 'first', 'home', signal);
   assert.deepEqual(calls, [
-    ['set_alert_email_preference', { p_user_id: 'first', p_household_id: 'home', p_kind: 'weekly-review', p_enabled: true,
-      p_expected: choiceVersion(2) }], ['signal', signal], ['send'],
-    ['set_alert_email_preference', { p_user_id: 'first', p_household_id: 'home', p_kind: 'budget', p_enabled: true,
-      p_expected: null }], ['send'],
+    ['consent_optional_notification_email', { p_user_id: 'first', p_household_id: 'home', p_kind: 'weekly-review',
+      p_expected: choiceVersion(2), p_disclosure: 'optional-alerts-v1', p_review_id: reviewId }], ['signal', signal], ['send'],
+    ['consent_optional_notification_email', { p_user_id: 'first', p_household_id: 'home', p_kind: 'budget',
+      p_expected: null, p_disclosure: 'optional-alerts-v1', p_review_id: reviewId }], ['send'],
     ['set_alert_email_preference', { p_user_id: 'first', p_household_id: 'home', p_kind: 'weekly-review', p_enabled: false,
       p_expected: choiceVersion(2) }], ['signal', signal], ['send'],
     ['set_alert_email_preference', { p_user_id: 'first', p_household_id: 'home', p_kind: null, p_enabled: false,
@@ -85,7 +87,7 @@ test('optional email saves use only the scoped RPC and expose a generic failure'
   const failed = fixtureClient({ code: '40001', message: 'private state' });
   await assert.rejects(setAlertEmailPreference(failed.client, weekly), /^Error: Could not save the alert email preference\.$/);
   await assert.rejects(turnOffAllAlertEmails(failed.client, 'first', 'home'), /^Error: Could not turn off alert emails\.$/);
-  assert.deepEqual(failed.calls.map(([method]) => method), ['set_alert_email_preference', 'send', 'set_alert_email_preference', 'send']);
+  assert.deepEqual(failed.calls.map(([method]) => method), ['consent_optional_notification_email', 'send', 'set_alert_email_preference', 'send']);
 });
 
 test('legacy email opt-outs only update enabled topics for the current reader', async () => {
@@ -316,9 +318,9 @@ function deliveryScreen(platform = 'web') {
   };
   let rows = fixtures.filter((row) => row.user_id === userId);
   let versionedEmailChoices = true;
-  let delivery = { rows, versionedEmailChoices };
+  let delivery = { rows, versionedEmailChoices, emailOffer };
   function deliverySettings() {
-    if (delivery.rows !== rows || delivery.versionedEmailChoices !== versionedEmailChoices) delivery = { rows, versionedEmailChoices };
+    if (delivery.rows !== rows || delivery.versionedEmailChoices !== versionedEmailChoices) delivery = { rows, versionedEmailChoices, emailOffer };
     return delivery;
   }
   const writes = [];
@@ -607,7 +609,7 @@ test('a delayed opt-in pins the displayed choice and a check never replays it af
   screen.replaceRows(screen.savedRows().map((row) => row.notification_kind === 'weekly-review' ? { ...row, email_enabled: false } : row));
   assert.equal(weeklySwitch().value, false);
   weeklySwitch().onValueChange(true);
-  const choice = { userId: 'first', householdId: 'home', kind: 'weekly-review', enabled: true, expected: choiceVersion(2) };
+  const choice = { userId: 'first', householdId: 'home', kind: 'weekly-review', enabled: true, expected: choiceVersion(2), reviewId };
   assert.deepEqual(screen.writes[0].change, choice);
 
   screen.replaceRows(screen.savedRows().map((row, index) => ({
@@ -640,7 +642,7 @@ test('an absent email topic submits a null version from the current household', 
   assert.equal(family.value, false);
   family.onValueChange(true);
   assert.deepEqual(screen.writes[0].change, { userId: 'first', householdId: 'home', kind: 'family-membership',
-    enabled: true, expected: null });
+    enabled: true, expected: null, reviewId });
   screen.writes[0].reject(new Error('Write lost'));
   await settle();
   assert.equal(find(screen.render(), 'Switch', 'Family membership by email').value, false);

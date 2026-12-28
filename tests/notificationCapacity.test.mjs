@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { home, member, owner, rows, scenario } from './support/household.mjs';
-import { notificationMailCapacitySql } from './support/notificationMailCapacity.mjs';
+import { mailReviewId, notificationMailCapacitySql, notificationMailConsentFixtureSql, notificationMailReviewSql } from './support/notificationMailCapacity.mjs';
 
 const reportSql = readFileSync(new URL('../scripts/notification-email-health.sql', import.meta.url), 'utf8');
 const health = async db => (await db.exec(reportSql)).flatMap(r => r.rows)[0].notification_email_health;
@@ -19,6 +19,8 @@ const delay = (operation, expected) => assert.rejects(operation, error => {
 });
 
 async function pair(db) {
+  const [{ migrated }] = await rows(db, "select to_regprocedure('mintea_mail.begin_notification_email_handoff(uuid,uuid,uuid,integer,integer,text,text,text)') is not null as migrated");
+  if (migrated) await db.exec(notificationMailReviewSql() + notificationMailConsentFixtureSql);
   await db.query(`insert into public.notification_preferences (user_id, notification_kind, email_enabled)
     values ($1, 'family-membership', true)`, [owner]);
   await db.query(`insert into public.notifications(household_id,recipient_user_id,notification_key,notification_class,
@@ -34,8 +36,9 @@ async function pair(db) {
     optionalPage: () => scalar(db, 'public.notification_email_page($1,$2)', [owner, home]),
     accessPage: () => scalar(db, 'public.access_notice_page()'),
     alert: (attempt = 1, email = 'owner@example.test') => scalar(db,
-      'public.begin_notification_email_handoff($1,$2,$3,1,$4,$5,$6,$7)',
-      [optional, owner, home, attempt, email, email && digest, email && digest]),
+      migrated ? 'public.begin_notification_email_handoff($1,$2,$3,1,$4,$5,$6,$7,$8)'
+        : 'public.begin_notification_email_handoff($1,$2,$3,1,$4,$5,$6,$7)',
+      [optional, owner, home, attempt, email, email && digest, email && digest, ...(migrated ? [mailReviewId] : [])]),
     security: (attempt = 1, email = 'member@example.test') => scalar(db,
       "public.begin_access_notice_handoff($1,$2,$3,'role',$4,$5,$6)",
       [access, member, home, attempt, email, email && digest]),

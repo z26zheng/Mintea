@@ -187,6 +187,8 @@ const familyLaunchRelease = '20261228085600';
 const familyLaunchMigration = 'supabase/migrations/20261228085600_hold_new_family_access.sql';
 const receiptPrivacyRelease = '20261228085700';
 const receiptPrivacyMigration = 'supabase/migrations/20261228085700_hold_new_receipt_attachments.sql';
+const optionalEmailRelease = '20261228090000';
+const optionalEmailMigration = 'supabase/migrations/20261228090000_control_optional_email_withdrawal.sql';
 const boundReceiptRelease = '20261228085000';
 const boundReceiptMigration = 'supabase/migrations/20261228085000_bind_deletion_receipt_to_request.sql';
 const budgetConditions = 'mintea_mail.budget_notification_conditions(uuid,uuid,date)';
@@ -1361,7 +1363,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         mailRelease, deletionReceiptRelease, familyVisibilityRelease, familyRoleRelease, accessNoticeRelease, accessGroupingRelease,
         quietRelease, coordinationRelease, permissionRelease, inviteRetentionRelease, monthlyConsentRelease,
         reviewReadRelease, accessAddressRelease, alertPriorityRelease, legacyHoldRelease, priorityRecheckRelease, outcomeRelease,
-        mailCapacityRelease, mailChoiceRelease, mailHandoffRelease, waitingAlertRelease, boundReceiptRelease, eligibilityRelease, expiryRelease, familyLaunchRelease, receiptPrivacyRelease]) {
+        mailCapacityRelease, mailChoiceRelease, mailHandoffRelease, waitingAlertRelease, boundReceiptRelease, eligibilityRelease, expiryRelease, familyLaunchRelease, receiptPrivacyRelease, optionalEmailRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -2015,7 +2017,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= receiptPrivacyRelease ? receiptPrivacyRelease
+        const expected = step >= optionalEmailRelease ? optionalEmailRelease
+          : step >= receiptPrivacyRelease ? receiptPrivacyRelease
           : step >= familyLaunchRelease ? familyLaunchRelease
           : step >= expiryRelease ? expiryRelease
           : step >= eligibilityRelease ? eligibilityRelease
@@ -2307,6 +2310,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [eligibilityRelease, expiryMigration, boundReceiptRelease],
           [expiryRelease, familyLaunchMigration, eligibilityRelease],
           [familyLaunchRelease, receiptPrivacyMigration, expiryRelease],
+          [receiptPrivacyRelease, optionalEmailMigration, familyLaunchRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -3004,11 +3008,13 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       'grant execute on function public.unsubscribe_notification_email(text) to authenticated',
       'grant execute on function public.notification_dispatch_status(uuid,uuid,integer,integer,text) to service_role',
       'grant execute on function public.begin_weekly_review_email_handoff(uuid,uuid,integer,integer,text) to service_role',
-      'revoke execute on function public.begin_notification_email_handoff(uuid,uuid,uuid,integer,integer,text,text,text) from service_role',
+      `delete from supabase_migrations.schema_migrations where version = '${optionalEmailRelease}'`,
+      'grant execute on function mintea_mail.begin_notification_email_handoff(uuid,uuid,uuid,integer,integer,text,text,text) to service_role',
+      'revoke execute on function public.begin_notification_email_handoff(uuid,uuid,uuid,integer,integer,text,text,text,uuid) from service_role',
       "create function public.unsubscribe_notification_email(uuid) returns boolean language sql as 'select true'",
       `create or replace function public.begin_notification_email_handoff(
         p_delivery_id uuid,p_recipient_user_id uuid,p_household_id uuid,p_version integer,p_attempt integer,
-        p_email text,p_token_digest text,p_payload_digest text
+        p_email text,p_token_digest text,p_payload_digest text,p_sender_review_id uuid
       ) returns text language plpgsql security definer set search_path = '' as $$ begin return 'ready'; end; $$`,
     ]) {
       await db.exec('begin');

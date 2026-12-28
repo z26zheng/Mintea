@@ -38,7 +38,7 @@ test('a refund posted during address lookup spares the email slot for a still-ac
     await post(category, 750);
 
     const begin = async (job, attempt = 1) => (await rows(db,
-      'select public.begin_notification_email_handoff($1,$2,$3,1,$4,$5,$6,$7) as decision',
+      'select mintea_mail.begin_notification_email_handoff($1,$2,$3,1,$4,$5,$6,$7) as decision',
       [job.id, owner, home, attempt, 'owner@example.test', 'a'.repeat(64), 'b'.repeat(64)]))[0].decision;
     assert.equal(await begin(queue[0]), 'suppressed');
     assert.deepEqual(await rows(db, 'select * from mintea_mail.handoffs'), []);

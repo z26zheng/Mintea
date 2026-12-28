@@ -244,15 +244,13 @@ supabase secrets set EMAIL_REPLY_TO="support@YOUR_DOMAIN"
 Never put the Resend key in `apps/mintea/.env.local` or an `EXPO_PUBLIC_*`
 variable. Application emails use `supabase/functions/_shared/email.ts`, which
 sends both HTML and plaintext and requires an idempotency key for safe retries.
-The welcome message is the only current direct-send exception: it is an account
-onboarding message, not a notification about household financial state. Any
-future budget, connection-health, import, or other product alert must be generated
-from P11's in-app notification store and use email only as a delivery channel.
-The authenticated `email-welcome` function accepts POST and resolves the
-recipient from the caller’s Supabase account. It checks address suppression
-and returns a status of `suppressed`, `log-only` or `accepted`. Provider acceptance
-cannot confirm inbox delivery. Delivery logs omit message text, addresses,
-provider IDs and retry keys.
+The authenticated [welcome function](docs/WELCOME_EMAIL.md) returns HTTP 503
+for live delivery in this release. Budget, connection and other product
+alerts originate in the in-app inbox. [Optional email](docs/OPTIONAL_EMAIL_WITHDRAWAL.md)
+is paused while the sender and consent review is pending. New messages must
+include a free signed-out stop link. Provider acceptance cannot confirm
+inbox delivery. Delivery logs omit message text, addresses, provider IDs
+and retry keys.
 
 In **Alerts → Preferences**, the four optional email topics start off.
 They share one allowance per recipient of one message in any 24 hours

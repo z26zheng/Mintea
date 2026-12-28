@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { withNotificationMailFixture } from './support/notificationMailCapacity.mjs';
+import { fixtureReplyTo, mailReviewId, withNotificationMailFixture } from './support/notificationMailCapacity.mjs';
 import { withLedgerEdgeWorker } from './support/ledgerEdgeWorker.mjs';
 
 const data = result => {
@@ -64,9 +64,9 @@ async function withLostNotificationMail(signal, run) {
       readers, edge, signal, script: new URL('../scripts/local-notification-workers.mjs', import.meta.url),
       variables: {
         MINTEA_ACCESS_EMAIL_ENABLED: 'true', MINTEA_NOTIFICATION_EMAIL_ENABLED: 'true', EMAIL_DELIVERY_MODE: 'send',
-        RESEND_API_KEY: 'fictional', EMAIL_FROM: 'Mintea <alerts@example.test>',
+        RESEND_API_KEY: 'fictional', EMAIL_FROM: 'Mintea <alerts@example.test>', EMAIL_REPLY_TO: fixtureReplyTo,
         MINTEA_APP_URL: 'https://accounts.example.com',
-        MINTEA_ALERT_UNSUBSCRIBE_SECRET: randomBytes(32).toString('hex'),
+        MINTEA_OPTIONAL_EMAIL_REVIEW_ID: mailReviewId, MINTEA_ALERT_UNSUBSCRIBE_SECRET: randomBytes(32).toString('hex'),
         RESEND_NOTIFICATION_WEBHOOK_SECRET: 'whsec_' + signing.toString('base64'),
       },
       provider: ({ url, method, body, headers }) => {
@@ -115,7 +115,7 @@ async function withLostNotificationMail(signal, run) {
       for (const method of ['GET', 'HEAD']) {
         const opened = await fetch(target, { method, redirect: 'manual', signal });
         assert.equal(opened.status, 303);
-        assert.equal(opened.headers.get('location'), 'https://accounts.example.com/notifications?pane=preferences#');
+        assert.equal(opened.headers.get('location'), 'https://accounts.example.com/static/email/withdrawal' + link.search.replace('?', '#'));
         assert.equal(opened.headers.get('referrer-policy'), 'no-referrer');
         assert.equal(opened.headers.get('cache-control'), 'no-store');
         assert.equal(opened.headers.get('access-control-allow-origin'), null);
@@ -161,7 +161,7 @@ async function withLostNotificationMail(signal, run) {
       assert.equal((await (await post('notification-dispatch')).json()).attempted, 0);
       assert.equal(sent.length, 2);
     });
-  }, signal, { serviceAccess: true, edgeAccess: true, fixtureSql });
+  }, signal, { serviceAccess: true, edgeAccess: true, project: 'https://disposable.example.com', fixtureSql });
 }
 
 test('signed callbacks recover both lost sends after opt-out and an address change without suppressing unrelated mail', workerLocal, async ({ signal }) => {

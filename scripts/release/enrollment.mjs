@@ -1,3 +1,4 @@
+import { optionalEmailHeldSql } from './notification-email.mjs';
 import { receiptPrivacyHeld } from './receipt-budget.mjs';
 
 export const enrollmentRelease = '20261228085500';
@@ -8,7 +9,8 @@ export const enrollmentApplied = `exists (select from supabase_migrations.schema
 // launch policy must hold publication even at zero remaining capacity.
 export const launchHoldSql = `select (select count(*) = 1 and bool_and(singleton and not us_email
   and not ca_outside_quebec_email) from mintea_registration.launch)
-  and (${receiptPrivacyHeld}) as held`;
+  and (${receiptPrivacyHeld})
+  and (${optionalEmailHeldSql}) as held`;
 
 export function enrollmentGuard(migrationDigest) {
   const functions = [

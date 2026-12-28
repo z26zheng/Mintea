@@ -605,13 +605,13 @@ test('email opt-out searches open the same reviewable preferences on web and mob
   }
   const copy = topic.paragraphs.join(' ');
   assert.match(copy, /All four start off.*one email in any 24 hours.*three in any seven days.*Monday at 9 AM/);
-  assert.match(copy, /Unsubscribe, use it within 45 days on a message sent to your current sign-in address/);
-  assert.match(copy, /stops only topics that have stayed on since we sent that message.*Alerts → Preferences to check what’s on or turn off all optional alert emails/);
+  assert.match(copy, /Unsubscribe in your inbox.*without signing in for at least 60 days.*current address/);
+  assert.match(copy, /stops topics that have stayed on since the email.*later choice, open Alerts → Preferences/);
   assert.match(copy, /account security emails and Family access notices/);
   assert.equal(guideResults('privacy', 'alert emails')[0]?.id, 'alerts');
   assert.match(guideTopic('privacy', 'alerts').paragraphs.join(' '),
     /saves which alerts you read, snooze or dismiss.*across devices.*notifications off.*weekly review.*stop a pending reminder/);
-  assert.match(guideTopic('privacy', 'alerts').paragraphs.join(' '), /Resend.*delivery reference.*permanent bounce.*45 days.*90 days/);
+  assert.match(guideTopic('privacy', 'alerts').paragraphs.join(' '), /Resend.*delivery reference.*permanent bounce.*75 days.*90 days/);
   assert.match(guideTopic('privacy', 'delete').paragraphs.join(' '), /Check a recent deletion.*same browser tab or app.*seven days/);
   assert.match(guideTopic('privacy', 'delete').paragraphs.join(' '), /before signing in again.*Retry device cleanup.*does not request another account deletion/);
   assert.equal(searchWorkspaceCommands('change my email')[0]?.id, 'email');
@@ -637,7 +637,7 @@ test('quiet hours searches explain the personal schedule and open Alerts prefere
     }
   }
   const copy = topic.paragraphs.join(' ');
-  assert.match(copy, /Connection health, Budget updates, Family membership or Weekly review reminder.*Quiet hours to pause delivery of those four optional emails and matching phone notifications/);
+  assert.match(copy, /Connection health, Budget updates, Family membership and Weekly review reminder.*delivery are paused.*Quiet hours to pause delivery of those four optional emails and matching phone notifications/);
   assert.match(copy, /records your household’s current time zone.*personal schedule when you travel/);
   assert.match(copy, /topic choices still apply.*check your Alerts inbox anytime.*Requested messages, account security emails and Family access notices can still arrive/);
 });

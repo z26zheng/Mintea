@@ -6,10 +6,10 @@ import { dispatchScheduledOptionalNotices } from './scheduler.ts';
 const id = (number: number) => `70ac0000-0310-4000-a000-${String(number).padStart(12, '0')}`;
 const householdId = id(20);
 const providerId = id(30);
-const config = { deliveryMode: 'send', apiKey: 'fixture-key', from: 'dispatch@example.test' } as const;
+const config = { deliveryMode: 'send', apiKey: 'fixture-key', from: 'dispatch@example.test', replyTo: 'help@example.test' } as const;
 const env = (name: string) => ({
   MINTEA_APP_URL: 'https://mintea.example.com', SUPABASE_URL: 'https://database.example.com',
-  MINTEA_ALERT_UNSUBSCRIBE_SECRET: 'bc'.repeat(32),
+  MINTEA_ALERT_UNSUBSCRIBE_SECRET: 'bc'.repeat(32), MINTEA_OPTIONAL_EMAIL_REVIEW_ID: id(31),
 })[name];
 const authUser = (user: string) => ({ data: { user: {
   id: user, email: `${user}@example.test`, email_confirmed_at: '2026-12-25T00:00:00Z',
@@ -60,6 +60,10 @@ function fixture({
       const override = rpcReply?.(name, args);
       if (override !== undefined) return await override;
       switch (name) {
+        case 'read_optional_email_review': return { data: {
+          review_id: id(31), sender: config.from, reply_to: config.replyTo, legal_name: 'Fictional Sender',
+          postal_address: '1 Fixture Lane, Testville', app_origin: env('MINTEA_APP_URL'), project_origin: env('SUPABASE_URL'),
+        } };
         case 'refresh_connection_notifications': return { data: { upserted: 0, resolved: 0 } };
         case 'refresh_weekly_review_notification': return { data: 0 };
         case 'notification_email_page': return { data: [delivery(String(args.p_recipient_user_id))] };

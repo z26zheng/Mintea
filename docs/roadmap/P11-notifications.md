@@ -4,8 +4,12 @@
 
 **Release status.** Alerts includes a private inbox, per-reader delivery
 preferences, bill reminders and free account thresholds. The candidate uses
-backend contract `20261228085000`. Keep both product email senders and their
+backend contract `20261228090000`. Keep both product email senders and their
 schedules off in production pending the separate delivery checks below.
+New optional email requires [reviewed consent and a signed-out opt-out](../OPTIONAL_EMAIL_WITHDRAWAL.md).
+No current or scheduled sender approval is permitted at launch. Keep
+standalone welcome mail and [phone delivery](../NATIVE_PUSH_LAUNCH_HOLD.md)
+off. Existing in-app alerts and withdrawal remain available.
 
 Routine email is opt-in. Eligibility, account visibility and the recipient's
 delivery preferences are checked before sending. An unread condition can go
@@ -51,7 +55,7 @@ each channel. [Customer email release sequence](../PRODUCT_ROADMAP.md#before-rel
 |---|---|---|
 | Confirm signup, reset a password, accept an Auth invite or change a sign-in address | Supabase Auth sends the requested action promptly. Secure email changes need both confirmations. Respect request rate limits, expiry and intentional resends. | Four action templates cover these requests. Verify secure links and both confirmation orders on the approved site and signed apps. |
 | Password or email changed, authenticator added or removed, sign-in provider linked or unlinked | Supabase Auth sends one security notice to each required address after a verified change. Keep recovery and support easy to find. | Verify all six notice switches, the old inbox after email changes and the removal wording for both verified and discarded factors before Free. |
-| Family invitation | The owner sends the private link directly. Mintea explains this at creation and confirms a verified join in the app. The Supabase Auth invite is a separate flow. | Check lost replies, expired and revoked links, session changes and the joined Family name. Never send another invitation from the alert queue. |
+| Family invitation | New invitations and joins are paused. Owners can still revoke pending invitations. The Supabase Auth invite is a separate flow. | Check lost replies, expired and revoked links, session changes and the joined Family name. Never send another invitation from the alert queue. |
 | Account deletion requested or completed | Show the review and any outstanding cleanup in the app. Confirm completion only when the data cleanup and Auth removal both commit. Offer a [same-device receipt](../DELETION_RECEIPTS.md) for up to seven days. | Rehearse a lost reply, fresh sign-in, expiry and soft deletion. Never retain a deleted profile just to send a follow-up. |
 | Family role change or new reader of shared accounts | Record the change in Alerts. Queue a private notice to the affected member or sharing owner, independently of optional mail. Ordinary sharing edits stay in the app. | Before Free, verify [Family access notices](#family-access-notices), changed membership, suppression and cleanup. |
 | Purchase, renewal, payment failure, trial or price change if offered, cancellation, refund | Check the payer's purchase channel. Use Mintea via Stripe on web or the applicable Apple or Google receipt. Assign one sender for any required event that lacks coverage. | Before sales, verify delivery, amounts, tax, effective dates and remedy against each enabled provider. One failure notice per unresolved episode except required reminders. Test recovery, delayed approval, grace and charge reversals. |
@@ -153,8 +157,8 @@ changes across scheduler calls, when separate access emails can still be sent.
 - Count an uncertain handoff conservatively. A retry must use the same
   delivery key inside the provider's safe window. A new problem,
   renewed opt-in or change of household does not reset a personal limit.
-- Include a visible preferences link and a one-click unsubscribe for
-  optional mail. Verify that link scanners cannot change consent with
+- Include a free signed-out stop link, a preferences link and a one-click
+  unsubscribe for optional mail. Verify that link scanners cannot change consent with
   a GET. Never put unsubscribe controls on a password reset.
 
 The [email preference update](../../supabase/migrations/20261228082000_guard_alert_email_choices.sql)
@@ -198,17 +202,24 @@ deploying new email links or changing the sender, origin, template or secret.
 The optional alert headers use [RFC 8058](https://www.rfc-editor.org/rfc/rfc8058).
 A POST to `/functions/v1/notification-email-feedback/unsubscribe` needs the
 original opaque query token and one-click marker. Exclude query strings
-from gateway and proxy logs. The link works for 45 days from the last
-handoff while the receiving address is still the sign-in address. It stops
-topics that have stayed on since issuance. Replays preserve subsequent choices.
+from gateway and proxy logs. New links must work for at least 60 full days
+after sending while the receiving address is still the sign-in address.
+The [withdrawal migration](../../supabase/migrations/20261228090000_control_optional_email_withdrawal.sql)
+keeps unused credentials for 75 continuous days from the latest authorized
+attempt or a later signed delivery or delay. Review provider delays before
+opening delivery. A stop covers all continuous choices in that message.
+Replays preserve later choices. Check the saved state after cleanup on days
+44, 45, 46, 59, 60 and 61. A successful HTTP response alone proves nothing
+about a particular choice. Previously pruned links need support or Preferences.
 The [one-click POST](https://resend.com/docs/dashboard/emails/add-unsubscribe-to-transactional-emails)
 returns an empty 200 without redirecting. A used or expired credential
 gets the same response. An unavailable store returns 503 so the inbox can
-retry. GET and HEAD direct the browser to the same Alerts preferences as
-the visible footer link, without reading or changing consent. OPTIONS
-only checks availability. Test a scanner visit and a signed-out visit.
-Verify the redirect omits the credential, incoming fragment and referrer
-and that signing in opens Preferences. Confirm the saved choices there.
+retry. GET and HEAD open the standalone confirmation page without reading
+or changing consent. Check a scanner visit and a signed-out visit. Verify
+the opaque value travels to the page in the URL fragment, is removed from
+the address bar and is sent only in the confirmed POST body to the configured
+project. Verify no referrer, cookies or third-party requests. Confirm the
+saved choices independently in Preferences.
 Check that the sender's DKIM signature covers both List-Unsubscribe headers
 in received mail, and keep the route available when sending is paused.
 The visible preference link works independently of inbox support.
@@ -234,7 +245,9 @@ and replace the confirmation if the saved choices have changed.
 
 Run `public.prune_notification_email_history()` daily with the service role,
 including when both senders are paused. Each call can remove up to 100 access
-jobs, minimize up to 50 receipts and remove up to 50 expired receipts. Repeat
+jobs, minimize up to 50 receipts, remove up to 50 expired receipts and
+retire up to 50 inactive consent records. The last three counts contribute
+to `receipts_changed`. Repeat
 until `jobs_removed` is below 100 and `receipts_changed` is below 50. Review
 persistent address suppressions separately. The job also drops capacity
 buckets older than the 31-day window and its opening partial hour, and
@@ -852,12 +865,15 @@ support available while signed out. A product delivery report cannot
 confirm receipt of an Auth message.
 
 The [daily cleanup](#optional-mail-budget) removes Family email jobs 45 days
-after creation and unconfirmed receipts 45 days after the last handoff.
-For accepted receipts, it clears the unsubscribe digest, consent snapshot
-and message fingerprint after 45 days and outcome metadata after 90 days,
-measured from the last handoff. A late callback cannot restore expired
-outcome metadata. After 90 days the accepted receipt survives only while
-the matching sent optional delivery version exists. Its provider ID and
+after creation. A receipt without an active unsubscribe credential is
+eligible for removal if unconfirmed, or for minimization if accepted, at
+45 days from the last handoff. An unused withdrawal credential extends
+that threshold through the full 75-day window above. A successful stop
+clears its digest and snapshot immediately. The cleanup removes ended
+consent evidence after 90 days once no handoff still references it.
+After 90 days, retain an accepted receipt while its withdrawal window is
+open or the exact sent version still exists. Remove outcome details once
+both the 90-day threshold and the active withdrawal window have passed. Its provider ID and
 address binding remain available for bounce and complaint correlation.
 Removing an Auth identity removes its receipt history. Keep aggregate
 counts private and exclude full callbacks, addresses, links and tokens from logs.

@@ -7,6 +7,7 @@ import { checkBuiltWebRevision, stampWebRelease } from './check-client-export.mj
 import { authActionFile, authActionHtml } from './auth-email-action.mjs';
 import { escapeHtml } from './web-html.mjs';
 import { writeIosAssociation } from './plaid-ios-association.mjs';
+import { writeOptionalEmailWithdrawalPage } from './optional-email-withdrawal-page.mjs';
 import { guides } from '../apps/mintea/lib/guideTopics.ts';
 import { httpsSiteOrigin, legacyMinteaOrigin, publishedMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 import {
@@ -288,4 +289,8 @@ await Promise.all(Object.entries(publicResources).map(([route, page]) => {
 const confirmation = path.join(path.dirname(indexPath), authActionFile);
 await mkdir(path.dirname(confirmation), { recursive: true });
 await writeFile(confirmation, authActionHtml({ preview: !productionWeb }));
+await writeOptionalEmailWithdrawalPage(path.dirname(indexPath), {
+  projectUrl: accountReviewAvailable ? httpsSiteOrigin(process.env.EXPO_PUBLIC_SUPABASE_URL) : null,
+  supportEmail: contact?.email,
+});
 if (productionWeb) checkBuiltWebRevision(path.dirname(indexPath), process.env);

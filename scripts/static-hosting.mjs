@@ -11,12 +11,14 @@ const pages = {
 };
 const resources = Object.values(pages).map((page) => `static/resources/${page}.html`);
 const authActionDocument = authActionFile.slice(0, -'.html'.length);
-const htmlFiles = ['index.html', ...resources, authActionFile];
+const emailWithdrawalPath = '/static/email/withdrawal';
+const emailWithdrawalFile = 'static/email/withdrawal.html';
+const htmlFiles = ['index.html', ...resources, authActionFile, emailWithdrawalFile];
 const association = '.well-known/apple-app-site-association';
 const deletionReviewPath = '/security/delete-account';
 const maxAssetBytes = 25 * 1024 * 1024;
 const privacyHeaders = '/*\n  Cache-Control: no-store\n  Referrer-Policy: no-referrer\n  X-Content-Type-Options: nosniff\n';
-const authConfirmationHeaders = [authActionPath, `/${authActionDocument}`, `/${authActionFile}`]
+const authConfirmationHeaders = [authActionPath, `/${authActionDocument}`, `/${authActionFile}`, emailWithdrawalPath, `/${emailWithdrawalFile}`]
   .map(path => `${path}\n  X-Frame-Options: DENY\n  Content-Security-Policy: frame-ancestors 'none'\n`).join('');
 
 function publicRewrites(extension, status) {
@@ -29,6 +31,7 @@ const cloudflareRules = [...publicRewrites('', '200'), `${authActionPath} /${aut
 const netlifyRules = [
   ...publicRewrites('.html', '200!'),
   `${authActionPath} /${authActionFile} 200!`,
+  `${emailWithdrawalPath} /${emailWithdrawalFile} 200!`,
   `${deletionReviewPath} /index.html 200`,
   '/auth/* /index.html 200',
   '/link/* /index.html 200',
@@ -147,6 +150,9 @@ export function packageStaticHosting(provider, exportDirectory, outputDirectory,
   const files = exportFiles(source);
   if (!files.includes(authActionFile)) {
     throw new PackageError('The production web export is missing the standalone email confirmation page.');
+  }
+  if (!files.includes(emailWithdrawalFile)) {
+    throw new PackageError('The production web export is missing the optional email withdrawal page.');
   }
   try { mkdirSync(output); } catch (error) {
     if (error.code === 'EEXIST') throw new PackageError('Choose a new output directory.');

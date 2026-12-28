@@ -1,7 +1,10 @@
 import { Webhook } from 'npm:standardwebhooks@1.1.1';
-import { alertUnsubscribeDigest, alertUnsubscribePublicPath, alertUnsubscribeToken, alertUnsubscribeWorkerPath } from '../_shared/alertUnsubscribe.ts';
+import {
+  alertBrowserWithdrawalPublicPath, alertBrowserWithdrawalWorkerPath, alertUnsubscribeDigest,
+  alertUnsubscribePublicPath, alertUnsubscribeToken, alertUnsubscribeWorkerPath,
+} from '../_shared/alertUnsubscribe.ts';
 import { isNotificationDeliveryReference, NOTIFICATION_DELIVERY_TAG } from '../_shared/email.ts';
-import { emailOrigin, emailPreferencesPath } from '../_shared/emailOrigin.ts';
+import { emailOrigin, emailWithdrawalPagePath } from '../_shared/emailOrigin.ts';
 
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_UNSUBSCRIBE_BODY_BYTES = 2 * 1024;
@@ -121,10 +124,11 @@ async function handleUnsubscribe(
 
   if (request.method !== 'POST') {
     // Inbox previews and security scanners must never read or change consent.
-    // An explicit empty fragment prevents browsers inheriting one from the link.
+    // Old inbox links open the same confirmation as new body links. The
+    // fragment never reaches the web server or the Referrer header.
     try {
       return response(303, {
-        Location: emailOrigin(getAppUrl()) + emailPreferencesPath + '#',
+        Location: emailOrigin(getAppUrl()) + emailWithdrawalPagePath + '#token=' + token,
         'Referrer-Policy': 'no-referrer',
         'X-Robots-Tag': 'noindex, nofollow',
       });
@@ -159,6 +163,46 @@ async function handleUnsubscribe(
   }
 }
 
+async function handleBrowserWithdrawal(
+  request: Request, url: URL, unsubscribe: (digest: string) => Promise<boolean>, getAppUrl: () => string | undefined,
+) {
+  let site: string;
+  try {
+    site = emailOrigin(getAppUrl());
+  } catch {
+    return response(503);
+  }
+  const headers = { 'Access-Control-Allow-Origin': site, Vary: 'Origin', 'Referrer-Policy': 'no-referrer' };
+  if (request.headers.get('origin') !== site) return response(403, { Vary: 'Origin' });
+  if (request.method !== 'POST') return response(405, { ...headers, Allow: 'POST' });
+  if (url.search || url.hash) return response(400, headers);
+  const type = request.headers.get('content-type');
+  if (type?.split(';', 1)[0].trim().toLowerCase() !== 'application/x-www-form-urlencoded' || type.includes(',')) {
+    return response(415, headers);
+  }
+  const length = request.headers.get('content-length');
+  if (length !== null && (!/^\d+$/.test(length) || Number(length) > 70)) return response(413, headers);
+
+  let token: string | undefined;
+  try {
+    const body = await readOriginalPayload(request, 70);
+    if (body === null) return response(413, headers);
+    token = alertUnsubscribeToken('?' + body);
+    if (!token) return response(400, headers);
+  } catch {
+    return response(400, headers);
+  }
+
+  try {
+    const result = await unsubscribe(await alertUnsubscribeDigest(token));
+    // A random, expired, used or withdrawn account token has the same public
+    // outcome as a completed withdrawal. Never reveal any account state.
+    return response(typeof result === 'boolean' ? 200 : 503, headers);
+  } catch {
+    return response(503, headers);
+  }
+}
+
 export function createEmailFeedbackHandler({
   getSigningSecret, getAppUrl = () => undefined, record, unsubscribe,
 }: {
@@ -172,6 +216,9 @@ export function createEmailFeedbackHandler({
     // The public gateway uses /functions/v1. The worker can receive the slug-prefixed path without it.
     if (url.pathname === alertUnsubscribeWorkerPath || url.pathname === alertUnsubscribePublicPath) {
       return handleUnsubscribe(request, url, unsubscribe, getAppUrl);
+    }
+    if (url.pathname === alertBrowserWithdrawalWorkerPath || url.pathname === alertBrowserWithdrawalPublicPath) {
+      return handleBrowserWithdrawal(request, url, unsubscribe, getAppUrl);
     }
 
     if (request.method !== 'POST') return response(405, { Allow: 'POST' });

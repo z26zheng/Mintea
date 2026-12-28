@@ -17,9 +17,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261228085700` and the exact build
-revision on the schema and Edge Functions. A clean database has 339 migration
-records. A project with the [Family preview](#family-preview-history) has 342.
+The current candidate requires contract `20261228090000` and the exact build
+revision on the schema and Edge Functions. A clean database has 340 migration
+records. A project with the [Family preview](#family-preview-history) has 343.
 
 Keep [new accounts on hold](ACCOUNT_ELIGIBILITY.md) at the Auth service and in both database markets before publishing. Verify returning sign-in separately.
 
@@ -1162,7 +1162,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    all 20 Edge preflights. The push scheduler and email feedback handler
    return the release header on an empty response without reading credentials,
    processing an event or sending anything. Each result must equal
-   `20261228085700@<full commit SHA>` for the exact build.
+   `20261228090000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -2114,8 +2114,12 @@ as 64 hex characters. Keep these settings out of clients and logs.
 Verify that `SUPABASE_URL` is the same project's public HTTPS origin and
 that the [unsubscribe checks](roadmap/P11-notifications.md#optional-mail-budget)
 pass. Test both signed headers in a received optional message. Open the
-link in a browser and verify it leads to Preferences without changing
-consent. Require an empty 200 for one-click POST and no redirect.
+link in a browser and verify it offers [free signed-out withdrawal](OPTIONAL_EMAIL_WITHDRAWAL.md)
+without a change on open. Confirm the saved state and pending suppression
+after cleanup through day 60. Require an empty 200 for one-click POST and
+no redirect. A future approved optional rollout also requires a matching
+`MINTEA_OPTIONAL_EMAIL_REVIEW_ID`, verified sender and postal details and
+current per-topic consent. Leave this review unset for this release.
 Keep tracking off. Verify the original recipient and delivery tag on signed
 feedback, including after an interrupted send. Both paths require
 `EMAIL_DELIVERY_MODE=send`, their own switch and a current [approved
