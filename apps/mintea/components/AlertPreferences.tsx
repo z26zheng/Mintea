@@ -37,7 +37,7 @@ import { useInlineFocus } from '../lib/useInlineFocus';
 import { Button, Card, ErrorNotice, Field, IconBadge, Skeleton } from './ui';
 
 type Channel = 'in_app_enabled' | 'email_enabled';
-type Scope = { userId: string; householdId: string; timeZone?: string; profileRefreshing?: boolean };
+type Scope = { userId: string; householdId: string; timeZone?: string; profileRefreshing?: boolean; narrow?: boolean };
 type DeliveryChoice =
   | { kind: AlertPreferenceKind; channel: 'in_app_enabled'; enabled: boolean }
   | { kind: OptionalAlertEmailKind; channel: 'email_enabled'; enabled: boolean; expected: AlertPreference['email_choice_version'] }
@@ -92,8 +92,11 @@ function quietHoursMatch(rows: readonly AlertPreference[], change: AlertQuietHou
 const MAX_THRESHOLD_CENTS = 1_000_000_000_000;
 const heading = 'text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50';
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
+const narrowCard = 'gap-[16px] p-[12px]';
+const narrowSection = 'gap-[12px] border-t border-ink-200 pt-[16px] dark:border-ink-700';
+const narrowButton = 'w-full !px-[12px] !py-[8px] web:!min-h-[48px]';
 
-function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing }: Scope) {
+function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing, narrow }: Scope) {
   const { client, queryViewer, session, sessionScope, isCurrentSession } = useAuth();
   const navigation = useNavigation();
   const focused = useIsFocused();
@@ -317,10 +320,10 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing 
   function preferenceSwitch({ kind, label, description }: typeof ALERT_TYPES[number], channel: Channel) {
     const preference = rows.find((row) => row.notification_kind === kind);
     const emailStartUnavailable = channel === 'email_enabled' && !versionedEmailChoices && !preference?.email_enabled;
-    return <View key={kind} className="min-h-14 flex-row items-center gap-3 border-t border-ink-100 py-2 dark:border-ink-800">
+    return <View key={kind} className="min-h-[56px] flex-row flex-wrap items-center gap-x-[12px] gap-y-[4px] border-t border-ink-100 py-[8px] dark:border-ink-800">
       <View className="min-w-0 flex-1 gap-0.5">
         <Text className="text-sm font-medium text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{label}</Text>
-        {description ? <Text className={detail}>{description}</Text> : null}
+        {!narrow && description ? <Text className={detail}>{description}</Text> : null}
       </View>
       <Switch accessibilityLabel={`${label} ${channel === 'email_enabled' ? 'by email' : 'in app'}`}
         accessibilityHint={description}
@@ -334,11 +337,12 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing 
           }
         }}
         trackColor={{ true: colors.accent }} />
+      {narrow && description ? <Text className={`w-full ${detail}`}>{description}</Text> : null}
     </View>;
   }
 
   return (
-    <Card className="gap-3 p-4 sm:p-5">
+    <Card className={narrow ? narrowCard : 'gap-3 p-4 sm:p-5'}>
       <View className="gap-1">
         <View className="flex-row flex-wrap items-center justify-between gap-2">
           <Text ref={focus.target('topics')} tabIndex={-1} accessibilityRole="header" aria-level={2} className={`${heading} shrink`}>Optional alert emails</Text>
@@ -359,7 +363,7 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing 
       {preferences.data ? <>
         {!versionedEmailChoices ? <Text className={detail}>You can turn optional emails off. Turning them on is temporarily unavailable.</Text> : null}
         <View>{EMAIL_ALERT_TYPES.map((topic) => preferenceSwitch(topic, 'email_enabled'))}</View>
-        <Button label="Turn off optional alert emails" variant="secondary" className="self-start"
+        <Button label="Turn off optional alert emails" variant="secondary" className={narrow ? narrowButton : 'self-start'}
           disabled={disabled || !optionalEmailsEnabled} loading={mutation.isPending && mutation.variables.change === 'off'}
           onPress={() => { void save('off'); }} />
         {visibleNotice?.status === 'off' && !disabled ? (
@@ -367,9 +371,9 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing 
         ) : null}
       </> : null}
       {preferences.data ? (
-        <View className="gap-3 rounded-xl border border-ink-200 bg-ink-50 p-3 dark:border-ink-700 dark:bg-ink-950 sm:p-4">
+        <View className={narrow ? narrowSection : 'gap-3 rounded-xl border border-ink-200 bg-ink-50 p-3 dark:border-ink-700 dark:bg-ink-950 sm:p-4'}>
           <View className="flex-row items-start gap-3">
-            <IconBadge name="moon-outline" size={36} />
+            {!narrow ? <IconBadge name="moon-outline" size={36} /> : null}
             <View className="min-w-0 flex-1 gap-1">
               <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Quiet hours</Text>
               <Text className={detail}>Pause optional alert emails and supported phone notifications during a window you choose. In-app alerts and essential emails stay available.</Text>
@@ -400,11 +404,13 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing 
           {!profileRefreshing && !quietZoneReady ? <Text className={detail}>Verify your household time zone to change quiet hours.</Text> : null}
           <View className="flex-row flex-wrap gap-2">
             <Button label={draft ? 'Cancel' : savedQuiet.kind === 'off' ? 'Set quiet hours' : 'Edit quiet hours'} variant="secondary"
+              className={narrow ? narrowButton : ''}
               expanded={Boolean(draft)} disabled={draft ? quietSaving : quietDisabled} onPress={() => {
                 if (draft) setQuietDraft((previous) => previous?.view === draft.view ? null : previous);
                 else beginQuietEdit();
               }} />
             {!draft && savedQuiet.kind !== 'off' ? <Button label="Turn off quiet hours" variant="ghost"
+              className={narrow ? narrowButton : ''}
               disabled={quietDisabled} loading={quietSaving} onPress={() => saveQuietHours(true)} /> : null}
           </View>
           {draft ? (
@@ -416,27 +422,28 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing 
                   const startLabel = formatAlertQuietTime(start);
                   const endLabel = formatAlertQuietTime(end);
                   return <Button key={start} label={`${startLabel} to ${endLabel}`} variant="secondary"
+                    className={narrow ? narrowButton : ''}
                     disabled={quietDisabled || staleDraft} onPress={() => editQuietHours({ start: startLabel, end: endLabel })} />;
                 })}
               </View>
-              <View className="gap-2 sm:flex-row">
-                <Field label="Start time" value={draft.start} onChangeText={(start) => editQuietHours({ start })}
+              <View className={narrow ? 'gap-[12px]' : 'gap-2 sm:flex-row'}>
+                <Field compact={narrow} label="Start time" value={draft.start} onChangeText={(start) => editQuietHours({ start })}
                   error={draft.start.trim() && !draftStart ? 'Enter a time like 10:00 PM or 22:00.' : undefined}
-                  autoComplete="off" autoCorrect={false} maxLength={12} editable={!quietDisabled && !staleDraft} className="sm:flex-1" />
-                <Field label="End time" value={draft.end} onChangeText={(end) => editQuietHours({ end })}
+                  autoComplete="off" autoCorrect={false} maxLength={12} editable={!quietDisabled && !staleDraft} className={narrow ? '' : 'sm:flex-1'} />
+                <Field compact={narrow} label="End time" value={draft.end} onChangeText={(end) => editQuietHours({ end })}
                   error={draft.end.trim() && !draftEnd ? 'Enter a time like 7:00 AM or 07:00.'
                     : draftEnd && draftEnd === draftStart ? 'Choose an end time different from the start.' : undefined}
-                  autoComplete="off" autoCorrect={false} maxLength={12} editable={!quietDisabled && !staleDraft} className="sm:flex-1" />
+                  autoComplete="off" autoCorrect={false} maxLength={12} editable={!quietDisabled && !staleDraft} className={narrow ? '' : 'sm:flex-1'} />
               </View>
-              <Button label="Save quiet hours" className="self-start" onPress={() => saveQuietHours()} loading={quietSaving}
+              <Button label="Save quiet hours" className={narrow ? narrowButton : 'self-start'} onPress={() => saveQuietHours()} loading={quietSaving}
                 disabled={quietDisabled || staleDraft || !quietChanged || !draftStart || !draftEnd || draftStart === draftEnd} />
             </View>
           ) : null}
         </View>
       ) : null}
-      <View className="flex-row items-start gap-3 rounded-xl border border-ink-200 bg-ink-50 p-3 dark:border-ink-700 dark:bg-ink-950">
-        <IconBadge name="shield-checkmark-outline" size={36} />
-        <View className="min-w-0 flex-1 gap-1">
+      <View className={narrow ? narrowSection : 'flex-row items-start gap-3 rounded-xl border border-ink-200 bg-ink-50 p-3 dark:border-ink-700 dark:bg-ink-950'}>
+        {!narrow ? <IconBadge name="shield-checkmark-outline" size={36} /> : null}
+        <View className={narrow ? 'gap-1' : 'min-w-0 flex-1 gap-1'}>
           <Text accessibilityRole="header" aria-level={2} className="text-sm font-semibold text-ink-900 dark:text-ink-50">Family access notices</Text>
           <Text className={detail}>In-app notices are always on when your Family role changes or a new member gains access to accounts you share.</Text>
           <Text className={detail}>Mintea may also email your verified address even when optional alert emails are off. Family access notices are outside the optional email limits.</Text>
@@ -454,8 +461,9 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing 
 }
 
 function ThresholdFields({
-  account, rule, userId, onSaved,
+  account, rule, userId, onSaved, narrow,
 }: {
+  narrow?: boolean;
   account: Awaited<ReturnType<typeof fetchAccountAlertSettings>>['accounts'][number];
   rule?: AccountAlertRuleRow;
   userId: string;
@@ -490,12 +498,12 @@ function ThresholdFields({
   });
 
   return (
-    <View className="gap-3 rounded-2xl bg-ink-50 p-3 dark:bg-ink-950 sm:p-4">
+    <View className={narrow ? narrowSection : 'gap-3 rounded-2xl bg-ink-50 p-3 dark:bg-ink-950 sm:p-4'}>
       <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{account.name} · {currency}</Text>
-      <View className="flex-row flex-wrap gap-3">
+      <View className={narrow ? 'gap-[12px]' : 'flex-row flex-wrap gap-3'}>
         {account.is_asset ? (
           <Field
-            className="min-w-[140px] flex-1"
+            compact={narrow} className={narrow ? '' : 'min-w-[140px] flex-1'}
             label={`Low balance (${currency})`}
             value={low}
             onChangeText={(value) => setDraft((current) => ({ ...current ?? saved, low: value }))}
@@ -507,7 +515,7 @@ function ThresholdFields({
           />
         ) : null}
         <Field
-          className="min-w-[140px] flex-1"
+          compact={narrow} className={narrow ? '' : 'min-w-[140px] flex-1'}
           label={`Large debit (${currency})`}
           value={large}
           onChangeText={(value) => setDraft((current) => ({ ...current ?? saved, large: value }))}
@@ -527,7 +535,7 @@ function ThresholdFields({
       ) : null}
       <Button
         label="Save thresholds"
-        className="self-start"
+        className={narrow ? narrowButton : 'self-start'}
         disabled={!changed || stale || lowError || largeError}
         loading={mutation.isPending}
         onPress={() => mutation.mutate()}
@@ -536,7 +544,7 @@ function ThresholdFields({
   );
 }
 
-function AccountAlertSettings({ userId, householdId }: Scope) {
+function AccountAlertSettings({ userId, householdId, narrow }: Scope) {
   const client = useClient();
   const queryClient = useQueryClient();
   const [accountId, setAccountId] = useState<string | null>(null);
@@ -546,7 +554,7 @@ function AccountAlertSettings({ userId, householdId }: Scope) {
   const account = accounts.find(({ id }) => id === accountId) ?? accounts[0];
 
   return (
-    <Card className="gap-3 p-4 sm:p-5">
+    <Card className={narrow ? narrowCard : 'gap-3 p-4 sm:p-5'}>
       <View className="gap-1">
         <Text accessibilityRole="header" aria-level={2} className={heading}>Account thresholds</Text>
         <Text className={detail}>Choose thresholds in each account’s currency. Low-balance alerts use recorded balances. Large-debit alerts cover posted purchases and withdrawals from the last seven days.</Text>
@@ -577,6 +585,7 @@ function AccountAlertSettings({ userId, householdId }: Scope) {
             </View>
           ) : null}
           <ThresholdFields
+            narrow={narrow}
             key={`${account.id}:${account.currency}`}
             account={account}
             userId={userId}

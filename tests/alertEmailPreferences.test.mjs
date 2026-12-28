@@ -899,7 +899,9 @@ test('notification links select Preferences with only the known query and preser
   const inboxReads = [];
   let refreshing = false;
   const { default: Notifications } = load(routeCode, {
-    react: ui.react, 'react/jsx-runtime': runtime, 'react-native': named('Text', 'View'),
+    react: ui.react, 'react/jsx-runtime': runtime, 'react-native': {
+      ...named('Text', 'View'), Platform: { OS: 'android' }, useWindowDimensions: () => ({ width: 390, fontScale: 2 }),
+    },
     'expo-router': {
       useRouter: () => ({ setParams(next) { params = next; }, replace(next) { params = next.params; } }), useNavigation: () => ({}),
       useFocusEffect() {}, useLocalSearchParams: () => params,
@@ -919,6 +921,8 @@ test('notification links select Preferences with only the known query and preser
   const link = ui.render(Notifications);
   const pane = link.find(({ type }) => type === 'SegmentedControl').props;
   assert.equal(pane.value, 'preferences');
+  assert.equal(pane.columns, 1);
+  assert.equal(link.find(({ type }) => type === 'AlertPreferences').props.narrow, true);
   assert.deepEqual(inboxReads, [false]);
   assert.equal(link.find(({ type }) => type === 'AlertPreferences').props.userId, 'first');
   assert.equal(link.find(({ type }) => type === 'AlertPreferences').props.timeZone, 'America/New_York');

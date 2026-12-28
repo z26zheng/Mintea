@@ -8,6 +8,9 @@ import { authOrigin, directory, serveWebFile, verifyBrowserExport } from './supp
 
 const enabled = directory && process.env.MINTEA_EMAIL_WEBKIT_QA === '1' && process.env.MINTEA_LOCAL_LEDGER_QA === '1';
 const acknowledge = '/rest/v1/rpc/acknowledge_weekly_review';
+const preferenceSave = '/rest/v1/rpc/set_alert_email_preference';
+const preferenceRpcs = [preferenceSave, ...['initialize_reporting_timezone', 'refresh_my_weekly_review_notification',
+  'get_visible_bank_connections_with_environment', 'current_account_alert_details'].map(name => '/rest/v1/rpc/' + name)];
 const schedules = '/rest/v1/recurring_bill_plans';
 const data = result => {
   assert.ifError(result.error);
@@ -50,8 +53,9 @@ async function createReview({ readers: { owner }, client, service, edge }) {
 
 // Only Auth's identity check is simulated. All reporting and inbox reads,
 // including the acknowledgement, use the signed-in role through a Unix socket.
-async function installRoutes(context, edge, session) {
+async function installRoutes(context, edge, session, { preferences = false } = {}) {
   const accepted = [];
+  const saves = [];
   let blocked = 0;
   let failBills = true;
   const resumeBills = Promise.withResolvers();
@@ -76,8 +80,9 @@ async function installRoutes(context, edge, session) {
     if (request.headers().authorization !== 'Bearer ' + session.access_token) return deny();
     if (url.pathname === '/auth/v1/user' && method === 'GET') return route.fulfill({ json: session.user, headers });
     const reading = ['GET', 'HEAD'].includes(method) && /^\/rest\/v1\/[a-z_]+$/.test(url.pathname);
-    if (!reading && !(method === 'POST' && url.pathname === acknowledge)) return deny();
-    if (url.pathname === schedules) {
+    const allowed = preferences ? preferenceRpcs.includes(url.pathname) : url.pathname === acknowledge;
+    if (!reading && !(method === 'POST' && allowed)) return deny();
+    if (!preferences && url.pathname === schedules) {
       if (failBills) return route.fulfill({ status: 403, json: { code: '42501', message: 'Fixture pause' }, headers });
       await resumeBills.promise;
     }
@@ -88,13 +93,79 @@ async function installRoutes(context, edge, session) {
       headers: Object.fromEntries(Object.entries(request.headers()).filter(([key]) => forwarded.includes(key))),
     });
     const body = Buffer.from(await response.arrayBuffer());
+    if (url.pathname === preferenceSave) {
+      const { p_kind, p_enabled } = request.postDataJSON();
+      saves.push([p_kind, p_enabled, response.ok]);
+      // Lose the response after PostgreSQL commits. Only a readback can confirm the change.
+      return route.abort('failed');
+    }
     if (url.pathname === acknowledge) accepted.push(response.ok ? body.toString() : 'failed');
     for (const key of ['content-type', 'content-range']) if (response.headers.has(key)) headers[key] = response.headers.get(key);
     return route.fulfill({ status: response.status, headers, body });
   });
-  return { accepted, blocked: () => blocked, allowBills: () => { failBills = false; },
+  return { accepted, saves, blocked: () => blocked, allowBills: () => { failBills = false; },
     resume: resumeBills.resolve };
 }
+
+test('weekly email preferences reflow at double text size and confirm one opt-out after a lost reply', {
+  skip: !enabled, timeout: 150_000,
+}, async ({ signal }) => {
+  verifyBrowserExport();
+  const { webkit } = createRequire(import.meta.url)(process.env.MINTEA_EMAIL_PLAYWRIGHT_CORE || 'playwright-core');
+  await withLedgerFixture(async fixture => {
+    const review = await createReview(fixture);
+    const browser = await webkit.launch({
+      headless: true, executablePath: process.env.MINTEA_EMAIL_WEBKIT, proxy: { server: 'http://127.0.0.1:9' },
+    });
+    try {
+      const context = await browser.newContext({ viewport: { width: 320, height: 690 }, serviceWorkers: 'block' });
+      const api = await installRoutes(context, fixture.edge, review.session, { preferences: true });
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.name));
+      page.setDefaultTimeout(15_000);
+      const byName = (role, name) => page.getByRole(role, { name, exact: true });
+      await page.goto(origin + '/notifications?pane=preferences', { waitUntil: 'domcontentloaded' });
+      await page.getByText('Weekly only', { exact: true }).waitFor();
+      await byName('button', 'Set quiet hours').click();
+      const start = byName('textbox', 'Start time');
+      assert.equal(await start.inputValue(), '10:00 PM');
+      await start.fill('10:37 PM');
+      await page.addStyleTag({ content: 'html {font-size: 200% !important}' });
+      await page.evaluate(() => document.fonts.ready);
+      await page.waitForFunction(() => {
+        const field = document.querySelector('input[aria-label="Start time"]');
+        return field && parseFloat(getComputedStyle(field).fontSize) >= 32 && field.scrollWidth <= field.clientWidth + 1;
+      }, null, { timeout: 5000 });
+      assert.equal(await start.inputValue(), '10:37 PM');
+      assert.equal(await byName('textbox', 'End time').evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
+      for (const label of ['Alerts', 'Preferences', 'Quiet hours', 'Family access notices', 'Save quiet hours',
+        'Turn off optional alert emails']) {
+        const split = await page.getByText(label, { exact: true }).evaluate(el => {
+          const node = el.firstChild;
+          const range = document.createRange();
+          return [...node.textContent.matchAll(/\S+/g)].some(word => {
+            range.setStart(node, word.index);
+            range.setEnd(node, word.index + word[0].length);
+            return range.getClientRects().length > 1;
+          });
+        });
+        assert.equal(split, false, label);
+      }
+      await byName('button', 'Turn off optional alert emails').press('Enter');
+      await page.getByText('Optional alert emails are off.', { exact: true }).waitFor();
+      await page.waitForFunction(() => document.activeElement.textContent === 'Optional alert emails are off.', null, { timeout: 5000 });
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.getByText('All topics off', { exact: true }).waitFor();
+      assert.equal(await byName('switch', 'Weekly review reminder by email').isChecked(), false);
+      assert.deepEqual(api.saves, [[null, false, true]]);
+      assert.equal(api.blocked(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  }, signal, { serviceAccess: true, edgeAccess: true });
+});
 
 test('a signed-in weekly review in WebKit suppresses pending mail only after the complete foreground view', {
   skip: !enabled, timeout: 150_000,

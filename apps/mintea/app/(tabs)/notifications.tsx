@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Text, View } from 'react-native';
+import { AppState, Platform, Text, useWindowDimensions, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter, type Href } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -77,6 +77,11 @@ function connectionSeverity({ key, severity }: InAppNotification): ConnectionNot
 
 export default function Notifications() {
   const { client, session, sessionScope, isCurrentSession } = useAuth();
+  const { width, fontScale } = useWindowDimensions();
+  const [columnWidth, setColumnWidth] = useState(0);
+  const [webTextScale, setWebTextScale] = useState(1);
+  // The sidebar and enlarged browser text can both narrow the usable column.
+  const narrow = (columnWidth || width) / Math.max(1, fontScale, webTextScale) < 320;
   const router = useRouter();
   const navigation = useNavigation();
   const queryClient = useQueryClient();
@@ -309,11 +314,16 @@ export default function Notifications() {
   if (timeZone) toIsoDateInTimeZone(new Date(), timeZone);
 
   return (
-    <Screen scroll maxWidth="3xl">
-      <View className="gap-3 px-4 pb-4 pt-4 sm:gap-4 sm:pt-6">
-        <View className="min-h-11 flex-row flex-wrap items-center justify-between gap-3">
-          <View className="min-w-0 flex-1">
-            <Title ref={heading}>Alerts</Title>
+    <Screen scroll={pane === 'preferences' ? 'form' : true} maxWidth="3xl">
+      <View onLayout={({ nativeEvent }) => setColumnWidth(nativeEvent.layout.width)}
+        className={narrow ? 'gap-[12px] p-[12px]' : 'gap-3 px-4 pb-4 pt-4 sm:gap-4 sm:pt-6'}>
+        {Platform.OS === 'web' ? (
+          <View pointerEvents="none" aria-hidden className="absolute h-px w-4 opacity-0"
+            onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} />
+        ) : null}
+        <View className="min-h-[44px] flex-row flex-wrap items-center justify-between gap-[12px]">
+          <View className="min-w-0 max-w-full grow">
+            <Title ref={heading} compact={narrow}>Alerts</Title>
             {pane === 'inbox' && unread > 0 ? <Text accessibilityLiveRegion="polite"
               className="text-sm leading-5 text-ink-600 dark:text-ink-300">{unread} unread {unread === 1 ? 'alert' : 'alerts'}</Text> : null}
           </View>
@@ -323,15 +333,15 @@ export default function Notifications() {
           ) : null}
           <ProfileShortcut placement="header" current="notifications" />
         </View>
-        <SegmentedControl options={PANES} value={pane} onChange={(next) => {
+        <SegmentedControl options={PANES} value={pane} compact={narrow} columns={narrow ? 1 : undefined} onChange={(next) => {
           if (next === pane) return;
           openRequest.current += 1;
           if (knownParams) router.setParams({ pane: next });
           else router.replace({ pathname: '/(tabs)/notifications', params: { pane: next } });
-        }} className="w-full sm:max-w-[320px]" />
+        }} className="w-full sm:max-w-xs" />
         {pane === 'preferences' ? (
           profileUnavailable ? <ErrorNotice message="Could not load your alert preferences." onRetry={() => { void profile.refetch(); }} /> :
-            userId && householdId ? <AlertPreferences key={`${userId}:${householdId}`} userId={userId} householdId={householdId}
+            userId && householdId ? <AlertPreferences key={`${userId}:${householdId}`} userId={userId} householdId={householdId} narrow={narrow}
               timeZone={profile.isSuccess && !profile.isPlaceholderData ? timeZone : undefined} profileRefreshing={profile.isFetching} /> :
               <Loading label="Loading preferences…" />
         ) : (

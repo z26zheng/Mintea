@@ -300,7 +300,8 @@ function inboxScreen(initialNotices) {
   const modules = {
     react,
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { ...els('Text', 'View'), AppState: { addEventListener: () => ({ remove() {} }) } },
+    'react-native': { ...els('Text', 'View'), Platform: { OS: 'ios' }, useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
+      AppState: { addEventListener: () => ({ remove() {} }) } },
     'expo-router': {
       useLocalSearchParams: () => ({}),
       useRouter: () => ({ push: (href) => destinations.push(href) }),
