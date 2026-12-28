@@ -51,6 +51,52 @@ test('the offline gallery includes every message and disables email actions', as
   }
 });
 
+test('optional previews use the signed-out withdrawal and reviewed sender in both message formats', async () => {
+  const samples = await sampleEmailMessages();
+  const optional = new Map([
+    ['Connection alert', ['You have a Mintea alert', 'Review connections']],
+    ['Budget update', ['You have a Mintea alert', 'Open budget']],
+    ['Family change', ['You have a Mintea alert', 'Review Family']],
+    ['General alert fallback', ['You have a Mintea alert', 'Open Alerts']],
+    ['Weekly review', ['Review your week in Mintea', 'Open weekly review']],
+  ]);
+  const fromAddress = 'support@example.test';
+  const address = '100 Example Avenue, Sample City, NY 00000, USA';
+  for (const { label, subject, from, html, text } of samples) {
+    const expected = optional.get(label);
+    if (!expected) {
+      assert.equal(from, undefined, label);
+      assert.doesNotMatch(html + (text ?? ''), /Turn off optional alert emails|support@example\.test|\/static\/email\/withdrawal/, label);
+      continue;
+    }
+    const [expectedSubject, action] = expected;
+    assert.equal(subject, expectedSubject, label);
+    assert.equal(from, 'Mintea <' + fromAddress + '>', label);
+    const actions = [...html.matchAll(/<a href="([^"]+)"[^>]*>([^<]+)<\/a>/g)];
+    assert.deepEqual(actions.map(([, , copy]) => copy), [
+      action, 'Turn off optional alert emails', 'Manage email preferences', fromAddress,
+    ], label);
+    const [, withdrawalUrl] = actions[1];
+    assert.match(withdrawalUrl, /^https:\/\/mintea\.example\.com\/static\/email\/withdrawal#token=[0-9a-f]{64}$/, label);
+    assert.equal(actions[3][1], 'mailto:' + fromAddress, label);
+    for (const content of [html, text]) {
+      assert.ok(content.includes('Security and access notices continue'), label);
+      assert.ok(content.includes('Unsubscribe without signing in. The link works for at least 60 days'), label);
+      assert.ok(content.includes('Example Finance LLC'), label);
+      assert.ok(content.includes(address), label);
+    }
+    assert.ok(text.includes('Turn off optional alert emails: ' + withdrawalUrl), label);
+    optional.delete(label);
+  }
+  assert.equal(optional.size, 0);
+
+  const gallery = await renderEmailGallery();
+  assert.equal([...gallery.matchAll(/<dt>From<\/dt><dd>Mintea &lt;support@example\.test&gt;<\/dd>/g)].length, 5);
+  assert.equal([...gallery.matchAll(/Turn off optional alert emails: https:\/\/mintea\.example\/static\/email\/withdrawal/g)].length, 5);
+  assert.match(gallery, /Turn off optional email for free without signing in/);
+  assert.doesNotMatch(gallery, /mailto:|#token=|https:\/\/mintea\.example\.com/i);
+});
+
 test('the same offline week separates account mail, quiet hours and both optional limits', async () => {
   const html = await renderEmailGallery();
   const example = html.match(/<details id="cadence">([\s\S]*?)<\/details>/)?.[1];

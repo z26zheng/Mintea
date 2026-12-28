@@ -55,7 +55,7 @@ export function brandedEmail(input: BrandedEmailInput): {
   const optional = input.footer && 'optional' in input.footer ? input.footer.optional : undefined;
   const unsubscribeLabel = 'Turn off optional alert emails';
   const optionalFooter = optional ? `<p style="margin:0"><a href="${escapeHtml(optional.withdrawalUrl)}" style="display:inline-block;padding:9px 0;color:#006342;font-weight:700;line-height:22px;text-decoration:underline">${unsubscribeLabel}</a></p>` : '';
-  const contact = optional ? `<p style="margin:12px 0 0">${escapeHtml(optional.legalName)}<br>${escapeHtml(optional.postalAddress)}<br><a href="mailto:${escapeHtml(encodeURIComponent(optional.contactEmail).replace('%40', '@'))}">${escapeHtml(optional.contactEmail)}</a></p>` : '';
+  const contact = optional ? `<p style="margin:12px 0 0;overflow-wrap:anywhere">${escapeHtml(optional.legalName)}<br>${escapeHtml(optional.postalAddress)}<br><a href="mailto:${escapeHtml(encodeURIComponent(optional.contactEmail).replace('%40', '@'))}" style="color:#006342;text-decoration:underline">${escapeHtml(optional.contactEmail)}</a></p>` : '';
   const footer = input.footer && footerLink
     ? `<tr><td class="email-footer" style="padding:20px 28px;border-top:1px solid #DFE6E2;color:#495851;font-size:14px;line-height:22px">
 <p style="margin:0 0 2px">${escapeHtml(input.footer.reason)}</p>

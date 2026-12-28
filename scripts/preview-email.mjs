@@ -1,5 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
+import { emailWithdrawalPagePath } from '../supabase/functions/_shared/emailOrigin.ts';
 import { accessNoticeEmail, notificationEmail, welcomeEmail } from '../supabase/functions/_shared/emailTemplates.ts';
 import { weeklyReviewEmail } from '../supabase/functions/_shared/weeklyReviewEmail.ts';
 import { authEmailTemplatePatch } from './sync-auth-email-templates.mjs';
@@ -9,6 +10,13 @@ import { channels, policyFor } from './financial-notices/policy.mjs';
 // replace this reserved example.com host in any visible message text.
 const fixtureOrigin = 'https://mintea.example.com';
 const previewOrigin = 'https://mintea.example';
+// Show the same footer a reviewed sender supplies to each optional message.
+const optionalFooter = {
+  withdrawalUrl: `${fixtureOrigin}${emailWithdrawalPagePath}#token=${'0'.repeat(64)}`,
+  legalName: 'Example Finance LLC',
+  postalAddress: '100 Example Avenue, Sample City, NY 00000, USA',
+  contactEmail: 'support@example.test',
+};
 const emailPolicy = "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'";
 const usage = 'Usage: node --experimental-strip-types scripts/preview-email.mjs [--output NEW_HTML_FILE]';
 
@@ -153,28 +161,36 @@ export async function sampleEmailMessages() {
     { label: 'Family role changed', ...accessNoticeEmail(fixtureOrigin, 'role') },
     { label: 'New reader of shared accounts', ...accessNoticeEmail(fixtureOrigin, 'shared-reader') },
     { label: 'Welcome', ...welcomeEmail(fixtureOrigin) },
-    { label: 'Connection alert', ...notificationEmail(fixtureOrigin, '/settings?section=banks&task=connections') },
-    { label: 'Budget update', ...notificationEmail(fixtureOrigin, '/budget') },
-    { label: 'Family change', ...notificationEmail(fixtureOrigin, '/family') },
-    { label: 'General alert fallback', ...notificationEmail(fixtureOrigin) },
-    { label: 'Weekly review', ...weeklyReviewEmail(fixtureOrigin) },
   );
 
-  return messages;
+  const optionalMessages = [
+    { label: 'Connection alert', ...notificationEmail(fixtureOrigin, '/settings?section=banks&task=connections', optionalFooter) },
+    { label: 'Budget update', ...notificationEmail(fixtureOrigin, '/budget', optionalFooter) },
+    { label: 'Family change', ...notificationEmail(fixtureOrigin, '/family', optionalFooter) },
+    { label: 'General alert fallback', ...notificationEmail(fixtureOrigin, undefined, optionalFooter) },
+    { label: 'Weekly review', ...weeklyReviewEmail(fixtureOrigin, optionalFooter) },
+  ];
+  return messages.concat(optionalMessages.map(message => ({
+    ...message,
+    from: `Mintea <${optionalFooter.contactEmail}>`,
+  })));
 }
 
 export async function renderEmailGallery() {
   const messages = await sampleEmailMessages();
   const navigation = messages.map(({ label }, index) => `<a href="#email-${index + 1}">${escapeHtml(label)}</a>`).join('\n');
-  const previews = messages.map(({ label, subject, html, text }, index) => {
+  const previews = messages.map(({ label, subject, from, html, text }, index) => {
     const frame = framePreview(html);
     const id = `email-${index + 1}`;
-    const plainText = text === undefined ? '' : `
-      <details><summary>Plain text</summary><pre>${escapeHtml(text.replaceAll(fixtureOrigin, previewOrigin))}</pre></details>`;
+    const sender = from ? `<dt>From</dt><dd>${escapeHtml(from)}</dd>` : '';
+    const previewText = text?.replaceAll(optionalFooter.withdrawalUrl, previewOrigin + emailWithdrawalPagePath)
+      .replaceAll(fixtureOrigin, previewOrigin);
+    const plainText = previewText === undefined ? '' : `
+      <details><summary>Plain text</summary><pre>${escapeHtml(previewText)}</pre></details>`;
     return `
     <article id="${id}" aria-labelledby="${id}-title">
       <h2 id="${id}-title">${escapeHtml(label)}</h2>
-      <dl><dt>Subject</dt><dd>${escapeHtml(subject)}</dd><dt>Preview text</dt><dd>${frame.preheader}</dd></dl>
+      <dl><dt>Subject</dt><dd>${escapeHtml(subject)}</dd>${sender}<dt>Preview text</dt><dd>${frame.preheader}</dd></dl>
       <iframe class="message" title="${escapeHtml(label)} email" sandbox loading="lazy" srcdoc="${escapeHtml(frame.html)}"></iframe>${plainText}
     </article>`;
   }).join('\n');
@@ -253,7 +269,7 @@ export async function renderEmailGallery() {
   <p>These messages use fictional data. Email links are inactive. This review sends nothing.</p>
   <section class="policy" aria-label="When Mintea emails you">
     <p><strong>Account and security</strong>Account invitations, signup confirmations, password resets and address changes use Mintea account email. Family owners share their invitation links directly. Account security and Family access changes have separate notices.</p>
-    <p><strong>Only if you opt in</strong>Four optional topics share a limit of one email in 24 hours and three in seven days. Weekly review can start Monday at 9 AM in your household’s time zone.</p>
+    <p><strong>Only if you opt in</strong>Four optional topics share a limit of one email in 24 hours and three in seven days. Weekly review can start Monday at 9 AM in your household’s time zone. Turn off optional email for free without signing in. Live optional sends require sender and delivery approval.</p>
     <p><strong>In the app</strong>Everyday purchases, imports and balance changes stay out of your inbox. The welcome example is for design review. Standalone welcome mail is off for launch.</p>
   </section>
   ${exampleWeek()}

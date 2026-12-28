@@ -94,7 +94,7 @@ test('all customer email layouts fit narrow inboxes and keep their actions in ke
         renders++;
       }
     }
-    assert.equal(links, 58);
+    assert.equal(links, 78);
     assert.equal(renders, 209);
     await page.setContent(await renderEmailGallery());
     await page.locator('#cadence > summary').click();
