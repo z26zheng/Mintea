@@ -237,3 +237,68 @@ test('signed permission events, overlapping provider responses, scoped sync, wit
     });
   }, signal, { serviceAccess: true, edgeAccess: true });
 });
+
+test('a signed permission change during repair of a revoked Item fences even a healthy late snapshot', fixtures, async () => {
+  const signal = AbortSignal.timeout(110_000);
+  await withLedgerFixture(async ({ service, client, edge, readers }) => {
+    const { owner } = readers;
+    const { household_id } = checked(await client(owner).from('profiles').select('household_id').eq('id', owner.id).single());
+    const signer = fixtureSigner();
+    let held;
+    let reads = 0;
+    const provider = async ({ url, body }) => {
+      if (url.pathname === '/fixture/webhook_verification_key/get') return { key: signer.key };
+      const { access_token } = JSON.parse(body);
+      assert.equal(access_token, held.token);
+      const item = { item_id: held.bank, consent_expiration_time: later, error: null, consented_products: ['transactions'] };
+      if (url.pathname === '/fixture/item/get') return { item };
+      if (url.pathname === '/fixture/accounts/get') {
+        held.started.resolve();
+        await held.release.promise;
+        return { item, accounts: [snapshot('keep'), snapshot('withdrawn')] };
+      }
+      assert.equal(url.pathname, '/fixture/transactions/sync');
+      reads++;
+      return { added: [], modified: [], removed: [], next_cursor: 'late', has_more: false };
+    };
+    await withLedgerEdgeWorker({
+      edge, readers, signal, provider, script: new URL('../scripts/local-plaid-permission-worker.mjs', import.meta.url),
+      variables: { PLAID_CLIENT_ID: 'fictional-client', PLAID_SECRET_SANDBOX: 'fictional-provider-key' },
+    }, async ({ address, bearer }) => {
+      for (const code of ['USER_ACCOUNT_REVOKED', 'CONSENT_UPDATED']) {
+        held = { bank: randomUUID(), token: randomUUID(), started: Promise.withResolvers(), release: Promise.withResolvers() };
+        const { id } = checked(await service.from('plaid_items').insert({
+          household_id, owner_user_id: owner.id, plaid_item_id: held.bank, plaid_environment: 'sandbox',
+        }).select('id').single());
+        checked(await service.from('plaid_item_secrets').insert({ item_id: id, access_token: held.token }));
+        checked(await service.from('plaid_items').update({ status: 'revoked' }).eq('id', id));
+        const repair = fetch(address + 'plaid-sync', {
+          method: 'POST', headers: { Authorization: bearer(owner), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ itemId: id, afterReconnect: true }), signal,
+        });
+        try {
+          await Promise.race([held.started.promise, repair.then(() => assert.fail('Expected owner repair snapshot'))]);
+          const body = JSON.stringify({ webhook_type: 'ITEM', webhook_code: code, item_id: held.bank, environment: 'sandbox',
+            ...(code === 'USER_ACCOUNT_REVOKED' ? { account_id: 'withdrawn' } : {}) });
+          const notification = await fetch(address + 'plaid-webhook', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', 'plaid-verification': signer.token(body) },
+            body, signal,
+          });
+          assert.equal(notification.status, 200);
+          await notification.json();
+        } finally {
+          held.release.resolve();
+        }
+        const result = await (await repair).json();
+        assert.equal(result.reconnectVerified, false, code);
+        assert.equal(reads, 0);
+        assert.deepEqual(checked(await service.from('plaid_items').select('status,transactions_cursor').eq('id', id).single()),
+          { status: 'revoked', transactions_cursor: null });
+        assert.deepEqual(checked(await service.rpc('read_plaid_permission_dispatch', {
+          p_item_id: id, p_household_id: household_id, p_kind: 'transactions', p_claim_id: null,
+          p_observation_at: null, p_expires_at: null,
+        })), { budget_ms: 0 });
+      }
+    });
+  }, signal, { serviceAccess: true, edgeAccess: true });
+});

@@ -32,10 +32,12 @@ A missing or malformed required response, mismatched identity, changed
 revision or interrupted read keeps refresh paused. Retry the signed
 delivery or review access through the owner's reconnect flow. A duplicate
 can perform a new read, but cannot add a withdrawn account back. A later
-claim supersedes a slower one. The code never orders events by JWT issue
-time. Empty snapshots pause updates without asserting a complete bank
-disconnect. A paid coverage lapse cannot authorize a snapshot. The owner
-can still remove the connection.
+claim supersedes a slower one. A new account or consent notice during a
+repair of a fully revoked Item invalidates the pending snapshot. If the
+repair already completed, Mintea reviews the active permissions again.
+The code never orders events by JWT issue time. Empty snapshots pause
+updates without asserting a complete bank disconnect. A paid coverage
+lapse cannot authorize a snapshot. The owner can still remove the connection.
 
 ## Sync and historical data
 

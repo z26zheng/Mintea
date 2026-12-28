@@ -50,13 +50,32 @@ export async function reconcilePlaidPermissions(
   const scope = { p_item_id: item.id, p_household_id: item.householdId };
   const revokedId = reason.code === 'USER_ACCOUNT_REVOKED' ? reason.accountId : null;
   const repair = reason.code === 'RECONNECT';
-  const { data: claim, error } = await admin.rpc('begin_plaid_permission_review', {
-    ...scope, p_provider_item_id: item.providerId, p_environment: item.plaidEnvironment,
-    p_reason: reason.code, p_revoked_account_id: accountId(revokedId) ? revokedId : null,
-    p_owner_id: repair ? reason.ownerId : null, p_expected_updated_at: repair ? reason.expectedRevision : null,
-    p_lease_id: repair ? reason.leaseId : null,
-  }).abortSignal(AbortSignal.timeout(3000));
-  if (error) throw unavailable();
+  const begin = async () => {
+    const { data, error } = await admin.rpc('begin_plaid_permission_review', {
+      ...scope, p_provider_item_id: item.providerId, p_environment: item.plaidEnvironment,
+      p_reason: reason.code, p_revoked_account_id: accountId(revokedId) ? revokedId : null,
+      p_owner_id: repair ? reason.ownerId : null, p_expected_updated_at: repair ? reason.expectedRevision : null,
+      p_lease_id: repair ? reason.leaseId : null,
+    }).abortSignal(AbortSignal.timeout(3000));
+    if (error) throw unavailable();
+    return data;
+  };
+  let claim = await begin();
+  if (claim === null && (reason.code === 'USER_ACCOUNT_REVOKED' || reason.code === 'CONSENT_UPDATED')) {
+    // A fully withdrawn Item rejects ordinary claims, but its owner may
+    // already be repairing it. Reassert only an existing withdrawal under
+    // the Item lock so the withdrawal trigger retires that older snapshot.
+    const { data: held, error } = await admin.from('plaid_items').update({ status: 'revoked' })
+      .eq('id', item.id).eq('household_id', item.householdId).eq('plaid_item_id', item.providerId)
+      .eq('plaid_environment', item.plaidEnvironment).eq('status', 'revoked').is('disconnect_requested_at', null)
+      .select('id').abortSignal(AbortSignal.timeout(3000)).maybeSingle();
+    if (error || (held !== null && held?.id !== item.id)) throw unavailable();
+    if (held) return 'superseded';
+    // A repair may have completed first. Reconcile its active scope rather
+    // than revoking the whole bank or acknowledging an unhandled change.
+    claim = await begin();
+    if (claim === null) throw unavailable();
+  }
   if (claim === null) return 'superseded';
   // Malformed identity evidence must not bypass the durable pause above.
   if (typeof claim.review_id !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(claim.review_id) ||

@@ -11,11 +11,12 @@ const notice = { code: 'CONSENT_UPDATED' } as const;
 
 async function exercise({
   metadata = healthy, snapshot = metadata, accounts = [{ account_id: 'shared' }],
-  reason = notice, status = 200, prior = null, paid = true, failFinish = false,
+  reason = notice, status = 200, prior = null, paid = true, failFinish = false, revokedRace,
 }: {
   metadata?: unknown; snapshot?: unknown; accounts?: unknown;
   reason?: Parameters<typeof reconcilePlaidPermissions>[2]; status?: number;
   prior?: string | null; paid?: boolean; failFinish?: boolean;
+  revokedRace?: 'still-revoked' | 'repaired' | 'uncertain' | 'missing';
 } = {}) {
   const originalFetch = globalThis.fetch;
   const originalEnv = Deno.env.get;
@@ -25,8 +26,22 @@ async function exercise({
   const client = createClient('https://example.test', 'synthetic-key', {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     global: { fetch(input, init) {
-      const path = new URL(String(input)).pathname.split('/').at(-1)!;
+      const url = new URL(String(input));
+      const path = url.pathname.split('/').at(-1)!;
       const args = JSON.parse(String(init?.body));
+      if (path === 'plaid_items') {
+        assert.ok(revokedRace);
+        assert.equal(init?.method, 'PATCH');
+        assert.deepEqual(args, { status: 'revoked' });
+        assert.deepEqual(Object.fromEntries(url.searchParams), {
+          id: 'eq.' + connection.id, household_id: 'eq.' + connection.householdId,
+          plaid_item_id: 'eq.' + connection.providerId, plaid_environment: 'eq.' + connection.plaidEnvironment,
+          status: 'eq.revoked', disconnect_requested_at: 'is.null', select: 'id',
+        });
+        calls.push(path);
+        if (revokedRace === 'uncertain') return Promise.resolve(Response.json({ message: 'unavailable' }, { status: 500 }));
+        return Promise.resolve(Response.json(revokedRace === 'still-revoked' ? [{ id: connection.id }] : []));
+      }
       assert.equal(args.p_item_id, connection.id);
       assert.equal(args.p_household_id, connection.householdId);
       calls.push(path);
@@ -34,6 +49,7 @@ async function exercise({
         assert.equal(args.p_provider_item_id, connection.providerId);
         assert.equal(args.p_environment, connection.plaidEnvironment);
         assert.equal(args.p_reason, reason.code);
+        if (revokedRace && (calls.length === 1 || revokedRace === 'missing')) return Promise.resolve(Response.json(null));
         return Promise.resolve(Response.json({ review_id: reviewId, access_token: 'fixture-secret', consent_expires_at: prior }));
       }
       if (path === 'read_plaid_permission_dispatch') {
@@ -70,6 +86,27 @@ async function exercise({
     Deno.env.get = originalEnv;
   }
 }
+
+Deno.test('a permission notice fences only a still-revoked Item and retries review if repair already won', async () => {
+  const start = 'begin_plaid_permission_review';
+  for (const reason of [notice, { code: 'USER_ACCOUNT_REVOKED', accountId: 'one' } as const]) {
+    const held = await exercise({ reason, revokedRace: 'still-revoked' });
+    assert.deepEqual(held.calls, [start, 'plaid_items']);
+    assert.equal(held.outcome, 'superseded');
+    const repaired = await exercise({ reason, revokedRace: 'repaired' });
+    assert.equal(repaired.outcome, 'active');
+    assert.deepEqual(repaired.calls, [start, 'plaid_items', start, '/item/get', 'read_plaid_permission_dispatch',
+      '/accounts/get', 'finish_plaid_permission_review']);
+    for (const revokedRace of ['uncertain', 'missing'] as const) {
+      const retry = await exercise({ reason, revokedRace });
+      assert.equal(retry.outcome, 'retry');
+      assert.deepEqual(retry.calls, revokedRace === 'missing' ? [start, 'plaid_items', start] : [start, 'plaid_items']);
+    }
+  }
+  const ignored = await exercise({ reason: { code: 'LOGIN_REPAIRED' }, revokedRace: 'still-revoked' });
+  assert.deepEqual(ignored.calls, [start]);
+  assert.equal(ignored.outcome, 'superseded');
+});
 
 Deno.test('consent confirmation uses exact Item, timezone and calendar evidence and rejects malformed snapshots', async () => {
   for (const value of [undefined, '123', '2030-02-30T00:00:00Z', '2029-02-01T00:00:00', 'tomorrow', [], 4]) {
