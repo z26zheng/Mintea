@@ -34,7 +34,8 @@ const rows = [
 ];
 
 async function withDb(run, { staged = false, beforeCamt = false, beforeManualOccurrences = false, beforeReassignment = false,
-  beforeLateCardCredits = false, beforeSimplefinReceipts = false, beforeAdjacentCsv = false } = {}) {
+  beforeLateCardCredits = false, beforeSimplefinReceipts = false, beforeAdjacentCsv = false,
+  seedFamily, beforeFamilyHold = false } = {}) {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -48,6 +49,10 @@ async function withDb(run, { staged = false, beforeCamt = false, beforeManualOcc
         select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
       $$;
     `);
+    // Existing shared destinations survive the pause. Seed them on the
+    // preceding schema and run imports after the upgrade. Only historical
+    // audience-change tests need to create new shares mid-review.
+    const afterSeed = [];
     for (const file of (await readdir(dir)).filter((path) => path.endsWith('.sql')).sort()) {
       if (staged && (overlapMigrations.includes(file) || file >= activeHouseholdMigration)) continue;
       if (beforeCamt && file >= camtMigration) continue;
@@ -56,6 +61,10 @@ async function withDb(run, { staged = false, beforeCamt = false, beforeManualOcc
       if (beforeLateCardCredits && file >= lateCardCreditsMigration) continue;
       if (beforeSimplefinReceipts && file >= simplefinReceiptsMigration) continue;
       if (beforeAdjacentCsv && file >= adjacentCsvMigration) continue;
+      if (file >= '20261228085600') {
+        afterSeed.push(file);
+        continue;
+      }
       let sql = await readFile(new URL(file, dir), 'utf8');
       if (file === '20260727000100_initial_schema.sql') {
         sql = sql.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
@@ -66,6 +75,7 @@ async function withDb(run, { staged = false, beforeCamt = false, beforeManualOcc
     await db.exec(`
       alter table auth.users disable trigger on_auth_user_created;
       insert into auth.users (id, email) values ('${owner}', 'owner@example.test'), ('${other}', 'other@example.test');
+      alter table auth.users enable trigger on_auth_user_created;
       insert into public.households (id, name) values ('${household}', 'Statement'), ('${otherHousehold}', 'Other');
       insert into public.household_members (household_id, user_id, role) values
         ('${household}', '${owner}', 'owner'), ('${otherHousehold}', '${other}', 'owner');
@@ -84,11 +94,18 @@ async function withDb(run, { staged = false, beforeCamt = false, beforeManualOcc
         ('${id(105)}', '${household}', '${account}', '${date}', -700, 'Different description', 'CAD', false, false, null, null),
         ('${id(106)}', '${household}', '${account}', '${date}', -800, 'Preserve hidden', 'USD', false, false, null, null);
     `);
+    await seedFamily?.(db);
+    if (!beforeFamilyHold) {
+      for (const file of afterSeed) await db.exec(await readFile(new URL(file, dir), 'utf8'));
+    }
     await run(db);
   } finally {
     await db.close();
   }
 }
+
+const priorMember = (db) => db.query(
+  "insert into household_members (household_id, user_id, role) values ($1, $2, 'member')", [household, other]);
 
 async function asOwner(db) {
   await db.exec(`set role authenticated; select set_config('request.jwt.claim.sub', '${owner}', false)`);
@@ -159,6 +176,17 @@ async function applyV5(db, data, { approved = null, possible = null, overrides =
     categoryReview && JSON.stringify(categoryReview), evidence && JSON.stringify(evidence)])).rows[0];
 }
 
+test('existing shared CSV destinations still import while new sharing is paused', () => withDb(async db => {
+  await assert.rejects(priorMember(db), { code: '42501', message: /Joining a Family is paused/ });
+  await asOwner(db);
+  const data = [statementRow(2, -42, 'Fictional bookstore')];
+  assert.deepEqual((await applyV3(db, data)).new_lines, [2]);
+  assert.equal((await applyV3(db, data, { approved: [2], possible: [], pending: [] })).inserted_count, 1);
+  await db.query("update accounts set visibility='private' where id=$1", [account]);
+  await assert.rejects(db.query("update accounts set visibility='family' where id=$1", [account]),
+    { code: '42501', message: /sharing is paused/ });
+}));
+
 test('reviewed categories use the v3 matcher and only apply to newly approved rows', () => withDb(async (db) => {
   const choice = await setupCsvCategories(db);
   await db.query('update transactions set category_id = $1, category_overridden = true, needs_review = false where id = $2',
@@ -222,10 +250,10 @@ test('reviewed category imports reject stale destination and category scope, nam
   await db.exec(`reset role; update categories set name = 'Renamed groceries' where id = '${categoryId}'`);
   await asOwner(db);
   await assert.rejects(applyV4(db, [{ line: 3, ...choice }]), /category changed or is no longer available/);
-  await db.exec(`reset role; update accounts set visibility = 'private' where id = '${account}'`);
+  await db.exec(`reset role; begin; update accounts set visibility = 'private' where id = '${account}'`);
   await asOwner(db);
   await assert.rejects(applyV4(db, [{ line: 3, ...choice }]), /destination account changed/i);
-  await db.exec(`reset role; update accounts set visibility = 'family', is_hidden = true where id = '${account}'`);
+  await db.exec(`rollback; update accounts set is_hidden = true where id = '${account}'`);
   await asOwner(db);
   await assert.rejects(applyV4(db, [{ line: 3, ...choice }]), /destination account changed|destination account not found/i);
   await db.exec(`reset role; update accounts set is_hidden = false where id = '${account}';
@@ -239,9 +267,6 @@ test('reviewed category imports reject stale destination and category scope, nam
 
 test('every CSV import RPC rejects a stale active household even when the destination is still readable', () => withDb(async (db) => {
   const choice = await setupCsvCategories(db);
-  await db.exec(`
-    insert into household_members (household_id, user_id, role) values ('${otherHousehold}', '${owner}', 'member');
-  `);
   const data = [statementRow(2, -730, 'CSV entry awaiting confirmation')];
   await asOwner(db);
   assert.deepEqual((await applyV2(db, data)).new_lines, [2]);
@@ -258,7 +283,8 @@ test('every CSV import RPC rejects a stale active household even when the destin
     () => apply(db, data, [2]),
   ]) await assert.rejects(commit(), /destination account not found/i);
   assert.equal((await db.query('select count(*)::int as count from transactions where description = $1', [data[0].description])).rows[0].count, 0);
-}));
+}, { seedFamily: db => db.query(
+  "insert into household_members (household_id, user_id, role) values ($1, $2, 'member')", [otherHousehold, owner]) }));
 
 test('CSV adapter binds chosen evidence and categories without falling back after an unavailable v5', async () => {
   const calls = [];
@@ -731,7 +757,6 @@ test('upgrading a populated account can review an expired-hold import after a la
 test('overlap review handles manual and older statement rows and rejects repeats and other readers', () => withDb(async (db) => {
   await db.exec(`
     update profiles set household_id = '${household}' where id = '${other}';
-    insert into household_members (household_id, user_id, role) values ('${household}', '${other}', 'member');
     insert into transactions (id, household_id, account_id, date, amount_cents, description, currency, plaid_transaction_id)
       values
         ('${id(521)}', '${household}', '${account}', '${date}', -5100, 'Book shop', 'CAD', null),
@@ -767,7 +792,7 @@ test('overlap review handles manual and older statement rows and rejects repeats
   await asOwner(db);
   await assert.rejects(readOverlaps(db), /account is unavailable/);
   await assert.rejects(hideOverlap(db, manual, statement), /verify your authenticator/i);
-}));
+}, { seedFamily: priorMember }));
 
 test('a posting-date review finds earlier authorizations and rejects a competing purchase across the window', () => withDb(async (db) => {
   const extra = id(541);
@@ -1037,8 +1062,6 @@ test('CSV override evidence covers same-day amounts and bank authorization dates
 test('adjacent CSV assigns each nearby posting once and rechecks an override when the posting changes', () => withDb(async (db) => {
   await setupBankStatementAccount(db);
   const [earlier, later, peerAccount] = [id(975), id(976), id(977)];
-  await db.query(`insert into accounts(id,household_id,owner_user_id,name,type,currency,visibility,is_manual)
-    values ($1,$2,$3,'Shared manual account','depository','CAD','family',true)`, [peerAccount, household, other]);
   await db.query(`insert into transactions(id,household_id,account_id,date,amount_cents,description,currency)
     values ($1,$3,$4,'2026-12-20',-4400,'City Market','CAD'),
       ($2,$3,$4,'2026-12-22',-4400,'City Market','CAD'),
@@ -1088,7 +1111,8 @@ test('adjacent CSV assigns each nearby posting once and rechecks an override whe
   assert.equal((await applyV3(db, data, included)).inserted_count, included.approved.length);
   assert.equal((await applyV3(db, data, included)).inserted_count, 0);
   assert.deepEqual((await applyV3(db, data, target)).exact_match_lines, included.approved);
-}));
+}, { seedFamily: db => db.query(`insert into accounts(id,household_id,owner_user_id,name,type,currency,visibility,is_manual)
+  values ($1,$2,$3,'Shared manual account','depository','CAD','family',true)`, [id(977), household, other]) }));
 
 test('adjacent-day statements flag punctuation variants without merging unrelated payees or references', () => withDb(async (db) => {
   await setupBankStatementAccount(db);
@@ -1916,7 +1940,7 @@ test('CAMT review and receipt recovery are bound to the reader and reviewed visi
   await db.query("update accounts set visibility='private' where id=$1", [statementDestination]);
   assert.equal((await applyBankStatement(db, data, input)).statement_saved, true);
   assert.equal((await db.query('select count(*)::int as count from transactions where account_id=$1', [statementDestination])).rows[0].count, 1);
-}));
+}, { beforeFamilyHold: true }));
 
 const appleCardAccount = { ...statementAccount, name: 'Fixture Apple Card', type: 'credit' };
 
@@ -1970,7 +1994,7 @@ test('Apple Card requires an active visible USD credit account owned by the read
   assert.equal(confirmed.inserted_count, 1);
   assert.deepEqual((await db.query("select description from transactions where account_id = $1", [statementDestination])).rows,
     [{ description: 'Fixture card purchase' }]);
-}));
+}, { beforeFamilyHold: true }));
 
 test('linked Apple Card review checks adjacent clearing dates and active holds without counting one posting twice', () => withDb(async (db) => {
   const destination = { ...appleCardAccount, is_manual: false, plaid_item_id: item, plaid_account_id: 'apple-linked' };
@@ -2061,7 +2085,6 @@ test('Wallet upgrades preserve Family invitation eligibility only for an untouch
 test('only explicit Wallet payments are transfers, even without the matching withdrawal', () => withDb(async (db) => {
   await setupCsvCategories(db);
   const target = statementDestination;
-  await insertAppleCardFixtureAccount(db, target, lateCreditAccount);
   const file = [statementRow(2, -1400, 'Cafe'), statementRow(5, 375, 'PAYMENT'),
     { ...statementRow(9, 1400, 'PAYMENT'), card_payment: true }];
   const input = { target, destination: lateCreditAccount, wallet: true, format: 'apple-card', currency: 'USD' };
@@ -2116,7 +2139,7 @@ test('only explicit Wallet payments are transfers, even without the matching wit
     plaid_transaction_id: 'separate-payment', plaid_category: { ...paymentClassification, confidence_level: 'HIGH' } }]);
   await asOwner(db);
   assert.deepEqual(await readTransactionOverlaps(db, target), [], 'A refund named PAYMENT is not a card payment');
-}));
+}, { seedFamily: db => insertAppleCardFixtureAccount(db, statementDestination, lateCreditAccount) }));
 
 test('manual and linked Apple Card statements review duplicates and replay saved receipts without repeating writes', () => withDb(async (db) => {
   const linkedCard = { ...appleCardAccount, name: 'Linked fixture card', is_manual: false,
@@ -2491,7 +2514,6 @@ test('a pending bank credit can block hiding an otherwise matching depository cr
 
 test('card credit overlaps exclude weaker, ineligible, and out-of-scope evidence', () => withDb(async (db) => {
   const target = id(3210);
-  await insertAppleCardFixtureAccount(db, target, lateCreditAccount);
   await insertAppleCardFixtureAccount(db, id(3211), appleCardAccount);
   let nextId = 3220;
   const fixtures = [];
@@ -2544,7 +2566,6 @@ test('card credit overlaps exclude weaker, ineligible, and out-of-scope evidence
     ...entry, id: id(3300 + index), plaid_transaction_id: index ? 'unexpected-manual-bank-id' : null,
   })));
   await db.query('update profiles set household_id = $1 where id = $2', [household, other]);
-  await db.query("insert into household_members (household_id, user_id, role) values ($1, $2, 'member')", [household, other]);
   await asOwner(db);
   const qualified = (await readTransactionOverlaps(db, target)).map(({ entries, evidence }) => [entries[0].amount_cents, evidence]);
   assert.deepEqual(qualified.sort(([first], [second]) => first - second),
@@ -2564,11 +2585,13 @@ test('card credit overlaps exclude weaker, ineligible, and out-of-scope evidence
   await asOwner(db);
   await assert.rejects(readTransactionOverlaps(db, target), { code: '42501' });
   await assert.rejects(hideTransactionOverlap(db, first, second, target, visibility), { code: '42501' });
-}));
+}, { seedFamily: async db => {
+  await priorMember(db);
+  await insertAppleCardFixtureAccount(db, id(3210), lateCreditAccount);
+} }));
 
 test('late card credit review rejects stale evidence and competing occurrences outside the selected date range', () => withDb(async (db) => {
   const target = id(3310);
-  await insertAppleCardFixtureAccount(db, target, lateCreditAccount);
   await insertCreditEvidence(db, target, [
     { id: id(3311), date: '2026-12-21', amount_cents: 900, description: 'Repair store refund' },
     { id: id(3312), date: '2026-12-28', amount_cents: 900, description: 'Repair store refund', plaid_transaction_id: 'repair-refund' },
@@ -2598,7 +2621,7 @@ test('late card credit review rejects stale evidence and competing occurrences o
   await assert.rejects(hideTransactionOverlap(db, freshKeep, freshExtra, target, refundPair.account_visibility), { code: '40001' });
   await assert.rejects(hideTransactionOverlap(db, paymentKeep, paymentExtra, target, paymentPair.account_visibility), { code: '40001' });
   assert.equal((await db.query('select count(*)::int as count from transactions where account_id = $1 and is_hidden', [target])).rows[0].count, 0);
-}));
+}, { seedFamily: db => insertAppleCardFixtureAccount(db, id(3310), lateCreditAccount) }));
 
 test('reviewed card credit hide and Undo reject changes to the account audience', () => withDb(async (db) => {
   const target = id(3320);
@@ -2650,7 +2673,7 @@ test('reviewed card credit hide and Undo reject changes to the account audience'
   await visibility('private');
   await assert.rejects(undo(receipt), { code: '40001' });
   assert.equal(await hidden(), false);
-}));
+}, { beforeFamilyHold: true }));
 
 test('the statement SDK sends locked destination evidence and the Mintea request key without bank IDs', async () => {
   const calls = [];
