@@ -181,6 +181,8 @@ const waitingAlertMigration = 'supabase/migrations/20261228084000_recheck_waitin
 const higherPriorityConnection = 'mintea_mail.higher_priority_connection_at(uuid,uuid,text,text,timestamptz)';
 const eligibilityRelease = '20261228085500';
 const eligibilityMigration = 'supabase/migrations/20261228085500_review_new_account_eligibility.sql';
+const expiryRelease = '20261228085550';
+const expiryMigration = 'supabase/migrations/20261228085550_review_account_declaration_and_expired_records.sql';
 const boundReceiptRelease = '20261228085000';
 const boundReceiptMigration = 'supabase/migrations/20261228085000_bind_deletion_receipt_to_request.sql';
 const budgetConditions = 'mintea_mail.budget_notification_conditions(uuid,uuid,date)';
@@ -1016,6 +1018,11 @@ test('registration release verifies the Auth trigger and status permissions with
       `delete from supabase_migrations.schema_migrations where version='${eligibilityRelease}'`,
       'grant execute on function public.begin_mintea_signup(text,boolean,text) to service_role',
       'grant execute on function public.withdraw_mintea_declaration() to anon',
+      `delete from supabase_migrations.schema_migrations where version = '${expiryRelease}'`,
+      'grant execute on function public.read_mintea_declaration() to service_role',
+      'grant usage on schema mintea_ephemeral_retention to authenticated',
+      'grant execute on function mintea_ephemeral_retention.prune(text,timestamptz,integer,text) to service_role',
+      'drop index mintea_registration.signup_expiry',
       'revoke execute on function public.mintea_signup_open() from anon',
       'alter function mintea_registration.record_signup(auth.users) security definer',
       'alter table mintea_registration.launch alter column us_email set default true',
@@ -1350,7 +1357,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         mailRelease, deletionReceiptRelease, familyVisibilityRelease, familyRoleRelease, accessNoticeRelease, accessGroupingRelease,
         quietRelease, coordinationRelease, permissionRelease, inviteRetentionRelease, monthlyConsentRelease,
         reviewReadRelease, accessAddressRelease, alertPriorityRelease, legacyHoldRelease, priorityRecheckRelease, outcomeRelease,
-        mailCapacityRelease, mailChoiceRelease, mailHandoffRelease, waitingAlertRelease, boundReceiptRelease, eligibilityRelease]) {
+        mailCapacityRelease, mailChoiceRelease, mailHandoffRelease, waitingAlertRelease, boundReceiptRelease, eligibilityRelease, expiryRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -2004,7 +2011,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= eligibilityRelease ? eligibilityRelease
+        const expected = step >= expiryRelease ? expiryRelease
+          : step >= eligibilityRelease ? eligibilityRelease
           : step >= boundReceiptRelease ? boundReceiptRelease
           : step >= waitingAlertRelease ? waitingAlertRelease
           : step >= mailHandoffRelease ? mailHandoffRelease
@@ -2290,6 +2298,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [mailHandoffRelease, waitingAlertMigration, mailChoiceRelease],
           [waitingAlertRelease, boundReceiptMigration, mailHandoffRelease],
           [boundReceiptRelease, eligibilityMigration, waitingAlertRelease],
+          [eligibilityRelease, expiryMigration, boundReceiptRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {

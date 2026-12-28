@@ -26,6 +26,8 @@ export const settingsTopics = {
     exactAliases: ['switch to another account', 'switch user without signing out'] },
   'other-sessions': { label: 'Sign out other devices', detail: 'Keep this sign-in and end your other Mintea sessions.', section: 'access', icon: 'shield-checkmark-outline',
     keywords: 'logout logoff sessions revoke lost stolen phone shared computer everywhere remote forgot left' },
+  declaration: { label: 'Signup declaration', detail: 'Review your region or withdraw your declaration after a move.', section: 'access',
+    icon: 'map-outline', keywords: 'eligibility adult withdrawal moved residence country region location province state' },
   connect: { label: 'Bank linking availability', detail: 'See whether you can start a new Plaid connection.', section: 'banks', icon: 'add-circle-outline',
     keywords: 'check connect a bank add link plaid institution account different phone', exactAliases: ['connect bank', 'link bank'] },
   connections: { label: 'Bank connections', detail: 'See connection status or update a connection.', section: 'banks', icon: 'business-outline', keywords: 'plaid sync refresh balances balance disconnect remove reconnect edit change phone number' },

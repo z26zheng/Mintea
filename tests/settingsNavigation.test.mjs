@@ -16,6 +16,7 @@ test('workspace results open only known settings without executing account actio
   for (const [phrase, task] of [
     ['change display name', 'name'], ['time zone', 'timezone'], ['dark mode', 'appearance'],
     ['sign out', 'session'], ['change password', 'password'], ['forgot password', 'password'], ['bank connections', 'connections'], ['connect bank', 'connect'],
+    ['signup declaration', 'declaration'], ['withdraw declaration', 'declaration'],
     ['sign out other devices', 'other-sessions'], ['lost phone', 'other-sessions'],
   ]) {
     assert.equal(searchWorkspaceCommands(phrase)[0]?.href.params.task, task, phrase);
@@ -90,6 +91,7 @@ test('existing section links resolve and malformed sections fall back to Profile
 
 test('search opens the matching setting rather than another form in its section', () => {
   const settings = [
+    ['signup declaration', 'access', 'declaration'], ['withdraw declaration', 'access', 'declaration'],
     ['time zóne', 'profile', 'timezone'],
     ['edit display name', 'profile', 'name'],
     ['remove display name', 'profile', 'name'],

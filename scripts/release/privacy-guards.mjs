@@ -2,6 +2,7 @@
 // grants, invitation batches or current provider configuration in a probe.
 const plaidMigration = '20261228072000_reconcile_plaid_permissions.sql';
 const retentionMigration = '20261228073000_minimize_stale_family_invitations.sql';
+const expiryMigration = '20261228085550_review_account_declaration_and_expired_records.sql';
 const consentMigration = '20261228074000_version_rentcast_monthly_consent.sql';
 export const legacyHoldMigration = '20261228078000_hold_legacy_plaid_permissions.sql';
 export const plaidCutoverRelease = legacyHoldMigration.slice(0, 14);
@@ -78,11 +79,11 @@ function functions(migrationDigest, file, ownerSchema, declarations) {
     const digest = name === 'begin_plaid_permission_review'
       ? `case when ${installed(legacyHoldMigration)} then '${migrationDigest(legacyHoldMigration, name, schema)}' else ${original} end`
       : original;
-    return `('${signature}', '${names}', '${result}'::regtype, ${access === 'worker'}, ${access !== 'private'},
+    return `('${signature}', '${names}', '${result}'::regtype, ${access === 'worker'}, ${access === 'reader'}, ${access !== 'private'},
       ${access === 'operator'}, '${vol}', '${lang}', ${columns}, ${digest})`;
   }).join(',\n        ');
   return `not exists (
-    select 1 from (values ${expected}) spec(signature, names, result, worker, definer, operator_only, volatility, language, fields, digest)
+    select 1 from (values ${expected}) spec(signature, names, result, worker, reader, definer, operator_only, volatility, language, fields, digest)
     where not exists (
       select 1 from pg_proc p join pg_language l on l.oid = p.prolang
       where p.oid = to_regprocedure(spec.signature) and p.prokind = 'f'
@@ -100,11 +101,13 @@ function functions(migrationDigest, file, ownerSchema, declarations) {
           else p.pronargdefaults = 0 and p.proconfig = array['search_path=""'] end)
         and encode(sha256(convert_to(replace(p.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = spec.digest
         and not exists (select 1 from ${clients}
-          where has_function_privilege(client.role, p.oid, 'EXECUTE') <> (spec.worker and client.role = 'service_role')
+          where has_function_privilege(client.role, p.oid, 'EXECUTE') <> ((spec.worker and client.role = 'service_role')
+              or (spec.reader and client.role = 'authenticated'))
             or has_function_privilege(client.role, p.oid, 'EXECUTE WITH GRANT OPTION'))
         and not exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
           where a.grantee <> p.proowner and (a.is_grantable or
-            (not spec.operator_only and (not spec.worker or a.grantee <> 'service_role'::regrole::oid))))
+            (not spec.operator_only and not ((spec.worker and a.grantee = 'service_role'::regrole::oid)
+              or (spec.reader and a.grantee = 'authenticated'::regrole::oid)))))
         and not exists (select 1 from pg_proc other where other.pronamespace = p.pronamespace
           and other.proname = p.proname and other.oid <> p.oid)
     )
@@ -169,6 +172,22 @@ export function inviteRetentionGuard(migrationDigest) {
       [schema + '.prune(uuid,timestamptz,integer,text)',
         'p_household_id,p_cutoff,p_limit,p_review_digest,expired_count,revoked_count,applied_count,review_digest',
         'record', 'operator', 'v', 'plpgsql', 'integer,integer,integer,text'],
+    ])}
+  `);
+}
+
+export function accountRetentionGuard(migrationDigest) {
+  const schema = 'mintea_ephemeral_retention';
+  return gate(expiryMigration, `
+    exists (select from pg_namespace n where n.nspname = '${schema}'
+      and n.nspowner = (select nspowner from pg_namespace where nspname = 'mintea_registration')
+      and not exists (select from ${clients} where has_schema_privilege(client.role, n.oid, 'USAGE, CREATE')))
+    and ${validIndex('mintea_registration', 'pending_signup', 'signup_expiry', '(declared_at)')}
+    and ${functions(migrationDigest, expiryMigration, schema, [
+      [schema + '.prune(text,timestamptz,integer,text)',
+        'p_kind,p_cutoff,p_limit,p_review_digest,eligible_count,applied_count,review_digest',
+        'record', 'operator', 'v', 'plpgsql', 'integer,integer,text'],
+      ['public.read_mintea_declaration()', '', 'text', 'reader', 's'],
     ])}
   `);
 }

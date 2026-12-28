@@ -1471,6 +1471,14 @@ export type Database = {
     };
     Views: Record<string, never>;
     Functions: {
+      read_mintea_declaration: {
+        Args: Record<string, never>;
+        Returns: 'US' | 'CA-excluding-QC' | 'withdrawn' | 'none';
+      };
+      withdraw_mintea_declaration: {
+        Args: Record<string, never>;
+        Returns: undefined;
+      };
       assisted_bill_staff_access: {
         Args: Record<string, never>;
         Returns: boolean;

@@ -163,6 +163,7 @@ function setup(platform = 'web') {
       return !expanded ? null : typeof children === 'function' ? children(empty) : children;
     }, SettingsLinks: empty, SettingsHeading: pass },
     './settingsCatalog': catalog, './settingsDrafts': {}, './settingsMutations': mutations,
+    './DeclarationSettings': { DeclarationSettings: empty },
     './DeviceLockSettings': { DeviceLockSettings: empty },
     './SignInEmailSettings': { SignInEmailSettings: empty },
     './PushNotificationSettings': { PushNotificationSettings: empty },

@@ -1,3 +1,4 @@
+import { accountRetentionGuard } from './privacy-guards.mjs';
 import { enrollmentApplied, enrollmentGuard, enrollmentMigration } from './enrollment.mjs';
 
 const release = '20261227140000';
@@ -23,6 +24,7 @@ export function registrationBudgetGuard(migrationDigest) {
   return `
   exists (select 1 from supabase_migrations.schema_migrations where version = '${release}')
   and (${enrollmentGuard(migrationDigest)})
+  and (${accountRetentionGuard(migrationDigest)})
   and split_part(public.mintea_release_version(), '@', 1) >= '${release}'
   and exists (
     select 1 from pg_catalog.pg_namespace n where n.nspname = '${privateSchema}'

@@ -40,6 +40,14 @@ Help, Privacy policy and Delete account are available before sign-in.
    saves no identity or declaration. The spent handle in Auth metadata has
    no authority and cannot prove any later decision. Edited account
    metadata cannot change the private declaration. Use the dedicated record.
+   The local Auth v2.200.0 rehearsal found a spent reference in both
+   `auth.users.raw_user_meta_data` and `auth.identities.identity_data` and
+   on the returning user's Auth response. Treat both copies, session stores,
+   unconfirmed identities, email confirmation logs and recovery media as
+   account data. Never log the metadata or edit Auth tables directly. The
+   pending-table sweep below cannot remove these Auth-managed copies. Use
+   supported Auth account lifecycle operations and verify their actual
+   retention with the operator before opening.
 6. External provider login is for returning users. Implicit social signup,
    new Auth invitations, passwordless creation, anonymous, SSO, phone and
    unreviewed administrative creation have no new-account path here.
@@ -60,7 +68,13 @@ Archive the displayed copy and reviewed privacy policy together per client.
 The decision applies to the manual account only. It does not authorize any
 optional data sharing. Historical users receive no inferred eligibility.
 
-For a move, error or withdrawal, keep sign-in, corrections, export,
+For a move, error or withdrawal, open **Settings → Access → Signup
+declaration**. Only the current verified reader can see the selected region.
+A reader with no recorded declaration sees that status. **Review withdrawal**
+and **Confirm withdrawal** mark the choice once. The app reads it back even
+after a lost reply. This records a withdrawal without inferring a new region
+or changing product permissions. For corrections, use the Privacy contact.
+Keep sign-in, corrections, export,
 revocation, support and deletion available. The signed-in withdrawal
 operation marks the caller's declaration withdrawn once and does not ask
 for the new address. Escalate conflicting market information or a request
@@ -75,6 +89,43 @@ The low-traffic procedure must also cover expired entries after a restore.
 Use a reviewed maintenance role and verify a zero expired backlog before
 reopening, including the independent deletion-receipt and invitation checks.
 Time limits for use and evidence of actual disposal are separate.
+
+## Quiet periods and restored records
+
+Apply the following to both `signup` and `deletion`. The first selects pending
+forms whose 15-minute validity has elapsed at the cutoff. The second selects
+expired seven-day deletion proofs and retired capabilities. It always skips
+an outstanding request's bound receipts, including unresolved deletions.
+Neither mode changes identities, completed declarations, withdrawal records
+or active requests. For invitations use the [separate procedure](FAMILY_INVITATION_RETENTION.md).
+
+1. Before activation, approve the accountable operator, retention cutoff,
+   frequency, exceptions and holds for each class. Do not run an affected
+   batch if a hold applies. Use private operator credentials with only
+   `USAGE` on `mintea_ephemeral_retention` and `EXECUTE` on its
+   `prune(text,timestamptz,integer,text)` function. No app, worker,
+   anonymous or general support access is needed.
+2. During the approved maintenance window or after an isolated restore,
+   use a fixed UTC cutoff no later than server time. Preview with the
+   reviewed connection and a batch of 1–200. The default is read only.
+
+   ```sh
+   psql -X -w --set=kind=signup --set=cutoff="$CUTOFF_UTC" --set=batch_limit=100 \
+     --file=scripts/expired-account-records.sql
+   ```
+
+3. Confirm the scope, hold review, count and digest. To apply the exact
+   batch, rerun with the same parameters and add
+   `--set=review_digest="$REVIEW_DIGEST"`. The database locks the selected
+   rows. A changed or locked batch fails and must be previewed again.
+   Repeat with a fresh preview until the eligible count at the approved
+   cutoff is zero. Repeat independently with `--set=kind=deletion`.
+4. Record the environment, cutoff, approval, preview and applied counts,
+   outstanding exceptions, completion time and next review privately.
+   Recheck both backlogs, replay later withdrawals and erasures and
+   reconcile provider retention before reopening a restored copy.
+   No recurring cleanup is installed by this migration. Include both checks
+   in operator maintenance even without traffic and alert on missed runs.
 
 ## Verification
 
@@ -91,7 +142,8 @@ PostgREST tools described in [Contributing](../CONTRIBUTING.md) and the
 ```sh
 MINTEA_LOCAL_ENROLLMENT_QA=1 MINTEA_LOCAL_AUTH_GOTRUE="$LOCAL_GOTRUE_EXE" \
   node --experimental-strip-types --test --test-concurrency=1 \
-    tests/launchEnrollment.test.mjs tests/launchEnrollmentLocal.test.mjs
+    tests/launchEnrollment.test.mjs tests/launchEnrollmentLocal.test.mjs \
+    tests/expiredAccountRecords.test.mjs tests/expiredAccountRecordsLocal.test.mjs
 ```
 
 The disposable test switches each market on separately, then closes it.
