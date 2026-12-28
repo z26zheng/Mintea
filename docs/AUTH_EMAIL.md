@@ -179,6 +179,14 @@ Verify ownership and the actual signing key with the provider. Inspect
 authentication results in received messages to verify alignment, signed
 unsubscribe headers and inbox delivery.
 
+Check transport on both hops. Supabase's encrypted SMTP connection to
+Resend does not establish how Resend delivers to an inbox. Before sending
+links, confirm the domain requires encrypted delivery to receiving servers.
+Opportunistic TLS can fall back to cleartext. Rehearse a destination
+without TLS using a controlled test address, verify the failure reaches
+the operator and provide signed-out support for a reader who never gets
+the link. Keep tracking off and never forward a working login link.
+
 ### Production configuration
 
 Use the pinned production Supabase project from `scripts/production-supabase.json`.

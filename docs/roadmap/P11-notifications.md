@@ -204,6 +204,13 @@ that Space toggles the same switch again after saving. When a bulk action
 finishes, focus should move to the result or retry button unless the
 reader already moved elsewhere.
 
+Repeat the [browser opt-out check](../../tests/weeklyReviewBrowser.test.mjs)
+at 320 pixels with doubled text. Change the start of Quiet hours before
+enlarging the text. Both times should stay readable and the draft should
+survive the resize. Lose the save response after turning off all topics.
+Verify the readback confirms the change, moves focus to the result and
+keeps all four topics off after reload.
+
 Run `public.prune_notification_email_history()` daily with the service role,
 including when both senders are paused. Each call can remove up to 100 access
 jobs, minimize up to 50 receipts and remove up to 50 expired receipts. Repeat
@@ -379,6 +386,40 @@ verified that only one of two competing requests reached the provider for
 the last slot. Optional exhaustion left the Family reserve available. A
 simulated 429 on either channel stopped the other before an address lookup.
 Recovery reused the same key and content.
+
+#### Size a free pilot
+
+The December 28 UTC [Resend Free](https://resend.com/pricing) check showed
+100 transactional emails per day and 3,000 per month, with paid overages
+off. The team request limit was 10 per second. Confirm the limits and
+remaining usage again at release. The
+[operating budget](../OPERATING_COSTS.md#where-the-amounts-come-from) models
+a separate paid plan for a larger population.
+
+**Example with empty counters.** Suppose the team reserves half the
+allowance for signup, recovery, security notices, other sending and
+unexpected peaks. The following allocations are illustrative. The
+installed product ceilings start at zero.
+
+| Allocation | Day | Month |
+|---|---:|---:|
+| Auth, other senders and safety margin | 50 | 1,500 |
+| Family access notices, including retries | 15 | 450 |
+| Optional retries | 5 | 150 |
+| First optional attempts | 30 | 900 |
+
+If 30 readers select all four topics, they could all need a reminder
+on Monday morning. That uses the day's entire first-attempt allowance.
+At most 15 first attempts per reader over 31 days would use 450 of the
+900 monthly places. A 31st reader could exceed the daily allowance even
+with monthly room left. Count people across households, including every
+available signup slot. Check each window against actual remaining usage,
+the oldest partial hour and any in-flight jobs. Verify peak requests
+separately. A team request limit is shared across API calls.
+
+If the forecast no longer fits, keep optional sending paused. Check
+signup and recovery first, then Family access. Continue to show alerts
+in the app. This example neither authorizes a cohort nor sets a policy.
 
 The longer windows include the current UTC hour plus the preceding 24 or
 744 hourly buckets. This counts the entire oldest, partially overlapping
