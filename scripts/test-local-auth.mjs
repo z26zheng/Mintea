@@ -23,6 +23,7 @@ import ts from 'typescript';
 
 import * as authFlow from '../apps/mintea/lib/authFlow.ts';
 import * as authSession from '../apps/mintea/lib/authSession.ts';
+import * as familyScope from '../apps/mintea/lib/familyLaunchScope.ts';
 import { createWebAuthStorage } from '../apps/mintea/lib/webAuthStorage.ts';
 import * as assurance from '../apps/mintea/lib/assuranceState.ts';
 import * as nativeAuth from '../apps/mintea/lib/nativeAuth.ts';
@@ -176,6 +177,7 @@ function mountProvider({ client, storage, sdkSessionStorage, storageKey, href, m
     }, browser, env),
     './supabase': supabase,
     './authSession': authSession,
+    './familyLaunchScope': familyScope,
     './deletionReceipt': { retireOtherDeletionReceipt: async () => {} },
     './authFlow': authFlow,
     './signInEmailChange': signInEmail,
@@ -218,6 +220,13 @@ function mountProvider({ client, storage, sdkSessionStorage, storageKey, href, m
   };
 }
 
+async function checkFamilyHold(start, reader, ticket, invite) {
+  let refused = false;
+  try { await start.signUp(reader.email, reader.password, ticket, invite); }
+  catch (error) { refused = error.message === 'Family invitations are paused.'; }
+  check(refused, 'A Family invitation must not initiate a new signup during the pause.');
+}
+
 // Check the module bindings and exercise native URL dispatch offline in the
 // regular Node suite. No authentication service or runtime secrets are needed.
 async function checkHarnessBindings() {
@@ -252,7 +261,9 @@ async function checkHarnessBindings() {
     storageKey: 'sb-127-auth-token', href: origin + '/', makeSdk, env,
     authFetch: offline, platform: 'ios', native });
   try {
-    await untilState(nativeView, (state) => !state.isLoading, 'The offline native provider should finish starting.');
+    const start = await untilState(nativeView, (state) => !state.isLoading, 'The offline native provider should finish starting.');
+    await checkFamilyHold(start, { email: 'reader@example.test', password: randomUUID() }, randomUUID(), randomBytes(32).toString('hex'));
+    check(requests === 0, 'A held invitation must not contact Auth.');
     nativeView.receiveUrl(`${redirect}&code=offline-fixture`);
     // A misbound Expo Constants mock leaves the provider's scheme unset and
     // silently drops the event. A recognized but unbound link must be rejected.
@@ -482,14 +493,16 @@ async function run() {
       const device = createNativeDevice();
       let request = device.open();
       const start = await untilState(request, signedOut, 'The fresh native installation should reach sign-in.');
-      check((await start.signUp(reader.email, reader.password, await admission(), invite)).status === 'confirmation-required',
+      const ticket = await admission();
+      await checkFamilyHold(start, reader, ticket, invite);
+      check((await start.signUp(reader.email, reader.password, ticket)).status === 'confirmation-required',
         'The native rehearsal needs signup confirmation with email autoconfirm disabled.');
       await pendingAttempt(device, request);
       const signup = await callback('signup');
       request.receiveUrl(signup.url);
       const joined = await untilState(request, signedIn, 'The running native provider should redeem the signup link.');
-      check(joined.session.user.email === reader.email && joined.authReturn.invite === invite && !signup.url.includes(invite),
-        'Signup must retain the invitation for the verified reader without placing it in the URL.');
+      check(joined.session.user.email === reader.email && joined.authReturn.invite === null && !signup.url.includes(invite),
+        'The separate email signup must not resume the held Family invitation.');
       const readerId = joined.queryViewer;
       await joined.signOut();
       const recover = await untilState(request, signedOut, 'Sign-out should retire the native credential before recovery.');
@@ -675,7 +688,10 @@ async function run() {
 
     try {
       const signup = await untilState(originalView, (state) => !state.isLoading, 'The signup view should finish loading.');
-      const created = await signup.signUp(user.email, user.password, await admission(), invite);
+      const ticket = await admission();
+      await checkFamilyHold(signup, user, ticket, invite);
+      check(!original.shared.has(verifierKey), 'A held invitation must not leave a pending signup.');
+      const created = await signup.signUp(user.email, user.password, ticket);
       check(created.status === 'confirmation-required', 'GoTrue should require email confirmation for the fixture account.');
       const originalLink = await captureEmail();
       const resend = await untilState(replacementView, (state) => !state.isLoading, 'The replacement device should finish loading.');
@@ -695,8 +711,9 @@ async function run() {
       callbackView = mount(replacement, callback.href);
       const signedIn = await untilState(callbackView, (state) => state.queryViewer && state.authReturn?.outcome === 'success',
         'The replacement device should sign in using the new confirmation link.');
-      check(signedIn.session.user.email === user.email && signedIn.authReturn.invite === invite,
-        'The callback should sign in the fixture user and preserve the family invitation.');
+      check(signedIn.session.user.email === user.email && signedIn.authReturn.invite === null &&
+        !newLink.href.includes(invite) && !callback.href.includes(invite),
+        'A resend must sign in the fixture user without restoring a stale Family invitation.');
       check(!callbackView.location.searchParams.has('code') && !replacement.shared.has(verifierKey),
         'The callback should scrub the authorization code and consume the verifier.');
       process.stdout.write('Passed local GoTrue confirmation resend, SMTP delivery, and fresh-device PKCE redemption.\n');
@@ -748,7 +765,7 @@ async function run() {
         const first = await untilState(view, blank, 'The requesting device should start signed out.');
         let uncertain = false;
         try {
-          if (endpoint === 'signup') await first.signUp(reader.email, reader.password, await admission(), invite);
+          if (endpoint === 'signup') await first.signUp(reader.email, reader.password, await admission());
           else if (endpoint === 'recover') await first.requestPasswordReset(reader.email);
           else await first.resendConfirmation(reader.email, invite);
         } catch (error) {
@@ -779,7 +796,7 @@ async function run() {
         check(confirmed.session?.user.email === reader.email && !device.shared.has(verifierKey) &&
           codeExchanges === before + 1 && !view.location.searchParams.has('code') &&
           (endpoint === 'recover' ? !confirmed.queryViewer && confirmed.session.user.id === account
-            : confirmed.authReturn.invite === invite), 'The first link must finish once for the initiating reader.');
+            : confirmed.authReturn.invite === null), 'The first link must finish once without resuming a Family invitation.');
       } finally {
         view.dispose();
       }
@@ -822,7 +839,7 @@ async function run() {
     let view = open(`${base}/sign-in`);
     try {
       const signup = await untilState(view, state => !state.isLoading, 'The signup view should be ready.');
-      const created = await signup.signUp(user.email, user.password, await admission(), invite);
+      const created = await signup.signUp(user.email, user.password, await admission());
       check(created.status === 'confirmation-required', 'Confirmation must be required for the retry rehearsal.');
       const confirmation = await captureEmail(user.email);
       await rejectRetry('resend', () => signup.resendConfirmation(user.email, invite));
@@ -831,9 +848,9 @@ async function run() {
       view = open(returned.href);
       const confirmed = await untilState(view, state => state.queryViewer && state.authReturn?.outcome === 'success',
         'The original signup link must still sign in after the rejected resend.');
-      check(confirmed.session.user.email === user.email && confirmed.authReturn.invite === invite &&
+      check(confirmed.session.user.email === user.email && confirmed.authReturn.invite === null &&
         !device.shared.has(verifierKey) && !view.location.searchParams.has('code') && codeExchanges === 1,
-      'The original signup must consume its proof once and keep the original invitation.');
+      'The original signup must consume its proof once without restoring an invitation.');
       await confirmed.requestPasswordReset(user.email);
       const reset = await captureEmail(user.email);
       view.dispose();

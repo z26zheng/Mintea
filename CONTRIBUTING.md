@@ -156,7 +156,7 @@ re-export it from wrapper modules that need runtime wiring.
 
 To start everything locally and check the ten message templates together,
 follow the [Auth email rehearsal](docs/AUTH_EMAIL.md#local-rehearsal).
-It runs ten independent scenarios and also checks who received each
+It runs eleven independent scenarios and also checks who received each
 message, including the security notices. It requires no hosted project,
 mail provider or third-party login.
 
@@ -257,7 +257,8 @@ confirmation resend return rule, empty the local mail queue and set the
 fixture’s SMTP minimum interval to one second or less. Run the same command with
 `MINTEA_LOCAL_AUTH_CONFIRM_RESEND=1`. The check requests a replacement
 email, redeems the fresh link from separate client storage and verifies
-that the family invitation survives. Never print the verification links.
+that a paused Family invitation cannot follow the reader into the app.
+Never print the verification links.
 For a lost reply, use `MINTEA_LOCAL_AUTH_LOST_RESPONSE=1` with the same
 short interval and the signed-out reset redirect allowed. The harness
 substitutes an HTTP 502 after Auth accepts the POST. It checks that a

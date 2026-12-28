@@ -149,8 +149,13 @@ MINTEA_LOCAL_ENROLLMENT_QA=1 MINTEA_LOCAL_AUTH_GOTRUE="$LOCAL_GOTRUE_EXE" \
 The disposable test switches each market on separately, then closes it.
 It checks denied identities, expired or repeated handles and stale forms,
 compares user, identity, household, profile, declaration and session counts,
-and signs an existing customer back in. The mail rehearsal issues the
-legacy invitation before the eligibility upgrade to test continuity.
+and signs an existing customer back in. In the [local mail rehearsal](AUTH_EMAIL.md#local-rehearsal),
+`HELD_RETURN` starts with a confirmed reader and an unconfirmed reader
+before the upgrade. It changes the upstream Auth configuration while
+keeping the database and signing key. It checks session continuity,
+renewal, a new password login without email and rejection of new signup.
+The existing confirmation and a requested reset must work for the original
+identity. `INVITATION` separately exercises a pre-upgrade Auth invitation.
 A separate dummy Auth schema gives fictional readers explicit preflights
 for ledger tests only. It refuses to install on a real Auth schema.
 

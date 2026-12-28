@@ -28,6 +28,7 @@ const native = ['confirmation', 'recovery', 'recovery', 'password_changed_notifi
 // One group per distinct inbox. Security notifications can arrive asynchronously,
 // so compare exact multisets and separately check action order in the client.
 const expected = {
+  HELD_RETURN: [['confirmation', 'recovery', 'password_changed_notification']],
   RESET: [['recovery', 'password_changed_notification'], ['recovery', 'password_changed_notification'], ['recovery', 'recovery']],
   CONFIRM_RESEND: [['confirmation', 'confirmation']],
   THROTTLE: [['confirmation', 'recovery']],
@@ -55,7 +56,8 @@ export function verifyHistory(mode, history) {
   const signature = groups => groups.map(list => [...list].sort().join(',')).sort().join('|');
   check(Object.hasOwn(expected, mode) && signature([...byRecipient.values()]) === signature(expected[mode]));
   if (mode === 'INVITATION') check(byRecipient.has('mintea-invite@example.test'));
-  if (['IDENTITY', 'EXPIRY'].includes(mode)) check(byRecipient.has(address));
+  if (['IDENTITY', 'EXPIRY', 'HELD_RETURN'].includes(mode)) check(byRecipient.has(address));
+  if (mode === 'HELD_RETURN') check(history.every((message, index) => message.kind === expected.HELD_RETURN[0][index]));
   if (mode === 'EMAIL_CHANGE') {
     // Each security notice must go to the original address, even if the
     // second confirmation came from that same address.
@@ -155,7 +157,51 @@ async function launchClient({ mode, origin, capturePath }, anon, signal) {
   }
 }
 
-async function runScenario(fixture, edge, signal) {
+function emailAttempt(origin, recovery = false) {
+  const verifier = randomBytes(48).toString('base64url');
+  const path = recovery ? '/reset-password?flow=recovery' : '/auth/callback?flow=signup';
+  return {
+    verifier,
+    redirect: '?redirect_to=' + encodeURIComponent(origin + path + '&attempt=mail.' + randomUUID()),
+    challenge: { code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 's256' },
+  };
+}
+
+// A confirmed reader and a pending confirmation predate the signup hold.
+// Seed them only on the disposable server. Keep its database, signing key
+// and gateway when switching to the closed Auth configuration.
+async function beforeSignupHold(fixture, signal, serviceToken) {
+  const returning = { email: 'existing-reader@example.test', password: 'Test-' + randomUUID() };
+  const created = await fetch(fixture.upstream + '/admin/users', {
+    signal, method: 'POST', redirect: 'error',
+    headers: { Authorization: 'Bearer ' + serviceToken, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...returning, email_confirm: true }),
+  });
+  check(created.ok);
+  const existing = await created.json();
+  check(existing.id && existing.email_confirmed_at);
+  const current = await fetch(fixture.origin + '/auth/v1/token?grant_type=password', {
+    signal, method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(returning),
+  });
+  check(current.ok);
+  const session = await current.json();
+  check(session.user?.id === existing.id && session.access_token && session.refresh_token && !fixture.mail.history.length);
+  fixture.returning = { credentials: returning, session };
+
+  const signup = emailAttempt(fixture.origin);
+  const password = 'Test-' + randomUUID();
+  const response = await fetch(fixture.origin + '/auth/v1/signup' + signup.redirect, {
+    signal, method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: address, password, ...signup.challenge }),
+  });
+  check(response.ok && fixture.mail.queue.length === 1);
+  const pending = await response.json();
+  check(pending.id && pending.id !== existing.id && !pending.email_confirmed_at && !pending.access_token);
+  fixture.pending = { id: pending.id, password, signup };
+}
+
+async function runScenario(fixture, edge, signal, setStage) {
   const { origin, mode, mail } = fixture;
   const requestLocal = async (path, { token = edge.anonToken, method = 'GET', body } = {}) => {
     const url = new URL(path, origin + '/auth/v1/');
@@ -173,18 +219,62 @@ async function runScenario(fixture, edge, signal) {
     return location;
   };
   const fields = url => new URLSearchParams(url.hash.slice(1));
+  if (mode === 'HELD_RETURN') {
+    const { id, password, signup } = fixture.pending;
+    const post = (path, body) => requestLocal(path, { method: 'POST', body });
+    const exchange = async attempt => {
+      check(mail.queue.length === 1 && mail.queue[0].to === address);
+      const next = await follow(mail.queue.shift().link);
+      check(next.searchParams.get('code') && !fields(next).has('access_token'));
+      const response = await post('token?grant_type=pkce', {
+        auth_code: next.searchParams.get('code'), code_verifier: attempt.verifier,
+      });
+      check(response.ok);
+      const session = await response.json();
+      check(session.access_token && session.user?.id === id);
+      return session.access_token;
+    };
+    const login = async (credentials, expectedId) => {
+      const result = await post('token?grant_type=password', credentials);
+      check(result.ok);
+      const signedIn = await result.json();
+      check(signedIn.user?.id === expectedId && signedIn.access_token && signedIn.refresh_token);
+    };
+    setStage('closed Auth settings and new registration refusal');
+    const settings = await (await requestLocal('settings')).json();
+    check(settings.disable_signup === true && settings.mailer_autoconfirm === false &&
+      settings.external?.email === true && settings.external?.anonymous_users === false);
+    const denied = await post('signup', { email: 'no-new-account@example.test', password: randomUUID() });
+    check([400, 403, 422].includes(denied.status) && (await denied.json()).error_code === 'signup_disabled');
+    setStage('returning session, renewal and password login without mail');
+    const { credentials, session } = fixture.returning;
+    const current = await requestLocal('user', { token: session.access_token });
+    check(current.ok && (await current.json()).id === session.user.id);
+    const renewal = await post('token?grant_type=refresh_token', { refresh_token: session.refresh_token });
+    check(renewal.ok);
+    const renewed = await renewal.json();
+    check(renewed.user?.id === session.user.id && renewed.access_token && renewed.refresh_token);
+    await login(credentials, session.user.id);
+    check(mail.history.length === 1 && mail.history[0].kind === 'confirmation');
+    setStage('existing confirmation and password login');
+    await exchange(signup);
+    await login({ email: address, password }, id);
+    check(mail.history.length === 1);
+    setStage('returning recovery with signup disabled');
+    const recovery = emailAttempt(origin, true);
+    const request = await post('recover' + recovery.redirect, { email: address, ...recovery.challenge });
+    check(request.ok);
+    const token = await exchange(recovery);
+    const replacement = 'New-' + randomUUID();
+    const changed = await requestLocal('user', { method: 'PUT', token, body: { password: replacement } });
+    check(changed.ok && (await changed.json()).id === id);
+    await login({ email: address, password: replacement }, id);
+    return;
+  }
   if (['IDENTITY', 'EXPIRY'].includes(mode)) {
     // Use the same PKCE-only return format required by the published page,
     // including for a resend after a deliberately expired verification.
-    const attempt = () => {
-      const verifier = randomBytes(48).toString('base64url');
-      return {
-        verifier,
-        redirect: '?redirect_to=' + encodeURIComponent(origin + '/auth/callback?flow=signup&attempt=mail.' + randomUUID()),
-        challenge: { code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 's256' },
-      };
-    };
-    let current = attempt();
+    let current = emailAttempt(origin);
     const result = await requestLocal('signup' + current.redirect, { method: 'POST',
       body: { email: address, password: 'Test-' + randomUUID(), data: { mintea_signup: await fixture.admit() }, ...current.challenge } });
     check(result.ok && mail.queue.length === 1);
@@ -195,7 +285,7 @@ async function runScenario(fixture, edge, signal) {
       const expired = await follow(mail.queue.shift().link);
       check(!fields(expired).has('access_token') && !expired.searchParams.has('code') &&
         [fields(expired), expired.searchParams].some(params => params.get('error_code') === 'otp_expired'));
-      current = attempt();
+      current = emailAttempt(origin);
       const resend = await requestLocal('resend' + current.redirect, { method: 'POST',
         body: { type: 'signup', email: address, ...current.challenge } });
       check(resend.ok && mail.queue.length === 1);
@@ -246,10 +336,19 @@ async function rehearse(mode, executable, stop, withLedgerFixture, setStage) {
     setStage('local Auth startup');
     fixture.origin = 'http://' + host + ':' + await listen(gateway, signal);
     const port = await listen(mail.server, signal);
-    fixture.upstream = await startLocalGoTrue(options, executable, signal, { mail: mailEnvironment(fixture, port) });
+    const settings = mailEnvironment(fixture, port);
+    fixture.upstream = await startLocalGoTrue(options, executable, signal, { mail: settings });
+    if (mode === 'HELD_RETURN') {
+      fixture.hold = async () => {
+        fixture.upstream = await startLocalGoTrue(options, executable, signal, {
+          mail: { ...settings, GOTRUE_DISABLE_SIGNUP: 'true' },
+        });
+      };
+    }
   };
   try {
-    const beforeEnrollment = mode === 'INVITATION' ? async serviceToken => {
+    const beforeEnrollment = mode === 'HELD_RETURN' ? serviceToken => beforeSignupHold(fixture, signal, serviceToken)
+      : mode === 'INVITATION' ? async serviceToken => {
       const response = await fetch(fixture.upstream + '/invite', {
         method: 'POST', signal, redirect: 'error', headers: {
           Authorization: 'Bearer ' + serviceToken, 'Content-Type': 'application/json',
@@ -260,6 +359,14 @@ async function rehearse(mode, executable, stop, withLedgerFixture, setStage) {
     const fixtureSql = beforeEnrollment ? '' : 'update mintea_registration.launch set us_email = true;';
     await withLedgerFixture(async ({ edge, client }) => {
       fixture.anon = edge.anonToken;
+      if (mode === 'HELD_RETURN') {
+        setStage('upstream signup hold');
+        await fixture.hold();
+        for (const name of ['mintea_signup_open', 'mintea_registration_available']) {
+          const result = await client(null).rpc(name);
+          check(!result.error && result.data === false);
+        }
+      }
       fixture.admit = async () => {
         const { data, error } = await client(null).rpc('begin_mintea_signup', {
           p_market: 'US', p_adult: true, p_notice: 'manual-account-2026-12-28',
@@ -268,7 +375,7 @@ async function rehearse(mode, executable, stop, withLedgerFixture, setStage) {
         return data;
       };
       setStage('client flow');
-      await runScenario(fixture, edge, signal);
+      await runScenario(fixture, edge, signal, setStage);
       setStage('delivery wait and teardown');
       const target = expected[mode].flat().length;
       for (let i = 0; i < 40 && mail.history.length < target; i++) await sleep(100, undefined, { signal });

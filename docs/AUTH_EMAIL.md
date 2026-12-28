@@ -73,8 +73,9 @@ Append one or more scenario names to narrow a local investigation.
 
 | Scenario | Messages | What it checks |
 |---|---:|---|
+| `HELD_RETURN` | 3 | Pause signup with a confirmation already in flight. Preserve an existing login and renewal without mail. Complete the pending confirmation and requested recovery. |
 | `RESET` | 6 | Separate accounts, four reset requests and two actual password changes |
-| `CONFIRM_RESEND` | 2 | Initial signup and an explicit resend |
+| `CONFIRM_RESEND` | 2 | Explicit resend on another device without continuing a paused Family invitation |
 | `THROTTLE` | 2 | A rejected signup resend and a locally stopped reset retry after a reload, with both original links still usable |
 | `LOST_RESPONSE` | 4 | Drop the success reply after signup, an intentional resend and a reset. Reopen, retry and redeem the original links without sending duplicates. |
 | `MFA` | 4 | Signup, discarded setup, verified enrollment and verified removal |
@@ -84,8 +85,11 @@ Append one or more scenario names to narrow a local investigation.
 | `IDENTITY` | 3 | Signup, linking and unlinking a local identity provider |
 | `EXPIRY` | 2 | An expired signup link and its working replacement |
 
-The December 28 UTC rehearsal verified all 50 messages with fictional
-recipients. A two-second lifetime on an isolated instance confirmed that an
+The December 28 UTC rehearsal verified all 53 messages across eleven
+scenarios with fictional recipients. In the pause scenario, Auth refused
+new users and both signup checks were closed. Only the pending address
+received mail, in the order confirmation, requested recovery and password
+change notice. A two-second lifetime on an isolated instance confirmed that an
 expired signup link could not create a session. Accepting an invitation
 led to instructions for a fresh password reset. Reusing the invitation
 failed. Check hosted domain authentication, inbox placement, real provider
@@ -104,7 +108,8 @@ switching devices, choose **Resend confirmation** on the new device and
 use the replacement there. Stay signed in for a reset started from Settings.
 After accepting an account invitation, choose **Set a Mintea password**
 or **Forgot your password?** on the sign-in screen. Request a reset link
-using the invited address. Family owners share a different invitation link.
+using the invited address. This is separate from Family sharing. New Family
+invitations and acceptance are paused.
 The six security notices link directly to Help.
 
 The page rejects framing, has no tracking or remote assets and only runs
@@ -151,8 +156,9 @@ another device, a longer provider limit or lost local state can still
 require a fresh link.
 
 When a retry is definitively rejected, keep the earlier unexpired
-request and its Family invitation or return task only for the same
-action, address and applicable login. An earlier link opened during a
+request and its eligible return task only for the same action, address
+and applicable login. Discard stale Family invitations during the pause.
+An earlier link opened during a
 matching retry waits at most 20 seconds for the result. Closing the
 requesting page can interrupt this step. A lost reply can mean the new
 message already left, so preserve its own verifier. Test the keyboard
