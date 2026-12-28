@@ -83,16 +83,19 @@ test('the Family role release advances its predecessor and verifies the restrict
   assert.deepEqual(await rows(db, "select to_regprocedure('public.get_reviewable_family_members(uuid)') as routine"), [{ routine: null }]);
 
   await db.exec("update mintea_deploy.backend set contract = '20261228065000', revision = repeat('a', 40) where singleton");
-  await upgrade(async (path) => {
-    if (!path.startsWith(familyRoleRelease)) return;
-    assert.deepEqual(await rows(db, 'select contract, revision from mintea_deploy.backend where singleton'),
-      [{ contract: familyRoleRelease, revision: null }]);
-  });
-
   await db.exec('create schema supabase_migrations; create table supabase_migrations.schema_migrations (version text primary key)');
   const verified = async () => (await rows(db, `select (${familyRoleGuard(migrationDigest)}) as verified`))[0].verified;
-  assert.equal(await verified(), false);
-  await db.query('insert into supabase_migrations.schema_migrations values ($1)', [familyRoleRelease]);
+  await upgrade(async (path) => {
+    const version = path.slice(0, 14);
+    if (version === familyRoleRelease) {
+      assert.deepEqual(await rows(db, 'select contract, revision from mintea_deploy.backend where singleton'),
+        [{ contract: familyRoleRelease, revision: null }]);
+      assert.equal(await verified(), false);
+    }
+    await db.query('insert into supabase_migrations.schema_migrations values ($1)', [version]);
+    if (version === familyRoleRelease) assert.equal(await verified(), true);
+  });
+
   assert.equal(await verified(), true);
   await db.exec('grant execute on function public.update_family_member_role(uuid, text) to anon');
   assert.equal(await verified(), false);

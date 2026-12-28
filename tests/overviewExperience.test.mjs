@@ -936,6 +936,7 @@ test('first-account setup keeps manual and budget actions available while bank a
     } },
     '../lib/usePlaidConnect': { usePlaidExchangeReview },
     '../lib/bankConnectionNavigation': {},
+    '../lib/routeModal': { useRouteModal: () => (route) => routes.push(route) },
     './BankAvailability': { BankAvailability: ({ check, showCheck, renderSetup }) => {
       const available = !!check && showCheck;
       return renderSetup(available, null, () => available);
@@ -1254,6 +1255,7 @@ test('first-account bank checks keep setup controls and an open Plaid profile dr
     } },
     'expo-router': { useRouter: empty, useNavigation: () => navigation }, '@mintea/core': { normalizePlaidPhoneNumber },
     '../lib/usePlaidConnect': { usePlaidExchangeReview }, '../lib/bankConnectionNavigation': {},
+    '../lib/routeModal': { useRouteModal: () => empty },
   });
   const { FirstBankAction } = loadOverview('FirstBankAction.tsx', {
     'react-native': views, '../ui': ui, '../PlaidConnectOptions': { PlaidConnectOptions },
