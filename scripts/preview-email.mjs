@@ -42,7 +42,7 @@ const channelNames = {
   transfers: 'Savings transfers', credit: 'Credit reports', assistance: 'Bill negotiation and cancellation',
 };
 const proposedSenders = {
-  stripe: 'Stripe', apple: 'Apple', google: 'Google Play', dwolla: 'Dwolla',
+  stripe: 'Mintea via Stripe', apple: 'Apple', google: 'Google Play', dwolla: 'Dwolla',
   credit_provider: 'Licensed credit provider', service_desk: 'Authorized support team',
 };
 
@@ -112,7 +112,7 @@ function financialReview() {
       <dl><dt>Recipient</dt><dd>${recipient}</dd><dt>Proposed sender</dt><dd>${sender}</dd></dl>
       <ol class="notices">${examples}</ol></details>`;
   }).join('\n');
-  return `<details id="financial"><summary>Financial notices · ${total} proposed messages across ${channels.length} services</summary>
+  return `<details id="financial"><summary>Financial notices · ${total} proposed messages across ${channels.length} delivery channels</summary>
     <p>These drafts are on hold. The seller or provider must confirm delivery, timing and required disclosures. If they cover an event, Mintea should not send a second copy.</p>
     <p>Only the person who paid should receive a billing notice, through their own purchase channel. Replaying an event or restoring a purchase should never create an extra receipt.</p>
     ${groups}</details>`;
@@ -235,6 +235,16 @@ export async function renderEmailGallery() {
   details { margin-top: 1rem; }
   summary { cursor: pointer; color: #006342; }
   pre { padding: .75rem; background: #f5f7f6; white-space: pre-wrap; overflow-wrap: anywhere; }
+  @media (prefers-color-scheme:dark) {
+    :root { color-scheme: dark; }
+    body, .message, .notices li, pre { background: #0d1713; color: #f3faf6; }
+    article, .policy p, #financial, #cadence { background: #17251f; }
+    .policy p, article, .message, #financial, #cadence, .channel, .notices li, .snippet, .week li { border-color: #385246; }
+    .snippet, .week li span { color: #c8dbd0; }
+    a, summary, .policy strong, .notices strong, .eyebrow, .week h3, .week li.sent span:last-child { color: #8ce6bc; }
+    a:focus-visible, input:focus-visible, summary:focus-visible { outline-color: #8ce6bc; }
+    #cadence input { accent-color: #8ce6bc; }
+  }
 </style>
 </head>
 <body>

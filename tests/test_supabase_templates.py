@@ -68,13 +68,17 @@ class SupabaseTemplateTest(unittest.TestCase):
                 html = (TEMPLATES / f'{name}.html').read_text()
                 markup = TemplateMarkup(html)
                 fields = re.findall(r'{{[^{}]+}}', html)
-                if name in ACTION_TEMPLATES:
+                if name == 'email_change':
+                    # The account owner can reach Help without taking the action.
+                    self.assertEqual(fields, ['{{ .ConfirmationURL }}', '{{ .SiteURL }}'])
+                    links = ['{{ .ConfirmationURL }}', '{{ .SiteURL }}/help']
+                elif name in ACTION_TEMPLATES:
                     self.assertEqual(fields, ['{{ .ConfirmationURL }}'])
-                    href = '{{ .ConfirmationURL }}'
+                    links = ['{{ .ConfirmationURL }}']
                 else:
                     self.assertEqual(fields, ['{{ .SiteURL }}', '{{ .SiteURL }}'])
-                    href = '{{ .SiteURL }}/help'
-                self.assertEqual([attributes['href'] for attributes in markup.attributes('a')], [href])
+                    links = ['{{ .SiteURL }}/help']
+                self.assertEqual([attributes['href'] for attributes in markup.attributes('a')], links)
                 preview = re.search(r'<div aria-hidden="true"[^>]*>([^<]+)</div>', html)
                 self.assertIsNotNone(preview)
                 self.assertNotIn('{{', preview.group(1))
@@ -99,14 +103,17 @@ class SupabaseTemplateTest(unittest.TestCase):
                 for attributes in markup.attributes('h1') + markup.attributes('p'):
                     self.assertGreaterEqual(contrast(inline_styles(attributes)['color'], '#ffffff'), 4.5)
 
-                [link] = markup.attributes('a')
-                style = inline_styles(link)
+                links = markup.attributes('a')
+                self.assertEqual(len(links), 2 if name == 'email_change' else 1)
                 if name in ACTION_TEMPLATES:
+                    style = inline_styles(links.pop(0))
                     self.assertGreaterEqual(contrast(style['color'], '#006342'), 4.5)
                     vertical_padding = int(style['padding'].split()[0].removesuffix('px'))
                     line_height = int(style['line-height'].removesuffix('px'))
                     self.assertGreaterEqual(line_height + 2 * vertical_padding, 48)
-                else:
+                for link in links:
+                    self.assertEqual(link['href'], '{{ .SiteURL }}/help')
+                    style = inline_styles(link)
                     self.assertGreaterEqual(contrast(style['color'], '#ffffff'), 4.5)
                     self.assertEqual(style['text-decoration'], 'underline')
 

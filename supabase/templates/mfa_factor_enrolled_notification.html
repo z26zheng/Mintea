@@ -3,29 +3,44 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <meta name="supported-color-schemes" content="light dark">
+    <style>
+      @media (prefers-color-scheme:dark) {
+        .email-canvas { background-color:#0d1713!important }
+        .email-card { background-color:#17251f!important;border-color:#385246!important }
+        .email-card h1 { color:#f3faf6!important }
+        .email-card p,.email-footer { color:#c8dbd0!important }
+        .email-footer { border-color:#385246!important }
+        .email-card .email-brand,.email-card a,.email-card span { color:#8ce6bc!important }
+        .email-bar { border-top-color:#8ce6bc!important }
+        .email-action { background-color:#8ce6bc!important }
+        .email-action a,.email-action span { color:#0e3725!important }
+      }
+    </style>
     <title>Verification method added</title>
   </head>
-  <body style="margin:0;padding:0;background:#f5f7f6;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%">
+  <body class="email-canvas" style="margin:0;padding:0;background:#f5f7f6;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%">
     <div aria-hidden="true" style="display:none!important;visibility:hidden;max-height:0;max-width:0;overflow:hidden;opacity:0;mso-hide:all">Review an update to your Mintea account.</div>
-    <table role="presentation" width="100%" border="0" cellspacing="0" cellpadding="0" bgcolor="#f5f7f6" style="width:100%">
+    <table role="presentation" width="100%" border="0" cellspacing="0" cellpadding="0" bgcolor="#f5f7f6" class="email-canvas" style="width:100%">
       <tr>
         <td align="center" style="padding:24px 12px">
           <!--[if mso]><table role="presentation" width="560" border="0" cellspacing="0" cellpadding="0" align="center"><tr><td><![endif]-->
-          <table role="presentation" width="100%" border="0" cellspacing="0" cellpadding="0" bgcolor="#ffffff" style="width:100%;max-width:560px;table-layout:fixed;overflow-wrap:anywhere;border:1px solid #dfe6e2;border-radius:14px">
+          <table role="presentation" width="100%" border="0" cellspacing="0" cellpadding="0" bgcolor="#ffffff" class="email-card" style="width:100%;max-width:560px;table-layout:fixed;overflow-wrap:anywhere;border:1px solid #dfe6e2;border-radius:14px">
             <tr>
-              <td style="padding:22px 24px 0;border-top:3px solid #006342;border-radius:14px 14px 0 0;font-family:Arial,Helvetica,sans-serif">
-                <p style="margin:0;color:#006342;font-size:20px;font-weight:700;line-height:26px">Mintea</p>
+              <td class="email-bar" style="padding:22px 24px 0;border-top:3px solid #006342;border-radius:14px 14px 0 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,Helvetica,sans-serif">
+                <p class="email-brand" style="margin:0;color:#006342;font-size:20px;font-weight:700;line-height:26px">Mintea</p>
               </td>
             </tr>
             <tr>
-              <td style="padding:20px 24px 24px;font-family:Arial,Helvetica,sans-serif">
+              <td style="padding:20px 24px 24px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,Helvetica,sans-serif">
                 <h1 style="margin:0 0 12px;color:#17221e;font-size:28px;line-height:34px">Verification method added</h1>
                 <p style="margin:0 0 12px;color:#495851;font-size:16px;line-height:24px">Someone verified a new method for signing in to your Mintea account. If you set it up, no action is needed.</p>
                 <p style="margin:0;color:#495851;font-size:16px;line-height:24px">If this wasn’t you, contact Mintea support right away at <a href="{{ .SiteURL }}/help" style="color:#006342;text-decoration:underline;overflow-wrap:anywhere">{{ .SiteURL }}/help</a>.</p>
               </td>
             </tr>
             <tr>
-              <td style="padding:16px 24px 20px;border-top:1px solid #dfe6e2;font-family:Arial,Helvetica,sans-serif">
+              <td class="email-footer" style="padding:16px 24px 20px;border-top:1px solid #dfe6e2;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,Helvetica,sans-serif">
                 <p style="margin:0;color:#495851;font-size:14px;line-height:20px">Never share your password, verification codes, or sign-in links.</p>
               </td>
             </tr>

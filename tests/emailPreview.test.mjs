@@ -5,10 +5,26 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { fillAuthPreview, renderEmailGallery } from '../scripts/preview-email.mjs';
+import { fillAuthPreview, renderEmailGallery, sampleEmailMessages } from '../scripts/preview-email.mjs';
 import { channels, policyFor } from '../scripts/financial-notices/policy.mjs';
 
 const entry = fileURLToPath(new URL('../scripts/preview-email.mjs', import.meta.url));
+
+test('all standalone Auth and product templates share one dark palette and retain inline fallbacks', async () => {
+  const samples = await sampleEmailMessages();
+  const styles = new Set();
+  for (const { html, label } of samples) {
+    assert.match(html, /<meta name="color-scheme" content="light dark">/, label);
+    const appearance = html.match(/<style>\s*(@media \(prefers-color-scheme:dark\)[^<]+)<\/style>/)?.[1];
+    assert.ok(appearance, label);
+    styles.add(appearance.replace(/\s+/g, ''));
+    assert.match(html, /class="email-card[^"]*"[^>]*style="[^"]*width:100%/i, label);
+    assert.match(html, /class="email-brand" style="[^"]*color:#006342/i, label);
+    assert.match(html, /class="email-footer"/, label);
+    if (html.includes('mso-padding-alt')) assert.match(html, /class="email-action"/, label);
+  }
+  assert.equal(styles.size, 1);
+});
 
 test('the offline gallery includes every message and disables email actions', async () => {
   const html = await renderEmailGallery();
@@ -20,7 +36,7 @@ test('the offline gallery includes every message and disables email actions', as
   for (const label of ['Email change · Current address', 'Email change · New address', 'Welcome to Mintea',
     'Verification method added', 'Verification method removed', 'Sign-in method linked', 'Sign-in method unlinked',
     'Family role changed', 'New reader of shared accounts', 'Mintea security notice',
-    'Family change', 'Connection alert', 'Budget update', 'General alert', 'You have a Mintea alert', 'Your Mintea weekly review is ready']) {
+    'Family change', 'Connection alert', 'Budget update', 'General alert', 'You have a Mintea alert', 'Review your week in Mintea']) {
     assert.ok(html.includes(label), label);
   }
   assert.match(html, /name="width" value="desktop" checked/);
@@ -66,7 +82,8 @@ test('the offline financial review covers every proposed event without sending o
   const html = await renderEmailGallery();
   assert.match(html, /Only if you opt in.*one email in 24 hours and three in seven days/);
   assert.match(html, /Standalone welcome mail is off for launch/);
-  assert.match(html, /50 proposed messages across 6 services/);
+  assert.match(html, /50 proposed messages across 6 delivery channels/);
+  assert.match(html, /Web subscription · \d+<\/summary>\s*<dl>.*Proposed sender<\/dt><dd>Mintea via Stripe<\/dd>/);
   assert.match(html, /These drafts are on hold.*should not send a second copy/);
   const entries = Array.from(html.matchAll(/<li data-notice="([^"]+)">([\s\S]*?)<\/li>/g));
   assert.equal(entries.length, 50);

@@ -291,7 +291,17 @@ test('Auth confirmation and recovery use readable branded actions and explain wh
     assert.match(html, /<p[^>]+>Mintea<\/p>/);
   }
   for (const name of ['confirmation', 'recovery']) {
-    assert.match(patch[`mailer_templates_${name}_content`], /Open the newest link in the browser or Mintea app where you requested it\./);
+    const html = patch[`mailer_templates_${name}_content`];
+    assert.match(html, /open the newest link in the same browser profile or private window\./);
+    assert.match(html, /If you used the Mintea app, open this email on the device where you started\./);
+  }
+  assert.match(patch.mailer_templates_recovery_content, /If you requested the reset in Settings, stay signed in until you finish\./);
+
+  const selfHosted = await authEmailTemplatePatch('https://budget.example.com');
+  for (const [templates, help] of [[patch, 'https://mintea-ai.app/help'], [selfHosted, 'https://budget.example.com/help']]) {
+    const change = templates.mailer_templates_email_change_content;
+    const support = change.match(/do not confirm it\. Contact <a href="([^"]+)"[^>]*>Mintea account support<\/a>/);
+    assert.equal(support?.[1], help);
   }
 });
 
@@ -357,7 +367,7 @@ test('notification email uses fixed copy and only known authenticated destinatio
 test('weekly review email uses a fixed authenticated path and carries no financial data', async () => {
   const { weeklyReviewEmail } = await import('../supabase/functions/_shared/weeklyReviewEmail.ts');
   const email = weeklyReviewEmail('HTTPS://MINTEA.example.com/');
-  assert.equal(email.subject, 'Your Mintea weekly review is ready');
+  assert.equal(email.subject, 'Review your week in Mintea');
   assert.ok(email.html.includes('href="https://mintea.example.com/review?from=email"'));
   assert.ok(email.text.includes('Open weekly review: https://mintea.example.com/review?from=email'));
   assert.ok(weeklyReviewEmail('').text.includes('Open weekly review: https://mintea-ai.app/review?from=email'));

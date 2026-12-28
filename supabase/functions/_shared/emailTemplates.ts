@@ -20,13 +20,16 @@ type BrandedEmailInput = {
   title: string;
   body: string;
   action?: EmailLink;
-  footer?: { reason: string } & ({ preferencesUrl: string } | { help: EmailLink });
+  footer?: { reason: string } & ({ preferencesUrl: string; detail?: string } | { help: EmailLink });
 };
 
 const preferencesLabel = 'Manage email preferences';
 const preferencesInstruction = 'Use the account that received this email.';
-export const alertEmailReason = 'You chose these alerts. Use Unsubscribe in this inbox within 45 days if this is still your sign-in address. '
-  + 'It stops topics that have stayed on since we sent this email. To stop all optional alerts by email, open Preferences. Security notices continue.';
+export const alertEmailFooter = {
+  reason: 'You chose these alerts. Sign in with this account to turn off all optional emails. Security notices continue.',
+  detail: 'If your inbox offers Unsubscribe, it works for 45 days at your current sign-in address. '
+    + 'It stops only topics that have stayed on since this email.',
+};
 
 /** Produces inbox-safe table markup with inline styles and a plaintext peer. */
 export function brandedEmail(input: BrandedEmailInput): {
@@ -38,29 +41,45 @@ export function brandedEmail(input: BrandedEmailInput): {
   const body = escapeHtml(input.body);
   const action = input.action
     ? `<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin-top:24px"><tr>
-<td bgcolor="#006342" style="border-radius:12px;mso-padding-alt:14px 22px"><a href="${escapeHtml(input.action.url)}" style="display:inline-block;padding:14px 22px;color:#FFFFFF;font-size:16px;font-weight:700;line-height:20px;text-decoration:none">${escapeHtml(input.action.label)}</a></td>
+<td bgcolor="#006342" class="email-action" style="border-radius:10px;mso-padding-alt:14px 22px"><a href="${escapeHtml(input.action.url)}" style="display:inline-block;padding:14px 22px;color:#FFFFFF;font-size:16px;font-weight:700;line-height:20px;text-decoration:none">${escapeHtml(input.action.label)}</a></td>
 </tr></table>`
     : '';
   const footerLink = input.footer && ('preferencesUrl' in input.footer
-    ? { label: preferencesLabel, url: input.footer.preferencesUrl, detail: preferencesInstruction }
+    ? { label: preferencesLabel, url: input.footer.preferencesUrl, detail: input.footer.detail ?? preferencesInstruction }
     : { ...input.footer.help, detail: '' });
   const footer = input.footer && footerLink
     ? `<tr><td class="email-footer" style="padding:20px 28px;border-top:1px solid #DFE6E2;color:#495851;font-size:14px;line-height:22px">
-<p style="margin:0 0 8px">${escapeHtml(input.footer.reason)}</p>
-<p style="margin:0"><a href="${escapeHtml(footerLink.url)}" style="display:inline-block;padding:3px 0;color:#006342;font-weight:700;line-height:22px;text-decoration:underline">${escapeHtml(footerLink.label)}</a>${footerLink.detail ? '<br>' + footerLink.detail : ''}</p>
+<p style="margin:0 0 2px">${escapeHtml(input.footer.reason)}</p>
+<p style="margin:0"><a href="${escapeHtml(footerLink.url)}" style="display:inline-block;padding:9px 0;color:#006342;font-weight:700;line-height:22px;text-decoration:underline">${escapeHtml(footerLink.label)}</a></p>
+${footerLink.detail ? '<p style="margin:2px 0 0">' + escapeHtml(footerLink.detail) + '</p>' : ''}
 </td></tr>`
     : '';
 
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<style>
+  @media (prefers-color-scheme:dark) {
+    .email-canvas { background-color:#0d1713!important }
+    .email-card { background-color:#17251f!important;border-color:#385246!important }
+    .email-card h1 { color:#f3faf6!important }
+    .email-card p,.email-footer { color:#c8dbd0!important }
+    .email-footer { border-color:#385246!important }
+    .email-card .email-brand,.email-card a,.email-card span { color:#8ce6bc!important }
+    .email-bar { border-top-color:#8ce6bc!important }
+    .email-action { background-color:#8ce6bc!important }
+    .email-action a,.email-action span { color:#0e3725!important }
+  }
+</style>
 <style>@media screen and (max-width:480px){.email-outer{padding:16px 8px!important}.email-content{padding:24px 20px!important}.email-footer{padding:16px 20px!important}}</style>
-</head><body style="margin:0;background:#F5F7F6;color:#17221E;font-family:Arial,sans-serif">
+</head><body class="email-canvas" style="margin:0;background:#F5F7F6;color:#17221E;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,Helvetica,sans-serif">
 <div aria-hidden="true" style="display:none;mso-hide:all;max-width:0;max-height:0;overflow:hidden;opacity:0">${preheader}</div>
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#F5F7F6"><tr><td class="email-outer" align="center" style="padding:28px 16px">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#F5F7F6" class="email-canvas"><tr><td class="email-outer" align="center" style="padding:28px 16px">
 <!--[if mso]><table role="presentation" width="560" cellspacing="0" cellpadding="0" border="0"><tr><td><![endif]-->
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#FFFFFF" style="max-width:560px;table-layout:fixed;background:#FFFFFF;border:1px solid #DFE6E2;border-top:4px solid #006342;border-radius:16px;font-family:Arial,sans-serif">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#FFFFFF" class="email-card email-bar" style="width:100%;max-width:560px;table-layout:fixed;background:#FFFFFF;border:1px solid #DFE6E2;border-top:4px solid #006342;border-radius:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,Helvetica,sans-serif">
 <tr><td class="email-content" style="padding:28px">
-<p style="margin:0 0 24px;color:#006342;font-size:22px;font-weight:700;line-height:26px">Mintea</p>
+<p class="email-brand" style="margin:0 0 24px;color:#006342;font-size:22px;font-weight:700;line-height:26px">Mintea</p>
 <h1 style="margin:0 0 12px;color:#17221E;font-size:28px;line-height:34px;overflow-wrap:anywhere">${title}</h1>
 <p style="margin:0;color:#495851;font-size:16px;line-height:25px;overflow-wrap:anywhere">${body}</p>
 ${action}
@@ -94,13 +113,14 @@ type ProductEmailPath = '/' | '/review?from=email' | typeof alertDestinations[nu
 export function productEmail(appUrl: string | undefined, input: Omit<BrandedEmailInput, 'action' | 'footer'> & {
   action: { label: string; path: ProductEmailPath };
   reason: string;
+  detail?: string;
 }) {
   const origin = emailOrigin(appUrl);
   const { preheader, title, body, action, reason } = input;
   return { subject: title, ...brandedEmail({
     preheader, title, body,
     action: { label: action.label, url: origin + action.path },
-    footer: { reason, preferencesUrl: origin + '/notifications?pane=preferences' },
+    footer: { reason, detail: input.detail, preferencesUrl: origin + '/notifications?pane=preferences' },
   }) };
 }
 
@@ -145,7 +165,7 @@ export function notificationEmail(appUrl?: string, destination?: string) {
     title: 'You have a Mintea alert',
     body: copy.body,
     action: { label: copy.label, path: path === '/budget' || path === '/family' ? alertEmailPaths[path] : path },
-    reason: alertEmailReason,
+    ...alertEmailFooter,
   });
 }
 

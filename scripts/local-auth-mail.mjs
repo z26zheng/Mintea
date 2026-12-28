@@ -46,11 +46,12 @@ const types = { confirmation: 'signup', recovery: 'recovery', invite: 'invite', 
 export function checkMail(message, envelope, { templates, origin, help }) {
   const { to, from, subject, links, presentation, private: safe } = message;
   requireMail(to.length === 1 && to[0] === envelope && /^[a-z0-9-]+@example\.test$/.test(envelope));
-  requireMail(from.length === 1 && from[0] === 'auth@example.test' && presentation && safe && links.length === 1);
+  requireMail(from.length === 1 && from[0] === 'auth@example.test' && presentation && safe);
   const prefix = 'mailer_subjects_';
   const key = Object.keys(templates).find(k => k.startsWith(prefix) && templates[k] === subject);
   requireMail(key);
   const kind = key.slice(prefix.length);
+  requireMail(kind === 'email_change' ? links.length === 2 && links[1] === help : links.length === 1);
   const link = links[0];
   if (kind.endsWith('_notification')) {
     requireMail(link === help);

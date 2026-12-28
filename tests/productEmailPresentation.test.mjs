@@ -14,7 +14,7 @@ const messages = [
     ['/notifications', 'Open Alerts'],
   ].map(([destination, action, path = destination]) => ({ email: notificationEmail(site, destination), title: 'You have a Mintea alert',
     preview: 'Sign in to Mintea to review the details and decide what to do next. For your privacy, names, balances and transactions stay in the app.', action, path })),
-  { email: weeklyReviewEmail(site), title: 'Your Mintea weekly review is ready', preview: 'Open Mintea to see your latest review.',
+  { email: weeklyReviewEmail(site), title: 'Review your week in Mintea', preview: 'Check recent activity and upcoming bills.',
     action: 'Open weekly review', path: '/review?from=email' },
 ];
 
@@ -50,9 +50,9 @@ test('product mail has fixed notification previews and equivalent actions and co
       assert.doesNotMatch(email.html.slice(0, email.html.indexOf('</h1>')), /family changed|budget|connections/i);
     }
     if (path !== '/') {
-      assert.match(email.text, /Use Unsubscribe in this inbox within 45 days if this is still your sign-in address/);
-      assert.match(email.text, /stops topics that have stayed on since we sent this email/);
-      assert.match(email.text, /To stop all optional alerts by email, open Preferences\. Security notices continue\./);
+      assert.match(email.text, /If your inbox offers Unsubscribe, it works for 45 days at your current sign-in address/);
+      assert.match(email.text, /stops only topics that have stayed on since this email/);
+      assert.match(email.text, /Sign in with this account to turn off all optional emails\. Security notices continue\./);
     } else {
       assert.doesNotMatch(email.text, /Unsubscribe/);
     }
