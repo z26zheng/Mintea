@@ -241,9 +241,9 @@ const help: readonly GuideTopic[] = [
     exactAliases: ['card check-ins', 'card reminders', 'card reminder calendar', 'plan free reminders', 'card activity reminders'],
     aliases: 'card credit calendar reminder reminders check-in activity planned purchase autopay download share organizer',
     paragraphs: [
-      'Sign in to an existing account and open Credit center → Card check-ins → Plan free reminders. Pick a first date and repeat every month, every 3 months, every 6 months or yearly. Review the dates before saving. Planning is free and Mintea makes no charges or payments.',
-      'Choose Download reminders on the web or Save or share reminders on iOS and Android. Import the calendar file once. If your phone can save the file but cannot import it, use a computer to open it in your calendar.',
-      'The file contains generic all-day “Personal check-in” events. An online calendar may sync the dates and titles to its provider. Your calendar provider controls sharing, storage and alerts after import. People with access to your calendar may see the events. Use a private calendar if you want to keep the dates to yourself.',
+      'Open Credit center → Card check-ins → Plan free reminders. Choose a first date and a frequency. Preview one year of dates before saving. Planning is free and Mintea makes no charges or payments.',
+      'Choose Download reminders on the web or Save or share reminders on iOS and Android. Import the calendar file once. If your phone can’t import it, open the file on a computer. Mintea sends no notifications. Set alerts or change imported dates in your calendar.',
+      'Each all-day event is named “Personal check-in”. Choose a private calendar if others can see your events. An online calendar may sync the dates and titles to its provider. Your calendar provider controls sharing, storage and alerts after import.',
     ], command: 'credit',
   },
   {

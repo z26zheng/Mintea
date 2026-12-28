@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetSt
 import { randomUUID } from 'expo-crypto';
 import { AccessibilityInfo, AppState, Platform, Text, View } from 'react-native';
 import {
-  addBillDays, cardCadence, cardIntervals, cardReminderDays, formatFullDate, isCardDay, latestCardReminderDay, todayIso,
+  addBillDays, cardCadence, cardIntervals, cardReminderDays, formatFullDate, formatShortDate, isCardDay, latestCardReminderDay, todayIso,
   type CardInterval,
 } from '@mintea/core';
 
@@ -39,6 +39,25 @@ export type CardActivityDraftState = [CardActivityDraft | null, Dispatch<SetStat
 
 function initialDraft(today: string): CardActivityDraft {
   return { expanded: false, months: 3, first: addBillDays(today, 7), feedback: '' };
+}
+
+function CalendarPreview({ days }: { days: string[] }) {
+  const years = Array.from(new Set(days.map(day => day.slice(0, 4))));
+  return <View className="gap-3 rounded-2xl bg-ink-50 p-3 dark:bg-ink-950">
+    <Text className={emphasis} accessibilityLiveRegion="polite">
+      {days.length === 1 ? 'One calendar event. Export again for next year.' : `${days.length} calendar events over one year`}
+    </Text>
+    {years.map(year => <View key={year} className="gap-1.5">
+      <Text className="text-xs font-semibold tracking-wide text-mint-800 dark:text-mint-300">{year}</Text>
+      <View className="flex-row flex-wrap gap-x-2 gap-y-1.5">
+        {days.filter(day => day.startsWith(year)).map(day =>
+          <Text key={day} accessibilityLabel={formatFullDate(day)}
+            className="min-w-[4rem] max-w-full text-sm font-medium tabular-nums text-ink-800 dark:text-ink-100">
+            {formatShortDate(day)}
+          </Text>)}
+      </View>
+    </View>)}
+  </View>;
 }
 
 function prepareCalendar(days: string[], today: string, previous?: PreparedCalendar): PreparedCalendar {
@@ -174,9 +193,8 @@ export function CardActivityPlanner({ prepareHandoff, draftState }: {
       <Text className={detail}>The earliest reminder is tomorrow on this device.</Text>
       <DateInput label="First reminder" today={today} min={earliest} max={latest} value={first} editable={!busy}
         onChange={day => updateDraft({ first: day, feedback: '' })} error={dateError} />
-      {days.length ? <View className="gap-1">
-        <Text className={emphasis}>{days.length === 1 ? 'One calendar event. Export again for next year.' : `${days.length} calendar events over one year`}</Text>
-        <Text className={detail}>{days.map(formatFullDate).join(' · ')}</Text>
+      {days.length ? <View className="gap-3">
+        <CalendarPreview days={days} />
         <Text className={detail}>Each all-day event is named “Personal check-in”. Mintea sends no notifications. Check who can see your calendar, then import the file once and choose alerts there. Changes here leave imported events in place.</Text>
       </View> : null}
       <Button label={Platform.OS === 'web' ? 'Download reminders' : 'Save or share reminders'} loading={busy}

@@ -162,6 +162,8 @@ for (const engine of ['chromium', 'webkit']) {
       assert.equal(await monthly.evaluate(node => node === document.activeElement), true);
       await page.getByRole('textbox', { name: 'First reminder, year month day', exact: true }).fill('2028-01-31');
       await page.getByText('12 calendar events over one year', { exact: true }).waitFor();
+      assert.equal(await page.getByLabel('February 29, 2028', { exact: true }).textContent(), 'Feb 29');
+      assert.equal(await page.getByLabel('March 31, 2028', { exact: true }).textContent(), 'Mar 31');
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
       // Count the synchronous anchor clicks as well as browser download events.

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import ts from 'typescript';
 import * as calendar from '../../packages/core/src/domain/cardCalendar.ts';
+import { formatFullDate, formatShortDate } from '../../packages/core/src/domain/dates.ts';
 import { addBillDays } from '../../packages/core/src/domain/recurring.ts';
 import * as ics from '../../apps/mintea/lib/creditCheckInCalendar.ts';
 import { moveInlineRadio } from '../../apps/mintea/lib/choiceKeyboard.ts';
@@ -54,7 +55,7 @@ export function mountPlanner(t, { platform, draftState, prepareHandoff, today = 
   }
   const elements = new Proxy({}, { get: (_, name) => name });
   const node = (type, props) => ({ type, props });
-  const core = { ...calendar, addBillDays, todayIso: today, formatFullDate: day => day };
+  const core = { ...calendar, addBillDays, todayIso: today, formatFullDate, formatShortDate };
   const runtime = {
     react: {
       useEffect, useLayoutEffect: useEffect, useCallback: callback => callback, useId: () => 'fixture-planner',

@@ -53,6 +53,23 @@ for (const platform of ['ios', 'android']) {
   });
 }
 
+test('the preview groups years and keeps full dates available for readers on all clients', async t => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const planner = mountPlanner(t, { platform });
+    await planner.press(plan);
+    planner.field().onChange('2028-12-31');
+    assert.ok(planner.hasText(/^2028$/));
+    assert.ok(planner.hasText(/^2029$/));
+    assert.equal(planner.match(props => props.accessibilityLabel === 'December 31, 2028').children, 'Dec 31');
+    assert.equal(planner.match(props => props.accessibilityLabel === 'March 31, 2029').children, 'Mar 31');
+    assert.equal(planner.match(props => props.accessibilityLabel === 'June 30, 2029').children, 'Jun 30');
+    planner.field().onChange('2028-02-30');
+    assert.equal(planner.hasText(/^2029$/), false);
+    assert.equal(planner.match(props => props.accessibilityLabel === 'December 31, 2028'), undefined);
+    planner.unmount();
+  }
+});
+
 test('overlapping dates keep their event IDs after changing frequency and switching back', async t => {
   const calendars = [];
   const options = { platform: 'web', async saveTextFile(_name, contents, _mime, ready, _verify, handoff) {
@@ -212,6 +229,8 @@ test('Help explains free check-ins, calendar visibility and how to open the file
   }
   const answer = topic.paragraphs.join(' ');
   assert.match(answer, /Planning is free and Mintea makes no charges or payments/);
+  assert.match(answer, /Preview one year of dates/);
+  assert.match(answer, /Mintea sends no notifications.*change imported dates in your calendar/);
   assert.match(answer, /Import the calendar file once/);
   assert.match(answer, /online calendar may sync the dates and titles to its provider/);
   assert.match(answer, /calendar provider controls sharing, storage and alerts after import/);
