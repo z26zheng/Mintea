@@ -3,7 +3,8 @@
 const plaidMigration = '20261228072000_reconcile_plaid_permissions.sql';
 const retentionMigration = '20261228073000_minimize_stale_family_invitations.sql';
 const consentMigration = '20261228074000_version_rentcast_monthly_consent.sql';
-export const plaidPermissionRelease = plaidMigration.slice(0, 14);
+export const legacyHoldMigration = '20261228078000_hold_legacy_plaid_permissions.sql';
+export const plaidCutoverRelease = legacyHoldMigration.slice(0, 14);
 export const monthlyConsentRelease = consentMigration.slice(0, 14);
 const installed = file => `exists (select 1 from supabase_migrations.schema_migrations where version = '${file.slice(0, 14)}')`;
 const gate = (file, checks) => `(
@@ -24,7 +25,10 @@ const replaced = new Set([
 export function privacyDigest(migrationDigest, schema, name, original) {
   const file = replaced.has(schema + '.' + name) ? plaidMigration
     : schema === 'public' && name === 'claim_rentcast_estimate' ? consentMigration : null;
-  return file ? `case when ${installed(file)} then '${migrationDigest(file, name, schema)}' else ${original} end` : original;
+  const digest = file ? `case when ${installed(file)} then '${migrationDigest(file, name, schema)}' else ${original} end` : original;
+  return schema === 'public' && name === 'get_visible_bank_connections'
+    ? `case when ${installed(legacyHoldMigration)} then '${migrationDigest(legacyHoldMigration, name, schema)}' else ${digest} end`
+    : digest;
 }
 
 function privateTable(relation, key, fields, references, checks) {
@@ -70,8 +74,12 @@ function functions(migrationDigest, file, ownerSchema, declarations) {
     const [schema, name] = signature.split('(')[0].split('.');
     const types = signature.slice(signature.indexOf('(') + 1, -1);
     const columns = outputs ? `array[${[...types.split(','), ...outputs.split(',')].map(type => `to_regtype('${type}')`).join(',')}]::regtype[]` : 'null::regtype[]';
+    const original = `'${migrationDigest(file, name, schema)}'`;
+    const digest = name === 'begin_plaid_permission_review'
+      ? `case when ${installed(legacyHoldMigration)} then '${migrationDigest(legacyHoldMigration, name, schema)}' else ${original} end`
+      : original;
     return `('${signature}', '${names}', '${result}'::regtype, ${access === 'worker'}, ${access !== 'private'},
-      ${access === 'operator'}, '${vol}', '${lang}', ${columns}, '${migrationDigest(file, name, schema)}')`;
+      ${access === 'operator'}, '${vol}', '${lang}', ${columns}, ${digest})`;
   }).join(',\n        ');
   return `not exists (
     select 1 from (values ${expected}) spec(signature, names, result, worker, definer, operator_only, volatility, language, fields, digest)
@@ -104,7 +112,8 @@ function functions(migrationDigest, file, ownerSchema, declarations) {
 }
 
 export function plaidPermissionGuard(migrationDigest) {
-  return gate(plaidMigration, `
+  const legacy = gate(legacyHoldMigration, installed(plaidMigration));
+  return `(${legacy} and ${gate(plaidMigration, `
     ${privateTable('mintea_plaid_permissions.scopes', 'item_id', [
       ['item_id','uuid',true], ['revision','uuid',true], ['review','text',false],
       ['item_revision','timestamptz',true], ['repair_lease','uuid',false], ['account_ids','text[]',false],
@@ -138,7 +147,7 @@ export function plaidPermissionGuard(migrationDigest) {
         'applied,added,modified,removed,accounts_imported,review_required', 'record', 'worker','v','plpgsql',
         'boolean,integer,integer,integer,integer,boolean'],
     ])}
-  `);
+  `)})`;
 }
 
 function validIndex(schema, relation, name, definition, unique = false) {

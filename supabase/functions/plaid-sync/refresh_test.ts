@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { plaidAccountRefreshFeedback } from '../../../packages/core/src/domain/plaidSync.ts';
+import { plaidAccountRefreshFeedback, plaidConnectionRefreshFeedback } from '../../../packages/core/src/domain/plaidSync.ts';
 
 type Route = (request: Request) => Promise<Response>;
 let route: Route | undefined;
@@ -23,6 +23,7 @@ async function refreshFixture(body: unknown, {
   claims = [] as Claim[], transactionError = undefined as string | undefined, failCachedBalance = false,
   expectedStatus = 200, automationBudget = null as number | null,
   automationBudgets = [] as number[], firstPageHasMore = false, transactionCommitError = false,
+  deferredReviewOutcome = 'deferred' as 'deferred' | 'superseded',
   stallProviderAt = undefined as string | undefined,
   cachedReceipt = { applied: true, accounts_updated: 1, accounts_expected: 1, cached_unsupported: false } as {
     applied: boolean; accounts_updated: number; accounts_expected: number | null; cached_unsupported: boolean | null;
@@ -100,7 +101,7 @@ async function refreshFixture(body: unknown, {
         case 'finish_plaid_permission_review': {
           const args = JSON.parse(String(init?.body));
           assert.equal(args.p_review_id, reviewId);
-          if (args.p_outcome === 'deferred') return Promise.resolve(Response.json('deferred'));
+          if (args.p_outcome === 'deferred') return Promise.resolve(Response.json(deferredReviewOutcome));
           assert.deepEqual(args.p_account_ids, ['checking']);
           reviewed = true;
           return Promise.resolve(Response.json('active'));
@@ -220,12 +221,28 @@ Deno.test('paused paid coverage permits Item verification but waits for account 
   assert.deepEqual(paused.balanceCalls, []);
   assert.equal(paused.result.pausedConnections, 1);
   assert.equal(paused.result.transactionsFailed, 0);
+  assert.equal(paused.result.reconnectCoverageUnavailable, undefined);
   assert.equal(paused.finishes[0].p_succeeded, false);
 
   const repaired = await refreshFixture({ itemId, afterReconnect: true }, { automationBudget: 0 });
   assert.deepEqual(repaired.providerPaths, ['/item/get']);
   assert.equal(repaired.result.reconnectVerified, false);
   assert.equal(repaired.result.pausedConnections, 1);
+  assert.equal(repaired.result.reconnectCoverageUnavailable, true);
+  const notice = plaidConnectionRefreshFeedback(repaired.result, { afterReconnect: true }).notice;
+  assert.equal(notice?.kind, 'coverage');
+  assert.equal(notice?.action, null);
+  assert.match(notice?.message ?? '', /saved activity.*importing a statement/);
+  assert.equal(plaidConnectionRefreshFeedback(repaired.result, { afterReconnect: false }).notice?.kind, 'paused');
+
+  const stale = await refreshFixture({ itemId, afterReconnect: true }, {
+    automationBudget: 0, deferredReviewOutcome: 'superseded', expectedStatus: 502,
+  });
+  assert.equal(stale.result.reconnectCoverageUnavailable, undefined);
+  assert.deepEqual(stale.providerPaths, ['/item/get']);
+
+  const sandbox = await refreshFixture({ itemId, afterReconnect: true }, { environment: 'sandbox', automationBudget: 0 });
+  assert.equal(sandbox.result.reconnectCoverageUnavailable, undefined);
 
   const active = await refreshFixture({ itemId, transactionsOnly: true }, { automationBudget: 15_000 });
   assert.deepEqual(active.providerPaths, ['/transactions/sync']);

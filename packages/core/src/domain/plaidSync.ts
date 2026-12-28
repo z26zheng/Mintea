@@ -15,6 +15,7 @@ export type PlaidSyncProgress = {
   supersededSyncs?: number;
   reconnectRequired?: number;
   reconnectVerified?: boolean;
+  reconnectCoverageUnavailable?: boolean;
   unsupportedConnections?: number;
   unsupportedBalanceConnections?: number;
   activityReviewsRequired?: number;
@@ -22,7 +23,7 @@ export type PlaidSyncProgress = {
 };
 
 export type PlaidSyncNotice = {
-  kind: 'connections' | 'transactions' | 'balances' | 'setup' | 'history' | 'superseded' | 'unsupported' | 'deferred' | 'paused';
+  kind: 'connections' | 'transactions' | 'balances' | 'setup' | 'history' | 'superseded' | 'unsupported' | 'deferred' | 'paused' | 'coverage';
   severity: 'info' | 'warning';
   message: string;
   action: 'refresh' | 'connections' | null;
@@ -287,5 +288,12 @@ export function plaidConnectionRefreshFeedback(
 ) {
   const { notice, ...balanceState } = refreshFeedback(result, options.previous, false);
   const afterReconnect = options.afterReconnect && result.reconnectVerified !== true && !hasUnsupportedBank(result);
+  if (afterReconnect && result.reconnectVerified === false && result.reconnectCoverageUnavailable === true) {
+    const coverageNotice: PlaidSyncNotice = {
+      kind: 'coverage', severity: 'warning', action: null,
+      message: 'Mintea couldn’t confirm bank update coverage for this connection. Your saved activity is available. You can add activity by importing a statement for the existing account.',
+    };
+    return { ...balanceState, afterReconnect, notice: coverageNotice };
+  }
   return { ...balanceState, afterReconnect, notice: notice?.kind === 'superseded' ? null : notice };
 }

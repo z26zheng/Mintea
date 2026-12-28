@@ -9,6 +9,7 @@ import type { BankLinkAlternatives } from './PlaidLinkFailure';
 import { Button, Field } from './ui';
 import { usePlaidConnectionFeedback, usePlaidExchangeReview } from '../lib/usePlaidConnect';
 import { bankConnectionIntent, bankConnectionsHref } from '../lib/bankConnectionNavigation';
+import { useRouteModal } from '../lib/routeModal';
 
 const bankAlternatives: BankLinkAlternatives = { manualHref: '/account/new', importCsv: true };
 const firstBankAlternatives: BankLinkAlternatives = {
@@ -163,6 +164,8 @@ export function PlaidConnectOptions({
 /** Mount near the top of Accounts and Dashboard so initial-sync feedback stays visible. */
 export function PlaidConnectionFeedback() {
   const router = useRouter();
+  const open = useRouteModal();
+  const dismissButton = useRef<View>(null);
   const { feedback, isPending, dismiss, retry } = usePlaidConnectionFeedback();
   if (!feedback) return null;
   const { notice, linked, initialImport } = feedback;
@@ -176,12 +179,17 @@ export function PlaidConnectionFeedback() {
         <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">{notice.message}</Text>
       </View>
       <View className="flex-row flex-wrap items-center gap-2">
+        {notice.kind === 'coverage' ? <>
+          <Button label="Open Mintea Help" variant="secondary" onPress={() => router.push('/help')} />
+          <Button label="Import a statement" variant="secondary"
+            onPress={(event) => open('/import', event.currentTarget, () => dismissButton.current)} />
+        </> : null}
         {notice.action === 'refresh' ? (
           <Button label="Retry sync" onPress={retry} loading={isPending} variant="secondary" />
         ) : notice.action === 'connections' ? (
           <Button label="Review connections" onPress={() => { bankConnectionIntent.clear(); router.navigate(bankConnectionsHref); }} variant="secondary" />
         ) : null}
-        <Button label="Dismiss" onPress={dismiss} variant="ghost" />
+        <Button ref={dismissButton} label="Dismiss" onPress={dismiss} variant="ghost" />
       </View>
     </View>
   );

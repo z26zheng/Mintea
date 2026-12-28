@@ -76,7 +76,7 @@ export async function reconcilePlaidPermissions(
     claim = await begin();
     if (claim === null) throw unavailable();
   }
-  if (claim === null) return 'superseded';
+  if (claim === null || (!repair && claim.held === true)) return 'superseded';
   // Malformed identity evidence must not bypass the durable pause above.
   if (typeof claim.review_id !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(claim.review_id) ||
       typeof claim.access_token !== 'string' || !claim.access_token.trim() || (revokedId != null && !accountId(revokedId))) {

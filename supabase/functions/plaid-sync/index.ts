@@ -69,6 +69,7 @@ Deno.serve(
     };
     const refreshDeferrals: RefreshDeferral[] = [];
     let reconnectVerified = false;
+    let reconnectCoverageUnavailable = false;
     let pendingSetup = 0;
     let unsupportedConnections = 0;
     let unsupportedBalanceConnections = 0;
@@ -127,6 +128,9 @@ Deno.serve(
             // Only a completed account review lets clients retire the repair.
             reconnectVerified = result === 'active';
             if (result === 'deferred') {
+              // The worker confirmed the same repair was still current when
+              // the Production account check could not use its coverage.
+              reconnectCoverageUnavailable = context.plaidEnvironment === 'production';
               pausedConnections += 1;
               continue;
             }
@@ -252,6 +256,7 @@ Deno.serve(
     const response = json({
       ...totals,
       ...(afterReconnect === true ? { reconnectVerified } : {}),
+      ...(reconnectCoverageUnavailable ? { reconnectCoverageUnavailable } : {}),
       ...(refreshDeferrals.length ? { refreshDeferrals } : {}),
       ...(pendingSetup ? { pendingSetup } : {}),
       ...(pausedConnections ? { pausedConnections } : {}),

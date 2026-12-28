@@ -11,12 +11,12 @@ const notice = { code: 'CONSENT_UPDATED' } as const;
 
 async function exercise({
   metadata = healthy, snapshot = metadata, accounts = [{ account_id: 'shared' }],
-  reason = notice, status = 200, prior = null, paid = true, failFinish = false, revokedRace,
+  reason = notice, status = 200, prior = null, paid = true, failFinish = false, revokedRace, cutoverHeld = false,
 }: {
   metadata?: unknown; snapshot?: unknown; accounts?: unknown;
   reason?: Parameters<typeof reconcilePlaidPermissions>[2]; status?: number;
   prior?: string | null; paid?: boolean; failFinish?: boolean;
-  revokedRace?: 'still-revoked' | 'repaired' | 'uncertain' | 'missing';
+  revokedRace?: 'still-revoked' | 'repaired' | 'uncertain' | 'missing'; cutoverHeld?: boolean;
 } = {}) {
   const originalFetch = globalThis.fetch;
   const originalEnv = Deno.env.get;
@@ -49,6 +49,7 @@ async function exercise({
         assert.equal(args.p_provider_item_id, connection.providerId);
         assert.equal(args.p_environment, connection.plaidEnvironment);
         assert.equal(args.p_reason, reason.code);
+        if (cutoverHeld) return Promise.resolve(Response.json({ held: true }));
         if (revokedRace && (calls.length === 1 || revokedRace === 'missing')) return Promise.resolve(Response.json(null));
         return Promise.resolve(Response.json({ review_id: reviewId, access_token: 'fixture-secret', consent_expires_at: prior }));
       }
@@ -106,6 +107,16 @@ Deno.test('a permission notice fences only a still-revoked Item and retries revi
   const ignored = await exercise({ reason: { code: 'LOGIN_REPAIRED' }, revokedRace: 'still-revoked' });
   assert.deepEqual(ignored.calls, [start]);
   assert.equal(ignored.outcome, 'superseded');
+});
+
+Deno.test('a held legacy Item acknowledges a permission notice without reading Plaid or reasserting full withdrawal', async () => {
+  for (const reason of [notice, { code: 'USER_ACCOUNT_REVOKED', accountId: 'one' } as const,
+    { code: 'LOGIN_REPAIRED' } as const]) {
+    const result = await exercise({ reason, cutoverHeld: true });
+    assert.equal(result.outcome, 'superseded');
+    assert.deepEqual(result.calls, ['begin_plaid_permission_review']);
+    assert.deepEqual(result.commits, []);
+  }
 });
 
 Deno.test('consent confirmation uses exact Item, timezone and calendar evidence and rejects malformed snapshots', async () => {

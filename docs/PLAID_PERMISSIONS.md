@@ -32,12 +32,43 @@ A missing or malformed required response, mismatched identity, changed
 revision or interrupted read keeps refresh paused. Retry the signed
 delivery or review access through the owner's reconnect flow. A duplicate
 can perform a new read, but cannot add a withdrawn account back. A later
-claim supersedes a slower one. A new account or consent notice during a
-repair of a fully revoked Item invalidates the pending snapshot. If the
-repair already completed, Mintea reviews the active permissions again.
+claim supersedes a slower one. A new account withdrawal or consent change
+during repair of a fully revoked Item or a closed Production grant
+invalidates the pending snapshot. If the repair already completed, Mintea
+reviews the active permissions again.
 The code never orders events by JWT issue time. Empty snapshots pause
 updates without asserting a complete bank disconnect. A paid coverage
 lapse cannot authorize a snapshot. The owner can still remove the connection.
+
+## Reconnect an existing Production bank after the upgrade
+
+The [cutover migration](../supabase/migrations/20261228078000_hold_legacy_plaid_permissions.sql)
+pauses existing Production connections that lack a recorded permission
+scope and whose disconnection hasn’t started. Earlier workers could acknowledge a withdrawal
+before Mintea recorded the affected accounts or products. The migration
+preserves saved activity, balances, the sync cursor and applied corrections.
+It retires pending corrections for the paused connections. Sandbox Items and
+recorded scopes keep their existing permissions.
+
+1. The person who connected the bank opens **Settings → Banks → Connections**
+   and expands the affected bank. A permission hold normally shows **Bank
+   updates paused**. A bank with a stronger warning keeps its own status and
+   available actions.
+2. Choose **Reconnect** and finish Plaid Link for the existing connection.
+   Mintea checks the owner, household, bank revision and active repair
+   reservation, then verifies the current Item and authorized account list.
+   Updates stay paused until that check succeeds. A signed permission notice
+   alone cannot reopen a closed grant or request its account snapshot.
+
+For a billing-managed household, the account check requires an enabled bank
+policy and current paid coverage or an applicable, still-active funded legacy
+window. Plaid Link can finish while the account check remains paused. Verify
+coverage for affected households before the cutover. If the household has no
+other eligible bank or funded new connection slot, Connect checkout can also
+be unavailable. The reconnect notice links to **Mintea Help** for the
+configured support contact and offers **Import a statement** for the existing
+account. Keep the connection paused while support verifies an approved
+recovery path.
 
 ## Sync and historical data
 
@@ -64,7 +95,7 @@ prerequisites. They use fictional Items and locally signed webhook bodies.
 
 ```sh
 node --experimental-strip-types --test --test-concurrency=1 \
-  tests/plaidPermissions.test.mjs tests/connectionHealth.test.mjs
+  tests/plaidPermissions.test.mjs tests/legacyPlaidPermissionCutover.test.mjs tests/connectionHealth.test.mjs
 deno test --no-lock --cached-only --node-modules-dir=none --allow-env \
   supabase/functions/plaid-webhook/ supabase/functions/plaid-sync/ \
   supabase/functions/_shared/sync_test.ts
