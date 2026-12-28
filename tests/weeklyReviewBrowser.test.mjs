@@ -216,7 +216,7 @@ test('weekly email preferences reflow at double text size and confirm one opt-ou
       assert.equal(await start.inputValue(), '10:37 PM');
       assert.equal(await byName('textbox', 'End time').evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
       for (const label of ['Alerts', 'Preferences', 'Quiet hours', 'Family access notices', 'Save quiet hours',
-        'Turn off optional alert emails']) {
+        'Turn off optional alert emails', 'Switch account']) {
         const split = await page.getByText(label, { exact: true }).evaluate(el => {
           const node = el.firstChild;
           const range = document.createRange();

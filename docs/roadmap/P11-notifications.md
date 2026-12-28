@@ -78,6 +78,11 @@ and the weekly reminder uses `/review?from=email`. Bank mail opens
 `/settings?section=banks&task=connections`. The visible preferences link
 opens `/notifications?pane=preferences`.
 
+Preferences shows the signed-in address. If the message was for another
+account, choose **Switch account** and confirm. Sign in again to open the
+other account's own preferences. Switching should never change either
+reader's choices. Ordinary sign-out clears the task.
+
 On the web, sign in with the receiving account in the same tab. With tab
 storage available, Mintea keeps the allowlisted task for up to 15 minutes
 across a reload. It drops the email marker when it resumes the task. The
@@ -215,7 +220,9 @@ at 320 pixels with doubled text. Change the start of Quiet hours before
 enlarging the text. Both times should stay readable and the draft should
 survive the resize. Lose the save response after turning off all topics.
 Verify the readback confirms the change, moves focus to the result and
-keeps all four topics off after reload.
+keeps all four topics off after reload. Refresh from a second tab while
+the confirmation has keyboard focus. Keep focus there during the check
+and replace the confirmation if the saved choices have changed.
 
 Run `public.prune_notification_email_history()` daily with the service role,
 including when both senders are paused. Each call can remove up to 100 access
