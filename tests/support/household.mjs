@@ -8,7 +8,7 @@ const [owner, member, outsider, home, otherHome, cash, card, linked, property] =
   Array.from({ length: 9 }, (_, index) => id(index + 1));
 const rows = async (db, sql, params) => (await db.query(sql, params)).rows;
 
-async function scenario(run, { deferFrom, launchHold = false } = {}) {
+async function scenario(run, { deferFrom, launchHold = false, storage = false } = {}) {
   const db = new PGlite();
   try {
     await db.exec("create role anon; create role authenticated; create role service_role bypassrls; create schema auth; grant usage on schema auth to anon, authenticated; "
@@ -17,6 +17,13 @@ async function scenario(run, { deferFrom, launchHold = false } = {}) {
       + "create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}', "
       + "email_confirmed_at timestamptz default now(), deleted_at timestamptz, banned_until timestamptz); "
       + "create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;");
+    if (storage) await db.exec(`
+      create schema storage;
+      create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
+      create table storage.objects (bucket_id text, name text, primary key(bucket_id, name));
+      alter table storage.buckets enable row level security;
+      alter table storage.objects enable row level security;
+    `);
     const paths = (await readdir(dir)).filter((file) => file.endsWith('.sql')).sort();
     async function install(path) {
       let sql = await readFile(new URL(path, dir), 'utf8');

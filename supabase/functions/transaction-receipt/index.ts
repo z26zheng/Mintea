@@ -17,7 +17,7 @@ Deno.serve(handler(async (req) => {
   if (transactionId !== null) {
     if (!uuid.test(transactionId)) throw new HttpError(400, 'Transaction not found.');
     if (uploadRequestId !== null && !uuid.test(uploadRequestId)) throw new HttpError(400, 'Choose the receipt again.');
-    return uploadReceipt(req, caller, transactionId, uploadRequestId);
+    return uploadReceipt(req, caller, transactionId, uploadRequestId, Deno.env.get('MINTEA_RECEIPT_UPLOADS_ENABLED') === 'true');
   }
 
   const body = await readJson<Body | null>(req);

@@ -15,6 +15,7 @@ import { withQueryDeadline, withRequestDeadline } from '../lib/requestDeadline';
 import { ProtectOlderAndroid } from '../lib/deviceLock';
 import { useAccountAccess } from '../lib/accountAccessBoundary';
 import { focusReturnedControl } from '../lib/modalRouteFocus';
+import { receiptUploadsEnabled } from '../lib/receiptAvailability';
 import { canCaptureReceipt, pickReceiptFile, prepareReceiptView, saveReceiptFile, type CameraRequestState, type PickedReceiptFile, type ReceiptSource } from '../lib/receiptFile';
 import { ReceiptCameraPermissionError } from '../lib/receiptCameraAccess';
 import { canReadReceiptImage, receiptTextReader } from '../lib/receiptScan';
@@ -188,7 +189,7 @@ function Preview({ receipt, file, onBack, backDisabled, busy, sharing, scanning,
 
 // Retain the file selection above the browser file-picker portal. A financial
 // access recheck can suspend the portal without losing the selection.
-export function TransactionReceipt({ transactionId, initiallyAdding = false, canAttach = true, canEnterReceiptItems = false,
+export function TransactionReceipt({ transactionId, initiallyAdding = false, canAttach: receiptEligible = true, canEnterReceiptItems = false,
   scanTarget, scanCategoryStatus, onClose }: {
   transactionId: string; initiallyAdding?: boolean; canAttach?: boolean; scanTarget?: ReceiptScanTarget;
   canEnterReceiptItems?: boolean; scanCategoryStatus?: ReceiptScanCategoryStatus; onClose: () => void;
@@ -208,7 +209,8 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   const mounted = useRef(false);
   const fileRequest = useRef<AbortController | null>(null);
   const scanTicket = useRef(0);
-  const targetKey = canAttach ? scanTarget?.key : undefined;
+  const canAttach = receiptEligible && receiptUploadsEnabled;
+  const targetKey = receiptEligible ? scanTarget?.key : undefined;
   const scanScope: ScanScope = { transactionId, sessionScope, targetKey, monitor, accessRevision };
   const latestScanScope = useRef(scanScope);
   latestScanScope.current = scanScope;
@@ -630,7 +632,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   }
 
   async function choose(source: ReceiptSource = 'file') {
-    if (localWork.current || busy) return;
+    if (!canAttachReceipt.current || localWork.current || busy) return;
     const work: LocalWork = { kind: 'choose', controller: new AbortController() };
     localWork.current = work;
     setChoosing(true);
@@ -956,6 +958,10 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
         ) : (
           <View className="gap-3">
             <Text className={detail}>Receipts are private to the account owner. Saved or shared copies are outside Mintea.</Text>
+            {!receiptUploadsEnabled ? <Text className={detail}>Adding new receipt attachments is paused.</Text> : null}
+            {!receiptUploadsEnabled && canEnterReceiptItems ? <Text className={detail}>
+              To enter prices by hand, close Receipts and choose Calculate from receipt under Actions.
+            </Text> : null}
             {items.length ? items.map((receipt, index) => {
               const identifier = `receipt ${index + 1} of ${items.length}, ${receiptLabel(receipt)}`;
               const removeLabel = receipt.state === 'available' ? 'Remove' : 'Finish removal';

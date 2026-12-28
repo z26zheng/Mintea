@@ -24,7 +24,7 @@ import { checkMigrationHistory, pushMigrations } from './release/migration-histo
 import { plaidExchangeGuard, plaidPilotGuard } from './release/plaid-exchange.mjs';
 import { monthlyConsentRelease, plaidCutoverRelease } from './release/privacy-guards.mjs';
 import { capacityRelease, notificationEmailGuard } from './release/notification-email.mjs';
-import { receiptBudgetGuard } from './release/receipt-budget.mjs';
+import { receiptBudgetGuard, receiptPrivacyGuard } from './release/receipt-budget.mjs';
 import { launchHoldSql } from './release/enrollment.mjs';
 import { registrationBudgetGuard } from './release/registration-budget.mjs';
 import { serviceConsentGuard } from './release/service-consent.mjs';
@@ -462,7 +462,7 @@ export const releasedSchemaSql = `
   select public.mintea_release_version() as contract,
     to_regprocedure('public.mintea_hold_upgrade_writes()') is null as released,
     (${registrationBudgetGuard(migrationDigest)}) as registration_budget_guard,
-    (${receiptBudgetGuard(migrationDigest)}) as receipt_budget_guard,
+    ((${receiptBudgetGuard(migrationDigest)}) and (${receiptPrivacyGuard(migrationDigest)})) as receipt_budget_guard,
     (${connectBalanceGuard(migrationDigest)}) as connect_balance_guard,
     (${notificationEmailGuard(migrationDigest)}) as notification_email_guard,
     (${accessNoticeGuard(migrationDigest)}) as access_notice_guard,
@@ -2074,10 +2074,6 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   if (schema[0].registration_budget_guard !== true) {
     throw new DeploymentError('Could not verify the registration allowance and status permissions. Keep the current workers in place.');
   }
-  const launch = linkedQueryRows(run, launchHoldSql);
-  if (launch.length !== 1 || launch[0].held !== true) {
-    throw new DeploymentError('Could not confirm the public registration hold. Keep the current workers in place.');
-  }
   if (schema[0].receipt_budget_guard !== true) {
     throw new DeploymentError('Could not verify the receipt storage allowance and reservation guards. Keep the current workers in place.');
   }
@@ -2191,6 +2187,10 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].receipt_upload_guard !== true) {
     throw new DeploymentError('Could not verify the receipt upload reservation and retirement. Keep the current workers in place.');
+  }
+  const launch = linkedQueryRows(run, launchHoldSql);
+  if (launch.length !== 1 || launch[0].held !== true) {
+    throw new DeploymentError('Could not confirm the launch holds. Keep the current workers in place.');
   }
   await checkMain();
   deployWorkers(run, deploy, expected);

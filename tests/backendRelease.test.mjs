@@ -185,6 +185,8 @@ const expiryRelease = '20261228085550';
 const expiryMigration = 'supabase/migrations/20261228085550_review_account_declaration_and_expired_records.sql';
 const familyLaunchRelease = '20261228085600';
 const familyLaunchMigration = 'supabase/migrations/20261228085600_hold_new_family_access.sql';
+const receiptPrivacyRelease = '20261228085700';
+const receiptPrivacyMigration = 'supabase/migrations/20261228085700_hold_new_receipt_attachments.sql';
 const boundReceiptRelease = '20261228085000';
 const boundReceiptMigration = 'supabase/migrations/20261228085000_bind_deletion_receipt_to_request.sql';
 const budgetConditions = 'mintea_mail.budget_notification_conditions(uuid,uuid,date)';
@@ -307,7 +309,7 @@ const scenario = (run, options) => householdScenario(async (db, upgrade) => {
   // The shared fixture seeds its fictional users with the bootstrap disabled.
   await db.exec('alter table auth.users enable trigger on_auth_user_created');
   await run(db, upgrade);
-}, { ...options, launchHold: true });
+}, { ...options, launchHold: true, storage: true });
 
 test('release instructions match the current backend contract and both supported migration histories', () => {
   const summary = readFileSync(new URL('../docs/RELEASE.md', import.meta.url), 'utf8').split(/^## /m)[0];
@@ -1359,7 +1361,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         mailRelease, deletionReceiptRelease, familyVisibilityRelease, familyRoleRelease, accessNoticeRelease, accessGroupingRelease,
         quietRelease, coordinationRelease, permissionRelease, inviteRetentionRelease, monthlyConsentRelease,
         reviewReadRelease, accessAddressRelease, alertPriorityRelease, legacyHoldRelease, priorityRecheckRelease, outcomeRelease,
-        mailCapacityRelease, mailChoiceRelease, mailHandoffRelease, waitingAlertRelease, boundReceiptRelease, eligibilityRelease, expiryRelease, familyLaunchRelease]) {
+        mailCapacityRelease, mailChoiceRelease, mailHandoffRelease, waitingAlertRelease, boundReceiptRelease, eligibilityRelease, expiryRelease, familyLaunchRelease, receiptPrivacyRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1834,7 +1836,7 @@ test('failures and unclear remote state stop before the next deployment step', a
   }
   for (const fail of ['missing-launch-hold', 'open-registration']) {
     const interrupted = harness({ fail });
-    await assert.rejects(interrupted.run(), /Could not confirm the public registration hold/);
+    await assert.rejects(interrupted.run(), /Could not confirm the launch holds/);
     assert.ok(!interrupted.order.includes('confirm-revision'));
   }
   for (const fail of ['missing-registration-guard', 'missing-registration-result']) {
@@ -2013,7 +2015,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= familyLaunchRelease ? familyLaunchRelease
+        const expected = step >= receiptPrivacyRelease ? receiptPrivacyRelease
+          : step >= familyLaunchRelease ? familyLaunchRelease
           : step >= expiryRelease ? expiryRelease
           : step >= eligibilityRelease ? eligibilityRelease
           : step >= boundReceiptRelease ? boundReceiptRelease
@@ -2303,6 +2306,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [boundReceiptRelease, eligibilityMigration, waitingAlertRelease],
           [eligibilityRelease, expiryMigration, boundReceiptRelease],
           [expiryRelease, familyLaunchMigration, eligibilityRelease],
+          [familyLaunchRelease, receiptPrivacyMigration, expiryRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -3060,6 +3064,9 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${receiptBudgetRelease}'`,
       `update mintea_deploy.backend set contract = '${registrationRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${receiptPrivacyRelease}'`,
+      'alter table storage.objects disable trigger receipt_privacy_before_object_write',
+      'alter table public.transaction_receipts disable trigger receipt_privacy_before_activation',
       'alter table public.transaction_receipts disable trigger receipt_budget_charge_reservation',
       'alter table public.transaction_receipts disable trigger receipt_budget_keep_reservation_size',
       'alter table mintea_receipt_budget.policy disable trigger receipt_budget_keep_lifetime_usage',
@@ -4543,12 +4550,6 @@ $$;
         await db.exec('rollback');
       }
     }
-    await db.exec(`
-      create schema storage;
-      create table storage.buckets (id text primary key, public boolean not null);
-      create table storage.objects (bucket_id text not null, name text not null);
-      insert into storage.buckets values ('transaction-receipts', false);
-    `);
     const [{ id: purchase }] = await rows(db, `
       insert into public.transactions (household_id, account_id, date, amount_cents, description)
       values ($1,$2,'2026-12-20',-100,'Synthetic receipt purchase') returning id
@@ -4562,6 +4563,10 @@ $$;
       await db.exec('set role service_role');
       try { return await action(); } finally { await db.exec('reset role'); }
     };
+    await assert.rejects(asService(reserveReceipt), { code: 'MTR02' });
+    await db.exec('update mintea_receipt_budget.policy set privacy_hold = false');
+    assert.deepEqual(await rows(db, launchHoldSql), [{ held: false }]);
+    assert.deepEqual(await rows(db, ledgerReadySql), []);
     const [{ receipt_id: receipt, phase }] = await asService(reserveReceipt);
     assert.equal(phase, 'reserved');
     await assert.rejects(asService(() => reserveReceipt('b'.repeat(64))), { code: '40001' });

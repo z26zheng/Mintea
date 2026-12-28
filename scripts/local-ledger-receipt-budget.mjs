@@ -8,7 +8,7 @@ export const receiptBudgetFixtureSql = `
 
   create function public.qa_receipt_budget_limit(p_limit bigint) returns void
   language sql security definer set search_path = '' as $$
-    update mintea_receipt_budget.policy set activated = true, lifetime_limit_bytes = p_limit where singleton;
+    update mintea_receipt_budget.policy set activated = true, privacy_hold = false, lifetime_limit_bytes = p_limit where singleton;
   $$;
 
   create function public.qa_receipt_budget_usage() returns bigint
@@ -38,6 +38,10 @@ export async function checkReceiptBudget({ service, householdId, userId, transac
   const reserveGallery = () => rpc('reserve_transaction_receipt_upload_v2', galleryRequest).single();
   const reserveLegacy = () => rpc('reserve_transaction_receipt', { ...scope, p_transaction_id: legacyTransaction });
   const usage = () => rpc('qa_receipt_budget_usage').then(data);
+  assert.equal(await usage(), 0);
+  assert.equal(data(await rpc('read_receipt_attachment_intake')), false);
+  assert.equal((await reserveGallery()).error?.code, 'MTR02');
+  assert.equal((await reserveLegacy()).error?.code, 'MTR02');
   assert.equal(await usage(), 0);
   data(await rpc('qa_receipt_budget_limit', { p_limit: scope.p_size_bytes }));
 

@@ -6,6 +6,7 @@ import { PGlite } from '@electric-sql/pglite';
 
 const migrations = new URL('../supabase/migrations/', import.meta.url);
 const budgetMigration = '20261227150000_limit_receipt_storage.sql';
+const privacyHoldMigration = '20261228085700_hold_new_receipt_attachments.sql';
 const owner = '31000000-0000-4000-8000-000000000001';
 const member = '31000000-0000-4000-8000-000000000002';
 const session = '31000000-0000-4000-8000-000000000003';
@@ -92,7 +93,9 @@ test('receipt metadata and Storage lifecycle follow owner, household, MFA and ac
     ));
     await assert.rejects(reserve(member), /Transaction not found/);
     const { rows: [{ id }] } = await reserve(owner);
-    for (const file of ordered.slice(budgetIndex)) {
+    const holdIndex = ordered.indexOf(privacyHoldMigration);
+    assert.ok(holdIndex > budgetIndex);
+    for (const file of ordered.slice(budgetIndex, holdIndex)) {
       await db.exec(await readFile(new URL(file, migrations), 'utf8'));
     }
     const usage = async () => (await db.query('select used_bytes::text from mintea_receipt_budget.policy')).rows[0].used_bytes;
@@ -111,6 +114,67 @@ test('receipt metadata and Storage lifecycle follow owner, household, MFA and ac
     const writeObject = () => db.query("insert into storage.objects values ('transaction-receipts', $1)", [id]);
     await writeObject();
     await asRole(db, 'service_role', {}, () => db.query('select activate_transaction_receipt($1, $2)', [owner, id]));
+
+    async function reserveBeforeHold(request) {
+      const { rows: [{ receipt_id }] } = await asRole(db, 'service_role', {}, () => db.query(
+        "select * from reserve_transaction_receipt_upload_v2($1,$2,$3,'image/png',25,$4,$5)",
+        [owner, household, transaction, request, 'f'.repeat(64)],
+      ));
+      return receipt_id;
+    }
+    const oldRequestWithObject = '31000000-0000-4000-8000-000000000051';
+    const stagedFile = await reserveBeforeHold(oldRequestWithObject);
+    const reservedFile = await reserveBeforeHold('31000000-0000-4000-8000-000000000052');
+    await db.query("insert into storage.objects values ('transaction-receipts', $1)", [stagedFile]);
+    for (const file of ordered.slice(holdIndex)) await db.exec(await readFile(new URL(file, migrations), 'utf8'));
+    await assert.rejects(reserve(owner), unavailable);
+    await assert.rejects(reserveBeforeHold('31000000-0000-4000-8000-000000000053'), unavailable);
+    await assert.rejects(reserveBeforeHold(oldRequestWithObject), unavailable);
+    await assert.rejects(db.query("insert into storage.objects values ('transaction-receipts', $1)", [reservedFile]), unavailable);
+    await assert.rejects(db.query("update storage.objects set name = $1 where bucket_id = 'transaction-receipts' and name = $2",
+      [reservedFile, stagedFile]), unavailable);
+    await asRole(db, 'service_role', {}, async () => {
+      assert.deepEqual((await db.query('select read_receipt_attachment_intake() as open')).rows, [{ open: false }]);
+      await assert.rejects(db.query('select activate_transaction_receipt($1, $2)', [owner, stagedFile]), unavailable);
+      assert.deepEqual((await db.query('select read_transaction_receipt($1, $2, $3) as allowed', [owner, household, id])).rows,
+        [{ allowed: true }]);
+      assert.deepEqual((await db.query('select read_transaction_receipt($1, $2, $3) as allowed', [member, household, id])).rows,
+        [{ allowed: false }]);
+      assert.deepEqual((await db.query('select read_transaction_receipt($1, $2, $3) as allowed', [owner, household, stagedFile])).rows,
+        [{ allowed: false }]);
+      for (const receipt of [stagedFile, reservedFile]) {
+        await db.query('select mark_transaction_receipt_for_removal($1, $2)', [owner, receipt]);
+      }
+    });
+    await asRole(db, 'authenticated', { sub: owner }, () =>
+      assert.rejects(db.query('select read_receipt_attachment_intake()'), /permission denied/));
+    await db.exec('begin');
+    try {
+      await asRole(db, 'service_role', {}, async () => {
+        assert.deepEqual((await db.query('select mark_transaction_receipt_for_removal($1, $2) as marked', [member, id])).rows,
+          [{ marked: false }]);
+        assert.deepEqual((await db.query('select mark_transaction_receipt_for_removal($1, $2) as marked', [owner, id])).rows,
+          [{ marked: true }]);
+      });
+      await db.query("delete from storage.objects where bucket_id = 'transaction-receipts' and name = $1", [id]);
+      await asRole(db, 'service_role', {}, () => db.query('select finish_transaction_receipt_removal($1)', [id]));
+      assert.deepEqual((await db.query('select id from transaction_receipts where id = $1', [id])).rows, []);
+    } finally {
+      await db.exec('rollback');
+    }
+    await db.query("delete from storage.objects where bucket_id = 'transaction-receipts' and name = $1", [stagedFile]);
+    await asRole(db, 'service_role', {}, async () => {
+      for (const receipt of [stagedFile, reservedFile]) await db.query('select finish_transaction_receipt_removal($1)', [receipt]);
+    });
+    await db.query('delete from receipt_upload_requests where request_id = any($1::uuid[])', [[
+      oldRequestWithObject, '31000000-0000-4000-8000-000000000052',
+    ]]);
+    assert.equal(await usage(), '0');
+    // Reopen only the disposable fixture for the existing funded limit and retry cases.
+    await db.exec('update mintea_receipt_budget.policy set privacy_hold = false');
+    await asRole(db, 'service_role', {}, async () => {
+      assert.deepEqual((await db.query('select read_receipt_attachment_intake() as open')).rows, [{ open: true }]);
+    });
 
     await asRole(db, 'authenticated', { sub: owner, aal: 'aal1' }, async () => {
       assert.deepEqual((await db.query('select id from transaction_receipts')).rows, [{ id }]);

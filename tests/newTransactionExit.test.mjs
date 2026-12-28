@@ -37,7 +37,7 @@ function load(name, modules, browser, extra = '', timers = { setTimeout, clearTi
 }
 
 function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, categoryGroups = [], bottomInset = 42,
-  activityReturn, accountSetupReturn, accountUnavailable, entryKind } = {}) {
+  activityReturn, accountSetupReturn, accountUnavailable, entryKind, receiptUploadsEnabled = true } = {}) {
   const slots = [];
   const commands = [];
   const hardware = new Set();
@@ -200,6 +200,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
     '../../lib/useAccountDisambiguation': { useAccountDisambiguation: (accounts, viewerId, householdId) =>
       accountDisambiguation.distinguishAccounts(accounts ?? [], new Map(), { viewerId, householdId }) },
     '../../lib/receiptFile': { canUseReceiptFiles: true },
+    '../../lib/receiptAvailability': { receiptUploadsEnabled },
     '../../lib/breakpoints': { BREAKPOINTS: { lg: 1024 } },
     '../../lib/formKeyboard': { ...formKeyboard, decimalFormAmount: (amount) => formKeyboard.decimalFormAmount(amount, locale) },
     '../../lib/routeModal': { useReplaceRouteModal: () => expo.useRouter().replace, useRouteModal: () => (href, opener, fallback) => {
@@ -1496,6 +1497,18 @@ test('web Escape leaves nested pickers alone and confirmed Back replays the inte
   screen.render()('Button', 'Discard changes').onPress();
   screen.render();
   assert.deepEqual(screen.commands.at(-1), ['history', -1]);
+});
+
+test('a held build saves the manual transaction and leaves out the attachment shortcut', async () => {
+  const screen = draftScreen('ios', { link: 'checking', receiptUploadsEnabled: false });
+  const form = fillRecording(screen);
+  assert.equal(form('Button', 'Record and add receipt'), undefined);
+  form('Header').onSave();
+  assert.equal(screen.requests.length, 1);
+  assert.equal(screen.requests[0].openReceipt, false);
+  await screen.saved();
+  screen.render();
+  assert.ok(!screen.commands.some(([type]) => type === 'replace'));
 });
 
 test('record and add receipt is exclusive and hands off while the ledger refresh is still pending', async () => {
