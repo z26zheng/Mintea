@@ -611,6 +611,27 @@ test('email opt-out searches open the same reviewable preferences on web and mob
   assert.ok(!searchWorkspaceCommands('unsubscribe reader@example.test').some(({ id }) => id === topic.command));
 });
 
+test('quiet hours searches explain the personal schedule and open Alerts preferences', () => {
+  const topic = guideTopic('help', 'alert-email');
+  const href = { pathname: '/(tabs)/notifications', params: { pane: 'preferences' } };
+  for (const query of ['quiet hours', 'pause alert emails at night', 'How do I set quiet hours?', 'mute phone notifications overnight',
+    'turn on quiet hours', 'turn off quiet hours', 'quiet hours for email', 'pause emails at night', 'quiet hours for notification emails']) {
+    assert.equal(guideResults('help', query)[0], topic, query);
+    for (const native of [false, true]) {
+      const workspace = searchWorkspaceCommands(query, native)[0];
+      const settings = searchSettings(query, native)[0];
+      assert.deepEqual(workspace?.href, href, query);
+      assert.deepEqual(settings?.path, href, query);
+      assert.match(workspace.detail, /Quiet hours/);
+      assert.match(settings.detail, /Quiet hours/);
+    }
+  }
+  const copy = topic.paragraphs.join(' ');
+  assert.match(copy, /Connection health, Budget updates, Family membership or Weekly review reminder.*Quiet hours to pause delivery of those four optional emails and matching phone notifications/);
+  assert.match(copy, /records your household’s current time zone.*personal schedule when you travel/);
+  assert.match(copy, /topic choices still apply.*check your Alerts inbox anytime.*Requested messages, account security emails and Family access notices can still arrive/);
+});
+
 test('privacy search explains how Plaid phone labels and access tokens are used and removed', () => {
   const plaid = guideTopic('privacy', 'providers');
   assert.equal(guideResults('privacy', 'Plaid phone number')[0], plaid);

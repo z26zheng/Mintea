@@ -293,7 +293,8 @@ export default function Notifications() {
         }} className="w-full sm:max-w-[320px]" />
         {pane === 'preferences' ? (
           profileUnavailable ? <ErrorNotice message="Could not load your alert preferences." onRetry={() => { void profile.refetch(); }} /> :
-            userId && householdId ? <AlertPreferences key={`${userId}:${householdId}`} userId={userId} householdId={householdId} /> :
+            userId && householdId ? <AlertPreferences key={`${userId}:${householdId}`} userId={userId} householdId={householdId}
+              timeZone={profile.isSuccess && !profile.isPlaceholderData ? timeZone : undefined} /> :
               <Loading label="Loading preferences…" />
         ) : (
           <>

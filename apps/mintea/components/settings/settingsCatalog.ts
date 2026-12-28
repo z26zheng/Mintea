@@ -108,7 +108,7 @@ const searchIndex: SettingsResult[] = [
     ...settingsTopics[topic], id: topic, topic,
   })),
   ...destinations('profile', profileLinks),
-  { id: 'alert-preferences', label: 'Alert preferences', detail: 'Choose email topics or turn off optional alert emails.', section: 'profile',
+  { id: 'alert-preferences', label: 'Alert preferences', detail: 'Set Quiet hours or choose optional alert emails.', section: 'profile',
     icon: 'mail-outline', path: { pathname: '/(tabs)/notifications', params: { pane: 'preferences' } }, keywords: '' },
   { id: 'account-sharing', label: 'Account sharing', detail: 'Family → Choose who can see your accounts.', section: 'profile', icon: 'people-outline',
     path: { pathname: '/family', params: { task: 'account-sharing' } }, keywords: 'private visibility privacy family share',

@@ -90,7 +90,7 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'plan', label: 'Plan', detail: 'Goals, debt payoff and cash outlook', icon: 'flag-outline', href: '/(tabs)/plan', keywords: 'planning forecast goals debt cash flow' },
   { id: 'reports', label: 'Reports', detail: 'Income, spending and trends', icon: 'stats-chart-outline', href: '/(tabs)/reports', keywords: 'analytics reports spending breakdown saved report graphs ask mintea question merchants cash flow business rental sankey calendar' },
   { id: 'notifications', label: 'Alerts and notifications', detail: 'Inbox and alert preferences', icon: 'notifications-outline', href: '/(tabs)/notifications', keywords: 'inbox notification emails reminders alert settings unread' },
-  { id: 'alert-preferences', label: 'Alert preferences', detail: 'Choose email topics or turn off optional alert emails', icon: 'mail-outline',
+  { id: 'alert-preferences', label: 'Alert preferences', detail: 'Set Quiet hours or choose optional alert emails', icon: 'mail-outline',
     href: { pathname: '/(tabs)/notifications', params: { pane: 'preferences' } }, keywords: 'unsubscribe email reminders', exactMatchOnly: true },
   { id: 'weekly-review', label: 'Weekly review', detail: 'See what changed and what is due', icon: 'list-outline', href: '/review', keywords: 'overview review recap week wrap up recent spending' },
   { id: 'review-transactions', label: 'Review transactions', detail: 'Open activity that needs review', icon: 'file-tray-outline', href: { pathname: '/(tabs)/transactions', params: { review: '1', resetFilters: '1' } }, keywords: 'uncategorized transaction review queue check imports' },

@@ -339,10 +339,11 @@ const help: readonly GuideTopic[] = [
     ],
   },
   {
-    id: 'alert-email', group: 'Sign-in and access', title: 'How do I turn off alert emails?',
+    id: 'alert-email', group: 'Sign-in and access', title: 'How do I manage alert emails and Quiet hours?',
     aliases: 'unsubscribe opt out stop notifications quiet optional reminders inbox preferences',
     paragraphs: [
       'Open Alerts → Preferences. Under Optional alert emails, choose Connection health, Budget updates, Family membership or Weekly review reminder. All four start off. You can turn off one topic or choose Turn off optional alert emails. Your in-app choices stay the same.',
+      'Use Quiet hours to pause delivery of those four optional emails and matching phone notifications you’ve enabled. Saving records your household’s current time zone and uses it for your personal schedule when you travel. Your topic choices still apply, and you can check your Alerts inbox anytime. Requested messages, account security emails and Family access notices can still arrive during Quiet hours.',
       'Where email delivery is available, these topics share a limit of one email in any 24 hours and three in any seven days. Weekly review reminders can start on Monday at 9 AM in your household’s time zone. Importing purchases won’t email you about each transaction.',
       'If your inbox offers Unsubscribe, using it on an alert stops the optional topics you had on when that message was sent. Choices you turned on later stay on. Use Preferences to see the latest settings.',
       'You can still receive messages you request, account security emails and Family access notices. Alerts always shows when your Family role changes or a new member gains access to accounts you share. If you don’t recognize a change, review Family → People and contact support.',

@@ -4,7 +4,8 @@ import { setImmediate as settle } from 'node:timers/promises';
 import test from 'node:test';
 import ts from 'typescript';
 import { webAuthTask } from '../apps/mintea/lib/authFlow.ts';
-import { isAlertEnabled } from '../packages/core/src/domain/notifications.ts';
+import * as alerts from '../packages/core/src/domain/notifications.ts';
+import { isValidTimeZone } from '../packages/core/src/domain/dates.ts';
 
 const fixtures = [
   { user_id: 'first', notification_kind: 'connection-health', email_enabled: true, in_app_enabled: true, timezone: 'UTC' },
@@ -46,7 +47,9 @@ function fixtureClient(rows, user, failure) {
   return { calls, client: { from(table) { calls.push(['from', table]); return query; } } };
 }
 
-const { turnOffAllAlertEmails } = load(compile('packages/core/src/db/notifications.ts'), {});
+const { fetchAlertPreferences, setAlertQuietHours, turnOffAllAlertEmails } = load(compile('packages/core/src/db/notifications.ts'), {
+  './client': { unwrap: ({ data }) => data },
+});
 
 test('turning off alert emails uses one reader-scoped update and preserves the other settings', async () => {
   const rows = structuredClone(fixtures);
@@ -68,6 +71,61 @@ test('turning off alert emails uses one reader-scoped update and preserves the o
   const failed = fixtureClient(failedRows, 'first', { message: 'provider detail' });
   await assert.rejects(turnOffAllAlertEmails(failed.client, 'first'), /^Error: Could not turn off alert emails\.$/);
   assert.deepEqual(failedRows, fixtures);
+});
+
+test('the preferences read includes scheduler fields and quiet hours sends an abortable compare-and-save RPC', async () => {
+  const signal = new AbortController().signal;
+  const calls = [];
+  const query = {
+    select(columns) { calls.push(['select', columns]); return this; },
+    eq(...condition) { calls.push(['eq', ...condition]); return this; },
+    abortSignal(current) { calls.push(['signal', current]); return this; },
+    then(resolve) { return Promise.resolve({ data: [], error: null }).then(resolve); },
+  };
+  const client = {
+    from(table) { calls.push(['from', table]); return query; },
+    rpc(name, args) { calls.push([name, args]); return query; },
+  };
+  assert.deepEqual(await fetchAlertPreferences(client, 'reader', signal), []);
+  const scope = { userId: 'reader', householdId: 'family', timeZone: 'America/New_York' };
+  const expected = { budget: [null, '07:00:00', 'America/Los_Angeles'] };
+  await setAlertQuietHours(client, { ...scope, start: '22:00', end: '07:00', expected }, signal);
+  await setAlertQuietHours(client, { ...scope, start: null, end: null, expected }, signal);
+  assert.deepEqual(calls, [
+    ['from', 'notification_preferences'],
+    ['select', 'notification_kind,in_app_enabled,email_enabled,quiet_hours_start,quiet_hours_end,timezone'],
+    ['eq', 'user_id', 'reader'], ['signal', signal],
+    ['set_alert_quiet_hours', { p_user_id: 'reader', p_household_id: 'family', p_timezone: 'America/New_York',
+      p_start: '22:00', p_end: '07:00', p_expected: expected }], ['signal', signal],
+    ['set_alert_quiet_hours', { p_user_id: 'reader', p_household_id: 'family', p_timezone: 'America/New_York',
+      p_start: null, p_end: null, p_expected: expected }], ['signal', signal],
+  ]);
+});
+
+test('quiet hours snapshot keeps raw active fields for the optional topics and detects inconsistent or invalid windows', () => {
+  const rows = [
+    { notification_kind: 'budget', quiet_hours_start: '22:00:00', quiet_hours_end: '07:00:00', timezone: 'America/New_York' },
+    { notification_kind: 'family-membership', quiet_hours_start: null, quiet_hours_end: '08:00:00', timezone: 'America/Chicago' },
+    { notification_kind: 'weekly-review', quiet_hours_start: null, quiet_hours_end: null, timezone: 'UTC' },
+    { notification_kind: 'family-access', quiet_hours_start: '22:00:00', quiet_hours_end: '07:00:00', timezone: 'UTC' },
+  ];
+  const snapshot = alerts.alertQuietHoursSnapshot(rows);
+  assert.deepEqual(snapshot, { budget: ['22:00:00', '07:00:00', 'America/New_York'], 'family-membership': [null, '08:00:00', 'America/Chicago'] });
+  assert.deepEqual(alerts.savedAlertQuietHours(snapshot), { kind: 'invalid' });
+  assert.deepEqual(alerts.savedAlertQuietHours({ budget: snapshot.budget }), { kind: 'mixed' });
+  assert.deepEqual(alerts.savedAlertQuietHours({}), { kind: 'off' });
+  const all = Object.fromEntries(alerts.OPTIONAL_ALERT_EMAIL_KINDS.map((kind) => [kind, snapshot.budget]));
+  assert.deepEqual(alerts.savedAlertQuietHours(all), { kind: 'scheduled', start: '22:00', end: '07:00', timeZone: 'America/New_York' });
+  for (const entry of [['22:00:01', '07:00:00', 'UTC'], ['07:00:00', '07:00:00', 'UTC'],
+    ['22:00:00', '07:00:00', 'Unknown/Zone'], ['22:00:00', '07:00:00', '+01:00']]) {
+    assert.deepEqual(alerts.savedAlertQuietHours({ ...all, budget: entry }), { kind: 'invalid' });
+  }
+  for (const [input, expected] of [['10:00 pm', '22:00'], ['12 AM', '00:00'], ['12:06 PM', '12:06'], ['07:00', '07:00'],
+    ['7:00', null], ['24:00', null], ['7:85 PM', null], ['07', null]]) {
+    assert.equal(alerts.parseAlertQuietTime(input), expected);
+  }
+  assert.equal(alerts.formatAlertQuietTime('00:00'), '12:00 AM');
+  assert.equal(alerts.formatAlertQuietTime('22:15'), '10:15 PM');
 });
 
 const node = (type, props) => ({ type, props });
@@ -131,13 +189,17 @@ function deliveryScreen() {
   let userId = 'first';
   let householdId = 'home';
   let sessionScope = {};
+  let focused = true;
+  let timeZone = 'America/New_York';
+  let profileZone = timeZone;
   let rows = fixtures.filter((row) => row.user_id === userId);
   const writes = [];
   const refreshes = [];
   const retries = [];
   const queryClient = {
     getQueryState: (key) => ({
-      status: 'success', fetchStatus: 'idle', data: key === queryKeys.profile ? { id: userId, household_id: householdId } : rows,
+      status: 'success', fetchStatus: 'idle',
+      data: key === queryKeys.profile ? { id: userId, household_id: householdId, timezone: profileZone } : rows,
     }),
     invalidateQueries: ({ queryKey }) => { refreshes.push(queryKey); return Promise.resolve(); },
     setQueryData: (_key, update) => { rows = update(rows); },
@@ -149,7 +211,7 @@ function deliveryScreen() {
   }
   const { AlertPreferences } = load(preferencesCode, {
     react: ui.react, 'react/jsx-runtime': runtime, 'react-native': named('Pressable', 'Text', 'View'),
-    'expo-router': { useNavigation: () => ({ isFocused: () => true }) },
+    'expo-router': { useNavigation: () => ({ isFocused: () => focused }), useIsFocused: () => focused },
     '@tanstack/react-query': {
       useQueryClient: () => queryClient, useQuery: () => ({ data: rows, isSuccess: true, refetch: () => {
         const result = Promise.withResolvers();
@@ -159,9 +221,10 @@ function deliveryScreen() {
       useMutation: ({ mutationFn }) => ({ mutateAsync: mutationFn }),
     },
     '@mintea/core': {
-      queryKeys, isAlertEnabled,
+      queryKeys, ...alerts, isValidTimeZone,
       turnOffAllAlertEmails: (_client, reader, signal) => write({ reader, off: true }, signal),
       setAlertPreference: (_client, reader, kind, change, signal) => write({ reader, kind, change }, signal),
+      setAlertQuietHours: (_client, change, signal) => write(change, signal),
     },
     '../lib/auth': { useAuth: () => {
       const captured = sessionScope;
@@ -181,6 +244,22 @@ function deliveryScreen() {
     },
     moveHousehold() { householdId = 'replacement-home'; },
     replaceSession() { sessionScope = {}; },
+    setFocused(value) { focused = value; },
+    reportTimeZone(value) { timeZone = value; profileZone = value; },
+    changeProfileZone(value) { profileZone = value; },
+    savedRows: () => rows,
+    replaceRows(next) { rows = next; },
+    applyQuietHours({ start, end, timeZone: savedZone }) {
+      const topics = alerts.OPTIONAL_ALERT_EMAIL_KINDS;
+      rows = rows.filter(({ notification_kind }) => !topics.includes(notification_kind)).concat(topics.map((kind) => {
+        const row = rows.find(({ notification_kind }) => notification_kind === kind);
+        return {
+          user_id: userId, notification_kind: kind, email_enabled: false, in_app_enabled: kind !== 'weekly-review', ...row,
+          quiet_hours_start: start ? start + ':00' : null, quiet_hours_end: end ? end + ':00' : null,
+          timezone: start ? savedZone : row?.timezone ?? savedZone,
+        };
+      }));
+    },
     remountView: ui.disconnectEffects,
     settleRetry(index, result, replacement = rows) {
       const request = retries[index];
@@ -188,7 +267,7 @@ function deliveryScreen() {
       request.resolve({ isSuccess: result === 'success', fetchStatus: 'idle', data: replacement });
     },
     render() {
-      const root = AlertPreferences({ userId, householdId }).props.children[0];
+      const root = AlertPreferences({ userId, householdId, timeZone }).props.children[0];
       return ui.render(root.type, root.props);
     },
   };
@@ -197,6 +276,7 @@ function deliveryScreen() {
 const find = (tree, type, label) => tree.find((item) => item.type === type &&
   (item.props.label ?? item.props.accessibilityLabel) === label)?.props;
 const bulkEmailLabel = 'Turn off optional alert emails';
+const copy = (tree) => tree.filter(({ type }) => type === 'Text').map(({ props }) => [props.children].flat().join('')).join(' ');
 
 test('alert email settings show four opt-ins, their shared cadence and independent in-app controls', async () => {
   const screen = deliveryScreen();
@@ -307,10 +387,149 @@ test('a stale retry cannot clear a warning in another reader, household, session
   }
 });
 
+test('quiet hours start off, save an explicit overnight window, and keep its saved zone when the household zone changes', async () => {
+  const screen = deliveryScreen();
+  assert.match(copy(screen.render()), /Quiet hours.*In-app alerts and essential emails stay available.*Off/);
+  const originalPreferences = screen.savedRows().map(({ notification_kind, in_app_enabled, email_enabled }) =>
+    [notification_kind, in_app_enabled, email_enabled]);
+  find(screen.render(), 'Button', 'Set quiet hours').onPress();
+  const view = () => screen.render();
+  assert.equal(find(view(), 'Field', 'Start time').value, '10:00 PM');
+  find(view(), 'Field', 'Start time').onChangeText('29:00');
+  assert.match(find(view(), 'Field', 'Start time').error, /22:00/);
+  assert.equal(find(view(), 'Button', 'Save quiet hours').disabled, true);
+  find(view(), 'Field', 'Start time').onChangeText('07:00');
+  assert.match(find(view(), 'Field', 'End time').error, /different/);
+  find(view(), 'Button', '11:00 PM to 8:00 AM').onPress();
+  assert.deepEqual(screen.writes, []);
+
+  const save = find(view(), 'Button', 'Save quiet hours');
+  save.onPress();
+  save.onPress();
+  assert.equal(screen.writes.length, 1);
+  const write = screen.writes[0];
+  assert.deepEqual(write.change, {
+    userId: 'first', householdId: 'home', timeZone: 'America/New_York', expected: {}, start: '23:00', end: '08:00',
+  });
+  screen.applyQuietHours(write.change);
+  write.resolve();
+  await settle();
+  assert.match(copy(view()), /11:00 PM to 8:00 AM the next day.*Saved time zone is America\/New_York.*Quiet hours saved/);
+  for (const [kind, inApp, email] of originalPreferences) {
+    const row = screen.savedRows().find(({ notification_kind }) => notification_kind === kind);
+    assert.deepEqual([row.in_app_enabled, row.email_enabled], [inApp, email]);
+  }
+
+  screen.reportTimeZone('America/Chicago');
+  view();
+  assert.match(copy(view()), /Saved time zone is America\/New_York/);
+  find(view(), 'Button', 'Edit quiet hours').onPress();
+  assert.match(copy(view()), /Saving uses your household time zone, America\/Chicago/);
+  assert.equal(find(view(), 'Button', 'Save quiet hours').disabled, false);
+  find(view(), 'Button', 'Cancel').onPress();
+  const clear = find(view(), 'Button', 'Turn off quiet hours');
+  clear.onPress();
+  clear.onPress();
+  assert.equal(screen.writes.length, 2);
+  assert.deepEqual(screen.writes[1].change, {
+    userId: 'first', householdId: 'home', timeZone: 'America/Chicago', start: null, end: null,
+    expected: Object.fromEntries(alerts.OPTIONAL_ALERT_EMAIL_KINDS.map((kind) => [kind, ['23:00:00', '08:00:00', 'America/New_York']])),
+  });
+  screen.applyQuietHours(screen.writes[1].change);
+  screen.writes[1].resolve();
+  await settle();
+  assert.match(copy(view()), /Quiet hours are off/);
+});
+
+test('mixed and invalid quiet hours are shown honestly, and a stale draft cannot replace newer saved windows', () => {
+  const screen = deliveryScreen();
+  const apply = (kind, fields) => screen.replaceRows(screen.savedRows().map((row) =>
+    row.notification_kind === kind ? { ...row, ...fields } : row));
+  apply('budget', { quiet_hours_start: '22:00:00', quiet_hours_end: '07:00:00', timezone: 'UTC' });
+  assert.match(copy(screen.render()), /different saved schedules/);
+  find(screen.render(), 'Button', 'Edit quiet hours').onPress();
+  const old = find(screen.render(), 'Button', 'Save quiet hours');
+  apply('budget', { quiet_hours_end: null });
+  old.onPress();
+  assert.deepEqual(screen.writes, []);
+  const changed = screen.render();
+  assert.match(copy(changed), /couldn’t be displayed/);
+  assert.match(changed.find(({ type }) => type === 'ErrorNotice').props.message, /saved quiet hours changed/);
+  assert.equal(find(changed, 'Button', 'Save quiet hours').disabled, true);
+  find(changed, 'Button', 'Cancel').onPress();
+  find(screen.render(), 'Button', 'Turn off quiet hours').onPress();
+  assert.deepEqual(screen.writes[0].change.expected, { budget: ['22:00:00', null, 'UTC'] });
+});
+
+test('a lost quiet hours reply reconciles from the saved schedule without repeating the write', async () => {
+  const screen = deliveryScreen();
+  find(screen.render(), 'Button', 'Set quiet hours').onPress();
+  find(screen.render(), 'Button', 'Save quiet hours').onPress();
+  const write = screen.writes[0];
+  screen.applyQuietHours(write.change);
+  write.reject(new Error('lost reply'));
+  await settle();
+  assert.equal(screen.render().some(({ type }) => type === 'ErrorNotice'), false);
+  assert.match(copy(screen.render()), /Quiet hours saved/);
+  assert.equal(screen.writes.length, 1);
+});
+
+test('unconfirmed quiet hours can be checked without disabling a verified bulk email opt-out', async () => {
+  const screen = deliveryScreen();
+  find(screen.render(), 'Button', 'Set quiet hours').onPress();
+  find(screen.render(), 'Button', 'Save quiet hours').onPress();
+  screen.writes[0].reject(new Error('lost reply'));
+  await settle();
+
+  const pending = screen.render();
+  assert.equal(find(pending, 'Button', 'Save quiet hours').disabled, true);
+  assert.equal(find(pending, 'Button', bulkEmailLabel).disabled, false);
+  find(pending, 'Button', bulkEmailLabel).onPress();
+  assert.deepEqual(screen.writes[1].change, { reader: 'first', off: true });
+  screen.writes[1].resolve();
+  await settle();
+  assert.match(copy(screen.render()), /Optional alert emails are off/);
+  const retry = screen.render().find(({ type }) => type === 'ErrorNotice').props.onRetry;
+  retry();
+  retry();
+  assert.equal(screen.retries.length, 1);
+  screen.settleRetry(0, 'success');
+  await settle();
+  assert.match(copy(screen.render()), /Review your saved quiet hours/);
+  assert.equal(screen.render().some(({ type }) => type === 'ErrorNotice'), false);
+  assert.equal(find(screen.render(), 'Field', 'Start time').value, '10:00 PM');
+  assert.equal(find(screen.render(), 'Button', 'Save quiet hours').disabled, false);
+  assert.equal(screen.writes.length, 2);
+});
+
+test('quiet hours retire in-flight writes on blur and use only the verified profile zone after refocus', async () => {
+  const screen = deliveryScreen();
+  const edit = () => find(screen.render(), 'Button', 'Set quiet hours').onPress();
+  edit();
+  const stale = find(screen.render(), 'Button', 'Save quiet hours');
+  stale.onPress();
+  screen.setFocused(false);
+  screen.render();
+  assert.equal(screen.writes[0].signal.aborted, true);
+  screen.setFocused(true);
+  screen.render();
+  stale.onPress();
+  screen.writes[0].resolve();
+  await settle();
+  assert.equal(screen.writes.length, 1);
+  assert.doesNotMatch(copy(screen.render()), /Quiet hours saved/);
+  assert.deepEqual(screen.refreshes, [[...queryKeys.notifications, 'preferences', 'first']]);
+
+  edit();
+  screen.changeProfileZone('America/Chicago');
+  find(screen.render(), 'Button', 'Save quiet hours').onPress();
+  assert.equal(screen.writes.length, 1);
+});
+
 const routeCode = compile('apps/mintea/app/(tabs)/notifications.tsx');
 test('notification links select Preferences with only the known query and preserve it through the sign-in guard', () => {
   const ui = hooks();
-  const reader = { id: 'first', household_id: 'home' };
+  const reader = { id: 'first', household_id: 'home', timezone: 'America/New_York' };
   const sessionScope = {};
   let params = { pane: 'preferences' };
   const { default: Notifications } = load(routeCode, {
@@ -320,7 +539,7 @@ test('notification links select Preferences with only the known query and preser
       useFocusEffect() {}, useLocalSearchParams: () => params,
     },
     '@tanstack/react-query': {
-      useQueryClient: () => ({}), useQuery: () => ({ data: reader }), useMutation: () => ({}),
+      useQueryClient: () => ({}), useQuery: () => ({ data: reader, isSuccess: true }), useMutation: () => ({}),
     },
     '@mintea/core': {
       queryKeys, buildAlertInbox: () => [], countUnreadNotifications: () => 0, toIsoDateInTimeZone() {},
@@ -335,6 +554,7 @@ test('notification links select Preferences with only the known query and preser
   const pane = link.find(({ type }) => type === 'SegmentedControl').props;
   assert.equal(pane.value, 'preferences');
   assert.equal(link.find(({ type }) => type === 'AlertPreferences').props.userId, 'first');
+  assert.equal(link.find(({ type }) => type === 'AlertPreferences').props.timeZone, 'America/New_York');
   pane.onChange('inbox');
   assert.equal(ui.render(Notifications).find(({ type }) => type === 'SegmentedControl').props.value, 'inbox');
   params = { pane: ['preferences', 'inbox'] };

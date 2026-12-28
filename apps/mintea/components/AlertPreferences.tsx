@@ -1,21 +1,29 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useNavigation } from 'expo-router';
+import { useIsFocused, useNavigation } from 'expo-router';
 import { Pressable, Text, View } from 'react-native';
 import { Switch } from './Switch';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  OPTIONAL_ALERT_EMAIL_KINDS,
+  alertQuietHoursSnapshot,
   fetchAccountAlertSettings,
   fetchAlertPreferences,
+  formatAlertQuietTime,
   formatBudgetAmount,
   isAlertEnabled,
+  isValidTimeZone,
+  parseAlertQuietTime,
   parseBudgetAmount,
   queryKeys,
   saveAccountAlertSettings,
+  savedAlertQuietHours,
   setAlertPreference,
+  setAlertQuietHours,
   turnOffAllAlertEmails,
   type AccountAlertRuleRow,
   type AlertPreference,
   type AlertPreferenceKind,
+  type AlertQuietHoursUpdate,
 } from '@mintea/core';
 
 import { useAuth, useClient } from '../lib/auth';
@@ -24,44 +32,61 @@ import { useTheme } from '../lib/theme';
 import { Button, Card, ErrorNotice, Field, IconBadge, Skeleton } from './ui';
 
 type Channel = 'in_app_enabled' | 'email_enabled';
-type Scope = { userId: string; householdId: string };
-type DeliveryChange = { kind: AlertPreferenceKind; channel: Channel; enabled: boolean } | 'off';
+type Scope = { userId: string; householdId: string; timeZone?: string };
+type DeliveryChoice = { kind: AlertPreferenceKind; channel: Channel; enabled: boolean } | 'off';
+type DeliveryChange = DeliveryChoice | { quietHours: AlertQuietHoursUpdate };
 type DeliveryView = { scope: object };
-type DeliveryNotice = { view: DeliveryView } & ({ status: 'unconfirmed'; change: DeliveryChange } | { status: 'off' });
+type DeliveryNotice = { view: DeliveryView } & ({ status: 'unconfirmed'; change: DeliveryChoice } | { status: 'off' });
+type QuietHoursNotice = { view: DeliveryView } & ({ status: 'unconfirmed'; change: AlertQuietHoursUpdate } |
+  { status: 'saved' | 'cleared' | 'different' });
+type QuietHoursDraft = { view: DeliveryView; basis: string; start: string; end: string };
 
-const ALERT_TYPES: { kind: AlertPreferenceKind; label: string; email?: boolean; description?: string }[] = [
-  { kind: 'connection-health', label: 'Connection health', email: true },
-  { kind: 'budget', label: 'Budget updates', email: true },
-  { kind: 'family-membership', label: 'Family membership', email: true },
+const ALERT_TYPES: { kind: AlertPreferenceKind; label: string; description?: string }[] = [
+  { kind: 'connection-health', label: 'Connection health' },
+  { kind: 'budget', label: 'Budget updates' },
+  { kind: 'family-membership', label: 'Family membership' },
   { kind: 'family-sharing', label: 'Shared account updates', description: 'When another member changes which accounts they share.' },
   { kind: 'duplicate-accounts', label: 'Possible duplicate accounts' },
   { kind: 'bill-due', label: 'Upcoming bills' },
   { kind: 'budget-funding-due', label: 'Savings deadlines' },
   { kind: 'budget-expense-due', label: 'Upcoming irregular expenses' },
-  { kind: 'weekly-review', label: 'Weekly review reminder', email: true },
+  { kind: 'weekly-review', label: 'Weekly review reminder' },
 ];
-const EMAIL_ALERT_TYPES = ALERT_TYPES.filter(({ email }) => email);
+const EMAIL_ALERT_TYPES = ALERT_TYPES.filter(({ kind }) => OPTIONAL_ALERT_EMAIL_KINDS.some((topic) => topic === kind));
+const QUIET_HOURS_PRESETS = [['22:00', '07:00'], ['23:00', '08:00']] as const;
+const NO_PREFERENCES: readonly AlertPreference[] = [];
 
 function hasOptionalEmails(rows: readonly AlertPreference[]) {
   return rows.some(({ notification_kind, email_enabled }) =>
     email_enabled && EMAIL_ALERT_TYPES.some(({ kind }) => kind === notification_kind));
 }
 
+function quietHoursMatch(rows: readonly AlertPreference[], change: AlertQuietHoursUpdate) {
+  const saved = savedAlertQuietHours(alertQuietHoursSnapshot(rows));
+  if (change.start === null) return saved.kind === 'off';
+  return saved.kind === 'scheduled' && saved.start === change.start && saved.end === change.end && saved.timeZone === change.timeZone;
+}
+
 const MAX_THRESHOLD_CENTS = 1_000_000_000_000;
 const heading = 'text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50';
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 
-function DeliveryPreferences({ userId, householdId }: Scope) {
+function DeliveryPreferences({ userId, householdId, timeZone }: Scope) {
   const { client, queryViewer, session, sessionScope, isCurrentSession } = useAuth();
   const navigation = useNavigation();
+  const focused = useIsFocused();
   const queryClient = useQueryClient();
   const { colors } = useTheme();
   const active = useRef<AbortController | null>(null);
   const reading = useRef<object | null>(null);
-  const scope = useMemo(() => ({}), [householdId, queryClient, queryViewer, sessionScope, userId]);
+  const wasFocused = useRef(focused);
+  const scope = useMemo(() => ({}), [focused, householdId, queryClient, queryViewer, sessionScope, timeZone, userId]);
   const view = useRef<DeliveryView | null>(null);
   const [notice, setNotice] = useState<DeliveryNotice | null>(null);
+  const [quietNotice, setQuietNotice] = useState<QuietHoursNotice | null>(null);
+  const [quietDraft, setQuietDraft] = useState<QuietHoursDraft | null>(null);
   const visibleNotice = notice?.view.scope === scope ? notice : null;
+  const visibleQuietNotice = quietNotice?.view.scope === scope ? quietNotice : null;
   const email = queryViewer === userId && session?.user.id === userId ? session.user.email : undefined;
   const key = [...queryKeys.notifications, 'preferences', userId] as const;
   const preferences = useQuery({
@@ -71,40 +96,76 @@ function DeliveryPreferences({ userId, householdId }: Scope) {
     refetchOnMount: 'always',
   });
   useLayoutEffect(() => {
-    view.current = { scope };
+    view.current = focused ? { scope } : null;
     setNotice(null);
+    setQuietNotice(null);
+    setQuietDraft(null);
     return () => {
       view.current = null;
       active.current?.abort();
       active.current = null;
       reading.current = null;
     };
-  }, [scope]);
+  }, [focused, scope]);
+  useLayoutEffect(() => {
+    if (focused && !wasFocused.current) {
+      void queryClient.invalidateQueries({ queryKey: [...queryKeys.notifications, 'preferences', userId], exact: true });
+    }
+    wasFocused.current = focused;
+  }, [focused, queryClient, userId]);
   const mutation = useMutation({
     meta: { refreshOnError: true },
     mutationFn: ({ change, signal, current }: { change: DeliveryChange; signal: AbortSignal; current: () => boolean }) => {
       if (!current()) throw new Error('Your alert preferences changed. Open Preferences again.');
-      return change === 'off' ? turnOffAllAlertEmails(client, userId, signal)
-        : setAlertPreference(client, userId, change.kind, { [change.channel]: change.enabled }, signal);
+      if (change === 'off') return turnOffAllAlertEmails(client, userId, signal);
+      if ('quietHours' in change) return setAlertQuietHours(client, change.quietHours, signal);
+      return setAlertPreference(client, userId, change.kind, { [change.channel]: change.enabled }, signal);
     },
   });
-  const rows = preferences.data ?? [];
+  const rows = preferences.data ?? NO_PREFERENCES;
   const optionalEmailsEnabled = hasOptionalEmails(rows);
   const disabled = !preferences.isSuccess || preferences.isFetching || preferences.isPaused || mutation.isPending || queryViewer !== userId;
+  const expected = useMemo(() => alertQuietHoursSnapshot(rows), [rows]);
+  const snapshotKey = JSON.stringify(expected);
+  const savedQuiet = useMemo(() => savedAlertQuietHours(expected), [expected]);
+  const quietUnconfirmed = visibleQuietNotice?.status === 'unconfirmed';
+  const quietZoneReady = !!timeZone && isValidTimeZone(timeZone) && verifiedQuietTimeZone(timeZone);
+  const quietDisabled = disabled || !focused || quietUnconfirmed || !quietZoneReady;
+  const draft = quietDraft?.view.scope === scope ? quietDraft : null;
+  const staleDraft = draft !== null && draft.basis !== snapshotKey;
+  const draftStart = draft ? parseAlertQuietTime(draft.start) : null;
+  const draftEnd = draft ? parseAlertQuietTime(draft.end) : null;
+  const quietChanged = savedQuiet.kind !== 'scheduled' || savedQuiet.start !== draftStart || savedQuiet.end !== draftEnd || savedQuiet.timeZone !== timeZone;
+  const quietSaving = mutation.isPending && mutation.variables.change !== 'off' && 'quietHours' in mutation.variables.change;
 
   function isCurrentView(entry: DeliveryView | null): entry is DeliveryView {
-    const profile = queryClient.getQueryState<{ id: string; household_id: string }>(queryKeys.profile);
+    const profile = queryClient.getQueryState<{ id: string; household_id: string; timezone: string }>(queryKeys.profile);
     return entry?.scope === scope && view.current === entry && queryViewer === userId && navigation.isFocused() && isCurrentSession() &&
       profile?.status === 'success' && profile.fetchStatus !== 'paused' && profile.data?.id === userId && profile.data.household_id === householdId;
   }
 
-  async function retry(entry: DeliveryView | null) {
-    if (!isCurrentView(entry) || reading.current) return;
+  function verifiedQuietTimeZone(zone: string) {
+    const profile = queryClient.getQueryState<{ timezone: string }>(queryKeys.profile);
+    return profile?.status === 'success' && profile.fetchStatus === 'idle' && !profile.isInvalidated &&
+      profile.data?.timezone === zone;
+  }
+
+  function showQuietResult(entry: DeliveryView, change: AlertQuietHoursUpdate, matches: boolean) {
+    if (matches) setQuietDraft(null);
+    setQuietNotice({ view: entry, status: matches ? change.start === null ? 'cleared' : 'saved' : 'different' });
+  }
+
+  async function retry(entry: DeliveryView | null, quietChange?: AlertQuietHoursUpdate) {
+    if (!isCurrentView(entry) || reading.current || active.current) return;
     const attempt = {};
     reading.current = attempt;
     try {
       const result = await preferences.refetch({ cancelRefetch: false });
       if (!isCurrentView(entry) || reading.current !== attempt || !result.isSuccess || result.fetchStatus !== 'idle') return;
+      if (quietChange) {
+        showQuietResult(entry, quietChange, quietHoursMatch(result.data, quietChange));
+        return;
+      }
       setNotice((pending) => {
         if (pending?.view !== entry || pending.status !== 'unconfirmed') return pending;
         return pending.change === 'off' && !hasOptionalEmails(result.data) ? { view: entry, status: 'off' } : null;
@@ -118,13 +179,16 @@ function DeliveryPreferences({ userId, householdId }: Scope) {
 
   async function save(change: DeliveryChange) {
     const entry = view.current;
-    const current = () => isCurrentView(entry);
+    const quietHours = change !== 'off' && 'quietHours' in change ? change.quietHours : null;
+    const current = () => isCurrentView(entry) && (!quietHours || verifiedQuietTimeZone(quietHours.timeZone));
     const read = queryClient.getQueryState<AlertPreference[]>(key);
-    if (disabled || active.current || reading.current || !isCurrentView(entry) || read?.status !== 'success' || read.fetchStatus !== 'idle' ||
-        read.isInvalidated || read.data !== preferences.data || (change === 'off' && !optionalEmailsEnabled)) return;
+    if (disabled || (quietHours && quietUnconfirmed) || active.current || reading.current || !isCurrentView(entry) || !current() ||
+        read?.status !== 'success' || read.fetchStatus !== 'idle' || read.isInvalidated || read.data !== preferences.data ||
+        (change === 'off' && !optionalEmailsEnabled)) return;
     const controller = new AbortController();
     active.current = controller;
-    setNotice(null);
+    if (quietHours) setQuietNotice(null);
+    else setNotice(null);
     try {
       await mutation.mutateAsync({ change, signal: controller.signal, current });
       if (!current()) return;
@@ -133,12 +197,40 @@ function DeliveryPreferences({ userId, householdId }: Scope) {
         setNotice({ view: entry, status: 'off' });
       }
     } catch {
-      if (current()) setNotice({ view: entry, status: 'unconfirmed', change });
+      if ((change === 'off' || !('quietHours' in change)) && current()) setNotice({ view: entry, status: 'unconfirmed', change });
     } finally {
       // The response can be lost after the write commits. Check the saved
       // settings before accepting another change.
-      if (current()) await queryClient.invalidateQueries({ queryKey: queryKeys.notifications });
+      if (current()) await queryClient.invalidateQueries({ queryKey: queryKeys.notifications }).catch(() => {});
+      if (quietHours && current()) {
+        const saved = queryClient.getQueryState<AlertPreference[]>(key);
+        if (saved?.status === 'success' && saved.fetchStatus === 'idle' && !saved.isInvalidated &&
+            saved.data && quietHoursMatch(saved.data, quietHours)) showQuietResult(entry, quietHours, true);
+        else setQuietNotice({ view: entry, status: 'unconfirmed', change: quietHours });
+      }
       if (active.current === controller) active.current = null;
+    }
+  }
+
+  function beginQuietEdit() {
+    const entry = view.current;
+    if (quietDisabled || !isCurrentView(entry)) return;
+    const [start, end] = savedQuiet.kind === 'scheduled' ? [savedQuiet.start, savedQuiet.end] : QUIET_HOURS_PRESETS[0];
+    setQuietNotice(null);
+    setQuietDraft({ view: entry, basis: snapshotKey, start: formatAlertQuietTime(start), end: formatAlertQuietTime(end) });
+  }
+
+  function editQuietHours(change: Partial<Pick<QuietHoursDraft, 'start' | 'end'>>) {
+    if (quietDisabled || !draft || staleDraft || !isCurrentView(draft.view)) return;
+    setQuietDraft((previous) => previous?.view === draft.view && previous.basis === draft.basis ? { ...previous, ...change } : previous);
+  }
+
+  function saveQuietHours(clear = false) {
+    if (quietDisabled || !timeZone) return;
+    const input = { userId, householdId, timeZone, expected };
+    if (clear && savedQuiet.kind !== 'off') void save({ quietHours: { ...input, start: null, end: null } });
+    else if (!clear && draft && !staleDraft && quietChanged && draftStart && draftEnd && draftStart !== draftEnd) {
+      void save({ quietHours: { ...input, start: draftStart, end: draftEnd } });
     }
   }
 
@@ -175,6 +267,74 @@ function DeliveryPreferences({ userId, householdId }: Scope) {
           onPress={() => { void save('off'); }} />
         {visibleNotice?.status === 'off' && !optionalEmailsEnabled ? <Text role="status" accessibilityLiveRegion="polite" className={detail}>Optional alert emails are off.</Text> : null}
       </> : null}
+      {preferences.data ? (
+        <View className="gap-3 rounded-xl border border-ink-200 bg-ink-50 p-3 dark:border-ink-700 dark:bg-ink-950 sm:p-4">
+          <View className="flex-row items-start gap-3">
+            <IconBadge name="moon-outline" size={36} />
+            <View className="min-w-0 flex-1 gap-1">
+              <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Quiet hours</Text>
+              <Text className={detail}>Pause optional alert emails and supported phone notifications during a window you choose. In-app alerts and essential emails stay available.</Text>
+              {savedQuiet.kind === 'scheduled' ? <>
+                <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
+                  {formatAlertQuietTime(savedQuiet.start)} to {formatAlertQuietTime(savedQuiet.end)}{savedQuiet.end < savedQuiet.start ? ' the next day' : ''}
+                </Text>
+                <Text className={`${detail} web:[overflow-wrap:anywhere]`}>Saved time zone is {savedQuiet.timeZone}.</Text>
+              </> : (
+                <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
+                  {savedQuiet.kind === 'off' ? 'Off' : savedQuiet.kind === 'mixed'
+                    ? 'Your alert topics have different saved schedules.'
+                    : 'Some saved quiet hours couldn’t be displayed.'}
+                </Text>
+              )}
+            </View>
+          </View>
+          {visibleQuietNotice?.status === 'unconfirmed' ? (
+            <ErrorNotice message="Couldn’t confirm the quiet hours change. Check the saved schedule before saving again."
+              onRetry={() => { void retry(visibleQuietNotice.view, visibleQuietNotice.change); }} />
+          ) : null}
+          {visibleQuietNotice && visibleQuietNotice.status !== 'unconfirmed' ? (
+            <Text role="status" accessibilityLiveRegion="polite" className={detail}>
+              {visibleQuietNotice.status === 'saved' ? 'Quiet hours saved.' : visibleQuietNotice.status === 'cleared'
+                ? 'Quiet hours are off.' : 'Review your saved quiet hours before making another change.'}
+            </Text>
+          ) : null}
+          {!quietZoneReady ? <Text className={detail}>Verify your household time zone to change quiet hours.</Text> : null}
+          <View className="flex-row flex-wrap gap-2">
+            <Button label={draft ? 'Cancel' : savedQuiet.kind === 'off' ? 'Set quiet hours' : 'Edit quiet hours'} variant="secondary"
+              expanded={Boolean(draft)} disabled={draft ? quietSaving : quietDisabled} onPress={() => {
+                if (draft) setQuietDraft((previous) => previous?.view === draft.view ? null : previous);
+                else beginQuietEdit();
+              }} />
+            {!draft && savedQuiet.kind !== 'off' ? <Button label="Turn off quiet hours" variant="ghost"
+              disabled={quietDisabled} loading={quietSaving} onPress={() => saveQuietHours(true)} /> : null}
+          </View>
+          {draft ? (
+            <View className="gap-3">
+              <Text className={`${detail} web:[overflow-wrap:anywhere]`}>Saving uses your household time zone, {timeZone}. Enter a time like 10:00 PM or 22:00.</Text>
+              {staleDraft ? <ErrorNotice message="The saved quiet hours changed. Cancel this edit and review the current schedule." /> : null}
+              <View className="flex-row flex-wrap gap-2" accessibilityLabel="Overnight quiet hours presets">
+                {QUIET_HOURS_PRESETS.map(([start, end]) => {
+                  const startLabel = formatAlertQuietTime(start);
+                  const endLabel = formatAlertQuietTime(end);
+                  return <Button key={start} label={`${startLabel} to ${endLabel}`} variant="secondary"
+                    disabled={quietDisabled || staleDraft} onPress={() => editQuietHours({ start: startLabel, end: endLabel })} />;
+                })}
+              </View>
+              <View className="gap-2 sm:flex-row">
+                <Field label="Start time" value={draft.start} onChangeText={(start) => editQuietHours({ start })}
+                  error={draft.start.trim() && !draftStart ? 'Enter a time like 10:00 PM or 22:00.' : undefined}
+                  autoComplete="off" autoCorrect={false} maxLength={12} editable={!quietDisabled && !staleDraft} className="sm:flex-1" />
+                <Field label="End time" value={draft.end} onChangeText={(end) => editQuietHours({ end })}
+                  error={draft.end.trim() && !draftEnd ? 'Enter a time like 7:00 AM or 07:00.'
+                    : draftEnd && draftEnd === draftStart ? 'Choose an end time different from the start.' : undefined}
+                  autoComplete="off" autoCorrect={false} maxLength={12} editable={!quietDisabled && !staleDraft} className="sm:flex-1" />
+              </View>
+              <Button label="Save quiet hours" className="self-start" onPress={() => saveQuietHours()} loading={quietSaving}
+                disabled={quietDisabled || staleDraft || !quietChanged || !draftStart || !draftEnd || draftStart === draftEnd} />
+            </View>
+          ) : null}
+        </View>
+      ) : null}
       <View className="flex-row items-start gap-3 rounded-xl border border-ink-200 bg-ink-50 p-3 dark:border-ink-700 dark:bg-ink-950">
         <IconBadge name="shield-checkmark-outline" size={36} />
         <View className="min-w-0 flex-1 gap-1">

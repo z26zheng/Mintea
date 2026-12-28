@@ -154,6 +154,38 @@ receipts. Repeat bounded batches until fewer than 100 jobs and fewer than
 50 receipt changes remain. Separately review persistent address suppressions.
 Cleaning delivery evidence leaves in-app history intact.
 
+### Personal Quiet hours
+
+Open **Alerts → Preferences → Quiet hours** on web, iOS or Android.
+The schedule starts off. Choose an overnight preset or enter two different
+times, then save. For example, **10 PM to 7 AM** pauses new handoffs from
+10 PM through 6:59 AM in the displayed time zone. At 7 AM an eligible
+alert can be considered on the next check. A message already with a mail
+or phone provider can still arrive. There is no promise to send every held
+alert when the window ends.
+
+The schedule applies to the four optional email topics and matching
+phone notifications. It leaves the inbox, requested emails, security
+messages and essential Family access notices available. Saving a schedule
+does not opt anyone in. Turning it off keeps delivery choices intact.
+The saved zone follows local daylight saving rules in the household zone
+selected at save time. Travel and later household time zone changes leave
+that personal schedule alone. Edit and save to adopt a new household zone.
+
+The [database update](../../supabase/migrations/20261228070000_set_alert_quiet_hours.sql)
+checks the current login, household, time zone and previously displayed
+schedule. It saves all four topic windows together. If older settings
+differ, show that the topics have different schedules until the reader
+chooses a common one or turns them off. A stale edit must reload the
+saved times. A missing reply should trigger a read before a retry.
+
+[Local delivery tests](../../tests/alertQuietHoursLocal.test.mjs) exercise
+both sides of midnight, unchanged consent, another household member,
+simultaneous edits and a time zone change. Verify overnight deferral
+again in controlled inboxes and on signed phones before enabling delivery.
+Check that a read, dismissal or unsubscribe during quiet hours prevents
+a later email. A quiet period alone costs no send attempt.
+
 ### How to sign off
 
 1. **Current candidate.** Use one recognizable sender, a clear subject

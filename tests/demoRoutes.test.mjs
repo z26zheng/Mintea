@@ -1673,7 +1673,7 @@ test('a direct Help topic brings its answer into view once without overriding a 
 
 test('compact Help and Privacy put matches before the contact and keep one way to get support', () => {
   for (const [kind, query, answer] of [
-    ['help', 'unsubscribe from Mintea emails', 'How do I turn off alert emails?'],
+    ['help', 'unsubscribe from Mintea emails', 'How do I manage alert emails and Quiet hours?'],
     ['privacy', 'alert emails', 'How do alerts reach me?'],
   ]) {
     const state = [];

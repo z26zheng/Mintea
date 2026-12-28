@@ -62,8 +62,11 @@ const manualRulesRequests = new Set([
 function serviceSearch(text) {
   const phrase = text.split(' ').filter((word) => !filler.has(word)).join(' ');
   if (pricingRequests.has(phrase.replace(/^what s /, 'whats '))) return pricing;
+  if (/^(?:(?:set(?: up)?|manage|change|find|enable|disable|turn(?: off)?) )?(?:alert |notification )?quiet hours(?: schedule| settings| for (?:(?:(?:alert|notification) )?emails?|alerts?|(?:phone |push )?notifications?))?$/.test(phrase) ||
+      /^(?:pause|hold|mute|silence|delay|stop) (?:optional )?(?:(?:(?:alert|notification) )?emails?|(?:phone |push )?notifications?|alerts?) (?:at night|overnight|during quiet hours)$/.test(phrase)) return alertPreferences;
   // Leave bare "unsubscribe" and named merchant subscriptions with Bills.
-  const mail = phrase.replace(/^(?:stop|disable|turn off|cancel|manage|change|unsubscribe(?: from)?|opt out(?: from)?) /, '');
+  const mail = phrase.replace(/^(?:stop|disable|turn off|cancel|manage|change|unsubscribe(?: from)?|opt out(?: from)?) /, '')
+    .replace(/ and quiet hours$/, '');
   if (/^(?:mintea )?(?:optional )?(?:(?:alert|notification|weekly review|family membership) emails?|email (?:alerts?|notifications?|preferences|settings|reminders?)|alert preferences|family access notices?)$/.test(mail)
       || /^(?:mintea |optional )?emails$/.test(mail)) return alertPreferences;
   if (noBankRequests.has(phrase) ||

@@ -282,6 +282,10 @@ test('static public pages use escaped build-time publisher details and a blank s
   assert.match(terms, /deleting your Mintea account does not cancel an App Store or Google Play subscription/);
   assert.match(terms, /href="https:\/\/www\.apple\.com\/legal\/internet-services\/itunes\/dev\/stdeula\/">Apple Standard End User License Agreement/);
   assert.match(resource('help'), /Mintea Connect is a proposed U\.S\. paid plan.*Public enrollment is closed/);
+  const helpFallback = [...resource('help').matchAll(/<noscript>([\s\S]*?)<\/noscript>/g)]
+    .find(([, content]) => content.includes('data-mintea-resource="help"'))?.[1] ?? '';
+  assert.match(helpFallback, /<h2>How do I manage alert emails and Quiet hours\?<\/h2><p>Open Alerts → Preferences\./);
+  assert.match(helpFallback, /Quiet hours to pause delivery of those four optional emails and matching phone notifications.*personal schedule when you travel/);
   assert.match(resource('privacy'), /Stripe’s hosted checkout.*RevenueCat uses a pseudonymous billing identifier.*does not send bank sign-in credentials/s);
   assert.match(resource('privacy'), /search Activity or Account activity while signed in.*sends your search text to Supabase/);
 
