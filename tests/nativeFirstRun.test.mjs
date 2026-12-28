@@ -2568,6 +2568,28 @@ test('password help hands deletion review to the recovery attempt without carryi
   }
 });
 
+test('both password help buttons carry only the bound Preferences entry to the web reset form', () => {
+  for (const setup of [false, true]) {
+    const id = '12345678-1234-4234-8234-123456789abc';
+    const location = { pathname: '/sign-in', search: `?task=${id}` };
+    const task = authFlow.createAuthTask(() => 1000, { kind: 'alert-preferences' }, {
+      location, storage: () => ({ setItem: empty, getItem: () => null, removeItem: empty }), newId: () => id,
+    });
+    task.prepareWebSignIn();
+    const form = view('app/(auth)/sign-in.tsx', { platform: 'web', params: { task: id }, auth: {
+      providers: [], authTask: task, cancelWebSignIn: entry => task.closeWebSignIn(location, entry),
+      resumeInvite: empty, setPasswordResetDraft: empty,
+    } });
+    form.render();
+    form.actions.get(setup ? 'Previously used Google?' : 'Forgot your password?').onPress();
+    const params = { task: id, ...(setup ? { setup: 'google' } : {}) };
+    assert.deepEqual(form.calls, [['push', { pathname: '/(auth)/forgot-password', params }]]);
+    const reset = { pathname: '/forgot-password', search: '?' + new URLSearchParams(params) };
+    task.leaveWebSignIn(id, reset);
+    assert.deepEqual(task.peekForExternalFlow(reset), { kind: 'alert-preferences' });
+  }
+});
+
 test('returning from password help keeps account switching and the provider picker', async () => {
   for (const platform of ['web', 'android', 'ios']) for (const invitation of [null, 'a'.repeat(64)]) {
     const providerCalls = [];

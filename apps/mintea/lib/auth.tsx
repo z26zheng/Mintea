@@ -137,7 +137,7 @@ type AuthState = {
   retryAccountSwitchWithInvite: (invite: string, isActive: () => boolean) => Promise<void>;
   linkError: string | null;
   clearLinkError: () => void;
-  cancelWebSignIn: () => void;
+  cancelWebSignIn: (preferencesId?: string) => string | null;
   signIn: (email: string, password: string, reviewFamily?: boolean, webPasswordForm?: object, signal?: AbortSignal) => Promise<void>;
   signUp: (email: string, password: string, ticket: string, invite?: string | null, reviewFamily?: boolean, signal?: AbortSignal) => Promise<SignUpResult>;
   resendConfirmation: (email: string, invite?: string | null, signal?: AbortSignal) => Promise<void>;
@@ -379,7 +379,8 @@ function prepareAuthRedirect(flow: AuthFlow, invite: string | null, task: Return
     : null;
   const taskIntent: AuthTaskIntent | null = destination
     ? { flow, attempt, path: destination, expiresAt: Date.now() +
-      (typeof destination === 'string' || flow === 'recovery' ? AUTH_INTENT_TTL_MS : WEB_TASK_TTL_MS) }
+      (typeof destination === 'string' || (flow === 'recovery' && destination.kind !== 'alert-preferences')
+        ? AUTH_INTENT_TTL_MS : WEB_TASK_TTL_MS) }
     : null;
   const inviteRecord = intent && JSON.stringify(intent);
   const emailRecord = JSON.stringify({ flow, attempt, sessionId: resetSessionId, expiresAt: Date.now() + AUTH_INTENT_TTL_MS });
@@ -2321,12 +2322,12 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     resumeInvite: familyInvitationsOpen ? setResumedInvite : () => {},
     linkError,
     clearLinkError: () => setLinkError(null),
-    cancelWebSignIn: () => {
-      if (Platform.OS !== 'web') return;
+    cancelWebSignIn: preferencesId => {
+      if (Platform.OS !== 'web') return null;
       if (launchedWebOAuth.current) clearWebOAuthAttempt(launchedWebOAuth.current);
       launchedWebOAuth.current = null;
-      authTask.discardPublicTask();
       void writeAuthTaskIntent(null);
+      return authTask.closeWebSignIn(window.location, preferencesId);
     },
 
     signIn: (email, password, reviewFamily, webPasswordForm, signal) => {

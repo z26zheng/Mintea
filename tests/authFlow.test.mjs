@@ -624,6 +624,42 @@ test('an ordinary, failed, expired or misdirected exit cannot carry Alerts to th
   }
 });
 
+test('a reset retains only the current Preferences entry until departure, expiration or an unrelated sign-in', () => {
+  const { id, signIn, key, items, create, expire } = deletionSignIn();
+  const preferences = { kind: 'alert-preferences' };
+  const prepare = () => {
+    items.set(key, JSON.stringify({ id, task: preferences, expiresAt: 1000 + WEB_TASK_TTL_MS }));
+    return create(signIn);
+  };
+  const reset = { pathname: '/forgot-password', search: `?task=${id}&setup=google` };
+  for (const invalid of [
+    { ...reset, search: reset.search + '&task=' + id }, { ...reset, search: '?setup=google' },
+    { ...reset, search: reset.search.replace('google', 'account-invite') }, { ...reset, hash: '#other' },
+    { ...reset, search: reset.search + '&reader=private' }, { pathname: '/help', search: `?topic=sign-in&task=${id}` },
+  ]) {
+    const task = prepare();
+    assert.equal(task.closeWebSignIn(signIn, id), id);
+    assert.equal(items.has(key), false);
+    assert.equal(task.peekForExternalFlow(invalid), null);
+    task.leaveWebSignIn(id, invalid);
+    assert.equal(task.peekForExternalFlow(reset), null);
+  }
+  assert.equal(prepare().closeWebSignIn(signIn, 'unrelated'), null);
+  assert.equal(prepare().closeWebSignIn({ ...signIn, hash: '#invite' }, id), null);
+  const current = prepare();
+  current.closeWebSignIn(signIn, id);
+  current.leaveWebSignIn(id, reset);
+  assert.deepEqual(current.peekForExternalFlow(reset), preferences);
+  current.retireWebSignInForReset(reset);
+  assert.deepEqual(current.peekForExternalFlow(reset), preferences, 'a replacement link can retain the same purpose');
+  current.setUser('other-reader');
+  assert.equal(current.take('other-reader'), null);
+  const stale = prepare();
+  stale.closeWebSignIn(signIn, id);
+  expire();
+  assert.equal(stale.peekForExternalFlow(reset), null);
+});
+
 test('a refreshed deletion sign-in stores only the review route and restores it once after local sign-in', () => {
   const { deletion, id, signIn, key, items, create } = deletionSignIn();
   assert.deepEqual(JSON.parse(items.get(key)), { id, task: deletion, expiresAt: 1000 + WEB_TASK_TTL_MS });

@@ -390,11 +390,15 @@ export default function SignIn() {
 
   function openPasswordHelp(setup = false) {
     if (activeAction.current) return;
+    let preferencesEntry: string | null = null;
     if (Platform.OS === 'web') {
       const destination = authTask.peek();
-      const resumeReview = !externalInvite && !reviewFamily && !statusKey &&
+      const direct = !externalInvite && !reviewFamily && !statusKey;
+      const resumeReview = direct &&
         (destination === accountDeletionReviewPath || (typeof destination === 'object' && destination?.kind === 'email-family'));
-      cancelWebSignIn();
+      if (direct && typeof taskEntry === 'string' && typeof destination === 'object' && destination?.kind === 'alert-preferences') {
+        preferencesEntry = cancelWebSignIn(taskEntry);
+      } else cancelWebSignIn();
       // Recovery carries the canonical review under its own email attempt.
       if (resumeReview) authTask.restore(destination, null, authTask.getEpoch());
     }
@@ -405,10 +409,11 @@ export default function SignIn() {
     const resume = reviewFamily ? FAMILY_SWITCH_RESUME : externalInvite ? 'family' : null;
     router.push({
       pathname: '/(auth)/forgot-password',
-      ...(resume || setup || statusKey ? { params: {
+      ...(resume || setup || statusKey || preferencesEntry ? { params: {
         ...(resume ? { resume } : {}),
         ...(setup ? { setup: 'google' } : {}),
         ...(statusKey ? { status: statusKey } : {}),
+        ...(preferencesEntry ? { task: preferencesEntry } : {}),
       } } : {}),
     });
   }

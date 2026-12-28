@@ -62,13 +62,32 @@ for (const [engine, enabled, executablePath] of [
         wait: page.getByRole('button', { name: /^Try again in \d+s$/ }),
       });
       const page = await context.newPage();
-      await page.goto(origin + '/forgot-password');
+      // The fixed Preferences task survives a sign-in reload and either
+      // route to a reset. It stays local and out of the recovery URL.
+      await page.goto(origin + '/notifications?pane=preferences');
+      const prompt = page.getByText('Sign in to open Alerts preferences.', { exact: true });
+      await prompt.waitFor();
+      await page.reload();
+      await prompt.waitFor();
+      const entry = new URL(page.url()).searchParams.get('task');
+      assert.ok(entry);
+      const setup = engine === 'webkit';
+      await page.getByRole('button', {
+        name: setup ? 'Previously used Google?' : 'Forgot your password?', exact: true,
+      }).press('Enter');
+      await page.getByRole('heading', { name: setup ? 'Set a Mintea password' : 'Reset your password' }).waitFor();
+      assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams),
+        { task: entry, ...(setup ? { setup: 'google' } : {}) });
       const form = fields(page);
       await form.address.fill(first);
       await form.address.press('Enter');
       await page.getByRole('heading', { name: 'Check your inbox' }).waitFor();
       assert.equal(await page.getByRole('button', { name: /^Resend in \d+s$/ }).isDisabled(), true);
       assert.deepEqual(requests, [{ email: first, pkce: true, recovery: true }]);
+      assert.deepEqual(await page.evaluate(() => ({
+        pending: sessionStorage.getItem('mintea.web-sign-in-task') !== null,
+        task: JSON.parse(sessionStorage.getItem('mintea.auth-task') || 'null')?.path,
+      })), { pending: false, task: { kind: 'alert-preferences' } });
 
       // A fresh tab and a reload share only the local proof. Both keyboard and
       // button paths must honor the original deadline for the same address.

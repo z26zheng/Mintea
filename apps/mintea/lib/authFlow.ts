@@ -212,7 +212,7 @@ const accountTasks = {
 type AccountTaskKind = keyof typeof accountTasks;
 type AccountTask = { kind: AccountTaskKind };
 type AccountTaskDestination = AccountPath | AccountTask;
-export type RecoveryDestination = AccountPath | { kind: 'email-family' };
+export type RecoveryDestination = AccountPath | { kind: 'email-family' | 'alert-preferences' };
 type AuthTaskDestination = AccountTaskDestination | WebTask;
 
 function isAccountTaskKind(value: string): value is AccountTaskKind {
@@ -291,7 +291,7 @@ export function nativeAuthTaskDestination(value: unknown): AccountTaskDestinatio
 export function passwordRecoveryDestination(value: unknown): RecoveryDestination | null {
   const task = nativeAuthTaskDestination(value);
   if (typeof task === 'string') return task;
-  return task?.kind === 'email-family' ? { kind: 'email-family' } : null;
+  return task?.kind === 'email-family' || task?.kind === 'alert-preferences' ? { kind: task.kind } : null;
 }
 
 function readTaskDestination(value: unknown, web: boolean): AuthTaskDestination | null {
@@ -376,15 +376,16 @@ function signInEntry(location: WebLocation) {
   return id;
 }
 
-function deletionRecoveryEntry(location: WebLocation) {
+function reviewRecoveryEntry(location: WebLocation, preferences: boolean) {
   if (location.hash) return null;
   const path = location.pathname.replace(/\/$/, '');
   const params = new URLSearchParams(location.search);
   const [id, ...duplicates] = params.getAll('task');
   if (!id || duplicates.length || !webEntryId.test(id)) return null;
   const count = Array.from(params.keys()).length;
-  return (path === '/help' && count === 2 && params.get('topic') === 'sign-in')
-    || (path === '/forgot-password' && count === 1) ? id : null;
+  if (path === '/help' && !preferences && count === 2 && params.get('topic') === 'sign-in') return id;
+  return path === '/forgot-password' && (count === 1 || (preferences && count === 2 && params.get('setup') === 'google'))
+    ? id : null;
 }
 
 export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestination | null = null, web?: WebSignIn) {
@@ -457,6 +458,13 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
 
   function peek() {
     return !exit && pending && pending.expiresAt > now() ? pending.task : null;
+  }
+
+  function matchesRecoveryEntry(location: WebLocation) {
+    const task = peek();
+    const preferences = typeof task === 'object' && task?.kind === 'alert-preferences';
+    return entryId !== null && (preferences || task === accountDeletionReviewPath) &&
+      reviewRecoveryEntry(location, preferences) === entryId;
   }
 
   return {
@@ -547,16 +555,28 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
     canUseDeletionRecoveryTask(id: string) {
       return !userId && entryId === id && peek() === accountDeletionReviewPath;
     },
+    closeWebSignIn(location: WebLocation, preferencesId?: string) {
+      const task = peek();
+      // The reset form may keep this exact entry in memory for a replacement
+      // link. It cannot revive the sign-in page or be claimed by another tab.
+      if (!userId && preferencesId && entryId === preferencesId && signInEntry(location) === entryId &&
+          typeof task === 'object' && task?.kind === 'alert-preferences') {
+        clearSignInEntry();
+        needsClaim = true;
+        passwordRetryForm = null;
+        return entryId;
+      }
+      discardPublicTask();
+      return null;
+    },
     leaveWebSignIn(id: string, location: WebLocation) {
       if (userId || entryId !== id || entryId === signInEntry(location)) return;
-      // Only these two public pages can carry the exact, already bound
-      // sign-in entry forward to a password reset for this deletion review.
-      if (peek() === accountDeletionReviewPath && deletionRecoveryEntry(location) === id) return;
+      if (matchesRecoveryEntry(location)) return;
       discardPublicTask();
     },
     retireWebSignInForReset(location: WebLocation) {
       const reset = location.pathname.replace(/\/$/, '') === '/forgot-password';
-      if (reset && entryId && peek() === accountDeletionReviewPath && deletionRecoveryEntry(location) === entryId) {
+      if (reset && matchesRecoveryEntry(location)) {
         // Retire the reloadable sign-in entry. The visible reset page can
         // still send a replacement link until the reader leaves this flow.
         clearSignInEntry();
@@ -609,8 +629,9 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
     peekForExternalFlow(location?: WebLocation) {
       const path = peek();
       if (userId) return null;
-      if (location && entryId && path === accountDeletionReviewPath && signInEntry(location) !== entryId &&
-          (location.pathname.replace(/\/$/, '') !== '/forgot-password' || deletionRecoveryEntry(location) !== entryId)) return null;
+      if (location && entryId && (path === accountDeletionReviewPath ||
+          (typeof path === 'object' && path?.kind === 'alert-preferences')) && signInEntry(location) !== entryId &&
+          (location.pathname.replace(/\/$/, '') !== '/forgot-password' || !matchesRecoveryEntry(location))) return null;
       return path;
     },
     isUser: (expectedUser: string) => expectedUser === userId,

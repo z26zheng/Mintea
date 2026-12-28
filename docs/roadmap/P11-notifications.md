@@ -91,6 +91,12 @@ account, choose **Switch account** and confirm. Sign in again to open the
 other account's own preferences. Switching should never change either
 reader's choices. Ordinary sign-out clears the task.
 
+If you need to set or reset a password first, use the link on the same
+device or in the same browser tab that requested it. The return to
+Preferences lasts up to 15 minutes from the request. It opens the recovered
+account's own settings once. No email choice changes automatically. If you
+use a new tab or take longer, open Alerts → Preferences after signing in.
+
 On the web, sign in with the receiving account in the same tab. With tab
 storage available, Mintea keeps the allowlisted task for up to 15 minutes
 across a reload. It drops the email marker when it resumes the task. The

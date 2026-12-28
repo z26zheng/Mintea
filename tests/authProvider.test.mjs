@@ -4443,6 +4443,55 @@ test('Family People review continues through password recovery without an invita
   }
 });
 
+test('a password setup or replacement link resumes only Alerts preferences for the recovered login on every client', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  for (const platform of ['web', 'ios', 'android']) {
+    const web = platform === 'web';
+    const reader = knownSession('reader');
+    const launch = authProvider('/notifications?pane=preferences', null, reader, {
+      platform, resetVerifier: 'fixture-verifier/recovery', readAssurance: async () => noSecondFactor,
+    });
+    launch.render();
+    await tick();
+    const task = launch.render().authTask;
+    if (web) {
+      const id = new URL(openTaskSignIn(launch), launch.browser.location.origin).searchParams.get('task');
+      assert.equal(launch.render().cancelWebSignIn(id), id);
+      launch.visit(`/forgot-password?setup=google&task=${id}`);
+      task.leaveWebSignIn(id, launch.browser.location);
+    } else {
+      task.receiveNative('mintea://notifications?pane=preferences');
+      launch.visit('/forgot-password?setup=google');
+    }
+    const storage = web ? launch.tabItems : launch.items;
+    for (let i = 0; i < 2; i++) {
+      if (i) t.mock.timers.tick(flow.CONFIRMATION_RESEND_DELAY_MS);
+      await launch.render().requestPasswordReset(reader.user.email);
+      const saved = JSON.parse(storage.get('mintea.auth-task'));
+      assert.deepEqual(saved.path, { kind: 'alert-preferences' });
+      assert.equal(saved.expiresAt, Date.now() + flow.WEB_TASK_TTL_MS);
+      assert.equal(storage.has('mintea.auth-intent'), false);
+      assert.equal(storage.has('mintea.web-sign-in-task'), false);
+    }
+    const link = new URL(launch.calls.at(-1)[1]);
+    assert.deepEqual([...link.searchParams.keys()], ['flow', 'attempt']);
+    link.searchParams.set('code', 'fixture-preferences-recovery');
+    const returned = web ? authProvider(link.pathname + link.search, null, reader, {
+      sharedItems: launch.items, tabStored: launch.tabItems, readAssurance: async () => noSecondFactor,
+    }) : launch;
+    if (web) returned.render();
+    else returned.link(link.href);
+    await tick();
+    returned.render();
+    await tick();
+    assert.equal(returned.render().isRecoveringPassword, true, platform);
+    await returned.render().updatePassword('Fictional recovered password');
+    assert.deepEqual(flow.signedInDestination(null, returned.render().finishAuthTask(reader.user.id).path, web),
+      { pathname: '/(tabs)/notifications', params: { pane: 'preferences' } });
+    assert.equal(returned.render().finishAuthTask(reader.user.id).path, null);
+  }
+});
+
 test('a rejected repeat reset preserves the earlier task on its requesting browser or app', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   for (const platform of ['web', 'ios', 'android']) {
