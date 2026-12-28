@@ -79,6 +79,13 @@ Before release, repeat these interruption checks.
   eligible topics and a replay leaves any later opt-in intact.
 - Clear a budget alert with a refund while the dispatcher waits for the
   address or for capacity. Keep the slot for a still-current warning.
+- Trigger an urgent bank warning while routine Family email waits for
+  capacity. Give the eligible warning the slot. Count one provider request.
+- Match each refund to its exact seller adjustment and customer tax.
+  Check same-day refunds of equal totals, including a split-tax refund.
+- Lose a deletion reply and verify the [same-device receipt](DELETION_RECEIPTS.md)
+  after sign-out. Retry device cleanup without repeating deletion. A
+  different login must never inherit the receipt after a restart.
 - A reader leaving a Family or entering quiet hours during a capacity wait
   stops a stale delivery. Rejoining never revives old roster reminders.
   Check a repeated clock hour and a forward jump on email and phone.
@@ -330,7 +337,10 @@ balance, choose **Review balance** after saving or open the account in
 
 **What happens to plans on my phone when I delete my account?** The
 default is to clear saved copies on this phone after Mintea confirms
-account deletion. If the reply is lost, those copies can remain. Turn on
+account deletion. If the reply is lost, check **Delete account → Check a
+recent deletion** on the same device before signing in again. When a
+receipt was saved, you have up to seven days to confirm the result and
+retry device cleanup. Mintea warns if it cannot check older copies. Turn on
 **Remove device copies first** to clear them before sending the request.
 They stay removed even if account deletion fails. Changing this choice
 clears the typed confirmation. After a lost reply, connect to the internet

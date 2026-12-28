@@ -15,7 +15,7 @@ const usage = 'Usage: node --experimental-strip-types scripts/preview-email.mjs 
 const authMessages = [
   ['confirmation', 'Signup confirmation'],
   ['recovery', 'Password reset'],
-  ['invite', 'Invitation'],
+  ['invite', 'Mintea account invitation'],
   ['email_change', 'Email change · Current address'],
   ['email_change', 'Email change · New address'],
   ['password_changed_notification', 'Password changed notice'],
@@ -156,7 +156,7 @@ export async function sampleEmailMessages() {
     { label: 'Connection alert', ...notificationEmail(fixtureOrigin, '/settings?section=banks&task=connections') },
     { label: 'Budget update', ...notificationEmail(fixtureOrigin, '/budget') },
     { label: 'Family change', ...notificationEmail(fixtureOrigin, '/family') },
-    { label: 'General alert', ...notificationEmail(fixtureOrigin) },
+    { label: 'General alert fallback', ...notificationEmail(fixtureOrigin) },
     { label: 'Weekly review', ...weeklyReviewEmail(fixtureOrigin) },
   );
 
@@ -252,7 +252,7 @@ export async function renderEmailGallery() {
   <h1>Mintea email previews</h1>
   <p>These messages use fictional data. Email links are inactive. This review sends nothing.</p>
   <section class="policy" aria-label="When Mintea emails you">
-    <p><strong>Account and security</strong>Confirmation, sign-in changes, invitations and password resets follow a request. Account security and Family access changes have separate notices.</p>
+    <p><strong>Account and security</strong>Account invitations, signup confirmations, password resets and address changes use Mintea account email. Family owners share their invitation links directly. Account security and Family access changes have separate notices.</p>
     <p><strong>Only if you opt in</strong>Four optional topics share a limit of one email in 24 hours and three in seven days. Weekly review can start Monday at 9 AM in your household’s time zone.</p>
     <p><strong>In the app</strong>Everyday purchases, imports and balance changes stay out of your inbox. The welcome example is for design review. Standalone welcome mail is off for launch.</p>
   </section>

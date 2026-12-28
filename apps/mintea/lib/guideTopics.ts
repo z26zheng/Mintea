@@ -412,7 +412,7 @@ const help: readonly GuideTopic[] = [
     id: 'invitation', group: 'Sign-in and access', title: 'Why can’t I join a Family?',
     aliases: 'invite partner household member invitation shared link merge',
     paragraphs: [
-      'Open the newest invitation or choose Family → Join a family and paste the link. If you see a different email, choose Switch account and confirm. Sign in with the address that received the invitation. If asked, paste the link again after signing in.',
+      'Open the newest private link from the Family owner, or choose Family → Join a family and paste it. If you see a different email, choose Switch account and confirm. Sign in with the address that received the invitation. If asked, paste the link again after signing in.',
       'Choose Check invitation to see the Family name, your role and anything that would prevent you from joining. Switching accounts never joins a Family automatically. If you join, other members can see your sign-in email and any display name.',
       'If you’re new to Mintea, accept the invitation before adding accounts, connecting a bank or importing activity. Joining replaces an eligible empty signup household. If signup is paused, people who still need an account must wait for signup to reopen.',
       'An existing household with bank connections or account history cannot move automatically. Keep your records. Removing an account can still leave history that blocks a move.',
@@ -595,6 +595,7 @@ const privacy: readonly GuideTopic[] = [
       'In a solo household, deletion removes your sign-in and household records. If others remain, the Family keeps its shared history and other members’ data. Mintea removes your own private records, including private credit history, bill requests and uploaded receipts, and disconnects your bank connections.',
       'If others remain in the household, the review may ask you to resolve shared accounts or make another member an owner first. It also shows any provider cleanup that must finish before deletion can continue.',
       'To proceed, type DELETE and choose Delete permanently. This cannot be undone. If the reply is interrupted, open Delete account → Check a recent deletion in the same browser tab or app. If a receipt was saved, you can check for up to seven days, even after your sign-in is removed. If you can still sign in, reopen the deletion review and use Check account deletion status when shown.',
+      'Check before signing in again. A new sign-in can remove the receipt. On iOS and Android, a confirmed check also tries to clear your saved plans on that device. If removal is uncertain, unlock the device and choose Retry device cleanup. This does not request another account deletion.',
       'You can start from the public Delete account page in a browser, even if you removed the app. If you can’t sign in or finish the review, you can request account deletion by email using the address on that page when shown. Deleting the app alone leaves your account in place.',
       'If you purchase a Connect subscription when it is offered, manage cancellation with your original billing provider. Uninstalling the app or deleting your Mintea account does not cancel an App Store or Google Play subscription.',
     ], command: 'access-settings',

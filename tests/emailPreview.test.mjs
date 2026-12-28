@@ -36,9 +36,11 @@ test('the offline gallery includes every message and disables email actions', as
   for (const label of ['Email change · Current address', 'Email change · New address', 'Welcome to Mintea',
     'Verification method added', 'Verification method removed', 'Sign-in method linked', 'Sign-in method unlinked',
     'Family role changed', 'New reader of shared accounts', 'Mintea security notice',
-    'Family change', 'Connection alert', 'Budget update', 'General alert', 'You have a Mintea alert', 'Review your week in Mintea']) {
+    'Family change', 'Connection alert', 'Budget update', 'General alert fallback', 'You have a Mintea alert', 'Review your week in Mintea']) {
     assert.ok(html.includes(label), label);
   }
+  assert.match(html, /<h2 id="email-3-title">Mintea account invitation<\/h2>/);
+  assert.match(html, /Account invitations.*use Mintea account email\. Family owners share their invitation links directly\./);
   assert.match(html, /name="width" value="desktop" checked/);
   assert.match(html, /name="width" value="phone" id="phone"/);
   assert.match(html, /frame-src about:/);

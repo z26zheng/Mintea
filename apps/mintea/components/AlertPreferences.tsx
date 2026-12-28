@@ -364,7 +364,7 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing,
             <Text className={`min-w-0 max-w-full shrink ${detail} web:[overflow-wrap:anywhere]`}>Signed in as {email}</Text>
           </SessionSettings>
         ) : null}
-        <Text className={detail}>Up to 1 email in any 24 hours and 3 in any 7 days across all topics, including weekly reminders.</Text>
+        <Text className={detail}>When email delivery is available, all topics including weekly reminders share a limit of 1 email in any 24 hours and 3 in any 7 days.</Text>
         <Text className={detail}>Security emails and messages you request are separate.</Text>
       </View>
       {preferences.isPending ? <Skeleton className="h-24" /> : null}

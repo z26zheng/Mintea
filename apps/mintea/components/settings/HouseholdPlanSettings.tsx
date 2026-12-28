@@ -17,6 +17,11 @@ const periods = { monthly: 'month', annual: 'year' } as const;
 const sourceNames = { stripe: 'the Mintea billing portal', apple: 'the App Store', google: 'Google Play' } as const;
 const sourcePlatforms = { stripe: 'web', apple: 'ios', google: 'android' } as const;
 const billingDevices = { stripe: 'Mintea on the web', apple: 'Mintea on an iPhone or iPad', google: 'Mintea on Android' } as const;
+const pendingPurchaseChecks = {
+  stripe: 'Check the status of your original Stripe checkout.',
+  apple: 'Check your App Store purchase history.',
+  google: 'Check your Google Play order history.',
+} as const;
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const utcDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 const amount = (cents: number) => usd.format(cents / 100);
@@ -222,7 +227,8 @@ export function HouseholdPlanView({ billing }: { billing: ConnectBillingView }) 
           ? 'Resume your checkout if you haven’t paid. After you return, check plan status.'
           : 'If you already paid, check plan status before trying another purchase.'}</Text> : null}
         {state.kind === 'pending' && purchaser && !stale ? <Text className={body}>
-          If the store closed or a payment is still pending, check your receipt and contact Mintea support. We’ll verify the original payment before another purchase.
+          {source ? pendingPurchaseChecks[source] : 'Check with your original billing provider.'}{' '}
+          If you’re still unsure about the payment, contact Mintea support. Keep any receipt you received.
         </Text> : null}
         {state.kind === 'ended' && canManage ? <Text className={body}>
           Check your billing provider for any pending renewal. You can still manage this subscription here.

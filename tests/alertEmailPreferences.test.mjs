@@ -428,7 +428,7 @@ test('alert email settings show four opt-ins, their shared cadence and independe
   assert.equal(find(initial, 'Switch', 'Shared account updates in app').value, true);
   const copy = initial.filter(({ type }) => type === 'Text').map(({ props }) => [props.children].flat().join('')).join(' ');
   assert.match(copy, /Signed in as first@example\.test/);
-  assert.match(copy, /Up to 1 email in any 24 hours and 3 in any 7 days across all topics, including weekly reminders/);
+  assert.match(copy, /When email delivery is available, all topics including weekly reminders share a limit of 1 email in any 24 hours and 3 in any 7 days/);
   assert.match(copy, /Security emails and messages you request are separate/);
   assert.match(copy, /Family access notices.*In-app notices are always on.*your Family role/);
   assert.match(copy, /email your verified address even when optional alert emails are off/);

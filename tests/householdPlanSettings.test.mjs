@@ -223,7 +223,19 @@ for (const platform of ['web', 'ios', 'android']) {
       refresh: () => actions.push('refresh'), restore: () => actions.push('restore'),
     });
     assert.match(pending.text, /awaiting purchase confirmation.*using Free/);
-    assert.doesNotMatch(pending.text, /checkout|\$49\.99/);
+    assert.doesNotMatch(pending.text, /checkout|purchase history|order history|\$49\.99/);
+    const ownerStatus = { state: { kind: 'pending' }, isBillingOwner: true };
+    const paymentCheck = {
+      web: 'Check the status of your original Stripe checkout.',
+      ios: 'Check your App Store purchase history.',
+      android: 'Check your Google Play order history.',
+    };
+    const owner = view.plan({ ...ownerStatus, source: sourceFor[platform] });
+    assert.ok(owner.text.includes(paymentCheck[platform]));
+    assert.match(owner.text, /contact Mintea support\. Keep any receipt you received/);
+    const unknownChannel = view.plan(ownerStatus);
+    assert.match(unknownChannel.text, /Check with your original billing provider/);
+    assert.doesNotMatch(unknownChannel.text, /Stripe|App Store|Google Play/);
     pending.button('Check plan status').onPress();
     pending.button('Restore purchase').onPress();
     assert.deepEqual(actions, ['refresh', 'restore']);

@@ -588,6 +588,7 @@ test('account email delivery is visible separately from optional notifications',
   }
   assert.match(storage.paragraphs.join(' '), /Resend.*recipient address.*message.*delivery status.*reminders/i);
   assert.match(guideTopic('help', 'sign-in').paragraphs.join(' '), /can’t send account email.*Account support.*passwords/i);
+  assert.match(guideTopic('help', 'invitation').paragraphs.join(' '), /newest private link from the Family owner/);
 });
 
 test('email opt-out searches open the same reviewable preferences on web and mobile', () => {
@@ -610,6 +611,7 @@ test('email opt-out searches open the same reviewable preferences on web and mob
   assert.equal(guideResults('privacy', 'alert emails')[0]?.id, 'alerts');
   assert.match(guideTopic('privacy', 'alerts').paragraphs.join(' '), /Resend.*delivery reference.*permanent bounce.*45 days.*90 days/);
   assert.match(guideTopic('privacy', 'delete').paragraphs.join(' '), /Check a recent deletion.*same browser tab or app.*seven days/);
+  assert.match(guideTopic('privacy', 'delete').paragraphs.join(' '), /before signing in again.*Retry device cleanup.*does not request another account deletion/);
   assert.equal(searchWorkspaceCommands('change my email')[0]?.id, 'email');
   assert.equal(searchSettings('unsubscribe', true)[0]?.id, topic.command);
   assert.equal(searchWorkspaceCommands('unsubscribe')[0]?.id, 'bill-cancellation');
