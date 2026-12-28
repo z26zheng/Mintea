@@ -7,7 +7,7 @@ import { authOrigin, directory, mailbox, publisher, serveWebFile, verifyBrowserE
 const require = createRequire(import.meta.url);
 const signupPath = '/sign-in?mode=sign-up';
 const reviewPath = '/security/delete-account';
-const registrationPaths = new Set(['/rest/v1/rpc/mintea_registration_available', '/rest/v1/rpc/mintea_signup_open']);
+const registrationPath = '/rest/v1/rpc/mintea_signup_open';
 const resources = {
   '/privacy': {
     title: 'Privacy policy',
@@ -46,7 +46,7 @@ async function withPage(browser, { origin, viewport, javaScriptEnabled, fault, r
       const request = route.request();
       const url = new URL(request.url());
       const method = request.method();
-      if (url.origin === authOrigin && registrationPaths.has(url.pathname) && ['OPTIONS', 'POST'].includes(method)) {
+      if (url.origin === authOrigin && url.pathname === registrationPath && !url.search && ['OPTIONS', 'POST'].includes(method)) {
         const headers = {
           'access-control-allow-origin': origin,
           'access-control-allow-headers': 'apikey, authorization, content-type',
@@ -60,7 +60,7 @@ async function withPage(browser, { origin, viewport, javaScriptEnabled, fault, r
         const result = registrationResults[Math.min(registrationReads++, registrationResults.length - 1)];
         return result === 503 ? route.fulfill({ status: 503, headers }) : route.fulfill({ json: result, headers });
       }
-      if (method !== 'GET' && method !== 'HEAD') {
+      if (url.origin === authOrigin || (method !== 'GET' && method !== 'HEAD')) {
         disallowedWrites.push(method);
         return route.abort();
       }
@@ -132,7 +132,7 @@ async function follow(page, link, target) {
   await page.waitForURL(target);
 }
 
-async function assertSignupHeld(page, heading) {
+async function assertNoSignupFields(page, heading) {
   const title = page.getByRole('heading', { name: heading, exact: true });
   await title.waitFor({ state: 'visible' });
   const active = page.getByRole('main').filter({ has: title });
@@ -140,6 +140,14 @@ async function assertSignupHeld(page, heading) {
   assert.equal(await active.getByRole('textbox', { name: 'Email address', exact: true }).count(), 0);
   assert.equal(await active.locator('input[type="password"]').count(), 0);
   assert.equal(await active.getByRole('button', { name: /continue with google|sign in with apple/i }).count(), 0);
+  return active;
+}
+
+async function assertSignupHeld(page, heading) {
+  const active = await assertNoSignupFields(page, heading);
+  assert.equal(await active.getByRole('radio').count(), 0);
+  assert.equal(await active.getByRole('checkbox').count(), 0);
+  await active.getByRole('link', { name: 'Delete account', exact: true }).waitFor({ state: 'visible' });
 }
 
 test('public privacy routes deliver distinct, accessible content in isolated Chromium', {
@@ -182,13 +190,40 @@ test('public privacy routes deliver distinct, accessible content in isolated Chr
         assert.equal(await page.locator('#root').getByText(/no credential storage/i).count(), 0);
         await signup.press('Enter');
         await page.waitForURL(origin + signupPath);
-        await page.getByRole('heading', { name: 'Create your account', exact: true }).waitFor({ state: 'visible' });
+        const choice = await assertNoSignupFields(page, 'Check your eligibility');
+        assert.equal(await choice.getByRole('radio', { checked: true }).count(), 0);
+        const adult = choice.getByRole('checkbox', { name: /legal adult where I live/ });
+        assert.equal(await adult.isChecked(), false);
+        const proceed = choice.getByRole('button', { name: 'Continue with email', exact: true });
+        assert.equal(await proceed.isDisabled(), true);
+        await choice.getByRole('radio', { name: 'Canada outside Québec' }).click();
+        assert.equal(await proceed.isDisabled(), true);
+        await adult.click();
+        assert.equal(await proceed.isEnabled(), true);
+        await choice.getByRole('radio', { name: /Somewhere else/ }).click();
+        await choice.getByText(/can’t offer a new account/).waitFor({ state: 'visible' });
+        assert.equal(await proceed.count(), 0);
+        assert.equal(await adult.count(), 0);
+        await assertNoSignupFields(page, 'Check your eligibility');
+        await choice.getByRole('radio', { name: /United States/ }).click();
+        assert.equal(await adult.isChecked(), false);
+        assert.equal(await proceed.isDisabled(), true);
         assert.equal(registrationReads(), 1);
         const policy = page.getByRole('link', { name: 'Privacy policy', exact: true });
         await policy.focus();
         await policy.press('Enter');
         await page.waitForURL(origin + '/privacy');
         await assertResource(page, origin, '/privacy', { javaScriptEnabled });
+      });
+    });
+    await t.test(`${new URL(origin).host} initial signup outage keeps the public deletion route available`, async () => {
+      const javaScriptEnabled = true;
+      await withPage(browser, { ...surface, javaScriptEnabled, registrationResults: [503] }, async (page, registrationReads) => {
+        await open(page, origin + signupPath);
+        await assertSignupHeld(page, 'Check signup availability');
+        assert.equal(registrationReads(), 1);
+        await follow(page, page.getByRole('link', { name: 'Delete account', exact: true }), origin + '/delete-account');
+        await assertResource(page, origin, '/delete-account', { javaScriptEnabled });
       });
     });
     await t.test(`${new URL(origin).host} without JavaScript`, async () => {

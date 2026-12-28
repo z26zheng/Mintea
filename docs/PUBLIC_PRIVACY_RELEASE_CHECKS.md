@@ -5,13 +5,17 @@ Delete Account links for a release. The rehearsal opens the actual Metro export
 at both public origin names inside an isolated Chromium profile. It fulfills
 requests from the local artifact using the repository's Vercel rewrites and
 blocks outside network access. Backend replies are synthetic registration
-availability results, including a closed response and a failed recheck.
+availability results, including an initial outage, a closed response and a
+failed recheck.
 
 For each host, the check opens the three routes directly and follows their
 links on Home with JavaScript enabled and disabled. It verifies the final
 address, readable route-specific content, keyboard-operable links, configured
 publisher and support address, and the link to the private deletion review.
-It opens Privacy from signup before entering any details. With signup on hold,
+For a simulated opening, it checks that no location or age choice is
+preselected, that changing locations clears the adult choice and that
+unsupported answers stay local. It opens Privacy before email collection.
+During an initial outage it follows the direct Delete account link. With signup on hold,
 it checks that new-account fields and provider buttons stay hidden, Help and
 Privacy open, and the private deletion review still asks existing users to
 sign in. The rendered Privacy text includes its revision date, material-change
