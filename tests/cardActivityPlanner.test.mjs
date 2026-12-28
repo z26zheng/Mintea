@@ -7,6 +7,12 @@ import { calendarDraft, mountPlanner } from './support/cardActivityPlanner.mjs';
 
 const plan = 'Plan free reminders';
 const share = 'Save or share reminders';
+const download = 'Download reminders';
+
+function eventIds(contents) {
+  const events = contents.matchAll(/UID:([-0-9a-f]+)\r\nDTSTAMP:[^\r]+\r\nDTSTART;VALUE=DATE:(\d{8})/g);
+  return new Map(Array.from(events, ([, id, day]) => [day, id]));
+}
 
 for (const platform of ['ios', 'android']) {
   test(platform + ' retains the reviewed calendar through chooser dismissal and reuses its event IDs', async t => {
@@ -46,6 +52,51 @@ for (const platform of ['ios', 'android']) {
     assert.doesNotMatch(files[0].contents, /issuer|credit|fee|charge|card|autopay|VALARM/i);
   });
 }
+
+test('overlapping dates keep their event IDs after changing frequency and switching back', async t => {
+  const calendars = [];
+  const options = { platform: 'web', async saveTextFile(_name, contents, _mime, ready, _verify, handoff) {
+    assert.ok(ready());
+    handoff.onHandoff();
+    calendars.push(eventIds(contents));
+    return true;
+  } };
+  const planner = mountPlanner(t, options);
+  await planner.press(plan);
+  assert.ok(planner.hasText(/Mintea sends no notifications.*import the file once and choose alerts there/));
+  assert.ok(planner.hasText(/Changes here leave imported events in place/));
+  planner.field().onChange('2028-02-29');
+  await planner.press(download);
+  assert.equal(planner.frequencyKey('ArrowLeft'), true);
+  await planner.press(download);
+  assert.equal(planner.frequencyKey('ArrowRight'), true);
+  await planner.press(download);
+
+  const [quarterly, monthly, quarterlyAgain] = calendars;
+  assert.equal(quarterly.size, 4);
+  assert.equal(monthly.size, 12);
+  for (const [day, id] of quarterly) assert.equal(monthly.get(day), id);
+  assert.deepEqual(quarterlyAgain, quarterly);
+
+  planner.unmount();
+  const newVisit = mountPlanner(t, options);
+  await newVisit.press(plan);
+  newVisit.field().onChange('2028-02-29');
+  await newVisit.press(download);
+  assert.deepEqual([...calendars[3].keys()], [...quarterly.keys()]);
+  for (const [day, id] of quarterly) assert.notEqual(calendars[3].get(day), id);
+});
+
+test('a failed native preparation offers a web download even if no share sheet opens', async t => {
+  const planner = mountPlanner(t, { platform: 'ios', async saveTextFile() {
+    throw new Error('Sharing unavailable.');
+  } });
+  await planner.press(plan);
+  await planner.press(share);
+  assert.ok(planner.hasText(/Couldn’t prepare the calendar file.*Check available storage.*download it from Mintea on the web/));
+  assert.equal(planner.hasText(/share sheet/), false);
+  assert.equal(planner.button(share).disabled, false);
+});
 
 test('a failed chooser reports the result after native resume and permits an exact retry', async t => {
   const draftState = calendarDraft();

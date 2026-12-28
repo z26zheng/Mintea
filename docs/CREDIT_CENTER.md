@@ -135,17 +135,21 @@ charges or payments and needs no payment card or linked bank.
    dates return to the original day when possible.
 2. Choose **Download reminders** on the web or **Save or share reminders** on
    iOS and Android. If you dismiss the chooser, you can reopen it using the
-   same preview. If your phone saves the file but cannot import it, open
+   same preview. If sharing is unavailable, you can download the file from
+   Mintea on the web. If your phone saves the file but cannot import it, open
    `mintea-personal-check-ins.ics` in your calendar on a computer.
 3. Import the file once. Each event is an all-day **Personal check-in** with
    a date and generic title. The file contains no card details, amounts,
-   scores or built-in alerts. Choose alerts in your calendar.
+   scores or built-in alerts. Mintea sends no notifications for these events.
+   Choose alerts in your calendar after importing.
 
 Check who can see the destination before importing. An online calendar may
 sync the dates and titles to its provider. Your calendar provider controls
 who can see the events, where they are stored and how alerts are sent.
-Changes you make in Mintea leave imported copies alone. Use your
-calendar to edit or remove earlier events if your plan changes.
+Within the same visit, a date keeps its event identifier when you change a
+plan and export it again. A later visit can give the same date a new identifier,
+and calendar apps can handle repeat imports differently. Changes in Mintea
+leave imported events in place. Use your calendar to edit or remove them.
 
 ## Plan the next review
 

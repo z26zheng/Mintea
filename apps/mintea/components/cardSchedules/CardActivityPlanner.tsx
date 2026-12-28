@@ -21,18 +21,39 @@ export function IntervalPicker({ months, change, disabled }: {
     current={String(months)} change={value => change(Number(value) as CardInterval)} disabled={disabled} />;
 }
 
+type PreparedCalendar = {
+  key: string;
+  content: string;
+  eventIds: ReadonlyMap<string, string>;
+};
+
 export type CardActivityDraft = {
   expanded: boolean;
   months: CardInterval;
   first: string;
   feedback: string;
-  prepared?: { key: string; content: string };
+  prepared?: PreparedCalendar;
   handoff?: symbol;
 };
 export type CardActivityDraftState = [CardActivityDraft | null, Dispatch<SetStateAction<CardActivityDraft | null>>];
 
 function initialDraft(today: string): CardActivityDraft {
   return { expanded: false, months: 3, first: addBillDays(today, 7), feedback: '' };
+}
+
+function prepareCalendar(days: string[], today: string, previous?: PreparedCalendar): PreparedCalendar {
+  const key = days.join(',');
+  if (previous?.key === key) return previous;
+
+  // Keep each day's random ID when dates overlap or a prior plan is reviewed again.
+  const eventIds = new Map(previous?.eventIds);
+  const events = days.map(day => {
+    const uid = eventIds.get(day) ?? randomUUID();
+    eventIds.set(day, uid);
+    return { day, uid };
+  });
+
+  return { key, content: personalCheckInCalendar(events, today, new Date()), eventIds };
 }
 
 /** Personal calendar only. No bank connection, payment method, notification service or card identity. */
@@ -112,11 +133,7 @@ export function CardActivityPlanner({ prepareHandoff, draftState }: {
         if (isPending()) updateDraft({ feedback: '' });
         return;
       }
-      // Keep event UIDs stable if the same reviewed calendar needs another handoff.
-      const key = days.join(',');
-      const file = prepared?.key === key ? prepared : {
-        key, content: personalCheckInCalendar(days.map(day => ({ day, uid: randomUUID() })), latestToday, new Date()),
-      };
+      const file = prepareCalendar(days, latestToday, prepared);
       updateDraft({ prepared: file, feedback: '' });
       const opened = await saveTextFile('mintea-personal-check-ins.ics', file.content, 'text/calendar',
         ready, undefined, { signal: controller.signal, timeoutMs: 15_000, onHandoff() {
@@ -129,9 +146,9 @@ export function CardActivityPlanner({ prepareHandoff, draftState }: {
         ? 'Download started. Import the file once and choose alerts in your calendar.'
         : 'If you saved a copy, import it once and choose alerts in your calendar. If your phone can’t import the file, open it on a computer.');
     } catch {
-      finish(Platform.OS === 'web'
-        ? 'Couldn’t download the calendar file. Try again.'
-        : 'Couldn’t share the calendar file. Close any open share sheet and try again.');
+      if (Platform.OS === 'web') finish('Couldn’t download the calendar file. Try again.');
+      else if (current.started) finish('Couldn’t share the calendar file. Try again or download it from Mintea on the web.');
+      else finish('Couldn’t prepare the calendar file. Check available storage or download it from Mintea on the web.');
     } finally {
       stopWatching?.();
       if (operation.current === current) { operation.current = null; setPreparing(false); }
@@ -148,7 +165,7 @@ export function CardActivityPlanner({ prepareHandoff, draftState }: {
         <Text className="text-sm font-medium text-mint-800 dark:text-mint-300">Free calendar export</Text>
       </View>
     </View>
-    <Text className={detail}>Set a reminder to review a rarely used card, check issuer autopay or rotate a purchase you already planned. No payment is made.</Text>
+    <Text className={detail}>Plan when to review a rarely used card, check issuer autopay or revisit a purchase you already planned. No payment is made.</Text>
     {expanded ? <View {...inlineEscape(toggle)} className="gap-3">
       <Text ref={focus.target('heading')} tabIndex={-1} accessibilityRole="header" aria-level={3} className={emphasis}>
         Choose your check-ins
@@ -160,7 +177,7 @@ export function CardActivityPlanner({ prepareHandoff, draftState }: {
       {days.length ? <View className="gap-1">
         <Text className={emphasis}>{days.length === 1 ? 'One calendar event. Export again for next year.' : `${days.length} calendar events over one year`}</Text>
         <Text className={detail}>{days.map(formatFullDate).join(' · ')}</Text>
-        <Text className={detail}>Each all-day event is named “Personal check-in”. Check who can see your calendar before importing. Your calendar controls the imported events and alerts.</Text>
+        <Text className={detail}>Each all-day event is named “Personal check-in”. Mintea sends no notifications. Check who can see your calendar, then import the file once and choose alerts there. Changes here leave imported events in place.</Text>
       </View> : null}
       <Button label={Platform.OS === 'web' ? 'Download reminders' : 'Save or share reminders'} loading={busy}
         disabled={!days.length || busy} onPress={() => void save()} />
