@@ -292,9 +292,11 @@ test('Auth confirmation and recovery use readable branded actions and explain wh
   }
   for (const name of ['confirmation', 'recovery']) {
     const html = patch[`mailer_templates_${name}_content`];
-    assert.match(html, /open the newest link in the same browser profile or private window\./);
-    assert.match(html, /If you used the Mintea app, open this email on the device where you started\./);
+    assert.match(html, /Open the newest link in the same browser profile or private window where you requested/);
+    assert.match(html, /If you used the Mintea app, open the link on the device you used to request it\./);
   }
+  assert.match(patch.mailer_templates_confirmation_content, /device you want to use.*Resend confirmation/);
+  assert.match(patch.mailer_templates_invite_content, /Set a Mintea password.*this email address.*Forgot your password\?/);
   assert.match(patch.mailer_templates_recovery_content, /If you requested the reset in Settings, stay signed in until you finish\./);
 
   const selfHosted = await authEmailTemplatePatch('https://budget.example.com');

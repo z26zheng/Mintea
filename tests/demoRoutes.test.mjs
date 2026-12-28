@@ -3115,10 +3115,10 @@ test('Home shows account invitation setup without exposing the address or switch
   });
   const notice = () => renderToStaticMarkup(createElement(Home)).match(/<div[^>]*mt-link-notice[\s\S]*?<\/div>/)?.[0] ?? '';
   assert.match(notice(), /Set up a Mintea password.*email that received the invitation.*in this browser/);
-  assert.match(notice(), /href="\/forgot-password\?setup=account-invite"[^>]*>Open Forgot password/);
+  assert.match(notice(), /href="\/forgot-password\?setup=account-invite"[^>]*>Set a Mintea password/);
   assert.doesNotMatch(notice(), /private@example|untrusted|invitation accepted|family\/accept/i);
   auth.session = { user: { email: 'existing@example.test' } };
-  assert.match(notice(), /You’re signed in.*private browser window.*Continue to your account/);
+  assert.match(notice(), /You’re signed in.*private browser window.*Forgot your password\?.*Continue to your account/);
   assert.doesNotMatch(notice(), /href="\/forgot-password|existing@example|switch-account/);
   auth.session = null;
   auth.signInRestore = { status: 'unavailable' };

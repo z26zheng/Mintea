@@ -98,10 +98,13 @@ publishing production templates. Four action emails place the encoded
 verification URL after `#`. A normal HTTP preview fetches only the page.
 The browser clears the fragment, checks the pinned Auth endpoint, action
 and return path, then waits for a deliberate button press. A signup or
-recovery must finish with the original PKCE verifier. Use the same browser
-profile or private window on the web. For an app request, follow the link
-on the device where the request began. Stay signed in for a reset started
-from Settings. Invitations lead to password setup through recovery.
+recovery must finish with the verifier for that request. Follow the latest
+link in the browser profile, private window or app that requested it. After
+switching devices, choose **Resend confirmation** on the new device and
+use the replacement there. Stay signed in for a reset started from Settings.
+After accepting an account invitation, choose **Set a Mintea password**
+or **Forgot your password?** on the sign-in screen. Request a reset link
+using the invited address. Family owners share a different invitation link.
 The six security notices link directly to Help.
 
 The page rejects framing, has no tracking or remote assets and only runs

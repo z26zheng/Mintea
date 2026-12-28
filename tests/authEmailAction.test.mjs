@@ -121,7 +121,11 @@ for (const [name, enabled, executablePath] of [
             assert.match(await page.locator('#message').innerText(), /same browser profile or private window/);
           }
           if (type === 'invite') {
+            assert.match(await page.locator('#message').innerText(), /Set a Mintea password.*Forgot your password\?/);
             assert.match(await page.locator('footer').innerText(), /weren’t expecting this email/);
+          }
+          if (type === 'signup') {
+            assert.match(await page.locator('#message').innerText(), /where you requested this confirmation email.*Resend confirmation/);
           }
           assert.ok(!(await page.content()).includes(token));
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -160,6 +164,7 @@ for (const [name, enabled, executablePath] of [
           await page.locator('button').waitFor();
           const instruction = await page.locator('#message').innerText();
           assert.match(instruction, /device where you .*Mintea app/);
+          if (type === 'signup') assert.match(instruction, /requested this confirmation email.*Resend confirmation/);
           assert.doesNotMatch(instruction, /browser profile/);
           assert.equal(sent.length, requests);
         }
