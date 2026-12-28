@@ -386,10 +386,12 @@ export default function SignIn() {
   function openPasswordHelp(setup = false) {
     if (activeAction.current) return;
     if (Platform.OS === 'web') {
-      const resumeDeletion = !externalInvite && !reviewFamily && !statusKey && authTask.peek() === accountDeletionReviewPath;
+      const destination = authTask.peek();
+      const resumeReview = !externalInvite && !reviewFamily && !statusKey &&
+        (destination === accountDeletionReviewPath || (typeof destination === 'object' && destination?.kind === 'email-family'));
       cancelWebSignIn();
-      // Recovery carries the canonical route under its own email attempt.
-      if (resumeDeletion) authTask.rememberGuarded(accountDeletionReviewPath);
+      // Recovery carries the canonical review under its own email attempt.
+      if (resumeReview) authTask.restore(destination, null, authTask.getEpoch());
     }
     dismissNativeAuthKeyboard();
     clearPassword();
@@ -775,7 +777,9 @@ export default function SignIn() {
         </View>
       ) : null}
       {!compactWebForm ? providersAfterPassword : null}
-      <AuthResourceLinks disabled={Boolean(busy)} />
+      <AuthResourceLinks disabled={Boolean(busy)} helpHref={Platform.OS === 'web' && !isSignUp && !statusKey &&
+        typeof taskEntry === 'string' && authTask.peek() === accountDeletionReviewPath
+        ? { pathname: '/help', params: { topic: 'sign-in', task: taskEntry } } : '/help'} />
       {(Platform.OS !== 'web' || isSignUp) && !invite && !reviewFamily && !linkError ? (
         <View className="items-start gap-0.5 border-t border-ink-200 pt-2 dark:border-ink-800">
           <AuthTextButton label="Explore a sample household" disabled={Boolean(busy)} onPress={exploreSample} />

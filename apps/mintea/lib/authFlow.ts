@@ -208,6 +208,7 @@ const accountTasks = {
 type AccountTaskKind = keyof typeof accountTasks;
 type AccountTask = { kind: AccountTaskKind };
 type AccountTaskDestination = AccountPath | AccountTask;
+export type RecoveryDestination = AccountPath | { kind: 'email-family' };
 type AuthTaskDestination = AccountTaskDestination | WebTask;
 
 function isAccountTaskKind(value: string): value is AccountTaskKind {
@@ -245,8 +246,8 @@ function subscriptionsFromLink(search: string): AccountTask | null {
 function emailTaskFromLink(path: string | null, search: string): AccountTask | null {
   // These links need only a fixed destination. Keep the email marker out of
   // the authenticated route and reject additional parameters for this task.
+  if (path === '/family' && (search === '?from=email' || search === '?task=people')) return { kind: 'email-family' };
   if (search === '?from=email') {
-    if (path === '/family') return { kind: 'email-family' };
     if (path === '/budget') return { kind: 'email-budget' };
     if (path === '/review') return { kind: 'email-weekly-review' };
   }
@@ -281,6 +282,12 @@ export function nativeAuthTaskDestination(value: unknown): AccountTaskDestinatio
   if (typeof value === 'string') return accountReturnPath(value);
   if (!value || typeof value !== 'object' || !('kind' in value) || typeof value.kind !== 'string') return null;
   return isAccountTaskKind(value.kind) ? { kind: value.kind } : null;
+}
+
+export function passwordRecoveryDestination(value: unknown): RecoveryDestination | null {
+  const task = nativeAuthTaskDestination(value);
+  if (typeof task === 'string') return task;
+  return task?.kind === 'email-family' ? { kind: 'email-family' } : null;
 }
 
 function readTaskDestination(value: unknown, web: boolean): AuthTaskDestination | null {
@@ -363,6 +370,17 @@ function signInEntry(location: WebLocation) {
   const [id, ...duplicates] = params.getAll('task');
   if (params.has('status') || params.has('invite') || params.has('resume') || duplicates.length || !id || !webEntryId.test(id)) return null;
   return id;
+}
+
+function deletionRecoveryEntry(location: WebLocation) {
+  if (location.hash) return null;
+  const path = location.pathname.replace(/\/$/, '');
+  const params = new URLSearchParams(location.search);
+  const [id, ...duplicates] = params.getAll('task');
+  if (!id || duplicates.length || !webEntryId.test(id)) return null;
+  const count = Array.from(params.keys()).length;
+  return (path === '/help' && count === 2 && params.get('topic') === 'sign-in')
+    || (path === '/forgot-password' && count === 1) ? id : null;
 }
 
 export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestination | null = null, web?: WebSignIn) {
@@ -522,8 +540,25 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
         } else discardPublicTask(attempt);
       };
     },
+    canUseDeletionRecoveryTask(id: string) {
+      return !userId && entryId === id && peek() === accountDeletionReviewPath;
+    },
     leaveWebSignIn(id: string, location: WebLocation) {
-      if (!userId && entryId === id && entryId !== signInEntry(location)) discardPublicTask();
+      if (userId || entryId !== id || entryId === signInEntry(location)) return;
+      // Only these two public pages can carry the exact, already bound
+      // sign-in entry forward to a password reset for this deletion review.
+      if (peek() === accountDeletionReviewPath && deletionRecoveryEntry(location) === id) return;
+      discardPublicTask();
+    },
+    retireWebSignInForReset(location: WebLocation) {
+      const reset = location.pathname.replace(/\/$/, '') === '/forgot-password';
+      if (reset && entryId && peek() === accountDeletionReviewPath && deletionRecoveryEntry(location) === entryId) {
+        // Retire the reloadable sign-in entry. The visible reset page can
+        // still send a replacement link until the reader leaves this flow.
+        clearSignInEntry();
+        return;
+      }
+      discardPublicTask();
     },
     clearInactiveWebSignIn() { if (!entryId) clearSignInEntry(); },
     discardPublicTask: () => discardPublicTask(),
@@ -533,6 +568,15 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
       exit = null;
       abandon();
       blocked = false;
+    },
+    requestFamilyPeopleReview() {
+      if (userId) return;
+      // A fresh request opens People after sign-in without reviving the
+      // invitation or any earlier account's destination.
+      exit = null;
+      abandon();
+      blocked = false;
+      remember({ kind: 'email-family' });
     },
     receiveNative(url: string | null, initial = false) {
       const path = nativeAuthTask(url);
@@ -558,7 +602,13 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
       return true;
     },
     peek,
-    peekForExternalFlow: () => userId ? null : peek(),
+    peekForExternalFlow(location?: WebLocation) {
+      const path = peek();
+      if (userId) return null;
+      if (location && entryId && path === accountDeletionReviewPath && signInEntry(location) !== entryId &&
+          (location.pathname.replace(/\/$/, '') !== '/forgot-password' || deletionRecoveryEntry(location) !== entryId)) return null;
+      return path;
+    },
     isUser: (expectedUser: string) => expectedUser === userId,
     abandon,
     suppress,
@@ -718,14 +768,14 @@ export function readNativeOAuthAttempt(raw: string | null): NativeOAuthAttempt |
 }
 
 export function readRecoveryRecord(raw: string | null, userId: string, sessionId: string | null, now: number):
-  { invite: string | null; destination: AccountPath | null } | null {
+  { invite: string | null; destination: RecoveryDestination | null } | null {
   if (!raw || !sessionId) return null;
   try {
     const record: { userId?: unknown; sessionId?: unknown; expiresAt?: unknown; invite?: unknown; destination?: unknown } | null = JSON.parse(raw);
     if (record?.userId !== userId || record.sessionId !== sessionId) return null;
     const fresh = typeof record.expiresAt === 'number' && record.expiresAt > now;
     const invite = fresh && typeof record.invite === 'string' ? normalizeInviteToken(record.invite) : null;
-    const destination = fresh && !invite && typeof record.destination === 'string' ? accountReturnPath(record.destination) : null;
+    const destination = fresh && !invite ? passwordRecoveryDestination(record.destination) : null;
     return { invite, destination };
   } catch {
     return null;
@@ -743,8 +793,7 @@ export function readAuthTaskIntent(
     const stored: Partial<AuthTaskIntent> | null = JSON.parse(serialized);
     if (stored?.flow === flow && stored.attempt === attempt && typeof stored.expiresAt === 'number' &&
         Number.isFinite(stored.expiresAt) && stored.expiresAt > now) {
-      if (flow === 'recovery' && typeof stored.path !== 'string') return null;
-      return readTaskDestination(stored.path, web);
+      return flow === 'recovery' ? passwordRecoveryDestination(stored.path) : readTaskDestination(stored.path, web);
     }
   } catch {
     // An inaccessible or malformed record cannot prevent authentication.

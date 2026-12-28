@@ -662,6 +662,81 @@ test('an unmatched, expired, or replaced deletion entry cannot open a review', (
   assert.equal(create(signIn).peek(), null);
 });
 
+test('deletion sign-in continues through its Help article and reset form with only the fixed review path', () => {
+  const { deletion, id, signIn, create } = deletionSignIn();
+  const task = create(signIn);
+  const help = { pathname: '/help', search: `?topic=sign-in&task=${id}` };
+  const reset = { pathname: '/forgot-password', search: `?task=${id}` };
+  task.leaveWebSignIn(id, help);
+  assert.equal(task.canUseDeletionRecoveryTask(id), true);
+  assert.equal(task.peekForExternalFlow(help), null);
+  task.leaveWebSignIn(id, reset);
+  assert.equal(task.peekForExternalFlow(reset), deletion);
+  task.leaveWebSignIn(id, { pathname: '/help', search: '' });
+  assert.equal(task.peekForExternalFlow(reset), null);
+});
+
+test('a stale, unrelated or modified Help and reset address cannot claim deletion review', () => {
+  const { id, signIn, create, expire, items, key } = deletionSignIn();
+  const saved = items.get(key);
+  const help = { pathname: '/help', search: `?topic=sign-in&task=${id}` };
+  const reset = { pathname: '/forgot-password', search: `?task=${id}` };
+  assert.equal(create(help).canUseDeletionRecoveryTask(id), false);
+  assert.equal(create(reset).peekForExternalFlow(reset), null);
+  for (const invalid of [
+    { ...help, search: help.search + '&task=duplicated' },
+    { ...help, search: help.search.replace('sign-in', 'invitation') },
+    { ...help, hash: '#details' },
+    { ...reset, search: reset.search + '&setup=account-invite' },
+  ]) {
+    items.set(key, saved);
+    const task = create(signIn);
+    task.leaveWebSignIn(id, invalid);
+    assert.equal(task.canUseDeletionRecoveryTask(id), false);
+    assert.equal(task.peekForExternalFlow(invalid), null);
+  }
+  items.set(key, saved);
+  const otherTabLogin = create(signIn);
+  otherTabLogin.leaveWebSignIn(id, help);
+  otherTabLogin.setUser('other-reader');
+  assert.equal(otherTabLogin.canUseDeletionRecoveryTask(id), false);
+  assert.equal(otherTabLogin.take('other-reader'), null);
+  items.set(key, saved);
+  const stale = create(signIn);
+  stale.leaveWebSignIn(id, help);
+  expire();
+  assert.equal(stale.canUseDeletionRecoveryTask(id), false);
+  assert.equal(stale.peekForExternalFlow(reset), null);
+});
+
+test('Family People review is a fresh fixed task on web and native, with no invitation parameters', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const web = platform === 'web';
+    const location = { pathname: '/family', search: '?task=people' };
+    const options = web ? {
+      location,
+      newId: () => '12345678-1234-4234-8234-123456789abc',
+      storage: () => ({ getItem: () => null, setItem: () => {}, removeItem: () => {} }),
+    } : undefined;
+    const task = createAuthTask(Date.now, null, options);
+    task.setUser('old-reader');
+    await task.endSession('switch-account', async () => { task.setUser(null); });
+    const epoch = task.getEpoch();
+    task.requestFamilyPeopleReview();
+    task.rememberGuarded('/family', web ? location : undefined);
+    const id = task.prepareWebSignIn();
+    const signIn = { pathname: '/sign-in', search: `?task=${id}` };
+    const claim = web ? task.beginWebPasswordSignIn(signIn, {}) : null;
+    assert.equal(task.signInStatus(), null);
+    assert.equal(task.restore('/accounts', null, epoch), false);
+    task.setUser('reader');
+    claim?.('accepted', signIn);
+    assert.deepEqual(signedInDestination(null, task.take('reader'), web),
+      { pathname: '/family', params: { task: 'people' } });
+    assert.equal(task.take('reader'), null);
+  }
+});
+
 test('a deletion sign-in is retired on abandon, account switch, sign-out, or an unrelated sign-in', async () => {
   for (const action of ['abandon', 'navigation', 'switch-account', 'signed-out', 'unrelated']) {
     const { id, signIn, initial, create, items, key } = deletionSignIn();

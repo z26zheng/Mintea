@@ -443,7 +443,7 @@ export default function AcceptFamilyInvitationRoute() {
 }
 
 function FamilyInvitationsPaused() {
-  const { session, isRecoveringPassword } = useAuth();
+  const { session, isRecoveringPassword, authTask } = useAuth();
   const router = useRouter();
   const dismiss = useDismiss(session ? '/(tabs)/dashboard' : '/');
   if (isRecoveringPassword) return <Redirect href="/(auth)/reset-password" />;
@@ -454,7 +454,8 @@ function FamilyInvitationsPaused() {
         <Card className="w-full max-w-lg gap-3 self-center p-5">
           <Text className={detail}>Family invitations are paused. Current members can still open Family.</Text>
           <Button label={session ? 'Open Family' : 'Sign in'} onPress={() => {
-            router.replace(session ? { pathname: '/family', params: { task: 'people' } } : '/(auth)/sign-in');
+            if (!session) authTask.requestFamilyPeopleReview();
+            router.replace({ pathname: '/family', params: { task: 'people' } });
           }} />
         </Card>
       </ScrollView>

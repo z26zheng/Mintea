@@ -25,10 +25,10 @@ export default function ForgotPassword() {
 }
 
 function ResetRequest({ setup, fromAccountInvite }: { setup?: string | string[]; fromAccountInvite: boolean }) {
-  const { requestPasswordReset, resumedInvite, providers,
+  const { requestPasswordReset, resumedInvite, providers, authTask,
     passwordResetDraft, setPasswordResetDraft } = useAuth();
   const router = useRouter();
-  const { resume, status: statusParam } = useLocalSearchParams<{ resume?: string; status?: string | string[] }>();
+  const { resume, status: statusParam, task } = useLocalSearchParams<{ resume?: string; status?: string | string[]; task?: string }>();
   // The hint changes copy only. This uses the usual reset flow and never
   // creates a second account or accepts a provider password.
   const fromGoogle = setup === 'google' && !providers.includes('google');
@@ -64,6 +64,12 @@ function ResetRequest({ setup, fromAccountInvite }: { setup?: string | string[];
   }, []);
 
   useClearOnLeave(stopWaiting);
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS !== 'web' || typeof task !== 'string') return;
+    return () => {
+      requestAnimationFrame(() => authTask.leaveWebSignIn(task, window.location));
+    };
+  }, [authTask, task]));
 
   const backToSignIn = useCallback(() => {
     stopWaiting();

@@ -292,10 +292,13 @@ export function AuthTextButton({ label, onPress, disabled = false, className = '
   );
 }
 
-export function AuthResourceLinks({ disabled = false }: { disabled?: boolean }) {
+export function AuthResourceLinks({ disabled = false, helpHref = '/help' }: {
+  disabled?: boolean;
+  helpHref?: AuthResourceHref;
+}) {
   return (
     <View className="flex-row flex-wrap justify-center gap-x-3">
-      <AuthResourceLink href="/help" label="Help" disabled={disabled} />
+      <AuthResourceLink href={helpHref} label="Help" disabled={disabled} />
       <AuthResourceLink href="/privacy" label="Privacy policy" disabled={disabled} />
       <AuthResourceLink href="/delete-account" label="Delete account" disabled={disabled} />
     </View>
@@ -304,7 +307,7 @@ export function AuthResourceLinks({ disabled = false }: { disabled?: boolean }) 
 
 type AuthResourceHref = '/help' | '/privacy' | '/delete-account' | {
   pathname: '/help';
-  params: { topic: 'authenticator' | 'restore-sign-in' | 'sign-in'; from?: 'verification' };
+  params: { topic: 'authenticator' | 'restore-sign-in' | 'sign-in'; from?: 'verification'; task?: string };
 };
 
 export function AuthResourceLink({ href, label, disabled = false }: { href: AuthResourceHref; label: string; disabled?: boolean }) {

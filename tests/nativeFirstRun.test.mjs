@@ -2477,6 +2477,10 @@ test('password help hands deletion review to the recovery attempt without carryi
       authTask: task, cancelWebSignIn: task.discardPublicTask, resumeInvite: empty, setPasswordResetDraft: empty,
     } });
     form.render();
+    if (!Object.keys(params).length) {
+      assert.ok(form.links.some(({ href }) => href?.pathname === '/help' &&
+        href.params.topic === 'sign-in' && href.params.task === id));
+    }
     form.actions.get('Forgot your password?').onPress();
     assert.equal(form.calls[0][1].pathname, '/(auth)/forgot-password');
     assert.equal(items.size, 0);

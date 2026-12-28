@@ -261,7 +261,7 @@ function loadFamilyInviteRoute(modules, deadline = withRequestDeadline) {
 test('released Family links stop before reading a token and preserve clean sign-in and password recovery', () => {
   const replaced = [];
   const buttons = new Map();
-  const auth = { session: null, isRecoveringPassword: false };
+  const auth = { session: null, isRecoveringPassword: false, authTask: authFlow.createAuthTask() };
   const redirect = () => null;
   const { default: Route } = loadFamilyInviteRoute({
     '@mintea/core': {},
@@ -283,10 +283,14 @@ test('released Family links stop before reading a token and preserve clean sign-
   });
   assert.match(renderToStaticMarkup(createElement(Route)), /Family invitations are paused/);
   buttons.get('Sign in')();
+  assert.deepEqual(auth.authTask.peek(), { kind: 'email-family' });
   auth.session = { user: { id: 'reader' } };
   renderToStaticMarkup(createElement(Route));
   buttons.get('Open Family')();
-  assert.deepEqual(replaced, ['/(auth)/sign-in', { pathname: '/family', params: { task: 'people' } }]);
+  assert.deepEqual(replaced, [
+    { pathname: '/family', params: { task: 'people' } },
+    { pathname: '/family', params: { task: 'people' } },
+  ]);
   auth.isRecoveringPassword = true;
   assert.equal(Route().type().props.href, '/(auth)/reset-password');
 });
@@ -1881,6 +1885,8 @@ test('public sign-in Help offers only the action available for the current auth 
   let auth;
   let topic = 'sign-in';
   let from;
+  let task;
+  let resetHref;
   let canGoBack = true;
   let resume;
   let verificationTarget;
@@ -1889,7 +1895,7 @@ test('public sign-in Help offers only the action available for the current auth 
   const router = {
     canGoBack: () => canGoBack, back: () => navigation.push('back'), replace: (href) => navigation.push(href),
   };
-  const expo = { useRouter: () => router, useFocusEffect: empty, useLocalSearchParams: () => ({ topic, from }), Link: pass };
+  const expo = { useRouter: () => router, useFocusEffect: empty, useLocalSearchParams: () => ({ topic, from, task }), Link: pass };
   const { Guide } = loadRoute('components/Guide.tsx', {
     'expo-router': expo,
     'react-native': {
@@ -1913,7 +1919,10 @@ test('public sign-in Help offers only the action available for the current auth 
     ...billGuideComponents, './PublicResources': {
       ...recoveryResources, PublicSupportContact: empty,
       PublicResourceHeader: ({ onClose }) => { close = onClose; return null; },
-      PublicResourceLink: ({ href, label }) => createElement('a', { href: typeof href === 'string' ? href : href.pathname }, label),
+      PublicResourceLink: ({ href, label }) => {
+        if (label === 'Reset your password') resetHref = href;
+        return createElement('a', { href: typeof href === 'string' ? href : href.pathname }, label);
+      },
     },
   });
   const render = (kind = 'help') => renderToStaticMarkup(createElement(Guide, { kind }));
@@ -1921,6 +1930,19 @@ test('public sign-in Help offers only the action available for the current auth 
   assert.doesNotMatch(render(), /href="\/\(auth\)\/forgot-password"/);
   auth = { session: null, isLoading: false };
   assert.match(render(), /href="\/\(auth\)\/forgot-password">Reset your password/);
+  assert.equal(resetHref, '/(auth)/forgot-password');
+  auth.authTask = authFlow.createAuthTask(Date.now, '/security/delete-account', {
+    location: { pathname: '/security/delete-account', search: '' },
+    newId: () => '12345678-1234-4234-8234-123456789abc',
+    storage: () => ({ getItem: () => null, setItem: empty, removeItem: empty }),
+  });
+  task = auth.authTask.prepareWebSignIn();
+  render();
+  assert.deepEqual(resetHref, { pathname: '/(auth)/forgot-password', params: { task } });
+  task = 'unrelated';
+  render();
+  assert.equal(resetHref, '/(auth)/forgot-password');
+  task = undefined;
   for (const mfaStatus of ['checking', 'required', 'unavailable']) {
     auth = { session, isLoading: false, mfaStatus };
     const markup = render();

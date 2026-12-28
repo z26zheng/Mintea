@@ -45,6 +45,7 @@ import {
   nativeAuthReturnUrl,
   nativeAuthTaskDestination,
   normalizeInviteToken,
+  passwordRecoveryDestination,
   readAuthIntent,
   readAuthReturn,
   readAuthTaskIntent,
@@ -53,7 +54,7 @@ import {
   revokeCurrentDeviceSession,
   validateAuthEmail,
   webAuthTask,
-  type AccountPath,
+  type RecoveryDestination,
   type AuthFlow,
   type AuthIntent,
   type AuthTaskIntent,
@@ -368,8 +369,8 @@ function takeAuthTaskIntent(info: ReturnType<typeof readAuthReturn>) {
 function prepareAuthRedirect(flow: AuthFlow, invite: string | null, task: ReturnType<typeof createAuthTask>,
   { resetSessionId, webOAuthAttempt }: { resetSessionId?: string; webOAuthAttempt?: string } = {}) {
   const token = familyInvitationsOpen ? normalizeInviteToken(invite) : null;
-  const pending = token ? null : task.peekForExternalFlow();
-  const destination = flow === 'recovery' && typeof pending !== 'string' ? null : pending;
+  const pending = token ? null : task.peekForExternalFlow(Platform.OS === 'web' && typeof window !== 'undefined' ? window.location : undefined);
+  const destination = flow === 'recovery' ? passwordRecoveryDestination(pending) : pending;
   // Correlate the local continuation with its return. Supabase independently
   // authenticates the callback using its authorization code and PKCE verifier.
   const attempt = webOAuthAttempt ?? (resetSessionId ? SIGNED_IN_RESET_PREFIX : MAIL_ATTEMPT_PREFIX) + Crypto.randomUUID();
@@ -377,7 +378,8 @@ function prepareAuthRedirect(flow: AuthFlow, invite: string | null, task: Return
     ? { flow, attempt, invite: token, expiresAt: Date.now() + AUTH_INTENT_TTL_MS }
     : null;
   const taskIntent: AuthTaskIntent | null = destination
-    ? { flow, attempt, path: destination, expiresAt: Date.now() + (typeof destination === 'string' ? AUTH_INTENT_TTL_MS : WEB_TASK_TTL_MS) }
+    ? { flow, attempt, path: destination, expiresAt: Date.now() +
+      (typeof destination === 'string' || flow === 'recovery' ? AUTH_INTENT_TTL_MS : WEB_TASK_TTL_MS) }
     : null;
   const inviteRecord = intent && JSON.stringify(intent);
   const emailRecord = JSON.stringify({ flow, attempt, sessionId: resetSessionId, expiresAt: Date.now() + AUTH_INTENT_TTL_MS });
@@ -812,7 +814,7 @@ async function sessionForReturn(client: MinteaClient, info: ReturnType<typeof re
   return { session: data.session, emailRecord: raw };
 }
 
-function recoveryRecord(userId: string, sessionId: string, invite: string | null, destination: AccountPath | null) {
+function recoveryRecord(userId: string, sessionId: string, invite: string | null, destination: RecoveryDestination | null) {
   return JSON.stringify({ userId, sessionId, expiresAt: Date.now() + RECOVERY_INVITE_TTL_MS, invite, destination });
 }
 
@@ -896,7 +898,7 @@ async function inspectNativeLogin(next: Session | null) {
 }
 
 function rememberRecovery(client: MinteaClient, session: Session, invite: string | null,
-  destination: AccountPath | null, isCurrent: () => boolean) {
+  destination: RecoveryDestination | null, isCurrent: () => boolean) {
   return writeRecovery(async () => {
     if (!isCurrent()) return;
     const sessionId = await authSessionId(client, session);
@@ -1175,7 +1177,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     setLinkError(nextSession ? null : nativeAttempt ? `Could not finish ${provider} sign-in. Try again.` : authReturnFailureMessage(info.flow));
     if (info.flow === 'recovery' && nextSession) {
       setRecoveryScope(start.scope);
-      await rememberRecovery(client, nextSession, invite, restored && typeof path === 'string' ? path : null,
+      await rememberRecovery(client, nextSession, invite, restored ? passwordRecoveryDestination(path) : null,
         () => boundary.snapshot().scope === start.scope && boundary.snapshot().recovering);
     }
   }, [authTask, boundary, client]);
@@ -2676,7 +2678,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
             if (!isCurrent()) throw changed();
             if (Platform.OS === 'web') {
               clearWebOAuthAttempt();
-              authTask.discardPublicTask();
+              authTask.retireWebSignInForReset(window.location);
             } else nativeReturns.cancel();
             await writeAuthTaskIntent(taskIntent, isCurrent);
             if (!isCurrent()) throw changed();

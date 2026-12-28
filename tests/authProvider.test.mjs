@@ -4360,6 +4360,89 @@ test('a failed send-marker write leaves the accepted signup link usable', async 
   assert.equal(returned.render().authReturn?.outcome, 'success');
 });
 
+test('a replacement reset from deletion sign-in Help returns to the private review', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const deletion = '/security/delete-account';
+  const reader = knownSession('reader');
+  const familyScope = { familyInvitationsOpen: false };
+  const launch = authProvider(deletion, null, reader, { familyScope });
+  launch.render();
+  await tick();
+  const signIn = new URL(openTaskSignIn(launch), launch.browser.location.origin);
+  const id = signIn.searchParams.get('task');
+  launch.visit(`/help?topic=sign-in&task=${id}`);
+  launch.render().authTask.leaveWebSignIn(id, launch.browser.location);
+  assert.equal(launch.render().authTask.canUseDeletionRecoveryTask(id), true);
+  launch.visit(`/forgot-password?task=${id}`);
+  launch.render().authTask.leaveWebSignIn(id, launch.browser.location);
+  await launch.render().requestPasswordReset(reader.user.email);
+  assert.equal(launch.tabItems.has('mintea.web-sign-in-task'), false);
+
+  t.mock.timers.tick(flow.CONFIRMATION_RESEND_DELAY_MS);
+  await launch.render().requestPasswordReset(reader.user.email);
+  const link = new URL(launch.calls.at(-1)[1]);
+  link.searchParams.set('code', 'fixture-reset-code');
+  assert.equal(JSON.parse(launch.tabItems.get('mintea.auth-task')).path, deletion);
+
+  const returned = authProvider(link.pathname + link.search, null, reader, {
+    familyScope, sharedItems: launch.items, tabStored: launch.tabItems, readAssurance: async () => noSecondFactor,
+  });
+  returned.render();
+  await tick();
+  returned.render();
+  await tick();
+  assert.equal(returned.render().isRecoveringPassword, true);
+  await returned.render().updatePassword('Fictional recovered password');
+  assert.equal(returned.render().finishAuthTask(reader.user.id).path, deletion);
+  assert.equal(returned.render().finishAuthTask(reader.user.id).path, null);
+});
+
+test('Family People review continues through password recovery without an invitation on web, iOS or Android', async () => {
+  const reader = knownSession('reader');
+  const familyScope = { familyInvitationsOpen: false };
+  for (const platform of ['web', 'ios', 'android']) {
+    const web = platform === 'web';
+    const launch = authProvider('/family/accept', null, reader, {
+      platform, familyScope, resetVerifier: 'fixture-verifier/recovery', readAssurance: async () => noSecondFactor,
+    });
+    launch.render();
+    await tick();
+    const task = launch.render().authTask;
+    task.requestFamilyPeopleReview();
+    launch.visit('/family?task=people');
+    task.rememberGuarded('/family', web ? launch.browser.location : undefined);
+    if (web) {
+      openTaskSignIn(launch);
+      const review = task.peek();
+      task.discardPublicTask();
+      assert.equal(task.restore(review, null, task.getEpoch()), true);
+    }
+    launch.visit('/forgot-password');
+    await launch.render().requestPasswordReset(reader.user.email);
+    const link = new URL(launch.calls.at(-1)[1]);
+    link.searchParams.set('code', 'fixture-family-recovery');
+    const storage = web ? launch.tabItems : launch.items;
+    const saved = JSON.parse(storage.get('mintea.auth-task'));
+    assert.deepEqual(saved.path, { kind: 'email-family' });
+    assert.equal(storage.has('mintea.auth-intent'), false);
+
+    const returned = web ? authProvider(link.pathname + link.search, null, reader, {
+      familyScope, sharedItems: launch.items, tabStored: launch.tabItems, readAssurance: async () => noSecondFactor,
+    }) : launch;
+    if (web) returned.render();
+    else returned.link(link.href);
+    await tick();
+    returned.render();
+    await tick();
+    assert.equal(returned.render().isRecoveringPassword, true, platform);
+    await returned.render().updatePassword('Fictional recovered password');
+    const completion = returned.render().finishAuthTask(reader.user.id);
+    assert.deepEqual(flow.signedInDestination(null, completion.path, web),
+      { pathname: '/family', params: { task: 'people' } });
+    assert.equal(returned.render().finishAuthTask(reader.user.id).path, null);
+  }
+});
+
 test('a rejected repeat reset preserves the earlier task on its requesting browser or app', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   for (const platform of ['web', 'ios', 'android']) {
