@@ -67,3 +67,14 @@ test('reviewers can find the actual Free plan, statement import and deletion pat
   assert.throws(() => change(apple, 'Keywords', () => 'é'.repeat(51)), /102 of 100 bytes/);
   assert.throws(() => change(play, 'Short description', () => '🪴'.repeat(81)), /81 of 80 characters/);
 });
+
+test('Play worksheets distinguish existing connection management from paused bank setup', () => {
+  const access = listing(play).replace(/\s+/g, ' ');
+  const financialFeatures = listing('play-financial-features.md').replace(/^> /gm, '').replace(/\s+/g, ' ');
+
+  assert.match(access, /checking the outcome of an earlier connection attempt/);
+  assert.match(access, /New live bank setup, repair and attaching a previously authorized connection are paused/);
+  assert.match(access, /check or forget saved access.*New SimpleFIN setup, previews and imports are paused/);
+  assert.match(financialFeatures, /earlier connection attempt.*New live bank setup, repair and attaching a previously authorized connection are paused/);
+  assert.doesNotMatch(financialFeatures, /saved authorization recovery/i);
+});

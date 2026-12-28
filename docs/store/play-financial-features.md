@@ -8,7 +8,7 @@ before submission.
 
 | Play Console choice | Draft answer for Mintea |
 | --- | --- |
-| **Other** | Select. Describe manual accounts, budgeting, spend and bill tracking, self-service cancellation guides, cash-flow comparisons, recorded investment activity, and savings goal tracking. Free file import accepts supported CSV, OFX, QFX and CAMT.053 files, plus QuickBooks Web Connect (.qbo) bank and credit card statements. Disclose any existing read-only Plaid access and eligible saved authorization recovery available on the distributed track. |
+| **Other** | Select. Describe manual accounts, budgeting, spend and bill tracking, self-service cancellation guides, cash-flow comparisons, recorded investment activity, and savings goal tracking. Free file import accepts supported CSV, OFX, QFX and CAMT.053 files, plus QuickBooks Web Connect (.qbo) bank and credit card statements. Disclose any existing read-only Plaid access and the ability to check the outcome of an earlier connection attempt on the distributed track. |
 | **Credit monitoring and reporting** | Use this declaration for the manual credit-score history, official report links and editable review dates, subject to Play's current category wording. Users supply scores from their lender or bureau. Official report requests and identity verification happen at the external destination, which users can open from signed-out Help. Mintea supplies no live bureau pulls, scores, credit monitoring or score-change alerts in the proposed production configuration. |
 | **Stock trading and portfolio management** | Confirm whether Play includes tracking-only portfolios in this combined choice. Mintea records holdings and sales and displays portfolio performance. Describe that scope in **Other** either way. The app has no trade placement, brokerage service, custody, or discretionary management. |
 | **Banking** | Classify any read-only activity available from existing eligible Plaid connections under **Other**. If Play directs the listing to use **Banking** for that access, provide the same service and provider details. |
@@ -24,9 +24,11 @@ before submission.
 > bills and savings, follow cancellation guides, and compare quotes they enter.
 > Mintea saves credit scores and report review dates that users enter. A public
 > link takes users to AnnualCreditReport.com to request reports directly.
-> Existing eligible Plaid access is read-only. New public bank enrollment,
-> subscription purchases, staffed bill requests, bureau pulls and automated
-> transfers are disabled for this submission.
+> Existing eligible Plaid access is read-only. Users can check the outcome of
+> an earlier connection attempt. New live bank setup, repair and attaching a
+> previously authorized connection are paused. Subscription purchases, staffed
+> bill requests, bureau pulls and automated transfers are disabled for this
+> submission.
 
 For a later track that exposes SimpleFIN, disclose the read-only preview of
 posted transactions and the provider relationship. Review who can authorize a

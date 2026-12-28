@@ -69,9 +69,12 @@ manual setup, statement preview, budgets and exports with that account. Label
 the separate, expendable Mintea account for permanent deletion testing.
 
 Use a separately labeled fictional fixture if review covers existing read-only
-Plaid history or an eligible saved authorization. Verify that new public Plaid
-enrollment, Connect purchases, SimpleFIN, staffed bill requests, in-app bureau
-access and automated transfers are disabled for this Free submission.
+Plaid history or checking the outcome of an earlier connection attempt. New
+live bank setup, repair and attaching a previously authorized connection are
+paused. In Import, an existing SimpleFIN user can check or forget saved access.
+New SimpleFIN setup, previews and imports are paused. Verify that Connect
+purchases, staffed bill requests, in-app bureau access and automated transfers
+are disabled for this Free submission.
 
 The release notes field allows up to 500 Unicode characters per language.
 [App access](https://support.google.com/googleplay/android-developer/answer/9859455?hl=en) · [Release notes](https://support.google.com/googleplay/android-developer/answer/9859348?hl=en)

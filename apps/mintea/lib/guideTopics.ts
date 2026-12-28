@@ -338,7 +338,7 @@ const help: readonly GuideTopic[] = [
       'Open Alerts → Preferences to review Connection health, Budget updates, Family membership and Weekly review reminder. New optional email signups and delivery are paused. All four start off. You can turn off one topic or choose Turn off optional alert emails. Your in-app choices stay the same.',
       'Use Quiet hours to pause delivery of those four optional emails and matching phone notifications you’ve enabled. Saving records your household’s current time zone and uses it for your personal schedule when you travel. Your topic choices still apply, and you can check your Alerts inbox anytime. Requested messages, account security emails and Family access notices can still arrive during Quiet hours.',
       'Where email delivery is available, these topics share a limit of one email in any 24 hours and three in any seven days. Weekly review reminders can start on Monday at 9 AM in your household’s time zone. Importing purchases won’t email you about each transaction.',
-      'Use the link in a new optional alert email or choose Unsubscribe in your inbox. You can do this without signing in for at least 60 days from when the email was sent to your current address. This stops topics that have stayed on since the email. To check a later choice, open Alerts → Preferences.',
+      'Use the link in a past optional alert email or choose Unsubscribe in your inbox. Eligible links work without signing in for at least 60 days after the email was sent to your current address. This stops topics that have stayed on since the email. Some older links were already removed. If the link is unavailable or you want to change a later choice, open Alerts → Preferences. If you can’t sign in, use Account support on this page.',
       'You can still receive messages you request, account security emails and Family access notices. Alerts always shows when your Family role changes or a new member gains access to accounts you share. If you don’t recognize a change, review Family → People and contact support.',
     ], command: 'alert-preferences',
   },
@@ -348,7 +348,7 @@ const help: readonly GuideTopic[] = [
     paragraphs: [
       'Open Settings → Access → Sign-in email. If Change sign-in email is available, enter the new address and choose Send confirmation emails. Confirm the request in both inboxes. Until both are confirmed, continue signing in with the current address.',
       'Choose Check email status to see whether a change is pending. Sending another request replaces the previous one. If you use Google or Apple, manage your sign-in address with that provider.',
-      'Your Family can see your confirmed email in People. Ask for outstanding invitations to be resent to the new address. If you only want to use a different Mintea account, choose Switch account in Profile.',
+      'Your Family can see your confirmed email in People. New Family invitations and joining are paused, including with older links. If you only want to use a different Mintea account, choose Switch account in Profile.',
     ], command: 'email',
   },
   {

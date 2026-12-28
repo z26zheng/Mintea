@@ -560,7 +560,9 @@ test('access and correction guides describe the limits of a local change', () =>
   assert.match(help('find-amount'), /split purchase.*amount of each matching part.*total on your statement/);
   assert.match(help('wrong-charge'), /contact the issuer.*cannot reverse a charge or open a dispute/);
   assert.match(help('bank-restore'), /Review bank amount.*Review bank date.*restore one field.*future bank updates/);
-  assert.match(help('sign-in-email'), /Settings → Access → Sign-in email.*both inboxes.*Family.*invitations/);
+  assert.match(help('sign-in-email'), /Settings → Access → Sign-in email.*both inboxes.*confirmed email in People/);
+  assert.match(help('sign-in-email'), /New Family invitations and joining are paused.*older links/);
+  assert.doesNotMatch(help('sign-in-email'), /resend|resent/i);
   assert.match(guideTopic('privacy', 'storage').paragraphs.join(' '), /current inbox and your proposed address/);
   assert.match(guideTopic('privacy', 'providers').paragraphs.join(' '), /latest date, amount and currency.*separately from your edits/);
   assert.match(help('authenticator'), /Keep that session open.*Two-factor sign-in.*password reset cannot replace/);
@@ -608,8 +610,10 @@ test('email opt-out searches open the same reviewable preferences on web and mob
   }
   const copy = topic.paragraphs.join(' ');
   assert.match(copy, /All four start off.*one email in any 24 hours.*three in any seven days.*Monday at 9 AM/);
-  assert.match(copy, /Unsubscribe in your inbox.*without signing in for at least 60 days.*current address/);
-  assert.match(copy, /stops topics that have stayed on since the email.*later choice, open Alerts → Preferences/);
+  assert.match(copy, /past optional alert email.*Unsubscribe in your inbox/);
+  assert.match(copy, /Eligible links work without signing in for at least 60 days.*current address/);
+  assert.match(copy, /stops topics that have stayed on since the email.*older links were already removed/);
+  assert.match(copy, /link is unavailable.*later choice, open Alerts → Preferences.*can’t sign in, use Account support/);
   assert.match(copy, /account security emails and Family access notices/);
   assert.equal(guideResults('privacy', 'alert emails')[0]?.id, 'alerts');
   assert.match(guideTopic('privacy', 'alerts').paragraphs.join(' '),
