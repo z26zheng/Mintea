@@ -5,6 +5,10 @@ Choose a new output path outside the checkout. The 19 previews cover all ten
 Auth templates, including separate previews for the two address-change inboxes,
 two Family access notices and six product examples.
 Switch between desktop and phone widths or expand a plain text version.
+In **Compare a week of email**, try the same nine events with optional mail
+off, weekly review only and all four topics. The example includes a requested
+reset link and an essential access notice in every view. Compare which
+alerts wait for quiet hours or stay in the app when a limit is reached.
 Expand **Financial notices** to review proposed timing, recipient, sender
 and copy for 50 events across six services. These are drafts pending
 [delivery verification](FINANCIAL_NOTICES.md). The sample links are inert.
@@ -34,6 +38,24 @@ previous inbox. Accepting an invitation led to instructions for a fresh
 password reset and rejected reuse of the invitation. These runs used
 fictional recipients. Verify hosted domain authentication, inbox placement,
 real provider callbacks and signed-device behavior separately.
+
+### Check the sending domain
+
+Run `node scripts/check-email-dns.mjs` to compare the public DNS records
+for the [production host](../scripts/production-identity.json) with the
+reviewed ImprovMX routes, SPF policies, Resend aliases, return paths, DKIM
+key format and DMARC policy. This is a read-only check. It sends no email,
+requires no account or token and prints no DNS values beyond a recognized
+policy mode.
+
+An exit code of 1 means review the reported items. A resolver outage is
+different from a missing record. Compare changes with the current provider
+instructions, including after a key rotation. The check recognizes a simple
+DMARC policy. Inspect policies with extra tags manually. A `none` policy
+requests monitoring without asking receiving servers to quarantine or
+reject failing mail. Verify ownership and the actual signing key with the
+provider. Inspect authentication results in received messages to verify
+alignment, signed unsubscribe headers and inbox delivery.
 
 ### Production configuration
 

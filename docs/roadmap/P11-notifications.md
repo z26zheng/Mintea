@@ -22,7 +22,8 @@ physical-device push verification remain open. No schedule is active here.
 The December 27 audit found six Auth templates, one welcome message, one
 general alert and one weekly reminder. The previous dispatcher deduplicated
 each event but could process 25 different emails for one person in a batch.
-The [19 previews](../AUTH_EMAIL.md) include ten Auth templates, both
+The [19 previews](../AUTH_EMAIL.md) include a sample week with three
+delivery choices, ten Auth templates, both
 address-change inboxes, two access notices and six product examples.
 Two dispatchers running against the same 25-alert queue produced one
 request to a simulated provider. A second member had a separate allowance.
@@ -179,12 +180,13 @@ differ, show that the topics have different schedules until the reader
 chooses a common one or turns them off. A stale edit must reload the
 saved times. A missing reply should trigger a read before a retry.
 
-[Local delivery tests](../../tests/alertQuietHoursLocal.test.mjs) exercise
+[Local delivery tests](../../tests/alertQuietHoursLocal.test.mjs) cover
 both sides of midnight, unchanged consent, another household member,
-simultaneous edits and a time zone change. Verify overnight deferral
-again in controlled inboxes and on signed phones before enabling delivery.
-Check that a read, dismissal or unsubscribe during quiet hours prevents
-a later email. A quiet period alone costs no send attempt.
+simultaneous edits and a time zone change. In the overnight test one
+essential role change reached the simulated provider. Reading an alert,
+dismissing another and switching a topic off and back on all prevented
+older emails. The next eligible alert retained its allowance. Repeat in
+controlled inboxes and on signed phones before enabling delivery.
 
 ### How to sign off
 

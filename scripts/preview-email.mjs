@@ -46,6 +46,45 @@ const proposedSenders = {
   credit_provider: 'Licensed credit provider', service_desk: 'Authorized support team',
 };
 
+// A fixed example, never the source of delivery decisions. Each plan uses
+// the same week. The two account messages stay visible in every view.
+function exampleWeek() {
+  const profiles = [
+    ['off', 'Optional off', 0],
+    ['weekly', 'Weekly only', 1],
+    ['all', 'All four topics', 3],
+  ];
+  const events = [
+    ['Mon · 9 AM', 'Weekly review', 'weekly', 'Review reminder'],
+    ['Mon · 4 PM', 'Budget warning', 'limit', 'Already sent a reminder within 24 hours'],
+    ['Tue · 8 AM', '40 purchases imported', 'app', 'Purchases stay in the app'],
+    ['Wed · 10:30 PM', 'A bank needs attention', 'wait', 'Quiet hours until 7 AM'],
+    ['Wed · 10:45 PM', 'You request a password reset', 'account', 'Reset link'],
+    ['Thu · 7:15 AM', 'The bank still needs attention', 'alert', 'Connection alert'],
+    ['Fri · 10 AM', 'A new budget warning', 'alert', 'Budget alert'],
+    ['Sat · 3 PM', 'A Family member leaves', 'limit', 'Already sent three alerts within seven days'],
+    ['Sun · 6 PM', 'Your Family role changes', 'account', 'Essential access notice'],
+  ];
+  const controls = profiles.map(([key, label, count], i) =>
+    `<label><input type="radio" name="cadence" value="${key}"${i ? '' : ' checked'} aria-label="${label}, ${count + 2} emails in this example"> ${label}</label>`).join('\n');
+  const examples = profiles.map(([key, , count]) => {
+    const items = events.map(([time, label, type, explanation]) => {
+      const selected = type === 'account' || type === 'app' || key === 'all' || (key === 'weekly' && type === 'weekly');
+      const mail = selected && ['account', 'weekly', 'alert'].includes(type);
+      return `<li class="${mail ? 'sent' : 'skipped'}"><span>${time}</span><strong>${label}</strong>
+        <span>${mail ? 'Email' : 'No email'} · ${selected ? explanation : 'Topic off'}</span></li>`;
+    }).join('\n');
+    return `<section class="week ${key}"><h3>${count + 2} emails this week</h3>
+      <p>${count} optional · 1 reset link · 1 Family access notice</p><ol>${items}</ol></section>`;
+  }).join('\n');
+  return `<details id="cadence"><summary>Compare a week of email</summary>
+    <p>Try three settings for the same fictional week. Quiet hours run from 10 PM to 7 AM. This example starts with no alerts in the previous seven days.</p>
+    <fieldset><legend>Optional alert emails</legend>${controls}</fieldset>
+    ${examples}
+    <p>Mintea checks the previous 24 hours and seven days before each optional email. There’s no catch-up batch.</p>
+  </details>`;
+}
+
 // Show proposed copy without resembling an approved seller receipt. The
 // offline policy is the same inventory used by the delivery evidence check.
 function financialReview() {
@@ -149,12 +188,25 @@ export async function renderEmailGallery() {
   a:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid #006342; outline-offset: 3px; }
   nav { display: flex; flex-wrap: wrap; gap: .4rem 1rem; margin: 1rem 0; }
   .policy { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap: .75rem; }
-  .policy p, #financial, .notices li { padding: 1rem; background: #fff; border: 1px solid #dfe6e2; border-radius: .75rem; }
+  .policy p, #financial, #cadence, .notices li { padding: 1rem; background: #fff; border: 1px solid #dfe6e2; border-radius: .75rem; }
   .policy p { margin: 0; }
   .policy strong, .notices strong { display: block; color: #006342; margin-bottom: .25rem; }
   #financial { margin: .75rem 0 1.5rem; }
-  #financial summary { font-weight: 650; }
-  #financial[open] > summary, .channel[open] summary { margin-bottom: .75rem; }
+  #cadence { margin-top: .75rem; }
+  #financial summary, #cadence summary { font-weight: 650; }
+  details[open] > summary { margin-bottom: .75rem; }
+  #cadence fieldset { border: 0; padding: 0; width: 100%; margin-bottom: .5rem; min-width: 0; }
+  #cadence legend { font-weight: 600; padding: 0; }
+  #cadence label { display: inline-flex; gap: .35rem; align-items: center; min-height: 2.75rem; cursor: pointer; }
+  #cadence input { accent-color: #006342; margin: 0; }
+  .week { display: none; }
+  #cadence:has([value=off]:checked) .off, #cadence:has([value=weekly]:checked) .weekly, #cadence:has([value=all]:checked) .all { display: block; }
+  .week h3 { color: #006342; font-size: 1.5rem; }
+  .week ol { margin: 1rem 0; padding: 0; list-style: none; }
+  .week li { display: grid; grid-template-columns: 10rem 1fr 1.2fr; gap: .6rem; border-top: 1px solid #dfe6e2; padding: .75rem 0; }
+  .week li span { color: #495851; }
+  .week li.sent span:last-child { font-weight: 650; color: #006342; }
+  @media (max-width: 720px) { .week li { grid-template-columns: 1fr; gap: .1rem; } }
   .channel { border-top: 1px solid #dfe6e2; padding-top: .75rem; }
   .notices { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,22rem),1fr)); gap: .75rem; list-style: none; padding: 0; }
   .notices li { background: #f5f7f6; overflow-wrap: anywhere; }
@@ -187,6 +239,7 @@ export async function renderEmailGallery() {
     <p><strong>Only if you opt in</strong>Four optional topics share a limit of one email in 24 hours and three in seven days. Weekly review can start Monday at 9 AM in your household’s time zone.</p>
     <p><strong>In the app</strong>Everyday purchases, imports and balance changes stay out of your inbox. The welcome example is for design review. Standalone welcome mail is off for launch.</p>
   </section>
+  ${exampleWeek()}
   ${financialReview()}
   <nav aria-label="Email previews">${navigation}</nav>
   <fieldset>

@@ -33,6 +33,35 @@ test('the offline gallery includes every message and disables email actions', as
   }
 });
 
+test('the same offline week separates account mail, quiet hours and both optional limits', async () => {
+  const html = await renderEmailGallery();
+  const example = html.match(/<details id="cadence">([\s\S]*?)<\/details>/)?.[1];
+  assert.match(example, /name="cadence" value="off" checked/);
+  assert.match(example, /10 PM to 7 AM/);
+  assert.doesNotMatch(example, /<(?:script|form|iframe|img)\b|https?:/i);
+  const expected = new Map([
+    ['off', ['Reset link', 'Essential access notice']],
+    ['weekly', ['Review reminder', 'Reset link', 'Essential access notice']],
+    ['all', ['Review reminder', 'Reset link', 'Connection alert', 'Budget alert', 'Essential access notice']],
+  ]);
+  const panels = Array.from(example.matchAll(/<section class="week (\w+)">([\s\S]*?)<\/section>/g));
+  assert.equal(panels.length, expected.size);
+  for (const [, key, panel] of panels) {
+    const sent = [...panel.matchAll(/<span>Email · ([^<]+)<\/span>/g)].map(([, label]) => label);
+    assert.deepEqual(sent, expected.get(key));
+    assert.ok(panel.includes(sent.length + ' emails this week'));
+    assert.ok(panel.includes((sent.length - 2) + ' optional'));
+    assert.match(panel, /40 purchases imported[\s\S]*?No email · Purchases stay in the app/);
+    if (key === 'all') {
+      assert.match(panel, /No email · Already sent a reminder within 24 hours/);
+      assert.match(panel, /No email · Quiet hours[\s\S]*?Thu · 7:15 AM[\s\S]*?Email · Connection alert/);
+      assert.match(panel, /No email · Already sent three alerts within seven days/);
+    }
+    expected.delete(key);
+  }
+  assert.equal(expected.size, 0);
+});
+
 test('the offline financial review covers every proposed event without sending or duplicating seller mail', async () => {
   const html = await renderEmailGallery();
   assert.match(html, /Only if you opt in.*one email in 24 hours and three in seven days/);
