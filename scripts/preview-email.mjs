@@ -140,7 +140,9 @@ function framePreview(source) {
   };
 }
 
-export async function renderEmailGallery() {
+// Use the same fictional messages for browser layout checks and the
+// gallery. Only the gallery strips the destinations from all its links.
+export async function sampleEmailMessages() {
   const patch = await authEmailTemplatePatch(fixtureOrigin);
   const messages = authMessages.map(([name, label]) => ({
     label,
@@ -158,6 +160,11 @@ export async function renderEmailGallery() {
     { label: 'Weekly review', ...weeklyReviewEmail(fixtureOrigin) },
   );
 
+  return messages;
+}
+
+export async function renderEmailGallery() {
+  const messages = await sampleEmailMessages();
   const navigation = messages.map(({ label }, index) => `<a href="#email-${index + 1}">${escapeHtml(label)}</a>`).join('\n');
   const previews = messages.map(({ label, subject, html, text }, index) => {
     const frame = framePreview(html);

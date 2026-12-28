@@ -49,7 +49,13 @@ test('product mail has fixed notification previews and equivalent actions and co
       assert.doesNotMatch(email.text.slice(0, 160), /family|budget|connection/i);
       assert.doesNotMatch(email.html.slice(0, email.html.indexOf('</h1>')), /family changed|budget|connections/i);
     }
-    if (path !== '/') assert.match(email.text, /Unsubscribe option stops all alert emails enabled/);
+    if (path !== '/') {
+      assert.match(email.text, /Use Unsubscribe in this inbox within 45 days if this is still your sign-in address/);
+      assert.match(email.text, /stops topics that have stayed on since we sent this email/);
+      assert.match(email.text, /To stop all optional alerts by email, open Preferences\. Security notices continue\./);
+    } else {
+      assert.doesNotMatch(email.text, /Unsubscribe/);
+    }
     if (path === '/family') assert.match(email.text, /Membership in your Family changed/);
     assert.deepEqual(find('title').map(text), [title]);
     assert.deepEqual(find('h1').map(text), [title]);

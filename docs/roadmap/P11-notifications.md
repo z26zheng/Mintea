@@ -133,9 +133,11 @@ Reconcile any ambiguous handoff before changing these settings.
 The optional alert headers use [RFC 8058](https://www.rfc-editor.org/rfc/rfc8058).
 A POST to `/functions/v1/notification-email-feedback/unsubscribe` must carry
 the original opaque query token and the one-click marker. Configure gateway
-and proxy logs to exclude query strings. The 45-day link stops the recipient's
-alert subscriptions active when issued and preserves later opt-ins. Replays
-cannot undo a subsequent choice. GET and OPTIONS never change consent.
+and proxy logs to exclude query strings. The link works for 45 days while
+the receiving address is the current sign-in address. It stops topics that have stayed
+on since issuance. Replays cannot undo a subsequent choice. GET and
+OPTIONS never change consent. A generic response to an expired or used
+link keeps the account private. Verify current choices in Preferences.
 The worker stores only a digest of the token. After 45 days, remove the token digest,
 consent snapshot and message fingerprint. Retain the provider reference
 and destination binding to match complaints while the sent delivery exists

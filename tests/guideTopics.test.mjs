@@ -346,6 +346,10 @@ test('sign-in recovery guidance names both Google recovery controls and keeps th
     assert.match(copy, /If you enabled two-factor sign-in, use an enrolled authenticator/);
   }
   assert.match(help, /If sign-in fails while opening the iOS or Android app, choose Home when it appears to return to Welcome/);
+  for (const query of ['expired signup link', 'already used confirmation link', 'password reset link in mail app']) {
+    assert.equal(guideResults('help', query)[0], signIn, query);
+  }
+  assert.match(help, /Resend confirmation on the sign-in screen.*link expired, was already used, or failed after opening inside your mail app.*fresh confirmation or password reset.*newest link in the browser or Mintea app where you made the request/);
   assert.match(guideTopic('help', 'session').paragraphs.join(' '), /When you see Choose a Google account, use it to select the other account/);
 });
 
@@ -600,7 +604,9 @@ test('email opt-out searches open the same reviewable preferences on web and mob
   }
   const copy = topic.paragraphs.join(' ');
   assert.match(copy, /All four start off.*one email in any 24 hours.*three in any seven days.*Monday at 9 AM/);
-  assert.match(copy, /turned on later stay on.*account security emails and Family access notices/);
+  assert.match(copy, /Unsubscribe, use it within 45 days on a message sent to your current sign-in address/);
+  assert.match(copy, /stops only topics that have stayed on since we sent that message.*Alerts → Preferences to check what’s on or turn off all optional alert emails/);
+  assert.match(copy, /account security emails and Family access notices/);
   assert.equal(guideResults('privacy', 'alert emails')[0]?.id, 'alerts');
   assert.match(guideTopic('privacy', 'alerts').paragraphs.join(' '), /Resend.*delivery reference.*permanent bounce.*45 days.*90 days/);
   assert.match(guideTopic('privacy', 'delete').paragraphs.join(' '), /Check a recent deletion.*same browser tab or app.*seven days/);

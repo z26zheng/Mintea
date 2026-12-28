@@ -320,12 +320,12 @@ const help: readonly GuideTopic[] = [
   },
   {
     id: 'sign-in', group: 'Sign-in and access', title: 'How do I get back into my account?',
-    aliases: 'login forgot password reset locked out confirmation email recovery link verify 2fa mfa two factor code',
+    aliases: 'login forgot password reset locked out signup confirmation email recovery link verify 2fa mfa two factor code',
     paragraphs: [
       'If you use a Mintea password, choose Forgot your password? on the sign-in screen. To change your Mintea password while signed in, open Settings → Access → Password and sign-in and choose Email me a reset link. Stay signed in and open the newest link in the browser or on the device that requested it.',
       'If you used Google or Apple, choose Continue with Google or Sign in with Apple when available, then select the same account you used before. If sign-in fails while opening the iOS or Android app, choose Home when it appears to return to Welcome.',
       'If Continue with Google is unavailable, choose Previously used Google? on the web or Used Google on the web? in the iOS or Android app. Enter the verified email address you used with Google and choose Send reset link. Open the newest link in the browser or on the device that requested it to set a Mintea password for your existing account.',
-      'If your confirmation email never arrived, choose Resend confirmation on the sign-in screen. Open the newest link in the browser or on the device that requested it. Check spam if the email is missing.',
+      'If your confirmation email never arrived, check spam or choose Resend confirmation on the sign-in screen. If a link expired, was already used, or failed after opening inside your mail app, request a fresh confirmation or password reset. Open the newest link in the browser or Mintea app where you made the request.',
       'If Mintea can’t send account email, try the sign-in method you used before. If you still need help, use the Account support address when shown. Never share passwords, verification codes or sign-in links.',
       'If you enabled two-factor sign-in, use an enrolled authenticator. A password reset still requires that second step.',
     ],
@@ -345,7 +345,7 @@ const help: readonly GuideTopic[] = [
       'Open Alerts → Preferences. Under Optional alert emails, choose Connection health, Budget updates, Family membership or Weekly review reminder. All four start off. You can turn off one topic or choose Turn off optional alert emails. Your in-app choices stay the same.',
       'Use Quiet hours to pause delivery of those four optional emails and matching phone notifications you’ve enabled. Saving records your household’s current time zone and uses it for your personal schedule when you travel. Your topic choices still apply, and you can check your Alerts inbox anytime. Requested messages, account security emails and Family access notices can still arrive during Quiet hours.',
       'Where email delivery is available, these topics share a limit of one email in any 24 hours and three in any seven days. Weekly review reminders can start on Monday at 9 AM in your household’s time zone. Importing purchases won’t email you about each transaction.',
-      'If your inbox offers Unsubscribe, using it on an alert stops the optional topics you had on when that message was sent. Choices you turned on later stay on. Use Preferences to see the latest settings.',
+      'If your inbox offers Unsubscribe, use it within 45 days on a message sent to your current sign-in address. It stops only topics that have stayed on since we sent that message. Use Alerts → Preferences to check what’s on or turn off all optional alert emails.',
       'You can still receive messages you request, account security emails and Family access notices. Alerts always shows when your Family role changes or a new member gains access to accounts you share. If you don’t recognize a change, review Family → People and contact support.',
     ], command: 'alert-preferences',
   },

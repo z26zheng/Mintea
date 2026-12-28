@@ -23,10 +23,23 @@ for the delivery schedule, limits and required financial notices.
 
 ### Local rehearsal
 
-The December 27 candidate rendered all 19 examples in WebKit. The 133
-layout checks included 280-pixel inboxes with doubled text and embedded
-stylesheets removed. All 27 message links were reachable in keyboard
-order. Check actual mail clients separately.
+The December 28 UTC candidate rendered all 19 examples in WebKit. The
+133 layout checks included 280-pixel inboxes with doubled text and
+embedded stylesheets removed. All 27 message links were reachable
+in keyboard order. The same week showed two messages with optional
+topics off, three with the weekly review and five with all four topics.
+
+Use an installed Playwright Core and its WebKit browser to repeat the
+[offline layout checks](../tests/emailPreviewBrowser.test.mjs). Set
+`MINTEA_EMAIL_PLAYWRIGHT_CORE` to the package directory if it is outside
+the checkout. Set `MINTEA_EMAIL_WEBKIT` to the Playwright WebKit executable
+if it is outside the default browser location.
+
+```sh
+MINTEA_EMAIL_WEBKIT_QA=1 node --experimental-strip-types --test tests/emailPreviewBrowser.test.mjs
+```
+
+These checks run without network access. Check actual mail clients separately.
 
 Run the [local mail rehearsal](../scripts/test-local-auth-email.mjs) with
 Node 22, Python 3, PostgreSQL 17 and PostgREST 16. Follow the [local database
@@ -86,8 +99,9 @@ different from a missing record. Compare changes with the current provider
 instructions, including after a key rotation. The check recognizes a simple
 DMARC policy. Inspect policies with extra tags manually. A `none` policy
 lets receivers evaluate alignment without requesting quarantine or rejection.
-Verify ownership and the actual signing key with the provider. Inspect authentication results in received messages to verify
-alignment, signed unsubscribe headers and inbox delivery.
+Verify ownership and the actual signing key with the provider. Inspect
+authentication results in received messages to verify alignment, signed
+unsubscribe headers and inbox delivery.
 
 ### Production configuration
 
@@ -120,6 +134,27 @@ Requests reject redirects and have a 10-second deadline and bounded replies.
 The command prints only comparison results and fixed errors. SMTP credential
 validity, DNS, provider tracking, email links, and inbox delivery require the
 separate rehearsal below.
+
+### Signed-out support and inbox delivery
+
+Before sending customer mail or opening Free signup, verify the site
+even if neither mobile app is ready. Every security notice links to
+`/help`. The personal site may omit public contact details. Use the
+[approved publisher, support address and public settings](STORE_SUBMISSION.md#public-urls)
+for this check against the exact deployed web and backend revision.
+
+```sh
+node scripts/check-client-export.mjs store-site --revision "$APPROVED_BACKEND_REVISION"
+```
+
+Follow the link in a security notice while signed out. Check **Account
+support**, the correct publisher and the private email link on phone and
+desktop, including with JavaScript off. Verify that a controlled support
+request reaches the assigned responder and that the reply arrives. Keep
+account details out of public issues. If a mail app previews sign-in
+links, check that a preview cannot complete the action or leave a person
+without a working way to request another link. Exercise the newest link
+in the browser or app that initiated the request.
 
 Before opening public signup, complete a controlled delivery rehearsal with
 an external test mailbox outside the Supabase project team. Verify the

@@ -25,7 +25,8 @@ type BrandedEmailInput = {
 
 const preferencesLabel = 'Manage email preferences';
 const preferencesInstruction = 'Use the account that received this email.';
-export const alertEmailReason = 'You turned on these alerts. Your inbox’s Unsubscribe option stops all alert emails enabled when we sent this message. Account and security notices continue.';
+export const alertEmailReason = 'You chose these alerts. Use Unsubscribe in this inbox within 45 days if this is still your sign-in address. '
+  + 'It stops topics that have stayed on since we sent this email. To stop all optional alerts by email, open Preferences. Security notices continue.';
 
 /** Produces inbox-safe table markup with inline styles and a plaintext peer. */
 export function brandedEmail(input: BrandedEmailInput): {
