@@ -563,7 +563,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
         ) : showAccountActions && failedHomeLink === 'account-invite' ? (
           <div className="mt-shell mt-link-notice" role="alert">
             <p><strong>Set up a Mintea password.</strong>{signedIn
-              ? ' You’re signed in on this browser. In a private browser window, open Mintea and choose Sign in, then Forgot password. Enter the email that received the invitation and open the reset link in that same window.'
+              ? ' You’re signed in on this browser. In a private browser window, open Mintea and choose Sign in, then Forgot password. Enter the email that received the invitation. Open the newest reset link in that same private window. If your mail app opens a regular window, close it before confirming and open the link in the private window instead.'
               : ' Open Forgot password and enter the email that received the invitation. Request a reset link, then open it in this browser to choose a password.'}</p>
             <p>If the invitation has expired, ask the sender for a new invitation.</p>
             {signedIn ? <LandingLink href="/dashboard">Continue to your account</LandingLink>

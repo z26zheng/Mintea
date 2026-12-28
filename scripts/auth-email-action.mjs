@@ -41,7 +41,8 @@ export function readAuthAction(fragment, endpoint, sites) {
           (type === 'signup' && !attempt.startsWith('mail.'))) return null;
       }
     }
-    return { type, url: endpoint + '?' + new URLSearchParams({ token, type, redirect_to: target }) };
+    return { type, native: target.startsWith('mintea://'),
+      url: endpoint + '?' + new URLSearchParams({ token, type, redirect_to: target }) };
   } catch {
     return null;
   }
@@ -49,10 +50,14 @@ export function readAuthAction(fragment, endpoint, sites) {
 
 function confirmationPage(parse, page, endpoint, sites) {
   const choices = {
-    signup: ['Confirm your email', 'Continue to finish setting up Mintea. Use the browser or device where you signed up.', 'Confirm email'],
-    recovery: ['Reset your password', 'Continue on the device where you requested the reset. You’ll choose a new password in Mintea.', 'Continue to reset'],
+    signup: ['Confirm your email', 'Open this email link in the same browser profile or private window you used to sign up. Once you’re there, confirm your email to finish.', 'Confirm email'],
+    recovery: ['Reset your password', 'Open this email link in the same browser profile or private window where you requested the reset. Then continue to choose a new password.', 'Continue to reset'],
     email_change: ['Confirm your email change', 'Confirm the change in both inboxes. Your current sign-in email stays active until you confirm both.', 'Confirm email change'],
     invite: ['Accept your invitation', 'After you accept, choose Forgot password in Mintea. Request a reset using the email address that received the invitation.', 'Accept invitation'],
+  };
+  const appInstructions = {
+    signup: 'Use the device where you signed up in the Mintea app. Continue to open Mintea and finish setting up your account.',
+    recovery: 'Use the device where you requested the reset in the Mintea app. Continue to open Mintea and choose a new password.',
   };
   let action = null;
   let traversingHash = false;
@@ -83,7 +88,8 @@ function confirmationPage(parse, page, endpoint, sites) {
       '',
     ];
     document.querySelector('h1').textContent = heading;
-    document.querySelector('#message').textContent = message;
+    document.querySelector('#message').textContent = action?.native && appInstructions[action.type]
+      ? appInstructions[action.type] : message;
     button.textContent = label;
     button.disabled = false;
     button.hidden = !action;
@@ -186,7 +192,7 @@ export function authActionHtml({ preview = false } = {}) {
     'Reopen the link in the original message. If it no longer works, request a new one in Mintea.'}</p>
   <noscript><p>Enable JavaScript before reopening the email link.</p></noscript>
   <button type="button" hidden></button>
-  <footer><p>If you didn’t request this, close this page. Keep the email link private.</p>
+  <footer><p>If you weren’t expecting this email, close this page. Keep the email link private.</p>
     <a href="/help" rel="noreferrer">Get help</a></footer>
 </main>
 </body></html>

@@ -28,12 +28,12 @@ test('scoped Auth actions retain the issuing login attempt across web and native
   for (const prefix of [...sites.map(site => site + '/'), 'mintea://']) {
     for (const [type, path] of tasks) {
       const url = action(type, prefix + path);
-      assert.deepEqual(read(fragment(url)), { type, url });
+      assert.deepEqual(read(fragment(url)), { type, native: prefix === 'mintea://', url });
     }
   }
   for (const target of [sites[0], sites[0] + '/']) {
     const url = action('invite', target);
-    assert.deepEqual(read(fragment(url)), { type: 'invite', url });
+    assert.deepEqual(read(fragment(url)), { type: 'invite', native: false, url });
   }
 });
 
@@ -117,6 +117,12 @@ for (const [name, enabled, executablePath] of [
           await page.goto(authActionUrl + fragment(url));
           assert.equal(page.url(), authActionUrl);
           assert.ok(await button.isVisible());
+          if (type === 'signup' || type === 'recovery') {
+            assert.match(await page.locator('#message').innerText(), /same browser profile or private window/);
+          }
+          if (type === 'invite') {
+            assert.match(await page.locator('footer').innerText(), /weren’t expecting this email/);
+          }
           assert.ok(!(await page.content()).includes(token));
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
           await button.evaluate(el => el.click());
@@ -148,6 +154,15 @@ for (const [name, enabled, executablePath] of [
         const secondToken = 'b'.repeat(56);
         const replacement = action('recovery', sites[0] + '/' + recovery, 'pkce_' + secondToken);
         const requests = sent.length;
+
+        for (const [type, path] of tasks.slice(0, 3)) {
+          await openHash(action(type, 'mintea://' + path));
+          await page.locator('button').waitFor();
+          const instruction = await page.locator('#message').innerText();
+          assert.match(instruction, /device where you .*Mintea app/);
+          assert.doesNotMatch(instruction, /browser profile/);
+          assert.equal(sent.length, requests);
+        }
 
         await openHash(action());
         const previous = await page.getByRole('button', { name: 'Confirm email', exact: true }).elementHandle();
