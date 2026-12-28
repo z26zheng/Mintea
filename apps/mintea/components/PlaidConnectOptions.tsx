@@ -75,9 +75,10 @@ export function PlaidConnectOptions({
       : undefined;
 
   const closeDifferentAccount = () => setProfileDraft(null);
+  const recentActivity = 'The initial Plaid request covers up to 90 days of activity.';
   const connectionDescription = firstSetup
-    ? `Approve read-only access to balances and transactions through Plaid and your bank. You don’t need a separate Plaid account. ${newConnectionLimit}`
-    : newConnectionDetails;
+    ? `Approve read-only access to balances and transactions through Plaid and your bank. You don’t need a separate Plaid account. ${recentActivity} ${newConnectionLimit}`
+    : `${newConnectionDetails} ${recentActivity}`;
 
   function renderSetup(available: boolean, availabilityControl: ReactNode, canStartSetup: () => boolean) {
     const canChooseProfile = available && canKeepDraft && firstSetup?.bankStatus === undefined;

@@ -402,7 +402,7 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, managemen
       {unconfirmedClaim && Platform.OS === 'web' ? <PublicResourceLink href={bridge} label="Manage access in SimpleFIN" /> : null}
       {!result || pendingClaim ? <Button label="Check connection" variant="secondary" onPress={() => void run({ action: 'status' })}
         disabled={stopped} loading={busy === 'status'} /> : null}
-      {result && !result.enabled ? <Text className={detail}>SimpleFIN is currently unavailable in this workspace.</Text> : null}
+      {result && !result.enabled ? <Text className={detail}>SimpleFIN is currently unavailable in this workspace. You can still import a statement file.</Text> : null}
       {result && !activityAllowed && !result.claimState && !visibleNotice && !busy ? (
         <Text accessibilityLiveRegion="polite" className={detail}>{connectionId
           ? 'You have a saved SimpleFIN connection in this household.'

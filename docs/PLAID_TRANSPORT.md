@@ -17,40 +17,63 @@ available for recovery. An Item removal can also complete when Plaid returns
 `ITEM_NOT_FOUND` with HTTP 400 or 404. Account deletion waits for that evidence
 or a successful removal receipt before removing local data and sign-in.
 
-## Control live enrollment
+## Bank connections during the market review
 
-Mintea's Plaid account has trial access. Plaid limits trials to ten total
-Production Items. Removing an Item leaves the slot used. A paid upgrade can
-start subscription charges for existing Items. Mintea restricts trial
-enrollment to expressly approved pilot use. [Plaid trial billing](https://plaid.com/docs/account/billing/#trial-plans)
+The release holds new Production Link sessions, exchanges, saved
+authorization attachment and the first account load for partially saved
+connections. It also holds Production repair because an update may grant
+access to a different set of accounts. Pilot, paid and country settings
+cannot open these paths. This applies to the United States and Canada,
+including Québec, and to older clients calling the updated workers.
 
-New live connections start paused. First verify [recurring exposure](BANK_COST_RECONCILIATION.md)
-against provider records. After approving one pilot household, check the
-available Item quota and configure the [private pilot budget](PLAID_PILOT_BUDGET.md).
-Each new Production Link and fresh exchange spends one unit. Link starts only
-when both caps have two units available. A fresh exchange can use the final unit.
-Only then set `MINTEA_PLAID_PRODUCTION_ENROLLMENT=pilot`
-and set `MINTEA_PLAID_PRODUCTION_PILOT_USER_ID` to that reader's exact lowercase
-Mintea UUID in the private Edge settings. Production Link issuance and fresh
-token exchange both check that reader. To pause enrollment, set
-`MINTEA_PLAID_PRODUCTION_ENROLLMENT=off`. An unset, unrecognized or incomplete
-configuration also closes enrollment. Check the updated Link and exchange
-workers before relying on a pause.
+Sandbox is available in operator-marked test households. Existing saved
+history, free file imports, manual accounts and already authorized scoped
+refresh remain available. The connection owner can check an unfinished
+attempt, disconnect, or request account deletion. A Family member sees
+shared accounts through the existing sharing controls. The sharing choice
+does not transfer the bank authorization to that member.
 
-Sandbox, existing transaction sync and repairs, disconnection and account
-deletion continue independently. [Paid balance requests](PLAID_BALANCE_COSTS.md)
-have a separate policy. A pending exchange stays available for
-status and recovery. A saved result can be recovered by its original token or
-through the existing saved-authorization review when eligible. Verify the
-[private Link review procedure](PLAID_PILOT_BUDGET.md#resolve-an-interrupted-link)
-for a pilot household when the exchange has no saved grant.
+New Link requests ask for 90 days of transactions. That covers roughly
+three monthly cycles for budget and recurring activity review. The request
+is an initial history setting. Existing authorized syncs, saved history,
+exports and account deletion follow their existing controls. Import an
+older statement separately if more history is useful. Before enabling a
+future live connection, confirm that the provider honors the history
+request and agree on retention, deletion, and eligible account scopes.
+The US institution filter on new Production requests says where the
+institution is available. Eligibility also requires independent evidence
+about the reader and the approved market.
 
-Already-issued Link tokens retain Plaid's own expiration, and previously
-dispatched exchanges can finish. An earlier Link session may already have
-used a trial slot. The pause stops fresh exchanges at the updated worker.
-Check Bank connections and reconcile any unresolved authorization before
-starting a replacement. A clear Mintea status reports the evidence Mintea
-has at that moment. Free statement import remains available.
+### Apply the hold to an older deployment
+
+1. Close pilot and paid enrollment in the existing Edge and database
+   policies, and keep [SimpleFIN activity closed](SIMPLEFIN_ACTIVITY.md).
+   Keep paid sales closed. Old workers may still attach a staged grant
+   after the enrollment settings are off.
+2. Put `plaid-link-token`, `plaid-exchange`, `plaid-sync` and
+   `simplefin-connect` in maintenance across all serving regions. Drain the
+   existing requests through the release procedure. Verify the candidate
+   versions before restoring traffic. Keep provider withdrawal, disconnect
+   and account deletion routes available.
+3. Reconcile already-issued Links and staged grants using the
+   [interrupted Link procedure](PLAID_PILOT_BUDGET.md#resolve-an-interrupted-link)
+   and [bank authorization checks](RELEASE.md#saved-bank-authorization-checks).
+   Older provider Links can still expire on Plaid's schedule. Keep pending
+   evidence private. Resolve each case through provider evidence of removal,
+   a proven existing Item, or confirmation that no grant was issued. The
+   cleanup claim protects any Item already in use and an attachable grant
+   whose original session is still valid. For an unresolved staged grant,
+   route it to the authorized support and provider teams for independent
+   verification and safe closure. Leave the hold in place while evidence
+   is missing.
+
+Before a future production release, confirm supported residence eligibility
+and Québec exclusion, provider and product approvals, institution scope,
+the authorized history window, browser and signed-app behavior, and the
+owners for withdrawal, deletion, support and incident escalation. Reconcile
+[provider exposure](BANK_COST_RECONCILIATION.md) and the
+[private pilot budget](PLAID_PILOT_BUDGET.md) before any approved experiment.
+Finicity, MX and Teller have no public Mintea enrollment route.
 
 Run these tests with cached Deno dependencies. The tests inject fictional
 responses and require no bank access.
@@ -68,4 +91,13 @@ workspace dependencies installed.
 
 ```sh
 node --experimental-strip-types --test tests/plaidProductionEnrollment.test.mjs
+```
+
+With the [local ledger tools](../CONTRIBUTING.md#optional-local-ledger-integration-check)
+and cached Deno installed, run the actual handlers against the disposable
+ledger and a loopback provider.
+
+```sh
+MINTEA_LOCAL_PLAID_PERMISSION_WORKERS=1 node --experimental-strip-types --test \
+  --test-concurrency=1 tests/plaidPermissionsLocal.test.mjs
 ```

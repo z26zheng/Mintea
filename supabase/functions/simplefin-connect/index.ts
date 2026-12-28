@@ -1,4 +1,5 @@
 import { handler, HttpError, json } from '../_shared/http.ts';
+import { liveBankSetupOpen } from '../_shared/bankLaunchScope.ts';
 import { SimplefinBridgeError } from '../_shared/simplefinBridge.ts';
 import { type Caller, requireCaller } from '../_shared/supabase.ts';
 import { execute, inputBody, parseInput, rolloutKey, type Store } from './run.ts';
@@ -43,7 +44,7 @@ const route = handler(async (request) => {
   const scope = { ownerId: caller.userId, householdId: caller.householdId };
   try {
     const input = parseInput(await inputBody(request), scope);
-    const key = await rolloutKey(caller.userId, (name) => Deno.env.get(name));
+    const key = liveBankSetupOpen ? await rolloutKey(caller.userId, (name) => Deno.env.get(name)) : null;
     return json(await execute(scope, input, store(caller, claims.session_id, claims.aal), key, { signal: request.signal }));
   } catch (error) {
     if (!(error instanceof SimplefinBridgeError)) throw error;

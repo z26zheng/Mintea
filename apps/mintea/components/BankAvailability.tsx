@@ -14,7 +14,7 @@ type CheckAvailability = () => Promise<PlaidLinkAvailability>;
 type CheckState = { view: object; result?: PlaidLinkAvailability; checkedAt?: number };
 
 const checkNote = 'Only starting setup can reserve a slot.';
-const otherOptions = 'You can still import statements, reconnect or disconnect. Review unfinished setup before importing the same account.';
+const otherOptions = 'You can still import statements or disconnect a bank. Review unfinished setup before importing the same account.';
 const unknownAvailability: PlaidLinkAvailability = { availability: 'unknown', periodEndsAt: null };
 const availabilityLifetimeMs = 60_000;
 const maxTimerDelayMs = 2_147_483_647;
@@ -140,7 +140,7 @@ export function BankAvailability({ check, automatic = false, scope, disabled = f
   const fallback = renderSetup && !scope ? 'You can add a manual account or import statements for free.' : otherOptions;
   const status = expiresAt <= now ? '' : result?.availability === 'available'
     ? `Setup was available at this check. ${reviewRequired ? 'Review the earlier connection before starting again.' : 'Mintea checks again when you start.'}`
-    : result?.availability === 'unavailable' ? `New bank setup was unavailable at this check. ${fallback}`
+    : result?.availability === 'unavailable' ? `New bank setup is paused. ${fallback}`
       : `Couldn’t verify bank availability. ${fallback}`;
   const message = automatic ? period : [status, period].filter(Boolean).join(' ');
   const announcement = <Text role="status" accessibilityLiveRegion="polite" className={message ? detail : 'h-0'}>

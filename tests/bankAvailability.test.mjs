@@ -171,7 +171,7 @@ test('only a current, explicit positive check can clear an enrollment pause', as
   await flush();
   assert.deepEqual(cleared, []);
 
-  for (const message of [/New bank setup was unavailable/, /Couldn’t verify/]) {
+  for (const message of [/New bank setup is paused/, /Couldn’t verify/]) {
     ui.show(props).button.onPress();
     await flush();
     assert.match(ui.show(props).status, message);

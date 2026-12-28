@@ -3,10 +3,11 @@ import { plaidAccountRefreshFeedback, plaidConnectionRefreshFeedback } from '../
 
 type Route = (request: Request) => Promise<Response>;
 let route: Route | undefined;
+let makeRoute: (allowLiveBankSetup: boolean) => Route;
 const originalServe = Object.getOwnPropertyDescriptor(Deno, 'serve')!;
 try {
   Object.defineProperty(Deno, 'serve', { value: (handler: Route) => { route = handler; } });
-  await import('./index.ts');
+  ({ plaidSyncHandler: makeRoute } = await import('./index.ts'));
 } finally {
   Object.defineProperty(Deno, 'serve', originalServe);
 }
@@ -19,6 +20,7 @@ type Claim = { outcome: string; retry_after_seconds: number | null };
 const granted: Claim = { outcome: 'granted', retry_after_seconds: null };
 
 async function refreshFixture(body: unknown, {
+  openSyntheticSetup = false,
   environment = 'production', itemCount = 1, recentLiveBalance = false, setupPending = false,
   claims = [] as Claim[], transactionError = undefined as string | undefined, failCachedBalance = false,
   expectedStatus = 200, automationBudget = null as number | null,
@@ -143,7 +145,8 @@ async function refreshFixture(body: unknown, {
         default: assert.fail(`Unexpected fixture request ${path}`);
       }
     };
-    const response = await route(new Request(`${database}/functions/v1/plaid-sync`, {
+    const send = openSyntheticSetup ? makeRoute(true) : route;
+    const response = await send(new Request(`${database}/functions/v1/plaid-sync`, {
       method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(body),
     }));
     const result = await response.json();
@@ -204,7 +207,8 @@ Deno.test('a cached observation reports partial, missing or retained unsupported
 Deno.test('reconnect verifies consent and syncs without a live balance even with no transaction-only flag', async () => {
   for (const environment of ['production', 'sandbox']) {
     for (const options of [{}, { transactionsOnly: false }, { transactionsOnly: true }]) {
-      const { result, providerPaths, balanceCalls } = await refreshFixture({ itemId, afterReconnect: true, ...options }, { environment });
+      const { result, providerPaths, balanceCalls } = await refreshFixture({ itemId, afterReconnect: true, ...options },
+        { environment, openSyntheticSetup: environment === 'production' });
       assert.deepEqual(providerPaths, ['/item/get', '/accounts/get', '/transactions/sync']);
       assert.deepEqual(balanceCalls, []);
       assert.equal(result.reconnectVerified, true);
@@ -224,7 +228,7 @@ Deno.test('paused paid coverage permits Item verification but waits for account 
   assert.equal(paused.result.reconnectCoverageUnavailable, undefined);
   assert.equal(paused.finishes[0].p_succeeded, false);
 
-  const repaired = await refreshFixture({ itemId, afterReconnect: true }, { automationBudget: 0 });
+  const repaired = await refreshFixture({ itemId, afterReconnect: true }, { automationBudget: 0, openSyntheticSetup: true });
   assert.deepEqual(repaired.providerPaths, ['/item/get']);
   assert.equal(repaired.result.reconnectVerified, false);
   assert.equal(repaired.result.pausedConnections, 1);
@@ -236,7 +240,7 @@ Deno.test('paused paid coverage permits Item verification but waits for account 
   assert.equal(plaidConnectionRefreshFeedback(repaired.result, { afterReconnect: false }).notice?.kind, 'paused');
 
   const stale = await refreshFixture({ itemId, afterReconnect: true }, {
-    automationBudget: 0, deferredReviewOutcome: 'superseded', expectedStatus: 502,
+    automationBudget: 0, deferredReviewOutcome: 'superseded', expectedStatus: 502, openSyntheticSetup: true,
   });
   assert.equal(stale.result.reconnectCoverageUnavailable, undefined);
   assert.deepEqual(stale.providerPaths, ['/item/get']);
@@ -289,7 +293,7 @@ Deno.test('a paid cutoff during a provider request pauses manual refresh and kee
 
 Deno.test('a paid cutoff during optional setup metadata stops setup without a retryable failure', async () => {
   const { result, providerPaths, finishes } = await refreshFixture({ itemId }, {
-    setupPending: true, automationBudget: 100, stallProviderAt: '/item/get',
+    setupPending: true, automationBudget: 100, stallProviderAt: '/item/get', openSyntheticSetup: true,
   });
   assert.deepEqual(providerPaths, ['/accounts/get', '/item/get']);
   assert.equal(result.pausedConnections, 1);
@@ -329,7 +333,9 @@ Deno.test('single-bank and reconnect requests report deferral without any provid
     [{ itemId }, 'recent'], [{ itemId, transactionsOnly: true }, 'retry_later'],
     [{ itemId, afterReconnect: true }, 'in_progress'],
   ] as const) {
-    const result = await refreshFixture(body, { claims: [{ outcome: reason, retry_after_seconds: 10 }] });
+    const result = await refreshFixture(body, {
+      claims: [{ outcome: reason, retry_after_seconds: 10 }], openSyntheticSetup: 'afterReconnect' in body,
+    });
     assert.deepEqual(result.providerPaths, []);
     assert.deepEqual(result.finishes, []);
     assert.equal(result.status, 200);

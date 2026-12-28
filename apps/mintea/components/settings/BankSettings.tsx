@@ -144,7 +144,16 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
   const uncertaintyKey = ['unconfirmed-bank-disconnect', item.owner_user_id, item.household_id, item.id] as const;
   const { data: needsCheck } = useQuery({ queryKey: uncertaintyKey, queryFn: () => false, enabled: false, gcTime: Infinity });
   const owner = session?.user.id === item.owner_user_id;
-  const health = assessConnection(item, new Date(), owner);
+  const assessedHealth = assessConnection(item, new Date(), owner);
+  const liveBank = item.plaid_environment !== 'sandbox';
+  const repairPaused = owner && liveBank && assessedHealth.action === 'reconnect';
+  const setupPaused = owner && liveBank && item.error_code === 'INITIAL_SETUP_PENDING';
+  const health = repairPaused || setupPaused ? {
+    ...assessedHealth,
+    detail: repairPaused ? 'Reconnecting live banks is paused. Your saved history is still here.'
+      : 'Finishing live bank setup is paused. You can review or disconnect this connection.',
+    action: 'import-statement' as const,
+  } : assessedHealth;
   const environment = owner && showOwnerDetails ? item.plaid_environment : null;
   const source = environment === 'sandbox' ? 'Plaid Sandbox' : environment === 'production' ? 'Real bank via Plaid' : null;
   const snapshot = {
@@ -647,7 +656,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
                   ? 'This check found no unfinished authorization. The earlier attempt may still count toward your household connection limit.'
                   : 'The earlier Link attempt may have used a household connection slot. Check your saved connections before starting again.')
                 : awaitingConfirmation ? enrollmentPaused
-                  ? 'New live bank connections are paused. You can retry this same connection here. Mintea will check whether it can finish.'
+                  ? 'New live bank connections are paused. Check your saved connections and contact support if the authorization is unfinished.'
                   : 'This connection is unconfirmed. Keep Mintea open and retry here to check or finish the same setup.'
                 : pausedReview ? 'New live bank connections are paused. This setup may still count toward a household connection limit. Check your saved connections before adding or importing the same account.'
                   : exchangeReview ? 'Setup may still finish after this check. An unfinished setup may count toward a household connection limit. Review your saved connections before reconnecting or importing the same account.'
@@ -655,7 +664,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
                       : 'If a bank connection was interrupted, check its latest status and review your saved connections.'}
           </Text> : null}
           {exchangeCheckError && exchangeCheckError.store === exchange ? <ErrorNotice message={exchangeCheckError.message} /> : null}
-          {awaitingConfirmation && topic === 'connections' ? <Button label="Retry this bank connection" variant="primary"
+          {awaitingConfirmation && !enrollmentPaused && topic === 'connections' ? <Button label="Retry this bank connection" variant="primary"
             disabled={busy || !settled || checkingExchange === exchange} onPress={() => void retryBankConfirmation()} /> : null}
           {!exchangeBusy ? <Button label="Check bank connections" variant="secondary"
             disabled={busy || items.isFetching || !householdId} loading={!!exchange && checkingExchange === exchange} onPress={() => void checkExchange()} /> : null}

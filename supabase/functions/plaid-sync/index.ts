@@ -4,6 +4,8 @@
  * stage or connection fails.
  */
 import { handler, HttpError, json, readJson } from '../_shared/http.ts';
+import { liveBankSetupOpen } from '../_shared/bankLaunchScope.ts';
+import { plaidRepairPausedResponse } from '../_shared/plaidEnrollment.ts';
 import { requireCaller } from '../_shared/supabase.ts';
 import { parsePlaidEnvironment } from '../_shared/plaidEnvironment.ts';
 import { reconcilePlaidPermissions } from '../_shared/plaidPermissions.ts';
@@ -22,8 +24,8 @@ import {
 
 type Body = { itemId?: string; transactionsOnly?: boolean; afterReconnect?: boolean };
 
-Deno.serve(
-  handler(async (req) => {
+export function plaidSyncHandler(allowLiveBankSetup: boolean) {
+  return handler(async (req) => {
     // Finish work even if a browser drops its response. New provider requests
     // stop before the reservation could expire on any hosted worker.
     const syncSignal = AbortSignal.timeout(395_000);
@@ -44,6 +46,9 @@ Deno.serve(
     };
     const items = itemId ? await loadItems(null, 1) : await readDatabasePages(loadItems);
     if (itemId && !items.length) throw new HttpError(404, 'This bank connection is no longer available.');
+    if (afterReconnect === true && !allowLiveBankSetup && items[0]?.plaid_environment === 'production') {
+      return plaidRepairPausedResponse();
+    }
 
     const totals: SyncResult = {
       added: 0,
@@ -78,6 +83,10 @@ Deno.serve(
     for (const item of items) {
       const observation: SyncResult['balanceObservations'][number] = { itemId: item.id as string, outcome: 'unchanged' };
       totals.balanceObservations.push(observation);
+      if (item.setup_pending && item.plaid_environment === 'production' && !allowLiveBankSetup) {
+        pausedConnections += 1;
+        continue;
+      }
       if (item.status === 'revoked' && afterReconnect !== true) {
         totals.transactionsFailed += 1;
         totals.reconnectRequired += 1;
@@ -267,5 +276,7 @@ Deno.serve(
     }, allFailed ? 502 : 200);
     response.headers.set('Cache-Control', 'private, no-store');
     return response;
-  }),
-);
+  });
+}
+
+Deno.serve(plaidSyncHandler(liveBankSetupOpen));

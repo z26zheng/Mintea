@@ -9,8 +9,9 @@
  *    re-authenticates the existing connection instead of creating a duplicate.
  */
 import { handler, HttpError, json, readJson } from '../_shared/http.ts';
+import { liveBankSetupOpen } from '../_shared/bankLaunchScope.ts';
 import { plaid, requireEnv } from '../_shared/plaid.ts';
-import { permitsNewPlaidEnrollment, permitsPaidPlaidEnrollment, plaidDispatchBefore, plaidEnrollmentPausedResponse } from '../_shared/plaidEnrollment.ts';
+import { permitsNewPlaidEnrollment, permitsPaidPlaidEnrollment, plaidDispatchBefore, plaidEnrollmentPausedResponse, plaidRepairPausedResponse } from '../_shared/plaidEnrollment.ts';
 import {
   minteaAndroidPackageName,
   plaidCallbackReleaseHeaders,
@@ -53,6 +54,7 @@ const reservationUuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const liveLinkToken = /^link-production-[A-Za-z0-9_-]{1,256}$/;
 const utcExpiration = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(?:Z|\+00:00)$/;
 const maximumLinkLifetimeMs = (4 * 60 * 60 + 30) * 1000;
+const initialTransactionDays = 90;
 
 type LinkScope = { p_owner_id: string; p_household_id: string; p_session_id: string; p_aal: string };
 
@@ -100,6 +102,9 @@ Deno.serve(
     // Server-side, from the household. Anything the client sent about an
     // environment is ignored — there is no request field for it by design.
     const environment = await householdPlaidEnvironment(caller);
+    if (!body.itemId && environment === 'production' && !liveBankSetupOpen) {
+      return plaidEnrollmentPausedResponse();
+    }
     const allowPilot = !body.itemId && permitsNewPlaidEnrollment(environment, caller.userId);
     const allowPaid = !body.itemId && permitsPaidPlaidEnrollment(environment);
     if (!body.itemId && !allowPilot && !allowPaid) {
@@ -153,6 +158,7 @@ Deno.serve(
 
     if (body.itemId) {
       const item = await loadItemForCaller(caller, body.itemId);
+      if (item.plaidEnvironment === 'production' && !liveBankSetupOpen) return plaidRepairPausedResponse();
       // Update mode: `products` must be omitted or Plaid rejects the request.
       request.access_token = item.accessToken;
       // Re-authenticating an existing Item must use the environment that Item
@@ -160,8 +166,11 @@ Deno.serve(
       // any later change to the household flag.
       linkEnvironment = item.plaidEnvironment;
     } else {
+      // An institution's country does not establish the reader's residence.
+      // This request never offers new Production links outside the US.
+      if (environment === 'production') request.country_codes = ['US'];
       request.products = ['transactions'];
-      request.transactions = { days_requested: 730 };
+      request.transactions = { days_requested: initialTransactionDays };
     }
 
     const callback = selectLinkCallback({

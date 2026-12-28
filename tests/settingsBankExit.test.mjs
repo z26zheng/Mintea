@@ -638,8 +638,8 @@ test('Bank connections offers the exact pending confirmation and retires its act
   assert.ok(bank.find(props, 'Text', /An unfinished setup may count toward a household connection limit/));
   bank.setExchangeReview(review);
   bank.pauseEnrollment();
-  assert.ok(bank.find(props, 'Text', /New live bank connections are paused.*retry this same connection/));
-  assert.equal(action('Retry this bank connection').disabled, false);
+  assert.ok(bank.find(props, 'Text', /New live bank connections are paused.*contact support/));
+  assert.equal(action('Retry this bank connection'), undefined);
   bank.queryClient.clear();
 });
 
@@ -758,7 +758,7 @@ test('the owner of an unsupported bank can open import without sending a destina
   assert.equal(bank.find({ ...props, item: { ...unsupported, owner_user_id: 'another-member' } },
     'Button', 'Import statements'), undefined);
 
-  const signIn = { item: { ...item, status: 'login_required', error_code: 'ITEM_LOGIN_REQUIRED' }, verifiedStatus: true };
+  const signIn = { item: { ...item, plaid_environment: 'sandbox', status: 'login_required', error_code: 'ITEM_LOGIN_REQUIRED' }, verifiedStatus: true };
   assert.ok(bank.find(signIn, 'LinkAccountButton', 'Reconnect'));
   assert.equal(bank.find(signIn, 'LinkAccountButton', 'Reconnect').onImportStatement, undefined);
   assert.equal(bank.find(signIn, 'Button', 'Import statements'), undefined);
@@ -773,7 +773,7 @@ test('the owner of an unsupported bank can open import without sending a destina
   assert.equal(bank.find(balanceOnly, 'Button', 'Import statements'), undefined);
   assert.equal(bank.find(balanceOnly, 'LinkAccountButton', 'Reconnect'), undefined);
 
-  const setup = { ...props, item: { ...unsupported, error_code: 'INITIAL_SETUP_PENDING' } };
+  const setup = { ...props, item: { ...unsupported, plaid_environment: 'sandbox', error_code: 'INITIAL_SETUP_PENDING' } };
   assert.equal(bank.find(setup, 'ConnectionDetail').health.label, 'Account setup pending');
   assert.match(bank.find(setup, 'ConnectionDetail').health.detail, /Refresh banks/);
   assert.equal(bank.find(setup, 'LinkAccountButton', 'Reconnect'), undefined);
@@ -784,7 +784,7 @@ test('the owner of an unsupported bank can open import without sending a destina
 
 test('a verified reconnect in Bank Settings passes the opener to the unselected import action', () => {
   const bank = bankAction('BankSettings', 'Bank');
-  const signIn = { item: { ...item, status: 'login_required', error_code: 'ITEM_LOGIN_REQUIRED' }, verifiedStatus: true,
+  const signIn = { item: { ...item, plaid_environment: 'sandbox', status: 'login_required', error_code: 'ITEM_LOGIN_REQUIRED' }, verifiedStatus: true,
     onImport: (opener) => bank.routes.push(['/import', opener]) };
   const reconnect = (props) => bank.find(props, 'LinkAccountButton', 'Reconnect');
   const opener = {};
@@ -799,6 +799,23 @@ test('a verified reconnect in Bank Settings passes the opener to the unselected 
   reconnect(signIn);
   choose(opener);
   assert.equal(bank.routes.length, 1);
+  bank.queryClient.clear();
+});
+
+test('Bank settings holds live or unverified repair while keeping owner withdrawal and file import available', () => {
+  const bank = bankAction('BankSettings', 'Bank');
+  for (const plaid_environment of ['production', undefined]) {
+    const props = {
+      item: { ...item, plaid_environment, status: 'login_required', error_code: 'ITEM_LOGIN_REQUIRED' },
+      verifiedStatus: true, onImport: (opener) => bank.routes.push(['/import', opener]),
+    };
+    assert.match(bank.find(props, 'ConnectionDetail').health.detail, /Reconnecting live banks is paused/);
+    assert.equal(bank.find(props, 'LinkAccountButton', 'Reconnect'), undefined);
+    assert.ok(bank.find(props, 'Button', 'Disconnect'));
+    const opener = {};
+    bank.find(props, 'Button', 'Import statements').onPress({ currentTarget: opener });
+    assert.deepEqual(bank.routes.at(-1), ['/import', opener]);
+  }
   bank.queryClient.clear();
 });
 
