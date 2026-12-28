@@ -17,7 +17,7 @@ const site = 'https://mintea-ai.app';
 const publisher = 'Mintea Hosting Fixture';
 const support = 'hosting-fixture@example.test';
 const env = {
-  GITHUB_SHA: 'a'.repeat(40), EXPO_PUBLIC_MINTEA_SITE_URL: site,
+  GITHUB_SHA: 'a'.repeat(40), EXPO_PUBLIC_MINTEA_SITE_URL: site, EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN: 'false',
   EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: publisher, EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: support,
   EXPO_PUBLIC_SUPABASE_URL: `https://${project.projectRef}.supabase.co`,
   EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fake_fixture_key',
@@ -69,7 +69,7 @@ function fixture(t, { entryPath = entry, deletionLink = true } = {}) {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, contents);
   }
-  const script = `console.log(${JSON.stringify(Object.values(env))}, "mintea-publisher-site-v1");`;
+  const script = `console.log(${JSON.stringify(Object.values(env))}, "mintea-publisher-site-v1", "mintea-email-only-v1");`;
   const signature = createHash('sha256').update(script).digest('base64');
   const html = (heading = '', fallback = '') => `<!doctype html><html><head>${heading}<link rel="stylesheet" href="${css}"></head><body>
     ${fallback}<div id="root"></div><script data-mintea-revision="${env.GITHUB_SHA}" integrity="sha256-${signature}" src="${entryPath}"></script></body></html>`;

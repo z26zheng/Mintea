@@ -124,7 +124,7 @@ function html(content, headers = {}) {
 }
 
 const scriptBody = (values = settings) => 'globalThis.mintea = ' + JSON.stringify({
-  ...values, mode: values.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME ? 'mintea-publisher-site-v1' : 'mintea-personal-site-v1',
+  ...values, signIn: 'mintea-email-only-v1', mode: values.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME ? 'mintea-publisher-site-v1' : 'mintea-personal-site-v1',
 }) + ';';
 function asset(path, values = settings) {
   return path.endsWith('.css')
@@ -347,6 +347,10 @@ test('requires private headers on each action page on both Mintea origins', asyn
 });
 
 test('requires the approved project and public key in each legacy return’s active entry scripts', async () => {
+  await assert.rejects(checkOfficialSite(officialSettings, async url => url === legacyOrigin + legacyScript
+    ? new Response(scriptBody(legacySettings).replace('mintea-email-only-v1', 'mintea-web-google-v1'),
+      { headers: { 'content-type': 'application/javascript' } })
+    : officialResponse(new URL(url))), /email-only sign-in/);
   const wrongProject = 'https://different-project.example.com';
   const wrongKey = 'sb_publishable_differentFixture';
   for (const values of [
@@ -594,6 +598,9 @@ test('the active entry must carry the correct project, public key, website and c
   for (const [source, reason] of [
     ['globalThis.mintea = {};', /public Supabase/],
     [scriptBody().replace('mintea-publisher-site-v1', ''), /personal or publisher site/],
+    [scriptBody().replace('mintea-email-only-v1', ''), /email-only sign-in/],
+    [scriptBody().replace('mintea-email-only-v1', 'mintea-web-google-v1'), /email-only sign-in/],
+    [scriptBody() + '"mintea-web-google-v1"', /email-only sign-in/],
     [scriptBody().replace('mintea-publisher-site-v1', 'mintea-personal-site-v1'), /personal or publisher site/],
     [scriptBody() + '"mintea-personal-site-v1"', /personal or publisher site/],
     [scriptBody({ ...settings, EXPO_PUBLIC_SUPABASE_URL: settings.EXPO_PUBLIC_SUPABASE_URL + '.example.org' }), /public Supabase/],

@@ -1991,14 +1991,30 @@ At Google or Apple, use the Supabase project's exact HTTPS
 `/auth/v1/callback` as the provider return. Mintea app returns belong in the
 Supabase allowlist. Family invitations and Plaid use their own routes.
 
-Google appears in a configured web build when
-`EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN` is unset, empty or `true`. Before a
-public Google release, verify that the consent screen shows
-`support@mintea-ai.app`, the audience is approved and returning accounts
-work. If that is unavailable, first demonstrate email recovery with a
-controlled returning Google account on every affected client. Only then
-set the web flag to `false` and rebuild for email-only sign-in. A reader who previously used
-Google can choose **Previously used Google?**, enter their existing verified
+### Preserve provider-only access before changing sign-in
+
+This candidate permits **email-only** sign-in on the official web release
+and both store submissions. The general web client displays Google when
+`EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN` is unset, empty or `true`. The
+release checks reject that default. They inspect the active web entry,
+including each legacy return, and the native submission settings. Those
+checks cannot establish access to a mailbox.
+
+1. Keep existing providers available while testing. Follow the
+   [controlled recovery sequence](AUTH_EMAIL.md#before-changing-sign-in-options)
+   on every supported client and both hosts. Verify actual delivery and
+   return to the same existing identity, household and MFA state. Test each
+   provider-only and relay address path in use. If a reader cannot recover,
+   keep the affected release on hold and retain their current sign-in.
+2. After those checks, set `EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN=false`
+   for the reviewed build. Repeat the controlled checks on the candidate
+   and signed apps before public promotion. Keep the provider enabled
+   upstream for existing clients. Verify pending links and callbacks again.
+3. To offer Google publicly, review a separate release after the consent
+   screen shows `support@mintea-ai.app`, the audience is approved and
+   returning accounts work. The current checks must change with that review.
+
+A reader who previously used Google can choose **Previously used Google?**, enter their existing verified
 email and select **Send reset link**. Opening the link in the initiating
 browser uses the standard recovery flow to set a Mintea password for the
 existing account. If Google is shown but fails, use **Forgot your password?**

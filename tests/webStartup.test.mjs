@@ -335,11 +335,11 @@ test('store web proof checks the publisher and blank email link on each final pu
     EXPO_PUBLIC_SUPABASE_URL: `https://${projectRef}.supabase.co`,
     EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture',
   };
-  const env = { ...contactEnv, ...client, EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: 'Société & Fils',
+  const env = { ...contactEnv, ...client, EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: 'Société & Fils', EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN: 'false',
     EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'help+mintea@publisher.example.test',
     EXPO_PUBLIC_MINTEA_SITE_URL: 'https://budget.example.com/' };
   const webValues = [...Object.values(client), env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME,
-    env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL, env.EXPO_PUBLIC_MINTEA_SITE_URL, 'mintea-publisher-site-v1'];
+    env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL, env.EXPO_PUBLIC_MINTEA_SITE_URL, 'mintea-publisher-site-v1', 'mintea-email-only-v1'];
   const writeEntry = (values) => writeFileSync(join(dist, entry), JSON.stringify(values));
   writeEntry(webValues);
   delete env.MINTEA_STORE_BUILD;

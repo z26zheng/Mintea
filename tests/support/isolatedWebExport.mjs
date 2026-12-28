@@ -33,7 +33,7 @@ export function verifyBrowserExport() {
     EXPO_PUBLIC_MINTEA_SITE_URL: canonicalMinteaOrigin,
     EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: publisher,
     EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: mailbox,
-    EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN: 'true',
+    EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN: 'false',
     VERCEL_GIT_COMMIT_SHA: revision,
   };
   checkClientExport('web', directory, environment, { productionWeb: true });

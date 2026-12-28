@@ -95,6 +95,36 @@ led to instructions for a fresh password reset. Reusing the invitation
 failed. Check hosted domain authentication, inbox placement, real provider
 callbacks and signed-device behavior separately.
 
+### Before changing sign-in options
+
+Preserve returning access during a change to email-only sign-in. Treat
+sender setup, working recovery and template publication as separate checks.
+
+1. Record the current providers, return rules and compatible recovery
+   template. Keep old callbacks usable. Verify authenticated SMTP delivery
+   from the public role mailbox to an authorized external test inbox,
+   tracking off, with the existing link format and the live provider still
+   available. Check mail transport independently of the template comparison.
+   A missing protected page or mismatched template must still fail the full
+   production check.
+2. Use a controlled, pre-existing account for each provider-only path in
+   use. Include a private relay address if offered. Check relay forwarding
+   and approved sender registration. Start recovery on each supported
+   browser and signed client. Follow the newest message in the initiating
+   client, complete the change and MFA, sign out and return. Verify the
+   same user, membership and private history and no second account. Record
+   pass or fail privately without storing the address, codes or links.
+3. If the current flow cannot complete the test, retain provider access.
+   Review a compatibility release that serves the missing return pages
+   while keeping prior access intact. Rehearse it first. Do not publish
+   new templates that depend on a missing page or hide a working provider
+   in the hope that a later email change will restore access.
+4. After the [protected page](#protect-one-time-links) is verified and
+   template publication is approved, check the new messages again. Recheck
+   old unexpired links, recovery and MFA before changing public sign-in
+   choices. A local capture or an HTTP success cannot establish inbox
+   delivery or prove that a reader can sign back in.
+
 ### Protect one-time links
 
 Deploy the isolated `https://mintea-ai.app/auth/confirm` page **before**

@@ -8,7 +8,7 @@ import { MinteaMark } from '../BrandMark';
 import { profileIdentityHref } from '../../lib/appDestinations';
 import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { nearestPlotMarker } from '../../lib/plot';
-import { getPublicSupportContact, publicSiteMode } from '../../lib/publicResources';
+import { getPublicSupportContact, publicSiteMode, publicWebSignInMode } from '../../lib/publicResources';
 import { sampleDate, sampleHistory, sampleStart } from '../../lib/sample';
 import { Arrow, MoneyStories } from './MoneyStories.web';
 import { HowItWorks } from './HowItWorks.web';
@@ -477,7 +477,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
   }, [resumeExit, showAccountActions, signedIn]);
 
   return (
-    <div className="mintea-landing" ref={page} data-mintea-site={publicSiteMode} onFocusCapture={(event) => {
+    <div className="mintea-landing" ref={page} data-mintea-site={publicSiteMode} data-mintea-sign-in={publicWebSignInMode} onFocusCapture={(event) => {
       focusedRouteLink.current = event.target.closest<HTMLAnchorElement>(returnLinks);
     }} onBlurCapture={(event) => {
       const anchor = event.target.closest<HTMLAnchorElement>(returnLinks);

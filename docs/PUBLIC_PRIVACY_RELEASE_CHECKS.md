@@ -42,11 +42,11 @@ env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" \
   EXPO_PUBLIC_MINTEA_SITE_URL=https://mintea-ai.app \
   EXPO_PUBLIC_MINTEA_PUBLISHER_NAME='Mintea Privacy Fixture' \
   EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL=privacy-fixture@example.test \
-  EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN=true \
+  EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN=false \
   npm run build:web --workspace=@mintea/app -- --max-workers 1
 
 MINTEA_PRIVACY_WEB_DIST="$PWD/apps/mintea/dist" \
-  node --test --test-concurrency=1 tests/publicPrivacyBrowser.test.mjs
+  node --test --test-concurrency=1 tests/publicPrivacyBrowser.test.mjs tests/heldSignInBrowser.test.mjs
 
 MINTEA_WITHDRAWAL_BROWSER_QA=1 \
   MINTEA_WITHDRAWAL_BROWSER_DIST="$PWD/apps/mintea/dist" \
@@ -54,7 +54,14 @@ MINTEA_WITHDRAWAL_BROWSER_QA=1 \
   node --test --test-concurrency=1 tests/optionalEmailWithdrawalBrowser.test.mjs
 ```
 
-Both browser fixtures intercept all navigation and API requests. Use the
+The recovery test checks the email-only build marker and follows the
+returning Google and ordinary password options with a keyboard at desktop
+and 320-pixel widths. It never submits an address. Set
+`MINTEA_EMAIL_WEBKIT_QA=1` to repeat in WebKit and
+`MINTEA_EMAIL_WEBKIT` for a non-default executable. Verify actual inbox
+and returning-account outcomes separately.
+
+The browser fixtures intercept all navigation and API requests. Use the
 fictional HTTPS project above so the standalone page has a valid target.
 The separate withdrawal check exercises a keyboard confirmation and a
 retry without using a live token or contacting the project.

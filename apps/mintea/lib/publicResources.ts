@@ -3,6 +3,8 @@ import { validatePublicSupportContact } from './publicSupportContact.js';
 // WebDestinationTitle imports this module at startup. Keep the mode beside
 // the contact in an entry script, even when Expo splits the landing route.
 export const publicSiteMode = process.env.EXPO_PUBLIC_MINTEA_SITE_MODE;
+export const publicWebSignInMode = process.env.EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN === 'false'
+  ? 'mintea-email-only-v1' : 'mintea-web-google-v1';
 
 export const landingSiteTitle = 'Mintea — Free budgeting and personal finance';
 

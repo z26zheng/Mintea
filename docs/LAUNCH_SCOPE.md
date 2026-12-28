@@ -30,6 +30,9 @@ actual installed version and current operators separately.
   Only a controlled returning account can establish actual continuity.
   A password sign-in and renewal need no new signup or reset request.
   Test pending confirmations, provider returns, MFA and mail delivery separately.
+  Verify [provider-only and relay recovery](AUTH_EMAIL.md#before-changing-sign-in-options)
+  before moving to the email-only candidate. A failed check leaves existing
+  providers available and blocks promotion.
 - **Database operator** reviews the [hold query](../scripts/release/launch-scope.mjs).
   It reads only settings and returns one Boolean. Verify both registration
   switches off, receipt hold on, no active or future optional sender approval,
