@@ -88,7 +88,7 @@ test('Expo exports with missing, partial or duplicate page metadata receive one 
   assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
   assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630]);
   const title = 'Mintea — Free budgeting and personal finance';
-  const description = 'Track net worth, plan a budget, spot recurring bills and set savings goals for free. Try Mintea with sample data before connecting an account.';
+  const description = 'Track net worth, plan a budget, spot recurring bills and set savings goals for free. Explore Mintea with sample data. No bank login needed.';
   const url = 'https://mintea-ai.app/';
   const alt = 'Mintea — Your whole financial life, in focus.';
   const expected = {
@@ -245,7 +245,7 @@ test('static public pages use escaped build-time publisher details and a blank s
   const home = resource('home');
   assert.match(home, /<noscript>[\s\S]*<section id="about" tabindex="-1" aria-labelledby="about-title">[\s\S]*<h1 id="about-title">About Mintea<\/h1>/);
   assert.match(home, /Mintea is operated by Société d&#39;Essai &amp; Fils &quot;Test&quot;\./);
-  assert.match(home, /You can enter balances and transactions yourself\. Connecting a bank is optional\./);
+  assert.match(home, /You can enter balances and transactions yourself\. New accounts and new bank connections are paused\./);
   assert.match(home, /href="\/help">Help center<\/a><a href="\/privacy">Privacy policy<\/a><a href="\/terms">Connect terms<\/a><a href="\/delete-account">Delete your Mintea account<\/a>/);
   const shell = readFileSync(join(cwd, 'dist/index.html'), 'utf8');
   assert.doesNotMatch(shell, /rel="canonical"|og:url|id="about"/);
@@ -291,7 +291,11 @@ test('static public pages use escaped build-time publisher details and a blank s
   assert.match(resource('help'), /Mintea Connect is a proposed U\.S\. paid plan.*Public enrollment is closed/);
   const helpFallback = [...resource('help').matchAll(/<noscript>([\s\S]*?)<\/noscript>/g)]
     .find(([, content]) => content.includes('data-mintea-resource="help"'))?.[1] ?? '';
-  assert.match(helpFallback, /<h2>How do I manage alert emails and Quiet hours\?<\/h2><p>Open Alerts → Preferences\./);
+  assert.match(helpFallback, /<h2>How do I manage alert emails and Quiet hours\?<\/h2><p>Open Alerts → Preferences to review.*delivery are paused/);
+  assert.match(helpFallback, /New Family invitations and joining are paused/);
+  assert.match(helpFallback, /New receipt uploads and scanning are paused/);
+  assert.doesNotMatch(helpFallback, /Paste a one-time setup token|Select Read item prices|accept the invitation before/);
+  assert.match(resource('privacy'), /Do Not Track signal/);
   assert.match(helpFallback, /Quiet hours to pause delivery of those four optional emails and matching phone notifications.*personal schedule when you travel/);
   assert.match(resource('privacy'), /Stripe’s hosted checkout.*RevenueCat uses a pseudonymous billing identifier.*does not send bank sign-in credentials/s);
   assert.match(resource('privacy'), /search Activity or Account activity while signed in.*sends your search text to Supabase/);

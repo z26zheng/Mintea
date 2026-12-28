@@ -95,7 +95,7 @@ function VerifiedFamilySavings({ userId, householdId }: { userId: string; househ
         {notice ? <Text accessibilityLiveRegion="polite" className={muted}>{notice}</Text> : null}
         {needsFamily ? (
           <Card className="items-start gap-2 p-4 sm:p-5">
-            <Text className={muted}>Invite someone or join a Family to create a shared goal.</Text>
+            <Text className={muted}>Shared goals need another Family member. Invitations are paused. You can still plan a personal goal.</Text>
             <Button label="Open Family" variant="secondary" onPress={(event) => openModal('/family', event.currentTarget, () => heading.current)} />
           </Card>
         ) : null}

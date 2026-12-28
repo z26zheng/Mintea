@@ -62,9 +62,9 @@ test('pricing searches open Household plan in Settings and retain a free-use ans
   const answer = topic.paragraphs.join(' ');
   assert.match(answer, /Mintea Free without a trial or recurring charge/);
   assert.match(answer, /Mintea Connect is a proposed U\.S\. paid plan.*Public enrollment is closed/);
-  assert.match(answer, /Family members can sign in separately and choose which accounts to share/);
+  assert.match(answer, /Existing Family members can sign in separately.*shared accounts private.*invitations and sharing additional accounts are paused/);
   assert.match(answer, /Manage that subscription directly with SimpleFIN/);
-  assert.match(answer, /When signups are open.*without a payment card/);
+  assert.match(answer, /New accounts are paused.*sample household without a payment card.*sign in to an existing account/);
   assert.match(answer, /Manual accounts, statement imports, budgets, bills, savings goals, reports and data exports are included/);
   assert.match(answer, /record transactions, add memos and tags, create categories, split purchases and track net worth for free/);
   assert.match(answer, /In Overview, choose Import statements or Add manual account.*Download or Export transactions.*CSV, OFX, QFX, QBO or CAMT\.053.*review the entries before saving/);
@@ -232,10 +232,10 @@ test('SimpleFIN help explains already imported and changed transactions', () => 
     assert.equal(guideResults('help', query)[0], topic, query);
   }
   const help = topic.paragraphs.join(' ');
-  assert.match(help, /today and the previous 29 days.*reporting time zone.*once an hour.*interrupted refresh still uses/);
-  assert.match(help, /private import receipt.*same posting comes back.*skips it.*edited, moved, split or deleted.*different destination/);
-  assert.match(help, /different date, amount, currency or description.*flags it as changed and skips it.*Compare SimpleFIN with Activity.*correction manually/);
-  assert.match(help, /stay in Import and choose Check import receipt.*originally saved without adding rows or contacting your bank.*check Activity before trying again/);
+  assert.match(help, /New SimpleFIN setup, previews and imports are paused.*manage a saved connection.*Statement files are free/);
+  assert.match(help, /private import receipt.*posting could be skipped.*edited, moved, split or deleted.*different destination/);
+  assert.match(help, /date, amount, currency and description with Activity.*correction manually/);
+  assert.match(help, /check Activity.*before importing a statement/);
   assert.match(help, /Forget SimpleFIN connection.*revoke access in SimpleFIN.*imported transactions and private import receipts stay/);
 });
 
@@ -249,9 +249,10 @@ test('interrupted bank help points to the saved connections and distinguishes im
   assert.deepEqual(workspaceCommands.find(({ id }) => id === topic.command)?.href,
     { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } });
   const help = topic.paragraphs.join(' ');
-  assert.match(help, /Check bank connections.*can still finish.*different bank.*different institution/);
+  assert.match(help, /Check bank connections.*can still finish.*avoid adding the same bank twice/);
   assert.equal(guideResults('help', 'retry this bank connection')[0]?.id, 'bank-return');
-  assert.match(help, /If you see Retry this bank connection.*same sign-in.*twice within two minutes/);
+  assert.match(help, /New live connections and reconnecting are paused.*check its status or disconnect/);
+  assert.doesNotMatch(help, /Retry this bank connection|Continue to connect/);
   assert.match(help, /unfinished sign-in.*bank limit.*leaving a Family or deleting your account.*contact support/);
   assert.match(help, /Import statements.*existing account.*manual account/);
   assert.equal(guideResults('help', 'missing new transactions')[0].id, 'bank');
@@ -376,7 +377,7 @@ test('everyday help follows current search, account and recovery controls', () =
   assert.match(help('check update', 'category-update'), /Actions → Categorize.*Check update.*does not send the edit again.*Undo/);
   assert.match(help('switch account locked', 'session'), /Switch account or Sign out on the lock screen/);
   assert.match(guideTopic('help', 'session').paragraphs.join(' '), /check account access.*Switch account or Sign out.*sign out offline/);
-  assert.match(help('cancel reading receipt', 'receipt-prices'), /Cancel reading.*interrupted.*Read item prices on this device again/);
+  assert.match(help('cancel reading receipt', 'receipt-prices'), /uploads and scanning are paused.*Paste receipt text/);
   assert.match(help('view accounts chart', 'worth'), /View accounts below the chart/);
   const subscription = guideTopic('help', 'subscriptions');
   assert.equal(subscription.command, 'bill-cancellation');
@@ -541,14 +542,14 @@ test('public Help explains where to get free credit reports without a Mintea acc
   assert.match(topic.paragraphs.join(' '), /free U\.S\. credit reports.*Equifax, Experian, and TransUnion each week.*Credit scores are separate.*do not need a Mintea account.*directly on AnnualCreditReport\.com/);
 });
 
-test('saved receipts can be scanned again without confusing a split with an upload', () => {
+test('saved receipt access and manual splits remain reachable without promising capture', () => {
   assert.equal(guideResults('help', 'scan saved receipt')[0]?.id, 'receipt-prices');
   const help = guideTopic('help', 'receipt-prices').paragraphs.join(' ');
-  assert.match(help, /open a saved JPEG or PNG.*Read item prices on this device/);
-  assert.match(help, /Show more prices.*Save receipt during review.*without saving clears the selection/);
-  assert.match(help, /new attachments are paused.*open saved receipts and read prices on your device.*without uploading/);
+  assert.match(help, /uploads and scanning are paused.*open a saved receipt.*enter its prices by hand/);
+  assert.match(help, /Calculate from receipt.*Paste receipt text.*assign a category/);
+  assert.doesNotMatch(help, /Save receipt during review|Read item prices on this device/);
   assert.match(help, /Review allocation.*one category.*Details.*Save split/);
-  assert.match(guideTopic('privacy', 'receipt-storage').paragraphs.join(' '), /downloads a copy after an access check.*does not upload another copy/);
+  assert.match(guideTopic('privacy', 'receipt-storage').paragraphs.join(' '), /downloads a copy after an access check.*Saving a split stores the reviewed category amounts/);
 });
 
 test('access and correction guides describe the limits of a local change', () => {
@@ -565,8 +566,9 @@ test('access and correction guides describe the limits of a local change', () =>
   assert.match(help('authenticator'), /Keep that session open.*Two-factor sign-in.*password reset cannot replace/);
   assert.equal(guideTopic('help', 'authenticator').command, undefined);
   assert.match(help('other-sessions'), /Settings → Access → Sign out other devices.*tabs sharing this login stay signed in.*cannot renew.*current access expires.*does not erase files/);
-  assert.match(help('invitation'), /Switch account.*paste the link again.*never joins.*sign-in email/);
-  assert.match(help('invitation'), /accept the invitation before adding accounts.*empty signup household.*signup to reopen/);
+  assert.match(help('invitation'), /never joins a Family automatically.*Family → People.*Switch account.*sign-in email/);
+  assert.match(help('invitation'), /invitations and joining are paused.*older link.*revoke a pending invitation/);
+  assert.doesNotMatch(help('invitation'), /paste the link|Check invitation|accept the invitation/i);
   assert.match(help('leave-family'), /Signing out keeps your Family membership.*Separation review.*lose access/);
   assert.match(guideTopic('privacy', 'family').paragraphs.join(' '), /People shows your sign-in email.*does not hide your email/);
 });
@@ -574,11 +576,11 @@ test('access and correction guides describe the limits of a local change', () =>
 test('public disclosures describe private scores, device-only receipt scans, and sandbox services', () => {
   const text = (id) => guideTopic('privacy', id).paragraphs.join(' ');
   assert.match(text('credit'), /private Credit center.*excluded from shared reports.*eligible for removal in a cleanup run 30 days after provider cleanup/);
-  assert.match(text('receipt-storage'), /iOS and Android.*stay on the device.*Save receipt separately.*private Supabase storage/);
-  assert.match(text('receipt-storage'), /uploads may pause when storage capacity is reached.*available to open, download or remove/);
+  assert.match(text('receipt-storage'), /paused on iOS and Android.*paused on the web.*recognized text on your device.*private Supabase storage/);
+  assert.match(text('receipt-storage'), /Existing attachments remain available to open, download or remove/);
   assert.match(text('device'), /temporary workspace.*secure storage.*Synced goals are stored online/);
   assert.match(text('bill-requests'), /time-limited.*confirm cancellation or accept a quote yourself/);
-  assert.match(text('test-transfers'), /synthetic accounts.*Dwolla Sandbox.*No real funds move/);
+  assert.match(text('test-transfers'), /New Dwolla Sandbox transfers are paused.*synthetic accounts.*Dwolla Sandbox.*No real funds move/);
 });
 
 test('account email delivery is visible separately from optional notifications', () => {
@@ -588,7 +590,8 @@ test('account email delivery is visible separately from optional notifications',
   }
   assert.match(storage.paragraphs.join(' '), /Resend.*recipient address.*message.*delivery status.*reminders/i);
   assert.match(guideTopic('help', 'sign-in').paragraphs.join(' '), /can’t send account email.*Account support.*passwords/i);
-  assert.match(guideTopic('help', 'invitation').paragraphs.join(' '), /newest private link from the Family owner/);
+  assert.match(guideTopic('help', 'invitation').paragraphs.join(' '), /Privacy contact.*without forwarding the private link/);
+  assert.match(storage.paragraphs.join(' '), /ImprovMX to a Gmail inbox.*anything you attach.*verification links/);
 });
 
 test('email opt-out searches open the same reviewable preferences on web and mobile', () => {
@@ -669,7 +672,10 @@ test('privacy search finds policy notice, site storage and signed-out rights gui
   assert.equal(guideResults('privacy', 'material change')[0], policy);
   assert.match(policy.paragraphs.join(' '), /revision date.*print or save.*earlier version.*Before a material change.*what is changing, why and when.*notify affected account holders.*ask before applying it/);
   const storage = guideTopic('privacy', 'site-storage');
-  for (const query of ['cookies', 'tracking', 'site storage']) assert.equal(guideResults('privacy', query)[0], storage);
+  for (const query of ['cookies', 'tracking', 'site storage', 'Do Not Track', 'cross-site tracking']) {
+    assert.equal(guideResults('privacy', query)[0], storage);
+  }
+  assert.match(storage.paragraphs.join(' '), /does not add advertising trackers.*same sign-in and preference storage.*Do Not Track/);
   assert.match(storage.paragraphs.join(' '), /browser storage.*appearance preferences.*keep you signed in.*clearing Mintea’s site data.*device secure storage/i);
   assert.match(storage.paragraphs.join(' '), /network, device and delivery information.*whether a message bounced.*does not sell your financial records or use them for targeted advertising/);
   assert.match(guideTopic('privacy', 'storage').paragraphs.join(' '), /reads statement files on your device.*preview an import.*sends transaction details to its server.*leave out that row before previewing/);
@@ -688,17 +694,17 @@ test('privacy search explains optional property providers and the SimpleFIN prev
     assert.equal(guideResults('privacy', query)[0], property);
   }
   const propertyText = property.paragraphs.join(' ');
-  assert.match(propertyText, /sends what you typed to Photon.*no usable match.*same search to the U\.S\. Census Geocoder/);
-  assert.match(propertyText, /RentCast estimate.*address and any property type, bedroom count, bathroom count and square footage.*monthly estimates.*turn off monthly estimates/);
+  assert.match(propertyText, /External address searches and property estimates are paused.*typed to Photon.*no usable match.*U\.S\. Census Geocoder.*coordinates/);
+  assert.match(propertyText, /turn off monthly estimates.*RentCast estimate.*address and any property type, bedroom count, bathroom count and square footage/);
   const simplefin = guideTopic('privacy', 'simplefin-data');
   assert.equal(guideResults('privacy', 'SimpleFIN Bridge')[0], simplefin);
   const simplefinText = simplefin.paragraphs.join(' ');
   assert.match(simplefinText, /one-time setup token.*read-only access.*credential encrypted/);
   assert.match(simplefinText, /connection, account and transaction identifiers into comparison references.*raw identifiers stay out of the app preview and Mintea’s import receipts/);
-  assert.match(simplefinText, /clears the preview from the app.*leave Import, switch apps or change access.*authorize new imports for up to two hours.*Expired preview references can stay on the server until a newer preview replaces them or you remove the connection/);
+  assert.match(simplefinText, /Older previews cannot authorize new imports.*Preview references can remain on the server until you remove the connection/);
   assert.match(simplefinText, /saved to the selected Mintea account.*access to a shared account can see them/);
   assert.match(simplefinText, /receipt stays after you delete the transaction or forget the connection.*removes the receipt when your membership in that household ends/);
-  assert.match(simplefinText, /request ID in memory.*Closing Import, switching users or changing households clears that ID.*original session and your access to the destination/);
+  assert.match(simplefinText, /New SimpleFIN setup, previews and imports are paused/);
   assert.match(simplefinText, /remove the saved credential and preview references.*Revoke access separately in SimpleFIN.*Imported transactions stay in Activity/);
 });
 

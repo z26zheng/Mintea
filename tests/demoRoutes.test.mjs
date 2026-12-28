@@ -1508,7 +1508,7 @@ test('Free Help explains paused signups and links to the demo and free workflows
         PublicResourceHeader: empty, PublicSupportContact: empty },
     });
     const html = renderToStaticMarkup(createElement(Guide, { kind: 'help' }));
-    assert.match(html, /When signups are open, you can create a free account without a payment card/);
+    assert.match(html, /New accounts are paused.*sample household without a payment card.*sign in to an existing account/);
     assert.match(html, /In Settings, open Household plan to see Connect availability/);
     assert.match(html, /Mintea Connect is a proposed U\.S\. paid plan.*Public enrollment is closed/);
     assert.ok(links.includes('/terms'));
@@ -2675,7 +2675,7 @@ test('Welcome describes the demo separately from signup and uses the resolved th
     assert.match(page, /stroke="var\(--spark-line\)"/);
     assert.match(page, /fill="var\(--spark-line\)" stroke="var\(--surface\)"/);
     if (configured) {
-      assert.match(hero, /Bank linking is optional\./);
+      assert.match(hero, /No bank login needed\./);
       assert.match(hero, /data-entry-actions="".*Try the demo.*href="\/sign-in\?mode=sign-up"[^>]*class="mt-pill mt-hero-secondary"[^>]*>Check signup availability/);
       assert.match(hero, /id="demo-note"[^>]*>Explore a fictional household\. No sign-in needed\./);
     } else {
@@ -2711,8 +2711,8 @@ test('Pricing shows only the current free household plan and keeps account actio
     assert.match(section, /href="\/help\?topic=import"[^>]*data-landing-pricing=""[^>]*>Import a CSV from Monarch Money or Rocket Money/);
     assert.equal(/href="\/preview"[^>]*data-landing-pricing=""[^>]*>try the demo/.test(section), !props.isAuthenticated && !props.authPending);
     assert.match(section, /Share a budget.*separate login.*private.*export.*CSV/);
-    assert.match(section, /optional.*SimpleFIN Bridge requires a separate paid subscription.*on the web before subscribing/);
-    assert.equal(section.includes('If signups are paused'), !props.isAuthenticated && !props.authPending);
+    assert.match(section, /optional.*New bank links and SimpleFIN imports are paused.*import statement files for free/);
+    assert.equal(section.includes('New accounts are paused'), !props.isAuthenticated && !props.authPending);
     assert.doesNotMatch(section, /checkout|4\.99|49\.99|forever|free trial|unlimited/i);
     if (action) assert.match(section, action);
     else assert.doesNotMatch(section, /href="\/(?:sign-in|dashboard)/);
@@ -2726,14 +2726,14 @@ test('the public FAQ answers what Mintea costs and how to get started', () => {
   const Landing = loadLanding();
   const page = renderToStaticMarkup(createElement(Landing));
   const faq = /<details><summary>How much does Mintea cost\?<span[^>]*><\/span><\/summary><p>([^<]+)<\/p><\/details>/.exec(page)?.[1];
-  assert.match(faq, /free to use today.*When signups are open.*without a payment card/);
+  assert.match(faq, /free to use today.*New accounts are paused.*try the demo without a payment card/);
   assert.match(faq, /Start with a statement import or a manual account.*Rules can organize activity in private manual cash, bank or credit card accounts.*export your records/);
   assert.match(faq, /Bank connections are optional.*SimpleFIN Bridge is a separate paid service/);
   const bank = /<details><summary>Do I have to connect my bank\?<span[^>]*><\/span><\/summary><p>([^<]+)<\/p><\/details>/.exec(page)?.[1];
   assert.match(bank, /Add balances and transactions by hand or import a CSV, OFX, QFX, QBO or CAMT\.053 file/);
   assert.match(bank, /transaction CSV from Monarch Money or Rocket Money/);
-  assert.match(bank, /Plaid availability depends on your institution.*connections are open for your household/);
-  assert.match(page, /Accept the invitation before you set up accounts or import records.*when signups are open/);
+  assert.match(bank, /New bank connections and reconnecting are paused.*status or disconnect/);
+  assert.match(page, /New invitations and joining a Family are paused.*older link.*Family → People/);
 });
 
 test('compact Welcome navigation opens its section links and dismisses with focus in the right place', () => {
@@ -2823,7 +2823,7 @@ test('the signed-out marketing page publishes About and its public routes only w
   assert.ok(about);
   assert.match(about, /tabindex="-1" aria-labelledby="about-title"/);
   assert.match(about, /id="about-title">About Mintea.*operated by <strong>Fixture &amp; Company LLC/);
-  assert.match(about, /free personal finance app.*Connecting a bank is optional/);
+  assert.match(about, /free personal finance app.*New accounts and new bank connections are paused/);
   assert.match(about, /href="mailto:help%2Bmintea@example\.test">help\+mintea@example\.test/);
   for (const route of ['/help', '/privacy', '/delete-account']) assert.ok(about.includes(`href="${route}"`));
   assert.match(about, /href="\/privacy"[^>]*data-landing-resource[^>]*>Privacy policy/);
@@ -3165,7 +3165,7 @@ test('Home shows account invitation setup without exposing the address or switch
   assert.equal(notice(), '');
   auth.signInRestore = null;
   startup.initialHomeAuthHelp = 'expired-email-link';
-  assert.match(notice(), /This link didn’t work.*ask the sender for a new invitation/);
+  assert.match(notice(), /This link didn’t work.*existing account.*Forgot your password.*Help.*New invitations are paused/);
   assert.doesNotMatch(notice(), /setup=account-invite/);
 });
 

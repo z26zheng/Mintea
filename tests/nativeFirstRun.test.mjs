@@ -480,10 +480,12 @@ test('Expo Router selects the native sample route on iOS and Android and the cur
 
 test('native welcome puts a disclosed sample before account creation and reflows around the safe areas', () => {
   const phone = view('components/landing/LandingPage.tsx', { width: 320, height: 568, fontScale: 1.7 });
-  assert.match(phone.render(), /Explore a sample household.*fictional data.*No sign-in needed.*Check signup availability.*free for your household.*No payment card required.*paused during the pilot/);
+  assert.match(phone.render(), /Explore a sample household.*fictional data.*No sign-in needed.*Check signup availability.*free for your household.*No payment card required.*New accounts are paused.*Delete account/);
   phone.actions.get('Explore a sample household').onPress();
   phone.actions.get('Check signup availability').onPress();
   assert.deepEqual(phone.calls, [['push', '/preview'], ['push', { pathname: '/(auth)/sign-in', params: { mode: 'sign-up' } }]]);
+  phone.actions.get('Delete account').onPress();
+  assert.deepEqual(phone.calls.at(-1), ['push', '/delete-account']);
   assert.equal(phone.images[0].resizeMode, 'cover');
   assert.equal(phone.images[0].accessible, false);
   assert.match(phone.render(), /Check signup availability.*Sample net worth/);

@@ -591,7 +591,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
             detail={settingsTopics.connect.detail} expanded={topic === 'connect'} disabled={busy}
             onToggle={() => onTopic(topic === 'connect' ? null : 'connect')}>
             <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">
-              You can keep tracking accounts manually. You choose which accounts to share.
+              You can keep tracking accounts manually. New accounts you add here stay private.
             </Text>
             <PlaidConnectOptions primaryLabel="Connect a bank" statementHelp={false} />
           </SettingsDisclosure>

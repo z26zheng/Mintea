@@ -8,7 +8,7 @@ export function PublicCompany({ contact }: { contact: NonNullable<ReturnType<typ
       <div className="mt-company-intro">
         <h2 id="about-title">About Mintea</h2>
         <p>Mintea is operated by <strong>{contact.publisher}</strong>.</p>
-        <p>Mintea is a free personal finance app for tracking balances and spending, creating budgets, and planning for bills and savings. You can enter balances and transactions yourself. Connecting a bank is optional.</p>
+        <p>Mintea is a free personal finance app for tracking balances and spending, creating budgets, and planning for bills and savings. You can enter balances and transactions yourself. New accounts and new bank connections are paused.</p>
       </div>
       <div className="mt-company-contact">
         <h3>Support and account information</h3>

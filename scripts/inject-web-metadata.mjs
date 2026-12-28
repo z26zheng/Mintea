@@ -27,7 +27,7 @@ const contact = offlinePreview ? null : getPublicSupportContact();
 const indexPath = path.resolve(process.cwd(), 'dist/index.html');
 await writeIosAssociation(path.dirname(indexPath), offlinePreview ? {} : process.env);
 const description =
-  'Track net worth, plan a budget, spot recurring bills and set savings goals for free. Try Mintea with sample data before connecting an account.';
+  'Track net worth, plan a budget, spot recurring bills and set savings goals for free. Explore Mintea with sample data. No bank login needed.';
 function demoPreviewOrigin(env) {
   // Only use Vercel's deployment hostname in an explicit Preview environment.
   // A local or independently hosted export has no approved sharing origin yet.
@@ -225,7 +225,7 @@ function homeFallback() {
   return `<noscript>${fallbackStyle}
     <main class="mintea-resource">
       ${intro}
-        <p>Mintea is a free personal finance app for tracking balances and spending, creating budgets, and planning for bills and savings. You can enter balances and transactions yourself. Connecting a bank is optional.</p>
+        <p>Mintea is a free personal finance app for tracking balances and spending, creating budgets, and planning for bills and savings. You can enter balances and transactions yourself. New accounts and new bank connections are paused.</p>
         <p>Enable JavaScript to ${offlinePreview ? 'try the demo with sample data' : 'sign in or try the demo'}. You can read the pages below without it.</p>
         <h2>Support and account information</h2>
         ${support}

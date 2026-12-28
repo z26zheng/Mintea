@@ -99,7 +99,7 @@ export const connectTermsSections = [
   {
     title: 'What stays free',
     paragraphs: [
-      'Manual accounts, statement imports, budgets, reports, household sharing and data exports are free. When signups are open, you can create an account without a payment card.',
+      'Manual accounts, statement imports, budgets, reports, existing Family access and data exports are free. New accounts and Family invitations are paused.',
     ],
   },
 ];

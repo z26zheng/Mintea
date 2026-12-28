@@ -2347,7 +2347,7 @@ test('Family savings offers setup for a verified empty audience and goal creatio
   assert.equal(view.buttons.has('New Family goal'), false);
 
   audience = history;
-  assert.match(view.render(props), /Invite someone or join a Family to create a shared goal/);
+  assert.match(view.render(props), /Shared goals need another Family member.*Invitations are paused.*plan a personal goal/);
   assert.equal(view.buttons.has('New Family goal'), false);
   const trigger = {};
   view.buttons.get('Open Family').onPress({ currentTarget: trigger });
@@ -2383,7 +2383,7 @@ test('a Family goal draft keeps its entries when the last eligible recipient lea
   assert.equal(view.buttons.get('Review').disabled, false);
 
   members = [];
-  assert.match(view.render(props), /No Family recipients are available/);
+  assert.match(view.render(props), /No other Family members are available.*Invitations are paused/);
   assert.equal(view.buttons.get('Review').disabled, true);
   assert.equal(view.fields.get('Goal name').value, 'Trip');
   assert.equal(view.fields.get('Target amount (USD)').value, '52.99');

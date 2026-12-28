@@ -71,7 +71,7 @@ export function LandingPage({ configured = true }: {
           <Button label="Check signup availability" variant="secondary" accessibilityHint="Opens account setup"
             onPress={() => router.push({ pathname: '/(auth)/sign-in', params: { mode: 'sign-up' } })} />
           <Text className="text-center text-sm leading-5 text-ink-600 dark:text-ink-300">
-            Manual accounts, budgets and reports are free for your household. No payment card required. New accounts may be paused during the pilot.
+            Manual accounts, budgets and reports are free for your household. No payment card required. New accounts are paused.
           </Text>
         </>
       ) : null}
@@ -79,6 +79,7 @@ export function LandingPage({ configured = true }: {
         <AuthTextButton label="Help" onPress={() => router.push('/help')} />
         <AuthTextButton label="Privacy policy" onPress={() => router.push('/privacy')} />
         <AuthTextButton label="Connect terms" onPress={() => router.push('/terms')} />
+        <AuthTextButton label="Delete account" onPress={() => router.push('/delete-account')} />
       </View>
     </View>
   );
