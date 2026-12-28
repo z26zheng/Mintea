@@ -40,11 +40,14 @@ const listings = [
 // Check only the paste-ready fields. The rest of each worksheet also
 // contains rollout instructions for future products and test households.
 const unavailableActions = [
+  ['new Mintea registration', /\b(?:create|open|register|set up) (?:a |an |your )?(?:new |own )?mintea account\b|\b(?:sign up|register) (?:for|with) mintea\b/i],
+  ['new Family access', /\b(?:invite|add) (?:a |an |your |new )?(?:family|household) members?\b|\b(?:join|start) (?:a |your |an existing )?family (?:group|household)\b|\b(?:share (?:your |eligible |existing )*accounts? |accounts? to share )with invited (?:family|household) members?\b/i],
   ['new bank enrollment', /\b(?:connect|link) (?:a |an |your )?(?:new |eligible |supported )?(?:u\.?s\.? )?banks?\b|\b(?:open|launch|use) plaid link\b/i],
   ['paid enrollment', /\b(?:subscribe to|buy|purchase|upgrade to|start a trial of) (?:mintea )?connect\b/i],
   ['credit pulls', /\b(?:pull|fetch) (?:a |your )?(?:live )?credit (?:report|score)\b/i],
   ['money movement', /\b(?:automatically transfer|move) (?:your )?money (?:to|between|from)\b/i],
   ['staffed bill services', /\b(?:we|Mintea) (?:can |will )?(?:cancel(?:s)? (?:your )?subscriptions|negotiates? (?:your )?bills)\b/i],
+  ['new receipt intake or scanning', /\b(?:attach|upload|scan|photograph) (?:a |your |new |paper )*receipts?\b/i],
 ];
 
 function checkFreeExperience(listing, fields) {
@@ -52,6 +55,8 @@ function checkFreeExperience(listing, fields) {
   const review = fields.get(listing.review);
   assert(/\bMintea Free\b/.test(description) && /\b(?:manual(?:ly)?|by hand)\b/i.test(description) &&
     /\bimport\w*\b/i.test(description), `${listing.name} must explain manual entry and imports on Mintea Free.`);
+  assert(/\bnew account registration is paused\b/i.test(description),
+    `${listing.name} must tell prospective users that new account registration is paused.`);
   assert(/\bHousehold plan\b/.test(review) && /\bMintea Free\b/.test(review) &&
     /\bimport\w*\b/i.test(review) && /\bReview account deletion\b/.test(review),
   `${listing.name} must direct reviewers to Free, import and deletion controls.`);

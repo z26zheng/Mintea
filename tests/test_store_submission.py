@@ -169,6 +169,39 @@ class StoreSubmissionTest(unittest.TestCase):
             self.verify("ios", artifact, digest=initial_digest[:-1])
         self.assertEqual(self.calls, [])
 
+    def test_held_submission_rejects_enabled_native_features_before_running_checks(self):
+        for platform in ENTRIES:
+            for extra, env, message in (
+                ({"nativePushProjectId": PROJECT}, {}, "native push off"),
+                ({}, {"EXPO_PUBLIC_MINTEA_NATIVE_PUSH": "true"}, "native push off"),
+                ({"nativePushProjectId": PROJECT}, {"EXPO_PUBLIC_MINTEA_NATIVE_PUSH": "true"}, "native push off"),
+                ({"nativeSimplefin": True}, {}, "native SimpleFIN off"),
+                ({}, {"MINTEA_NATIVE_SIMPLEFIN": "true"}, "native SimpleFIN off"),
+                ({"nativeSimplefin": True}, {"MINTEA_NATIVE_SIMPLEFIN": "true"}, "native SimpleFIN off"),
+                ({"nativeSimplefin": "false"}, {}, "native SimpleFIN off"),
+                ({}, {"MINTEA_WALLET_PICKER": "1"}, "Wallet transaction picker off"),
+            ):
+                with self.subTest(platform=platform, extra=extra, env=env):
+                    with self.assertRaisesRegex(ValueError, message):
+                        self.verify(platform, self.package(platform, extra=extra), env=env)
+        self.assertEqual(self.calls, [])
+
+    def test_held_submission_passes_off_settings_and_existing_billing_configuration(self):
+        for platform, billing_key in (("ios", "IOS"), ("android", "ANDROID")):
+            with self.subTest(platform=platform):
+                self.calls.clear()
+                env = {
+                    "EXPO_PUBLIC_MINTEA_NATIVE_PUSH": "false",
+                    "MINTEA_NATIVE_SIMPLEFIN": "false",
+                    "MINTEA_WALLET_PICKER": "0",
+                    f"EXPO_PUBLIC_REVENUECAT_{billing_key}_KEY": "appl_fixture" if platform == "ios" else "goog_fixture",
+                    "EXPO_PUBLIC_MINTEA_CONNECT": "true",
+                }
+                self.verify(platform, self.package(platform, extra={"nativeSimplefin": False}), env=env)
+                command, child, _ = self.calls[0]
+                self.assertEqual(command[1], "scripts/check-store-build.py")
+                self.assertEqual({key: child[key] for key in env}, env)
+
     def test_exact_project_and_file_for_both_platforms(self):
         for platform in ENTRIES:
             with self.subTest(platform=platform):

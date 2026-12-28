@@ -28,10 +28,16 @@ test('both Free store listings pass with reviewed imports and self-service optio
   assert.deepEqual(checkStoreListings(file => listing(file) + '\nFor a paid review, subscribe to Connect.\n'), report);
   assert.doesNotThrow(() => change(play, 'Release notes', () =>
     'Open a cancellation guide. Compare your bill with a quote or record a transfer between your accounts.'));
+  assert.doesNotThrow(() => change(apple, 'Promotional text', () =>
+    'Add a manual account, review existing Family access, or download a saved receipt.'));
 });
 
 test('store fields reject directions to use unavailable Free services, including the old bank pitch', () => {
   for (const [file, field, copy, error] of [
+    [apple, 'Description', 'Create a Mintea account to save your own records.', /new Mintea registration/],
+    [play, 'Full description', 'Sign up for Mintea.', /new Mintea registration/],
+    [apple, 'Description', 'Choose which eligible accounts to share with invited household members.', /new Family access/],
+    [play, 'Release notes', 'Invite new Family members.', /new Family access/],
     [apple, 'Description', 'Connect a supported U.S. bank to sync account activity.', /bank enrollment/],
     [play, 'Release notes', 'Link your bank.', /bank enrollment/],
     [apple, 'App Review notes', 'Open Plaid\nLink.', /bank enrollment/],
@@ -39,7 +45,16 @@ test('store fields reject directions to use unavailable Free services, including
     [apple, 'Promotional text', 'Pull your credit report.', /credit pulls/],
     [play, 'Full description', 'Automatically transfer money to savings.', /money movement/],
     [play, 'Release notes', 'We will negotiate your bills.', /staffed bill services/],
-  ]) assert.throws(() => change(file, field, text => text + ' ' + copy), error);
+    [apple, 'Promotional text', 'Scan a paper receipt with your camera.', /new receipt intake or scanning/],
+    [play, 'Release notes', 'Upload your receipts.', /new receipt intake or scanning/],
+  ]) assert.throws(() => change(file, field, text => text + ' ' + copy), error, copy);
+});
+
+test('public descriptions disclose the pause before prospective users install', () => {
+  for (const [file, field] of [[apple, 'Description'], [play, 'Full description']]) {
+    assert.throws(() => change(file, field, text => text.replace('New account registration is paused.', '')),
+      /must tell prospective users that new account registration is paused/);
+  }
 });
 
 test('reviewers can find the actual Free plan, statement import and deletion paths', () => {

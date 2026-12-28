@@ -11,8 +11,8 @@ The EAS project and production environment belong to the release owner.
 Use the existing linked project, its intended signing credentials, and
 the public Supabase URL and publishable or legacy anon key for the deployment
 listed in `scripts/production-supabase.json`. Keep private keys in their
-credential stores. Set up native push separately if enabled. Store iOS builds
-use the production APNs entitlement. [EAS environments][environments]
+credential stores. The held submission leaves native push off on both
+platforms. [EAS environments][environments]
 
 Start each production EAS cloud job from a clean checkout of the approved mobile
 commit. Confirm `git status --porcelain` is empty and record
@@ -35,7 +35,8 @@ The app name stays **Mintea** on both platforms. Run
 `node scripts/check-client-export.mjs store-target` with those settings and
 the intended production Supabase settings before starting EAS builds. Verify
 the mailbox and the signed-out support and deletion pages before submission.
-Confirm that older invitations on the original host still open.
+Confirm that older invitations on the original host open the paused invitation
+screen without blocking existing sign-in or recovery.
 [Domain rollout](RELEASE.md#custom-public-domain)
 
 The `development`, `preview`, and local Release workflows can still use a
@@ -112,18 +113,24 @@ signed-out reader still needs to sign in.
 
 ## Moving an existing login to a phone
 
-Email-only builds offer **Used Google on the web?** on sign-in. Follow the
-email link to set a Mintea password for the verified address. Check the
-same account and household on a second client. Confirm a previous link
-cannot override the latest request. Sign-in also offers **Resend confirmation**
-for a signup that has not been verified. Test delivery, return to the app,
-MFA and switching to another household before distribution.
+Test the exact iOS and Play-signed builds with existing synthetic accounts.
+Email-only builds offer **Used Google on the web?** on sign-in. Request a
+link and open it on the requesting device to set a Mintea password for the
+verified address. Confirm the same account and household on a second client.
+Also exercise ordinary password sign-in, **Forgot your password?** and
+**Resend confirmation** for an existing unconfirmed account. Check confirmation
+from a cold start and password recovery from a warm app. Confirm a previous
+link cannot replace a newer sign-in or recovery request. Test delivery, MFA
+and switching accounts before distribution. The static submission probe
+checks hosted Auth settings and routes. Signed-device and mailbox rehearsals
+establish that the actual links work.
 
 For a separate Mintea website backed by the same Supabase project, set
 `EXPO_PUBLIC_MINTEA_WEB_ORIGIN` to its exact HTTPS origin. Paste a Family
-link from that website on both platforms. Reject another host and check
-that returning from the review restores the original screen. No wildcard
-or invitation token belongs in the build configuration.
+link from that website on both platforms. In the held release, confirm it
+cannot add Family access from either host. Verify that existing sign-in and
+recovery still work after leaving the paused invitation. Use an exact origin
+in build configuration and keep invitation tokens out of it.
 
 ## Native provider sign-in
 
@@ -143,8 +150,12 @@ uses its own switch.
 - In Supabase Auth, allow a native redirect of the form
   `mintea://auth/native-callback?flow=oauth&attempt=<uuid>`. Test the allowlist
   with a generated attempt. At Google, authorize the Supabase HTTPS
-  `/auth/v1/callback` and verify the consent screen permits the release audience.
-  A browser OAuth client handles Android and web.
+  `/auth/v1/callback`. For a signed Android build with Google enabled, verify
+  that Supabase enables the provider and the Google consent configuration
+  admits the intended returning audience. Complete a returning sign-in on
+  the exact signed build, confirm the existing account and household, and
+  confirm a new Google identity cannot create an account. A browser OAuth
+  client handles Android and web.
 - For iOS, configure Sign in with Apple for the application and its associated
   Services ID in Apple Developer. Register the same Supabase HTTPS provider
   callback and set the Services ID and client secret in Supabase Auth. Verify
@@ -155,8 +166,9 @@ uses its own switch.
   Verify that integration before changing the release gate. [Apple login rules](https://developer.apple.com/app-store/review/guidelines/#login-services) · [Apple account deletion](https://developer.apple.com/support/offering-account-deletion-in-your-app/)
 - In the exact signed device build, check provider sign-in when enabled and
   email/password when disabled. Test account switching, returning after
-  cancelling, and fresh and existing accounts. Verify cold and warm returns,
-  authenticator MFA, invitation continuation and a protected-page continuation.
+  cancelling, returning access and the new-account hold. Verify cold and warm
+  returns, authenticator MFA, the paused invitation route and continued access
+  to a protected page after sign-in.
   Confirm an old browser return after sign-out or retry cannot change the reader.
   For Apple, check both sharing and hiding the account email before updating the
   review notes and the [privacy worksheet](store/privacy-worksheet.md).
@@ -199,16 +211,30 @@ publisher name, support email and `EXPO_PUBLIC_MINTEA_SITE_URL` used by the buil
 in the local verification environment. Match the exact spelling, including any
 trailing slash. The signed package check looks for the configured URL in Hermes.
 The signed package checker runs the same `store-target` preflight.
-The checks do not print those values. For either platform, use the same
-`MINTEA_NATIVE_SIMPLEFIN` setting for the build and package check. It defaults
-to `false`. Only opt in after the [SimpleFIN review](STORE_SUBMISSION.md#optional-simplefin-bridge)
+The checks keep those values out of their output. For the held store
+submission, leave `MINTEA_NATIVE_SIMPLEFIN` and `EXPO_PUBLIC_MINTEA_NATIVE_PUSH`
+unset or set them to `false`. Leave `MINTEA_WALLET_PICKER` unset or set it to
+`0`. Use these settings during the EAS build and when running
+`scripts/check-store-submission.py`. Submission rejects enabled settings and
+enabled SimpleFIN or push markers in the embedded Expo configuration. It
+runs the signed-package check with the held settings, including the Wallet
+marker and entitlement checks on iOS. Existing payer management and eligible
+restore can use the approved billing configuration. Keep new checkout paused
+on the backend and verify existing purchase access separately.
+
+The standalone `scripts/check-store-build.py` follows the settings supplied
+for the package. On a separately approved test build, use the same
+`MINTEA_NATIVE_SIMPLEFIN` setting for the build and package check. Only opt
+in after the [SimpleFIN review](STORE_SUBMISSION.md#optional-simplefin-bridge)
 for the target platform. The server independently restricts access.
 
-When push is enabled, supply `EXPO_PUBLIC_MINTEA_NATIVE_PUSH=true` and
-`EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID` for both the build and the package
-check. Enrollment uses the embedded `nativePushProjectId` verified in each
-package. It must match the embedded EAS project and the runtime EAS project
-when supplied. A separate Metro environment cannot enable or disable enrollment.
+For a separately approved push test build, supply
+`EXPO_PUBLIC_MINTEA_NATIVE_PUSH=true` and `EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID`
+for both the build and the package check. When enrollment is approved, the
+client uses the embedded `nativePushProjectId`. The package check matches it
+to the embedded EAS project. At runtime it must also match the runtime EAS
+project when supplied. The current native client keeps enrollment paused
+independently of package settings.
 For Android, set `MINTEA_PUSH_GOOGLE_SERVICES_FILE` to the approved Firebase client file
 for that package in both environments. Use an EAS file variable for the
 build and a private local path for verification. Keep the file outside Git.
@@ -243,10 +269,11 @@ backup and transport settings, the AAB's 16 KiB ZIP alignment setting, and
 16 KiB ELF load segment alignment for all bundled 64-bit native libraries.
 Verify the Play-delivered build on a 16 KiB Android device. The checker
 also verifies that the exported launcher can receive Mintea's browser
-callbacks through the packaged `mintea` scheme. The merged manifest must
-allow receipt capture while keeping camera hardware and autofocus
-optional. In the Play device catalog, check that these features do not
-exclude devices that support manual entry and the system file picker.
+callbacks through the packaged `mintea` scheme. The current package still
+declares camera permission and keeps camera hardware and autofocus optional.
+Verify the held release exposes no receipt-capture control or camera prompt.
+In the Play device catalog, check that the manifest includes devices that
+support manual entry and the system file picker without camera hardware.
 The iOS check validates the signed app and widget, approved team, App Store
 provisioning profiles, entitlements, versions, and permission descriptions.
 The main app must use the default `EXExpoAppSceneDelegate` application scene.
@@ -284,11 +311,14 @@ deletion review URL on the approved public host without a session. It checks
 that the URL serves the same web app as Home. Verify the sign-in continuation
 and deletion review separately with a disposable account.
 
-Keep the verified artifact with its result. Test that exact build in
-Play internal testing or TestFlight and verify production sign-in, the receipt
-picker and on-device scan, and the release permission prompts. Complete the
-store data and app privacy forms for its enabled features. See
-[Android receipt scanning](ANDROID_RECEIPTS.md#privacy-and-play-data-safety).
+Keep the verified artifact with its result. Test that exact build in Play
+internal testing or TestFlight. Verify existing sign-in and recovery, the
+closed registration screen, and access to Help, Privacy and Delete before
+sign-in. Confirm that new receipt picking, capture and scanning stay unavailable
+and that the receipt screens show no camera or photo-library prompt. Verify
+that an existing receipt owner can preview, download and remove a saved file,
+and can record a manual split. Complete the store data and app privacy forms
+for the signed packages and active backend. [Receipt hold](RECEIPT_LAUNCH_PRIVACY.md) · [Privacy worksheet](store/privacy-worksheet.md)
 
 ## Financial features on the signed candidate
 

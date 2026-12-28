@@ -17,7 +17,8 @@ IDENTITY_FILE = "scripts/production-identity.json"
 MOBILE_FILES = (IDENTITY_FILE, "apps/mintea/app.json", "scripts/check-store-build.py",
                 "scripts/check-store-listings.mjs", "scripts/check-client-export.mjs")
 BACKEND_FILES = (IDENTITY_FILE, "scripts/check-client-export.mjs", "scripts/verify-production-readiness.mjs",
-                 "scripts/release/public-metadata.mjs")
+                 "scripts/release/public-metadata.mjs", "scripts/optional-email-withdrawal-page.mjs",
+                 "supabase/functions/_shared/withdrawalPaths.mjs", "scripts/production-supabase.json")
 EAS_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I | re.ASCII)
 GIT_REVISION = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})")
 SHA256 = re.compile(r"[a-f0-9]{64}", re.I | re.ASCII)
@@ -58,6 +59,17 @@ def verify_eas_build(artifact, platform, project_id, build_id, revision):
     if store_build.get("revision") != revision:
         raise ValueError("The upload file does not match the approved mobile source revision.")
     return extra
+
+
+def check_held_store_features(extra, env):
+    # The generic signed-package check follows the supplied settings. For this
+    # submission, those settings must select the closed launch configuration.
+    if "nativePushProjectId" in extra or (env.get("EXPO_PUBLIC_MINTEA_NATIVE_PUSH") or "false") != "false":
+        raise ValueError("The held store release requires native push off in the package and verification settings.")
+    if extra.get("nativeSimplefin", False) is not False or env.get("MINTEA_NATIVE_SIMPLEFIN", "false") != "false":
+        raise ValueError("The held store release requires native SimpleFIN off in the package and verification settings.")
+    if (env.get("MINTEA_WALLET_PICKER") or "0") != "0":
+        raise ValueError("The held store release requires the Wallet transaction picker off.")
 
 
 def check_publisher(env, source):
@@ -155,6 +167,7 @@ def check_submission(args, env, run=run_check):
         raise ValueError("The upload file SHA-256 does not match the recorded candidate.")
     extra = verify_eas_build(artifact, args.platform, env.get("MINTEA_EAS_PROJECT_ID", ""),
                              args.eas_build_id, args.mobile_revision)
+    check_held_store_features(extra, env)
     ios_bank_return = args.platform == "ios" and "plaidIosLink" in extra
     if args.platform == "ios" and ios_bank_return != bool(env.get("MINTEA_PLAID_IOS_TEAM_ID")):
         raise ValueError("Match MINTEA_PLAID_IOS_TEAM_ID to the IPA's iOS bank return settings.")
