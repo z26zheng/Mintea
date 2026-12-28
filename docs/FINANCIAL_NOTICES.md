@@ -190,14 +190,16 @@ seller's `payer`, original checkout `record`, verified `event` and one
 `receipt`. Use `adjustment` for a successful refund and null for a sale.
 Copy `occurredAt` from the authoritative transaction, equal to the verified
 event time. Record the receipt's positive or zero `baseCents` and `taxCents`
-for that sale or refund. Verify the original amount, tax, cadence, refund
-allocation and settlement. Each refund receipt must include the tax
-returned by the provider. Across refunds on one invoice, the merchant's
-share of returned tax cannot exceed the tax retained by the merchant on
-the sale. Check both amounts even when the gross and deposit reconcile.
-Separately reconcile disputes, reversals,
-chargebacks or other adjustments that the sale/refund statement format
-cannot represent. Never omit a payout discrepancy to obtain a match.
+for that sale or refund. The checker compares the verified refund adjustment
+and receipt tax with `adjustment` and `customerTaxCents` from the independent
+seller settlement record. Use the same adjustment alias across all sources
+after resolving the seller's exact refund. Matching gross amounts and dates
+alone leave the refund identity unresolved.
+Across refunds on one invoice, the merchant's share of returned tax can
+use only the tax the merchant retained on the sale. Verify the original
+amount, tax, cadence, refund allocation and settlement. Separately reconcile
+disputes, reversals, chargebacks or other adjustments outside the sale and
+refund statement format. Include every payout discrepancy in the review.
 
 ## Interpret the result
 

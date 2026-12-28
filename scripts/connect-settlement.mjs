@@ -16,7 +16,8 @@ const example = {
   entries: [
     { entry: 1, charge: 1, payout: 1, kind: 'sale', date: '2025-03-01', grossCents: 540, feeCents: 45, withheldTaxCents: 0, netCents: 495 },
     { entry: 2, charge: 2, payout: 1, kind: 'sale', date: '2025-03-02', grossCents: 5400, feeCents: 190, withheldTaxCents: 0, netCents: 5210 },
-    { entry: 3, charge: 1, payout: 1, kind: 'refund', date: '2025-03-03', grossCents: 110, feeCents: 0, withheldTaxCents: 0, netCents: -110 },
+    { entry: 3, charge: 1, payout: 1, kind: 'refund', date: '2025-03-03', grossCents: 110, feeCents: 0,
+      withheldTaxCents: 0, netCents: -110, adjustment: 1, customerTaxCents: 10 },
   ],
   payouts: [
     { payout: 1, date: '2025-03-05', grossCents: 5940, refundCents: 110, feeCents: 235, withheldTaxCents: 0, netCents: 5595 },
@@ -33,15 +34,25 @@ const oneOf = (...values) => v => values.includes(v);
 const shape = schema => value => value && typeof value === 'object' && !Array.isArray(value) &&
   Object.keys(value).length === Object.keys(schema).length &&
   Object.entries(schema).every(([key, check]) => Object.hasOwn(value, key) && check(value[key]));
-const rows = schema => list => Array.isArray(list) && list.length <= 10_000 && list.every(shape(schema));
+const list = check => value => Array.isArray(value) && value.length <= 10_000 && value.every(check);
+const rows = schema => list(shape(schema));
+const entryFields = {
+  entry: positive, charge: positive, payout: positive, kind: oneOf('sale', 'refund'), date,
+  grossCents: positive, feeCents: integer, withheldTaxCents: amount, netCents: integer,
+};
+const basicEntry = shape(entryFields);
+const refundEntry = shape({
+  ...entryFields, kind: oneOf('refund'),
+  adjustment: value => value === null || positive(value),
+  customerTaxCents: value => value === null || amount(value),
+});
 const valid = shape({
   channel: oneOf('stripe', 'apple', 'google'), stage: oneOf('fixture', 'sandbox', 'signed-test', 'live'),
   currency: oneOf('USD'), asOf: date,
   counts: shape({ sales: amount, refunds: amount, payouts: amount }),
   invoices: rows({ invoice: positive, charge: positive, cadence: oneOf('monthly', 'annual'),
     baseCents: positive, taxCents: amount, refundedCents: amount }),
-  entries: rows({ entry: positive, charge: positive, payout: positive, kind: oneOf('sale', 'refund'), date,
-    grossCents: positive, feeCents: integer, withheldTaxCents: amount, netCents: integer }),
+  entries: list(row => basicEntry(row) || refundEntry(row)),
   payouts: rows({ payout: positive, date, grossCents: amount, refundCents: amount, feeCents: integer,
     withheldTaxCents: integer, netCents: integer }),
   deposits: rows({ posting: positive, payout: positive, date, netCents: integer }),
@@ -73,6 +84,7 @@ export function checkSettlement(input, today = new Date().toISOString().slice(0,
   index(entries, 'entry', 'duplicate_entry');
   const orders = index(invoices, 'charge', 'duplicate_invoice_charge');
   const charges = index(sales, 'charge', 'duplicate_charge');
+  index(refunds.filter(row => row.adjustment != null), 'adjustment', 'duplicate_refund_adjustment');
   const batches = index(payouts, 'payout', 'duplicate_payout');
   index(deposits, 'posting', 'reused_bank_posting');
   const bank = index(deposits, 'payout', 'duplicate_deposit');
@@ -90,9 +102,17 @@ export function checkSettlement(input, today = new Date().toISOString().slice(0,
     if (row.withheldTaxCents > row.grossCents || (!refund && row.feeCents < 0) ||
         row.netCents !== sign * (row.grossCents - row.withheldTaxCents) - row.feeCents) hold('entry_net_mismatch');
     if (refund) {
-      const prior = returned.get(row.charge) ?? { gross: 0, tax: 0 };
+      const prior = returned.get(row.charge) ?? { gross: 0, withheldTax: 0, customerTax: 0, base: 0 };
       prior.gross += row.grossCents;
-      prior.tax += row.withheldTaxCents;
+      prior.withheldTax += row.withheldTaxCents;
+      if (row.adjustment == null || row.customerTaxCents == null) hold('missing_refund_evidence');
+      if (row.customerTaxCents != null) {
+        if (row.customerTaxCents < row.withheldTaxCents || row.customerTaxCents > row.grossCents) {
+          hold('refund_mismatch');
+        }
+        prior.customerTax += row.customerTaxCents;
+        prior.base += row.grossCents - row.customerTaxCents;
+      }
       returned.set(row.charge, prior);
     }
     const batch = totals.get(row.payout) ?? { grossCents: 0, refundCents: 0, feeCents: 0, withheldTaxCents: 0, netCents: 0 };
@@ -107,9 +127,11 @@ export function checkSettlement(input, today = new Date().toISOString().slice(0,
     if (!sale) { hold('missing_sale'); continue; }
     if (prices[invoice.cadence] !== invoice.baseCents || invoice.baseCents + invoice.taxCents !== sale.grossCents ||
         sale.withheldTaxCents > invoice.taxCents) hold('invoice_mismatch');
-    const refund = returned.get(invoice.charge) ?? { gross: 0, tax: 0 };
+    const refund = returned.get(invoice.charge) ?? { gross: 0, withheldTax: 0, customerTax: 0, base: 0 };
     if (refund.gross !== invoice.refundedCents || refund.gross > sale.grossCents ||
-        refund.tax > sale.withheldTaxCents || refund.gross - refund.tax > sale.grossCents - sale.withheldTaxCents) {
+        refund.withheldTax > sale.withheldTaxCents || refund.gross - refund.withheldTax > sale.grossCents - sale.withheldTaxCents ||
+        refund.base > invoice.baseCents || refund.customerTax > invoice.taxCents ||
+        refund.customerTax - refund.withheldTax > invoice.taxCents - sale.withheldTaxCents) {
       hold('refund_mismatch');
     }
   }
@@ -147,10 +169,8 @@ export function checkSettlementWithNotices(input, now = Date.now()) {
   if (ledger.untested.length) issues.add('untested_settlement');
   const invoices = new Map(settlement.invoices.map(row => [row.invoice, row]));
   const entries = new Map(settlement.entries.map(row => [row.entry, row]));
-  const sales = new Map(settlement.entries.filter(row => row.kind === 'sale').map(row => [row.charge, row]));
   const used = new Set();
   const payments = new Map();
-  const refunded = new Map();
   for (const row of bindings) {
     const invoice = invoices.get(row.invoice);
     const entry = entries.get(row.entry);
@@ -160,22 +180,15 @@ export function checkSettlementWithNotices(input, now = Date.now()) {
       issues.add('unmatched_binding');
       continue;
     }
-    if (row.occurredAt.slice(0, 10) > entry.date || row.baseCents + row.taxCents !== entry.grossCents ||
-        (entry.kind === 'refund') !== (row.adjustment !== null)) issues.add('receipt_mismatch');
+    if (row.occurredAt.slice(0, 10) > entry.date || row.baseCents + row.taxCents !== entry.grossCents) {
+      issues.add('receipt_mismatch');
+    }
     if (entry.kind === 'sale') {
-      if (invoice.baseCents !== row.baseCents || invoice.taxCents !== row.taxCents) issues.add('receipt_mismatch');
-    } else {
-      const sale = sales.get(entry.charge);
-      const merchantTax = row.taxCents - entry.withheldTaxCents;
-      if (merchantTax < 0) issues.add('receipt_mismatch');
-      const total = refunded.get(row.invoice) ?? { base: 0, tax: 0, merchantTax: 0 };
-      total.base += row.baseCents;
-      total.tax += row.taxCents;
-      total.merchantTax += Math.max(0, merchantTax);
-      // Only the portion of the original tax the merchant received can fund its refunds.
-      if (total.base > invoice.baseCents || total.tax > invoice.taxCents ||
-          (sale && total.merchantTax > invoice.taxCents - sale.withheldTaxCents)) issues.add('receipt_mismatch');
-      refunded.set(row.invoice, total);
+      if (row.adjustment !== null || invoice.baseCents !== row.baseCents || invoice.taxCents !== row.taxCents) {
+        issues.add('receipt_mismatch');
+      }
+    } else if (entry.adjustment !== row.adjustment || entry.customerTaxCents !== row.taxCents) {
+      issues.add('receipt_mismatch');
     }
     payments.set(row.receipt, { ...row, kind: entry.kind, charge: entry.charge, cadence: invoice.cadence });
   }
@@ -200,10 +213,10 @@ function exampleWithNotices() {
     const proof = notices.receipts.find(item => item.event === event.event);
     event.at = entry.date + 'T12:00:00.000Z';
     proof.at = entry.date + 'T12:01:00.000Z';
-    const baseCents = refund ? 100 : example.invoices[entry.charge - 1].baseCents;
+    const taxCents = refund ? entry.customerTaxCents : example.invoices[entry.charge - 1].taxCents;
     return { entry: entry.entry, invoice: entry.charge, record: record.record, event: event.event,
       receipt: proof.receipt, payer: record.owner, adjustment: event.state.adjustment,
-      baseCents, taxCents: entry.grossCents - baseCents, occurredAt: event.at };
+      baseCents: entry.grossCents - taxCents, taxCents, occurredAt: event.at };
   });
   return { settlement: example, notices, bindings };
 }

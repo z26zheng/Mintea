@@ -39,8 +39,9 @@ test('store withholding, partial refunds and fee credits reconcile across differ
     data.counts.payouts = 2;
     data.counts.refunds = 2;
     Object.assign(data.entries[0], { withheldTaxCents: 41, netCents: 454 });
-    Object.assign(data.entries[2], { payout: 2, grossCents: 60, withheldTaxCents: 5, feeCents: -4, netCents: -51 });
-    data.entries.push({ ...data.entries[2], entry: 4, grossCents: 50, netCents: -41 });
+    Object.assign(data.entries[2], { payout: 2, grossCents: 60, withheldTaxCents: 5, feeCents: -4, netCents: -51,
+      customerTaxCents: 5 });
+    data.entries.push({ ...data.entries[2], entry: 4, adjustment: 2, grossCents: 50, netCents: -41 });
     data.entries.reverse();
     data.payouts = [
       { payout: 2, date: '2025-03-08', grossCents: 0, refundCents: 110, feeCents: -8, withheldTaxCents: -10, netCents: -92 },
@@ -51,6 +52,9 @@ test('store withholding, partial refunds and fee credits reconcile across differ
       { posting: 2, payout: 2, date: '2025-03-08', netCents: -92 },
     ];
     assert.deepEqual(checkSettlement(data).issues, []);
+    data.entries[0].adjustment = data.entries[1].adjustment;
+    assert.deepEqual(checkSettlement(data).issues, ['duplicate_refund_adjustment']);
+    data.entries[0].adjustment = 2;
     data.entries[1].withheldTaxCents = 41;
     assert.ok(checkSettlement(data).issues.includes('refund_mismatch'));
   }
@@ -74,7 +78,7 @@ test('a full refund with residual provider withholding needs independent tax rev
   const data = ledger();
   data.invoices[0].refundedCents = 540;
   Object.assign(data.entries[0], { withheldTaxCents: 41, netCents: 454 });
-  Object.assign(data.entries[2], { grossCents: 540, netCents: -540 });
+  Object.assign(data.entries[2], { grossCents: 540, netCents: -540, customerTaxCents: 41 });
   Object.assign(data.payouts[0], { refundCents: 540, withheldTaxCents: 41, netCents: 5124 });
   data.deposits[0].netCents = 5124;
   assert.deepEqual(checkSettlement(data).issues, ['refund_mismatch']);
@@ -82,6 +86,24 @@ test('a full refund with residual provider withholding needs independent tax rev
   Object.assign(data.payouts[0], { withheldTaxCents: 0, netCents: 5165 });
   data.deposits[0].netCents = 5165;
   assert.deepEqual(checkSettlement(data).issues, []);
+});
+
+test('a balanced refund with incomplete independent evidence holds', () => {
+  for (const channel of ['stripe', 'apple', 'google']) {
+    const data = ledger();
+    data.channel = channel;
+    const refund = data.entries.find(row => row.kind === 'refund');
+    refund.adjustment = null;
+    assert.deepEqual(checkSettlement(data).issues, ['missing_refund_evidence']);
+    refund.adjustment = 1;
+    refund.customerTaxCents = null;
+    assert.deepEqual(checkSettlement(data).issues, ['missing_refund_evidence']);
+    delete refund.adjustment;
+    delete refund.customerTaxCents;
+    const held = cli('--check', JSON.stringify(data));
+    assert.equal(held.status, 1);
+    assert.deepEqual(JSON.parse(held.stdout).issues, ['missing_refund_evidence']);
+  }
 });
 
 test('missing, reused and inconsistent records hold even if the remaining totals balance', () => {

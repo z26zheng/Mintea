@@ -220,13 +220,19 @@ node --experimental-strip-types scripts/connect-settlement.mjs --check < private
    cadence, base price, tax charged and cumulative successful refunds in
    `invoices`. A renewal has its own invoice and charge.
 3. Copy each provider sale and refund to `entries` in whole USD cents.
-   Use positive gross amounts including tax. Specify the original charge
-   for refunds. Fees are costs, with negative values for fee credits.
-   `withheldTaxCents` is tax retained by the provider on a sale or returned
-   by the provider on a refund, expressed as a positive amount or zero.
-   Tax retained by Mintea for later remittance stays in cash. Compare
-   signed net proceeds with gross less withheld tax, reversing that
-   difference on refunds, then subtracting fees.
+   Use positive gross amounts including tax. For each refund, record the
+   original charge and a unique `adjustment` alias for the seller's exact
+   successful refund. Copy `customerTaxCents` from the seller refund record.
+   It includes all customer tax returned, including any share funded by
+   the merchant. Use zero when the source confirms no tax was refunded.
+   Use null while either seller fact is unverified. Older sample rows
+   without these fields also hold until the evidence is supplied.
+   Fees are costs, with negative values for fee credits. `withheldTaxCents`
+   is tax retained by the provider on a sale or returned from that
+   withholding on a refund, expressed as a positive amount or zero. Tax
+   retained by Mintea for later remittance stays in cash. Compare signed
+   net proceeds with gross less withheld tax, reversing that difference
+   on refunds, then subtracting fees.
 4. Independently copy each payout's sales gross, refunds, signed fees,
    signed net tax withheld and net proceeds into `payouts`. Enter the
    corresponding signed bank posting in `deposits`. Assign a separate
