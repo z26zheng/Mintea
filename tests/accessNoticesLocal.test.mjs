@@ -36,10 +36,14 @@ const fixtureSql = `
     left join mintea_mail.handoffs h on h.delivery_id = a.id and h.recipient_id = a.recipient_id and h.version = 1
     where a.id = p_id;
   $$;
+  create function public.fixture_access_has_handoff(p_id uuid) returns boolean
+  language sql stable security definer set search_path = '' as $$
+    select exists (select 1 from mintea_mail.handoffs where delivery_id = p_id);
+  $$;
   revoke all on function public.fixture_access_due(uuid), public.fixture_access_address(uuid,text),
-    public.fixture_access_state(uuid) from public;
+    public.fixture_access_state(uuid), public.fixture_access_has_handoff(uuid) from public;
   grant execute on function public.fixture_access_due(uuid), public.fixture_access_address(uuid,text),
-    public.fixture_access_state(uuid) to service_role;
+    public.fixture_access_state(uuid), public.fixture_access_has_handoff(uuid) to service_role;
 `;
 
 const runFixture = (run, signal) => withLedgerFixture(run, signal, { serviceAccess: true, fixtureSql });
@@ -77,12 +81,30 @@ async function accessFixture({ client, readers, service }) {
       return authResponse(id, id === member.id ? address : undefined);
     } } },
   };
+  const changeAddress = async email => {
+    await rpc('fixture_access_address', { p_user: member.id, p_email: email });
+    address = email;
+  };
   return {
     householdId, changeRole, checks, admin,
     due: id => rpc('fixture_access_due', { p_id: id }),
     state: id => rpc('fixture_access_state', { p_id: id }),
-    changeAddress: async email => { await rpc('fixture_access_address', { p_user: member.id, p_email: email }); address = email; },
+    hasHandoff: id => rpc('fixture_access_has_handoff', { p_id: id }),
+    changeAddress,
     dispatch: (fetcher, options = {}) => dispatchAccessNotices(admin, config, { env, fetcher, ...options }),
+    async dispatchAcrossAddressChange(email, fetcher) {
+      const getUserById = admin.auth.admin.getUserById;
+      admin.auth.admin.getUserById = async id => {
+        const response = await getUserById(id);
+        await changeAddress(email);
+        return response;
+      };
+      try {
+        return await dispatchAccessNotices(admin, config, { env, fetcher });
+      } finally {
+        admin.auth.admin.getUserById = getUserById;
+      }
+    },
   };
 }
 
@@ -196,8 +218,61 @@ test('access retries retain the original bytes and hold a changed message or des
     await scope.due(changedAddress);
     assert.deepEqual(await scope.dispatch(unexpected.fetcher), result({ held: 1 }));
     assert.deepEqual(await scope.state(changedAddress), { state: 'held', attempts: 1, provider_id: null, has_unsubscribe: false });
-    assert.equal(lost.requests.length, 2);
+
+    const staleAfterHandoff = await scope.changeRole('member');
+    assert.deepEqual(await scope.dispatch(lost.fetcher), result({ attempted: 1, failed: 1 }));
+    await scope.due(staleAfterHandoff);
+    assert.deepEqual(await scope.dispatchAcrossAddressChange('another-member@example.test', unexpected.fetcher), result({ held: 1 }));
+    assert.deepEqual(await scope.state(staleAfterHandoff), { state: 'held', attempts: 1, provider_id: null, has_unsubscribe: false });
+    assert.equal(await scope.hasHandoff(staleAfterHandoff), true);
+    assert.equal(lost.requests.length, 3);
     assert.deepEqual(unexpected.requests, []);
+  }, signal);
+});
+
+test('a confirmed address change during Auth lookup retries before the first access handoff', local, async ({ signal }) => {
+  await runFixture(async (fixture) => {
+    const { service, readers: { member } } = fixture;
+    const scope = await accessFixture(fixture);
+    const updated = 'updated-member@example.test';
+    const providerId = randomUUID();
+    const provider = localProvider(() => Response.json({ id: providerId }));
+    const id = await scope.changeRole('owner');
+
+    assert.deepEqual(await scope.dispatchAcrossAddressChange(updated, provider.fetcher), result({ failed: 1 }));
+    assert.deepEqual(await scope.state(id), { state: 'pending', attempts: 1, provider_id: null, has_unsubscribe: false });
+    assert.equal(await scope.hasHandoff(id), false);
+    assert.deepEqual(provider.requests, []);
+    assert.deepEqual(await scope.dispatch(provider.fetcher), result(), 'respect Auth retry backoff');
+    assert.deepEqual(scope.checks, [member.id]);
+
+    await scope.due(id);
+    assert.deepEqual(await scope.dispatch(provider.fetcher), result({ attempted: 1, sent: 1 }));
+    assert.deepEqual(await scope.state(id), { state: 'sent', attempts: 2, provider_id: providerId, has_unsubscribe: false });
+    assert.equal(provider.requests.length, 1);
+    assert.equal(provider.requests[0].key, 'access/' + id);
+    assert.equal(JSON.parse(provider.requests[0].body).to, updated);
+    assert.equal(data(await service.rpc('finish_access_notice_handoff', {
+      p_id: id, p_recipient_id: member.id, p_attempt: 1, p_provider_id: providerId,
+    })), false);
+
+    const suppressed = 'suppressed-member@example.test';
+    data(await service.from('notification_email_suppressions').insert({ email: suppressed, reason: 'complaint' }));
+    const blocked = await scope.changeRole('member');
+    assert.deepEqual(await scope.dispatchAcrossAddressChange(suppressed, provider.fetcher), result({ held: 1 }));
+    assert.deepEqual(await scope.state(blocked), { state: 'held', attempts: 0, provider_id: null, has_unsubscribe: false });
+    assert.equal(await scope.hasHandoff(blocked), false);
+
+    const exhausted = await scope.changeRole('owner');
+    for (const attempt of [1, 2, 3, 4, 5]) {
+      assert.deepEqual(await scope.dispatchAcrossAddressChange(`member-${attempt}@example.test`, provider.fetcher),
+        attempt < 5 ? result({ failed: 1 }) : result({ held: 1 }));
+      assert.equal(await scope.hasHandoff(exhausted), false);
+      await scope.due(exhausted);
+    }
+    assert.deepEqual(await scope.state(exhausted), { state: 'held', attempts: 5, provider_id: null, has_unsubscribe: false });
+    assert.deepEqual(await scope.dispatch(provider.fetcher), result());
+    assert.equal(provider.requests.length, 1);
   }, signal);
 });
 
@@ -299,7 +374,7 @@ test('a new role notice groups a prior Auth-only retry but preserves a real prov
   }, signal);
 });
 
-test('a Family rejoin retires its unsent departure email and keeps the new access notice and inbox history', local, async ({ signal }) => {
+test('a Family rejoin retires the unsent departure email and push but keeps other alerts and inbox history', local, async ({ signal }) => {
   await runFixture(async (fixture) => {
     const { client, service, readers: { owner, member, newcomer } } = fixture;
     const actor = client(owner);
@@ -333,7 +408,20 @@ test('a Family rejoin retires its unsent departure email and keeps the new acces
 
     await rosterMember(newcomer);
     await rosterOptIn();
+    const project = randomUUID();
+    const device = randomUUID();
+    data(await service.from('native_push_projects').insert({ id: project, enabled: true }));
+    assert.equal(data(await actor.rpc('reserve_native_push_device', {
+      p_id: device, p_installation_id: randomUUID(), p_project_id: project, p_proof: '46'.repeat(32),
+    })), true);
+    assert.equal(data(await actor.rpc('activate_native_push_device', {
+      p_id: device, p_token: 'ExpoPushToken[LocalFamilyRejoin]',
+    })), true);
+    const target = { p_user_id: owner.id, p_household_id: householdId };
+    const enqueue = () => service.rpc('enqueue_native_push_deliveries', target).then(data);
+    const claim = () => service.rpc('begin_native_push_handoff', target).then(data);
     await leave(recipient);
+    assert.equal(await enqueue(), 1);
     const [before] = await departures();
     assert.equal(before.notification_deliveries[0].status, 'pending');
     // Keep one other member's newer departure pending so the rejoin's scope is observable.
@@ -356,6 +444,16 @@ test('a Family rejoin retires its unsent departure email and keeps the new acces
 
     const after = await departures();
     assert.equal(after.length, 2);
+    assert.equal(await enqueue(), 1, 'only the other member’s departure can be newly queued');
+    const [valid] = await claim();
+    assert.ok(valid);
+    assert.deepEqual(await claim(), [], 'the original departure cannot reach a phone');
+    const pushes = data(await service.from('native_push_deliveries')
+      .select('id,notification_id,status,attempts').eq('device_id', device));
+    assert.equal(pushes.find(row => row.id === valid.id)?.notification_id, otherDeparture.id);
+    const stopped = pushes.find(row => row.notification_id === before.id);
+    assert.equal(stopped?.status, 'suppressed');
+    assert.equal(stopped.attempts, 0);
     assert.equal(after.find(({ id }) => id === otherDeparture.id).notification_deliveries[0].status, 'pending');
     assert.deepEqual(data(await actor.from('notifications').select('id').eq('id', before.id)), [{ id: before.id }]);
 

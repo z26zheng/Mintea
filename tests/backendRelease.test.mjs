@@ -156,6 +156,13 @@ const inviteRetentionRelease = '20261228073000';
 const inviteRetentionMigration = 'supabase/migrations/20261228073000_minimize_stale_family_invitations.sql';
 const monthlyConsentRelease = '20261228074000';
 const monthlyConsentMigration = 'supabase/migrations/20261228074000_version_rentcast_monthly_consent.sql';
+const reviewReadRelease = '20261228075000';
+const reviewReadMigration = 'supabase/migrations/20261228075000_acknowledge_weekly_review.sql';
+const accessAddressRelease = '20261228076000';
+const accessAddressMigration = 'supabase/migrations/20261228076000_recheck_family_notice_address.sql';
+const alertPriorityRelease = '20261228077000';
+const alertPriorityMigration = 'supabase/migrations/20261228077000_recheck_alert_priority.sql';
+const reviewReadRpc = 'public.acknowledge_weekly_review(uuid,uuid,date,text)';
 const pushTapRpc = 'public.open_native_push_delivery(uuid,uuid)';
 const quietRelease = '20261228070000';
 const quietMigration = 'supabase/migrations/20261228070000_set_alert_quiet_hours.sql';
@@ -1300,7 +1307,8 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         csvPostingLockRelease, privatePlaidItemsRelease, manualRefreshRelease, connectBillingRelease, connectBalanceRelease,
         initialHistoryRelease, closureRelease, retirementRelease, automationRelease, creditConsentRelease, storeRetirementsRelease,
         mailRelease, deletionReceiptRelease, familyVisibilityRelease, familyRoleRelease, accessNoticeRelease, accessGroupingRelease,
-        quietRelease, coordinationRelease, permissionRelease, inviteRetentionRelease, monthlyConsentRelease]) {
+        quietRelease, coordinationRelease, permissionRelease, inviteRetentionRelease, monthlyConsentRelease,
+        reviewReadRelease, accessAddressRelease, alertPriorityRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1941,7 +1949,10 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= monthlyConsentRelease ? monthlyConsentRelease
+        const expected = step >= alertPriorityRelease ? alertPriorityRelease
+          : step >= accessAddressRelease ? accessAddressRelease
+          : step >= reviewReadRelease ? reviewReadRelease
+          : step >= monthlyConsentRelease ? monthlyConsentRelease
           : step >= inviteRetentionRelease ? inviteRetentionRelease
           : step >= permissionRelease ? permissionRelease
           : step >= coordinationRelease ? coordinationRelease
@@ -2203,6 +2214,9 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [coordinationRelease, permissionMigration, quietRelease],
           [permissionRelease, inviteRetentionMigration, coordinationRelease],
           [inviteRetentionRelease, monthlyConsentMigration, permissionRelease],
+          [monthlyConsentRelease, reviewReadMigration, inviteRetentionRelease],
+          [reviewReadRelease, accessAddressMigration, monthlyConsentRelease],
+          [accessAddressRelease, alertPriorityMigration, reviewReadRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -2674,6 +2688,12 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${accessNoticeRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${accessGroupingRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${accessAddressRelease}'`,
+      'grant execute on function public.begin_access_notice_handoff(uuid,uuid,uuid,text,integer,text,text) to anon',
+      "create function public.begin_access_notice_handoff(uuid) returns text language sql as 'select null::text'",
+      `create or replace function public.begin_access_notice_handoff(
+        p_id uuid, p_recipient_id uuid, p_household_id uuid, p_kind text, p_attempt integer, p_email text, p_payload_digest text
+      ) returns text language plpgsql security definer set search_path = '' as $$ begin return 'ready'; end; $$`,
       "create or replace function mintea_mail.queue_access(p_household uuid,p_recipient uuid,p_membership uuid,p_kind text,p_message text) returns void language plpgsql set search_path = '' as $$ begin return; end; $$",
       "create or replace function public.queue_family_member_joined_notification() returns trigger language plpgsql security definer set search_path = '' as $$ begin return new; end; $$",
       'grant select (membership_token) on mintea_mail.access_outbox to service_role',
@@ -2707,6 +2727,35 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       `delete from supabase_migrations.schema_migrations where version = '${mailRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${quietRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${coordinationRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${reviewReadRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${alertPriorityRelease}'`,
+      `grant execute on function ${reviewReadRpc} to anon`,
+      `grant execute on function ${reviewReadRpc} to service_role`,
+      `revoke execute on function ${reviewReadRpc} from authenticated`,
+      `alter function ${reviewReadRpc} security invoker`,
+      'grant execute on function mintea_mail.review_key(uuid,uuid,date,text,timestamptz) to authenticated',
+      'grant execute on function public.native_push_session_current(uuid,uuid,uuid) to service_role',
+      'grant execute on function public.native_push_device_current(public.native_push_devices) to authenticated',
+      'alter function public.native_push_request_session() security definer',
+      'grant execute on function public.native_push_source_status(uuid,integer,uuid,uuid,boolean) to service_role',
+      'grant execute on function mintea_mail.push_source_at(uuid,integer,uuid,uuid,boolean,timestamptz) to service_role',
+      'revoke execute on function public.begin_native_push_handoff(uuid,uuid) from service_role',
+      'grant execute on function public.begin_native_push_handoff(uuid,uuid) to authenticated',
+      "create function public.acknowledge_weekly_review(text) returns boolean language sql as 'select true'",
+      "create function public.begin_native_push_handoff(text) returns boolean language sql as 'select true'",
+      `create or replace function public.acknowledge_weekly_review(
+        p_user_id uuid, p_household_id uuid, p_report_day date, p_timezone text
+      ) returns boolean language plpgsql security definer set search_path = '' as $$ begin return true; end; $$`,
+      `create or replace function public.native_push_source_status(
+        p_notification_id uuid, p_version integer, p_user_id uuid, p_household_id uuid, p_for_delivery boolean
+      ) returns text language sql stable set search_path = '' as $$ select 'ready'::text $$`,
+      `create or replace function public.begin_native_push_handoff(p_user_id uuid, p_household_id uuid)
+        returns table (id uuid, token text, attempt integer)
+        language plpgsql security definer set search_path = '' as $$ begin return; end; $$`,
+      `create or replace function public.notification_connection_conditions(
+        p_household_id uuid, p_user_id uuid, p_as_of timestamptz
+      ) returns table (reconnect boolean, critical boolean, stale boolean)
+        language sql stable security definer set search_path = '' as $$ select true, true, true $$`,
       `grant execute on function ${pushTapRpc} to anon`,
       `grant execute on function ${pushTapRpc} to service_role`,
       `revoke execute on function ${pushTapRpc} from authenticated`,

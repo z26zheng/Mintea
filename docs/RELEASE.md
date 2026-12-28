@@ -17,9 +17,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261228074000` and the exact build
-revision on the schema and Edge Functions. A clean database has 324 migration
-records. A project with the [Family preview](#family-preview-history) has 327.
+The current candidate requires contract `20261228077000` and the exact build
+revision on the schema and Edge Functions. A clean database has 327 migration
+records. A project with the [Family preview](#family-preview-history) has 330.
 
 Track [each integration's production approval](PRODUCTION_INTEGRATIONS.md)
 separately from the release revision. A deployed worker can be disabled,
@@ -119,7 +119,8 @@ independently.
   pinned CLI reads email notification templates relative to `supabase/`.
   Other email templates use the project root. Check any existing PostgREST
   pre-request hook with the [MFA policy](roadmap/P0-data-trust.md#authenticator-sign-in).
-- Provide the web project’s public URL and anon key in Vercel production.
+- Provide the web project’s public URL, anon key, verified publisher and
+  support contact in Vercel production.
   Keep Vercel system environment variables enabled. Confirm the production
   build sees `VERCEL_ENV` and `VERCEL_GIT_COMMIT_SHA` so it can identify
   its target and match the approved revision. Use a publishable key or a legacy
@@ -146,9 +147,9 @@ Before authorizing the initial upgrade, verify the exact approved commit in a
 clean worktree with dependencies already installed. Use the checked public
 settings from Vercel **Production**, including the pinned Supabase URL and
 publishable or anon key and the approved `EXPO_PUBLIC_MINTEA_SITE_URL`. Match
-any configured web return origin or web sign-in settings. For a personal
-site, omit the company contact fields and leave `MINTEA_STORE_BUILD` unset.
-Keep privileged credentials out of the build settings.
+any configured web return origin or web sign-in settings. The public Mintea
+site requires both approved contact fields even when `MINTEA_STORE_BUILD`
+is unset. Keep privileged credentials out of the build settings.
 
 ```sh
 node scripts/rehearse-production-web.mjs "$APPROVED_REVISION" --max-workers 1
@@ -304,11 +305,13 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    | Populated installation before migration `20261221047000`, including an interrupted upgrade with a deployment table | Pause all eleven original Edge endpoints, including Plaid sync and the webhook. Apply or restore the legacy write guard after the drain. |
    | Populated installation with no published revision at or after `20261221047000` | Repeat the eleven-worker drain even when the bank authorization fence is present. The compatibility upgrade has already removed the guard. |
    | Published installation before the authorization fence | Pause `plaid-link-token`, `plaid-exchange`, `plaid-remove` and `delete-account`. |
-   | Published installation before the property estimate budget migration `20261227100000` | Pause `property-value` so every provider request is subject to the new budget after cutover. |
-   | Fresh empty installation or published installation with both migrations already applied | Proceed to the remaining migration and verification steps without a drain. |
+   | Published installation before [permission reconciliation](PLAID_PERMISSIONS.md) at `20261228072000` | Pause `plaid-link-token`, `plaid-exchange`, `plaid-sync` and `plaid-webhook`. If installed from `20261228030000` onward, also pause `connect-balance`. |
+   | Published installation before [monthly consent](PROPERTY_ESTIMATE_CONSENT.md) at `20261228074000` | Pause `property-value` to finish older work under the previous estimate and budget rules. |
+   | Fresh empty installation or published installation at or after `20261228074000` with authorization fenced | Proceed to migration and verification without a drain. |
 
-   For a published installation that needs both cutovers, pause all five
-   endpoints together. Published installations skip the legacy write guard.
+   Combine all applicable rows in a single pause. An unpublished installation
+   with `connect-balance` also pauses that worker alongside the original eleven.
+   Published installations skip the legacy write guard.
    For every drain, wait until every paused endpoint reports maintenance
    in every region listed by the installed Supabase SDK. Wait 420 seconds,
    past the [400-second worker lifetime](https://supabase.com/docs/guides/functions/limits),
@@ -877,7 +880,31 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    Check the read state, replay the tap and verify no duplicate mail.
    Rehearse the change from an advance warning to a bank sign-in failure
    with and without an active snooze. Check the shared limits in both cases.
-   Require `20261228071000` and a cleared deployment revision before
+   Apply [Plaid permission reconciliation](../supabase/migrations/20261228072000_reconcile_plaid_permissions.sql)
+   after draining the old bank workers. Rehearse signed withdrawals, deferred
+   and partial permission checks, an out-of-order login repair and a real
+   repair using [fictional Items](PLAID_PERMISSIONS.md).
+   Apply [Family invitation retention](../supabase/migrations/20261228073000_minimize_stale_family_invitations.sql).
+   Check an expired invitation, a concurrent redemption and a changed batch.
+   The migration adds [review and cleanup tools](FAMILY_INVITATION_RETENTION.md).
+   It authorizes no hosted deletion.
+   Apply [monthly property consent](../supabase/migrations/20261228074000_version_rentcast_monthly_consent.sql)
+   after draining the old property worker. Confirm that older settings
+   cannot authorize recurring sharing. Test a one-time estimate, stopping
+   estimates and the [versioned consent checks](PROPERTY_ESTIMATE_CONSENT.md).
+   Apply [weekly review acknowledgement](../supabase/migrations/20261228075000_acknowledge_weekly_review.sql).
+   Open the report directly before Monday at 9 a.m. in the household time
+   zone. Verify the next check leaves no duplicate reminder. Preserve an
+   explicit unread choice and a snooze. A login change must cancel a stale read.
+   Apply [Family address checks](../supabase/migrations/20261228076000_recheck_family_notice_address.sql).
+   Change a confirmed address during lookup. Check a fresh lookup before
+   admission and a hold if an earlier attempt reached the provider.
+   Apply [alert priority checks](../supabase/migrations/20261228077000_recheck_alert_priority.sql).
+   Compare partial and blocked permission changes in Alerts, email and
+   push. Rehearse an escalation during a snooze and a change of severity
+   during email preparation. Recheck the login after a blocked push claim.
+   Verify that a stale lookup cannot redirect an admitted email.
+   Require `20261228077000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -1076,10 +1103,10 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    and keeps their values and unrelated secrets out of the output. It checks
    the configured website and web return origins in the compiled client. For
    Home, Help, Privacy and Delete account, it verifies canonical URLs, linked
-   assets and any configured publisher and mailbox. The official site requires
-   the approved custom domain. Any published company contact must agree with
-   the [reviewed release identity](STORE_SUBMISSION.md#verify-the-upload-file).
-   The personal site needs a freshly built client with no company contact.
+   assets and contact details. The official site requires the approved custom
+   domain, publisher and support mailbox. These must agree with the
+   [reviewed release identity](STORE_SUBMISSION.md#verify-the-upload-file).
+   A separate personal deployment can omit both contact settings.
    The verifier rejects stale or duplicate contact sections. It also
    requires the startup scripts to identify the intended site mode. A
    leftover file or a route downloaded later cannot satisfy that check.
@@ -1092,7 +1119,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    all 20 Edge preflights. The push scheduler and email feedback handler
    return the release header on an empty response without reading credentials,
    processing an event or sending anything. Each result must equal
-   `20261228074000@<full commit SHA>` for the exact build.
+   `20261228077000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -1734,13 +1761,15 @@ Supabase redirects, outbound mail and publisher content during rollout.
    separate authorized web deployment on the same project, set
    `EXPO_PUBLIC_MINTEA_WEB_ORIGIN` to its exact HTTPS origin. This setting
    allows browser returns for that deployment. The published site setting
-   still controls its canonical URLs. To publish a contact section, supply
-   both `EXPO_PUBLIC_MINTEA_PUBLISHER_NAME` and
-   `EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL`. A personal website can leave both
-   unset, including when it uses a custom domain. The Mintea project must
-   use `https://mintea-ai.app` for its canonical public pages. Set
-   `MINTEA_STORE_BUILD=1` in Vercel Production for the store release so
-   both public contact fields are required on every subsequent build.
+   still controls its canonical URLs. Canonical Mintea web releases require
+   the approved `EXPO_PUBLIC_MINTEA_PUBLISHER_NAME` and
+   `EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL` even before store submission. Use
+   `https://mintea-ai.app` as the published site. Independent personal
+   deployments and offline demos may omit both contact fields.
+   Set `MINTEA_STORE_BUILD=1` in Vercel Production for the store release.
+   Repeat the [signed-out page checks](PUBLIC_PRIVACY_RELEASE_CHECKS.md)
+   on both hosts. Verify the Help link and a monitored reply before
+   enabling public signup or sending email.
    Verify the organization's hosting terms before public distribution.
    [Web settings](../apps/mintea/.env.example) · [Prebuilt deploy](../.github/workflows/ci.yml)
 2. In hosted Supabase, open **Authentication → URL Configuration** and set
@@ -2048,6 +2077,9 @@ feedback, including after an interrupted send. Both paths require
 A paused or log-only authorized dispatch returns HTTP 503 with a 60-second
 retry interval and leaves queued messages untouched. Inspect pending jobs
 before enabling either schedule. Confirm Auth still works with both paused.
+Investigate any nonzero Family `uncertain` count even if `attempted` is
+zero. An authorization or receipt response may have been lost. Check the
+job lease and original provider key before reconciling it.
 Keep signed feedback and one-click unsubscribe reachable. Schedule a separate
 daily service-role call to `public.prune_notification_email_history()` even
 when sending is off. Follow the [cleanup limits](roadmap/P11-notifications.md#optional-mail-budget)
@@ -2064,7 +2096,8 @@ Native push requires separate configuration and consent.
   [CI on the reviewed main commit](#start-the-initial-upgrade) with its exact
   `recovery_revision`. This also applies after a later rollout clears its revision
   and stops before publishing the next one. In both cases the run repeats the
-  eleven-worker drain. It reinstalls the write guard only when the verified
+  legacy worker drain, including Connect balance when present. It
+  reinstalls the write guard only when the verified
   history ends before `20261221047000`. The earlier deployment marker
   `20261221046000` alone does not prove that the compatibility upgrade finished.
   Record only completed migrations. Leave any interim write guard in place
@@ -2077,7 +2110,10 @@ Native push requires separate configuration and consent.
   held receipt. A local Item deletion fences later attachment and leaves
   provider revocation unconfirmed. Unknown outcomes retain their evidence.
   Escrow revocation requires operator review and has no scheduled cleanup.
-- **After the property budget migration**, keep the RentCast worker setting
+- **After a bank permission upgrade**, keep pre-consent workers paused.
+  Reconcile missed or acknowledged Plaid withdrawals with current provider
+  evidence. Keep reads disabled when the active grant is unknown.
+- **After the property budget or consent migration**, keep the RentCast worker setting
   off until the matching worker and schema are verified. A legacy worker can
   send requests outside the new budget. If the original drain is uncertain,
   reconcile prior use with the provider before enabling estimates.

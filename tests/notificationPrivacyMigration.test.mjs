@@ -941,6 +941,11 @@ test('notification connection eligibility covers all Items and shares exact boun
       consent_expires_at = now() + interval '348 hours' where plaid_item_id = 'connection-1005'`);
     assert.deepEqual(await asService(condition), { reconnect: false, critical: false, stale: true });
     assert.equal(await email(stale), 'ready');
+    // Legacy synthetic events use informational severity. A push must
+    // correspond to the actual warning produced by the condition worker.
+    assert.equal(await push(stale), 'suppressed');
+    await db.query(`update public.notifications set severity = 'warning', notification_class = 'condition'
+      where id in ($1,$2)`, [stale, reconnect]);
     assert.equal(await push(stale), 'ready');
     assert.equal(await email(reconnect), 'suppressed');
     assert.equal(await push(reconnect), 'suppressed');

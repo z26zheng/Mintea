@@ -5,6 +5,9 @@ const applied = `exists (select 1 from supabase_migrations.schema_migrations whe
 const groupingRelease = '20261228068000';
 const groupingMigration = groupingRelease + '_coalesce_unsent_family_notices.sql';
 const groupingApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${groupingRelease}')`;
+const addressRelease = '20261228076000';
+const addressMigration = addressRelease + '_recheck_family_notice_address.sql';
+const addressApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${addressRelease}')`;
 const functions = [
   ['mintea_mail', 'queue_access', 'uuid,uuid,uuid,text,text', 'p_household,p_recipient,p_membership,p_kind,p_message', 'void', false],
   ['mintea_mail', 'observe_role_change', '', '', 'trigger', false],
@@ -24,12 +27,16 @@ export function accessNoticeGuard(migrationDigest) {
     const original = `'${migrationDigest(migration, name, schema)}'`;
     const digest = name === 'queue_access' || name === 'queue_family_member_joined_notification'
       ? `case when ${groupingApplied} then '${migrationDigest(groupingMigration, name, schema)}' else ${original} end`
-      : original;
+      : name === 'begin_access_notice_handoff'
+        ? `case when ${addressApplied} then '${migrationDigest(addressMigration, name, schema)}' else ${original} end`
+        : original;
     return `('${schema}.${name}(${args})','${names}','${result}'::regtype,${worker},${name !== 'queue_access'},${digest})`;
   }).join(',\n        ');
   return `
     (split_part(public.mintea_release_version(), '@', 1) < '${release}' or ${applied})
     and (split_part(public.mintea_release_version(), '@', 1) < '${groupingRelease}' or ${groupingApplied})
+    and (split_part(public.mintea_release_version(), '@', 1) < '${addressRelease}' or ${addressApplied})
+    and (not ${addressApplied} or ${groupingApplied})
     and (not ${groupingApplied} or ${applied})
     and (not ${applied} or (
       exists (

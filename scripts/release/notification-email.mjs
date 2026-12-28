@@ -9,16 +9,38 @@ const quietApplied = `exists (select 1 from supabase_migrations.schema_migration
 const coordinationRelease = '20261228071000';
 const coordinationMigration = coordinationRelease + '_coordinate_alert_delivery.sql';
 const coordinationApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${coordinationRelease}')`;
+const reviewRelease = '20261228075000';
+const reviewMigration = reviewRelease + '_acknowledge_weekly_review.sql';
+const reviewApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${reviewRelease}')`;
+const priorityRelease = '20261228077000';
+const priorityMigration = priorityRelease + '_recheck_alert_priority.sql';
+const priorityApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${priorityRelease}')`;
+const priorityChanges = new Set(['version_connection_notification', 'reopen_connection_notification',
+  'due', 'reserve', 'begin_notification_email_handoff', 'notification_connection_conditions']);
+const readerCalls = new Set(['open_native_push_delivery', 'mark_connection_notification_read', 'acknowledge_weekly_review']);
 const reopen = '20261221005000_keep_notification_delivery_current.sql';
 const oldStatus = '20261221011500_recheck_notification_dispatch.sql';
 const oldCancel = '20261221001600_private_alert_controls.sql';
 const weekly = '20261221012100_private_weekly_review_reminders.sql';
 const scope = '20261221013800_channel_alert_eligibility.sql';
+const nativePush = '20261221013300_native_push.sql';
 const currentArgs = 'uuid,uuid,integer,integer';
 const currentNames = 'p_delivery_id,p_recipient_user_id,p_version,p_attempt';
 const handoffArgs = 'uuid,uuid,uuid,integer,integer,text,text,text';
 const handoffNames = 'p_delivery_id,p_recipient_user_id,p_household_id,p_version,p_attempt,p_email,p_token_digest,p_payload_digest';
 const functions = [
+  ['public', 'native_push_session_current', 'uuid,uuid,uuid', 'p_user_id,p_household_id,p_session_id', 'boolean', false, nativePush],
+  ['public', 'native_push_request_session', '', '', 'uuid', false, nativePush],
+  ['public', 'native_push_device_current', 'public.native_push_devices', 'device', 'boolean', false, nativePush],
+  ['mintea_mail', 'review_key', 'uuid,uuid,date,text,timestamptz',
+    'p_user_id,p_household_id,p_report_day,p_timezone,p_at', 'text', false, reviewMigration],
+  ['public', 'acknowledge_weekly_review', 'uuid,uuid,date,text',
+    'p_user_id,p_household_id,p_report_day,p_timezone', 'boolean', false, reviewMigration],
+  ['mintea_mail', 'push_source_at', 'uuid,integer,uuid,uuid,boolean,timestamptz',
+    'p_notification_id,p_version,p_user_id,p_household_id,p_for_delivery,p_at', 'text', false, priorityMigration],
+  ['public', 'begin_native_push_handoff', 'uuid,uuid', 'p_user_id,p_household_id,id,token,attempt', 'record', true, priorityMigration],
+  ['public', 'native_push_source_status', 'uuid,integer,uuid,uuid,boolean',
+    'p_notification_id,p_version,p_user_id,p_household_id,p_for_delivery', 'text', false, priorityMigration],
   ['mintea_mail', 'reader_current', 'uuid,uuid,timestamptz', 'p_user_id,p_household_id,p_at', 'boolean', false, coordinationMigration],
   ['mintea_mail', 'bind_connection_read', '', '', 'trigger', false, coordinationMigration],
   ['public', 'refresh_connection_notifications', 'uuid,uuid', 'p_household_id,p_user_id', 'jsonb', true, coordinationMigration],
@@ -52,18 +74,28 @@ const functions = [
 ];
 
 export function notificationEmailGuard(migrationDigest) {
-  const expected = functions.map(([schema, name, args, names, result, worker, file = migration]) =>
-    `('${schema}.${name}(${args})','${names}','${result}'::regtype,${worker},
-      ${schema === 'public'},${name === 'open_native_push_delivery' || name === 'mark_connection_notification_read'},
-      ${file === coordinationMigration || file === reopen},
-      ${file === oldStatus || file === scope || (file === weekly && result !== 'trigger') || name === 'due'
-        || name === 'reader_current' || result === 'record'
-        ? "'sql','s'" : "'plpgsql','v'"},'${migrationDigest(file, name, schema)}')`
-  ).join(',\n        ');
+  const expected = functions.map(([schema, name, args, names, result, worker, file = migration]) => {
+    const first = file === reviewMigration || file === nativePush ? 'review' : file === priorityMigration ? 'priority'
+      : file === coordinationMigration || file === reopen ? 'coordination' : 'initial';
+    const original = `'${migrationDigest(file, name, schema)}'`;
+    const digest = priorityChanges.has(name)
+      ? `case when ${priorityApplied} then '${migrationDigest(priorityMigration, name, schema)}' else ${original} end`
+      : original;
+    const definer = schema === 'public' && file !== nativePush && name !== 'native_push_source_status';
+    const stable = file === nativePush || file === oldStatus || file === scope || (file === weekly && result !== 'trigger')
+      || ['due', 'reader_current', 'review_key', 'native_push_source_status', 'push_source_at'].includes(name)
+      || (result === 'record' && name !== 'begin_native_push_handoff');
+    return `('${schema}.${name}(${args})','${names}','${result}'::regtype,${worker},
+      ${definer},${readerCalls.has(name)},'${first}',${stable ? "'sql','s'" : "'plpgsql','v'"},${digest})`;
+  }).join(',\n        ');
   return `
     (split_part(public.mintea_release_version(), '@', 1) < '${release}' or ${applied})
     and (split_part(public.mintea_release_version(), '@', 1) < '${quietRelease}' or ${quietApplied})
     and (split_part(public.mintea_release_version(), '@', 1) < '${coordinationRelease}' or ${coordinationApplied})
+    and (split_part(public.mintea_release_version(), '@', 1) < '${reviewRelease}' or ${reviewApplied})
+    and (split_part(public.mintea_release_version(), '@', 1) < '${priorityRelease}' or ${priorityApplied})
+    and (not ${priorityApplied} or ${reviewApplied})
+    and (not ${reviewApplied} or ${coordinationApplied})
     and (not ${coordinationApplied} or (${quietApplied}
       and exists (
         select 1 from pg_catalog.pg_attribute a join pg_catalog.pg_class t on t.oid = a.attrelid
@@ -191,14 +223,21 @@ export function notificationEmailGuard(migrationDigest) {
         and has_function_privilege('service_role', p.oid, 'EXECUTE'))
       and not exists (select 1 from (values
         ${expected}
-      ) expected(signature,names,result,worker,definer,reader,coordinated,language,volatility,digest)
-      where (not expected.coordinated or ${coordinationApplied}) and not exists (
+      ) expected(signature,names,result,worker,definer,reader,first_stage,language,volatility,digest)
+      where case expected.first_stage
+        when 'priority' then ${priorityApplied}
+        when 'review' then ${reviewApplied}
+        when 'coordination' then ${coordinationApplied}
+        else true end and not exists (
         select 1 from pg_catalog.pg_proc p join pg_catalog.pg_language lang on lang.oid = p.prolang
         where p.oid = to_regprocedure(expected.signature) and p.prokind = 'f'
           and p.prosecdef = expected.definer and not p.proisstrict and not p.proleakproof
           and p.proowner = (select relowner from pg_catalog.pg_class where oid = to_regclass('mintea_mail.handoffs'))
           and p.proargnames is not distinct from string_to_array(nullif(expected.names, ''), ',')
-          and case when expected.coordinated and expected.result = 'record'::regtype then
+          and case when expected.first_stage = 'priority' and expected.result = 'record'::regtype then
+            p.proretset and p.proargmodes = '{i,i,t,t,t}'::"char"[] and p.proallargtypes = array[
+              'uuid'::regtype::oid,'uuid'::regtype::oid,'uuid'::regtype::oid,'text'::regtype::oid,'integer'::regtype::oid]
+            when expected.first_stage = 'coordination' and expected.result = 'record'::regtype then
             p.proretset and p.proargmodes = '{i,i,i,t,t,t}'::"char"[] and p.proallargtypes = array[
               'uuid'::regtype::oid,'uuid'::regtype::oid,'timestamptz'::regtype::oid,'boolean'::regtype::oid,
               'boolean'::regtype::oid,'boolean'::regtype::oid]

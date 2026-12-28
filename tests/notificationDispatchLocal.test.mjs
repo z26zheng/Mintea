@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { toIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
 import { assessConnection } from '../packages/core/src/domain/connectionHealth.ts';
 import { buildDerivedNotifications } from '../packages/core/src/domain/notifications.ts';
 import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
@@ -363,7 +364,7 @@ test('a real escalation reopens a read connection warning once, ahead of weekly 
       ['good', null, null, -119], ['good', null, null, -120], ['good', null, 336, -120],
       ['good', null, 0, -120], ['pending_expiration', null, 3], ['pending_expiration', 'ITEM_NOT_SUPPORTED'],
       ['pending_expiration',null,0], ['pending_expiration',null,-1], ['pending_expiration',null,null],
-      ['login_required'], ['error'], ['revoked'], ['error', 'SETUP_ACCOUNTS_UNSUPPORTED'],
+      ['login_required'], ['error'], ['error', 'SETUP_ACCOUNTS_UNSUPPORTED'],
       ...['BALANCE_REFRESH_UNSUPPORTED','INITIAL_SETUP_PENDING'].flatMap(code =>
         [null, 337, 336, 0].map(expiry => ['error', code, expiry, -121])),
     ]) {
@@ -516,6 +517,17 @@ test('a real escalation reopens a read connection warning once, ahead of weekly 
     assert.deepEqual(data(await refresh()), { upserted: 0, resolved: 1 });
     assert.equal((await read({ p_severity: 'critical' })).error?.code, '40001');
     assert.equal((await view.deliveries()).find(d => d.notification_version === later.version)?.status, 'suppressed');
+
+    // Withdrawal closes the permission grant for this Item. A late worker
+    // writing "good" is not evidence that the bank restored permission.
+    await change('revoked');
+    for (const status of ['revoked', 'good']) {
+      if (status === 'good') await change(status);
+      const visible = data(await client(owner).rpc('get_visible_bank_connections')).find(row => row.id === item);
+      assert.equal(assessConnection(visible, asOf).severity, 'critical');
+      assert.deepEqual(data(await service.rpc('notification_connection_conditions', evidence).single()),
+        { reconnect: true, critical: true, stale: false }, status);
+    }
   }, signal, { serviceAccess: true });
 });
 
@@ -555,6 +567,11 @@ test('opening a weekly push cancels pending mail once, including a lost-reply re
     assert.equal((await mail()).status, 'suppressed');
     assert.equal(await open(memberAgain), null);
     assert.equal(await open(member), 'review');
+    const zone = availableReviewZone();
+    assert.equal(data(await api.rpc('acknowledge_weekly_review', {
+      ...target, p_report_day: toIsoDateInTimeZone(new Date(), zone), p_timezone: zone,
+    })), false, 'the review itself preserves the push timestamp');
+    assert.equal(await open(member), 'review');
     assert.deepEqual(await state(), first);
     data(await service.from('native_push_projects').update({ enabled: false }).eq('id', project));
     assert.equal(await open(member), null, 'no route after the operator pauses this project');
@@ -591,13 +608,19 @@ const tapBarrier = `
   alter table auth.sessions add column not_after timestamptz;
   create table public.fixture_tap_release (done boolean primary key);
   revoke all on public.fixture_tap_release from public, anon, authenticated;
-  create function public.fixture_hold_alert(p_reader uuid) returns boolean
+  create function public.fixture_hold_alert(p_reader uuid, p_block_mail boolean) returns boolean
   language plpgsql security definer set search_path = '' as $$
   declare until_at timestamptz := clock_timestamp() + interval '20 seconds';
   begin
-    insert into public.notification_states(user_id,household_id,notification_key)
-      select p_reader,household_id,notification_key from public.notifications
-        where recipient_user_id = p_reader and notification_kind = 'weekly-review' and resolved_at is null;
+    if p_block_mail then
+      perform 1 from public.notification_deliveries d join public.notifications n on n.id = d.notification_id
+        where d.recipient_user_id = p_reader and n.notification_kind = 'weekly-review' and d.status = 'pending'
+        for update of d;
+    else
+      insert into public.notification_states(user_id,household_id,notification_key)
+        select p_reader,household_id,notification_key from public.notifications
+          where recipient_user_id = p_reader and notification_kind = 'weekly-review' and resolved_at is null;
+    end if;
     if not found then raise exception 'Missing fixture reminder'; end if;
     perform pg_advisory_xact_lock(4111,804);
     while not exists (select 1 from public.fixture_tap_release) loop
@@ -617,11 +640,33 @@ const tapBarrier = `
     language sql security definer set search_path = '' as $$
       update auth.sessions set not_after = clock_timestamp() where id = p_session;
     $$;
-  revoke all on function public.fixture_hold_alert(uuid), public.fixture_tap_stage(),
+  revoke all on function public.fixture_hold_alert(uuid,boolean), public.fixture_tap_stage(),
     public.fixture_expire_session(uuid) from public, anon, authenticated;
-  grant execute on function public.fixture_hold_alert(uuid), public.fixture_tap_stage(),
+  grant execute on function public.fixture_hold_alert(uuid,boolean), public.fixture_tap_stage(),
     public.fixture_expire_session(uuid) to service_role;
 `;
+
+async function expireDuringRead(service, owner, signal, blockMail, read) {
+  const waitFor = async stage => {
+    for (let attempt = 0; attempt < 160; attempt++) {
+      if (data(await service.rpc('fixture_tap_stage')) === stage) return;
+      await delay(25, undefined, { signal });
+    }
+    assert.fail('A concurrent read did not reach the expected stage');
+  };
+  const hold = service.rpc('fixture_hold_alert', { p_reader: owner.id, p_block_mail: blockMail }).then(result => result);
+  let pending;
+  try {
+    await waitFor(1);
+    pending = read().then(result => result);
+    await waitFor(2);
+    data(await service.rpc('fixture_expire_session', { p_session: owner.session }));
+  } finally {
+    data(await service.from('fixture_tap_release').insert({ done: true }));
+    assert.equal(data(await hold), true);
+  }
+  return data(await pending);
+}
 
 test('a weekly tap stalled at its first read cannot consume email after the login expires', {
   skip: !enabled, timeout: 120000,
@@ -642,25 +687,9 @@ test('a weekly tap stalled at its first read cannot consume email after the logi
     const target = { p_user_id: owner.id, p_household_id: householdId };
     assert.equal(data(await service.rpc('enqueue_native_push_deliveries', target)), 1);
     const [{ id }] = data(await service.rpc('begin_native_push_handoff', target));
-    const waitFor = async stage => {
-      for (let attempt = 0; attempt < 160; attempt++) {
-        if (data(await service.rpc('fixture_tap_stage')) === stage) return;
-        await delay(25, undefined, { signal });
-      }
-      assert.fail('A concurrent tap did not reach the expected stage');
-    };
-    const hold = service.rpc('fixture_hold_alert', { p_reader: owner.id }).then(result => result);
-    let tap;
-    try {
-      await waitFor(1);
-      tap = api.rpc('open_native_push_delivery', { p_id: id, p_device_id: device }).then(result => result);
-      await waitFor(2);
-      data(await service.rpc('fixture_expire_session', { p_session: owner.session }));
-    } finally {
-      data(await service.from('fixture_tap_release').insert({ done: true }));
-      assert.equal(data(await hold), true);
-    }
-    assert.equal(data(await tap), null);
+    const tap = await expireDuringRead(service, owner, signal, false, () =>
+      api.rpc('open_native_push_delivery', { p_id: id, p_device_id: device }));
+    assert.equal(tap, null);
     assert.equal(data(await service.from('notification_states').select('read_at').eq('user_id', owner.id).single()).read_at, null);
     assert.equal(data(await service.from('native_push_deliveries').select('weekly_opened_at').eq('id', id).single()).weekly_opened_at, null);
     assert.equal((await view.deliveries())[0].status, 'pending');
@@ -672,5 +701,142 @@ test('a weekly tap stalled at its first read cannot consume email after the logi
     assert.equal(sent.length, 1);
     assert.equal(sent[0].to, owner.email);
     assert.match(sent[0].text, /\/review/);
+  }, signal, { serviceAccess: true, fixtureSql: tapBarrier });
+});
+
+// A read can come from the dashboard or a bookmark without opening the
+// Alerts inbox. Only the current reader's first complete view counts.
+test('direct weekly reviews honor the household day and opt-in, race safely and preserve explicit unread', {
+  skip: !enabled, timeout: 120000,
+}, async ({ signal }) => {
+  await withLedgerFixture(async ({ readers, memberAgain, service, client }) => {
+    const { owner, member, outsider } = readers;
+    const view = await fixture(service, owner, 0);
+    const { householdId: home } = view.scope;
+    const timezone = availableReviewZone();
+    data(await service.from('households').update({ timezone }).eq('id', home));
+    const day = toIsoDateInTimeZone(new Date(), timezone);
+    const args = { p_user_id: member.id, p_household_id: home, p_report_day: day, p_timezone: timezone };
+    const open = async (reader, patch = {}) =>
+      data(await client(reader).rpc('acknowledge_weekly_review', { ...args, ...patch }));
+    const states = async user => data(await service.from('notification_states').select('notification_key,read_at,dismissed_until')
+      .eq('user_id', user.id).like('notification_key','weekly-review:%'));
+    assert.equal(await open(member), false, 'no preference');
+    const choose = (app, email) => client(member).rpc('set_weekly_review_preference', {
+      p_in_app_enabled: app, p_email_enabled: email,
+    });
+    data(await choose(false, false));
+    assert.equal(await open(member), false, 'both channels off');
+    data(await choose(false, true));
+    for (const api of [client(null), service]) {
+      assert.equal((await api.rpc('acknowledge_weekly_review', args)).error?.code, '42501');
+    }
+    for (const reader of [owner, outsider]) assert.equal(await open(reader), false);
+    assert.equal(await open(outsider, { p_user_id: outsider.id }), false);
+    assert.equal(await open(member, { p_household_id: randomUUID() }), false);
+    assert.equal(await open(member, { p_report_day: '2000-01-01' }), false);
+    assert.equal(await open(member, { p_report_day: null }), false);
+    assert.equal(await open(member, { p_timezone: 'Etc/UTC' }), false);
+    assert.equal(await open(member, { p_timezone: 'not-a-real-zone' }), false);
+    const oldLogin = await client({ ...member, session: randomUUID() }).rpc('acknowledge_weekly_review', args);
+    assert.ok(oldLogin.data === false || oldLogin.error?.code === '42501');
+    assert.deepEqual(await states(member), []);
+    const refresh = () => service.rpc('refresh_weekly_review_notification', {
+      p_household_id: home, p_recipient_user_id: member.id,
+    });
+    assert.equal(data(await refresh()), 1);
+    const memberMail = async () => data(await service.from('notification_deliveries').select('status')
+      .eq('recipient_user_id', member.id).single()).status;
+    assert.equal(await memberMail(), 'pending', 'email-only reader has a reminder');
+    assert.deepEqual((await Promise.all([open(member), open(memberAgain)])).sort(), [false, true]);
+    const [read] = await states(member);
+    const monday = new Date(day + 'T00:00:00Z');
+    monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+    assert.equal(read.notification_key, 'weekly-review:' + home + ':' + monday.toISOString().slice(0,10));
+    assert.ok(read.read_at);
+    assert.deepEqual(await states(owner), []);
+    assert.equal(await memberMail(), 'suppressed');
+    assert.equal(await open(member), false);
+    assert.deepEqual(await states(member), [read]);
+    data(await choose(true, true));
+    const edit = patch => client(member).from('notification_states').update(patch).eq('notification_key', read.notification_key);
+    data(await edit({ read_at: null }));
+    assert.equal(await open(memberAgain), false);
+    assert.equal((await states(member))[0].read_at, null, 'another login cannot undo Mark unread');
+    data(await edit({ dismissed_until: new Date(Date.now() + 86_400_000).toISOString() }));
+    const snoozed = await states(member);
+    assert.equal(await open(member), false);
+    assert.deepEqual(await states(member), snoozed);
+    assert.equal(data(await refresh()), 0);
+    assert.equal(await memberMail(), 'suppressed');
+    assert.equal(await open(owner, { p_user_id: owner.id }), true, 'in-app-only preference');
+    assert.deepEqual(await view.deliveries(), []);
+  }, signal, { serviceAccess: true });
+});
+
+test('a direct weekly review before generation stops future delivery and uses local Monday even before 9 AM', {
+  skip: !enabled, timeout: 120000,
+}, async ({ signal }) => {
+  await withLedgerFixture(async ({ readers, service, client }) => {
+    const { owner } = readers;
+    const view = await fixture(service, owner, 0);
+    const { householdId: home } = view.scope;
+    const api = client(owner);
+    data(await service.from('households').update({ timezone: 'America/Los_Angeles' }).eq('id', home));
+    data(await api.rpc('set_weekly_review_preference', { p_in_app_enabled: true, p_email_enabled: true }));
+    const before = 'weekly-review:' + home + ':2026-03-02';
+    const after = 'weekly-review:' + home + ':2026-03-09';
+    const key = async (time, date) => data(await api.rpc('fixture_review_key', {
+      p_home: home, p_at: time, p_day: date,
+    }));
+    assert.equal(await key('2026-03-09T06:59:59Z', '2026-03-08'), before);
+    assert.equal(await key('2026-03-09T07:00:00Z', '2026-03-08'), null, 'stale Sunday after daylight saving');
+    assert.equal(await key('2026-03-09T07:00:00Z', '2026-03-09'), after);
+    assert.equal(await key('2026-03-09T15:59:59Z', '2026-03-09'), after);
+    assert.equal(await key('2026-03-09T16:00:00Z', '2026-03-09'), after);
+    const timezone = availableReviewZone();
+    data(await service.from('households').update({ timezone }).eq('id', home));
+    assert.equal(data(await api.rpc('acknowledge_weekly_review', {
+      p_user_id: owner.id, p_household_id: home, p_report_day: toIsoDateInTimeZone(new Date(), timezone), p_timezone: timezone,
+    })), true);
+    const notices = async () => data(await service.from('notifications').select('notification_key')
+      .eq('recipient_user_id', owner.id).eq('notification_kind', 'weekly-review'));
+    assert.deepEqual(await notices(), [], 'no notification generated by the view');
+    await refreshNotificationConditions(view.scope);
+    assert.equal((await notices()).length, 1);
+    assert.deepEqual(await view.deliveries(), [], 'the later evaluator sees the earlier read');
+    let calls = 0;
+    await dispatchRecipient(view.scope, config, { env, fetcher: async () => {
+      calls++;
+      return Response.json({ id: randomUUID() });
+    } });
+    assert.equal(calls, 0);
+  }, signal, { serviceAccess: true, fixtureSql: `
+    create function public.fixture_review_key(p_home uuid,p_at timestamptz,p_day date) returns text
+    language sql security definer set search_path = '' as $$
+      select mintea_mail.review_key(auth.uid(),p_home,p_day,'America/Los_Angeles',p_at);
+    $$;
+    revoke all on function public.fixture_review_key(uuid,timestamptz,date) from public,anon,service_role;
+    grant execute on function public.fixture_review_key(uuid,timestamptz,date) to authenticated;` });
+});
+
+test('a direct weekly review rolls back its read and pending email suppression when the login expires mid-write', {
+  skip: !enabled, timeout: 120000,
+}, async ({ signal }) => {
+  await withLedgerFixture(async ({ readers, service, client }) => {
+    const { owner } = readers;
+    const view = await fixture(service, owner, 0);
+    const { householdId: home } = view.scope;
+    const timezone = availableReviewZone();
+    const api = client(owner);
+    data(await service.from('households').update({ timezone }).eq('id', home));
+    data(await api.rpc('set_weekly_review_preference', { p_in_app_enabled: true, p_email_enabled: true }));
+    await refreshNotificationConditions(view.scope);
+    const saved = await expireDuringRead(service, owner, signal, true, () => api.rpc('acknowledge_weekly_review', {
+      p_user_id: owner.id, p_household_id: home, p_report_day: toIsoDateInTimeZone(new Date(), timezone), p_timezone: timezone,
+    }));
+    assert.equal(saved, false);
+    assert.deepEqual(data(await service.from('notification_states').select('read_at').eq('user_id', owner.id)), []);
+    assert.equal((await view.deliveries())[0].status, 'pending');
   }, signal, { serviceAccess: true, fixtureSql: tapBarrier });
 });
