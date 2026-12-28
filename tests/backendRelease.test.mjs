@@ -1,4 +1,4 @@
-import { fictionalEnrollment } from '../scripts/local-ledger-enrollment.mjs';
+import { fictionalSignup } from '../scripts/local-ledger-enrollment.mjs';
 import { launchHoldSql } from '../scripts/release/enrollment.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -183,6 +183,8 @@ const eligibilityRelease = '20261228085500';
 const eligibilityMigration = 'supabase/migrations/20261228085500_review_new_account_eligibility.sql';
 const expiryRelease = '20261228085550';
 const expiryMigration = 'supabase/migrations/20261228085550_review_account_declaration_and_expired_records.sql';
+const familyLaunchRelease = '20261228085600';
+const familyLaunchMigration = 'supabase/migrations/20261228085600_hold_new_family_access.sql';
 const boundReceiptRelease = '20261228085000';
 const boundReceiptMigration = 'supabase/migrations/20261228085000_bind_deletion_receipt_to_request.sql';
 const budgetConditions = 'mintea_mail.budget_notification_conditions(uuid,uuid,date)';
@@ -961,7 +963,7 @@ test('registration release verifies the Auth trigger and status permissions with
     assert.deepEqual(await rows(db, ledgerReadySql), [{ ready: 1 }]);
     assert.equal(await status(), false);
     assert.deepEqual(await rows(db, launchHoldSql), [{ held: true }]);
-    await db.exec(fictionalEnrollment);
+    await db.exec(fictionalSignup);
     assert.deepEqual(await rows(db, ledgerReadySql), []);
     assert.equal(await status(), true);
 
@@ -1357,7 +1359,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         mailRelease, deletionReceiptRelease, familyVisibilityRelease, familyRoleRelease, accessNoticeRelease, accessGroupingRelease,
         quietRelease, coordinationRelease, permissionRelease, inviteRetentionRelease, monthlyConsentRelease,
         reviewReadRelease, accessAddressRelease, alertPriorityRelease, legacyHoldRelease, priorityRecheckRelease, outcomeRelease,
-        mailCapacityRelease, mailChoiceRelease, mailHandoffRelease, waitingAlertRelease, boundReceiptRelease, eligibilityRelease, expiryRelease]) {
+        mailCapacityRelease, mailChoiceRelease, mailHandoffRelease, waitingAlertRelease, boundReceiptRelease, eligibilityRelease, expiryRelease, familyLaunchRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -2011,7 +2013,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= expiryRelease ? expiryRelease
+        const expected = step >= familyLaunchRelease ? familyLaunchRelease
+          : step >= expiryRelease ? expiryRelease
           : step >= eligibilityRelease ? eligibilityRelease
           : step >= boundReceiptRelease ? boundReceiptRelease
           : step >= waitingAlertRelease ? waitingAlertRelease
@@ -2299,6 +2302,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [waitingAlertRelease, boundReceiptMigration, mailHandoffRelease],
           [boundReceiptRelease, eligibilityMigration, waitingAlertRelease],
           [eligibilityRelease, expiryMigration, boundReceiptRelease],
+          [expiryRelease, familyLaunchMigration, eligibilityRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -2729,6 +2733,15 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     }
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${familyVisibilityRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${familyLaunchRelease}'`,
+      'grant execute on function public.accept_family_invitation(text) to authenticated',
+      'grant execute on function public.accept_reviewed_family_invitation(text,text) to service_role',
+      'grant execute on function public.create_family_invitation(text,text) to public',
+      'revoke execute on function public.revoke_family_invitation(uuid) from authenticated',
+      'alter table public.family_invitations disable trigger hold_family_invitation',
+      'alter table public.accounts disable trigger hold_family_sharing',
+      'alter table public.household_members disable trigger hold_family_join',
+      'alter function mintea_family_launch.hold_new_access() security invoker',
       'grant execute on function public.family_visibility_audience(uuid,uuid) to anon',
       'grant execute on function public.family_visibility_audience(uuid,uuid) to service_role',
       'grant execute on function public.apply_family_account_visibility(uuid,text,jsonb) to anon',

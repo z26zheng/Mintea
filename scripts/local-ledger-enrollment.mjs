@@ -11,7 +11,7 @@ export const simulatedAuthColumns = `
     add column if not exists is_sso_user boolean default false,
     add column if not exists phone text;`;
 
-export const fictionalEnrollment = `
+export const fictionalSignup = `
   do $fixture$
   begin
     if to_regclass('mintea_registration.launch') is null then return; end if;
@@ -29,3 +29,22 @@ export const fictionalEnrollment = `
       for each row execute function auth.qa_approve_reader();
   end
   $fixture$;`;
+
+// Historical sharing tests exercise the old paths on disposable readers.
+// Apply only after catalog verification. No production configuration, role
+// or request parameter allows the app to reopen these paths.
+export const fictionalFamily = `
+  do $fixture$
+  begin
+    if to_regnamespace('mintea_family_launch') is null then return; end if;
+    if to_regclass('auth.identities') is not null then raise exception 'Expected simulated Auth'; end if;
+    alter table public.accounts disable trigger hold_family_sharing;
+    alter table public.household_members disable trigger hold_family_join;
+    alter table public.family_invitations disable trigger hold_family_invitation;
+    grant execute on function public.create_family_invitation(text,text),
+      public.preview_family_invitation(text), public.accept_family_invitation(text),
+      public.accept_reviewed_family_invitation(text,text) to authenticated;
+  end
+  $fixture$;`;
+
+export const fictionalEnrollment = fictionalSignup + fictionalFamily;
