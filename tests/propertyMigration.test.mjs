@@ -10,7 +10,7 @@ const id = (n) => 'd62d0000-0000-4000-8000-' + String(n).padStart(12, '0');
 const [owner, member, outsider, home, otherHome] = Array.from({ length: 5 }, (_, index) => id(index + 1));
 const rows = async (db, sql, params) => (await db.query(sql, params)).rows;
 
-async function scenario(run, { beforeConsent } = {}) {
+async function scenario(run, { beforeConsent, priorShare = false } = {}) {
   const db = new PGlite();
   try {
     await db.exec("create role anon; create role authenticated; create role service_role; create schema auth; grant usage on schema auth to anon, authenticated; "
@@ -31,16 +31,25 @@ async function scenario(run, { beforeConsent } = {}) {
           [{ contract: '20261228074000', revision: null }]);
       }
     }
-    const deferred = beforeConsent ? paths.filter(path => path >= consentMigration) : [];
-    for (const path of paths) if (!deferred.includes(path)) await install(path);
+    const seedBefore = beforeConsent ? consentMigration : '20261228085600_hold_new_family_access.sql';
+    const cutoff = paths.indexOf(seedBefore);
+    assert.ok(cutoff > 0);
+    for (const path of paths.slice(0, cutoff)) await install(path);
     await db.exec('alter table auth.users disable trigger on_auth_user_created');
     await db.query("insert into auth.users (id, email) values ($1, 'owner@example.test'), ($2, 'member@example.test'), ($3, 'outside@example.test')", [owner, member, outsider]);
+    await db.exec('alter table auth.users enable trigger on_auth_user_created');
     await db.query("insert into households (id,name,timezone,default_currency) values ($1, 'Family', 'Etc/GMT+12', 'CAD'), ($2, 'Outside', 'UTC', 'USD')", [home, otherHome]);
     await db.query("insert into profiles (id,household_id) values ($1,$4),($2,$4),($3,$5)", [owner, member, outsider, home, otherHome]);
     await db.query("insert into household_members (user_id,household_id,role) values ($1,$4,'owner'),($2,$4,'member'),($3,$5,'owner')", [owner, member, outsider, home, otherHome]);
     if (beforeConsent) await beforeConsent(db);
-    for (const path of deferred) await install(path);
-    await run(db);
+    const deferred = paths.slice(cutoff);
+    async function upgrade() {
+      for (const path of deferred) await install(path);
+      deferred.length = 0;
+    }
+    if (!priorShare) await upgrade();
+    await run(db, upgrade);
+    assert.equal(deferred.length, 0);
   } finally {
     await db.close();
   }
@@ -75,6 +84,8 @@ test('manual US property, exact USD, and dated snapshots save together and retry
     const saved = await create(db, input);
     assert.equal((await create(db, input)).account.id, saved.account.id);
     assert.equal(saved.account.currency, 'USD');
+    await assert.rejects(rows(db, "update accounts set visibility='family' where id=$1", [saved.account.id]),
+      { code: '42501', message: /sharing is paused/ });
     assert.equal(saved.account.current_balance_cents, 50000123);
     assert.equal(saved.property.bedrooms, 0);
     assert.equal(saved.property.valuation_source, 'manual');
@@ -93,13 +104,14 @@ test('manual US property, exact USD, and dated snapshots save together and retry
   });
 }));
 
-test('property visibility, owner-only edits, and explicit monthly consent are enforced', () => scenario(async (db) => {
+test('property visibility, owner-only edits, and explicit monthly consent are enforced', () => scenario(async (db, upgrade) => {
   const property = await asUser(db, owner, () => create(db));
   await asUser(db, member, async () => {
     assert.deepEqual(await rows(db, 'select account_id from property_details'), []);
     await assert.rejects(value(db, property.account.id, 0, property.property.updated_at), /Only the property owner/);
   });
   await asUser(db, owner, () => rows(db, "update accounts set visibility = 'family' where id = $1", [property.account.id]));
+  await upgrade();
   await asUser(db, member, async () => {
     assert.equal((await rows(db, 'select account_id from property_details')).length, 1);
     await assert.rejects(rows(db, "update accounts set visibility = 'private' where id = $1", [property.account.id]), /Only the property owner/);
@@ -127,7 +139,7 @@ test('property visibility, owner-only edits, and explicit monthly consent are en
   });
   assert.deepEqual(await rows(db, 'select current_balance_cents from accounts where id = $1', [property.account.id]), [{ current_balance_cents: 49500123 }]);
   assert.deepEqual(await rows(db, 'select balance_cents from account_balances where account_id = $1', [property.account.id]), [{ balance_cents: 49500123 }]);
-}));
+}, { priorShare: true }));
 
 test('a failed snapshot rolls back property creation and later manual or RentCast values', () => scenario(async (db) => {
   await db.exec("create function reject_property_snapshot() returns trigger language plpgsql as $$ begin"
@@ -311,11 +323,12 @@ test('migration clears legacy monthly flags without creating receipts or erasing
   },
 }));
 
-test('monthly receipts are versioned, same-owner only, replay safe and withdrawn independently of provider work', () => scenario(async (db) => {
+test('monthly receipts are versioned, same-owner only, replay safe and withdrawn independently of provider work', () => scenario(async (db, upgrade) => {
   await estimateSessions(db);
   const { account } = await asUser(db, owner, () => create(db));
   const accountId = account.id;
   await asUser(db, owner, () => rows(db, "update accounts set visibility='family' where id=$1", [accountId]));
+  await upgrade();
   const service = (fn) => asService(db, fn);
   const reviewed = await service(() => reviewConsent(db, accountId));
   assert.equal(reviewed.activeGrantId, null);
@@ -372,4 +385,4 @@ test('monthly receipts are versioned, same-owner only, replay safe and withdrawn
   assert.equal((await service(() => claimEstimate(db, { mode: 'bulk', account: accountId, revision: changed.revision }))).status, 'scope_changed');
   await rows(db, 'delete from accounts where id=$1', [accountId]);
   assert.deepEqual(await rows(db, 'select id from mintea_property_estimates.monthly_consents'), []);
-}));
+}, { priorShare: true }));
