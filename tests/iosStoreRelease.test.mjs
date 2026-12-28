@@ -16,8 +16,8 @@ const { IOSConfig } = require('expo/config-plugins');
 const configFile = new URL('../apps/mintea/app.config.js', import.meta.url);
 const { expo } = require('../apps/mintea/app.json');
 const privacyTypes = [
-  'Name', 'EmailAddress', 'UserID', 'OtherFinancialInfo', 'PurchaseHistory', 'CreditInfo',
-  'PhysicalAddress', 'PhotosorVideos', 'OtherUserContent', 'SearchHistory',
+  'Name', 'EmailAddress', 'PhoneNumber', 'UserID', 'OtherFinancialInfo', 'PurchaseHistory', 'CreditInfo',
+  'PhysicalAddress', 'PhotosorVideos', 'OtherUserContent', 'SearchHistory', 'ProductInteraction',
 ];
 const appFunctionality = 'NSPrivacyCollectedDataTypePurposeAppFunctionality';
 

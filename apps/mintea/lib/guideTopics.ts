@@ -432,9 +432,11 @@ const help: readonly GuideTopic[] = [
 const privacy: readonly GuideTopic[] = [
   {
     id: 'family', group: 'What others can see', title: 'Who can see my balances and purchases?',
-    aliases: 'privacy visibility private partner spouse shared family members hide',
+    aliases: 'privacy visibility private partner spouse shared family members hide invitation',
+    exactAliases: ['invitation email', 'Family invitation retention'],
     paragraphs: [
       'Family → People shows your sign-in email, your role and any display name to other members. Setting or removing a display name does not hide your email.',
+      'When a Family owner invites someone, Mintea saves the invited email address even if that person has no account. The Family’s invitation record can remain after the link expires, the owner revokes it or the invited person deletes their account.',
       'Private accounts and their transactions are visible only to their owner in the household. Members with Family access can see the shared account’s balance and its past and future transactions. People who join later can see them too.',
       'New manual accounts and properties start private. Sharing a property includes its address, value and history. Open Family → Account sharing to review your choices. Hiding an account from a list does not change who can see it.',
     ], command: 'family',
@@ -480,8 +482,9 @@ const privacy: readonly GuideTopic[] = [
     id: 'providers', group: 'Data and services', title: 'How does Mintea use Plaid and bank data?',
     aliases: 'credentials access token disconnect consent bank connection plaid phone number returning profile',
     paragraphs: [
-      'Bank linking is optional. Plaid and your institution handle the connection. Mintea uses that connection to receive account details, balances and transaction history. Review the accounts you authorize in the bank flow.',
-      'If you choose to enter a phone number for a returning Plaid profile, Mintea sends it to Plaid for that session. When the connection is saved, Mintea keeps the number as a private label visible only to the connection owner. The owner can change or remove the label in Settings → Banks.',
+      'Bank linking is optional. When you connect or reconnect a bank, Mintea sends your Mintea user ID to Plaid. Plaid and your institution handle the connection. Mintea uses that connection to receive account details, balances and transaction history. Review the accounts you authorize in the bank flow.',
+      'If you choose to enter a phone number for a returning Plaid profile, Mintea sends it to Plaid for that session. When the connection is saved, Mintea keeps the number as a private label visible only to the connection owner.',
+      'On an existing connection, you can add, change or remove your phone label in Settings → Banks → Edit phone. The change is saved in Mintea and doesn’t update your number with Plaid or your bank.',
       'For posted transactions, Mintea keeps the latest date, amount and currency it receives from the bank separately from your edits. This lets you compare an eligible purchase with your saved version before restoring a value.',
       'Mintea keeps an access token on its server to sync the connection. A completed disconnection removes the token and the phone label from your active Mintea records. Use Settings → Banks to review what happens to saved history. Plaid and your bank handle their own records under their own policies.',
     ], command: 'bank-settings',
@@ -564,6 +567,7 @@ const privacy: readonly GuideTopic[] = [
     exactAliases: ['email alerts', 'alert emails', 'unsubscribe', 'delivery preferences', 'Family access notices'],
     paragraphs: [
       'Open Alerts → Preferences to choose optional emails and in-app alerts. If you enable phone notifications, Expo and your platform’s notification service use a device token for delivery.',
+      'Mintea saves which alerts you read, snooze or dismiss so your inbox stays in sync across devices. This works even with email and phone notifications off. Opening a weekly review from a phone notification can also save when you opened it and stop a pending reminder.',
       'Where available, Resend processes your verified email address, the message and a delivery reference for optional alerts and Family access notices. The reference helps Mintea match a failed delivery or complaint, even if your address changes. A permanent bounce or spam complaint can stop these messages to that address.',
       'Mintea schedules the choices recorded at delivery for cleanup after 45 days. A record linking a confirmed delivery to its destination can remain for 90 days or longer while the sent alert is still on file. Blocked addresses are tracked separately to prevent more sends.',
       'Turning off optional emails leaves requested messages, account security emails and Family access notices separate. A role change or a new member gaining access to your shared accounts always appears in Alerts and may also reach your verified inbox.',

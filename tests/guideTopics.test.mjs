@@ -609,6 +609,8 @@ test('email opt-out searches open the same reviewable preferences on web and mob
   assert.match(copy, /stops only topics that have stayed on since we sent that message.*Alerts → Preferences to check what’s on or turn off all optional alert emails/);
   assert.match(copy, /account security emails and Family access notices/);
   assert.equal(guideResults('privacy', 'alert emails')[0]?.id, 'alerts');
+  assert.match(guideTopic('privacy', 'alerts').paragraphs.join(' '),
+    /saves which alerts you read, snooze or dismiss.*across devices.*notifications off.*weekly review.*stop a pending reminder/);
   assert.match(guideTopic('privacy', 'alerts').paragraphs.join(' '), /Resend.*delivery reference.*permanent bounce.*45 days.*90 days/);
   assert.match(guideTopic('privacy', 'delete').paragraphs.join(' '), /Check a recent deletion.*same browser tab or app.*seven days/);
   assert.match(guideTopic('privacy', 'delete').paragraphs.join(' '), /before signing in again.*Retry device cleanup.*does not request another account deletion/);
@@ -640,11 +642,19 @@ test('quiet hours searches explain the personal schedule and open Alerts prefere
   assert.match(copy, /topic choices still apply.*check your Alerts inbox anytime.*Requested messages, account security emails and Family access notices can still arrive/);
 });
 
+test('privacy explains invitation address retention even when an invitee never joins', () => {
+  const topic = guideTopic('privacy', 'family');
+  assert.equal(guideResults('privacy', 'invitation email')[0], topic);
+  assert.match(topic.paragraphs.join(' '), /saves the invited email address.*no account.*expires.*revokes.*deletes their account/);
+});
+
 test('privacy search explains how Plaid phone labels and access tokens are used and removed', () => {
   const plaid = guideTopic('privacy', 'providers');
   assert.equal(guideResults('privacy', 'Plaid phone number')[0], plaid);
   const text = plaid.paragraphs.join(' ');
-  assert.match(text, /choose to enter a phone number.*sends it to Plaid.*connection owner.*change or remove the label in Settings → Banks/);
+  assert.match(text, /connect or reconnect a bank.*sends your Mintea user ID to Plaid/);
+  assert.match(text, /choose to enter a phone number.*sends it to Plaid.*connection owner/);
+  assert.match(text, /add, change or remove.*Settings → Banks.*saved in Mintea.*doesn’t update.*Plaid or your bank/);
   assert.match(text, /keeps an access token on its server.*sync.*completed disconnection removes the token and the phone label.*Plaid and your bank handle their own records/);
 });
 

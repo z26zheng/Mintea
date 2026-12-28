@@ -584,6 +584,10 @@ class TestStoreBuild(unittest.TestCase):
                 check(app, push=False)
 
             types = valid["NSPrivacyCollectedDataTypes"]
+            # Owners can save a private label on an existing bank even with new Link enrollment off.
+            without_phone = [entry for entry in types
+                             if entry["NSPrivacyCollectedDataType"] != "NSPrivacyCollectedDataTypePhoneNumber"]
+            self.assertEqual(len(without_phone), len(types) - 1)
             first = types[0]
             mismatch = "main iOS privacy manifest collected data declarations"
             for contents, problem in (
@@ -595,6 +599,7 @@ class TestStoreBuild(unittest.TestCase):
                 ([{**first, "NSPrivacyCollectedDataTypeTracking": True}, *types[1:]], mismatch),
                 ([{**first, "NSPrivacyCollectedDataTypePurposes": ["Unapproved purpose"]}, *types[1:]], mismatch),
                 (types[1:], mismatch),
+                (without_phone, mismatch),
                 ([*types, first], mismatch),
                 ([*types, PRIVACY_DATA_ENTRY], mismatch),
             ):

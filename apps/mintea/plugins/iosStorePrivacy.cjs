@@ -3,6 +3,7 @@
 const accountDataTypes = [
   'Name',
   'EmailAddress',
+  'PhoneNumber', // Existing connection owners can save a label even when new bank linking is paused.
   'UserID',
   'OtherFinancialInfo',
   'PurchaseHistory',
@@ -11,6 +12,7 @@ const accountDataTypes = [
   'PhotosorVideos',
   'OtherUserContent',
   'SearchHistory',
+  'ProductInteraction', // Read, snooze and dismiss choices sync even when push is off.
 ];
 
 module.exports = function iosStorePrivacy(env) {

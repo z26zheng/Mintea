@@ -92,8 +92,12 @@ requires that approach. The first version has no **What's New** field.
 
 The iOS store project includes a Mintea privacy manifest for account-linked
 data used by the Free features, including the optional credit journal, saved
-searches and receipt uploads. Push adds a device identifier declaration when
-enabled. Generate the Xcode privacy report from the exact signed archive and
+searches and receipt uploads. Keep **Phone Number** in the declaration even
+when new bank linking is paused. Owners can save a private label on an
+existing connection in **Settings → Banks → Edit phone**.
+**Product Interaction** covers saved read, snooze and dismissal choices
+in Alerts. Push adds a device identifier declaration when enabled.
+Generate the Xcode privacy report from the exact signed archive and
 compare the app and SDK entries with the App Privacy worksheet and the active
 backend. Verify which optional services can collect data, how long the
 backend and SDK vendors retain requests and diagnostics, and whether any
