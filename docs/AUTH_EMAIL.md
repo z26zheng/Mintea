@@ -13,7 +13,7 @@ off, weekly review only and all four topics. The example includes a requested
 reset link and an essential access notice in every view. Compare which
 alerts wait for quiet hours or stay in the app when a limit is reached.
 Expand **Financial notices** to review proposed timing, recipient, sender
-and copy for 50 events across six delivery channels. These are drafts pending
+and copy for 52 events across six delivery channels. These are drafts pending
 [delivery verification](FINANCIAL_NOTICES.md). The sample links are inert.
 No mail account, credentials or network required.
 
@@ -76,6 +76,7 @@ Append one or more scenario names to narrow a local investigation.
 | `RESET` | 6 | Separate accounts, four reset requests and two actual password changes |
 | `CONFIRM_RESEND` | 2 | Initial signup and an explicit resend |
 | `THROTTLE` | 2 | A rejected signup resend and a locally stopped reset retry after a reload, with both original links still usable |
+| `LOST_RESPONSE` | 4 | Drop the success reply after signup, an intentional resend and a reset. Reopen, retry and redeem the original links without sending duplicates. |
 | `MFA` | 4 | Signup, discarded setup, verified enrollment and verified removal |
 | `INVITATION` | 3 | An Auth invitation, an intentional reset and one password change |
 | `EMAIL_CHANGE` | 8 | Two readers, both confirmation orders, one notice to each old address |
@@ -83,7 +84,7 @@ Append one or more scenario names to narrow a local investigation.
 | `IDENTITY` | 3 | Signup, linking and unlinking a local identity provider |
 | `EXPIRY` | 2 | An expired signup link and its working replacement |
 
-The December 28 UTC rehearsal verified all 46 messages with fictional
+The December 28 UTC rehearsal verified all 50 messages with fictional
 recipients. A two-second lifetime on an isolated instance confirmed that an
 expired signup link could not create a session. Accepting an invitation
 led to instructions for a fresh password reset. Reusing the invitation
@@ -116,6 +117,13 @@ Run [the action checks](../tests/authEmailAction.test.mjs) with the
 WebKit settings above and `MINTEA_PRIVACY_CHROMIUM` set to an installed
 Chromium executable. They intercept every request and exercise keyboard
 activation, same-tab replacement, invalid links and history traversal.
+Also run the [password reset browser check](../tests/authRecoveryBrowser.test.mjs)
+against the [isolated web export](PUBLIC_PRIVACY_RELEASE_CHECKS.md). Set
+the same browser settings and supply the fixture export path and revision.
+Verify that both Enter and the button preserve the initial request across
+tabs and reloads. Entering another address can clear an address-specific
+wait. It cannot clear an explicit provider limit.
+
 Test the actual receiving clients separately. A scanner can still read the
 message itself or activate a button in a browser. Never capture an actual
 action link in a screenshot, request log, ticket or chat.
@@ -131,7 +139,11 @@ still left the original link unable to complete verification. Mintea
 stops that repeat before it reaches Auth. A deadline and an opaque
 address check tied to the request survive reopening the app or a second
 tab. The check includes the initiating login for a Settings request.
-Changing the address does not start another wait. A new request from
+Settings checks the address again before sending. After a confirmed
+address change, it discards the old inbox prompt. A lost signup or
+resend reply also starts a one-minute wait for that address. The
+remaining time survives reopening the app. Changing the address does
+not start another wait. A new request from
 another device, a longer provider limit or lost local state can still
 require a fresh link.
 

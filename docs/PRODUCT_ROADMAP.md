@@ -43,7 +43,7 @@ change stayed in the app. Actual volume depends on events and preferences.
 
 | When | Engineering work | Exit check |
 |---|---|---|
-| Current release candidate | Review the [19 examples](AUTH_EMAIL.md), the opt-out on web, iOS and Android and the limit of one optional email per 24 hours and three per seven days across topics, including weekly review. | Narrow and desktop previews, 46 local Auth messages, [native opt-out and quiet hours](roadmap/P11-notifications.md#personal-quiet-hours), simultaneous dispatch, priority, lost replies, signed feedback and renewed consent passed locally. Repeat in real inboxes. |
+| Current release candidate | Review the [19 examples](AUTH_EMAIL.md), the opt-out on web, iOS and Android and the limit of one optional email per 24 hours and three per seven days across topics, including weekly review. | Narrow and desktop previews, 50 local Auth messages, [native opt-out and quiet hours](roadmap/P11-notifications.md#personal-quiet-hours), simultaneous dispatch, priority, lost replies, signed feedback and renewed consent passed locally. Repeat in real inboxes. |
 | Before opening Free signup | Verify sign-in, recovery, account changes, invitations, deletion and support. Review role changes and new readers of shared Family accounts separately from ordinary membership alerts. | Use controlled inboxes to prove each required notice reaches the right person. Check signed-in recovery, permanent bounce handling, receipt cleanup, the protected Family schedule and in-app history with routine emails off. |
 | Before enabling optional delivery | Verify fresh opt-in, weekly timing, [personal Quiet hours](roadmap/P11-notifications.md#personal-quiet-hours), expiry, one-click unsubscribe, complaints and delayed provider replies. [Reserve recovery and security capacity](roadmap/P11-notifications.md#protect-sign-in-and-recovery-capacity) before enabling alerts or adding seats. | Verify that handled items stop pending reminders, a bank warning can become urgent once and the queue cannot cause a burst. Check the [mail health report](roadmap/P11-notifications.md#check-mail-volume) daily during the first week. Keep product sending paused until these checks pass. |
 | Before each paid or financial service opens | Assign one sender and a support owner per required notice for Mintea via Stripe, Apple, Google, transfers, credit and assisted bills. | [Reconcile actual deliveries](FINANCIAL_NOTICES.md) to authoritative events and recipients. For each purchase channel, pair receipts with sales, refunds and settlement. All six examples correctly block release without real evidence. |
@@ -51,9 +51,11 @@ change stayed in the app. Actual volume depends on events and preferences.
 **Release order for email.** Publish the [confirmation page](AUTH_EMAIL.md#protect-one-time-links)
 first, then sync the templates and check real delivery. Test a mailbox
 preview, expired action and a rate-limited resend on each client. Require
-a deliberate confirmation. Test a rejected signup resend and a
-reset retry after reloading. Both original links should still work. Verify both email-change inboxes reach
-Help without confirming a change. Authorize time-limited Family capacity before
+a deliberate confirmation. Test a rejected signup resend, a lost reply
+after signup or resend and a reset retry after reloading. Confirm that
+each original link still works and that a retry creates no duplicate mail.
+Verify that both email-change inboxes reach Help without confirming a
+change. After the change, only the new address can request a reset from Settings. Authorize time-limited Family capacity before
 enabling Family dispatch. Start optional mail at zero. After verifying
 Auth headroom and the support response, rehearse a final-slot race,
 a provider pause and a retry with the same key. Verify both queues again
@@ -68,6 +70,8 @@ Before release, repeat these interruption checks.
   handoff. Never redirect an uncertain delivery.
 - Turning off all email topics blocks an older opt-in from another device.
   Repeat with a previously absent topic and an installed older client.
+- Clear a budget alert with a refund while the dispatcher waits for the
+  address or for capacity. Keep the slot for a still-current warning.
 - A reader leaving a Family or entering quiet hours during a capacity wait
   stops a stale delivery. Rejoining never revives old roster reminders.
   Check a repeated clock hour and a forward jump on email and phone.
@@ -255,10 +259,11 @@ covers verified coverage gaps, consent, data accuracy and revocation.
 
 **When can I install it?** Neither store has released Mintea. Apple Developer
 Support acknowledged one inquiry about the [original organization enrollment](STORE_SUBMISSION.md#verify-the-organization-record).
-The membership decision is pending. Google
-Play verified the contact mailboxes and organization website, received
-the organization certificate and saved the Trader declaration. Google is reviewing the
-representative’s identity. Phone verification and app creation are locked.
+The membership decision is pending. Google Play verified the contact
+mailboxes and organization website, received the organization certificate
+and saved the Trader declaration. On December 28 UTC Play showed phone
+verification as the remaining account setup item. Verify both contact
+entries and check that the console allows app creation.
 Both stores still need signed builds and approval. Preview and simulator
 checks are tracked separately in the [mobile plan](IOS_ANDROID_PLAN.md).
 

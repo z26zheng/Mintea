@@ -82,7 +82,7 @@ A longer outage can hide the account at the next access check.
 The Android manifest declares camera hardware and autofocus optional.
 Check the merged manifest and Play device catalog before publication.
 Keep the system picker and manual entry available on devices without
-a camera. [Store build checks](STORE_BUILDS.md#verify-before-upload)
+a camera. [Store build checks](STORE_BUILDS.md#verify-before-uploading)
 
 The updated clients use two-slash redirects for signup, confirmation
 resend and both password reset flows. On December 26, the three
@@ -103,8 +103,10 @@ Developer Support acknowledged an inquiry about the original enrollment.
 Follow that case before resubmitting. Google
 received the organization certificate and saved the Trader declaration.
 Play Console confirmed [website ownership](STORE_SUBMISSION.md#verify-the-organization-website).
-Google is reviewing the representative's identity. Phone verification
-and app creation were still locked at the latest check.
+On December 28 UTC the identity review message cleared after a reload.
+Play showed **Verify your phone numbers** as the remaining setup item.
+Verify the contact and public developer phone entries, then confirm
+whether the console permits app creation.
 
 The development candidate includes Apple Card and other CSV files, OFX,
 QFX, QBO and CAMT.053 statement pickers, private Credit center scores and review dates, and

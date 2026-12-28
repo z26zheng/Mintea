@@ -48,7 +48,7 @@ Use the same approved UUID when checking the download. Expo embeds it in
 the app's public config even when push is off. If native push is enabled,
 set its project ID to the same UUID.
 
-Use the [store build verification settings](STORE_BUILDS.md#verify-before-upload).
+Use the [store build verification settings](STORE_BUILDS.md#verify-before-uploading).
 Download the signed upload file directly from the approved production EAS
 job and record its build UUID and build number. Confirm the job used the
 full approved mobile source revision and supply that revision as
@@ -252,7 +252,7 @@ of a saved authorization, disclose it and supply a separate synthetic
 review fixture. Before starting any Link session, have a maintainer confirm
 the household is in Plaid Sandbox. Document new enrollment only if a later
 approved release offers it. Give reviewers specific access for that release.
-[Native sign-in guard](../apps/mintea/app/(auth)/sign-in.tsx) · [Apple login rules, §4.8](https://developer.apple.com/app-store/review/guidelines/#login-services) · [Plaid connection](../supabase/functions/plaid-link-token/index.ts) · [Statement import](../apps/mintea/app/import/index.tsx)
+[Native sign-in guard](../apps/mintea/app/%28auth%29/sign-in.tsx) · [Apple login rules, §4.8](https://developer.apple.com/app-store/review/guidelines/#login-services) · [Plaid connection](../supabase/functions/plaid-link-token/index.ts) · [Statement import](../apps/mintea/app/import/index.tsx)
 
 In the dedicated review account, open **More → Credit center** on a phone or
 choose **Credit center** from the tablet sidebar. Add two fictional scores
@@ -442,10 +442,13 @@ payments profile. Both contact mailboxes passed verification. Play
 Console showed **Submitted** for the organization certificate and
 **Trader** in account details. Search Console verified the domain through
 DNS. Play then confirmed **Website verified** and kept that status on reload.
-Google is reviewing the representative's identity. Phone verification
-and **Create app** were unavailable at this
-check. Resume from the existing organization account, without repeating
-the application, declaration or payment.
+On December 28 UTC, after a reload, the only remaining account setup
+item shown was **Verify your phone numbers**. Both contact mailboxes
+showed as verified. The private contact line accepted a request for an
+SMS code. Complete that check and the public developer line check if
+still required. Reload the organization account and confirm **Create app**
+is available before preparing the listing. Use the existing application,
+declaration and payment profile.
 Keep all identity documents and verification links outside this repository.
 
 #### Verify the organization website

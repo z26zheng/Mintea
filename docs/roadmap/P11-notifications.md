@@ -4,7 +4,7 @@
 
 **Release status.** Alerts includes a private inbox, per-reader delivery
 preferences, bill reminders and free account thresholds. The candidate uses
-backend contract `20261228082000`. Keep both product email senders and their
+backend contract `20261228083000`. Keep both product email senders and their
 schedules off in production pending the separate delivery checks below.
 
 Routine email is opt-in. Eligibility, account visibility and the recipient's
@@ -13,6 +13,13 @@ away when a member loses access. Use two members with different account
 visibility to verify budget totals and confirm read and resolved alerts stay
 out of the delivery queue. Account security email uses Supabase Auth.
 Sensitive Family changes have their own inbox events and delivery switch.
+
+The [last check before sending](../../supabase/migrations/20261228083000_recheck_alert_handoff.sql)
+uses the same posted spending and income as the original budget evaluation.
+A refund, corrected category or revised plan can clear an alert while it
+waits. Recheck after looking up the address and after waiting for a send
+slot. Count a send against the provider limits when the final check passes.
+A change after handoff cannot recall an email.
 
 Local delivery tests use fictional recipients and a simulated provider.
 Hosted scheduling, real inbox delivery, scheduled cleanup and signed-device
@@ -56,10 +63,10 @@ sender to deduplicate retries. A provider webhook is evidence to reconcile,
 never a reason by itself to email the customer. A ledger entry imported
 from a bank is different from a transfer Mintea initiated.
 
-The [financial notice review](../FINANCIAL_NOTICES.md) covers 50 purposes
+The [financial notice review](../FINANCIAL_NOTICES.md) covers 52 purposes
 across three purchase channels, transfers, credit and assisted bills. It checks
 who can send each message, who should receive it and when. The fictional
-histories contain 88 transitions and 66 deliveries. A restore, a replay or
+histories contain 92 transitions and 70 deliveries. A restore, a replay or
 a read of an old status should never create a second receipt. The review
 runs offline. All six channels still need real delivery evidence.
 
@@ -717,7 +724,7 @@ needs somewhere to appear.
 
 ## Resend feedback setup
 
-On contract `20261228082000`, use `notification-email-feedback` in the same
+On contract `20261228083000`, use `notification-email-feedback` in the same
 project as the product dispatcher. In staging, subscribe the webhook at
 `/functions/v1/notification-email-feedback` to `email.delivered`,
 `email.delivery_delayed`, `email.failed`, `email.suppressed`, `email.bounced`
