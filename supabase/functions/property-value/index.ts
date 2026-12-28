@@ -7,6 +7,7 @@ import {
   type RentCastEstimateScope, type ValueEstimateRequest,
 } from '../_shared/rentcast.ts';
 import { requireCaller, requireCallerSession } from '../_shared/supabase.ts';
+import { respondToMonthlyConsent } from './monthlyConsent.ts';
 
 type Body = {
   accountId?: unknown;
@@ -78,7 +79,11 @@ export type PropertyValueResult = {
 async function propertyValue(req: Request) {
   if (req.method !== 'POST') throw new HttpError(405, 'Use POST to request a property estimate.');
   const caller = await requireCaller(req);
-  const body: Body = await readPropertyRequest(req);
+  const input = await readPropertyRequest(req);
+  if (Object.hasOwn(input, 'action')) {
+    return await respondToMonthlyConsent(caller, await requireCallerSession(req, caller), input, req.signal);
+  }
+  const body: Body = input;
   const { data: member, error: memberError } = await caller.admin.from('household_members')
     .select('user_id').eq('household_id', caller.householdId).eq('user_id', caller.userId).maybeSingle();
   if (memberError || !member) throw new HttpError(403, 'Could not verify this household.');
