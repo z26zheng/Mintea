@@ -274,6 +274,13 @@ test('static public pages use escaped build-time publisher details and a blank s
     assert.doesNotMatch(html, /id="about"/);
   }
   assert.match(resource('delete-account'), /email this address to request deletion of your Mintea account/);
+  assert.match(resource('delete-account'), /name="description".*<h2>Request account deletion by email<\/h2>.*Tell us whether you’re locked out.*<h2>Before you confirm<\/h2>/s);
+  for (const route of ['help', 'privacy', 'delete-account']) {
+    assert.match(resource(route), /verify your identity.*Wait for instructions before sending any documents.*Never send sign-in or reset links/);
+  }
+  assert.match(resource('privacy'), /<p>Policy revision <time datetime="2026-12-28">December 28, 2026<\/time><\/p>/);
+  assert.match(resource('privacy'), /Before a material change.*what is changing, why and when.*notify affected account holders/s);
+  assert.match(resource('privacy'), /bank username, password or verification code only in the Plaid or bank sign-in flow.*access token on its server/s);
   const terms = resource('terms');
   assert.match(terms, /<title>Connect terms · Mintea<\/title>/);
   assert.match(terms, /<h1>Mintea Connect terms<\/h1><p>Public enrollment is closed/);

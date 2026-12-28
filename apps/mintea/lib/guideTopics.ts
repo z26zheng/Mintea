@@ -326,7 +326,7 @@ const help: readonly GuideTopic[] = [
       'If you used Google or Apple, choose Continue with Google or Sign in with Apple when available, then select the same account you used before. If sign-in fails while opening the iOS or Android app, choose Home when it appears to return to Welcome.',
       'If Continue with Google is unavailable, choose Previously used Google? on the web or Used Google on the web? in the iOS or Android app. Enter the verified email address you used with Google and choose Send reset link. Open the newest link in the browser or on the device that requested it to set a Mintea password for your existing account.',
       'If your confirmation email never arrived, check spam or choose Resend confirmation on the sign-in screen. If a link expired, was already used, or failed after opening inside your mail app, request a fresh confirmation or password reset. Open the newest link in the browser or Mintea app where you made the request.',
-      'If Mintea can’t send account email, try the sign-in method you used before. If you still need help, use the Account support address when shown. Never share passwords, verification codes or sign-in links.',
+      'If Mintea can’t send account email, try the sign-in method you used before. If you still need help, use Account support on this page. You can email without signing in. Never share passwords, verification codes or sign-in links.',
       'If you enabled two-factor sign-in, use an enrolled authenticator. A password reset still requires that second step.',
     ],
   },
@@ -430,6 +430,16 @@ const help: readonly GuideTopic[] = [
 ];
 
 const privacy: readonly GuideTopic[] = [
+
+  {
+    id: 'policy-changes', group: 'About this policy', title: 'How will I know if this policy changes?',
+    aliases: 'privacy policy version date effective prior previous update notice material changes',
+    exactAliases: ['privacy policy changes', 'material change', 'previous policy'],
+    paragraphs: [
+      'The revision date at the top identifies the text you’re reading. You can print or save this page for your records. Ask the Privacy contact about an earlier version and include the date if you know it.',
+      'Before a material change to how Mintea collects, uses or shares personal information takes effect, we’ll update this page with what is changing, why and when it starts. We’ll also notify affected account holders in Mintea or at their account email. If a change requires your consent, we’ll ask before applying it to your information.',
+    ],
+  },
   {
     id: 'family', group: 'What others can see', title: 'Who can see my balances and purchases?',
     aliases: 'privacy visibility private partner spouse shared family members hide invitation',
@@ -472,21 +482,33 @@ const privacy: readonly GuideTopic[] = [
     aliases: 'privacy data security hosting server supabase vercel browser cloud apple google session sign in smtp email delivery',
     exactAliases: ['account email', 'password reset email', 'email delivery', 'security email'],
     paragraphs: [
-      'Vercel hosts the website. Mintea uses Supabase for sign-in and to store your profile, accounts, transactions, synced goals and other records you save online. If you choose Google or Apple sign-in where available, that provider handles sign-in and gives Supabase your account identifier, email and available profile details. Apple may provide a relay email address. Family members can see your sign-in email and any display name.',
+      'Vercel hosts the website. Mintea uses Supabase for sign-in and to store your profile, accounts, transactions, synced goals and other records you save online. We use these records to provide the features you choose, protect access to your account and answer support requests.',
+      'Mintea reads statement files on your device. If you preview an import, Mintea sends transaction details to its server to look for matches. It saves entries you approve online. If a description contains an account or reference number, you can leave out that row before previewing.',
+      'If you choose Google or Apple sign-in where available, that provider handles sign-in and gives Supabase your account identifier, email and available profile details. Apple may provide a relay email address. Family members can see your sign-in email and any display name.',
       'Supabase handles account email for sign-up, password resets, address changes and security alerts. When Mintea uses Resend for delivery, Resend processes the recipient address, message and delivery status. Turning off reminders does not stop account email.',
       'For an email change, Supabase sends a confirmation to your current inbox and your proposed address. Both must confirm before the new address becomes your sign-in email.',
-      'Your browser stores your sign-in session locally. The mobile apps keep the session in device secure storage. You can sign out under Settings → Profile or Settings → Access.',
     ], command: 'session',
+  },
+
+  {
+    id: 'site-storage', group: 'Data and services', title: 'What does Mintea use site storage and service data for?',
+    aliases: 'cookie cookies tracking advertising pixels analytics diagnostics ip address local storage secure storage site data',
+    exactAliases: ['cookies', 'tracking', 'advertising', 'site storage', 'session storage'],
+    paragraphs: [
+      'Mintea uses browser storage to remember your appearance preferences and keep you signed in. You can sign out under Settings → Access. Clearing Mintea’s site data in your browser can remove your saved sign-in and preferences there. The mobile apps keep your sign-in session in device secure storage.',
+      'Hosting, sign-in and delivery services can process network, device and delivery information such as an IP address or whether a message bounced. These records help load the service, protect access and troubleshoot delivery. Mintea does not sell your financial records or use them for targeted advertising.',
+    ],
   },
   {
     id: 'providers', group: 'Data and services', title: 'How does Mintea use Plaid and bank data?',
     aliases: 'credentials access token disconnect consent bank connection plaid phone number returning profile',
     paragraphs: [
-      'Bank linking is optional. When you connect or reconnect a bank, Mintea sends your Mintea user ID to Plaid. Plaid and your institution handle the connection. Mintea uses that connection to receive account details, balances and transaction history. Review the accounts you authorize in the bank flow.',
+      'Bank linking is optional. When you connect or reconnect a bank, Mintea sends your Mintea user ID to Plaid. Enter any bank username, password or verification code only in the Plaid or bank sign-in flow. Mintea does not receive those details. Mintea uses the connection to receive account details, balances and transaction history. Review the accounts you authorize in the bank flow.',
       'If you choose to enter a phone number for a returning Plaid profile, Mintea sends it to Plaid for that session. When the connection is saved, Mintea keeps the number as a private label visible only to the connection owner.',
       'On an existing connection, you can add, change or remove your phone label in Settings → Banks → Edit phone. The change is saved in Mintea and doesn’t update your number with Plaid or your bank.',
       'For posted transactions, Mintea keeps the latest date, amount and currency it receives from the bank separately from your edits. This lets you compare an eligible purchase with your saved version before restoring a value.',
       'Mintea keeps an access token on its server to sync the connection. A completed disconnection removes the token and the phone label from your active Mintea records. Use Settings → Banks to review what happens to saved history. Plaid and your bank handle their own records under their own policies.',
+      'To stop future access, disconnect in Settings → Banks. Follow any steps to revoke access with Plaid or your bank. Withdrawal does not by itself erase data already received. Ask the Privacy contact for help if you cannot access Mintea or need to review saved records.',
     ], command: 'bank-settings',
   },
   {
@@ -579,7 +601,20 @@ const privacy: readonly GuideTopic[] = [
     paragraphs: [
       'Open Settings → Tools → Export data. Use CSV for selected account or transaction data. Review the portable JSON archive for a broader copy of the records you can access.',
       'The archive includes receipt details. Download the files separately from each transaction and any credit entries separately from Credit center. Exports can contain names, notes and amounts in plain text. Choose a private destination before saving or sharing.',
+      'If you can’t sign in or need information outside these exports, ask the Privacy contact for access to the records you need.',
     ], command: 'export',
+  },
+
+  {
+    id: 'privacy-request', group: 'Your records', title: 'How do I correct data, withdraw permission or make a privacy request?',
+    aliases: 'rights access request correct rectify amend wrong personal information withdraw consent restriction appeal complaint regulator agent non-user',
+    exactAliases: ['privacy request', 'privacy rights', 'personal data request', 'withdraw consent', 'correct my data', 'privacy complaint'],
+    paragraphs: [
+      'Use Settings → Profile to edit your display name or Settings → Access to change your sign-in email. You can correct saved entries in Activity. If an entry came from a bank, Mintea may also keep the original details the bank reported. Contact your bank to correct its records.',
+      'Turn off optional processing from the feature that asked for permission. For example, disconnect a bank in Settings → Banks, turn off monthly estimates from the property or change optional delivery in Alerts → Preferences. You can also ask the Privacy contact to help withdraw a specific permission. You can keep using other available features.',
+      'Use the Privacy contact on this page to ask for access, a correction, withdrawal or deletion. You can ask about a Family invitation even if you never joined Mintea. Describe which records or permission you want reviewed. If you’re writing for someone else, say so in the first message.',
+      'For a concern about how a request was handled, reply with the case reference if you have one and ask for a privacy review. You can also contact the privacy or consumer protection authority for your location.',
+    ],
   },
   {
     id: 'retention', group: 'Your records', title: 'How long does Mintea keep my records?',
@@ -588,7 +623,7 @@ const privacy: readonly GuideTopic[] = [
       'Mintea keeps records you save for ongoing use, such as transactions and receipt files, in your account. How removal works depends on the record. The account deletion review tells you what Mintea will remove from its active systems and what the Family will keep.',
       'If your household joins a bank connection pilot, Mintea keeps limited records of connection attempts and removals to track provider charges, even after account deletion. These can include a household ID, a reference to the connection, counts, dates and confirmation status. They contain no bank passwords, balances or transactions. In some pilots, Mintea keeps temporary references to you, your sign-in and the bank request, its expiry and any confirmation of cleanup. It uses these to verify the bank’s reply and removes them after resolving open requests and reviewing the billing period.',
       'When Plaid confirmation is delayed, Mintea can hold a temporary bank authorization and any phone label in memory for up to two minutes so you can retry the same connection. It does not save this retry information to device storage.',
-      'Service logs and backups may retain information after it is removed from your account. Copies you downloaded or shared can remain where you saved or sent them. Outside services handle their own records under their policies. Use the Privacy contact for questions about retention or your personal data.',
+      'Service logs and backups may retain information after it is removed from your account. Copies you downloaded or shared can remain where you saved or sent them. Outside services handle their own records under their policies. Your email to support can be kept for follow-up to your request. Use the Privacy contact to ask what is still held, why and for how long.',
     ],
   },
   {

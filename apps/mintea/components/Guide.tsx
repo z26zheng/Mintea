@@ -11,7 +11,7 @@ import { creditProtectionDirectory, creditReportSite, creditScoreGuideSite } fro
 import { useAuth } from '../lib/auth';
 import { formKeyboardDismissMode, formSubmitProps } from '../lib/formKeyboard';
 import { guideResults, guideTopic, type GuideKind, type GuideTopic } from '../lib/guideTopics';
-import { publicIssueScope, publicIssueTracker, publicResources } from '../lib/publicResources';
+import { privacyPolicyRevision, publicIssueScope, publicIssueTracker, publicResources } from '../lib/publicResources';
 import { useRememberRouteModal } from '../lib/routeModal';
 import { allowsSimplefinActivity } from '../lib/simplefin';
 import { isSupabaseConfigured } from '../lib/supabase';
@@ -245,6 +245,9 @@ function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, 
               <Text className={`text-base leading-6 ${muted}`}>
                 {publicResources[kind].description}
               </Text>
+              {privacy ? <Text selectable className={`text-sm leading-5 ${muted}`}>
+                Policy revision {privacyPolicyRevision.displayDate}
+              </Text> : null}
               <View className="flex-row flex-wrap gap-x-2">
                 {!privacy && initial?.id !== 'sign-in' ? <PublicResourceLink href={{ pathname: '/help', params: { topic: 'sign-in' } }} label="Sign-in help" /> : null}
                 <PublicResourceLink href={privacy ? '/help' : '/privacy'} label={privacy ? 'Mintea support' : 'Privacy policy'} />

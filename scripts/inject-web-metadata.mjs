@@ -11,7 +11,7 @@ import { guides } from '../apps/mintea/lib/guideTopics.ts';
 import { httpsSiteOrigin, legacyMinteaOrigin, publishedMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 import {
   connectAppleEula, connectTermsPrices, connectTermsSections, connectTermsTax,
-  deletionSections, getPublicSupportContact, landingSiteTitle, publicContactCopy, publicContactSafety,
+  deletionSections, getPublicSupportContact, landingSiteTitle, privacyPolicyRevision, publicContactCopy, publicContactSafety, publicContactVerification,
   publicIssueScope, publicIssueTracker, publicResources,
 } from '../apps/mintea/lib/publicResources.ts';
 
@@ -187,9 +187,10 @@ function section({ id, title, paragraphs, creditReportLinkLabel }) {
 function contactSection(route) {
   if (!contact) return '';
   const { heading, description } = publicContactCopy[route];
+  const verification = route === 'terms' ? '' : `<p>${escapeHtml(publicContactVerification)}</p>`;
   return `<section data-mintea-publisher-contact><h2>${escapeHtml(heading)}</h2><p>Published by ${escapeHtml(contact.publisher)}</p>
     <p>${escapeHtml(description)} <a href="${escapeHtml(contact.href)}">${escapeHtml(contact.email)}</a></p>
-    <p>${escapeHtml(publicContactSafety)}</p></section>`;
+    <p>${escapeHtml(publicContactSafety)}</p>${verification}</section>`;
 }
 
 const fallbackStyle = `<style>
@@ -247,6 +248,8 @@ function resourceFallback(route, page) {
   const introduction = resourceDescription(route, page);
   const reviewLink = deletion && accountReviewAvailable
     ? '<p>Use the Mintea app or enable JavaScript to <a href="/security/delete-account">open the signed-in deletion review</a>.</p>' : '';
+  const revision = route === 'privacy'
+    ? `<p>Policy revision <time datetime="${privacyPolicyRevision.date}">${privacyPolicyRevision.displayDate}</time></p>` : '';
   const related = Object.entries(publicResources).filter(([slug]) => slug !== route)
     .map(([slug, resource]) => `<a href="/${slug}">${escapeHtml(resource.heading)}</a>`).join('');
   const pricing = terms ? `<section><h2>Proposed pricing</h2><dl>${connectTermsPrices.map(({ label, price, period }) =>
@@ -256,6 +259,7 @@ function resourceFallback(route, page) {
     <main class="mintea-resource" data-mintea-resource="${route}">
       <nav aria-label="Mintea resources"><a href="/">Mintea</a>${related}</nav>
       <h1>${escapeHtml(page.heading)}</h1><p>${escapeHtml(introduction)}</p>
+      ${revision}
       ${reviewLink}
       ${pricing}
       ${contactSection(route)}

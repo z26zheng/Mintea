@@ -6,6 +6,11 @@ export const publicSiteMode = process.env.EXPO_PUBLIC_MINTEA_SITE_MODE;
 
 export const landingSiteTitle = 'Mintea — Free budgeting and personal finance';
 
+export const privacyPolicyRevision = {
+  date: '2026-12-28',
+  displayDate: 'December 28, 2026',
+} as const;
+
 export const publicResources = {
   help: {
     title: 'Help',
@@ -32,13 +37,23 @@ export const publicResources = {
 export type PublicResourceKind = keyof typeof publicResources;
 
 export const publicContactCopy = {
-  help: { heading: 'Account support', description: 'Email for help with sign-in or other account questions.' },
-  privacy: { heading: 'Privacy contact', description: 'Email about Mintea’s privacy practices or your personal data. Mintea uses your address and message to respond.' },
+  help: {
+    heading: 'Account support',
+    description: 'Email for help with sign-in or other account questions. Tell us which step you reached and how to reply. If you have a case reference, include it.',
+  },
+  privacy: {
+    heading: 'Privacy contact',
+    description: 'Email to ask about privacy or request access, a correction, withdrawal of permission or deletion. Include a short description of the request. Mintea uses your address and message to respond.',
+  },
   terms: { heading: 'Connect support', description: 'Email Mintea with questions about Connect or help finding the provider on your receipt.' },
-  'delete-account': { heading: 'Request account deletion by email', description: 'If you can’t sign in or finish the review, email this address to request deletion of your Mintea account.' },
+  'delete-account': {
+    heading: 'Request account deletion by email',
+    description: 'If you can’t sign in or finish the review, email this address to request deletion of your Mintea account. Tell us whether you’re locked out or blocked at a step in the review.',
+  },
 } satisfies Record<PublicResourceKind, { heading: string; description: string }>;
 
 export const publicContactSafety = 'Keep passwords, verification codes and financial details out of email.';
+export const publicContactVerification = 'If you’re writing from an address other than your Mintea sign-in address, mention that in your message. Before sharing or changing private records, Mintea may need to verify your identity. Wait for instructions before sending any documents. Never send sign-in or reset links.';
 
 export function getPublicSupportContact(contact: Parameters<typeof validatePublicSupportContact>[0] = {
   publisherName: process.env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME,
@@ -48,7 +63,7 @@ export function getPublicSupportContact(contact: Parameters<typeof validatePubli
 }
 
 export const publicIssueTracker = 'https://github.com/z26zheng/Mintea/issues';
-export const publicIssueScope = 'Use the public GitHub tracker for general app issues. Use Mintea’s sign-in and account deletion flows for account-specific steps.';
+export const publicIssueScope = 'Use the public GitHub tracker for general app issues. For private account or privacy requests, use the contacts on Help, Privacy or Delete account.';
 
 export const connectTermsPrices = [
   { label: 'Monthly', price: '$4.99', period: 'per month' },

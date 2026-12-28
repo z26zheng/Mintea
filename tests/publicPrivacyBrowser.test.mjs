@@ -7,14 +7,18 @@ import { authOrigin, directory, mailbox, publisher, serveWebFile, verifyBrowserE
 const require = createRequire(import.meta.url);
 const signupPath = '/sign-in?mode=sign-up';
 const reviewPath = '/security/delete-account';
-const registrationPath = '/rest/v1/rpc/mintea_registration_available';
+const registrationPaths = new Set(['/rest/v1/rpc/mintea_registration_available', '/rest/v1/rpc/mintea_signup_open']);
 const resources = {
   '/privacy': {
     title: 'Privacy policy',
     homeLink: 'Privacy policy',
     sections: [
+      ['How will I know if this policy changes?', 'Before a material change to how Mintea collects, uses or shares personal information takes effect'],
       ['Where does Mintea keep my information?', 'Mintea uses Supabase for sign-in and to store your profile'],
-      ['How does Mintea use Plaid and bank data?', 'Mintea keeps an access token on its server to sync the connection.'],
+      ['What does Mintea use site storage and service data for?', 'Clearing Mintea’s site data in your browser can remove your saved sign-in and preferences there.'],
+      ['How does Mintea use Plaid and bank data?', 'Enter any bank username, password or verification code only in the Plaid or bank sign-in flow.',
+        'Mintea keeps an access token on its server to sync the connection.'],
+      ['How do I correct data, withdraw permission or make a privacy request?', 'You can ask about a Family invitation even if you never joined Mintea.'],
     ],
     contact: 'Privacy contact',
   },
@@ -31,7 +35,7 @@ const resources = {
     contact: 'Account support',
   },
 };
-async function withPage(browser, { origin, viewport, javaScriptEnabled, fault }, exercise) {
+async function withPage(browser, { origin, viewport, javaScriptEnabled, fault, registrationResults = [true] }, exercise) {
   const context = await browser.newContext({ viewport, javaScriptEnabled, serviceWorkers: 'block' });
   const disallowedWrites = [];
   let registrationReads = 0;
@@ -42,7 +46,7 @@ async function withPage(browser, { origin, viewport, javaScriptEnabled, fault },
       const request = route.request();
       const url = new URL(request.url());
       const method = request.method();
-      if (url.origin === authOrigin && url.pathname === registrationPath && ['OPTIONS', 'POST'].includes(method)) {
+      if (url.origin === authOrigin && registrationPaths.has(url.pathname) && ['OPTIONS', 'POST'].includes(method)) {
         const headers = {
           'access-control-allow-origin': origin,
           'access-control-allow-headers': 'apikey, authorization, content-type',
@@ -53,8 +57,8 @@ async function withPage(browser, { origin, viewport, javaScriptEnabled, fault },
           disallowedWrites.push(method);
           return route.abort();
         }
-        registrationReads += 1;
-        return route.fulfill({ json: true, headers });
+        const result = registrationResults[Math.min(registrationReads++, registrationResults.length - 1)];
+        return result === 503 ? route.fulfill({ status: 503, headers }) : route.fulfill({ json: result, headers });
       }
       if (method !== 'GET' && method !== 'HEAD') {
         disallowedWrites.push(method);
@@ -81,22 +85,23 @@ async function withPage(browser, { origin, viewport, javaScriptEnabled, fault },
 
 async function assertResource(page, origin, path, { javaScriptEnabled, answers = false }) {
   const expected = resources[path];
-  const scope = javaScriptEnabled ? page.locator('#root') : page.locator(`main[data-mintea-resource="${path.slice(1)}"]`);
-  const heading = scope.getByRole('heading', { level: 1 }).first();
+  const fallback = page.locator(`main[data-mintea-resource="${path.slice(1)}"]`);
+  const heading = (javaScriptEnabled ? page.locator('#root') : fallback).getByRole('heading', { level: 1 }).first();
   await heading.waitFor({ state: 'visible' });
   assert.equal(page.url(), origin + path, 'Public route changed address after loading.');
   assert.equal((await heading.innerText()).replace(/\s+/g, ' ').trim(), expected.title,
     'The browser rendered the wrong public page.');
+  const scope = javaScriptEnabled ? page.locator('#root main.mintea-detail-scene:not([inert])') : fallback;
   if (expected.body) await scope.getByText(expected.body, { exact: false }).first().waitFor({ state: 'visible' });
   if (answers) {
-    for (const [label, answer] of expected.sections ?? []) {
+    for (const [label, ...answers] of expected.sections ?? []) {
       if (javaScriptEnabled) {
         const question = scope.getByRole('button', { name: label, exact: true });
         await question.focus();
         await question.press('Enter');
         assert.equal(await question.getAttribute('aria-expanded'), 'true');
       }
-      await scope.getByText(answer, { exact: false }).first().waitFor({ state: 'visible' });
+      for (const answer of answers) await scope.getByText(answer, { exact: false }).first().waitFor({ state: 'visible' });
     }
   }
   await scope.getByRole('heading', { name: expected.contact, exact: true }).waitFor({ state: 'visible' });
@@ -104,6 +109,11 @@ async function assertResource(page, origin, path, { javaScriptEnabled, answers =
   const support = scope.getByRole('link', { name: mailbox, exact: true });
   await support.waitFor({ state: 'visible' });
   assert.equal(await support.getAttribute('href'), `mailto:${mailbox}`);
+  await scope.getByText('Never send sign-in or reset links.', { exact: false }).waitFor({ state: 'visible' });
+  if (path === '/privacy') {
+    await scope.getByText('Policy revision December 28, 2026', { exact: true }).waitFor({ state: 'visible' });
+    if (!javaScriptEnabled) assert.equal(await scope.locator('time').getAttribute('datetime'), '2026-12-28');
+  }
   if (path === '/delete-account') {
     const review = scope.getByRole('link', { name: /open (?:the signed-in )?deletion review/i });
     await review.waitFor({ state: 'visible' });
@@ -114,6 +124,22 @@ async function assertResource(page, origin, path, { javaScriptEnabled, answers =
 async function open(page, target) {
   const response = await page.goto(target, { waitUntil: 'domcontentloaded' });
   assert.equal(response?.status(), 200, 'The local fixture did not serve the requested document.');
+}
+
+async function follow(page, link, target) {
+  await link.focus();
+  await link.press('Enter');
+  await page.waitForURL(target);
+}
+
+async function assertSignupHeld(page, heading) {
+  const title = page.getByRole('heading', { name: heading, exact: true });
+  await title.waitFor({ state: 'visible' });
+  const active = page.getByRole('main').filter({ has: title });
+  await active.getByRole('button', { name: 'Sign in', exact: true }).waitFor({ state: 'visible' });
+  assert.equal(await active.getByRole('textbox', { name: 'Email address', exact: true }).count(), 0);
+  assert.equal(await active.locator('input[type="password"]').count(), 0);
+  assert.equal(await active.getByRole('button', { name: /continue with google|sign in with apple/i }).count(), 0);
 }
 
 test('public privacy routes deliver distinct, accessible content in isolated Chromium', {
@@ -179,6 +205,31 @@ test('public privacy routes deliver distinct, accessible content in isolated Chr
           await page.waitForURL(origin + path);
           await assertResource(page, origin, path, { javaScriptEnabled, answers: true });
         }
+      });
+    });
+    await t.test(`${new URL(origin).host} privacy and recovery while signup is on hold`, async () => {
+      const javaScriptEnabled = true;
+      await withPage(browser, { ...surface, javaScriptEnabled, registrationResults: [false, 503, false] }, async (page, registrationReads) => {
+        await open(page, origin + signupPath);
+        await assertSignupHeld(page, 'New accounts are paused');
+        await page.getByRole('button', { name: 'Check availability', exact: true }).press('Enter');
+        await assertSignupHeld(page, 'Check signup availability');
+        assert.equal(registrationReads(), 2);
+
+        await follow(page, page.getByRole('link', { name: 'Privacy policy', exact: true }), origin + '/privacy');
+        await assertResource(page, origin, '/privacy', { javaScriptEnabled });
+
+        await open(page, origin + signupPath);
+        await assertSignupHeld(page, 'New accounts are paused');
+        await follow(page, page.getByRole('link', { name: 'Help', exact: true }), origin + '/help');
+        await assertResource(page, origin, '/help', { javaScriptEnabled, answers: true });
+        await follow(page, page.getByRole('link', { name: 'Delete account', exact: true }), origin + '/delete-account');
+        await assertResource(page, origin, '/delete-account', { javaScriptEnabled });
+
+        await page.getByRole('link', { name: 'Open deletion review', exact: true }).press('Enter');
+        await page.getByRole('heading', { name: 'Sign in to Mintea', exact: true }).waitFor({ state: 'visible' });
+        await page.getByRole('textbox', { name: 'Email address', exact: true }).waitFor({ state: 'visible' });
+        assert.equal(await page.getByRole('button', { name: 'Delete permanently', exact: true }).count(), 0);
       });
     });
   }

@@ -1137,7 +1137,7 @@ test('the signed-out public guides show the configured contact on web and native
       [createElement(DeleteAccount), 'Request account deletion by email'],
     ]) {
       const html = renderToStaticMarkup(screen);
-      if (privacyPolicy) assert.match(html, /<h1>Privacy <p>policy<\/p><\/h1>/);
+      if (privacyPolicy) assert.match(html, /<h1>Privacy <p>policy<\/p><\/h1>.*Policy revision December 28, 2026/);
       if (!support) {
         assert.doesNotMatch(html, /Published by|mailto:|Open email app/);
         continue;
@@ -1145,7 +1145,10 @@ test('the signed-out public guides show the configured contact on web and native
       assert.ok(html.includes(`<h2>${heading}</h2>`));
       assert.match(html, /Published by Fixture &amp; Company/);
       assert.match(html, /help\+mintea@example\.test/);
-      if (heading === 'Request account deletion by email') assert.match(html, /email this address to request deletion of your Mintea account/);
+      assert.match(html, /verify your identity.*Wait for instructions before sending any documents.*Never send sign-in or reset links/);
+      if (heading === 'Request account deletion by email') {
+        assert.match(html, /email this address to request deletion of your Mintea account.*<h2>Before you confirm<\/h2>/);
+      }
       if (platform === 'web') assert.match(html, /href="mailto:help%2Bmintea@example\.test"/);
       else assert.match(html, /Open email app/);
     }

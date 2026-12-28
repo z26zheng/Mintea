@@ -2,7 +2,7 @@ import { Link, type Href } from 'expo-router';
 import { useState } from 'react';
 import { Linking, Platform, Pressable, Text, View } from 'react-native';
 
-import { getPublicSupportContact, publicContactCopy, publicContactSafety, type PublicResourceKind } from '../lib/publicResources';
+import { getPublicSupportContact, publicContactCopy, publicContactSafety, publicContactVerification, type PublicResourceKind } from '../lib/publicResources';
 
 import { useTheme } from '../lib/theme';
 import { MinteaLockup } from './BrandMark';
@@ -76,6 +76,7 @@ export function PublicSupportContact({ kind }: { kind: PublicResourceKind }) {
         </>
       )}
       <Text className={`text-sm leading-5 ${publicMuted}`}>{publicContactSafety}</Text>
+      {kind !== 'terms' ? <Text className={`text-sm leading-5 ${publicMuted}`}>{publicContactVerification}</Text> : null}
     </View>
   );
 }

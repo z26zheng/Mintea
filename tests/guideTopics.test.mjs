@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { guideResults, guides, guideTopic } from '../apps/mintea/lib/guideTopics.ts';
-import { deletionSections, getPublicSupportContact, publicContactCopy } from '../apps/mintea/lib/publicResources.ts';
+import { deletionSections, getPublicSupportContact, privacyPolicyRevision, publicContactCopy, publicContactVerification } from '../apps/mintea/lib/publicResources.ts';
 import { resolveSettingsTask, searchSettings } from '../apps/mintea/components/settings/settingsCatalog.ts';
 import { searchWorkspaceCommands, submittedSearchResult, workspaceCommands } from '../apps/mintea/lib/workspaceCommands.ts';
 
@@ -653,9 +653,33 @@ test('privacy search explains how Plaid phone labels and access tokens are used 
   assert.equal(guideResults('privacy', 'Plaid phone number')[0], plaid);
   const text = plaid.paragraphs.join(' ');
   assert.match(text, /connect or reconnect a bank.*sends your Mintea user ID to Plaid/);
+  assert.match(text, /bank username, password or verification code only in the Plaid or bank sign-in flow.*Mintea does not receive those details/);
   assert.match(text, /choose to enter a phone number.*sends it to Plaid.*connection owner/);
   assert.match(text, /add, change or remove.*Settings → Banks.*saved in Mintea.*doesn’t update.*Plaid or your bank/);
   assert.match(text, /keeps an access token on its server.*sync.*completed disconnection removes the token and the phone label.*Plaid and your bank handle their own records/);
+  assert.match(text, /disconnect in Settings → Banks.*revoke access with Plaid or your bank.*does not by itself erase data already received/);
+});
+
+test('privacy search finds policy notice, site storage and signed-out rights guidance', () => {
+  const revisionDate = new Date(`${privacyPolicyRevision.date}T00:00:00Z`);
+  assert.equal(privacyPolicyRevision.displayDate, new Intl.DateTimeFormat('en-US', {
+    dateStyle: 'long', timeZone: 'UTC',
+  }).format(revisionDate));
+  const policy = guideTopic('privacy', 'policy-changes');
+  assert.equal(guideResults('privacy', 'material change')[0], policy);
+  assert.match(policy.paragraphs.join(' '), /revision date.*print or save.*earlier version.*Before a material change.*what is changing, why and when.*notify affected account holders.*ask before applying it/);
+  const storage = guideTopic('privacy', 'site-storage');
+  for (const query of ['cookies', 'tracking', 'site storage']) assert.equal(guideResults('privacy', query)[0], storage);
+  assert.match(storage.paragraphs.join(' '), /browser storage.*appearance preferences.*keep you signed in.*clearing Mintea’s site data.*device secure storage/i);
+  assert.match(storage.paragraphs.join(' '), /network, device and delivery information.*whether a message bounced.*does not sell your financial records or use them for targeted advertising/);
+  assert.match(guideTopic('privacy', 'storage').paragraphs.join(' '), /reads statement files on your device.*preview an import.*sends transaction details to its server.*leave out that row before previewing/);
+  const request = guideTopic('privacy', 'privacy-request');
+  for (const query of ['privacy rights', 'correct my data', 'withdraw consent', 'privacy complaint']) {
+    assert.equal(guideResults('privacy', query)[0], request);
+  }
+  assert.match(request.paragraphs.join(' '), /Privacy contact.*access, a correction, withdrawal or deletion.*Family invitation even if you never joined Mintea.*case reference.*privacy review.*authority for your location/);
+  assert.match(guideTopic('privacy', 'export').paragraphs.join(' '), /can’t sign in.*outside these exports.*Privacy contact/);
+  assert.match(publicContactVerification, /verify your identity.*Wait for instructions before sending any documents.*Never send sign-in or reset links/);
 });
 
 test('privacy search explains optional property providers and the SimpleFIN preview lifecycle', () => {
