@@ -29,7 +29,7 @@ async function useIdentity(db, user) {
   await db.exec('set role authenticated');
 }
 
-async function scenario(operation) {
+async function scenario(operation, { priorShare = false } = {}) {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -45,7 +45,10 @@ async function scenario(operation) {
       grant usage on schema auth to authenticated;
     `);
 
-    for (const filename of (await readdir(dir)).filter((name) => name.endsWith('.sql')).sort()) {
+    const files = (await readdir(dir)).filter((name) => name.endsWith('.sql')).sort();
+    const hold = files.indexOf('20261228085600_hold_new_family_access.sql');
+    assert.ok(hold > 0);
+    for (const filename of files.slice(0, hold)) {
       let sql = await readFile(new URL(filename, dir), 'utf8');
       if (filename === '20260727000100_initial_schema.sql') {
         sql = sql.replace(/create extension if not exists pgcrypto;\s*/g, '')
@@ -59,6 +62,7 @@ async function scenario(operation) {
       alter table auth.users disable trigger on_auth_user_created;
       insert into auth.users (id, email) values
         ('${owner}', 'capture-owner@example.test'), ('${member}', 'capture-member@example.test');
+      alter table auth.users enable trigger on_auth_user_created;
       insert into households (id, name, timezone, default_currency) values
         ('${home}', 'Capture home', 'America/Toronto', 'USD'), ('${otherHome}', 'Other home', 'UTC', 'USD');
       insert into profiles (id, household_id, currency) values
@@ -88,8 +92,20 @@ async function scenario(operation) {
         ('${tag}', '${home}', 'Needs receipt'), ('${crossTag}', '${otherHome}', 'Unrelated');
     `);
 
-    await useIdentity(db, owner);
-    await operation(db);
+    // A reviewer may return to a capture made just before sharing paused.
+    // Preserve the actual sharing change, then check recovery under the hold.
+    let upgraded = false;
+    async function upgrade() {
+      assert.equal(upgraded, false);
+      await db.exec('reset role');
+      for (const filename of files.slice(hold)) await db.exec(await readFile(new URL(filename, dir), 'utf8'));
+      upgraded = true;
+      await useIdentity(db, owner);
+    }
+    if (priorShare) await useIdentity(db, owner);
+    else await upgrade();
+    await operation(db, upgrade);
+    assert.ok(upgraded);
   } finally {
     await db.close();
   }
@@ -122,7 +138,7 @@ async function capture(db, overrides = {}) {
 
 const transfer = { kind: 'transfer', accountId: checking, destination: card, categoryId: null, description: '' };
 
-test('a private transfer cannot silently post a memo to a newly shared account', () => scenario(async (db) => {
+test('a private transfer cannot silently post a memo to a newly shared account', () => scenario(async (db, upgrade) => {
   const legacy = () => db.query(
     "select * from capture_manual_transaction($1,'test-unreviewed-transfer','transfer',$2,'CAD','2026-12-15',500,'Move','Private memo',null,'{}',$3)",
     [home, checking, card],
@@ -137,11 +153,12 @@ test('a private transfer cannot silently post a memo to a newly shared account',
   const pair = (await legacy()).rows[0];
   assert.ok(pair.counterpart_id);
   await db.query("update accounts set visibility='family' where id=$1", [checking]);
+  await upgrade();
   assert.deepEqual((await legacy()).rows, [pair], 'a committed receipt is still safe to recheck');
   assert.equal((await db.query('select count(*)::int as n from transactions')).rows[0].n, 2);
-}));
+}, { priorShare: true }));
 
-test('both sides of a new capture must retain the reviewed sharing until commit', () => scenario(async (db) => {
+test('both sides of a new capture must retain the reviewed sharing until commit', () => scenario(async (db, upgrade) => {
   for (const changed of [
     { accountVisibility: 'family' }, { destinationVisibility: 'private' },
     { accountVisibility: null }, { destinationVisibility: null }, { destinationVisibility: 'unknown' },
@@ -157,13 +174,16 @@ test('both sides of a new capture must retain the reviewed sharing until commit'
   const recorded = await capture(db, transfer);
   assert.ok(recorded.counterpart_id);
   await db.query("update accounts set visibility='family' where id=$1", [checking]);
+  await upgrade();
   assert.deepEqual(await capture(db, transfer), recorded);
   await assert.rejects(capture(db, { ...transfer, requestId: 'test-after-change-request' }), { code: 'MT409' });
   await useIdentity(db, member);
   assert.equal((await db.query('select count(*)::int as n from transactions')).rows[0].n, 2);
-}));
+}, { priorShare: true }));
 
 test('manual capture saves integer cents in the account currency and safely retries', () => scenario(async (db) => {
+  await assert.rejects(db.query("update accounts set visibility='family' where id=$1", [checking]),
+    { code: '42501', message: /sharing is paused/ });
   const result = await capture(db);
   assert.equal(result.counterpart_id, null);
   assert.deepEqual(await capture(db, { tagIds: [tag, tag] }), result);
@@ -190,7 +210,7 @@ test('manual capture saves integer cents in the account currency and safely retr
   assert.deepEqual((await db.query('select id from transactions')).rows, []);
 }));
 
-test('an interrupted capture can only be confirmed in its original authorized session', () => scenario(async (db) => {
+test('an interrupted capture can only be confirmed in its original authorized session', () => scenario(async (db, upgrade) => {
   const original = id(20);
   const replacement = id(21);
   const familySession = id(22);
@@ -253,7 +273,7 @@ test('an interrupted capture can only be confirmed in its original authorized se
   await useIdentity(db, member);
   await claim(familySession);
   await db.query("update accounts set visibility='family' where id=$1", [otherMember]);
-  await useIdentity(db, owner);
+  await upgrade();
   await claim(original, 'aal2');
   assert.deepEqual(await check(), expected);
 
@@ -278,7 +298,7 @@ test('an interrupted capture can only be confirmed in its original authorized se
   await db.query('delete from auth.sessions where id=$1', [original]);
   await useIdentity(db, owner);
   assert.deepEqual(await check(), []);
-}));
+}, { priorShare: true }));
 
 test('a fresh login can find a committed purchase in Activity when its old receipt cannot be checked', () => scenario(async (db) => {
   const original = id(30);

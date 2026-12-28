@@ -247,8 +247,30 @@ test('a bank reduction of split pay lowers only the owner’s unallocated income
   });
 });
 
-test('current scope hides revoked and prior-month alerts and closes their old delivery attempts', async () => {
-  await withDb(async (db) => {
+// Re-sharing is possible only in the earlier schema. Exercise both the
+// deployed restriction and the upgrade of a formerly restored share.
+async function checkSharingHistory(t, review) {
+  await t.test('with sharing paused', () => withDb(async (db) => {
+    const verify = await review(db, false);
+    await verify();
+  }));
+  await t.test('after pre-pause re-sharing', async () => {
+    let verify;
+    await withDb(() => verify(), async (db) => {
+      verify = await review(db, true);
+    }, '20261228085600_hold_new_family_access.sql');
+  });
+}
+
+async function tryRestoringShare(db, beforeHold) {
+  const restore = () => asAuthenticated(db, alice, () =>
+    db.exec(`update public.accounts set visibility = 'family' where id = '${shared}'`));
+  if (beforeHold) await restore();
+  else await assert.rejects(restore(), { code: '42501', message: /sharing is paused/ });
+}
+
+test('current scope hides revoked and prior-month alerts and closes their old delivery attempts', async (t) => {
+  await checkSharingHistory(t, async (db, beforeHold) => {
     await seedActivity(db);
     await optIntoBudgetEmail(db);
     const [{ month: currentMonth }] = await refresh(db, bob);
@@ -278,9 +300,11 @@ test('current scope hides revoked and prior-month alerts and closes their old de
     assert.deepEqual(stillOver.accounts, [bobPrivate]);
     assert.equal((await rows(db, `select status from public.notification_deliveries where id = '${deliveryId}'`))[0].status, 'suppressed');
     assert.equal((await rows(db, `select status from public.notification_deliveries where notification_id = '${historical}'`))[0].status, 'suppressed');
-    await asAuthenticated(db, alice, () => db.exec(`update public.accounts set visibility = 'family' where id = '${shared}'`));
-    await refresh(db, bob);
-    assert.equal((await rows(db, `select status from public.notification_deliveries where id = '${deliveryId}'`))[0].status, 'suppressed');
+    await tryRestoringShare(db, beforeHold);
+    return async () => {
+      await refresh(db, bob);
+      assert.equal((await rows(db, `select status from public.notification_deliveries where id = '${deliveryId}'`))[0].status, 'suppressed');
+    };
   });
 });
 
@@ -482,8 +506,8 @@ test('account alerts and rules follow current ownership, visibility, currency an
   });
 });
 
-test('bill reminders recheck schedule revisions, overrides, preference, and live account access', async () => {
-  await withDb(async (db) => {
+test('bill reminders recheck schedule revisions, overrides, preference, and live account access', async (t) => {
+  await checkSharingHistory(t, async (db, beforeHold) => {
     const plan = id(950);
     await db.exec(`
       insert into public.profiles (id, household_id) values ('${alice}', '${household}'), ('${bob}', '${household}');
@@ -536,10 +560,12 @@ test('bill reminders recheck schedule revisions, overrides, preference, and live
     assert.equal(await hasReminder(active), true);
     await asAuthenticated(db, alice, () => db.exec(`update public.accounts set visibility = 'private' where id = '${shared}'`));
     assert.equal(await hasReminder(active), false);
-    await asAuthenticated(db, alice, () => db.exec(`update public.accounts set visibility = 'family' where id = '${shared}'`));
-    assert.equal(await hasReminder(active), true);
-    await db.exec(`update public.notification_preferences set in_app_enabled = false where user_id = '${bob}'`);
-    assert.equal(await hasReminder(active), false);
+    await tryRestoringShare(db, beforeHold);
+    return async () => {
+      assert.equal(await hasReminder(active), beforeHold);
+      await db.exec(`update public.notification_preferences set in_app_enabled = false where user_id = '${bob}'`);
+      assert.equal(await hasReminder(active), false);
+    };
   });
 });
 
