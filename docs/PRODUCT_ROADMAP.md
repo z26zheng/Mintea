@@ -41,6 +41,15 @@ never generate an email for every purchase.
 | Before enabling optional delivery | Verify fresh opt-in, weekly timing, [personal Quiet hours](roadmap/P11-notifications.md#personal-quiet-hours), expiry, one-click unsubscribe, complaints and delayed provider replies. [Reserve recovery and security capacity](roadmap/P11-notifications.md#protect-sign-in-and-recovery-capacity) before enabling alerts or adding seats. | Verify that handled items stop pending reminders, a bank warning can become urgent once and the queue cannot cause a burst. Check the [mail health report](roadmap/P11-notifications.md#check-mail-volume) daily during the first week. Keep product sending paused until these checks pass. |
 | Before each paid or financial service opens | Assign one sender and a support owner per required notice for Stripe, Apple, Google, transfers, credit and assisted bills. | [Reconcile actual deliveries](FINANCIAL_NOTICES.md) to authoritative events and recipients. For each seller, pair receipts with sales, refunds and settlement. All six examples correctly block release without real evidence. |
 
+**Release order for email.** Publish the [confirmation page](AUTH_EMAIL.md#protect-one-time-links)
+first, then sync the templates and check real delivery. Test a mailbox
+preview, expired action and a rate-limited resend on each client. Require
+a deliberate confirmation. Authorize time-limited Family capacity before
+enabling Family dispatch. Start optional mail at zero. After verifying
+Auth headroom and the support response, rehearse a final-slot race,
+a provider pause and a retry with the same key. Verify both queues again
+before raising any limit. Keep delivery evidence private.
+
 The first release must also pass three interruption checks. A completed
 [direct review](roadmap/P11-notifications.md#weekly-review-reminders)
 stops a redundant reminder. A [bank permission change](PLAID_PERMISSIONS.md)
