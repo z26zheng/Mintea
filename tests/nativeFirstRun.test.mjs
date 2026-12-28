@@ -1,3 +1,4 @@
+import * as launchFamily from '../apps/mintea/lib/familyLaunchScope.ts';
 import { loadMotionHook } from './support/motionHook.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -35,6 +36,7 @@ class AuthActionError extends Error {
 
 function view(path, { params = {}, configured = true, signedIn = false, platform = 'ios', width = 390, height = 844,
   fontScale = 1, insets = {}, canGoBack = false, auth = {}, emailCooldown, dismissKeyboard = empty,
+  familyScope = { familyInvitationsOpen: true }, // Prior approved-flow fixture; the held tests pass the actual build.
   deferFrames = false, shortcutInbox = homeShortcuts.createHomeShortcutInbox(), readRegistration = async () => true,
   beginRegistration = async () => '30000000-0000-4000-8000-000000000008' } = {}) {
   const actions = new Map();
@@ -240,7 +242,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     '../../lib/auth': { AuthActionError, useAuth: () => ({
       providers: platform === 'web' ? ['google'] : [], authTask: authFlow.createAuthTask(), clearLinkError: empty, ...auth,
     }) },
-    '../../lib/authFlow': authFlow,
+    '../../lib/authFlow': authFlow, '../../lib/familyLaunchScope': familyScope,
     '../../lib/homeShortcuts': { ...homeShortcuts, homeShortcutInbox: shortcutInbox },
     '../../lib/webSignInRecovery': webRecovery,
     '../../lib/registrationAvailability': { readRegistrationAvailability: readRegistration, beginRegistration },
@@ -3221,4 +3223,19 @@ test('a signup ticket stays in memory, reaches only the password submission and 
   assert.equal(args[0][2], ticket);
   assert.doesNotMatch(JSON.stringify(screen.calls), new RegExp(ticket));
   assert.match(screen.render(), /Check your inbox/);
+});
+
+test('the held build routes old Family sign-in and signup continuations to a clean notice before credentials', async () => {
+  const token = 'd'.repeat(64);
+  for (const platform of ['web', 'android', 'ios']) {
+    for (const route of [{ '#': 'token=' + token }, { invite: token }, { resume: 'family' }, { resume: 'family-switch' }]) {
+      let checks = 0;
+      const screen = view('app/(auth)/sign-in.tsx', { platform, params: { ...route, mode: 'sign-up' },
+        familyScope: launchFamily, readRegistration: async () => { checks++; return true; } });
+      screen.render();
+      assert.deepEqual(screen.calls, [['redirect', '/family/accept']]);
+      assert.equal(screen.fields.size, 0);
+      assert.equal(checks, 0);
+    }
+  }
 });

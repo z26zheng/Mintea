@@ -1,3 +1,4 @@
+import { familyInvitationsOpen } from '../../lib/familyLaunchScope';
 import { useCallback, useRef, useState } from 'react';
 import { BackHandler, Platform, Text, TextInput, View } from 'react-native';
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
@@ -31,9 +32,9 @@ function ResetRequest({ setup, fromAccountInvite }: { setup?: string | string[];
   // The hint changes copy only. This uses the usual reset flow and never
   // creates a second account or accepts a provider password.
   const fromGoogle = setup === 'google' && !providers.includes('google');
-  const reviewFamily = !fromAccountInvite && resume === FAMILY_SWITCH_RESUME;
+  const reviewFamily = familyInvitationsOpen && !fromAccountInvite && resume === FAMILY_SWITCH_RESUME;
   const status = fromAccountInvite ? null : normalizeSignInStatus(statusParam);
-  const invite = !fromAccountInvite && (reviewFamily || resume === 'family') ? resumedInvite : null;
+  const invite = familyInvitationsOpen && !fromAccountInvite && (reviewFamily || resume === 'family') ? resumedInvite : null;
   const input = useRef<TextInput>(null);
   const request = useRef<AbortController>(null);
   const [email, setEmail] = useState(fromAccountInvite ? '' : passwordResetDraft);

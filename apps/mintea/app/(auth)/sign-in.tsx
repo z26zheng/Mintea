@@ -1,3 +1,4 @@
+import { familyInvitationsOpen } from '../../lib/familyLaunchScope';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, BackHandler, Platform, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Redirect, useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
@@ -57,10 +58,12 @@ export default function SignIn() {
     '#'?: string;
     resume?: string;
   }>();
-  const reviewFamily = params.resume === FAMILY_SWITCH_RESUME;
+  const reviewFamily = familyInvitationsOpen && params.resume === FAMILY_SWITCH_RESUME;
   const nativeOAuthInvite = Platform.OS !== 'web' && authReturn?.flow === 'oauth' && authReturn.outcome === 'success' && authReturn.invite;
   const reviewFromMemory = reviewFamily && !nativeOAuthInvite;
-  const invite = familyInviteFromFragment(params['#']) ?? normalizeInviteToken(params.invite) ??
+  const heldInvitation = !familyInvitationsOpen && (params.invite !== undefined ||
+    params.resume === 'family' || params.resume === FAMILY_SWITCH_RESUME || !!familyInviteFromFragment(params['#']));
+  const invite = !familyInvitationsOpen ? null : familyInviteFromFragment(params['#']) ?? normalizeInviteToken(params.invite) ??
     (reviewFamily ? familySwitch?.token : null) ??
     (params.resume === 'family' ? resumedInvite ?? authReturn?.invite : null) ??
     (authReturn?.flow === 'oauth' && authReturn.outcome === 'success' ? authReturn.invite : null);
@@ -132,7 +135,7 @@ export default function SignIn() {
     return available;
   }, [cancelRegistrationCheck]);
 
-  const canCheckRegistration = focused && isSignUp && !signedIn && !isLoading && mfaStatus !== 'checking' &&
+  const canCheckRegistration = !heldInvitation && focused && isSignUp && !signedIn && !isLoading && mfaStatus !== 'checking' &&
     !isRecoveringPassword && !confirmation && !requestingConfirmation;
   const openingSignup = isSignUp && !registration.checked;
   const showPausedRegistration = isSignUp && registration.available !== true;
@@ -333,6 +336,7 @@ export default function SignIn() {
       : familyInviteDestination('/(auth)/verify-mfa', routeInvite, Platform.OS === 'web')} />;
   }
   if (isRecoveringPassword) return <Redirect href="/(auth)/reset-password" />;
+  if (heldInvitation) return <Redirect href="/family/accept" />;
   if (session) return <FinishSignIn invite={invite} reviewFamily={reviewFromMemory} />;
 
   const emailError = emailTouched ? validateAuthEmail(email) : undefined;

@@ -1,3 +1,4 @@
+import * as launchFamily from '../apps/mintea/lib/familyLaunchScope.ts';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -57,6 +58,7 @@ function authProvider(path, first, callback, {
   beforeOAuthExchange, beforeOAuthAuthorize, afterSessionRead, afterStorageRead, nativeStorage, nativeExitWarning, locks, emailChange, mfaClient, resetRequest, beforeResetVerifier,
   resetVerifier = 'recovery-verifier', beforeResetSend, resetHttp, sharedItems, startOffline = false, initialize, getSessionResult, readAssurance, recoveryHttp, openBrowser, dismissBrowser,
   initialPlaidReturn = null, webGoogleSignIn,
+  familyScope = { familyInvitationsOpen: true }, // Historical invitation and callback behavior.
 } = {}) {
   const key = 'sb-project-auth-token';
   const items = sharedItems ?? new Map(stored);
@@ -251,7 +253,7 @@ function authProvider(path, first, callback, {
     } },
     '@mintea/core': { authenticatorErrorMessage, isAuthenticatorCode, parseAuthLink, readMfaStatus: readAssurance ? readMfaStatus : async () => mfaStatus, getDeviceTimeZone: () => 'UTC' },
     './deletionReceipt': { retireOtherDeletionReceipt: async () => {} },
-    './authFlow': flow, './authSession': boundaries, './assuranceState': assurance, './signInEmailChange': signInEmail,
+    './familyLaunchScope': familyScope, './authFlow': flow, './authSession': boundaries, './assuranceState': assurance, './signInEmailChange': signInEmail,
     './nativeAuth': native,
     './webAuthStartup': loadWebAuthStartup(platform === 'web' ? browser : undefined),
     './plaidWebStartup': { takeInitialPlaidWebReturn: () => {
@@ -7334,4 +7336,33 @@ test('authenticator settings stop waiting for an unresponsive transport and reje
   late.resolve(elevated('reader'));
   await tick();
   assert.equal(view.render().session.access_token, first.access_token);
+});
+
+test('the launch hold discards old Family continuations and cannot start signup, social auth or an account switch for one', async () => {
+  const token = 'c'.repeat(64);
+  const familyScope = launchFamily;
+  const launch = authProvider('/sign-in', null, null, { familyScope });
+  launch.render();
+  await tick();
+  const auth = launch.render();
+  await assert.rejects(auth.signUp('fixture@example.test', 'Fictional password', randomUUID(), token), /invitations are paused/);
+  await assert.rejects(auth.signInWithProvider('google', token), /invitations are paused/);
+  await assert.rejects(auth.signInWithProvider('google', null, true, true), /invitations are paused/);
+  auth.resumeInvite(token);
+  assert.equal(launch.render().resumedInvite, null);
+  assert.deepEqual(launch.calls, []);
+  const previous = authProvider('/sign-in', null);
+  previous.render();
+  await tick();
+  await previous.render().signInWithProvider('google', token);
+  const recovered = authProvider(webOAuthReturn(previous), null, knownSession('returning'),
+    { stored: previous.items, tabStored: previous.tabItems, familyScope });
+  recovered.render();
+  await tick();
+  const current = recovered.render();
+  assert.equal(current.session.user.id, 'returning');
+  assert.equal(current.authReturn.invite, null);
+  await assert.rejects(current.switchFamilyAccount({ token, pasted: false, from: null }, () => true), /invitations are paused/);
+  await assert.rejects(current.retryAccountSwitchWithInvite(token, () => true), /invitations are paused/);
+  assert.equal(recovered.render().session.user.id, 'returning');
 });

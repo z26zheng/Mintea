@@ -43,7 +43,7 @@ function screenFixture() {
   const modules = {
     react, 'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { Platform: { OS: 'web' }, Text: 'Text', View: 'View' },
-    '../../lib/auth': auth, '../../lib/authFlow': authFlow,
+    '../../lib/auth': auth, '../../lib/familyLaunchScope': { familyInvitationsOpen: true }, '../../lib/authFlow': authFlow,
     '../ui': { Field: 'Field', Card: 'Card', Button: 'Button', ErrorNotice: 'ErrorNotice' },
   };
   const { useEmailCooldown } = load('auth/useEmailCooldown.ts', modules);

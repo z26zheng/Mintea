@@ -1,3 +1,4 @@
+import { familyInvitationsOpen } from '../../lib/familyLaunchScope';
 import { useEffect, useRef, useState } from 'react';
 import { Redirect, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { Platform, Pressable, Text, TextInput, View } from 'react-native';
@@ -30,9 +31,9 @@ function VerificationSession() {
   const [cancelling, setCancelling] = useState(false);
   const cancellation = { action, cancelling, onCancelChange: setCancelling };
   const params = useLocalSearchParams<{ invite?: string | string[]; '#'?: string; resume?: string }>();
-  const reviewFamily = params.resume === FAMILY_SWITCH_RESUME;
-  const routeInvite = familyInviteFromFragment(params['#']) ?? normalizeInviteToken(params.invite);
-  const invite = routeInvite ?? (reviewFamily ? familySwitch?.token : null) ?? authReturn?.invite ?? resumedInvite;
+  const reviewFamily = familyInvitationsOpen && params.resume === FAMILY_SWITCH_RESUME;
+  const routeInvite = !familyInvitationsOpen ? null : familyInviteFromFragment(params['#']) ?? normalizeInviteToken(params.invite);
+  const invite = !familyInvitationsOpen ? null : routeInvite ?? (reviewFamily ? familySwitch?.token : null) ?? authReturn?.invite ?? resumedInvite;
 
   if (isLoading || mfaStatus === 'checking') {
     const failed = verificationExit === 'failed';

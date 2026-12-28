@@ -1,3 +1,4 @@
+import { familyInvitationsOpen } from './familyLaunchScope';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import Constants from 'expo-constants';
@@ -366,7 +367,7 @@ function takeAuthTaskIntent(info: ReturnType<typeof readAuthReturn>) {
 
 function prepareAuthRedirect(flow: AuthFlow, invite: string | null, task: ReturnType<typeof createAuthTask>,
   { resetSessionId, webOAuthAttempt }: { resetSessionId?: string; webOAuthAttempt?: string } = {}) {
-  const token = normalizeInviteToken(invite);
+  const token = familyInvitationsOpen ? normalizeInviteToken(invite) : null;
   const pending = token ? null : task.peekForExternalFlow();
   const destination = flow === 'recovery' && typeof pending !== 'string' ? null : pending;
   // Correlate the local continuation with its return. Supabase independently
@@ -995,6 +996,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   }, [authTask, nativeReturns, runAuthCommand]);
   const sendConfirmation = useCallback((email: string, password: string | null, ticket: string | null,
     invite?: string | null, reviewFamily?: boolean, signal?: AbortSignal) => {
+    if (!familyInvitationsOpen && password !== null && (invite || reviewFamily)) {
+      return Promise.reject(new AuthActionError('Family invitations are paused.'));
+    }
     if (password !== null && (typeof ticket !== 'string' ||
         !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(ticket))) {
       return Promise.reject(new AuthActionError('Check signup availability again before creating an account.'));
@@ -1003,7 +1007,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     const location = Platform.OS === 'web' ? window.location.href : null;
     const sameContext = () => receiveSession.current !== null && callbackEpoch.current === epoch && boundary.snapshot().scope === dataScope;
     const current = () => !signal?.aborted && sameContext() && (location === null || location === window.location.href);
-    return runSignInCommand(() => requestConfirmation(normalizeEmail(email), password, ticket, invite ?? null, authTask,
+    return runSignInCommand(() => requestConfirmation(normalizeEmail(email), password, ticket, familyInvitationsOpen ? invite ?? null : null, authTask,
       (next) => receiveSession.current?.('SIGNED_IN', next), current, sameContext, signal), reviewFamily, undefined, current, signal);
   }, [authTask, boundary, dataScope, runSignInCommand]);
   const [assurance, setAssurance] = useState<Assurance | null>(null);
@@ -1145,8 +1149,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   ) => {
     const start = boundary.snapshot();
     if (expectedCallback !== callbackEpoch.current || nextSession && start.session?.access_token !== nextSession.access_token) return;
-    const invite = nativeAttempt ? nativeAttempt.invite : webAttempt === undefined
+    const priorInvitation = nativeAttempt ? nativeAttempt.invite : webAttempt === undefined
       ? await getReturnIntent(info, Boolean(nextSession)) : webAttempt?.invite ?? null;
+    const invite = familyInvitationsOpen ? priorInvitation : null;
     const reader = nextSession?.user.id ?? null;
     const savedPath = !nextSession && info.flow !== 'oauth' ? null : nativeAttempt ? nativeAttempt.destination
       : Platform.OS === 'web' || (!invite && info.attempt) ? await takeAuthTaskIntent(info) : null;
@@ -1162,7 +1167,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         outcome: nextSession ? 'success' : 'failed',
         invite,
         userId: reader,
-        ...(webAttempt?.reviewFamily ? { reviewFamily: true } : {}),
+        ...(familyInvitationsOpen && webAttempt?.reviewFamily ? { reviewFamily: true } : {}),
         ...(!nextSession && (nativeAttempt?.switching || webAttempt?.switching) ? { retryAccountSwitch: true } : {}),
       });
     }
@@ -1428,7 +1433,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       onSession(recovery ? 'PASSWORD_RECOVERY' : event, next, restoreAfterAuthLink && event === 'SIGNED_OUT');
       if (recovery && next) {
         if (recovery.destination) authTask.restore(recovery.destination, next.user.id, authTask.getEpoch());
-        setAuthReturn({ flow: 'recovery', outcome: 'success', invite: recovery.invite, userId: next.user.id });
+        setAuthReturn({ flow: 'recovery', outcome: 'success', invite: familyInvitationsOpen ? recovery.invite : null, userId: next.user.id });
         setLinkError(null);
       }
       setIsLoading(false);
@@ -1853,7 +1858,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       if (!signedOut && recovery && next && boundary.snapshot().scope === readScope && current?.user.id === next.user.id) {
         if (recovery.destination) authTask.restore(recovery.destination, next.user.id, taskEpoch);
         setRecoveryScope(boundary.snapshot().recovering ? readScope : boundary.record('PASSWORD_RECOVERY', current));
-        setAuthReturn({ flow: 'recovery', outcome: 'success', invite: recovery.invite, userId: next.user.id });
+        setAuthReturn({ flow: 'recovery', outcome: 'success', invite: familyInvitationsOpen ? recovery.invite : null, userId: next.user.id });
         setLinkError(null);
       }
       initialized = true;
@@ -2296,20 +2301,22 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       void writeAuthTaskIntent(null);
       return { path };
     },
-    resumedInvite,
-    familySwitch,
+    resumedInvite: familyInvitationsOpen ? resumedInvite : null,
+    familySwitch: familyInvitationsOpen ? familySwitch : null,
     switchFamilyAccount: (invite, isActive) => {
+      if (!familyInvitationsOpen) return Promise.reject(new AuthActionError('Family invitations are paused.'));
       if (!normalizeInviteToken(invite.token)) return Promise.reject(new AuthActionError('Enter a valid family invitation.'));
       return authTask.endSession('switch-account', () => leaveSession(invite, isActive));
     },
     retryAccountSwitchWithInvite: async (invite, isActive) => {
+      if (!familyInvitationsOpen) throw new AuthActionError('Family invitations are paused.');
       const token = normalizeInviteToken(invite);
       if (!token) throw new AuthActionError('Enter a valid family invitation.');
       await authTask.endSession('switch-account', () => leaveSession(undefined, isActive, token));
     },
     passwordResetDraft,
     setPasswordResetDraft,
-    resumeInvite: setResumedInvite,
+    resumeInvite: familyInvitationsOpen ? setResumedInvite : () => {},
     linkError,
     clearLinkError: () => setLinkError(null),
     cancelWebSignIn: () => {
@@ -2321,6 +2328,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     },
 
     signIn: (email, password, reviewFamily, webPasswordForm, signal) => {
+      if (!familyInvitationsOpen && reviewFamily) return Promise.reject(new AuthActionError('Family invitations are paused.'));
       const location = Platform.OS === 'web' ? window.location.href : null;
       const epoch = callbackEpoch.current;
       const isCurrent = () => !signal?.aborted && receiveSession.current !== null &&
@@ -2362,6 +2370,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
 
     providers: PROVIDERS,
     signInWithProvider: async (provider, invite, switching, reviewFamily, signal) => {
+      if (!familyInvitationsOpen && (invite || reviewFamily)) throw new AuthActionError('Family invitations are paused.');
       if (!PROVIDERS.includes(provider)) throw new AuthActionError('This sign-in option is unavailable.');
       const queryParams = provider === 'google' ? { prompt: 'select_account' } : undefined;
       if (Platform.OS === 'web') {
