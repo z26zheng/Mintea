@@ -260,9 +260,10 @@ Deno.test('a scheduled mixed page keeps its incoming cursor and longest safe ret
 });
 
 Deno.test('an admitted optional provider 429 keeps its attempt and key, pauses delivery, and skips tracing', async () => {
-  for (const [header, retryAfterSeconds, pauseRecorded, failureRecorded] of [
+  for (const [header, retryAfterSeconds, pauseRecorded, failureRecorded, quota] of [
     ['2', 60, true, true], ['150', 150, false, true], ['86401', 86_400, true, false],
     ['private invalid value', 60, false, false], [new Date(Date.now() + 172_800_000).toUTCString(), 86_400, true, true],
+    ['2', 86_400, true, true, 'monthly_quota_exceeded'],
   ] as const) {
     const { dispatch, calls, failures, providerRequests } = fixture({
       readEnv: name => name === 'EMAIL_TRACE_PROVIDER' ? 'true' : env(name),
@@ -271,7 +272,8 @@ Deno.test('an admitted optional provider 429 keeps its attempt and key, pauses d
         if (name === 'pause_notification_email_provider') return { data: pauseRecorded };
       },
       failureReply: () => ({ count: Number(failureRecorded) }),
-      providerReply: () => new Response('private provider body', { status: 429, headers: { 'Retry-After': header } }),
+      providerReply: () => new Response(quota ? JSON.stringify({ name: quota, message: 'private provider body' }) :
+        'private provider body', { status: 429, headers: { 'Retry-After': header } }),
     });
 
     assert.deepEqual(await dispatch(), counts({

@@ -4,6 +4,7 @@ import { createEmailFeedbackHandler } from './handler.ts';
 
 Deno.serve(withServicePreflight(createEmailFeedbackHandler({
   getSigningSecret: () => Deno.env.get('RESEND_NOTIFICATION_WEBHOOK_SECRET'),
+  getAppUrl: () => Deno.env.get('MINTEA_APP_URL'),
   record: async (feedback) => {
     const client = serviceClient();
     const { providerId, email, reference } = feedback;

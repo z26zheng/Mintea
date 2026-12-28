@@ -1,6 +1,7 @@
 import { Webhook } from 'npm:standardwebhooks@1.1.1';
 import { alertUnsubscribeDigest, alertUnsubscribePublicPath, alertUnsubscribeToken, alertUnsubscribeWorkerPath } from '../_shared/alertUnsubscribe.ts';
 import { isNotificationDeliveryReference, NOTIFICATION_DELIVERY_TAG } from '../_shared/email.ts';
+import { emailOrigin, emailPreferencesPath } from '../_shared/emailOrigin.ts';
 
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_UNSUBSCRIBE_BODY_BYTES = 2 * 1024;
@@ -111,10 +112,26 @@ async function readOriginalPayload(request: Request, maximumBytes = MAX_BODY_BYT
   return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(body.subarray(0, size));
 }
 
-async function handleUnsubscribe(request: Request, url: URL, unsubscribe: (digest: string) => Promise<boolean>) {
-  if (request.method !== 'POST') return response(405, { Allow: 'POST' });
+async function handleUnsubscribe(
+  request: Request, url: URL, unsubscribe: (digest: string) => Promise<boolean>, getAppUrl: () => string | undefined,
+) {
+  if (!['GET', 'HEAD', 'POST'].includes(request.method)) return response(405, { Allow: 'GET, HEAD, POST' });
   const token = alertUnsubscribeToken(url.search);
   if (!token || url.hash) return response(400);
+
+  if (request.method !== 'POST') {
+    // Inbox previews and security scanners must never read or change consent.
+    // An explicit empty fragment prevents browsers inheriting one from the link.
+    try {
+      return response(303, {
+        Location: emailOrigin(getAppUrl()) + emailPreferencesPath + '#',
+        'Referrer-Policy': 'no-referrer',
+        'X-Robots-Tag': 'noindex, nofollow',
+      });
+    } catch {
+      return response(503);
+    }
+  }
 
   const contentType = request.headers.get('content-type');
   const mediaType = contentType?.split(';', 1)[0].trim().toLowerCase();
@@ -136,16 +153,17 @@ async function handleUnsubscribe(request: Request, url: URL, unsubscribe: (diges
 
   try {
     const result = await unsubscribe(await alertUnsubscribeDigest(token));
-    return response(typeof result === 'boolean' ? 204 : 503);
+    return response(typeof result === 'boolean' ? 200 : 503);
   } catch {
     return response(503);
   }
 }
 
 export function createEmailFeedbackHandler({
-  getSigningSecret, record, unsubscribe,
+  getSigningSecret, getAppUrl = () => undefined, record, unsubscribe,
 }: {
   getSigningSecret: () => string | undefined;
+  getAppUrl?: () => string | undefined;
   record: (feedback: Feedback) => Promise<'acknowledged' | 'retry'>;
   unsubscribe: (digest: string) => Promise<boolean>;
 }) {
@@ -153,7 +171,7 @@ export function createEmailFeedbackHandler({
     const url = new URL(request.url);
     // The public gateway uses /functions/v1. The worker can receive the slug-prefixed path without it.
     if (url.pathname === alertUnsubscribeWorkerPath || url.pathname === alertUnsubscribePublicPath) {
-      return handleUnsubscribe(request, url, unsubscribe);
+      return handleUnsubscribe(request, url, unsubscribe, getAppUrl);
     }
 
     if (request.method !== 'POST') return response(405, { Allow: 'POST' });

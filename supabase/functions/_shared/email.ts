@@ -7,6 +7,8 @@ import { alertUnsubscribeHeader } from './alertUnsubscribe.ts';
  * store and use this module only as an email delivery channel.
  */
 const RESEND_EMAILS_URL = 'https://api.resend.com/emails';
+const RESEND_ERROR_MAX_BYTES = 4_096;
+const RESEND_ERROR_TIMEOUT_MS = 500;
 export const EMAIL_RETRY_FALLBACK_SECONDS = 60;
 export const EMAIL_RETRY_MAX_SECONDS = 86_400;
 export const NOTIFICATION_DELIVERY_TAG = 'mintea_delivery';
@@ -63,15 +65,59 @@ export class EmailDeliveryError extends Error {
   }
 }
 
-function retryAfterFromHeader(header: string | null): number {
+function retryAfterFromHeader(header: string | null, now: number): number {
   const raw = header?.trim() ?? '';
   let seconds = EMAIL_RETRY_FALLBACK_SECONDS;
   if (/^\d+$/.test(raw)) seconds = Number(raw);
-  else if (/^[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(raw)) {
-    seconds = Math.ceil((Date.parse(raw) - Date.now()) / 1000);
+  else if (raw.length === 29) {
+    const date = new Date(raw);
+    // Reject dates JS would silently normalize, including impossible calendar dates.
+    if (date.toUTCString() === raw) seconds = Math.ceil((date.getTime() - now) / 1000);
   }
   return Number.isNaN(seconds) ? EMAIL_RETRY_FALLBACK_SECONDS
     : Math.min(EMAIL_RETRY_MAX_SECONDS, Math.max(EMAIL_RETRY_FALLBACK_SECONDS, seconds));
+}
+
+async function readResendQuota(response: Response, requestDeadline: AbortSignal) {
+  const body = response.body;
+  if (!body) return;
+  if (Number(response.headers.get('Content-Length')) > RESEND_ERROR_MAX_BYTES) {
+    void body.cancel().catch(() => {});
+    return;
+  }
+  if (body.locked) return;
+
+  const reader = body.getReader();
+  const signal = AbortSignal.any([requestDeadline, AbortSignal.timeout(RESEND_ERROR_TIMEOUT_MS)]);
+  // Immediately available chunks can delay the timer callback.
+  const deadline = performance.now() + RESEND_ERROR_TIMEOUT_MS;
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    const bytes = new Uint8Array(RESEND_ERROR_MAX_BYTES);
+    let length = 0;
+    while (!signal.aborted && performance.now() < deadline) {
+      const { value, done } = await reader.read();
+      if (signal.aborted || performance.now() >= deadline) return;
+      if (done) {
+        const payload: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length)));
+        if (payload && typeof payload === 'object' && 'name' in payload &&
+            (payload.name === 'daily_quota_exceeded' || payload.name === 'monthly_quota_exceeded')) {
+          return payload.name;
+        }
+        return;
+      }
+      if (value.byteLength > bytes.length - length) return;
+      bytes.set(value, length);
+      length += value.byteLength;
+    }
+  } catch {
+    // Unknown, unreadable and malformed bodies use the normal 429 delay.
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    cancel();
+    reader.releaseLock();
+  }
 }
 
 async function sha256Hex(value: string): Promise<string> {
@@ -118,6 +164,7 @@ export function emailConfigFromEnv(
 }
 
 async function requestProvider(url: string, init: RequestInit, fetcher: typeof fetch, timeoutMs: number) {
+  const requestDeadline = AbortSignal.timeout(timeoutMs);
   let response: Response;
   try {
     response = await fetcher(url, {
@@ -126,16 +173,30 @@ async function requestProvider(url: string, init: RequestInit, fetcher: typeof f
       cache: 'no-store',
       credentials: 'omit',
       referrerPolicy: 'no-referrer',
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: requestDeadline,
     });
   } catch {
     throw new Error('Email provider request failed');
   }
   if (response.redirected || !response.ok) {
     // Provider errors can echo the message or address. Retain only the status and bounded retry delay.
-    void response.body?.cancel().catch(() => {});
-    throw new EmailDeliveryError(`Email provider returned ${response.status}`, response.status,
-      response.status === 429 ? retryAfterFromHeader(response.headers.get('Retry-After')) : undefined);
+    let retryAfterSeconds: number | undefined;
+    if (response.status === 429) {
+      // Measure both delays from receipt, even if reading the body crosses midnight.
+      const now = Date.now();
+      retryAfterSeconds = retryAfterFromHeader(response.headers.get('Retry-After'), now);
+      const quota = response.redirected ? undefined : await readResendQuota(response, requestDeadline);
+      if (quota === 'monthly_quota_exceeded') retryAfterSeconds = EMAIL_RETRY_MAX_SECONDS;
+      if (quota === 'daily_quota_exceeded') {
+        const midnight = new Date(now).setUTCHours(24, 0, 0, 0);
+        const resetSeconds = Math.ceil((midnight - now) / 1000);
+        retryAfterSeconds = Number.isFinite(resetSeconds)
+          ? Math.min(EMAIL_RETRY_MAX_SECONDS, Math.max(retryAfterSeconds, resetSeconds))
+          : EMAIL_RETRY_MAX_SECONDS;
+      }
+    }
+    if (response.status !== 429 || response.redirected) void response.body?.cancel().catch(() => {});
+    throw new EmailDeliveryError(`Email provider returned ${response.status}`, response.status, retryAfterSeconds);
   }
 
   const payload: unknown = await response.json().catch(() => null);

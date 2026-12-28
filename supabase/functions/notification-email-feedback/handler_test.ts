@@ -234,11 +234,12 @@ function optOutRequest(url = optOutUrl, value: BodyInit = body, contentType?: st
   });
 }
 
-function optOutFixture(result: (digest: string) => Promise<boolean> = () => Promise.resolve(true)) {
+function optOutFixture(result: (digest: string) => Promise<boolean> = () => Promise.resolve(true), site?: string) {
   const calls: string[] = [];
   const signedFeedback: unknown[] = [];
   const handler = withServicePreflight(createEmailFeedbackHandler({
     getSigningSecret: () => secret,
+    getAppUrl: () => site,
     record: (value) => { signedFeedback.push(value); return Promise.resolve('acknowledged'); },
     unsubscribe: (digest) => { calls.push(digest); return result(digest); },
   }));
@@ -256,7 +257,7 @@ Deno.test('one-click opts out on exact URL-encoded or multipart POSTs without re
       handler(optOutRequest(`https://example.test${optOutPath}?token=${token}`, multipart)),
     ]);
     for (const reply of responses) {
-      assert.equal(reply.status, 204);
+      assert.equal(reply.status, 200);
       assert.equal(reply.body, null);
       assert.deepEqual([...reply.headers], [['cache-control', 'no-store']]);
     }
@@ -265,11 +266,51 @@ Deno.test('one-click opts out on exact URL-encoded or multipart POSTs without re
   }
 });
 
-Deno.test('one-click ignores scanner methods, lookalike paths, invalid tokens, and malformed or oversized forms', async () => {
+Deno.test('opening an unsubscribe link offers preferences without forwarding the token or reading consent', async () => {
+  for (const site of [undefined, 'https://accounts.example.com/']) {
+    const { handler, calls, signedFeedback } = optOutFixture(undefined, site);
+    for (const method of ['GET', 'HEAD']) {
+      for (const path of [optOutUrl, `https://another.example.test${optOutPath}?token=${'f'.repeat(64)}`]) {
+        const reply = await handler(new Request(path, { method, headers: {
+          'x-forwarded-host': 'untrusted.example.com', origin: 'https://untrusted.example.com',
+        } }));
+        assert.equal(reply.status, 303);
+        assert.equal(reply.body, null);
+        assert.deepEqual([...reply.headers], [
+          ['cache-control', 'no-store'],
+          ['location', (site ?? 'https://mintea-ai.app/') + 'notifications?pane=preferences#'],
+          ['referrer-policy', 'no-referrer'],
+          ['x-robots-tag', 'noindex, nofollow'],
+        ]);
+      }
+    }
+    for (const invalid of [optOutUrl + '&next=https://untrusted.example.com', optOutUrl.slice(0, -1), optOutUrl + '#private']) {
+      const reply = await handler(new Request(invalid));
+      assert.equal(reply.status, 400);
+      assert.equal(reply.headers.has('location'), false);
+    }
+    assert.deepEqual(calls, []);
+    assert.deepEqual(signedFeedback, []);
+  }
+});
+
+Deno.test('a broken site address blocks only the preferences redirect, never one-click opt-out', async () => {
+  const { handler, calls } = optOutFixture(undefined, 'https://accounts.example.com/?private');
+  const result = await handler(new Request(optOutUrl));
+  assert.equal(result.status, 503);
+  assert.equal(result.headers.has('location'), false);
+  assert.equal(result.body, null);
+  assert.equal(calls.length, 0);
+  assert.equal((await handler(optOutRequest())).status, 200);
+  assert.equal(calls.length, 1);
+});
+
+Deno.test('one-click ignores other methods, lookalike paths, invalid tokens, and malformed or oversized forms', async () => {
   const { handler, calls, signedFeedback } = optOutFixture();
-  for (const method of ['GET', 'HEAD', 'DELETE', 'PUT', 'OPTIONS']) {
+  for (const method of ['DELETE', 'PUT', 'OPTIONS']) {
     const reply = await handler(new Request(optOutUrl, { method }));
     assert.equal(reply.status, method === 'OPTIONS' ? 204 : 405);
+    if (method !== 'OPTIONS') assert.equal(reply.headers.get('allow'), 'GET, HEAD, POST');
     assert.equal(reply.headers.get('Access-Control-Allow-Origin'), null);
   }
   for (const path of [`${optOutPath}/`, `${optOutPath}-recent`, '/unsubscribe', '/notification-email-feedback']) {

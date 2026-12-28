@@ -1,4 +1,4 @@
-import { emailOrigin } from './emailOrigin.ts';
+import { emailOrigin, emailPreferencesPath } from './emailOrigin.ts';
 
 const escapeHtml = (value: string): string =>
   value.replace(
@@ -120,7 +120,7 @@ export function productEmail(appUrl: string | undefined, input: Omit<BrandedEmai
   return { subject: title, ...brandedEmail({
     preheader, title, body,
     action: { label: action.label, url: origin + action.path },
-    footer: { reason, detail: input.detail, preferencesUrl: origin + '/notifications?pane=preferences' },
+    footer: { reason, detail: input.detail, preferencesUrl: origin + emailPreferencesPath },
   }) };
 }
 

@@ -65,6 +65,7 @@ async function withLostNotificationMail(signal, run) {
       variables: {
         MINTEA_ACCESS_EMAIL_ENABLED: 'true', MINTEA_NOTIFICATION_EMAIL_ENABLED: 'true', EMAIL_DELIVERY_MODE: 'send',
         RESEND_API_KEY: 'fictional', EMAIL_FROM: 'Mintea <alerts@example.test>',
+        MINTEA_APP_URL: 'https://accounts.example.com',
         MINTEA_ALERT_UNSUBSCRIBE_SECRET: randomBytes(32).toString('hex'),
         RESEND_NOTIFICATION_WEBHOOK_SECRET: 'whsec_' + signing.toString('base64'),
       },
@@ -111,11 +112,24 @@ async function withLostNotificationMail(signal, run) {
       const target = new URL(link.pathname + link.search, address);
       const optedIn = async () => data(await service.from('notification_preferences')
         .select('email_enabled').eq('user_id', owner.id).eq('notification_kind', 'family-membership').single()).email_enabled;
-      assert.equal((await fetch(target, { signal })).status, 405);
+      for (const method of ['GET', 'HEAD']) {
+        const opened = await fetch(target, { method, redirect: 'manual', signal });
+        assert.equal(opened.status, 303);
+        assert.equal(opened.headers.get('location'), 'https://accounts.example.com/notifications?pane=preferences#');
+        assert.equal(opened.headers.get('referrer-policy'), 'no-referrer');
+        assert.equal(opened.headers.get('cache-control'), 'no-store');
+        assert.equal(opened.headers.get('access-control-allow-origin'), null);
+        assert.equal(await opened.text(), '');
+      }
       assert.equal(await optedIn(), true);
-      assert.equal((await fetch(target, {
-        method: 'POST', signal, body: new URLSearchParams({ 'List-Unsubscribe': 'One-Click' }),
-      })).status, 204);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const reply = await fetch(target, {
+          method: 'POST', redirect: 'error', signal, body: new URLSearchParams({ 'List-Unsubscribe': 'One-Click' }),
+        });
+        assert.equal(reply.status, 200);
+        assert.equal(reply.headers.get('location'), null);
+        assert.equal(await reply.text(), '');
+      }
       assert.equal(await optedIn(), false);
       const feedback = async (email, { to = email.to, id = email.provider, tag = email.tags[0].value, tamper = false,
         type = email === alert ? 'email.bounced' : 'email.complained', occurredAt = new Date().toISOString(),

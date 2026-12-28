@@ -359,6 +359,58 @@ test('a full optional budget preserves a Family slot and the optional scheduler 
     ` });
   });
 
+test('a monthly provider limit pauses both queues and holds a Family notice that expires during the pause', local,
+  async ({ signal }) => {
+    await withNotificationMailFixture(async fixture => {
+      const q = await queues(fixture, () => Response.json({
+        statusCode: 429, name: 'monthly_quota_exceeded', message: 'Private message for owner@example.test',
+      }, { status: 429, headers: { 'Retry-After': '1' } }));
+      const limited = await q.schedule();
+      assert.equal(limited.rateLimited, 1);
+      assert.equal(limited.retryAfterSeconds, 86_400);
+      assert.equal(limited.nextCursor, null);
+      assert.doesNotMatch(JSON.stringify(limited), /@|Private|monthly_quota/);
+      // Make this retry due without advancing the shared provider pause.
+      const retried = data(await fixture.service.from('notification_deliveries')
+        .update({ available_at: new Date().toISOString() }).eq('status', 'failed').select('id,idempotency_key,attempts'));
+      assert.equal(retried.length, 1);
+      for (const send of [q.security, q.alert]) {
+        const held = await send();
+        assert.equal(held.deferred, 1, send.name);
+        assert.equal(held.attempted, 0);
+        assert.ok(held.retryAfterSeconds > 86_380 && held.retryAfterSeconds <= 86_400);
+      }
+      assert.equal(q.lookup.length, 1);
+      assert.equal(q.requests.length, 1);
+      assert.equal(retried[0].idempotency_key, q.requests[0].key);
+      assert.deepEqual(await q.usage(), { product: 1, optional: 1, receipts: 1, paused: true,
+        alerts: ['failed', 1], family: ['pending', 0] });
+
+      data(await fixture.service.rpc('fixture_elapse_monthly_pause'));
+      const resumed = await q.security();
+      assert.equal(resumed.deferred, undefined);
+      assert.equal(resumed.attempted, 0);
+      assert.equal(q.lookup.length, 1);
+      assert.equal(q.requests.length, 1);
+      assert.deepEqual(await q.usage(), { product: 1, optional: 1, receipts: 1, paused: false,
+        alerts: ['failed', 1], family: ['held', 0] });
+      assert.deepEqual(data(await fixture.service.from('notification_deliveries')
+        .select('id,idempotency_key,attempts').eq('id', retried[0].id)), retried);
+    }, signal, { serviceAccess: true, fixtureSql: inspect + `
+      create function public.fixture_elapse_monthly_pause() returns void
+      language sql security definer set search_path = '' as $$
+        update mintea_mail.send_capacity
+          set paused_until = now() - interval '1 minute', approved_until = now() + interval '1 day', recent = '{}'
+          where singleton;
+        update mintea_mail.access_outbox set created_at = now() - interval '24 hours 1 minute'
+          where state = 'pending' and attempts = 0;
+        select mintea_mail.check_capacity(true, false);
+      $$;
+      revoke all on function public.fixture_elapse_monthly_pause() from public,anon,authenticated;
+      grant execute on function public.fixture_elapse_monthly_pause() to service_role;
+    ` });
+  });
+
 for (const origin of ['security', 'alert']) {
   test('a provider 429 on ' + origin + ' pauses both senders and recovers with the exact original request', local,
     async ({ signal }) => {

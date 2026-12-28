@@ -246,7 +246,7 @@ Deno.test('a throttled Family claim defers the rest of the page and preserves ea
   ]);
 });
 
-Deno.test('a Family provider 429 pauses both channels and finalizes the original failed attempt once', async () => {
+Deno.test('a Family provider daily quota pauses both channels and finalizes the original failed attempt once', async () => {
   const sends: (string | null)[] = [];
   const { calls, run } = worker([row(1), row(2, 'role', 2), row(3)], {
     pause: () => false,
@@ -254,16 +254,24 @@ Deno.test('a Family provider 429 pauses both channels and finalizes the original
       const key = new Headers(init?.headers).get('Idempotency-Key');
       sends.push(key);
       return Promise.resolve(key === 'access/' + id(2)
-        ? new Response('private provider body', { status: 429, headers: { 'Retry-After': '30' } }) : accepted());
+        ? Response.json({ name: 'daily_quota_exceeded', message: 'private provider body' }, {
+          status: 429, headers: { 'Retry-After': '30' },
+        }) : accepted());
     },
   });
 
-  assert.deepEqual(await run(), {
-    attempted: 2, sent: 1, skipped: 0, held: 0, failed: 1, uncertain: 1, rateLimited: 1, retryAfterSeconds: 60,
-  });
+  const originalNow = Date.now;
+  try {
+    Date.now = () => Date.parse('2026-12-31T12:00:00.250Z');
+    assert.deepEqual(await run(), {
+      attempted: 2, sent: 1, skipped: 0, held: 0, failed: 1, uncertain: 1, rateLimited: 1, retryAfterSeconds: 43_200,
+    });
+  } finally {
+    Date.now = originalNow;
+  }
   assert.deepEqual(sends, ['access/' + id(1), 'access/' + id(2)]);
   assert.deepEqual(calls.filter(({ name }) => name === 'pause_notification_email_provider'), [
-    { name: 'pause_notification_email_provider', args: { p_seconds: 60 } },
+    { name: 'pause_notification_email_provider', args: { p_seconds: 43_200 } },
   ]);
   assert.deepEqual(calls.filter(({ name }) => name === 'finish_access_notice_handoff').map(({ args }) => args), [
     { p_id: id(1), p_recipient_id: id(11), p_attempt: 1, p_provider_id: providerId },
