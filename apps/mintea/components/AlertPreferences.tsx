@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useIsFocused, useNavigation } from 'expo-router';
 import { Platform, Pressable, Text, View } from 'react-native';
 import { Switch } from './Switch';
+import { SessionSettings } from './settings/SessionSettings';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   alertQuietHoursSnapshot,
@@ -163,12 +164,18 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing,
   const versionedEmailChoices = preferences.data?.versionedEmailChoices ?? false;
   const selectedTopics = selectedEmailTopics(rows);
   const optionalEmailsEnabled = selectedTopics.length > 0;
-  const visibleNotice = notice?.view.scope === scope && (notice.status !== 'off' || !optionalEmailsEnabled) ? notice : null;
+  const visibleNotice = notice?.view.scope === scope ? notice : null;
   useLayoutEffect(() => {
     if (notice && !visibleNotice) setNotice(null);
   }, [notice, visibleNotice]);
   const disabled = !preferences.isSuccess || preferences.isFetching || preferences.isPaused || mutation.isPending || queryViewer !== userId;
   const saving = mutation.isPending || preferences.isFetching;
+  // A background refresh must not unmount the focused confirmation. Use
+  // the latest verified choices, including changes made from another tab.
+  const optOutResult = saving ? 'Checking saved email choices…'
+    : disabled ? 'Check your saved choices before making another change.'
+    : optionalEmailsEnabled ? 'Your email choices changed. Review the topics above.'
+    : 'Optional alert emails are off.';
   const selection = mutation.isPending ? 'Saving…' : preferences.isFetching ? 'Checking…'
     : disabled ? null : !optionalEmailsEnabled ? 'All topics off'
     : selectedTopics.length === 1 && selectedTopics[0].kind === 'weekly-review' ? 'Weekly only'
@@ -352,7 +359,11 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing,
             </View>
           ) : null}
         </View>
-        {email ? <Text className={`${detail} web:[overflow-wrap:anywhere]`}>Signed in as {email}</Text> : null}
+        {email ? (
+          <SessionSettings hasDrafts={Boolean(draft)} alertPreferencesSwitch>
+            <Text className={`min-w-0 max-w-full shrink ${detail} web:[overflow-wrap:anywhere]`}>Signed in as {email}</Text>
+          </SessionSettings>
+        ) : null}
         <Text className={detail}>Up to 1 email in any 24 hours and 3 in any 7 days across all topics, including weekly reminders.</Text>
         <Text className={detail}>Security emails and messages you request are separate.</Text>
       </View>
@@ -366,8 +377,9 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing,
         <Button label="Turn off optional alert emails" variant="secondary" className={narrow ? narrowButton : 'self-start'}
           disabled={disabled || !optionalEmailsEnabled} loading={mutation.isPending && mutation.variables.change === 'off'}
           onPress={() => { void save('off'); }} />
-        {visibleNotice?.status === 'off' && !disabled ? (
-          <Text ref={focus.target('email-result')} tabIndex={-1} role="status" accessibilityLiveRegion="polite" className={detail}>Optional alert emails are off.</Text>
+        {visibleNotice?.status === 'off' ? (
+          <Text ref={focus.target('email-result')} tabIndex={-1} role="status" accessibilityLiveRegion="polite"
+            aria-busy={saving || undefined} className={detail}>{optOutResult}</Text>
         ) : null}
       </> : null}
       {preferences.data ? (

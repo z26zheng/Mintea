@@ -363,7 +363,8 @@ function deliveryScreen(platform = 'web') {
         isCurrentSession: () => sessionScope === captured };
     } },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
-    './Switch': named('Switch'), './ui': named('Button', 'Card', 'ErrorNotice', 'Field', 'IconBadge', 'Skeleton'),
+    './Switch': named('Switch'), './settings/SessionSettings': named('SessionSettings'),
+    './ui': named('Button', 'Card', 'ErrorNotice', 'Field', 'IconBadge', 'Skeleton'),
   });
   return {
     writes, refreshes, retries, focusRequests,
@@ -418,6 +419,7 @@ test('alert email settings show four opt-ins, their shared cadence and independe
   const screen = deliveryScreen();
   const initial = screen.render();
   const switches = initial.filter(({ type }) => type === 'Switch').map(({ props }) => props.accessibilityLabel);
+  assert.equal(initial.find(({ type }) => type === 'SessionSettings').props.alertPreferencesSwitch, true);
   assert.deepEqual(switches.filter((label) => label.endsWith('by email')), [
     'Connection health by email', 'Budget updates by email', 'Family membership by email', 'Weekly review reminder by email',
   ]);
@@ -561,6 +563,28 @@ test('a web switch keeps keyboard focus during readback and blocks writes until 
     native.setBusy(true);
     assert.equal(find(native.render(), 'Switch', label).disabled, true);
   }
+});
+
+test('a background read preserves the opt-out focus target and a newer choice replaces the confirmation', async () => {
+  const screen = deliveryScreen();
+  const result = () => screen.render().find(({ props }) => props.role === 'status' && props.ref === 'email-result');
+  find(screen.render(), 'Button', bulkEmailLabel).onPress();
+  screen.confirmBulkOff();
+  screen.writes[0].resolve();
+  await settle();
+  assert.equal(result().props.children, 'Optional alert emails are off.');
+  screen.setBusy(true);
+  assert.equal(result().props['aria-busy'], true);
+  assert.doesNotMatch(result().props.children, /emails are off/);
+  screen.setBusy(false);
+  assert.equal(result().props.children, 'Optional alert emails are off.');
+  screen.replaceRows(screen.savedRows().map(row => ({ ...row, email_enabled: row.notification_kind === 'budget' })));
+  assert.match(result().props.children, /choices changed/);
+  assert.doesNotMatch(copy(screen.render()), /Optional alert emails are off/);
+  assert.deepEqual(screen.focusRequests, [['email-result', 'origin']]);
+  screen.switchReader();
+  assert.equal(result(), undefined);
+  assert.equal(screen.writes.length, 1);
 });
 
 test('a later choice on another device supersedes a successful individual write', async () => {

@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import { canonicalMinteaOrigin as origin } from '../apps/mintea/lib/siteUrl.js';
 import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
-import { enableWeeklyReviewEmail } from './support/alertChoices.mjs';
+import { enableWeeklyReviewEmail, setAlertEmailChoice } from './support/alertChoices.mjs';
 import { authOrigin, directory, serveWebFile, verifyBrowserExport } from './support/isolatedWebExport.mjs';
 
 const enabled = directory && process.env.MINTEA_EMAIL_WEBKIT_QA === '1' && process.env.MINTEA_LOCAL_LEDGER_QA === '1';
@@ -38,6 +38,7 @@ async function createReview({ readers: { owner }, client, service, edge }) {
     created_at: now.toISOString(), email_confirmed_at: now.toISOString(),
   };
   return {
+    setWeeklyEmail: enabled => setAlertEmailChoice(actor, owner.id, home, 'weekly-review', enabled),
     session: {
       user, access_token: edge.token(owner), token_type: 'bearer', refresh_token: 'fictional-refresh',
       expires_in: 600, expires_at: Math.floor(now.getTime() / 1000) + 600,
@@ -51,17 +52,23 @@ async function createReview({ readers: { owner }, client, service, edge }) {
   };
 }
 
-// Only Auth's identity check is simulated. All reporting and inbox reads,
+// Only Auth is simulated. All reporting and inbox reads,
 // including the acknowledgement, use the signed-in role through a Unix socket.
-async function installRoutes(context, edge, session, { preferences = false } = {}) {
+async function installRoutes(context, edge, session, { preferences = false, nextSession } = {}) {
   const accepted = [];
   const saves = [];
   let blocked = 0;
   let failBills = true;
+  let pendingPreferences;
+  const authCalls = [];
+  let active = session;
   const resumeBills = Promise.withResolvers();
   const key = 'sb-' + new URL(authOrigin).hostname.split('.')[0] + '-auth-token';
   await context.addInitScript(({ origin, key, session }) => {
-    if (location.origin === origin) localStorage.setItem(key, JSON.stringify(session));
+    if (location.origin === origin && !sessionStorage.getItem('fixture-loaded')) {
+      localStorage.setItem(key, JSON.stringify(session));
+      sessionStorage.setItem('fixture-loaded', '1');
+    }
   }, { origin, key, session });
   await context.route('**/*', async route => {
     const request = route.request();
@@ -77,11 +84,26 @@ async function installRoutes(context, edge, session, { preferences = false } = {
       'access-control-expose-headers': 'Content-Range',
     };
     if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
-    if (request.headers().authorization !== 'Bearer ' + session.access_token) return deny();
-    if (url.pathname === '/auth/v1/user' && method === 'GET') return route.fulfill({ json: session.user, headers });
+    if (nextSession && method === 'POST') {
+      if (url.pathname === '/auth/v1/logout' && url.searchParams.get('scope') === 'local' &&
+          request.headers().authorization === 'Bearer ' + session.access_token) {
+        authCalls.push('logout');
+        return route.fulfill({ status: 204, headers });
+      }
+      if (url.pathname === '/auth/v1/token' && url.searchParams.get('grant_type') === 'password' &&
+          request.postDataJSON().email === nextSession.user.email) {
+        authCalls.push('login');
+        active = nextSession;
+        return route.fulfill({ json: active, headers });
+      }
+    }
+    if (request.headers().authorization !== 'Bearer ' + active.access_token) return deny();
+    if (url.pathname === '/auth/v1/user' && method === 'GET') return route.fulfill({ json: active.user, headers });
     const reading = ['GET', 'HEAD'].includes(method) && /^\/rest\/v1\/[a-z_]+$/.test(url.pathname);
     const allowed = preferences ? preferenceRpcs.includes(url.pathname) : url.pathname === acknowledge;
     if (!reading && !(method === 'POST' && allowed)) return deny();
+    if (pendingPreferences && url.pathname === '/rest/v1/notification_preferences'
+      && url.searchParams.get('select')?.includes('email_choice_version')) await pendingPreferences.promise;
     if (!preferences && url.pathname === schedules) {
       if (failBills) return route.fulfill({ status: 403, json: { code: '42501', message: 'Fixture pause' }, headers });
       await resumeBills.promise;
@@ -103,9 +125,63 @@ async function installRoutes(context, edge, session, { preferences = false } = {
     for (const key of ['content-type', 'content-range']) if (response.headers.has(key)) headers[key] = response.headers.get(key);
     return route.fulfill({ status: response.status, headers, body });
   });
-  return { accepted, saves, blocked: () => blocked, allowBills: () => { failBills = false; },
+  return { accepted, saves, authCalls, blocked: () => blocked, allowBills: () => { failBills = false; },
+    pausePreferences() {
+      pendingPreferences = Promise.withResolvers();
+      return () => { pendingPreferences.resolve(); pendingPreferences = undefined; };
+    },
     resume: resumeBills.resolve };
 }
+
+test('a deliberate switch from Alerts returns to the second reader’s preferences without changing either account', {
+  skip: !enabled, timeout: 120_000,
+}, async ({ signal }) => {
+  verifyBrowserExport();
+  const { webkit } = createRequire(import.meta.url)(process.env.MINTEA_EMAIL_PLAYWRIGHT_CORE || 'playwright-core');
+  await withLedgerFixture(async fixture => {
+    const { session } = await createReview(fixture);
+    const { member } = fixture.readers;
+    const nextSession = { ...session, user: { ...session.user, email: member.email, id: member.id },
+      access_token: fixture.edge.token(member), refresh_token: 'second-fictional-refresh' };
+    const browser = await webkit.launch({
+      headless: true, executablePath: process.env.MINTEA_EMAIL_WEBKIT, proxy: { server: 'http://127.0.0.1:9' },
+    });
+    try {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+      const api = await installRoutes(context, fixture.edge, session, { preferences: true, nextSession });
+      const page = await context.newPage();
+      page.setDefaultTimeout(12_000);
+      const byName = name => page.getByRole('button', { name, exact: true });
+      await page.goto(origin + '/notifications?pane=preferences', { waitUntil: 'domcontentloaded' });
+      await page.getByText('Weekly only', { exact: true }).waitFor();
+      await byName('Switch account').click();
+      await byName('Cancel').click();
+      assert.deepEqual(api.authCalls, []);
+      await byName('Switch account').click();
+      await page.getByText(/Sign in to open Alerts preferences for the other account/).waitFor();
+      await byName('Switch account').press('Enter');
+      const prompt = page.getByText('Sign in to open Alerts preferences.', { exact: true });
+      await prompt.waitFor();
+      assert.equal(new URL(page.url()).pathname, '/sign-in');
+      assert.deepEqual([...new URL(page.url()).searchParams.keys()], ['task']);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await prompt.waitFor();
+      const address = page.getByRole('textbox', { name: 'Email address', exact: true });
+      assert.equal(await address.inputValue(), '');
+      await address.fill(member.email);
+      await page.getByLabel('Password', { exact: true }).fill('fictional-only');
+      await byName('Sign in').click();
+      await page.getByText('Signed in as ' + member.email, { exact: true }).waitFor();
+      await page.getByText('All topics off', { exact: true }).waitFor();
+      assert.equal(await page.getByText('Signed in as ' + session.user.email, { exact: true }).count(), 0);
+      assert.deepEqual(api.authCalls, ['logout', 'login']);
+      assert.deepEqual(api.saves, []);
+      assert.equal(api.blocked(), 0);
+    } finally {
+      await browser.close();
+    }
+  }, signal, { serviceAccess: true, edgeAccess: true });
+});
 
 test('weekly email preferences reflow at double text size and confirm one opt-out after a lost reply', {
   skip: !enabled, timeout: 150_000,
@@ -155,6 +231,28 @@ test('weekly email preferences reflow at double text size and confirm one opt-ou
       await byName('button', 'Turn off optional alert emails').press('Enter');
       await page.getByText('Optional alert emails are off.', { exact: true }).waitFor();
       await page.waitForFunction(() => document.activeElement.textContent === 'Optional alert emails are off.', null, { timeout: 5000 });
+      const refresh = () => page.evaluate(() => {
+        const channel = new BroadcastChannel('mintea:changes:v1');
+        channel.postMessage('refresh');
+        channel.close();
+      });
+      // A tab refresh must not drop the keyboard to the body or reuse a
+      // stale confirmation after the reader opts in from another device.
+      const resumeRead = api.pausePreferences();
+      try {
+        await refresh();
+        await page.getByText('Checking…', { exact: true }).first().waitFor();
+        assert.ok(await page.evaluate(() => document.activeElement.textContent === 'Checking saved email choices…'));
+      } finally {
+        resumeRead();
+      }
+      await page.getByText('Optional alert emails are off.', { exact: true }).waitFor();
+      assert.ok(await page.evaluate(() => document.activeElement.textContent === 'Optional alert emails are off.'));
+      await review.setWeeklyEmail(true);
+      await refresh();
+      await page.getByText('Weekly only', { exact: true }).waitFor();
+      assert.ok(await page.evaluate(() => document.activeElement.textContent === 'Your email choices changed. Review the topics above.'));
+      await review.setWeeklyEmail(false);
       await page.reload({ waitUntil: 'domcontentloaded' });
       await page.getByText('All topics off', { exact: true }).waitFor();
       assert.equal(await byName('switch', 'Weekly review reminder by email').isChecked(), false);

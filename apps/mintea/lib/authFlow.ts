@@ -376,7 +376,7 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
   let receivedNativeDestination = false;
   // Session changes can unmount Settings before its signOut promise settles.
   // Keep the chosen sign-in prompt in this tab only, never the prior identity.
-  let exit: { status: SignInStatus } | null = null;
+  let exit: { status: SignInStatus; alertSwitchUntil?: number } | null = null;
 
   function remember(task: AuthTaskDestination) {
     pending = { task, expiresAt: now() + AUTH_INTENT_TTL_MS };
@@ -445,8 +445,9 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
       userId = next;
       return changed;
     },
-    async endSession(status: SignInStatus, signOut: () => Promise<void>) {
-      const request = { status };
+    async endSession(status: SignInStatus, signOut: () => Promise<void>, next?: 'alert-preferences') {
+      const request = { status, alertSwitchUntil: userId && status === 'switch-account' && next === 'alert-preferences'
+        ? now() + WEB_TASK_TTL_MS : undefined };
       exit = request;
       try {
         await signOut();
@@ -458,6 +459,20 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
     switchingAccount: () => !!userId && exit?.status === 'switch-account',
     signInStatus: () => userId ? null : exit?.status ?? null,
     rememberGuarded(pathname: string, webLocation?: WebLocation) {
+      // A confirmed switch in Alerts can start one fresh, fixed task in
+      // this tab. Never carry over the previous account's task or URL.
+      if (!userId && exit?.alertSwitchUntil !== undefined) {
+        const deadline = exit.alertSwitchUntil;
+        delete exit.alertSwitchUntil;
+        if (deadline > now() && accountReturnPath(pathname) === '/notifications' &&
+            (!webLocation || (accountReturnPath(webLocation.pathname) === '/notifications' &&
+              emailTaskFromLink('/notifications', webLocation.search)?.kind === 'alert-preferences'))) {
+          exit = null;
+          blocked = false;
+          remember({ kind: 'alert-preferences' });
+        }
+        return;
+      }
       if (blocked || exit) return;
       const matchesLocation = pathname.replace(/\/$/, '') === webLocation?.pathname.replace(/\/$/, '');
       const search = matchesLocation ? webLocation?.search ?? '' : '';

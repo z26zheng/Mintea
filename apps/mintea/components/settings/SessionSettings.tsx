@@ -22,6 +22,7 @@ type SessionProps = {
   revealSession?: (node: View) => void;
   profileLayout?: 'inline' | 'below' | 'stacked';
   invitationSwitch?: { enabled: boolean; mayNeedRepaste?: boolean; confirm: () => Promise<void> };
+  alertPreferencesSwitch?: boolean;
 };
 
 const androidFocusBorder = 'android:border-2 android:focus:border-ink-950 dark:android:focus:border-ink-50';
@@ -30,7 +31,8 @@ const minimumTarget = 'ios:min-h-[44px] android:min-h-[48px]';
 
 // Profile and Access use the same two-step flow. Opening a shortcut, a search
 // result or a deep link can focus the controls but never ends a session.
-export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, identityHeading, onStart, revealSession, invitationSwitch, profileLayout }: SessionProps) {
+export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, identityHeading, onStart, revealSession,
+  invitationSwitch, alertPreferencesSwitch, profileLayout }: SessionProps) {
   const { session, signOut, authTask, dismissExitWarning } = useAuth();
   const { colors } = useTheme();
   const android = Platform.OS === 'android';
@@ -55,7 +57,7 @@ export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, 
     mutationFn: async (status: SignInStatus) => {
       // The route's signed-out guard owns the redirect.
       if (invitationSwitch) await invitationSwitch.confirm();
-      else await authTask.endSession(status, signOut);
+      else await authTask.endSession(status, signOut, alertPreferencesSwitch ? 'alert-preferences' : undefined);
       queries.clear();
     },
     onError: () => { submitting.current = false; },
@@ -166,7 +168,8 @@ export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, 
 
   const question = switching ? 'Switch accounts?' : 'Sign out of Mintea?';
   const exitScope = Platform.OS === 'web' ? 'You’ll sign out in all tabs at this Mintea web address.' : 'You’ll sign out on this device.';
-  const nextSignIn = switching ? ' Then sign in to another Mintea account.' : '';
+  const nextSignIn = !switching ? '' : alertPreferencesSwitch
+    ? ' Sign in to open Alerts preferences for the other account.' : ' Then sign in to another Mintea account.';
   const deviceDraftWarning = hasDrafts ? 'You’ll lose unsaved settings drafts and scenarios on this device.'
     : 'Unsaved scenarios on this device will close.';
   const draftWarning = Platform.OS === 'web' ? 'Unsaved drafts and scenarios will be lost.' : deviceDraftWarning;
@@ -246,7 +249,7 @@ export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, 
               {explanation}
               <View collapsable={false} className={action ? decisionRow : initialRow}>
                 {sessionButton('switch-account')}
-                {!invitationSwitch ? sessionButton('signed-out') : null}
+                {!invitationSwitch && !alertPreferencesSwitch ? sessionButton('signed-out') : null}
                 {lockAction}
                 {confirm}
               </View>
@@ -255,7 +258,7 @@ export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, 
             <View nativeID={profile && Platform.OS === 'web' ? 'profile-session-actions' : undefined}
               className={`${initialRow} web:scroll-my-2`}>
               {sessionButton('switch-account')}
-              {!invitationSwitch ? sessionButton('signed-out') : null}
+              {!invitationSwitch && !alertPreferencesSwitch ? sessionButton('signed-out') : null}
               {lockAction}
             </View>
           )}

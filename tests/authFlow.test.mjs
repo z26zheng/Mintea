@@ -575,6 +575,54 @@ function deletionSignIn() {
   return { deletion, id, signIn, key, items, initial, create, expire: () => { now += WEB_TASK_TTL_MS; } };
 }
 
+test('an intentional switch at Preferences creates a fresh fixed task that survives sign-in reload', async () => {
+  const { id, signIn, key, items, initial, create } = deletionSignIn();
+  initial.setUser('old-reader');
+  const oldEpoch = initial.getEpoch();
+  await initial.endSession('switch-account', async () => {
+    initial.suppress();
+    initial.setUser(null);
+    initial.rememberGuarded('/notifications', { pathname: '/notifications', search: '?pane=preferences' });
+  }, 'alert-preferences');
+  assert.equal(initial.signInStatus(), null);
+  assert.equal(initial.restore('/security/delete-account', 'old-reader', oldEpoch), false);
+  assert.equal(initial.prepareWebSignIn(), id);
+  assert.deepEqual(JSON.parse(items.get(key)), { id, task: { kind: 'alert-preferences' }, expiresAt: 1000 + WEB_TASK_TTL_MS });
+  const reload = create(signIn);
+  const finish = reload.beginWebPasswordSignIn(signIn, {});
+  reload.setUser('other-reader');
+  finish('accepted', signIn);
+  assert.deepEqual(signedInDestination(null, reload.take('other-reader'), true),
+    { pathname: '/(tabs)/notifications', params: { pane: 'preferences' } });
+  assert.equal(reload.take('other-reader'), null);
+});
+
+test('an ordinary, failed, expired or misdirected exit cannot carry Alerts to the next account', async () => {
+  for (const scenario of ['ordinary', 'failed', 'expired', 'different', 'extra', 'replaced', 'sign-out']) {
+    const { initial, expire } = deletionSignIn();
+    initial.setUser('old-reader');
+    const leave = async () => {
+      if (scenario === 'failed') throw new Error('offline');
+      initial.setUser(scenario === 'replaced' ? 'third-reader' : null);
+    };
+    const exit = initial.endSession(scenario === 'sign-out' ? 'signed-out' : 'switch-account',
+      leave, scenario === 'ordinary' ? undefined : 'alert-preferences');
+    if (scenario === 'failed') {
+      await assert.rejects(exit, /offline/);
+      initial.setUser(null);
+    } else await exit;
+    if (scenario === 'replaced') initial.setUser(null);
+    if (scenario === 'expired') expire();
+    if (scenario === 'different') initial.rememberGuarded('/budget');
+    if (scenario === 'extra') initial.rememberGuarded('/notifications', { pathname: '/notifications', search: '?pane=preferences&private=1' });
+    initial.rememberGuarded('/notifications', { pathname: '/notifications', search: '?pane=preferences' });
+    assert.equal(initial.peek(), null, scenario);
+    assert.equal(initial.prepareWebSignIn(), null, scenario);
+    initial.setUser('new-reader');
+    assert.equal(initial.take('new-reader'), null, scenario);
+  }
+});
+
 test('a refreshed deletion sign-in stores only the review route and restores it once after local sign-in', () => {
   const { deletion, id, signIn, key, items, create } = deletionSignIn();
   assert.deepEqual(JSON.parse(items.get(key)), { id, task: deletion, expiresAt: 1000 + WEB_TASK_TTL_MS });

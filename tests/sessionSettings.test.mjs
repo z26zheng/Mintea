@@ -195,6 +195,11 @@ function setup(platform = 'web') {
       buttons.clear();
       return renderToStaticMarkup(createElement(SessionSettings, { hasDrafts: false, invitationSwitch: confirmation }));
     },
+    renderAlertSwitch() {
+      position = 0;
+      buttons.clear();
+      return renderToStaticMarkup(createElement(SessionSettings, { hasDrafts: true, alertPreferencesSwitch: true }));
+    },
     renderDeviceLock() {
       position = 0;
       buttons.clear();
@@ -248,6 +253,28 @@ test('Profile and device settings offer one-tap locking only for the current ena
       assert.deepEqual(requests, ['reader']);
       assert.deepEqual(ui.events, []);
     }
+  }
+});
+
+test('switching from Alerts needs a second action and only asks for Preferences after sign-out', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const ui = setup(platform);
+    ui.renderAlertSwitch();
+    assert.deepEqual([...ui.buttons.keys()], ['Switch account']);
+    ui.press('Switch account');
+    assert.match(ui.renderAlertSwitch(), /Switch accounts\?.*taylor@example\.test.*open Alerts preferences/s);
+    ui.press('Cancel');
+    ui.renderAlertSwitch();
+    assert.deepEqual(ui.events, []);
+    ui.press('Switch account');
+    ui.renderAlertSwitch();
+    ui.press('Switch account');
+    await ui.settled();
+    assert.deepEqual(ui.events, ['exit', 'clear']);
+    assert.equal(ui.authTask.peek(), null);
+    ui.authTask.rememberGuarded('/notifications', platform === 'web' ? { pathname: '/notifications', search: '?pane=preferences' } : undefined);
+    ui.authTask.setUser('new');
+    assert.deepEqual(ui.authTask.take('new'), { kind: 'alert-preferences' });
   }
 });
 
