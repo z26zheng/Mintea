@@ -108,8 +108,18 @@ does not need an account. [Apple purpose and collection definitions](https://dev
 - **Billing.** Verify payer-only details, correct provider management,
   store restore, Stripe closure and evidence retention. Inspect RevenueCat
   and the packaged store frameworks when native management or restore
-  remains available. Confirm optional diagnostics and automatic device
-  identifiers stay off and inspect actual provider traffic. Bank sign-in
+  remains available. In the Free build verify the absence of billing
+  keys in the signed bundles and confirm that the SDK stays inactive
+  during startup, account switching and restore attempts. Opening the
+  store's subscription manager does not require SDK setup.
+  If a build enables RevenueCat, check iOS Device ID separately from push.
+  In RevenueCat 5.105.0, turning automatic identifier collection off selects
+  functional mode, which can still send an available identifier for vendor
+  (IDFV). Check actual initialization and traffic, including prior purchases
+  and restores. Verify the purpose, linkage and retention beyond the request
+  with the provider before deciding the App Privacy answers. Reconcile the
+  app and SDK manifests with that evidence before submission. An IDFV alone
+  does not establish tracking. Keep optional diagnostics off. Bank sign-in
   credentials, Plaid access tokens, balances and ledger history belong
   outside billing payloads. [Billing controls](../CONNECT_BILLING.md)
 - **Existing optional records.** Keep the property address and values

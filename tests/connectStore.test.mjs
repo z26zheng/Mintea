@@ -144,6 +144,8 @@ test('native installs are lazy and Expo Go, demo, absent bridge, and invalid key
   assert.deepEqual(fixture().calls, []);
   for (const options of [{ os: 'web' }, { expoGo: true }, { nativeBridge: false },
     { env: { EXPO_PUBLIC_SUPABASE_URL: '' } }, { env: { EXPO_PUBLIC_REVENUECAT_IOS_KEY: 'goog_fixture' } },
+    { env: { EXPO_PUBLIC_REVENUECAT_IOS_KEY: undefined } },
+    { os: 'android', env: { EXPO_PUBLIC_REVENUECAT_ANDROID_KEY: undefined } },
     { env: { EXPO_PUBLIC_REVENUECAT_IOS_KEY: 'appl_fixture\n' } },
     { os: 'android', env: { EXPO_PUBLIC_REVENUECAT_ANDROID_KEY: 'test_fixture' } }]) {
     const api = fixture(options);
