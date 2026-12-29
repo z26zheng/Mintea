@@ -18,7 +18,8 @@ import { Button, DecorativeIcon, ErrorNotice, Field, Loading } from './ui';
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const heading = 'text-base font-semibold text-ink-900 dark:text-ink-50';
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500';
-const unavailable = 'Could not check concierge availability.';
+const unavailable = 'Could not verify concierge availability.';
+const intakeClosed = 'New concierge requests are unavailable for this bill.';
 const unconfirmed = 'Could not confirm whether your request was sent. Check its status before trying again.';
 const checkFailed = 'Could not verify this request. Check again before trying to send it.';
 const changed = 'This provider or schedule changed. Review the latest options before continuing.';
@@ -104,9 +105,10 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
   const providerStillCurrent = Boolean(selected && list.some((provider) => sameProvider(provider, selected)));
   const checkingOptions = options.isFetching || options.isPending || options.isPlaceholderData;
   const optionsUnavailable = options.isError || options.isPaused;
-  const canConsent = current && providerStillCurrent && !checkingOptions && !optionsUnavailable && !working;
-  const canSend = ready && current && consent && reviewingConsent && providerStillCurrent &&
-    options.isSuccess && !checkingOptions && !optionsUnavailable;
+  const optionsVerified = options.isSuccess && !checkingOptions && !optionsUnavailable;
+  const noProviders = optionsVerified && !openRequestId && !list.length;
+  const canConsent = current && providerStillCurrent && optionsVerified && !working;
+  const canSend = ready && current && consent && reviewingConsent && providerStillCurrent && optionsVerified;
   const canRetry = Boolean(feedback?.canRetry);
   const submittedProvider = submission?.providers[0];
   const canReplaceProvider = canRetry && Boolean(submittedProvider &&
@@ -255,7 +257,7 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
   }
 
   return (
-    <BudgetDialog title={reviewingConsent ? 'Authorize concierge help' : 'Optional concierge help'}
+    <BudgetDialog title={reviewingConsent ? 'Authorize concierge help' : 'Bill help and requests'}
       subtitle={name} close={closeIntake} visible={ready} focusKey={reviewingConsent ? 'authorization' : 'options'} avoidAndroidKeyboard
       focusTarget={!reviewingConsent && returnProvider ? providerTrigger : undefined}>
       {submission && working !== 'send' ? (
@@ -263,7 +265,7 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
           {working ? <Loading label={working === 'check' ? 'Checking your private request…' : 'Verifying and retrying your request…'} /> :
             feedback?.canRetry ? (
               <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>
-                {feedback.message} {canReplaceProvider ? (list.length ? 'Review an available provider to continue.' :
+                {feedback.message} {!optionsVerified ? 'Check concierge availability before retrying.' : canReplaceProvider ? (list.length ? 'Review an available provider to continue.' :
                   'Use the provider guide while concierge help is unavailable.') : reviewingConsent ?
                   'You can check again or retry the same request.' : 'Review the same provider to retry.'}
               </Text>
@@ -281,7 +283,9 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
             <Text className={detail}>Concierge staff see this provider, your request type and currency ({currency}), a Mintea reference, and the request status. Your schedule name, transactions, account details, and Mintea contact information stay private.</Text>
             <Text className={detail}>This permission lasts up to 14 days. Withdraw it at any time in Bill requests. Staff may contact the provider through its official channel. You verify your account and confirm any changes directly with the provider.</Text>
           </View>
-          {!current || !providerStillCurrent || optionsUnavailable ? <ErrorNotice message={changed} /> : null}
+          {!current || (optionsVerified && !noProviders && !providerStillCurrent) ? <ErrorNotice message={changed} /> : null}
+          {current && optionsUnavailable ? <ErrorNotice message={unavailable} onRetry={() => void options.refetch()} /> : null}
+          {current && noProviders ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>{intakeClosed}</Text> : null}
           <Pressable accessibilityRole="checkbox" aria-checked={consent} accessibilityState={{ checked: consent, disabled: !canConsent }}
             disabled={!canConsent} className={`min-h-11 flex-row items-center gap-2 rounded-xl border border-ink-200 p-3 dark:border-ink-800 ${focus}`}
             onPress={() => { if (canConsent && currentView() && !pending.current) setReview({ ...selection, consent: !consent }); }}>
@@ -310,21 +314,21 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
         </>
       ) : (
         <>
-          {selfService}
-          {ready && options.isPending && !optionsUnavailable ? <Loading label="Checking concierge availability…" /> : null}
-          {ready && optionsUnavailable ? <ErrorNotice message={unavailable} onRetry={() => void options.refetch()} /> : null}
+          {ready && current && checkingOptions && !optionsUnavailable ? <Loading label="Checking concierge availability…" /> : null}
+          {ready && current && optionsUnavailable ? <ErrorNotice message={unavailable} onRetry={() => void options.refetch()} /> : null}
           {openRequestId ? (
             <View className="items-start gap-2">
               <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>This bill already has a private concierge request. Check its status or close it before starting another.</Text>
               <Button label="View existing request" variant="secondary" onPress={() => showHistory(openRequestId)} />
             </View>
-          ) : current && options.isSuccess && !list.length ? (
-            <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>Concierge help is unavailable for this bill.</Text>
+          ) : current && noProviders ? (
+            <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>{intakeClosed}</Text>
           ) : null}
           {!current ? <ErrorNotice message="This schedule changed. Reopen it to check concierge availability." /> : null}
+          {selfService}
           {current && !openRequestId && !optionsUnavailable && list.length ? (
             <View className="gap-2 border-t border-ink-100 pt-3 dark:border-ink-800">
-              <Text accessibilityRole="header" aria-level={3} className={heading}>Ask a concierge for guidance</Text>
+              <Text accessibilityRole="header" aria-level={3} className={heading}>Request concierge guidance</Text>
               <Text className={detail}>{cancellation
                 ? 'A concierge can look up cancellation steps. You complete the cancellation with the biller.'
                 : 'A concierge can ask about prices, fees and terms. Review and accept any quote directly with the biller.'}</Text>

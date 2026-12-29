@@ -51,7 +51,7 @@ const currentSchedules = (item, revision = item.schedule_review_revision) => ({
 
 function harness(file, { platform = 'web', providers = [provider], cases = [ready], openRequestId = null, detailCase = null,
   resolveOutcome, readRequest, prepareSave, openShare, configured = true, readHistory, historyState = {}, followUpState = {},
-  olderHistoryState = {}, submitOutcome, readOptions, intakeDeadline, now, timeZone = 'UTC', calendarUUID = () => calendarUid } = {}) {
+  olderHistoryState = {}, submitOutcome, readOptions, intakeOptionsState = {}, intakeDeadline, now, timeZone = 'UTC', calendarUUID = () => calendarUid } = {}) {
   const state = [];
   const refs = [];
   const effects = [];
@@ -143,7 +143,10 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     '@tanstack/react-query': {
       useQuery: (options) => {
         const { queryKey } = options;
-        if (queryKey[0] === 'assisted-bill-options') calls.queryOptions.push(options);
+        if (queryKey[0] === 'assisted-bill-options') {
+          calls.queryOptions.push(options);
+          return { data: { providers, openRequestId }, isSuccess: true, refetch, ...intakeOptionsState };
+        }
         if (queryKey[2] === 'follow-up') {
           calls.queryOptions.push(options);
           return { refetch, ...followUpState };
@@ -798,13 +801,15 @@ test('intake requires explicit action-specific consent and keeps the self-servic
   assert.equal(off.calls.queryOptions.at(-1).enabled, false);
   const fallback = off.render('AssistedBillIntake', props);
   assert.equal(off.calls.queryOptions.at(-1).enabled, true);
-  assert.equal(fallback.get('BudgetDialog').title, 'Optional concierge help');
-  assert.match(fallback.text, /Contact your provider directly.*ask for a written quote.*Concierge help is unavailable/s);
+  assert.equal(fallback.get('BudgetDialog').title, 'Bill help and requests');
+  assert.match(fallback.text, /New concierge requests are unavailable for this bill.*Contact your provider directly.*ask for a written quote/s);
   assert.equal(fallback.get('BillProviderDirectory').kind, 'negotiate');
-  assert.ok(fallback.get('BillPrivateRequest'));
+  assert.equal(fallback.get('BillPrivateRequest').kind, 'negotiate');
+  assert.ok(fallback.get('Button', 'View my bill requests'));
+  assert.equal(fallback.get('Button', 'Send private request'), undefined);
   const cancel = harness('AssistedBillIntake', { providers: [] }).render('AssistedBillIntake', { ...props, target: { ...target, kind: 'cancel' } });
-  assert.equal(cancel.get('BudgetDialog').title, 'Optional concierge help');
-  assert.match(cancel.text, /provider or app store account.*Concierge help is unavailable/s);
+  assert.equal(cancel.get('BudgetDialog').title, 'Bill help and requests');
+  assert.match(cancel.text, /New concierge requests are unavailable.*Contact your provider directly.*provider or app store account/s);
   assert.equal(cancel.get('BillProviderDirectory').kind, 'cancel');
   assert.equal(cancel.get('BillPrivateRequest').kind, 'cancel');
 
@@ -825,6 +830,26 @@ test('intake requires explicit action-specific consent and keeps the self-servic
   await flush();
   assert.deepEqual(available.calls.submits, [[target, provider, 'fixture-request-id']]);
   assert.deepEqual(available.calls.view, ['fixture-request-id']);
+});
+
+test('an unverified availability check keeps self-service and history available without reporting that intake is closed', () => {
+  for (const intakeOptionsState of [{ isSuccess: false, isError: true }, { isPaused: true }]) {
+    const fixture = harness('AssistedBillIntake', { providers: [], intakeOptionsState });
+    const screen = renderIntake(fixture);
+    const error = screen.get('ErrorNotice');
+    assert.equal(error.message, 'Could not verify concierge availability.');
+    assert.equal(typeof error.onRetry, 'function');
+    assert.doesNotMatch(screen.text, /New concierge requests are unavailable/);
+    assert.equal(screen.get('BillProviderDirectory').kind, target.kind);
+    assert.equal(screen.get('BillPrivateRequest').kind, target.kind);
+    assert.ok(screen.get('Button', 'View my bill requests'));
+    assert.equal(screen.get('Button', 'Send private request'), undefined);
+  }
+
+  const fixture = harness('AssistedBillIntake', { providers: [], intakeOptionsState: { isFetching: true } });
+  const screen = renderIntake(fixture);
+  assert.ok(screen.get('Loading', 'Checking concierge availability…'));
+  assert.doesNotMatch(screen.text, /New concierge requests are unavailable/);
 });
 
 test('renewed provider scope requires fresh consent even when all public fields match', async () => {
@@ -862,6 +887,7 @@ test('a desk closure during consent disables intake and shows the provider guide
   providers.length = 0;
 
   const paused = screen();
+  assert.match(paused.text, /New concierge requests are unavailable/);
   assert.equal(paused.get('Button', 'Send private request').disabled, true);
   assert.equal(paused.get('BillProviderDirectory').kind, target.kind);
   assert.equal(paused.get('BillPrivateRequest').kind, target.kind);
@@ -1910,7 +1936,7 @@ test('a current bill request redirects to the exact case and the case opens even
   const screen = intake.render('AssistedBillIntake', { target, name: 'Private bill', currency: 'CAD', current: true,
     close() {}, history: (id) => intake.calls.view.push(id) });
   assert.match(screen.text, /already has a private concierge request/);
-  assert.doesNotMatch(screen.text, /Concierge help is unavailable/);
+  assert.doesNotMatch(screen.text, /New concierge requests are unavailable/);
   assert.equal(screen.get('Button', 'Send private request'), undefined);
   assert.ok(screen.get('BillProviderDirectory'));
   screen.get('Button', 'View existing request').onPress();
