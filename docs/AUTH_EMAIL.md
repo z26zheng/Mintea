@@ -4,7 +4,8 @@ For a local design review, run this from the repository root with Node 22.
 Choose a new output path outside the checkout. The 19 previews cover all ten
 Auth templates, including separate previews for the two address-change inboxes,
 two Family access notices and six product examples.
-Switch between desktop and phone widths or expand a plain text version.
+Switch between desktop and phone widths for all examples. Family and
+product messages also include a plain text view. Auth previews show HTML.
 The gallery follows the system appearance. Each email uses the same mint
 action color in dark mode and keeps a light layout for inboxes that
 remove embedded styles.

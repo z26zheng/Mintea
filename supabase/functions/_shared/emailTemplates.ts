@@ -32,7 +32,7 @@ type BrandedEmailInput = {
 const preferencesLabel = 'Manage email preferences';
 const preferencesInstruction = 'Use the account that received this email.';
 export const alertEmailFooter = {
-  reason: 'You chose optional alert emails. Turning them off only affects optional alerts. Requested messages, account security emails and Family access notices are separate.',
+  reason: 'You chose optional alert emails. Turning them off leaves your in-app choices unchanged. Requested messages, account security emails and Family access notices are separate.',
   detail: 'Unsubscribe for free without signing in. The link works for at least 60 days while the receiving address is your sign-in address. '
     + 'It covers topics you have kept on since this email. Use Manage email preferences for later choices or a new address.',
 };

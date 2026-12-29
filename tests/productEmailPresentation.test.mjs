@@ -57,7 +57,7 @@ test('product mail has fixed notification previews and equivalent actions and co
       assert.match(email.text, /Unsubscribe for free without signing in\. The link works for at least 60 days while the receiving address is your sign-in address/);
       assert.match(email.text, /covers topics you have kept on since this email\. Use Manage email preferences for later choices or a new address/);
       for (const copy of [email.html, email.text]) {
-        assert.match(copy, /Turning them off only affects optional alerts\. Requested messages, account security emails and Family access notices are separate/);
+        assert.match(copy, /You chose optional alert emails\. Turning them off leaves your in-app choices unchanged\. Requested messages, account security emails and Family access notices are separate/);
       }
       for (const value of [optional.legalName, optional.postalAddress, optional.contactEmail]) assert.ok(email.text.includes(value));
     } else {

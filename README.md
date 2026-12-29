@@ -257,9 +257,11 @@ inbox delivery. Delivery logs omit message text, addresses, provider IDs
 and retry keys.
 
 In **Alerts → Preferences**, the four optional email topics start off.
-They share one allowance per recipient of one message in any 24 hours
-and three in any seven days. Auth email and sensitive Family access notices
-are independent. Keep standalone welcome mail off for launch.
+When enabled, Mintea can start one optional email per recipient in any
+24 hours and three in any seven days across all four topics, including the
+weekly review. Messages in transit can reach the inbox later, even during
+Quiet hours. Account requests, security emails and essential Family access
+notices follow separate rules. Keep standalone welcome mail off for launch.
 The dispatcher rechecks preferences and active conditions before sending. The server uses the durable
 `notifications` and `notification_deliveries` tables. The local browser fixture
 for the first alert paths is available at `/dev/notifications`: trigger the
