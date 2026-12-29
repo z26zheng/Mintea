@@ -1,6 +1,6 @@
 # Launch checklist for existing accounts
 
-**December 28, 2026.** Both proposed markets are closed to new accounts.
+**December 29, 2026.** Both proposed markets are closed to new accounts.
 Québec is deferred. These instructions describe the candidate. Check the
 actual installed version and current operators separately.
 
@@ -48,9 +48,10 @@ actual installed version and current operators separately.
   before sending.
 - **Engineering** verifies catalog checks, exact worker versions and both
   status endpoints. The final revision write checks the holds again.
-  Public status only shows current availability. A depleted allowance can
-  hide an open switch. Never infer operator settings from that response.
-  Review drift and any older signed client separately.
+  Signup status alone can hide an open switch when capacity runs out.
+  The final distribution check reads all database holds and the published
+  revision together. An anonymous caller receives that exact revision or
+  no usable result. Verify schedules and older signed clients separately.
 - **Support** checks the published role mailbox on Help, Privacy, Delete,
   terms, store listings, consent and replies. Verify a controlled incoming
   request, private handoff, ownership, response, escalation and deletion

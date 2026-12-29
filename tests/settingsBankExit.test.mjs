@@ -671,13 +671,14 @@ test('a lost Link issuance still needs explicit review when the authorization re
   bank.queryClient.clear();
 });
 
-test('Bank Settings discovers pending evidence without a local operation and offers a reviewed different-bank launch', async () => {
+test('Bank Settings discovers pending evidence and offers a different-bank setup when available', async () => {
   const bank = bankAction('BankSettings', 'BankSettings');
   const topics = [];
   const props = { topic: 'connections', phoneDrafts: {}, onTopic: (topic) => topics.push(topic) };
   const action = (label) => bank.find(props, 'Button', label);
   let checks = 0;
   bank.setStatusReply(async () => { checks++; return 'pending'; });
+  bank.setCheckAvailability(async () => ({ availability: 'available', periodEndsAt: null }));
   bank.reads.set('profile', { isSuccess: true, data: { id: 'reader', household_id: 'household' } });
   bank.reads.set('plaid-items', { isSuccess: true, isFetchedAfterMount: true, data: [],
     refetch: async () => ({ isSuccess: true, data: [] }) });
@@ -695,7 +696,35 @@ test('Bank Settings discovers pending evidence without a local operation and off
   bank.queryClient.clear();
 });
 
-test('Bank Settings keeps imports behind review when enrollment paused after Link', async () => {
+test('pending bank status stays visible when new setup is unavailable or unverified', async () => {
+  for (const availability of ['unavailable', 'unknown', 'failed']) {
+    const bank = bankAction('BankSettings', 'BankSettings');
+    const props = { topic: 'connections', phoneDrafts: {} };
+    const action = (label) => bank.find(props, 'Button', label);
+    bank.setStatusReply(async () => 'pending');
+    bank.setCheckAvailability(async () => {
+      if (availability === 'failed') throw new Error('Availability check failed.');
+      return { availability, periodEndsAt: null };
+    });
+    bank.reads.set('profile', { isSuccess: true, data: { id: 'reader', household_id: 'household' } });
+    bank.reads.set('plaid-items', { isSuccess: true, isFetchedAfterMount: true, data: [],
+      refetch: async () => ({ isSuccess: true, data: [] }) });
+
+    action('Check bank connections').onPress();
+    await flush();
+    assert.equal(bank.exchangeReview().phase, 'pending');
+    assert.equal(bank.find(props, 'SavedBankAuthorization').check, null);
+    assert.equal(action('Continue to connect a different bank'), undefined);
+    assert.equal(action('Check bank connections').disabled, false);
+    assert.equal(action('Import statements').disabled, false);
+    if (availability === 'unavailable') {
+      assert.ok(bank.find(props, 'Text', /New live bank connections are paused.*before adding or importing the same account/));
+    }
+    bank.queryClient.clear();
+  }
+});
+
+test('Bank Settings keeps independent imports available while a paused Link remains reviewable', async () => {
   const bank = bankAction('BankSettings', 'BankSettings');
   const props = { topic: 'connections', phoneDrafts: {} };
   const action = (label) => bank.find(props, 'Button', label);
@@ -709,8 +738,12 @@ test('Bank Settings keeps imports behind review when enrollment paused after Lin
   bank.pauseEnrollment();
   staleImport.onPress();
   assert.deepEqual(bank.routes, []);
-  assert.equal(action('Import statements').disabled, true);
+  assert.equal(action('Import statements').disabled, false);
   assert.ok(bank.find(props, 'Text', 'Manual tracking and statement imports are free.'));
+  assert.ok(bank.find(props, 'Text', /Review the unfinished connection before importing a statement for the same account/));
+  action('Import statements').onPress();
+  assert.deepEqual(bank.routes.pop().slice(0, 1), ['/import']);
+  assert.equal(bank.exchangeReview(), review);
   assert.ok(bank.find(props, 'Text', /New live bank connections are paused.*may still count toward a household connection limit/));
   const availability = bank.find(props, 'BankAvailability');
   assert.equal(availability.scope, review);
@@ -719,13 +752,13 @@ test('Bank Settings keeps imports behind review when enrollment paused after Lin
   bank.setStatusReply(async () => 'pending');
   action('Check bank connections').onPress();
   await flush();
-  assert.ok(bank.find(props, 'SavedBankAuthorization').check);
+  assert.equal(bank.find(props, 'SavedBankAuthorization').check, null);
   assert.equal(action('Continue to connect a different bank'), undefined);
-  assert.equal(action('Import statements').disabled, true);
+  assert.equal(action('Import statements').disabled, false);
   bank.setStatusReply(async () => 'none');
   action('Check bank connections').onPress();
   await flush();
-  assert.equal(action('Import statements').disabled, true);
+  assert.equal(action('Import statements').disabled, false);
   action('I’ve reviewed the connections').onPress();
   const importer = action('Import statements');
   assert.equal(importer.disabled, false);

@@ -25,10 +25,10 @@ GIT_REVISION = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})")
 SHA256 = re.compile(r"[a-f0-9]{64}", re.I | re.ASCII)
 IOS_CONFIG = re.compile(r"Payload/[^/]+\.app/EXConstants\.bundle/app\.config")
 BACKEND_PROBE = """
-import { ready } from './scripts/verify-production-readiness.mjs';
+import { readyForDistribution } from './scripts/verify-production-readiness.mjs';
 const env = { ...process.env, VERCEL_GIT_COMMIT_SHA: '', GITHUB_SHA: process.argv[1] };
 const plaidCallbacks = process.argv[2] === undefined ? undefined : JSON.parse(process.argv[2]);
-if (!await ready(env, undefined, plaidCallbacks)) process.exitCode = 1;
+if (!await readyForDistribution(env, undefined, plaidCallbacks)) process.exitCode = 1;
 """
 
 

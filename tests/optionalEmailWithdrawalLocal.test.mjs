@@ -23,17 +23,31 @@ const fixtureSql = `
       and h.recipient_id=p_user;
   end
   $$;
+  create function public.fixture_optional_advance(p_reference text, p_hours integer) returns jsonb
+  language sql security definer set search_path = '' as $$
+    update mintea_mail.handoffs h set
+      first_at = h.first_at - make_interval(hours=>p_hours),
+      last_at = h.last_at - make_interval(hours=>p_hours),
+      provider_sent_at = h.provider_sent_at - make_interval(hours=>p_hours),
+      withdrawal_extended_at = h.withdrawal_extended_at - make_interval(hours=>p_hours),
+      provider_outcome_at = h.provider_outcome_at - make_interval(hours=>p_hours)
+    where h.feedback_reference=p_reference and not h.access_notice
+    returning jsonb_build_object('accepted', h.provider_id is not null, 'sent', h.provider_sent_at is not null,
+      'outcome', h.provider_outcome, 'extended', h.withdrawal_extended_at is not null, 'active', h.token_digest is not null);
+  $$;
   create function public.fixture_optional_link_suspension(p_user uuid,p_active boolean) returns void
   language sql security definer set search_path = '' as $$
     update auth.users set banned_until = case when p_active then clock_timestamp() + interval '1 day' end where id=p_user;
   $$;
-  revoke all on function public.fixture_optional_link_age(uuid,integer,uuid), public.fixture_optional_link_suspension(uuid,boolean)
+  revoke all on function public.fixture_optional_link_age(uuid,integer,uuid),
+    public.fixture_optional_advance(text,integer), public.fixture_optional_link_suspension(uuid,boolean)
     from public,anon,authenticated;
-  grant execute on function public.fixture_optional_link_age(uuid,integer,uuid), public.fixture_optional_link_suspension(uuid,boolean)
+  grant execute on function public.fixture_optional_link_age(uuid,integer,uuid),
+    public.fixture_optional_advance(text,integer), public.fixture_optional_link_suspension(uuid,boolean)
     to service_role;
 `;
 
-test('real signed-out browser and inbox POSTs survive pruning at 44, 45, 46, 59 and 60 days under PostgreSQL and Deno', {
+test('signed-out browser and inbox POSTs survive cleanup through day 60, including a delayed send or lost provider reply', {
   skip: process.env.MINTEA_LOCAL_OPTIONAL_WITHDRAWAL !== '1', timeout: 120_000,
 }, async ({ signal }) => {
   await withNotificationMailFixture(async ({ readers, edge, client, service }) => {
@@ -78,15 +92,24 @@ test('real signed-out browser and inbox POSTs survive pruning at 44, 45, 46, 59 
       const withdrawPage = (token, origin = fixtureAppOrigin) => fetch(address + 'notification-email-feedback/withdrawal', {
         method: 'POST', signal, body: new URLSearchParams({ token }), headers: { Origin: origin },
       });
-      for (const [day, browser, accepted, suspended, delayed] of [
+      for (const [day, browser, accepted, suspended, eventType, lag = 0, elapsed = 0] of [
         [44, false, false, false, false], [45, true, true, false, false], [46, false, false, false, false],
         [59, true, true, true, false], [60, false, true, false, false], [61, true, false, false, false],
-        [76, true, true, false, true], [76, false, false, false, false],
+        // Age a real admitted handoff first, then prune BEFORE the callback.
+        // The event time is lag days before receipt. Advance by elapsed days
+        // after receipt, so the opt-out occurs lag + elapsed days after the event.
+        [46, true, false, false, 'email.delivered', 6, 54],
+        [46, false, false, true, 'email.delivered', 0, 60],
+        [46, true, false, false, 'email.sent', 0, 60],
+        [46, false, true, false, 'email.sent', 6, 54],
+        [46, true, true, false, 'email.delivery_delayed', 0, 60],
+        [46, false, false, false, 'email.sent', 6, 70],
+        [76, false, false, false, false],
       ]) {
         data(await reader.rpc('consent_optional_notification_email', {
           p_user_id: owner.id, p_household_id: home, p_kind: 'family-membership',
           p_expected: (await preference())?.email_choice_version ?? null,
-          p_disclosure: 'optional-alerts-v1', p_review_id: mailReviewId,
+          p_disclosure: 'optional-alerts-v1', p_review_id: mailReviewId, p_expected_email: owner.email,
         }));
         data(await service.from('notifications').insert({
           household_id: home, recipient_user_id: owner.id, notification_key: randomUUID(), notification_class: 'event',
@@ -112,8 +135,12 @@ test('real signed-out browser and inbox POSTs survive pruning at 44, 45, 46, 59 
         data(await service.rpc('fixture_optional_link_age', {
           p_user: owner.id, p_hours: day * 24, p_provider: accepted ? providerId : null,
         }));
-        if (delayed) {
-          const event = JSON.stringify({ type: 'email.delivered', created_at: new Date(Date.now() - 65 * 86400_000).toISOString(),
+        const reference = tags[0].value;
+        const advance = async hours => data(await service.rpc('fixture_optional_advance', { p_reference: reference, p_hours: hours }));
+        if (eventType) {
+          data(await service.rpc('prune_notification_email_history'));
+          assert.equal((await advance(0)).accepted, accepted);
+          const event = JSON.stringify({ type: eventType, created_at: new Date(Date.now() - lag * 86400_000).toISOString(),
             data: { email_id: providerId, to: [owner.email], tags: { mintea_delivery: tags[0].value } } });
           const id = 'msg_' + randomUUID();
           const time = Math.floor(Date.now() / 1000);
@@ -123,6 +150,10 @@ test('real signed-out browser and inbox POSTs survive pruning at 44, 45, 46, 59 
               'Content-Type': 'application/json', 'svix-id': id, 'svix-timestamp': String(time), 'svix-signature': 'v1,' + signature,
             },
           })).status, 200);
+          assert.deepEqual(await advance(elapsed * 24), {
+            accepted: true, sent: eventType === 'email.sent', extended: eventType !== 'email.sent', active: true,
+            outcome: eventType === 'email.sent' ? null : eventType === 'email.delivered' ? 'delivered' : 'delayed',
+          });
         }
         data(await service.rpc('prune_notification_email_history'));
         if (suspended) data(await service.rpc('fixture_optional_link_suspension', { p_user: owner.id, p_active: true }));
@@ -132,7 +163,10 @@ test('real signed-out browser and inbox POSTs survive pruning at 44, 45, 46, 59 
         assert.equal((await stop()).status, 200);
         assert.equal((await stop()).status, 200);
         if (suspended) data(await service.rpc('fixture_optional_link_suspension', { p_user: owner.id, p_active: false }));
-        assert.equal((await preference()).email_enabled, day > 75 && !delayed, 'choice state after day ' + day);
+        const expired = eventType ? lag + elapsed >= 75 : day >= 75;
+        assert.equal((await preference()).email_enabled, expired, 'choice after ' + day + ' days and ' + (eventType || 'no event'));
+        const evidence = await advance(0);
+        if (evidence) assert.deepEqual([evidence.sent, evidence.extended, evidence.active], [false, false, false]);
         assert.equal(sent.length, count + 1, 'none of the withdrawal operations invokes a provider');
       }
     });

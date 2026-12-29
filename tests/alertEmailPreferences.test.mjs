@@ -3,12 +3,15 @@ import { readFileSync } from 'node:fs';
 import { setImmediate as settle } from 'node:timers/promises';
 import test from 'node:test';
 import ts from 'typescript';
+import { timeoutManager } from '@tanstack/react-query';
 import { webAuthTask } from '../apps/mintea/lib/authFlow.ts';
 import * as alerts from '../packages/core/src/domain/notifications.ts';
 import { isValidTimeZone } from '../packages/core/src/domain/dates.ts';
+import { ensurePageReadActive } from '../packages/core/src/domain/exportPages.ts';
 
 const choiceVersion = (number) => `a1000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
 const reviewId = choiceVersion(80);
+const expectedEmail = 'first@example.test';
 const emailOffer = { review_id: reviewId, legal_name: 'Fictional Sender', reply_to: 'help@example.test', postal_address: '1 Fixture Lane, Testville' };
 const fixtures = [
   { user_id: 'first', notification_kind: 'connection-health', email_enabled: true, in_app_enabled: true,
@@ -56,23 +59,58 @@ function fixtureClient(error = null) {
 const notificationsCode = compile('packages/core/src/db/notifications.ts');
 const clientModule = load(compile('packages/core/src/db/client.ts'), {});
 const {
-  fetchAlertDeliverySettings, fetchAlertPreferences, setAlertEmailPreference, setAlertQuietHours, setInAppAlertPreference,
+  fetchAlertDeliverySettings, fetchOptionalEmailConsentOffer, fetchAlertPreferences, setAlertEmailPreference, setAlertQuietHours, setInAppAlertPreference,
   turnOffAllAlertEmails, turnOffLegacyAlertEmails,
-} = load(notificationsCode, { './client': clientModule, '../domain/notifications': alerts });
+} = load(notificationsCode, { '@tanstack/react-query': { timeoutManager }, './client': clientModule, '../domain/notifications': alerts });
+
+test('an unavailable sender disclosure cannot strand opt-out or late-enable a topic', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const reply = Promise.withResolvers();
+  const offer = { ...emailOffer, disclosure: 'optional-alerts-v1' };
+  const reads = [];
+  const client = { rpc(name) {
+    assert.equal(name, 'read_optional_email_consent_offer');
+    return { abortSignal(signal) { reads.push(signal); return reply.promise; } };
+  } };
+  const waiting = fetchOptionalEmailConsentOffer(client);
+  t.mock.timers.tick(3_999);
+  assert.equal(reads[0].aborted, false);
+  t.mock.timers.tick(1);
+  assert.equal(reads[0].aborted, true);
+  assert.equal(await waiting, null);
+  const controller = new AbortController();
+  const switched = fetchOptionalEmailConsentOffer(client, controller.signal);
+  controller.abort();
+  assert.equal(await switched, null);
+  assert.equal(reads[1].aborted, true);
+  reply.resolve({ data: offer, error: null });
+  assert.equal(await waiting, null);
+  assert.deepEqual(await fetchOptionalEmailConsentOffer(client), offer);
+});
+
+test('only a successful empty sender review confirms a pause', async () => {
+  const offerFor = reply => fetchOptionalEmailConsentOffer({ rpc: () => ({ abortSignal: async () => reply }) });
+  assert.equal(await offerFor({ status: 200, error: null, data: null }), 'paused');
+  for (const reply of [
+    { status: 503, error: null, data: null }, { status: 200, error: { code: 'unavailable' }, data: null },
+    { status: 200, error: null, data: [] }, { status: 200, error: null, data: 'paused' },
+    { status: 200, error: null, data: {} }, { status: 200, error: null },
+  ]) assert.equal(await offerFor(reply), null);
+});
 
 test('optional email saves use only the scoped RPC and expose a generic failure', async () => {
   const signal = new AbortController().signal;
   const { calls, client } = fixtureClient();
-  const weekly = { userId: 'first', householdId: 'home', kind: 'weekly-review', enabled: true, expected: choiceVersion(2), reviewId };
+  const weekly = { userId: 'first', householdId: 'home', kind: 'weekly-review', enabled: true, expected: choiceVersion(2), reviewId, expectedEmail };
   await setAlertEmailPreference(client, weekly, signal);
   await setAlertEmailPreference(client, { ...weekly, kind: 'budget', expected: null });
   await setAlertEmailPreference(client, { ...weekly, enabled: false }, signal);
   await turnOffAllAlertEmails(client, 'first', 'home', signal);
   assert.deepEqual(calls, [
     ['consent_optional_notification_email', { p_user_id: 'first', p_household_id: 'home', p_kind: 'weekly-review',
-      p_expected: choiceVersion(2), p_disclosure: 'optional-alerts-v1', p_review_id: reviewId }], ['signal', signal], ['send'],
+      p_expected: choiceVersion(2), p_disclosure: 'optional-alerts-v1', p_review_id: reviewId, p_expected_email: expectedEmail }], ['signal', signal], ['send'],
     ['consent_optional_notification_email', { p_user_id: 'first', p_household_id: 'home', p_kind: 'budget',
-      p_expected: null, p_disclosure: 'optional-alerts-v1', p_review_id: reviewId }], ['send'],
+      p_expected: null, p_disclosure: 'optional-alerts-v1', p_review_id: reviewId, p_expected_email: expectedEmail }], ['send'],
     ['set_alert_email_preference', { p_user_id: 'first', p_household_id: 'home', p_kind: 'weekly-review', p_enabled: false,
       p_expected: choiceVersion(2) }], ['signal', signal], ['send'],
     ['set_alert_email_preference', { p_user_id: 'first', p_household_id: 'home', p_kind: null, p_enabled: false,
@@ -82,6 +120,7 @@ test('optional email saves use only the scoped RPC and expose a generic failure'
   for (const kind of ['budget-funding-due', 'budget-expense-due', 'bill-due', 'family-access', 'family-sharing']) {
     await assert.rejects(setAlertEmailPreference(invalid.client, { ...weekly, kind }), /does not have an optional email setting/);
   }
+  await assert.rejects(setAlertEmailPreference(invalid.client, { ...weekly, expectedEmail: undefined }), /temporarily unavailable/);
   assert.deepEqual(invalid.calls, []);
 
   const failed = fixtureClient({ code: '40001', message: 'private state' });
@@ -190,6 +229,8 @@ test('only a missing choice-version column falls back to reader-scoped delivery 
 test('the inbox keeps both in-app preference reads compatible with the old schema', async () => {
   const profile = { id: 'first', household_id: 'home', timezone: 'UTC' };
   const { fetchInAppNotifications } = load(notificationsCode, {
+    '@tanstack/react-query': { timeoutManager },
+    '../domain/exportPages': { ensurePageReadActive },
     './client': clientModule, './session': { fetchProfile: async () => profile }, '../domain/notifications': alerts,
   });
   const preferenceReads = [];
@@ -212,7 +253,7 @@ test('the inbox keeps both in-app preference reads compatible with the old schem
         then(resolve) { return Promise.resolve({ data: data[table], error: null }).then(resolve); },
       };
     },
-    rpc: async () => ({ data: [], error: null }),
+    rpc: () => ({ abortSignal: async () => ({ data: [], error: null }) }),
   };
   assert.deepEqual((await fetchInAppNotifications(client, new Date('2026-12-28T13:00:00Z'))).map(({ title }) => title), ['Family changes']);
   assert.deepEqual(preferenceReads, ['notification_kind,in_app_enabled', 'notification_kind,in_app_enabled']);
@@ -303,6 +344,7 @@ const queryKeys = { profile: ['profile'], notifications: ['notifications'] };
 function deliveryScreen(platform = 'web') {
   const ui = hooks();
   let userId = 'first';
+  let shownEmail = expectedEmail;
   let householdId = 'home';
   let sessionScope = {};
   let focused = true;
@@ -318,9 +360,12 @@ function deliveryScreen(platform = 'web') {
   };
   let rows = fixtures.filter((row) => row.user_id === userId);
   let versionedEmailChoices = true;
-  let delivery = { rows, versionedEmailChoices, emailOffer };
+  let activeOffer = emailOffer;
+  let delivery = { rows, versionedEmailChoices, emailOffer: activeOffer };
   function deliverySettings() {
-    if (delivery.rows !== rows || delivery.versionedEmailChoices !== versionedEmailChoices) delivery = { rows, versionedEmailChoices, emailOffer };
+    if (delivery.rows !== rows || delivery.versionedEmailChoices !== versionedEmailChoices || delivery.emailOffer !== activeOffer) {
+      delivery = { rows, versionedEmailChoices, emailOffer: activeOffer };
+    }
     return delivery;
   }
   const writes = [];
@@ -361,7 +406,7 @@ function deliveryScreen(platform = 'web') {
     },
     '../lib/auth': { useAuth: () => {
       const captured = sessionScope;
-      return { client: {}, queryViewer: userId, sessionScope, session: { user: { id: userId, email: `${userId}@example.test` } },
+      return { client: {}, queryViewer: userId, sessionScope, session: { user: { id: userId, email: shownEmail } },
         isCurrentSession: () => sessionScope === captured };
     } },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
@@ -372,8 +417,11 @@ function deliveryScreen(platform = 'web') {
     writes, refreshes, retries, focusRequests,
     setBusy(value) { busy = value; },
     useOldSchema() { versionedEmailChoices = false; },
+    setOffer(value) { activeOffer = value; },
+    changeEmail(value) { shownEmail = value; },
     switchReader() {
       userId = 'second';
+      shownEmail = 'second@example.test';
       householdId = 'other';
       sessionScope = {};
       rows = fixtures.filter((row) => row.user_id === userId);
@@ -432,7 +480,7 @@ test('alert email settings show four opt-ins, their shared cadence and independe
   assert.match(copy, /Signed in as first@example\.test/);
   assert.match(copy, /When email delivery is available, all topics including weekly reminders share a limit of 1 email in any 24 hours and 3 in any 7 days/);
   assert.match(copy, /Connection, budget and Family emails can go out at the next delivery check after an event/);
-  assert.match(copy, /Pause optional alert emails, including urgent bank alerts.*Afterward, Mintea checks which alerts are still eligible/);
+  assert.match(copy, /When delivery is available, quiet hours pause optional alert emails, including urgent bank alerts.*Afterward, Mintea checks which alerts are still eligible/);
   assert.match(copy, /Security emails and messages you request are separate/);
   assert.match(copy, /Family access notices.*In-app notices are always on.*your Family role/);
   assert.match(copy, /email your verified address even when optional alert emails are off/);
@@ -457,6 +505,38 @@ test('alert email settings show four opt-ins, their shared cadence and independe
   screen.writes[1].resolve();
   await settle();
   assert.deepEqual(screen.refreshes.slice(1), [['notifications', 'preferences', 'first'], queryKeys.notifications]);
+});
+
+test('saved topics stay withdrawable during a verified pause or unavailable disclosure on every platform', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    for (const state of ['paused', null]) {
+      const screen = deliveryScreen(platform);
+      screen.setOffer(state);
+      const initial = screen.render();
+      assert.match(copy(initial), /2 of 4 saved/);
+      assert.doesNotMatch(copy(initial), /2 of 4 on|next delivery check/);
+      assert.match(copy(initial), /Phone notifications use these choices when available/);
+      if (state === 'paused') assert.match(copy(initial), /Optional email delivery is paused.*turn off saved topics/);
+      else {
+        assert.doesNotMatch(copy(initial), /delivery is paused/);
+        assert.match(copy(initial), /Saved choices don’t confirm delivery/);
+      }
+      const unset = find(initial, 'Switch', 'Budget updates by email');
+      assert.equal(unset.disabled, true);
+      unset.onValueChange(true);
+      assert.equal(screen.writes.length, 0);
+      assert.equal(find(initial, 'Switch', 'Connection health by email').disabled, false);
+      screen.setBusy(true);
+      assert.doesNotMatch(copy(screen.render()), /2 of 4 saved|delivery is paused/);
+      screen.setBusy(false);
+      find(screen.render(), 'Button', bulkEmailLabel).onPress();
+      assert.deepEqual(screen.writes[0].change, { userId: 'first', householdId: 'home', off: true });
+      screen.confirmBulkOff();
+      screen.writes[0].resolve();
+      await settle();
+      assert.match(copy(screen.render()), /Optional alert emails are off/);
+    }
+  }
 });
 
 test('an older schema keeps quiet hours, in-app settings and explicit opt-outs available', async () => {
@@ -611,7 +691,7 @@ test('a delayed opt-in pins the displayed choice and a check never replays it af
   screen.replaceRows(screen.savedRows().map((row) => row.notification_kind === 'weekly-review' ? { ...row, email_enabled: false } : row));
   assert.equal(weeklySwitch().value, false);
   weeklySwitch().onValueChange(true);
-  const choice = { userId: 'first', householdId: 'home', kind: 'weekly-review', enabled: true, expected: choiceVersion(2), reviewId };
+  const choice = { userId: 'first', householdId: 'home', kind: 'weekly-review', enabled: true, expected: choiceVersion(2), reviewId, expectedEmail };
   assert.deepEqual(screen.writes[0].change, choice);
 
   screen.replaceRows(screen.savedRows().map((row, index) => ({
@@ -638,13 +718,32 @@ test('a delayed opt-in pins the displayed choice and a check never replays it af
   assert.deepEqual(screen.refreshes, [['notifications', 'preferences', 'first'], ['notifications', 'preferences', 'first']]);
 });
 
+test('a changed sign-in address retires open opt-in switches and missing addresses never block withdrawal', async () => {
+  const screen = deliveryScreen();
+  const family = () => find(screen.render(), 'Switch', 'Family membership by email');
+  const old = family();
+  screen.changeEmail('changed@example.test');
+  assert.match(copy(screen.render()), /Changing your account email turns these topics off/);
+  old.onValueChange(true);
+  assert.equal(screen.writes.length, 0);
+  screen.changeEmail(undefined);
+  assert.equal(family().disabled, true);
+  family().onValueChange(true);
+  assert.equal(screen.writes.length, 0);
+  find(screen.render(), 'Switch', 'Weekly review reminder by email').onValueChange(false);
+  assert.equal(screen.writes[0].change.enabled, false);
+  assert.equal('expectedEmail' in screen.writes[0].change, false);
+  screen.writes[0].resolve();
+  await settle();
+});
+
 test('an absent email topic submits a null version from the current household', async () => {
   const screen = deliveryScreen();
   const family = find(screen.render(), 'Switch', 'Family membership by email');
   assert.equal(family.value, false);
   family.onValueChange(true);
   assert.deepEqual(screen.writes[0].change, { userId: 'first', householdId: 'home', kind: 'family-membership',
-    enabled: true, expected: null, reviewId });
+    enabled: true, expected: null, reviewId, expectedEmail });
   screen.writes[0].reject(new Error('Write lost'));
   await settle();
   assert.equal(find(screen.render(), 'Switch', 'Family membership by email').value, false);
@@ -941,7 +1040,7 @@ test('notification links select Preferences with only the known query and preser
       queryKeys, buildAlertInbox: () => [], countUnreadNotifications: () => 0, toIsoDateInTimeZone() {},
       notificationsQuery: (_client, enabled = true) => { inboxReads.push(enabled); return {}; }, profileQuery: () => ({ data: reader }),
     },
-    '../../lib/auth': { useAuth: () => ({ session: { user: reader }, sessionScope }) },
+    '../../lib/auth': { useAuth: () => ({ session: { user: reader }, sessionScope, isCurrentSession: () => true }) },
     '../../lib/useEvidenceFocus': { useEvidenceFocus: () => ({}) },
     '../../components/AppNavigation': named('ProfileShortcut'), '../../components/AlertPreferences': named('AlertPreferences'),
     '../../components/ui': named('EmptyState', 'ErrorNotice', 'IconButton', 'Loading', 'Screen', 'SegmentedControl', 'Title'),

@@ -58,7 +58,8 @@ export type SettingsDestination = {
 };
 
 export const profileLinks = [
-  { id: 'family', label: 'Family sharing', detail: 'Review members, invitations and existing access.', path: '/family', icon: 'people-outline', keywords: 'household partner invite invitations revoke member account visibility permissions separation leave family stop sharing' },
+  { id: 'family', label: 'Family sharing', detail: 'Review members, invitations and existing access.', path: '/family', icon: 'people-outline', keywords: 'household partner invite invitations revoke member account visibility permissions separation leave family stop sharing',
+    exactAliases: ['pending invitations', 'review pending invitations'] },
   { id: 'notifications', label: 'Alerts', detail: 'Read alerts and review delivery preferences.', path: '/(tabs)/notifications', icon: 'notifications-outline', keywords: 'notifications emails reminders inbox' },
 ] as const satisfies readonly SettingsDestination[];
 export const organizeLinks = [
@@ -114,7 +115,7 @@ const searchIndex: SettingsResult[] = [
     icon: 'mail-outline', path: { pathname: '/(tabs)/notifications', params: { pane: 'preferences' } }, keywords: '' },
   { id: 'account-sharing', label: 'Account sharing', detail: 'Review who can see your accounts or make them private.', section: 'profile', icon: 'people-outline',
     path: { pathname: '/family', params: { task: 'account-sharing' } }, keywords: 'private visibility privacy family share',
-    exactAliases: ['make account private', 'make accounts private', 'keep account private', 'keep accounts private', 'stop sharing',
+    exactAliases: ['make account private', 'make accounts private', 'make shared account private', 'make shared accounts private', 'keep account private', 'keep accounts private', 'stop sharing',
       'stop sharing account', 'stop sharing accounts', 'account visibility', 'family visibility', 'account privacy',
       'private account', 'private accounts', 'share account', 'share accounts', 'manage account sharing'] },
   ...destinations('tools', [...organizeLinks, ...dataLinks]),

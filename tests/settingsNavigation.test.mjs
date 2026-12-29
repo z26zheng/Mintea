@@ -167,13 +167,18 @@ test('search describes launch holds while keeping reviews and manual alternative
       assert.match(command(query).detail, /refresh eligible accounts or disconnect/);
     }
 
-    for (const query of ['family invite', 'revoke invitation', 'leave family']) {
+    for (const query of ['family invite', 'revoke invitation', 'leave family', 'review pending invitations']) {
       assert.equal(settings(query).path, '/family', query);
       assert.equal(command(query).href, '/family', query);
       assert.match(settings(query).detail, /Review members, invitations and existing access/);
     }
-    assert.match(settings('make account private').detail, /make them private/);
-    assert.match(command('make account private').detail, /make them private/);
+    for (const query of ['make account private', 'make shared account private', 'make shared accounts private']) {
+      const sharing = { pathname: '/family', params: { task: 'account-sharing' } };
+      assert.deepEqual(settings(query).path, sharing, query);
+      assert.deepEqual(command(query).href, sharing, query);
+      assert.match(settings(query).detail, /make them private/);
+      assert.match(command(query).detail, /make them private/);
+    }
 
     assert.deepEqual(settings('turn off optional alert emails').path, preferences);
     assert.deepEqual(command('turn off optional alert emails').href, preferences);

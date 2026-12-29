@@ -97,7 +97,7 @@ Deno.test('verified delivery outcomes keep only the original receipt identity an
   const occurredAt = '2026-11-22T23:41:12.126789Z';
   const expected = [];
   for (const [type, outcome] of [
-    ['email.delivered', 'delivered'], ['email.delivery_delayed', 'delayed'],
+    ['email.sent', 'sent'], ['email.delivered', 'delivered'], ['email.delivery_delayed', 'delayed'],
     ['email.failed', 'failed'], ['email.suppressed', 'suppressed'],
   ]) {
     const event = { ...example(type, { tags: { mintea_delivery: reference, ignored: 'private' } }),
@@ -150,7 +150,7 @@ Deno.test('transient, temporary, unsupported and multiple-recipient events have 
     example('email.bounced', { bounce: { type: 'Temporary' } }),
     example('email.bounced', { bounce: { type: 'Transient' } }),
     example('email.bounced', { bounce: { type: 'Undetermined' } }),
-    example('email.sent'), example('suppression.added'),
+    example('email.opened'), example('suppression.added'),
     example('email.failed', { to: [address, 'another@example.test'] }),
     example('email.complained', { to: [address, 'another@example.test'] }),
   ];

@@ -1221,6 +1221,88 @@ test('a stale email change cannot update a replacement session or remove its cal
   assert.equal(view.items.get(`${view.key}-code-verifier`), 'replacement verifier');
 });
 
+test('email-change throttles distinguish retries from a lost reply through the isolated SDK', async () => {
+  const path = new URL('../apps/mintea/lib/supabase.ts', import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(path, 'utf8'), {
+    fileName: path.pathname, compilerOptions: { module: ts.ModuleKind.CommonJS },
+  });
+  const modules = {
+    'react-native-url-polyfill/auto': {}, 'react-native': { Platform: { OS: 'web' } },
+    'expo-crypto': { randomUUID }, '@mintea/core': { createMinteaClient: () => ({}) },
+    '@supabase/supabase-js': { AuthClient },
+    './sessionStorage': { authSessionKey: 'fixture', sdkSessionStorage: {} }, './nativeAuth': {},
+  };
+  const cases = [
+    { label: 'bare 429', status: 429, bare: true },
+    { label: 'JSON 429', status: 429 },
+    { label: 'documented limit code', status: 422, code: 'over_email_send_rate_limit' },
+    { label: 'lost reply after acceptance', status: 502, accepted: true },
+    { label: '429 on the status read', status: 429, statusOnly: true },
+  ];
+  for (const { label, status, bare, code, accepted, statusOnly } of cases) {
+    const first = { ...knownSession('reader'), expires_at: Math.floor(Date.now() / 1000) + 3600,
+      refresh_token: 'fictional-email-refresh' };
+    Object.assign(first.user, {
+      email_confirmed_at: '2026-12-23T00:00:00Z', app_metadata: { providers: ['email'] },
+    });
+    const earlier = 'pending@example.test';
+    const next = 'next@example.test';
+    let pending = earlier;
+    let reads = 0;
+    let writes = 0;
+    const origin = 'http://127.0.0.1:54624';
+    const exports = {};
+    new Function('require', 'exports', 'globalThis', 'process', outputText)(
+      name => modules[name], exports, { async fetch(input, options) {
+        const endpoint = new URL(input);
+        assert.equal(endpoint.origin + endpoint.pathname, origin + '/auth/v1/user');
+        assert.equal(new Headers(options.headers).get('Authorization'), 'Bearer ' + first.access_token);
+        if (options.method === 'GET') {
+          if (++reads === 1 && statusOnly) return new Response('Fictional upstream limit', { status });
+          return Response.json({ ...first.user, new_email: pending });
+        }
+        assert.equal(options.method, 'PUT');
+        assert.equal(endpoint.searchParams.get('redirect_to'), origin + '/auth/email-change');
+        assert.equal(JSON.parse(options.body).email, next);
+        writes++;
+        if (accepted) pending = next;
+        if (bare || accepted) return new Response('Private fixture provider reply ' + next, { status });
+        return Response.json({ code, message: 'Private fixture provider reply ' + next }, {
+          status, headers: { 'X-Supabase-Api-Version': '2024-01-01' },
+        });
+      } }, { env: { EXPO_PUBLIC_SUPABASE_URL: origin, EXPO_PUBLIC_SUPABASE_ANON_KEY: 'fixture' } },
+    );
+    const view = authProvider('/settings', first, null, { emailChange: { client: exports.withSignInEmailClient } });
+    view.render();
+    await tick();
+    view.render();
+    await tick();
+    const account = view.render();
+    assert.equal(account.canChangeSignInEmail, true, label);
+    const verifier = view.key + '-code-verifier';
+    view.items.set(verifier, 'original verifier');
+    await assert.rejects(account.requestSignInEmailChange(next, { email: first.user.email, pendingEmail: earlier }), error => {
+      if (statusOnly) {
+        assert.match(error.message, /Could not check your sign-in email/, label);
+      } else {
+        assert.match(error.message, accepted ? /Couldn’t confirm your email change request/ : /Too many email change requests/, label);
+        assert.match(error.message, /Check both inboxes and spam/i, label);
+        assert.match(error.message, /Check email status/, label);
+        if (!accepted) assert.match(error.message, /wait before requesting them/i, label);
+      }
+      assert.doesNotMatch(error.message, /fixture provider|next@example\.test|\b429\b/, label);
+      return true;
+    });
+    assert.equal(writes, statusOnly ? 0 : 1, label);
+    assert.equal(reads, 1, label);
+    assert.deepEqual(await view.render().checkSignInEmail(), { email: first.user.email, pendingEmail: pending }, label);
+    assert.equal(pending, accepted ? next : earlier, label);
+    assert.equal(writes, statusOnly ? 0 : 1, label);
+    assert.equal(view.items.get(view.key), JSON.stringify(first), label);
+    assert.equal(view.items.get(verifier), 'original verifier', label);
+  }
+});
+
 test('a delayed SDK sign-out cannot eject a replacement login in the same browser', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const replacement = knownSession('replacement');

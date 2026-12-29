@@ -133,7 +133,7 @@ function AddAccounts() {
   const openModal = useRouteModal();
   const { enrollmentPaused, review, store } = usePlaidExchangeReview();
   const pausedReview = enrollmentPaused && !!review;
-  const canAdd = () => !(store?.isEnrollmentPaused() && store.read());
+  const canAdd = () => !store?.isEnrollmentPaused() || !store.read() || (pausedReview && store.read() === review);
   const manual = useRef<View>(null);
   const property = useRef<View>(null);
   const csv = useRef<View>(null);
@@ -141,10 +141,13 @@ function AddAccounts() {
   return (
     <Card className="gap-4 p-5">
       <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={2} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">Add an account</Text>
+      {pausedReview ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+        Review Bank connections before adding or importing the same bank account. For other accounts, you can continue here.
+      </Text> : null}
       <View className="gap-2">
-        <Button ref={manual} label="Add manual account" disabled={pausedReview}
+        <Button ref={manual} label="Add manual account"
           onPress={() => { if (canAdd()) openModal('/account/new', manual.current, () => heading.current); }} />
-        <Button ref={csv} variant="secondary" label="Import statements" disabled={pausedReview}
+        <Button ref={csv} variant="secondary" label="Import statements"
           onPress={() => { if (canAdd()) openModal('/import', csv.current, () => heading.current); }} />
       </View>
       <View className="gap-2 border-t border-ink-100 pt-3 dark:border-ink-800">

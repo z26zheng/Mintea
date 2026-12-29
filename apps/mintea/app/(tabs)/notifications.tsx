@@ -48,6 +48,12 @@ type AlertDestination = { href: Href; billTarget?: BillReminderTarget };
 const noNotices: InAppNotification[] = [];
 const closedGroups: ReadonlySet<string> = new Set();
 
+function availableNotices(inbox: InAppNotificationInbox, fetching: boolean) {
+  // A background retry can replace optional alerts. The verified Family
+  // access events are durable and belong to the same reader and household.
+  return inbox.incomplete && fetching ? inbox.notices.filter(({ kind }) => kind === 'family-access') : inbox.notices;
+}
+
 const PANES: { value: AlertPane; label: string }[] = [
   { value: 'inbox', label: 'Inbox' },
   { value: 'preferences', label: 'Preferences' },
@@ -128,15 +134,16 @@ export default function Notifications() {
   const profileUnavailable = profile.isError || profile.isPaused || (profile.isSuccess && !householdId);
   const inbox = notifications.data;
   const matchesScope = inbox && inbox.scope.userId === userId && inbox.scope.householdId === householdId;
-  const checkingVisibility = checkedScope !== inboxScope || (inbox?.incomplete === true && notifications.isFetching);
+  const checkingVisibility = checkedScope !== inboxScope;
+  const recheckingOptional = inbox?.incomplete === true && notifications.isFetching;
   const inboxUnavailable = notifications.isError || notifications.isPaused ||
     (!checkingVisibility && notifications.isSuccess && !matchesScope);
-  const unavailable = !householdId || profileUnavailable || inboxUnavailable;
-  const loading = !notifications.isError && !notifications.isPaused && !profileUnavailable &&
-    (checkingVisibility || notifications.isPending || profile.isPending);
-  const parsed = unavailable || checkingVisibility ? noNotices : inbox?.notices ?? noNotices;
-  const incomplete = !unavailable && !checkingVisibility && inbox?.incomplete;
+  const unavailable = !householdId || profileUnavailable || inboxUnavailable || !isCurrentSession();
+  const parsed = unavailable || checkingVisibility || !matchesScope ? noNotices : availableNotices(inbox, notifications.isFetching);
   const sections = useMemo(() => buildAlertInbox(parsed), [parsed]);
+  const loading = !notifications.isError && !notifications.isPaused && !profileUnavailable &&
+    (checkingVisibility || notifications.isPending || profile.isPending || (recheckingOptional && !sections.length));
+  const incomplete = !unavailable && !checkingVisibility && !recheckingOptional && inbox?.incomplete;
   const unread = countUnreadNotifications(parsed);
   const refresh = useMutation({
     mutationFn: () => evaluateNotifications(client),
@@ -199,7 +206,8 @@ export default function Notifications() {
     const cached = queryClient.getQueryState<InAppNotificationInbox>(queryKeys.notifications);
     const data = cached?.data;
     return cached?.status === 'success' && cached.fetchStatus !== 'paused' && data &&
-      data.scope.userId === userId && data.scope.householdId === householdId ? data.notices : noNotices;
+      data.scope.userId === userId && data.scope.householdId === householdId
+      ? availableNotices(data, cached.fetchStatus === 'fetching') : noNotices;
   };
   const refreshInbox = () => { void queryClient.invalidateQueries({ queryKey: queryKeys.notifications, exact: true }); };
   const refreshChangedConnection = () => {
@@ -370,7 +378,7 @@ export default function Notifications() {
             {inboxUnavailable ? <ErrorNotice message="Could not load your alerts." onRetry={() => { void notifications.refetch(); }} /> : null}
             {incomplete ? <ErrorNotice message="Some alerts could not be checked. Showing alerts Mintea could verify."
               onRetry={() => { void notifications.refetch(); }} /> : null}
-            {notifications.isSuccess && !unavailable && !checkingVisibility && !incomplete && !sections.length ? (
+            {notifications.isSuccess && !unavailable && !loading && !incomplete && !sections.length ? (
               <EmptyState icon="checkmark-circle-outline" title="You’re all caught up" message="New alerts will appear here." />
             ) : null}
             {sections.length ? (

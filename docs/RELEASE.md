@@ -17,9 +17,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261228090000` and the exact build
-revision on the schema and Edge Functions. A clean database has 340 migration
-records. A project with the [Family preview](#family-preview-history) has 343.
+The current candidate requires contract `20261229002000` and the exact build
+revision on the schema and Edge Functions. A clean database has 342 migration
+records. A project with the [Family preview](#family-preview-history) has 345.
 
 Keep [new accounts on hold](ACCOUNT_ELIGIBILITY.md) at the Auth service and
 in both database markets. Verify returning sign-in separately. Follow the
@@ -81,6 +81,20 @@ Only a Boolean leaves that query. Stale revisions, changed settings and
 ambiguous results stop the check. On an older or unpublished installation
 the preflight can still review the upgrade plan. It explicitly reports that
 launch settings remain unverified.
+
+The [web and store verifier](../scripts/verify-production-readiness.mjs)
+also makes a final anonymous GET to `mintea_distribution_version`. That
+[read](../supabase/migrations/20261229002000_require_current_launch_holds.sql)
+checks the publication and current database settings together. It returns only
+the already public release stamp when all checks pass. A missing response,
+a different stamp or a changed hold blocks distribution. The ordinary
+`mintea_release_version` read remains available for diagnosis. The operator
+checks the installed function, grants and matching policy before publication.
+A public check requires only the project's public key.
+
+Check again after web promotion and immediately before each store rollout.
+The check describes one instant. An alias change or publication in a store
+is a separate operation. Do not change launch settings during that window.
 
 Record the matching result and the [public checks](#inspect-the-deployed-integrations)
 when verifying the published website and before store distribution. Repeat
@@ -993,8 +1007,10 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    | `20261228085600` | Verify older clients cannot add Family members or expand an account audience. Revoke an old invitation, narrow access, and leave. |
    | `20261228085700` | [Receipt intake](RECEIPT_LAUNCH_PRIVACY.md) blocks legacy and gallery reservations, pending object writes and activation. Preserve owner downloads and removal. |
    | `20261228090000` | [Optional mail](OPTIONAL_EMAIL_WITHDRAWAL.md) has no active or future sender review. Prune before a signed-out stop on day 60, retry it and verify the saved choice with the test owner. |
+   | `20261229000500` | [Email recipient and delivery checks](OPTIONAL_EMAIL_WITHDRAWAL.md) reject an old opt-in after an address change. Test an exact signed event after a lost API response and cleanup, followed by withdrawal 60 days after sending. |
+   | `20261229002000` | [Distribution check](#recheck-launch-settings-after-deployment) requires the current revision and all holds in one read. Exercise a switch changed after publication and a reset revision. |
 
-   Require `20261228090000` and a cleared deployment revision before
+   Require `20261229002000` and a cleared deployment revision before
    deploying workers. The [publication checks](../scripts/release/launch-scope.mjs)
    test the closed settings after schema verification and in the final
    revision write. Web and store checks also require Auth signup and
@@ -1213,10 +1229,12 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    all 20 Edge preflights. The push scheduler and email feedback handler
    return the release header on an empty response without reading credentials,
    processing an event or sending anything. Each result must equal
-   `20261228090000@<full commit SHA>` for the exact build.
+   `20261229002000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
-   cannot promote a client. The check performs
-   no bank operations or household queries. An early Git build can wait
+   cannot promote a client. The final read verifies [current launch
+   settings](#recheck-launch-settings-after-deployment) on that same revision.
+   It performs no bank operation and returns no household data.
+   An early Git build can wait
    for the backend. It stops accepting results after 35 minutes, including
    request time.
    A failed probe leaves the last production web version in place. [Readiness probe](../scripts/verify-production-readiness.mjs)

@@ -1,6 +1,6 @@
 # Mintea product roadmap
 
-Updated December 28, 2026 UTC. [Product and design review](PRODUCT_REVIEW.md) · [Competitive comparison](COMPETITIVE_GAP_ANALYSIS.md) · [Delivery order](CAPABILITY_SEQUENCE.md) · [Production integrations](PRODUCTION_INTEGRATIONS.md)
+Updated December 29, 2026 UTC. [Product and design review](PRODUCT_REVIEW.md) · [Competitive comparison](COMPETITIVE_GAP_ANALYSIS.md) · [Delivery order](CAPABILITY_SEQUENCE.md) · [Production integrations](PRODUCTION_INTEGRATIONS.md)
 
 ## What a household should be able to do
 
@@ -40,7 +40,7 @@ release decision. Their implementation and testing can proceed in parallel.
 | Order | Deliverable | Evidence needed to proceed |
 |---|---|---|
 | 1 | Fund and protect Free | Confirm business hosting eligibility, a funded signup limit, tested recovery and the deployment permissions. Rehearse the populated Family upgrade, withdrawal, interrupted saves and deletion with fictional records. [Release procedure](RELEASE.md#before-the-first-upgrade) |
-| 2 | Upgrade the backend | Run the authorized worker drain and write hold. Verify migration history, access controls, the release marker and all 20 workers against one revision. Keep new paid and restricted operations off. [Backend checks](RELEASE.md#inspect-the-deployed-integrations) |
+| 2 | Upgrade the backend | Run the authorized worker drain and write hold. Verify migration history, access controls, the release marker and all 20 workers against one revision. Keep new paid and restricted operations off. Recheck the revision and live settings together before distributing web or mobile builds. [Backend checks](RELEASE.md#inspect-the-deployed-integrations) |
 | 3 | Publish and verify web | Verify both hosts, real Help, Privacy, Terms and deletion pages, support replies, email delivery and sign-in returns. Exercise signup at capacity, a reviewed import, exports, logout, switching and deletion. [Public URLs](STORE_SUBMISSION.md#public-urls) |
 | 4 | Test and submit iOS and Android independently | Resolve Apple membership and Play identity in parallel. Check the signed app and widget, TestFlight and Play internal testing, device behavior, declarations, synthetic review access and the verified web and backend deployment. [Mobile plan](IOS_ANDROID_PLAN.md#release-gates) |
 | 5 | Open optional services individually | Verify each partner, price, consent, retention, support, recovery and reversal path. Before the first sale, prove purchase, entitlement, renewal, refund and payout reconciliation for that channel. [Integration evidence](PRODUCTION_INTEGRATIONS.md) |
@@ -51,14 +51,17 @@ or local rehearsal alone cannot qualify a client for distribution.
 
 ## Before release · Customer email
 
-**Local verification, December 28 UTC. Hosted delivery pending.** Give
+**Local verification, December 29 UTC. Hosted delivery pending.** Give
 each person one clear explanation of important account or money changes.
 Keep the details behind sign-in. Free works without routine emails.
 Imported purchases stay in the app. New optional email must offer a
 [free signed-out stop](OPTIONAL_EMAIL_WITHDRAWAL.md) for at least 60 full
-days. Local checks cover pruning first, a suspended login, delayed delivery
-and repeated clicks. Keep the sender off until the identity, contact and
-consent evidence and real inbox results are approved.
+days from sending. Local checks cover a lost provider reply, cleanup on
+day 46 before a signed report, and a stop 60 days after the reported event.
+Changing the destination turns optional email off, even if the previous
+address returns. Verify the [actual send window](OPTIONAL_EMAIL_WITHDRAWAL.md#timing-and-cleanup),
+sender identity, monitored contact, consent evidence and real inbox results
+before enabling delivery.
 
 In the [sample week](AUTH_EMAIL.md#local-rehearsal), a reader requested a
 password reset and their Family role changed. With optional mail off,

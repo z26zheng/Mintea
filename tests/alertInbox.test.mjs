@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
-import { MutationObserver, QueryClient } from '@tanstack/react-query';
+import { MutationObserver, QueryClient, timeoutManager } from '@tanstack/react-query';
 
 import { parseBudgetReminderTarget } from '../packages/core/src/domain/budget.ts';
 import { assessConnectionForLaunch } from '../packages/core/src/domain/connectionHealth.ts';
+import { ensurePageReadActive } from '../packages/core/src/domain/exportPages.ts';
 import * as notificationDomain from '../packages/core/src/domain/notifications.ts';
 import { buildAlertInbox, inboxDueDate, inboxFocusAfterAction, inboxFocusTarget } from '../packages/core/src/domain/notificationInbox.ts';
 
@@ -113,12 +114,14 @@ test('a shared unsupported bank produces a statement import alert only for its o
         then: (resolve) => resolve({ data: tables[table] }) };
       return query;
     },
-    async rpc(name) {
+    rpc(name) {
       assert.equal(name, 'current_account_alert_details');
-      return { data: [] };
+      return { abortSignal: async () => ({ data: [] }) };
     },
   };
   const modules = {
+    '@tanstack/react-query': { timeoutManager },
+    '../domain/exportPages': { ensurePageReadActive },
     './session': { fetchProfile: async () => reader },
     './client': { unwrap: ({ data }) => data },
     './accounts': { fetchPlaidItems: async () => items },
@@ -209,12 +212,14 @@ test('a live critical reconnect does not inherit a read of its earlier warning',
         then: (resolve) => resolve({ data: tables[table] }) };
       return query;
     },
-    async rpc(name) {
+    rpc(name) {
       assert.equal(name, 'current_account_alert_details');
-      return { data: [] };
+      return { abortSignal: async () => ({ data: [] }) };
     },
   };
   const modules = {
+    '@tanstack/react-query': { timeoutManager },
+    '../domain/exportPages': { ensurePageReadActive },
     './session': { fetchProfile: async () => owner },
     './client': { unwrap: ({ data }) => data },
     './accounts': { fetchPlaidItems: async (_client, _signal, options) => {
@@ -246,7 +251,7 @@ test('a live critical reconnect does not inherit a read of its earlier warning',
   assert.deepEqual(await alerts(), []);
 });
 
-test('secondary source failures leave only current alerts from verified sources', async () => {
+test('failed or stalled secondary sources leave only current alerts from verified sources', async (t) => {
   const profile = { id: 'reader', household_id: 'home', timezone: 'UTC' };
   const now = new Date('2026-12-28T13:00:00Z');
   const read = '2026-12-28T12:00:00Z';
@@ -254,6 +259,7 @@ test('secondary source failures leave only current alerts from verified sources'
   let profileReads;
   let accountReads;
   let currentReader = profile;
+  let stalled;
   const personalStarted = Promise.withResolvers();
   const latePersonal = Promise.withResolvers();
   const event = (notification_key, notification_kind) => ({
@@ -280,22 +286,30 @@ test('secondary source failures leave only current alerts from verified sources'
   const client = {
     from(table) {
       const query = { select: () => query, eq: () => query, is: () => query, order: () => query,
-        then: (resolve) => resolve(result(table, tables[table])) };
+        abortSignal: () => query, then: (resolve) => resolve(result(table, tables[table])) };
       return query;
     },
-    async rpc(name) {
+    rpc(name) {
       assert.ok(['refresh_my_weekly_review_notification', 'current_account_alert_details', 'current_irregular_budget_reminders'].includes(name));
-      if (name === 'current_account_alert_details') {
-        if (failure === 'late-personal') {
-          personalStarted.resolve();
-          return latePersonal.promise;
+      return { async abortSignal(signal) {
+        if (stalled?.source === name) {
+          stalled.started.resolve(signal);
+          return new Promise(() => {}); // This transport ignores abort.
         }
-        return result(name, [{ kind: 'large-transaction', source_id: 'fixture-debit' }]);
-      }
-      return result(name, []);
+        if (name === 'current_account_alert_details') {
+          if (failure === 'late-personal') {
+            personalStarted.resolve();
+            return latePersonal.promise;
+          }
+          return result(name, [{ kind: 'large-transaction', source_id: 'fixture-debit' }]);
+        }
+        return result(name, []);
+      } };
     },
   };
   const modules = {
+    '@tanstack/react-query': { timeoutManager },
+    '../domain/exportPages': { ensurePageReadActive },
     './session': { fetchProfile: async () => {
       if (failure === 'scope' && ++profileReads === 2) return { ...profile, household_id: 'elsewhere' };
       return currentReader;
@@ -353,6 +367,50 @@ test('secondary source failures leave only current alerts from verified sources'
   currentReader = { ...profile, id: 'other-reader' };
   latePersonal.resolve({ error: new Error('Personal alerts unavailable') });
   await assert.rejects(pending, /scope changed/);
+
+  failure = undefined;
+  currentReader = profile;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const [source, unavailable, surviving] of [
+    ['refresh_my_weekly_review_notification', 'weekly', 'condition:large-transaction:fixture-debit'],
+    ['current_account_alert_details', 'condition:large-transaction:fixture-debit', 'weekly'],
+  ]) {
+    stalled = { source, started: Promise.withResolvers() };
+    let finished = false;
+    const inbox = store.fetchInAppNotificationInbox(client, now).then((result) => {
+      finished = true;
+      return result;
+    });
+    const optionalSignal = await stalled.started.promise;
+    await settle();
+    t.mock.timers.tick(3_999);
+    await settle();
+    assert.equal(finished, false);
+    assert.equal(optionalSignal.aborted, false);
+    t.mock.timers.tick(1);
+    const { incomplete, notices } = await inbox;
+    assert.equal(optionalSignal.aborted, true);
+    assert.equal(incomplete, true);
+    assert.ok(notices.some(({ key }) => key === 'role'));
+    assert.ok(notices.some(({ key }) => key === surviving));
+    assert.ok(!notices.some(({ key }) => key === unavailable));
+  }
+
+  stalled = { source: 'current_account_alert_details', started: Promise.withResolvers() };
+  const revokedInbox = store.fetchInAppNotificationInbox(client, now);
+  await stalled.started.promise;
+  currentReader = { ...profile, household_id: 'elsewhere' };
+  t.mock.timers.tick(4_000);
+  await assert.rejects(revokedInbox, /scope changed/);
+
+  currentReader = profile;
+  stalled = { source: 'current_account_alert_details', started: Promise.withResolvers() };
+  const controller = new AbortController();
+  const retiredQuery = store.fetchInAppNotificationInbox(client, now, controller.signal);
+  const optionalSignal = await stalled.started.promise;
+  controller.abort();
+  await assert.rejects(retiredQuery, { name: 'AbortError' });
+  assert.equal(optionalSignal.aborted, true);
 });
 
 const route = new URL('../apps/mintea/app/(tabs)/notifications.tsx', import.meta.url);
@@ -377,6 +435,8 @@ function inboxScreen(initialNotices, incomplete = false) {
   const queryClient = new QueryClient({ defaultOptions: { mutations: { gcTime: 0 } } });
   let reader = { id: 'reader', household_id: 'home' };
   let sessionScope = {};
+  let currentSession = true;
+  let appStateChange;
   let refetch = Promise.resolve();
   queryClient.setQueryData(queryKeys.profile, reader);
   const replaceNotices = (notices, incomplete) => queryClient.setQueryData(queryKeys.notifications, {
@@ -420,7 +480,10 @@ function inboxScreen(initialNotices, incomplete = false) {
     react,
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { ...els('Text', 'View'), Platform: { OS: 'ios' }, useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
-      AppState: { addEventListener: () => ({ remove() {} }) } },
+      AppState: { addEventListener: (_event, listener) => {
+        appStateChange = listener;
+        return { remove() { appStateChange = undefined; } };
+      } } },
     'expo-router': {
       useLocalSearchParams: () => ({}),
       useRouter: () => ({ push: (href) => destinations.push(href) }),
@@ -432,7 +495,7 @@ function inboxScreen(initialNotices, incomplete = false) {
       useQuery: ({ queryKey }) => {
         const state = queryClient.getQueryState(queryKey);
         return { ...state, isSuccess: state.status === 'success', isError: state.status === 'error',
-          isFetching: state.fetchStatus === 'fetching', refetch: () => {
+          isFetching: state.fetchStatus === 'fetching', isPaused: state.fetchStatus === 'paused', refetch: () => {
             retries.push(queryKey);
             inboxQuery.setState({ fetchStatus: 'fetching' });
           } };
@@ -456,7 +519,7 @@ function inboxScreen(initialNotices, incomplete = false) {
     },
     '../../lib/auth': { useAuth: () => {
       const original = sessionScope;
-      return { session: { user: reader }, sessionScope, isCurrentSession: () => original === sessionScope };
+      return { session: { user: reader }, sessionScope, isCurrentSession: () => currentSession && original === sessionScope };
     } },
     '../../lib/billAlertHandoff': { stageBillAlert: (scope, target) => {
       handoffs.push({ scope, target });
@@ -488,6 +551,14 @@ function inboxScreen(initialNotices, incomplete = false) {
       replaceNotices(next, incomplete);
       inboxQuery.setState({ fetchStatus: 'idle' });
     },
+    poll() { inboxQuery.setState({ fetchStatus: 'fetching' }); },
+    pausePolling() { inboxQuery.setState({ fetchStatus: 'paused' }); },
+    changeAppState(state) { appStateChange?.(state); },
+    replaceHousehold(household_id) {
+      reader = { ...reader, household_id };
+      queryClient.setQueryData(queryKeys.profile, reader);
+    },
+    retireSession() { currentSession = false; },
     failRefresh() { inboxQuery.setState({ status: 'error', fetchStatus: 'idle' }); },
     data: () => queryClient.getQueryData(queryKeys.notifications).notices,
     delayRefresh() {
@@ -527,7 +598,7 @@ const billAlert = notice('phone', 'bill-due', 'warning', { billTarget });
 
 test('the inbox shows a current security notice during a reminder failure and retries without reviving cached notices', async () => {
   const family = notice('role', 'family-access', 'warning', { class: 'event', href: '/family', resolvedAt: null });
-  const ui = inboxScreen([family], true);
+  const ui = inboxScreen([family, billAlert], true);
   ui.render();
   await settle();
   const partial = ui.render();
@@ -543,7 +614,8 @@ test('the inbox shows a current security notice during a reminder failure and re
   assert.equal(handled.card(family.key).notification.readAt, readAt);
   handled.retry();
   assert.deepEqual(ui.retries, [['notifications']]);
-  assert.equal(ui.render().card(family.key), undefined);
+  assert.equal(ui.render().card(family.key).notification.readAt, readAt);
+  assert.equal(ui.render().card(billAlert.key), undefined);
   assert.equal(ui.render().empty, false);
 
   ui.replaceNotices([family, billAlert]);
@@ -563,6 +635,48 @@ test('the inbox shows a current security notice during a reminder failure and re
   ui.replaceReader('other-reader');
   assert.equal(ui.render().card(family.key), undefined);
   await settle();
+  assert.equal(ui.render().card(family.key), undefined);
+});
+
+test('background polling retains only same-scope access notices and rechecks after app resume', async () => {
+  const family = notice('role', 'family-access', 'warning', { class: 'event', href: '/family', resolvedAt: null });
+  const notices = [family, billAlert];
+  const ui = inboxScreen(notices, true);
+  assert.equal(ui.render().card(family.key), undefined);
+  await settle();
+  const previousBill = ui.render().card(billAlert.key);
+  ui.poll();
+  assert.ok(ui.render().card(family.key));
+  assert.equal(ui.render().card(billAlert.key), undefined);
+  previousBill.onOpen(billAlert);
+  assert.equal(ui.writes.length, 0);
+
+  ui.changeAppState('background');
+  assert.equal(ui.render().card(family.key), undefined);
+  const recheck = ui.delayRefresh();
+  ui.changeAppState('active');
+  assert.equal(ui.render().card(family.key), undefined);
+  ui.replaceNotices([], true);
+  recheck.resolve();
+  await settle();
+  assert.equal(ui.render().card(family.key), undefined);
+  assert.equal(ui.render().empty, false);
+
+  ui.replaceNotices(notices, true);
+  ui.poll();
+  assert.ok(ui.render().card(family.key));
+  ui.pausePolling();
+  assert.equal(ui.render().card(family.key), undefined);
+  ui.poll();
+  ui.replaceHousehold('elsewhere');
+  assert.equal(ui.render().card(family.key), undefined);
+  await settle();
+  assert.equal(ui.render().card(family.key), undefined);
+
+  ui.replaceNotices(notices, true);
+  ui.poll();
+  assert.ok(ui.render().card(family.key));
+  ui.retireSession();
   assert.equal(ui.render().card(family.key), undefined);
 });
 

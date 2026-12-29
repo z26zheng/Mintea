@@ -356,8 +356,9 @@ const help: readonly GuideTopic[] = [
     id: 'sign-in-email', group: 'Sign-in and access', title: 'How do I change my sign-in email?',
     aliases: 'update email address new login pending verification old inbox',
     paragraphs: [
-      'Open Settings → Access → Sign-in email. If Change sign-in email is available, enter the new address and choose Send confirmation emails. Confirm the request in both inboxes. Until both are confirmed, continue signing in with the current address.',
-      'Choose Check email status to see whether a change is pending. Sending another request replaces the previous one. If you use Google or Apple, manage your sign-in address with that provider.',
+      'Open Settings → Access → Sign-in email. When available, Change sign-in email requires a Mintea account that signs in only with email. Enter the new address and choose Send confirmation emails. Confirm the request in both inboxes. Until both are confirmed, continue signing in with the current address.',
+      'Choose Check email status to see whether a change is pending. Sending another request replaces the previous one. Manage the address for your Google or Apple account in that provider’s settings.',
+      'Once your address changes, all four optional alert email topics turn off. They stay off if you change back. Review them in Alerts → Preferences.',
       'Your Family can see your confirmed email in People. New Family invitations and joining are paused, including with older links. If you only want to use a different Mintea account, choose Switch account in Profile.',
     ], command: 'email',
   },

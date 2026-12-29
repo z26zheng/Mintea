@@ -2223,6 +2223,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     if (!raw) throw changed();
     const matchesSnapshot = async () => await readCurrentStorage() === raw;
 
+    let throttled = false;
     const status = await withSignInEmailClient(session, matchesSnapshot, async (auth) => {
       const { data, error } = await auth.getUser(session.access_token);
       if (error || !data.user || data.user.id !== session.user.id || !data.user.email) {
@@ -2239,11 +2240,16 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         if (isCurrent()) recheckMfa();
         throw new AuthActionError('Verify your authenticator before changing your sign-in email.');
       }
+      if (throttled || (updated.error && emailRequestThrottled(updated.error))) {
+        throw new AuthActionError('Too many email change requests. Check both inboxes and spam for confirmation links, '
+          + 'then choose Check email status. If you still need new links, wait before requesting them.');
+      }
       if (updated.error || !updated.data.user || updated.data.user.id !== session.user.id) {
-        throw new AuthActionError('Could not request an email change. Check both inboxes before trying again.');
+        throw new AuthActionError('Couldn’t confirm your email change request. Check both inboxes and spam, '
+          + 'then choose Check email status before requesting new links.');
       }
       return updated.data.user;
-    });
+    }, () => { throttled = true; });
 
     // Update only server-confirmed identity metadata on the exact credential
     // being displayed. The pending address stays out of shared storage.

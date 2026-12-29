@@ -561,6 +561,8 @@ test('access and correction guides describe the limits of a local change', () =>
   assert.match(help('wrong-charge'), /contact the issuer.*cannot reverse a charge or open a dispute/);
   assert.match(help('bank-restore'), /Review bank amount.*Review bank date.*restore one field.*future bank updates/);
   assert.match(help('sign-in-email'), /Settings → Access → Sign-in email.*both inboxes.*confirmed email in People/);
+  assert.match(help('sign-in-email'), /requires a Mintea account that signs in only with email/);
+  assert.match(help('sign-in-email'), /all four optional alert email topics turn off.*stay off if you change back.*Alerts → Preferences/);
   assert.match(help('sign-in-email'), /New Family invitations and joining are paused.*older links/);
   assert.doesNotMatch(help('sign-in-email'), /resend|resent/i);
   assert.match(guideTopic('privacy', 'storage').paragraphs.join(' '), /current inbox and your proposed address/);

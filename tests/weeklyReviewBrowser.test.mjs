@@ -197,7 +197,7 @@ test('a deliberate switch from Alerts returns to the second reader’s preferenc
       page.setDefaultTimeout(12_000);
       const byName = name => page.getByRole('button', { name, exact: true });
       await page.goto(origin + '/notifications?pane=preferences', { waitUntil: 'domcontentloaded' });
-      await page.getByText('Weekly only', { exact: true }).waitFor();
+      await page.getByText('1 of 4 saved', { exact: true }).waitFor();
       await byName('Switch account').click();
       await byName('Cancel').click();
       assert.deepEqual(api.authCalls, []);
@@ -246,7 +246,9 @@ test('weekly email preferences reflow at double text size and confirm one opt-ou
       page.setDefaultTimeout(15_000);
       const byName = (role, name) => page.getByRole(role, { name, exact: true });
       await page.goto(origin + '/notifications?pane=preferences', { waitUntil: 'domcontentloaded' });
-      await page.getByText('Weekly only', { exact: true }).waitFor();
+      await page.getByText('1 of 4 saved', { exact: true }).waitFor();
+      await page.getByText(/Optional email delivery is paused/).waitFor();
+      assert.equal(await byName('switch', 'Budget updates by email').isDisabled(), true);
       await byName('button', 'Set quiet hours').click();
       const start = byName('textbox', 'Start time');
       assert.equal(await start.inputValue(), '10:00 PM');
@@ -294,7 +296,7 @@ test('weekly email preferences reflow at double text size and confirm one opt-ou
       assert.ok(await page.evaluate(() => document.activeElement.textContent === 'Optional alert emails are off.'));
       await review.setWeeklyEmail(true);
       await refresh();
-      await page.getByText('Weekly only', { exact: true }).waitFor();
+      await page.getByText('1 of 4 saved', { exact: true }).waitFor();
       assert.ok(await page.evaluate(() => document.activeElement.textContent === 'Your email choices changed. Review the topics above.'));
       await review.setWeeklyEmail(false);
       await page.reload({ waitUntil: 'domcontentloaded' });

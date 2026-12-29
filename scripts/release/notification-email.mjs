@@ -1,7 +1,7 @@
 // Inspect the deployed authorization boundary without loading a recipient,
 // preference, suppression, provider key or unsubscribe token.
 import { legacyHoldMigration, plaidCutoverRelease } from './privacy-guards.mjs';
-import { optionalEmailSchemaSql } from './optional-email.mjs';
+import { optionalEmailSchemaSql, recipientApplied, recipientMigration, recipientRelease, recipientSchemaSql } from './optional-email.mjs';
 
 export { optionalEmailHeldSql } from './optional-email.mjs';
 
@@ -44,6 +44,8 @@ export const optionalEmailRelease = '20261228090000';
 const withdrawalMigration = optionalEmailRelease + '_control_optional_email_withdrawal.sql';
 const withdrawalApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${optionalEmailRelease}')`;
 const withdrawalChanges = new Set(['prune_handoffs', 'unsubscribe_notification_email']);
+const recipientChanges = new Set([...withdrawalChanges, 'optional_withdrawal_until', 'record_notification_email_outcome',
+  'consent_optional_notification_email', 'end_optional_consent']);
 const replacements = new Map([
   ['assign_consent', [choiceApplied, choiceMigration]],
   ['begin_notification_email_handoff', [choiceApplied, choiceMigration]],
@@ -69,6 +71,8 @@ const currentNames = 'p_delivery_id,p_recipient_user_id,p_version,p_attempt';
 const handoffArgs = 'uuid,uuid,uuid,integer,integer,text,text,text';
 const handoffNames = 'p_delivery_id,p_recipient_user_id,p_household_id,p_version,p_attempt,p_email,p_token_digest,p_payload_digest';
 const functions = [
+  ['mintea_mail', 'pending_acceptance_current', 'mintea_mail.handoffs,timestamptz', 'h,moment', 'boolean', false,
+    recipientMigration, ['sql', 'i', false]],
   ['public', 'begin_notification_email_handoff', handoffArgs + ',uuid', handoffNames + ',p_sender_review_id', 'text', true,
     withdrawalMigration, ['plpgsql', 'v', true]],
   ['public', 'read_optional_email_review', '', '', 'jsonb', true, withdrawalMigration, ['sql', 'v', true]],
@@ -149,7 +153,7 @@ const functions = [
 
 export function notificationEmailGuard(migrationDigest) {
   const expected = functions.map(([schema, name, args, names, result, worker, file = migration, declaration]) => {
-    const first = file === withdrawalMigration ? 'withdrawal' : file === waitingMigration ? 'waiting'
+    const first = file === recipientMigration ? 'recipient' : file === withdrawalMigration ? 'withdrawal' : file === waitingMigration ? 'waiting'
       : file === handoffMigration ? 'handoff'
       : file === choiceMigration ? 'choice' : file === capacityMigration ? 'capacity' : file === outcomeMigration ? 'outcome'
       : file === reviewMigration || file === nativePush ? 'review' : file === priorityMigration ? 'priority'
@@ -171,9 +175,12 @@ export function notificationEmailGuard(migrationDigest) {
     const byWaiting = ['reserve', 'reserve_capacity'].includes(name)
       ? `case when ${waitingApplied} then '${migrationDigest(waitingMigration, name, schema)}' else ${byHandoff} end`
       : byHandoff;
-    const digest = withdrawalChanges.has(name)
+    const byWithdrawal = withdrawalChanges.has(name)
       ? `case when ${withdrawalApplied} then '${migrationDigest(withdrawalMigration, name, schema)}' else ${byWaiting} end`
       : byWaiting;
+    const digest = recipientChanges.has(name)
+      ? `case when ${recipientApplied} then '${migrationDigest(recipientMigration, name, schema)}' else ${byWithdrawal} end`
+      : byWithdrawal;
     const definer = name === 'legacy_email_choice'
       || (schema === 'public' && file !== nativePush && name !== 'native_push_source_status');
     const stable = file === nativePush || file === oldStatus || file === scope || (file === weekly && result !== 'trigger')
@@ -185,12 +192,18 @@ export function notificationEmailGuard(migrationDigest) {
     ];
     const oldHandoff = name === 'begin_notification_email_handoff' && args === handoffArgs;
     const signature = `'${schema}.${name}(${args})'`;
-    const currentSignature = oldHandoff
+    const optIn = name === 'consent_optional_notification_email';
+    const parameterNames = optIn
+      ? `case when ${recipientApplied} then '${names},p_expected_email' else '${names}' end`
+      : `'${names}'`;
+    const currentSignature = optIn
+      ? `case when ${recipientApplied} then '${schema}.${name}(${args},text)' else ${signature} end`
+      : oldHandoff
       ? `case when ${withdrawalApplied} then 'mintea_mail.${name}(${args})' else ${signature} end`
       : signature;
     const currentWorker = oldHandoff ? `(not ${withdrawalApplied})` : worker;
-    const withdrawalRoutine = first === 'withdrawal' || oldHandoff || withdrawalChanges.has(name);
-    return `(${currentSignature},'${names}','${result}'::regtype,${currentWorker},
+    const withdrawalRoutine = first === 'withdrawal' || first === 'recipient' || oldHandoff || recipientChanges.has(name);
+    return `(${currentSignature},${parameterNames},'${result}'::regtype,${currentWorker},
       ${securityDefiner},${readerCalls.has(name)},'${first}','${language}','${volatility}',${digest},${withdrawalRoutine})`;
   }).join(',\n        ');
   return `
@@ -207,6 +220,8 @@ export function notificationEmailGuard(migrationDigest) {
     and (split_part(public.mintea_release_version(), '@', 1) < '${handoffRelease}' or ${handoffApplied})
     and (split_part(public.mintea_release_version(), '@', 1) < '${waitingRelease}' or ${waitingApplied})
     and (split_part(public.mintea_release_version(), '@', 1) < '${optionalEmailRelease}' or ${withdrawalApplied})
+    and (split_part(public.mintea_release_version(), '@', 1) < '${recipientRelease}' or ${recipientApplied})
+    and (not ${recipientApplied} or (${withdrawalApplied} and (${recipientSchemaSql})))
     and (not ${withdrawalApplied} or (${waitingApplied} and (${optionalEmailSchemaSql})))
     and (not ${waitingApplied} or ${handoffApplied})
     and (not ${handoffApplied} or ${choiceApplied})
@@ -424,6 +439,7 @@ export function notificationEmailGuard(migrationDigest) {
         ${expected}
       ) expected(signature,names,result,worker,definer,reader,first_stage,language,volatility,digest,withdrawal_routine)
       where case expected.first_stage
+        when 'recipient' then ${recipientApplied}
         when 'withdrawal' then ${withdrawalApplied}
         when 'waiting' then ${waitingApplied}
         when 'handoff' then ${handoffApplied}
