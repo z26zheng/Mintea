@@ -174,36 +174,40 @@ export function readUpgradeState(run) {
   return state;
 }
 
+// Shared with the disposable release rehearsal. Only the caller can upload.
+export function prepareWorkerProject(dir, version, pauseNames) {
+  // Retain all JWT validation settings. Never copy a developer environment
+  // or local access tokens into the disposable project.
+  const base = join(dir, 'supabase');
+  mkdirSync(base);
+  copyFileSync('supabase/config.toml', join(base, 'config.toml'));
+  cpSync('supabase/templates', join(base, 'templates'), { recursive: true });
+  if (version) {
+    const functions = join(base, 'functions');
+    cpSync('supabase/functions', functions, {
+      recursive: true,
+      filter: (path) => {
+        const entry = lstatSync(path);
+        const name = basename(path);
+        return entry.isDirectory() ? !name.startsWith('.') && !name.endsWith('node_modules')
+          : entry.isFile() && /\.(?:ts|mjs)$|^deno\.(?:jsonc?|lock)$/.test(name);
+      },
+    });
+    writeFileSync(join(functions, '_shared', 'release.ts'), `export const workerRelease = ${JSON.stringify(version)};\n`);
+    return;
+  }
+  for (const name of pauseNames) {
+    const entry = join(base, 'functions', name);
+    mkdirSync(entry, { recursive: true });
+    copyFileSync('scripts/release/maintenance.ts', join(entry, 'index.ts'));
+  }
+}
+
 function deployWorkers(run, deploy, version, pauseNames) {
   const dir = mkdtempSync(join(tmpdir(), 'mintea-upgrade-'));
   try {
-    // Retain all JWT validation settings. Never copy a developer environment
-    // or local access tokens into the disposable project.
-    const base = join(dir, 'supabase');
-    mkdirSync(base);
-    copyFileSync('supabase/config.toml', join(base, 'config.toml'));
-    cpSync('supabase/templates', join(base, 'templates'), { recursive: true });
-    if (version) {
-      const functions = join(base, 'functions');
-      cpSync('supabase/functions', functions, {
-        recursive: true,
-        filter: (path) => {
-          const entry = lstatSync(path);
-          const name = basename(path);
-          return entry.isDirectory() ? !name.startsWith('.') && !name.endsWith('node_modules')
-            : entry.isFile() && /\.(?:ts|mjs)$|^deno\.(?:jsonc?|lock)$/.test(name);
-        },
-      });
-      writeFileSync(join(functions, '_shared', 'release.ts'), `export const workerRelease = ${JSON.stringify(version)};\n`);
-      run([...deploy, '--workdir', dir]);
-      return;
-    }
-    for (const name of pauseNames) {
-      const entry = join(base, 'functions', name);
-      mkdirSync(entry, { recursive: true });
-      copyFileSync('scripts/release/maintenance.ts', join(entry, 'index.ts'));
-    }
-    run([...deploy, '--workdir', dir, ...pauseNames]);
+    prepareWorkerProject(dir, version, pauseNames);
+    run([...deploy, '--workdir', dir, ...(version ? [] : pauseNames)]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1997,6 +2001,19 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   const revision = releaseRevision(env);
   // GitHub carries workflow inputs forward when rerunning the same dispatch.
   const recoveryRevision = (env.GITHUB_RUN_ATTEMPT ?? '1') === '1' ? env.MINTEA_RECOVERY_REVISION : undefined;
+  const deferredRevision = env.MINTEA_BACKUP_DEFERRED_REVISION;
+  if (deferredRevision) {
+    if (env.MINTEA_RECOVERY_REVISION) {
+      throw new DeploymentError('Select only one recovery decision for this upgrade.');
+    }
+    if (env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_RUN_ATTEMPT !== '1' ||
+        env.GITHUB_REF_PROTECTED !== 'true' || env.GITHUB_REF_TYPE !== 'branch' || env.GITHUB_REF !== 'refs/heads/main' ||
+        !env.GITHUB_REPOSITORY_OWNER || env.GITHUB_ACTOR !== env.GITHUB_REPOSITORY_OWNER ||
+        env.GITHUB_TRIGGERING_ACTOR !== env.GITHUB_REPOSITORY_OWNER ||
+        !/^[0-9a-f]{40}$/.test(revision) || env.GITHUB_SHA !== revision || deferredRevision !== revision) {
+      throw new DeploymentError('Deferring a backup requires a fresh owner dispatch for the exact protected main revision.');
+    }
+  }
   if (recoveryRevision && recoveryRevision !== revision) {
     throw new DeploymentError('The recovery check must refer to this exact main revision.');
   }
@@ -2006,10 +2023,16 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   // A migration creates the deployment table before worker verification.
   // Only a recorded publication permits an unattended rollout on populated data.
   const drainLegacy = state.populated && !state.published;
-  if (drainLegacy && recoveryRevision !== revision) {
+  if (deferredRevision && !drainLegacy) {
+    throw new DeploymentError('Backup deferral is limited to an unpublished populated database.');
+  }
+  if (drainLegacy && recoveryRevision !== revision && !deferredRevision) {
     const title = state.needsHold ? 'Initial upgrade deferred' : 'Unpublished deployment deferred';
-    console.log(`::notice title=${title}::Preflight passed. Verify recovery and start a new owner dispatch for the current main revision. This run completed read-only checks.`);
+    console.log(`::notice title=${title}::Preflight passed. Review recovery and start a new owner dispatch for the current main revision. This run completed read-only checks.`);
     return false;
+  }
+  if (deferredRevision) {
+    console.log('::warning title=Backup deferred by owner::No verified recovery point was asserted. Data loss may be irreversible.');
   }
   // Never send the deployment token to Auth. Validate the public client
   // target before reading any settings, including on an initial upgrade.

@@ -23,29 +23,45 @@ const stylesheet = `
     button:focus-visible { outline-color: #8ce6bc }
   }`;
 
-const client = (endpoint) => `
-  (() => {
-    const endpoint = ${JSON.stringify(endpoint)};
+// Runs in the standalone page. A tab can open several email links without
+// reloading the document. Never reuse the previous confirmation or its reply.
+function withdrawalClient(endpoint) {
+  const page = location.origin + location.pathname;
+  const status = document.getElementById('result');
+  let active;
+  let overlapping = false;
+  let traversing = false;
+
+  function present(accept) {
+    active = undefined;
     const fragment = location.hash;
-    let token = /^#token=([0-9a-f]{64})$/.exec(fragment)?.[1];
+    const token = accept && endpoint && !location.search && /^#token=([0-9a-f]{64})$/.exec(fragment)?.[1];
     if (fragment || location.search) {
       try {
         history.replaceState(null, '', location.pathname);
       } catch {
-        token = undefined;
+        accept = false;
       }
     }
-    const button = document.getElementById('withdraw');
-    const status = document.getElementById('result');
-    if (!endpoint || !token) {
+
+    // A pending click or keyboard focus on a previous button must not
+    // carry over to the next link.
+    const previous = document.getElementById('withdraw');
+    const button = previous.cloneNode(true);
+    previous.replaceWith(button);
+    button.disabled = false;
+    button.hidden = true;
+    if (!accept || !token || location.href !== page) {
       status.textContent = endpoint
         ? 'Open the link in your email to turn off optional alerts. You can also use Unsubscribe in your inbox or get help below.'
         : 'This page cannot change your email preferences. Choose Unsubscribe in your inbox or get help below.';
       return;
     }
+    status.textContent = '';
+    active = button;
     button.hidden = false;
     button.addEventListener('click', async (event) => {
-      if (!event.isTrusted || !token || button.disabled) return;
+      if (!event.isTrusted || active !== button || location.href !== page || button.disabled) return;
       button.disabled = true;
       status.textContent = 'Saving your request…';
       let timeout;
@@ -58,11 +74,14 @@ const client = (endpoint) => `
           signal: controller.signal,
         });
         if (response.status !== 200) throw new Error();
-        token = undefined;
+        if (active !== button || location.href !== page) return;
+        active = undefined;
         status.textContent = 'Request received. If this email link is still valid, the choices it covers are off. You can sign in below to check your current choices, or contact Mintea for help.';
         status.focus();
         button.hidden = true;
+        button.replaceWith(button.cloneNode(true));
       } catch {
+        if (active !== button || location.href !== page) return;
         status.textContent = 'We couldn’t confirm your request. Try again or get help below.';
         button.disabled = false;
         button.focus();
@@ -70,14 +89,34 @@ const client = (endpoint) => `
         clearTimeout(timeout);
       }
     });
-  })();`;
+  }
+
+  present(window.performance?.getEntriesByType?.('navigation')?.[0]?.type !== 'back_forward');
+  window.navigation?.addEventListener('navigate', event => {
+    if (event.navigationType === 'traverse' && event.hashChange) traversing = true;
+  });
+  window.addEventListener('hashchange', event => {
+    if (!event.isTrusted) return;
+    if (event.newURL !== location.href || (location.href !== page && event.oldURL !== page)) overlapping = true;
+    present(!overlapping && !traversing);
+    traversing = false;
+  });
+  window.addEventListener('popstate', () => {
+    if (location.href === page) present(false);
+  });
+  window.addEventListener('pagehide', () => present(false));
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) present(false);
+  });
+}
 
 const cspHash = (source) => "'sha256-" + createHash('sha256').update(source).digest('base64') + "'";
 
 export function optionalEmailWithdrawalHtml({ projectUrl, supportEmail } = {}) {
   const origin = httpsSiteOrigin(projectUrl);
   if (projectUrl && !origin) throw new Error('Use a public HTTPS origin for the email withdrawal endpoint.');
-  const script = client(origin ? origin + alertBrowserWithdrawalPublicPath : null);
+  const endpoint = origin ? origin + alertBrowserWithdrawalPublicPath : null;
+  const script = '(' + withdrawalClient + ')(' + JSON.stringify(endpoint) + ');';
   const csp = [
     "default-src 'none'", "base-uri 'none'", "form-action 'none'",
     'script-src ' + cspHash(script), 'style-src ' + cspHash(stylesheet),

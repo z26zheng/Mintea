@@ -6,6 +6,7 @@ import test from 'node:test';
 import ts from 'typescript';
 
 import * as csv from '../packages/core/src/domain/csvImport.ts';
+import { ImportConnectionError, prepareCsvImport } from '../packages/core/src/db/import.ts';
 import { parseAppleCardStatement } from '../packages/core/src/domain/appleCardStatement.ts';
 import { parseOfxStatement } from '../packages/core/src/domain/ofxStatement.ts';
 import { centsToCsvAmount } from '../packages/core/src/domain/csv.ts';
@@ -259,7 +260,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         };
       },
     },
-    '@mintea/core': { ...csv, parseAppleCardStatement, parseCamtStatement, parseOfxStatement, ...manualAccounts, centsToCsvAmount, isValidIsoDate,
+    '@mintea/core': { ...csv, ImportConnectionError, parseAppleCardStatement, parseCamtStatement, parseOfxStatement, ...manualAccounts, centsToCsvAmount, isValidIsoDate,
       reportCurrencyCode, validateReportDateSelection, accountsQuery: () => ({ queryKey: ['accounts'] }),
       fetchProfile: (...args) => backend.profile(...args),
       fetchActiveAccountsForExport: (...args) => backend.accounts(...args),
@@ -1464,13 +1465,14 @@ test('SimpleFIN can recover a saved receipt when the cross-account check is unav
   await view.runRequest();
   const saved = view.requests.at(-1).input;
   view.backend.import = (_client, input, approval) => {
-    if (approval) throw new Error('Reply lost');
+    if (approval) throw new ImportConnectionError();
     assert.equal(input, saved);
     return { plan: { toImport: [], duplicates: input.rows, possibleMatches: [], pendingMatches: [], rows: input.rows },
       imported: 0, changed: false, statementSaved: true };
   };
   view.show().button('Import 1 transaction').onPress();
   await view.runRequest();
+  assert.equal(view.show().error.message, 'Mintea couldn’t confirm the import. Check for imported rows before trying again.');
   view.backend.simplefinMatches = async () => { throw new Error('Cross-account lookup unavailable'); };
   view.show().button('Check for imported rows').onPress();
   await view.runRequest();
@@ -5227,6 +5229,65 @@ test('a stalled CSV preview releases the editor and preserves the original file 
   await new Promise(setImmediate);
   assert.equal(view.show().error, undefined);
   assert.equal(view.show().close.closeDisabled, true);
+});
+
+test('the App Review file can recover a lost save and check both rows without repeating the import', async () => {
+  const file = readFileSync(new URL('../docs/store/apple-review-statement.csv', import.meta.url), 'utf8');
+  for (const os of ['web', 'ios', 'android']) {
+    const view = workflow([account], file, undefined, os);
+    await view.show().button('Choose statement file').onPress();
+    view.show().accountPicker.onSelect(account);
+    view.show().singleAccount.onPress();
+    view.show().control('positive-inflow').onChange('positive-inflow');
+    const first = view.show().button('Preview import');
+    assert.equal(first.disabled, false);
+    first.onPress();
+    const rows = view.requests[0].input.rows;
+    assert.deepEqual(rows.map(row => row.amountCents), [-1875, -425]);
+    const plan = { rows, duplicates: [], possibleMatches: [], pendingMatches: [], toImport: rows };
+    await view.complete({ plan, imported: 0, changed: false });
+    const dropped = { rpc: () => ({ single: async () => ({
+      status: 0, data: null, error: { code: '', message: 'TypeError: Failed to fetch' },
+    }) }) };
+    view.backend.import = (_, input, approval) => prepareCsvImport(dropped, input, approval);
+    view.show().button('Import 2 transactions').onPress();
+    await view.runRequest();
+    const lost = view.show();
+    assert.equal(lost.error.message, 'Mintea couldn’t confirm the import. Check for imported rows before trying again.');
+    assert.equal(lost.button('Import 2 transactions'), undefined);
+    lost.button('Check for imported rows').onPress();
+    await view.runRequest();
+    const interrupted = view.show();
+    assert.match(interrupted.error.message, /^Mintea couldn’t check for imported rows/);
+    assert.equal(interrupted.button('Import 2 transactions'), undefined);
+    view.backend.import = async () => ({ plan: { ...plan, duplicates: rows, toImport: [] }, imported: 0, changed: false });
+    interrupted.button('Check for imported rows').onPress();
+    await view.runRequest();
+    assert.match(view.show().text, /2 of 2 selected rows now have an exact match.*This check added no transactions/);
+    assert.equal(view.show().button('Import 2 transactions'), undefined);
+    assert.deepEqual(view.requests.map(({ approval }) => Boolean(approval)), [false, true, false, false]);
+  }
+});
+
+test('an offline preview or destination check offers a retry without implying that an import was sent', async () => {
+  for (const [os, message] of [['web', 'TypeError: Failed to fetch'], ['ios', 'Load failed'], ['android', 'Network request failed']]) {
+    const { view, plan } = await previewExitFile(os, rows => ({ toImport: rows }));
+    view.backend.accounts = async () => { throw new Error(message); };
+    view.show().button('Import 2 transactions').onPress();
+    await view.runRequest();
+    const failed = view.show();
+    assert.match(failed.error.message, /destination account\. No import started/);
+    assert.equal(failed.button('Check for imported rows'), undefined);
+    failed.button('Retry preview').onPress();
+    await view.runRequest();
+    assert.match(view.show().error.message, /^Mintea couldn’t load the preview/);
+    view.backend.accounts = async () => [account];
+    view.backend.import = async () => ({ plan, imported: 0, changed: false });
+    view.show().button('Retry preview').onPress();
+    await view.runRequest();
+    assert.ok(view.show().button('Import 2 transactions'));
+    assert.deepEqual(view.requests.map(({ approval }) => Boolean(approval)), [false, true, false, false]);
+  }
 });
 
 test('a missing CSV commit receipt requires a read-only preview before another save', async (t) => {

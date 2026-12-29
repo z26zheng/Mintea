@@ -17,8 +17,10 @@ actual installed version and current operators separately.
 
 ## 2. Verify the proposed deployment
 
-- **Release operator** records the approved host, funded Free capacity, tested
-  recovery, candidate revision and rollback contacts. Follow the
+- **Release operator** records the approved host, funded Free capacity,
+  [verified recovery or the owner's explicit acceptance of backup risk](RELEASE.md#start-the-initial-upgrade),
+  candidate revision and repair contacts. A deferral is specific to the
+  approved upgrade. It does not establish recovery or open a market. Follow the
   [upgrade procedure](RELEASE.md#what-runs-on-main). Stop new Auth users and
   anonymous creation before the cutover. Keep email sign-in and confirmation
   enabled for existing accounts. In **Supabase → Authentication → Sign In /
@@ -50,7 +52,8 @@ actual installed version and current operators separately.
   at the release revision before distribution and after any restore. An
   unverified result is a stop. Reconcile newer withdrawals and suppressions
   before sending.
-- **Engineering** verifies catalog checks, exact worker versions and both
+- **Engineering** [stages the reviewed backend](RELEASE.md#stage-the-exact-backend-before-merging)
+  with synthetic records and verifies catalog checks, exact worker versions and both
   status endpoints. The final revision write checks the holds again.
   Signup status alone can hide an open switch when capacity runs out.
   The final distribution check reads all database holds and the published

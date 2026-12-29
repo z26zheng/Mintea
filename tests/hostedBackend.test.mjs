@@ -210,7 +210,7 @@ test('preflight distinguishes missing backup access from a rejected credential a
 test('manual database checks cannot run deployment jobs or displace a pending main release', () => {
   const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
   assert.match(workflow, /workflow_dispatch:[\s\S]*backend_preflight:[\s\S]*type: boolean/);
-  assert.match(workflow, /group: ci-\$\{\{ inputs.backend_preflight && 'preflight-'/);
+  assert.match(workflow, /inputs.backend_preflight && format\('preflight-\{0\}', github.ref\) \|\| github.ref/);
   const check = workflow.split('  backend-preflight:\n')[1].split('  migrations:\n')[0];
   assert.match(check, /github\.event_name == 'workflow_dispatch' && inputs.backend_preflight/);
   assert.match(check, /github\.actor == github\.repository_owner && github\.triggering_actor == github\.repository_owner/);
@@ -221,7 +221,7 @@ test('manual database checks cannot run deployment jobs or displace a pending ma
   assert.doesNotMatch(check, /run: .*deploy-backend/);
   for (const job of ['deploy', 'deploy-functions']) {
     const section = workflow.split('\n  ' + job + ':\n')[1].split('    runs-on:')[0];
-    assert.match(section, /if: inputs.backend_preflight != true && github.ref == 'refs\/heads\/main'/);
+    assert.match(section, /if: inputs.backend_preflight != true && !inputs.staging_revision && github.ref == 'refs\/heads\/main'/);
   }
 });
 
@@ -242,9 +242,13 @@ test('only protected main backend jobs select the dedicated GitHub environment a
   }
 });
 
-test('only an owner dispatch on protected main can supply the recovery revision and permit web publication', () => {
+test('only an owner dispatch on protected main can supply either recovery decision and permit web publication', () => {
   const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
   const deployment = workflow.split('\n  deploy-functions:\n')[1];
+  assert.match(workflow, /backup_deferred_revision:\s+description: .*data loss.*without a verified backup\s+type: string\s+required: false/);
+  assert.match(deployment, /needs: \[build, migrations, mobile\]/);
+  assert.match(deployment, /MINTEA_BACKUP_DEFERRED_REVISION: >-\s+\$\{\{ github\.event_name == 'workflow_dispatch' && github\.ref_protected &&\s+github\.actor == github\.repository_owner && github\.triggering_actor == github\.repository_owner &&\s+inputs\.backup_deferred_revision \|\| '' \}\}/);
+  assert.doesNotMatch(workflow.split('\n  deploy-functions:\n')[0], /MINTEA_(?:BACKUP_DEFERRED|RECOVERY)_REVISION/);
   assert.match(deployment, /deployed: \$\{\{ steps\.rollout\.outputs\.deployed \}\}/);
   for (const name of ['EXPO_PUBLIC_SUPABASE_URL', 'EXPO_PUBLIC_SUPABASE_ANON_KEY']) {
     assert.ok(deployment.includes(name + ': ${{ secrets.' + name + ' }}'));

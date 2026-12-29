@@ -9,7 +9,7 @@ import {
   csvAmountHeaderCurrency, csvCurrencySymbolsMatch, csvSourceAccountLabel, csvSourceAccounts, defaultCsvSourceAccount, detectColumns,
   canConfirmManualAccountBalance, checkSimplefinImportReceipt, fetchAccounts, fetchActiveAccountsForExport, fetchProfile, fetchSimplefinDestinationMatches, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvForReview, prepareCsvImport,
   isManualAccountCurrency, isValidIsoDate, manualActivityAccounts, maskCsvAccountText, parseAppleCardStatement, parseCamtStatement, parseCsvAmount, parseOfxStatement, profileQuery, reportCurrencyCode,
-  suggestedCsvAmountSign, sumImportAmounts, validateReportDateSelection,
+  ImportConnectionError, suggestedCsvAmountSign, sumImportAmounts, validateReportDateSelection,
   type AccountRow, type AmountSign, type ColumnMapping, type CsvAmountFormat, type CsvImportApproval, type CsvImportInput,
   type CsvSourceAccount, type CsvSourceField, type DateOrder, type ImportPlan,
   type MinteaClient,
@@ -105,6 +105,25 @@ type SimplefinMatchInput = Pick<CsvImportInput, 'accountId' | 'currency' | 'rows
 type SimplefinMatchAccount = SimplefinMatches[number] & { label: string };
 const simplefinMatchQuery = 'simplefin-destination-matches';
 const simplefinMatchError = 'Could not check for matches in your other accounts.';
+const checkImportMessage = 'Mintea couldn’t confirm the import. Check for imported rows before trying again.';
+
+function importFailureMessage(error: Error, approval: boolean, pending: boolean) {
+  // Destination reads can also fail before the matcher receives any rows.
+  // Some older clients surface their fetch exception as a plain message.
+  const unavailable = error instanceof ImportConnectionError ||
+    /^(?:(?:TypeError|FetchError|NetworkError):\s*)?(?:failed to fetch|fetch failed|load failed|network request failed|networkerror when attempting to fetch resource|the internet connection appears to be offline)\b/i.test(error.message);
+  if (unavailable) {
+    if (pending) return approval ? checkImportMessage : 'Mintea couldn’t check for imported rows. Check your connection and try again.';
+    if (approval) return 'Mintea couldn’t check the destination account. No import started. Check your connection and retry the preview.';
+    return 'Mintea couldn’t load the preview. Check your connection and try again.';
+  }
+  if (error.name === 'RequestDeadlineError' && pending) {
+    return approval ? 'Mintea couldn’t confirm the import. The rows may already be in Activity. Check for imported rows before trying again.'
+      : 'The check took too long. Check for imported rows again before retrying the import.';
+  }
+  return error.message;
+}
+
 type StatementRequest = {
   key: string;
   input: CsvImportInput & { bankStatement: NonNullable<CsvImportInput['bankStatement']> };
@@ -400,7 +419,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       setChoices(new Map());
       setReviewRevision((revision) => revision + 1);
       setError(unconfirmed.current
-        ? 'Mintea couldn’t confirm the import. Check for imported rows before trying again.'
+        ? checkImportMessage
         : 'The review was interrupted. Preview it again.');
     }
     return () => {
@@ -1048,7 +1067,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       if (bridge && !bridgeIsCurrent(bridge.snapshot)) { clearBridge(true); return; }
       if (isAppleCardImport(input) && (!isCurrentSession() || currentReview.current !== attempt)) return;
       recordMapping(scope.sourceKey, scope.destination);
-      setError(!approval ? caught.message : `${caught.message} Preview again before retrying.`);
+      setError(importFailureMessage(caught, Boolean(approval), unconfirmed.current?.key === scope.key));
       if (approval) {
         // The server may already have committed. Retire even a previously
         // captured submit handler and ask the matcher before offering Save.
