@@ -235,7 +235,7 @@ test('upgrade keeps committed move receipts and rejects legacy pending and retir
   assert.equal((await rows(db, "select to_regclass('public.retired_manual_transaction_moves') as name"))[0].name, null);
 }, { deferFrom: '20261225143000_bound_manual_transaction_moves.sql' }));
 
-test('a reviewed move preserves receipt access, tags and capture retry while changing only account activity', () => scenario(async (db) => {
+test('a reviewed move preserves receipt access, tags and capture retry while changing only account activity', () => scenario(async (db, install) => {
   const wallet = await manualAccount(db);
   const [tag] = await rows(db, "insert into tags(household_id,name) values ($1,'Books') returning id", [home]);
   const captureRequest = randomUUID();
@@ -246,6 +246,8 @@ test('a reviewed move preserves receipt access, tags and capture retry while cha
   const [receipt] = await rows(db, `insert into transaction_receipts
     (transaction_id,household_id,owner_user_id,content_type,size_bytes,state)
     values ($1,$2,$3,'image/jpeg',25,'available') returning id`, [id, home, owner]);
+  // Move an entry with an existing attachment after receipt intake is held.
+  await install();
   const original = await entry(db, id);
   const balances = () => rows(db, `select id,current_balance_cents,updated_at::text from accounts
     where id in ($1,$2) order by id`, [card, wallet]);
@@ -288,7 +290,7 @@ test('a reviewed move preserves receipt access, tags and capture retry while cha
   assert.equal(await move(db, moved, reverse, reverseRequest), id);
   assert.equal((await entry(db, id)).account_id, card);
   assert.equal(await move(db, original, target, moveRequest), null);
-}));
+}, { deferFrom: '20261228085700_hold_new_receipt_attachments.sql', launchHold: true }));
 
 test('a move rejects cross-family and private account access and rechecks revisions and duplicate activity', () => scenario(async (db) => {
   const wallet = await manualAccount(db);

@@ -57,9 +57,9 @@ Track your spending and plan for what comes next with Mintea Free. Start with a 
 • Use self-service subscription cancellation guides and compare the first-year cost of a quote before switching plans.
 • Track savings goals and compare cash-flow scenarios before deciding how much to set aside.
 • Keep a private history of credit scores you enter, record when you reviewed each bureau’s report, and find official U.S. credit report resources.
-• Choose which eligible accounts to share with invited household members. Export a copy of your records when you need one.
+• Review access to accounts you already share with Family. Export a copy of your records when you need one.
 
-Explore a fictional household to try Mintea without signing in. Create a Mintea account to save your own records.
+Explore a fictional household without signing in. Sign in with an existing Mintea account to use your saved records. New account registration is paused.
 ```
 
 ## App Review notes
@@ -67,7 +67,9 @@ Explore a fictional household to try Mintea without signing in. Create a Mintea 
 ```text
 From the welcome screen, tap Explore a sample household. The sample uses fictional data, opens without sign-in, and resets when you leave. Under Try a change, reviewers can categorize a purchase, adjust a budget limit, or mark a bill paid. Choose Try a savings contribution to compare how different monthly amounts change the projected goal date.
 
-For the signed-in experience, use the dedicated email and password in the secure App Review fields. Open Settings > Tools > Import transactions, choose the fictional CSV supplied for review, and select the synthetic checking account. Tap Preview import, review the rows, and confirm the import. Open that account from Accounts to record a separate purchase using Record activity. Review Budget and create a goal under Plan, which opens from More on a phone or the sidebar on a tablet.
+New account registration is paused. Sign in with the dedicated email and password in the secure App Review fields. Open Settings > Tools > Import transactions. Choose the supplied fictional CSV and select the review checking account. Check “This file contains transactions for one account” and select “Deposits positive” before tapping Preview import. The two purchases total $23.00. Tap Import 2 transactions. If the rows already match, check the existing purchases in Activity.
+
+Open the checking account from Accounts to record a separate purchase using Record activity. Review Budget and create a goal under Plan, which opens from More on a phone or the sidebar on a tablet.
 
 Open Credit center from More on a phone or the sidebar on a tablet. Add fictional scores, switch histories by bureau and model beside the chart, and edit an entry. Under Free U.S. reports, choose a bureau and save a past review date. Signed-out Help also links to AnnualCreditReport.com, where consumers request and receive reports directly. The credit journal stores scores and dates entered by the user. Bills includes self-service guides for working directly with providers.
 
@@ -91,10 +93,11 @@ requires that approach. The first version has no **What's New** field.
 ## App Privacy
 
 The iOS store project includes a Mintea privacy manifest for account-linked
-data used by the Free features, including the optional credit journal, saved
-searches and receipt uploads. Keep **Phone Number** in the declaration even
-when new bank linking is paused. Owners can save a private label on an
-existing connection in **Settings → Banks → Edit phone**.
+data used by Free features, including the optional credit journal, saved
+searches and existing private receipt files. New receipt uploads and scanning
+are paused. Keep **Phone Number** in the declaration while new bank linking
+is paused. Owners can save a private label on an existing connection in
+**Settings → Banks → Edit phone**.
 **Product Interaction** covers saved read, snooze and dismissal choices
 in Alerts. Push adds a device identifier declaration when enabled.
 Generate the Xcode privacy report from the exact signed archive and

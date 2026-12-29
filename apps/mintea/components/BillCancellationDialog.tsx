@@ -206,7 +206,7 @@ export function BillCancellationDialog({
             <View className={actionRow}>
               {guidanceOnly ? <Button label="Done" className={actionWidth} variant="secondary" onPress={onClose} /> : <>
                 <Button label="I have confirmation" className={actionWidth} disabled={stale} onPress={() => setRecording(true)} />
-                {onGetHelp ? <Button label="Optional concierge help" className={actionWidth} variant="ghost" disabled={stale} onPress={onGetHelp} /> : null}
+                {onGetHelp ? <Button label="Bill help and requests" className={actionWidth} variant="ghost" disabled={stale} onPress={onGetHelp} /> : null}
               </>}
             </View>
           </View>

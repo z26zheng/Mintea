@@ -5,6 +5,7 @@ import { PGlite } from '@electric-sql/pglite';
 
 const dir = new URL('../supabase/migrations/', import.meta.url);
 const revisionMigration = '20261221005900_guard_split_child_revisions.sql';
+const signupHold = '20261228085500_review_new_account_eligibility.sql';
 const id = (n) => `56000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const [alice, bob, stranger, household, foreignHousehold, shared, privateAccount, foreignAccount,
   expenseGroup, transferGroup, foreignGroup, food, transfer, foreignCategory, root, privateRoot, malformedChild] =
@@ -52,8 +53,9 @@ async function withDatabase(run, { deferRevisionMigration = false } = {}) {
         select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
       $$;
     `);
-    for (const file of (await readdir(dir)).filter((file) => file.endsWith('.sql')).sort()) {
-      if (deferRevisionMigration && file === revisionMigration) continue;
+    const files = (await readdir(dir)).filter((file) => file.endsWith('.sql')).sort();
+    const seedBefore = deferRevisionMigration ? revisionMigration : signupHold;
+    for (const file of files.filter((path) => path < seedBefore)) {
       let migration = await readFile(new URL(file, dir), 'utf8');
       if (file === '20260727000100_initial_schema.sql') {
         migration = migration.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
@@ -65,6 +67,7 @@ async function withDatabase(run, { deferRevisionMigration = false } = {}) {
       alter table auth.users disable trigger on_auth_user_created;
       insert into auth.users (id, email) values
         ('${alice}', 'alice@example.test'), ('${bob}', 'bob@example.test'), ('${stranger}', 'stranger@example.test');
+      alter table auth.users enable trigger on_auth_user_created;
       insert into public.households (id, name) values ('${household}', 'Shared family'), ('${foreignHousehold}', 'Other family');
       insert into public.household_members (household_id, user_id, role) values
         ('${household}', '${alice}', 'owner'), ('${household}', '${bob}', 'member'), ('${foreignHousehold}', '${stranger}', 'owner');
@@ -84,7 +87,13 @@ async function withDatabase(run, { deferRevisionMigration = false } = {}) {
       insert into public.transactions (id, household_id, account_id, description, date, amount_cents, currency, parent_id) values
         ('${malformedChild}', '${household}', '${shared}', 'Legacy misattributed child', '2026-12-20', -10001, 'CAD', '${privateRoot}');
     `);
-    await run(db);
+    const remaining = files.filter((file) => deferRevisionMigration ? file > seedBefore : file >= seedBefore);
+    const finishUpgrade = async () => {
+      await db.exec('reset request.jwt.claim.sub');
+      for (const file of remaining) await db.exec(await readFile(new URL(file, dir), 'utf8'));
+    };
+    if (!deferRevisionMigration) await finishUpgrade();
+    await run(db, finishUpgrade);
   } finally {
     await db.close();
   }
@@ -213,15 +222,18 @@ test('posting, removal, account visibility and MFA each invalidate a previous sp
     assert.ok((await children(db)).every(({ is_pending }) => !is_pending));
     const posted = await snapshot(db);
 
-    await asUser(db, alice, () => db.query("update public.accounts set visibility = 'private' where id = $1", [shared]));
-    await asUser(db, bob, () => assert.rejects(save(db, posted, []), /original transaction not found/i));
-    await asUser(db, stranger, () => assert.rejects(save(db, posted, []), /original transaction not found/i));
-    await asUser(db, alice, () => db.query("update public.accounts set visibility = 'family' where id = $1", [shared]));
     await db.query("insert into auth.mfa_factors values ($1, 'verified')", [bob]);
     await asUser(db, bob, async () => {
       await assert.rejects(save(db, posted, []), /verify your authenticator/i);
       await assert.rejects(replace(db, []), /verify your authenticator/i);
     });
+    await db.query('delete from auth.mfa_factors where user_id = $1', [bob]);
+
+    await asUser(db, alice, () => db.query("update public.accounts set visibility = 'private' where id = $1", [shared]));
+    await asUser(db, bob, () => assert.rejects(save(db, posted, []), /original transaction not found/i));
+    await asUser(db, stranger, () => assert.rejects(save(db, posted, []), /original transaction not found/i));
+    await asUser(db, alice, () => assert.rejects(db.query("update public.accounts set visibility = 'family' where id = $1", [shared]),
+      { code: '42501', message: /sharing is paused/i }));
 
     await asUser(db, alice, () => db.query('select soft_delete_transaction($1)', [root]));
     await asUser(db, alice, () => assert.rejects(save(db, posted, []), /original transaction not found/i));
@@ -252,7 +264,7 @@ test('a split edit cannot restore or delete an already removed child', async () 
 });
 
 test('migration invalidates a review made before an unversioned tag edit', async () => {
-  await withDatabase(async (db) => {
+  await withDatabase(async (db, finishUpgrade) => {
     await asUser(db, bob, () => replace(db, parts));
     const stale = await asUser(db, bob, () => snapshot(db));
     const child = stale.children[0].id;
@@ -261,12 +273,14 @@ test('migration invalidates a review made before an unversioned tag edit', async
     await asUser(db, alice, () => db.query('select set_transaction_tags($1,$2)', [child, [tag]]));
     assert.deepEqual(await snapshot(db), stale);
 
+    await db.exec('reset request.jwt.claim.sub');
     await db.exec(await readFile(new URL(revisionMigration, dir), 'utf8'));
     await asUser(db, bob, async () => {
       await assert.rejects(save(db, stale, []), /split changed while you were editing/i);
       assert.deepEqual(await rows(db, 'select tag_id from public.transaction_tags where transaction_id = $1', [child]), [{ tag_id: tag }]);
       await save(db, await snapshot(db), []);
     });
+    await finishUpgrade();
     assert.deepEqual(await children(db), []);
   }, { deferRevisionMigration: true });
 });

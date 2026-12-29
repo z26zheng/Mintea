@@ -169,6 +169,66 @@ class StoreSubmissionTest(unittest.TestCase):
             self.verify("ios", artifact, digest=initial_digest[:-1])
         self.assertEqual(self.calls, [])
 
+    def test_held_submission_rejects_enabled_native_features_before_running_checks(self):
+        for platform in ENTRIES:
+            for extra, env, message in (
+                ({"nativePushProjectId": PROJECT}, {}, "native push off"),
+                ({}, {"EXPO_PUBLIC_MINTEA_NATIVE_PUSH": "true"}, "native push off"),
+                ({"nativePushProjectId": PROJECT}, {"EXPO_PUBLIC_MINTEA_NATIVE_PUSH": "true"}, "native push off"),
+                ({"nativeSimplefin": True}, {}, "native SimpleFIN off"),
+                ({}, {"MINTEA_NATIVE_SIMPLEFIN": "true"}, "native SimpleFIN off"),
+                ({"nativeSimplefin": True}, {"MINTEA_NATIVE_SIMPLEFIN": "true"}, "native SimpleFIN off"),
+                ({"nativeSimplefin": "false"}, {}, "native SimpleFIN off"),
+                ({}, {"MINTEA_WALLET_PICKER": "1"}, "Wallet transaction picker off"),
+            ):
+                with self.subTest(platform=platform, extra=extra, env=env):
+                    with self.assertRaisesRegex(ValueError, message):
+                        self.verify(platform, self.package(platform, extra=extra), env=env)
+        self.assertEqual(self.calls, [])
+
+    def test_held_submission_passes_off_settings_and_existing_billing_configuration(self):
+        for platform, billing_key in (("ios", "IOS"), ("android", "ANDROID")):
+            with self.subTest(platform=platform):
+                self.calls.clear()
+                env = {
+                    "EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN": "false",
+                    "EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN": "false",
+                    "EXPO_PUBLIC_MINTEA_NATIVE_PUSH": "false",
+                    "MINTEA_NATIVE_SIMPLEFIN": "false",
+                    "MINTEA_WALLET_PICKER": "0",
+                    f"EXPO_PUBLIC_REVENUECAT_{billing_key}_KEY": "appl_fixture" if platform == "ios" else "goog_fixture",
+                    "EXPO_PUBLIC_MINTEA_CONNECT": "true",
+                }
+                self.verify(platform, self.package(platform, extra={
+                    "nativeSignIn": {"androidGoogle": False, "iosGoogleAndApple": False},
+                    "nativeSimplefin": False,
+                }), env=env)
+                command, child, _ = self.calls[0]
+                self.assertEqual(command[1], "scripts/check-store-build.py")
+                self.assertEqual({key: child[key] for key in env}, env)
+
+    def test_held_submission_rejects_native_google_in_the_package_or_verification_settings(self):
+        for platform in ENTRIES:
+            for setting, variable in (
+                ("androidGoogle", "EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN"),
+                ("iosGoogleAndApple", "EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN"),
+            ):
+                enabled = {"nativeSignIn": {setting: True}}
+                for extra, env in (
+                    (enabled, {}),
+                    (enabled, {variable: "false"}),
+                    (enabled, {variable: "true"}),
+                    ({}, {variable: "true"}),
+                    ({}, {variable: "False"}),
+                    ({"nativeSignIn": {setting: "false"}}, {}),
+                    ({"nativeSignIn": {setting: 0}}, {}),
+                    ({"nativeSignIn": None}, {}),
+                ):
+                    with self.subTest(platform=platform, setting=setting, extra=extra, env=env):
+                        with self.assertRaisesRegex(ValueError, "requires Google sign-in off"):
+                            self.verify(platform, self.package(platform, extra=extra), env=env)
+        self.assertEqual(self.calls, [])
+
     def test_exact_project_and_file_for_both_platforms(self):
         for platform in ENTRIES:
             with self.subTest(platform=platform):
@@ -214,7 +274,7 @@ assert.equal(JSON.parse(readFileSync('apps/mintea/app.json', 'utf8')).expo.versi
 """, encoding="utf-8")
         (self.backend / "scripts/verify-production-readiness.mjs").write_text(f"""
 import assert from 'node:assert/strict';
-export async function ready(env, request, callbacks) {{
+export async function readyForDistribution(env, request, callbacks) {{
   assert.equal(env.GITHUB_SHA, '{REVISION}');
   assert.deepEqual(callbacks, {{ plaidAndroidPackage: 'com.mintea.mobilefixture' }});
   assert.equal(request, undefined);
@@ -225,6 +285,13 @@ export async function ready(env, request, callbacks) {{
         digest = self.verify("android", artifact, run=SCRIPT["run_check"],
                              env={"PATH": os.environ["PATH"], "PYTHONDONTWRITEBYTECODE": "1"})
         self.assertEqual(digest, hashlib.sha256(artifact.read_bytes()).hexdigest())
+        # A previously approved checkout with only the old release marker
+        # cannot supply the mandatory current-settings decision.
+        (self.backend / "scripts/verify-production-readiness.mjs").write_text(
+            "export async function ready() { return true; }", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "backend"):
+            self.verify("android", artifact, run=SCRIPT["run_check"],
+                        env={"PATH": os.environ["PATH"], "PYTHONDONTWRITEBYTECODE": "1"})
 
     def test_app_name_and_verified_publisher_are_independent_on_both_platforms(self):
         for platform in ENTRIES:
@@ -441,6 +508,7 @@ import { clientFunctions, connectFunctions, origin, release } from './scripts/ve
 const seen = new Set();
 const probes = [];
 let releaseChecks = 0;
+let distributionChecks = 0;
 globalThis.fetch = async (input, options) => {
   const url = new URL(input);
   assert.equal(url.origin, origin);
@@ -450,6 +518,22 @@ globalThis.fetch = async (input, options) => {
     assert.equal(options.headers.apikey, process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY);
     releaseChecks++;
     return Response.json(expected);
+  }
+  if (options.method === 'GET') {
+    assert.equal(options.credentials, 'omit');
+    assert.deepEqual(options.headers, { apikey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY });
+    if (url.pathname === '/rest/v1/rpc/mintea_distribution_version') {
+      assert.equal(releaseChecks, 2);
+      assert.equal(options.cache, 'no-store');
+      distributionChecks++;
+      return Response.json(process.env.FIXTURE_DRIFT ? null : expected);
+    }
+    if (url.pathname === '/auth/v1/settings') {
+      return Response.json({ disable_signup: !process.env.FIXTURE_SIGNUP_OPEN, mailer_autoconfirm: false,
+        external: { email: true, anonymous_users: false } });
+    }
+    assert.ok(['/rest/v1/rpc/mintea_signup_open', '/rest/v1/rpc/mintea_registration_available'].includes(url.pathname));
+    return Response.json(false);
   }
   const worker = url.pathname.split('/').at(-1);
   if (options.method === 'POST') {
@@ -476,7 +560,9 @@ globalThis.fetch = async (input, options) => {
   return new Response(null, { headers });
 };
 process.on('exit', () => {
-  assert.equal(releaseChecks, process.env.FIXTURE_STATUS === '0' ? 2 : 1);
+  const finalProbe = process.env.FIXTURE_STATUS === '0' || Boolean(process.env.FIXTURE_DRIFT);
+  assert.equal(releaseChecks, finalProbe ? 2 : 1);
+  assert.equal(distributionChecks, finalProbe ? 1 : 0);
   assert.deepEqual(seen, new Set(clientFunctions));
   assert.deepEqual(probes.sort(), [...connectFunctions, 'connect-billing-webhook'].sort());
 });
@@ -489,6 +575,10 @@ process.on('exit', () => {
         callback = IOS_PLAID_EXTRA["plaidIosLink"]
         for scenario, expectations, header, header_worker, stale_worker, expected_status in (
             ("matching callback", IOS_PLAID_EXTRA, callback, "plaid-link-token", "", 0),
+            ("signup open", IOS_PLAID_EXTRA, callback, "plaid-link-token", "", 1),
+            ("iOS setting changed", IOS_PLAID_EXTRA, callback, "plaid-link-token", "", 1),
+            ("Android setting changed", {"plaidAndroidPackage": ANDROID_PLAID_PACKAGE},
+             ANDROID_PLAID_PACKAGE, "plaid-link-token", "", 1),
             ("different origin", IOS_PLAID_EXTRA, "https://other.example.com/link/ios", "plaid-link-token", "", 1),
             ("different URL", IOS_PLAID_EXTRA, callback + "/", "plaid-link-token", "", 1),
             ("disabled callback", IOS_PLAID_EXTRA, "disabled", "plaid-link-token", "", 1),
@@ -515,6 +605,8 @@ process.on('exit', () => {
                     ["node", "--input-type=module", "-e", fixture + SCRIPT["BACKEND_PROBE"], REVISION, *args],
                     cwd=ROOT, env={
                         **env, "FIXTURE_PLAID_WORKER": header_worker, "FIXTURE_PLAID_HEADER": header,
+                        "FIXTURE_SIGNUP_OPEN": "1" if scenario == "signup open" else "",
+                        "FIXTURE_DRIFT": "1" if scenario.endswith("setting changed") else "",
                         "FIXTURE_PLAID_HEADER_NAME": header_name,
                         "FIXTURE_STALE_WORKER": stale_worker, "FIXTURE_STATUS": str(expected_status),
                     }, capture_output=True, text=True, timeout=10,

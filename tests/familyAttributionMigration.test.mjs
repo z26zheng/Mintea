@@ -35,7 +35,12 @@ async function fixture(run) {
       create function auth.uid() returns uuid language sql stable as
       $$ select (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub')::uuid $$;
     `);
-    for (const file of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) {
+    // Rejoin, new sharing and moves between Families are historical events.
+    // Complete the upgrade before checking their effects on current readers.
+    const files = (await readdir(migrations)).filter(name => name.endsWith('.sql')).sort();
+    const cutoff = files.indexOf('20261228085600_hold_new_family_access.sql');
+    assert.ok(cutoff > 0);
+    for (const file of files.slice(0, cutoff)) {
       let sql = await readFile(new URL(file, migrations), 'utf8');
       if (file === '20260727000100_initial_schema.sql') {
         sql = sql.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
@@ -46,6 +51,7 @@ async function fixture(run) {
     await db.exec('alter table auth.users disable trigger on_auth_user_created');
     await db.query("insert into auth.users (id,email) values ($1,'homeowner@example.test'),($2,'partner@example.test'),($3,'other@example.test')",
       [owner, partner, outsider]);
+    await db.exec('alter table auth.users enable trigger on_auth_user_created');
     await db.query("insert into households (id,name) values ($1,'Test Family'),($2,'Separate Family')", [home, otherHome]);
     await db.query("insert into profiles (id,household_id,display_name) values ($1,$4,'Alex'),($2,$4,'Morgan'),($3,$5,'Sam')",
       [owner, partner, outsider, home, otherHome]);
@@ -67,7 +73,12 @@ async function fixture(run) {
         ($5,$8,$11,'2026-12-10',-700,'Other household purchase',null),
         ($6,$7,$9,'2026-12-10',-102,'Shared card',null)
     `, [purchase, firstPart, secondPart, privatePurchase, foreignPurchase, movable, home, otherHome, shared, privateAccount, otherAccount]);
-    await run(db);
+    let upgraded = false;
+    await run(db, async () => {
+      for (const file of files.slice(cutoff)) await db.exec(await readFile(new URL(file, migrations), 'utf8'));
+      upgraded = true;
+    });
+    assert.ok(upgraded, 'Every attribution case must reach the held release');
   } finally {
     await db.close();
   }
@@ -90,7 +101,8 @@ const forMember = (db, member, children) => rows(db, `
   order by entry.id
 `, [member, children]);
 
-test('Family attribution is explicit, belongs to the root, and leaves the ledger, ownership, and split totals intact', () => fixture(async (db) => {
+test('Family attribution is explicit, belongs to the root, and leaves the ledger, ownership, and split totals intact', () => fixture(async (db, upgrade) => {
+  await upgrade();
   const before = await ledger(db);
   await asUser(db, partner, async () => {
     const initial = await context(db, purchase);
@@ -130,7 +142,7 @@ test('Family attribution is explicit, belongs to the root, and leaves the ledger
   assert.equal((await rows(db, 'select owner_user_id from accounts where id = $1', [shared]))[0].owner_user_id, owner);
 }));
 
-test('private, moved, hidden and removed activity cannot disclose or revive a prior scope', () => fixture(async (db) => {
+test('private, moved, hidden and removed activity cannot disclose or revive a prior scope', () => fixture(async (db, upgrade) => {
   await asUser(db, owner, async () => {
     const visible = await context(db, purchase);
     assert.equal(await context(db, privatePurchase), undefined);
@@ -199,6 +211,7 @@ test('private, moved, hidden and removed activity cannot disclose or revive a pr
   await asUser(db, owner, () => save(db, beforeHouseholdMove, owner));
   await db.query('update accounts set household_id = $2, owner_user_id = $3 where id = $1', [shared, otherHome, outsider]);
   await db.query('update transactions set household_id = $2 where account_id = $1', [shared, otherHome]);
+  await upgrade();
   await asUser(db, outsider, async () => {
     const moved = await context(db, purchase);
     assert.equal(moved.member_user_id, null);
@@ -208,7 +221,7 @@ test('private, moved, hidden and removed activity cannot disclose or revive a pr
   assert.equal(await asUser(db, owner, () => context(db, purchase)), undefined);
 }));
 
-test('the current family roster, revisions, role, and MFA gate every edit', () => fixture(async (db) => {
+test('the current family roster, revisions, role, and MFA gate every edit', () => fixture(async (db, upgrade) => {
   const review = await asUser(db, owner, () => context(db, purchase));
   await db.query("update transactions set notes = 'Concurrent memo' where id = $1", [purchase]);
   await assert.rejects(asUser(db, owner, () => save(db, review, partner)), /transaction or account changed/);
@@ -221,6 +234,7 @@ test('the current family roster, revisions, role, and MFA gate every edit', () =
   assert.equal((await asUser(db, owner, () => context(db, purchase))).member_user_id, null);
 
   await db.query("insert into household_members (household_id,user_id,role) values ($1,$2,'member')", [home, partner]);
+  await upgrade();
   await assert.rejects(asUser(db, owner, () => save(db, beforeDeparture, partner)), /membership changed/);
   const partnerReview = await asUser(db, partner, () => context(db, purchase));
   await db.query("update household_members set role = 'viewer' where user_id = $1 and household_id = $2", [partner, home]);
@@ -276,7 +290,8 @@ const myReviews = (db) => rows(db, `
   order by entry.id
 `);
 
-test('Family review assignment filters by reader and inherits only the original split review', () => fixture(async (db) => {
+test('Family review assignment filters by reader and inherits only the original split review', () => fixture(async (db, upgrade) => {
+  await upgrade();
   await db.query('update transactions set needs_review = false where parent_id = $1', [purchase]);
   const ledgerExceptReviewRevision = async () => (await ledger(db)).map(({ entry }) =>
     entry.id === purchase ? { ...entry, updated_at: null } : entry);
@@ -319,7 +334,7 @@ test('Family review assignment filters by reader and inherits only the original 
   assert.deepEqual(await ledgerExceptReviewRevision(), before);
 }));
 
-test('Family review assignment expires when the review closes or the transaction leaves Family visibility', () => fixture(async (db) => {
+test('Family review assignment expires when the review closes or the transaction leaves Family visibility', () => fixture(async (db, upgrade) => {
   const assign = () => asUser(db, owner, async () => assignReview(db, await reviewContext(db, movable), partner));
   const assignmentRows = () => rows(db, 'select transaction_id from family_transaction_review_assignments');
   await assign();
@@ -338,13 +353,14 @@ test('Family review assignment expires when the review closes or the transaction
   assert.deepEqual(await assignmentRows(), []);
   assert.deepEqual(await asUser(db, partner, () => myReviews(db)), []);
   await asUser(db, owner, () => db.query("update accounts set visibility = 'family' where id = $1", [shared]));
+  await upgrade();
   assert.equal(await asUser(db, partner, async () => (await reviewContext(db, movable)).reviewer_user_id), null);
   await assign();
   await asUser(db, owner, () => db.query('select soft_delete_transaction($1)', [movable]));
   assert.deepEqual(await assignmentRows(), []);
 }));
 
-test('Family review assignment checks revisions, role changes, rejoin, and MFA', () => fixture(async (db) => {
+test('Family review assignment checks revisions, role changes, rejoin, and MFA', () => fixture(async (db, upgrade) => {
   const stale = await asUser(db, owner, () => reviewContext(db, purchase));
   await db.query("update transactions set notes = 'changed' where id = $1", [purchase]);
   await assert.rejects(asUser(db, owner, () => assignReview(db, stale, partner)), /transaction changed/);
@@ -370,6 +386,7 @@ test('Family review assignment checks revisions, role changes, rejoin, and MFA',
   await db.query('delete from household_members where household_id = $1 and user_id = $2', [home, partner]);
   assert.deepEqual(await rows(db, 'select * from family_transaction_review_assignments'), []);
   await db.query("insert into household_members (household_id,user_id,role) values ($1,$2,'member')", [home, partner]);
+  await upgrade();
   await assert.rejects(asUser(db, owner, () => assignReview(db, beforeLeave, partner)), /membership changed/);
 
   const verified = await asUser(db, owner, () => reviewContext(db, purchase));

@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 import {
+  approvedDeliverySender,
   EmailDeliveryError,
   getEmailProviderStatus,
   notificationDeliveryReference,
@@ -18,6 +19,20 @@ import {
 import { emailOrigin } from '../supabase/functions/_shared/emailOrigin.ts';
 import { configuredMinteaOrigin, publishedMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 import { authEmailTemplatePatch } from '../scripts/sync-auth-email-templates.mjs';
+
+test('deployed notices require the same exact public sender and reply address, independently of delivery flags', () => {
+  const approved = { from: 'Mintea <support@mintea-ai.app>', replyTo: 'support@mintea-ai.app' };
+  const published = '20261229000500@' + 'a'.repeat(40);
+  assert.equal(approvedDeliverySender(approved, published), true);
+  for (const changed of [
+    { from: 'Other <support@mintea-ai.app>' }, { from: 'Mintea <fixture@mintea-ai.app>' },
+    { from: 'Mintea <support@notify.mintea-ai.app>' }, { replyTo: 'support@notify.mintea-ai.app' },
+    { replyTo: 'other@mintea-ai.app' }, { replyTo: '' }, { replyTo: undefined },
+  ]) {
+    assert.equal(approvedDeliverySender({ ...approved, ...changed }, published), false);
+  }
+  assert.equal(approvedDeliverySender({ from: 'Mintea <fixture@example.test>' }, 'local'), true);
+});
 
 test('brandedEmail escapes user-controlled content and includes a text fallback', () => {
   const result = brandedEmail({
@@ -297,6 +312,10 @@ test('Auth confirmation and recovery use readable branded actions and explain wh
   }
   assert.match(patch.mailer_templates_confirmation_content, /device you want to use.*Resend confirmation/);
   assert.match(patch.mailer_templates_invite_content, /Set a Mintea password.*this email address.*Forgot your password\?/);
+  assert.equal(patch.mailer_subjects_recovery, 'Set or reset your Mintea password');
+  assert.match(patch.mailer_templates_recovery_content, /Set your first Mintea password or replace your current one/);
+  assert.match(patch.mailer_templates_recovery_content, /your Google password stays the same/);
+  assert.match(patch.mailer_templates_recovery_content, />Choose a password<\/a>/);
   assert.match(patch.mailer_templates_recovery_content, /If you requested the reset in Settings, stay signed in until you finish\./);
 
   const selfHosted = await authEmailTemplatePatch('https://budget.example.com');

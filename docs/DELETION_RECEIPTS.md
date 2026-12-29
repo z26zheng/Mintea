@@ -20,7 +20,7 @@ Existing Plaid and Storage cleanup must succeed before the database sets `databa
 
 After a request ends, its private receipt retains only a SHA-256 digest, expiration and whether it was confirmed. The anonymous PostgREST function looks up only by token, accepts it in a POST body, and returns a boolean with `Cache-Control: no-store`. Keep request body logging disabled for the status and deletion endpoints.
 
-Confirmed receipts expire seven days after identity removal. Digests retired after eviction, incomplete removal or an ambiguous older binding stay unavailable for seven days. Retired digests return the same result as unconfirmed receipts and cannot be bound to another request during that time. Each receipt-aware, authorized prepare prunes up to 200 expired digests. If deletion traffic is sparse, expired rows can remain in the private table until another authorized prepare or a maintenance cleanup. The expiry check applies even before physical cleanup. People receive the outcome in the app when they ask to check the receipt.
+Confirmed receipts expire seven days after identity removal. Digests retired after eviction, incomplete removal or an ambiguous older binding stay unavailable for seven days. Retired digests return the same result as unconfirmed receipts and cannot be bound to another request during that time. Each receipt-aware, authorized prepare prunes up to 200 expired digests. If deletion traffic is sparse, expired rows can remain in the private table until another authorized prepare or a [reviewed maintenance cleanup](ACCOUNT_ELIGIBILITY.md#quiet-periods-and-restored-records). The expiry check applies even before physical cleanup. People receive the outcome in the app when they ask to check the receipt.
 
 ## Local verification
 

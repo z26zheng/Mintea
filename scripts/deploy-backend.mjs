@@ -16,7 +16,7 @@ import { connectBillingGuard } from './release/connect-billing.mjs';
 import { creditConsentGuard } from './release/credit-consent.mjs';
 import { accessNoticeGuard } from './release/access-notices.mjs';
 import { familyRoleGuard } from './release/family-role.mjs';
-import { familyVisibilityGuard } from './release/family-visibility.mjs';
+import { familyLaunchGuard, familyVisibilityGuard } from './release/family-visibility.mjs';
 import { bindingRelease, deletionReceiptGuard } from './release/deletion-receipts.mjs';
 import { manualCaptureSkipApplied, manualRuleGuard, manualRulesApplied, withManualRules } from './release/manual-account-rules.mjs';
 import { migrationDigest } from './release/migration-digest.mjs';
@@ -24,12 +24,14 @@ import { checkMigrationHistory, pushMigrations } from './release/migration-histo
 import { plaidExchangeGuard, plaidPilotGuard } from './release/plaid-exchange.mjs';
 import { monthlyConsentRelease, plaidCutoverRelease } from './release/privacy-guards.mjs';
 import { capacityRelease, notificationEmailGuard } from './release/notification-email.mjs';
-import { receiptBudgetGuard } from './release/receipt-budget.mjs';
+import { receiptBudgetGuard, receiptPrivacyGuard } from './release/receipt-budget.mjs';
+import { distributionGuardSql, launchCutoverWorkers, launchHoldSql } from './release/launch-scope.mjs';
 import { registrationBudgetGuard } from './release/registration-budget.mjs';
 import { serviceConsentGuard } from './release/service-consent.mjs';
 import { subscriptionRateReviewGuard } from './release/subscription-rate-review.mjs';
 import { transactionMoveGuard } from './release/transaction-move.mjs';
-import { checkWorkers, clientFunctions, legacyFunctions, release, releaseRevision, waitForRelease } from './verify-production-readiness.mjs';
+import { checkProductionClientTarget } from './public-client.cjs';
+import { checkWorkers, clientFunctions, legacyFunctions, publicSignupHeld, release, releaseRevision, upstreamSignupHeld, waitForRelease } from './verify-production-readiness.mjs';
 
 // The maximum documented hosted worker lifetime is 400 seconds. Start the
 // drain clock after the last endpoint has switched, then confirm it again.
@@ -172,36 +174,40 @@ export function readUpgradeState(run) {
   return state;
 }
 
+// Shared with the disposable release rehearsal. Only the caller can upload.
+export function prepareWorkerProject(dir, version, pauseNames) {
+  // Retain all JWT validation settings. Never copy a developer environment
+  // or local access tokens into the disposable project.
+  const base = join(dir, 'supabase');
+  mkdirSync(base);
+  copyFileSync('supabase/config.toml', join(base, 'config.toml'));
+  cpSync('supabase/templates', join(base, 'templates'), { recursive: true });
+  if (version) {
+    const functions = join(base, 'functions');
+    cpSync('supabase/functions', functions, {
+      recursive: true,
+      filter: (path) => {
+        const entry = lstatSync(path);
+        const name = basename(path);
+        return entry.isDirectory() ? !name.startsWith('.') && !name.endsWith('node_modules')
+          : entry.isFile() && /\.(?:ts|mjs)$|^deno\.(?:jsonc?|lock)$/.test(name);
+      },
+    });
+    writeFileSync(join(functions, '_shared', 'release.ts'), `export const workerRelease = ${JSON.stringify(version)};\n`);
+    return;
+  }
+  for (const name of pauseNames) {
+    const entry = join(base, 'functions', name);
+    mkdirSync(entry, { recursive: true });
+    copyFileSync('scripts/release/maintenance.ts', join(entry, 'index.ts'));
+  }
+}
+
 function deployWorkers(run, deploy, version, pauseNames) {
   const dir = mkdtempSync(join(tmpdir(), 'mintea-upgrade-'));
   try {
-    // Retain all JWT validation settings. Never copy a developer environment
-    // or local access tokens into the disposable project.
-    const base = join(dir, 'supabase');
-    mkdirSync(base);
-    copyFileSync('supabase/config.toml', join(base, 'config.toml'));
-    cpSync('supabase/templates', join(base, 'templates'), { recursive: true });
-    if (version) {
-      const functions = join(base, 'functions');
-      cpSync('supabase/functions', functions, {
-        recursive: true,
-        filter: (path) => {
-          const entry = lstatSync(path);
-          const name = basename(path);
-          return entry.isDirectory() ? !name.startsWith('.') && !name.endsWith('node_modules')
-            : entry.isFile() && /\.(?:ts|mjs)$|^deno\.(?:jsonc?|lock)$/.test(name);
-        },
-      });
-      writeFileSync(join(functions, '_shared', 'release.ts'), `export const workerRelease = ${JSON.stringify(version)};\n`);
-      run([...deploy, '--workdir', dir]);
-      return;
-    }
-    for (const name of pauseNames) {
-      const entry = join(base, 'functions', name);
-      mkdirSync(entry, { recursive: true });
-      copyFileSync('scripts/release/maintenance.ts', join(entry, 'index.ts'));
-    }
-    run([...deploy, '--workdir', dir, ...pauseNames]);
+    prepareWorkerProject(dir, version, pauseNames);
+    run([...deploy, '--workdir', dir, ...(version ? [] : pauseNames)]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -252,7 +258,7 @@ export function confirmRevision(run, env) {
   const revision = releaseRevision(env);
   const rows = linkedQueryRows(run, `
     update mintea_deploy.backend set revision = '${revision}'
-    where singleton and contract = '${release}' returning revision
+    where singleton and contract = '${release}' and (${launchHoldSql}) returning revision
   `);
   if (rows.length !== 1 || rows[0]?.revision !== revision) {
     throw new DeploymentError('The verified revision could not be recorded for this schema.');
@@ -460,13 +466,14 @@ const deletionRecoveryMigration = '20261226231500_fence_interrupted_native_accou
 export const releasedSchemaSql = `
   select public.mintea_release_version() as contract,
     to_regprocedure('public.mintea_hold_upgrade_writes()') is null as released,
+    (${distributionGuardSql}) as distribution_guard,
     (${registrationBudgetGuard(migrationDigest)}) as registration_budget_guard,
-    (${receiptBudgetGuard(migrationDigest)}) as receipt_budget_guard,
+    ((${receiptBudgetGuard(migrationDigest)}) and (${receiptPrivacyGuard(migrationDigest)})) as receipt_budget_guard,
     (${connectBalanceGuard(migrationDigest)}) as connect_balance_guard,
     (${notificationEmailGuard(migrationDigest)}) as notification_email_guard,
     (${accessNoticeGuard(migrationDigest)}) as access_notice_guard,
     (${familyRoleGuard(migrationDigest)}) as family_role_guard,
-    (${familyVisibilityGuard(migrationDigest)}) as family_visibility_guard,
+    ((${familyVisibilityGuard(migrationDigest)}) and (${familyLaunchGuard(migrationDigest)})) as family_visibility_guard,
     (${deletionReceiptGuard(migrationDigest)}) as deletion_receipt_guard,
     (${connectBillingGuard(migrationDigest)}) as connect_billing_guard,
     exists (
@@ -1990,10 +1997,23 @@ export function checkBackendTarget(run, log) {
   return { ...state, plan, needsHold, published };
 }
 
-export async function deployBackend({ run = cli, check = checkRegions, wait = delay, checkMain = checkCurrentMain, env = process.env } = {}) {
+export async function deployBackend({ run = cli, check = checkRegions, wait = delay, checkMain = checkCurrentMain, request = fetch, env = process.env } = {}) {
   const revision = releaseRevision(env);
   // GitHub carries workflow inputs forward when rerunning the same dispatch.
   const recoveryRevision = (env.GITHUB_RUN_ATTEMPT ?? '1') === '1' ? env.MINTEA_RECOVERY_REVISION : undefined;
+  const deferredRevision = env.MINTEA_BACKUP_DEFERRED_REVISION;
+  if (deferredRevision) {
+    if (env.MINTEA_RECOVERY_REVISION) {
+      throw new DeploymentError('Select only one recovery decision for this upgrade.');
+    }
+    if (env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_RUN_ATTEMPT !== '1' ||
+        env.GITHUB_REF_PROTECTED !== 'true' || env.GITHUB_REF_TYPE !== 'branch' || env.GITHUB_REF !== 'refs/heads/main' ||
+        !env.GITHUB_REPOSITORY_OWNER || env.GITHUB_ACTOR !== env.GITHUB_REPOSITORY_OWNER ||
+        env.GITHUB_TRIGGERING_ACTOR !== env.GITHUB_REPOSITORY_OWNER ||
+        !/^[0-9a-f]{40}$/.test(revision) || env.GITHUB_SHA !== revision || deferredRevision !== revision) {
+      throw new DeploymentError('Deferring a backup requires a fresh owner dispatch for the exact protected main revision.');
+    }
+  }
   if (recoveryRevision && recoveryRevision !== revision) {
     throw new DeploymentError('The recovery check must refer to this exact main revision.');
   }
@@ -2003,11 +2023,29 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   // A migration creates the deployment table before worker verification.
   // Only a recorded publication permits an unattended rollout on populated data.
   const drainLegacy = state.populated && !state.published;
-  if (drainLegacy && recoveryRevision !== revision) {
+  if (deferredRevision && !drainLegacy) {
+    throw new DeploymentError('Backup deferral is limited to an unpublished populated database.');
+  }
+  if (drainLegacy && recoveryRevision !== revision && !deferredRevision) {
     const title = state.needsHold ? 'Initial upgrade deferred' : 'Unpublished deployment deferred';
-    console.log(`::notice title=${title}::Preflight passed. Verify recovery and start a new owner dispatch for the current main revision. This run completed read-only checks.`);
+    console.log(`::notice title=${title}::Preflight passed. Review recovery and start a new owner dispatch for the current main revision. This run completed read-only checks.`);
     return false;
   }
+  if (deferredRevision) {
+    console.log('::warning title=Backup deferred by owner::No verified recovery point was asserted. Data loss may be irreversible.');
+  }
+  // Never send the deployment token to Auth. Validate the public client
+  // target before reading any settings, including on an initial upgrade.
+  const requireSignupHold = async (checkHold) => {
+    try {
+      checkProductionClientTarget(env);
+      if (await checkHold(request, env.EXPO_PUBLIC_SUPABASE_ANON_KEY)) return;
+    } catch {
+      // A failed request is inconclusive. Do not surface raw errors.
+    }
+    throw new DeploymentError('Could not verify the signup pause and existing email access. Check the public client settings and Auth configuration.');
+  };
+  await requireSignupHold(upstreamSignupHeld);
   // Invalidate the public deployment before maintenance. Retrying an
   // interrupted drain pauses the same workers for a full lifetime again.
   if (state.upgraded) {
@@ -2036,6 +2074,7 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
     ...(propertyEstimates ? ['property-value'] : []),
     ...(mailCapacity ? ['notification-dispatch'] : []),
     ...(pendingReceipts ? ['delete-account'] : []),
+    ...launchCutoverWorkers(state),
   ])];
   if (pausedWorkers.length > 0) {
     await checkMain();
@@ -2047,6 +2086,7 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
     console.log('Waiting for old Edge requests to finish.');
     await wait(drainMs);
     if (!await paused()) throw new DeploymentError('A legacy Edge handler changed during the drain. This attempt did not apply any migrations.');
+    await requireSignupHold(upstreamSignupHeld);
   }
   // Recheck the plan after the drain and before installing the write hold.
   const current = checkMigrationHistory(run);
@@ -2069,6 +2109,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   if (schema.length !== 1 || schema[0]?.contract !== release || schema[0]?.released !== true
       || schema[0]?.bill_guard !== true || schema[0]?.deletion_guard !== true || schema[0]?.capture_guard !== true) {
     throw new DeploymentError('The expected Mintea schema was not released. Keep the current workers in place.');
+  }
+  if (schema[0].distribution_guard !== true) {
+    throw new DeploymentError('Could not verify the distribution check. Keep the current workers in place.');
   }
   if (schema[0].registration_budget_guard !== true) {
     throw new DeploymentError('Could not verify the registration allowance and status permissions. Keep the current workers in place.');
@@ -2187,9 +2230,17 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   if (schema[0].receipt_upload_guard !== true) {
     throw new DeploymentError('Could not verify the receipt upload reservation and retirement. Keep the current workers in place.');
   }
+  // Check after the structural guards and again in the publication write
+  // in case settings change while regions converge.
+  const launch = linkedQueryRows(run, launchHoldSql);
+  if (launch.length !== 1 || launch[0].held !== true) {
+    throw new DeploymentError('Could not confirm the launch holds. Keep the current workers in place.');
+  }
+  await requireSignupHold(publicSignupHeld);
   await checkMain();
   deployWorkers(run, deploy, expected);
   await waitForRelease(() => check(clientFunctions, expected), 9, wait);
+  await requireSignupHold(publicSignupHeld);
   await checkMain();
   confirmRevision(run, env);
   console.log('Verified the deployed Mintea client endpoints.');

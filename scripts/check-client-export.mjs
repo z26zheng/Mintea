@@ -9,6 +9,10 @@ import { assertPublicClient, checkProductionClientTarget, checkReleaseIdentity, 
 import { createRequire } from 'node:module';
 import { landingImagePins, maximumLandingImageBytes } from './landing-webp.mjs';
 import { authActionFile, authActionHtml, authActionPath, authActionUrl } from './auth-email-action.mjs';
+import { optionalEmailWithdrawalHtml } from './optional-email-withdrawal-page.mjs';
+import { emailWithdrawalPageFile, emailWithdrawalPagePath } from '../supabase/functions/_shared/withdrawalPaths.mjs';
+import { publicSupportEmail as withdrawalSupport } from '../supabase/functions/_shared/publicSender.mjs';
+import project from './production-supabase.json' with { type: 'json' };
 import { checkIosAssociation } from './plaid-ios-association.mjs';
 import { configuredPlaidIosLink, PLAID_IOS_CALLBACK_PATH } from './plaid-ios-link.cjs';
 import appConfig from '../apps/mintea/app.json' with { type: 'json' };
@@ -48,6 +52,9 @@ const deletionReviewPath = '/security/delete-account';
 const connectReturnPath = '/settings';
 const connectReturn = connectReturnPath + '?section=profile&task=household-plan';
 const officialStoreOrigin = releaseIdentity.origin;
+// The promotion job has no copy of the Vercel environment. Verify the
+// standalone document independently against the approved public destination.
+const withdrawalProject = `https://${project.projectRef}.supabase.co`;
 // Probe the client destination and both shapes of a provider return.
 // All parameters are constants without a real session or verifier. Never
 // execute the resulting page or send a request to an identity provider.
@@ -160,11 +167,28 @@ function checkProductionWebsite(env, runner) {
   })) {
     throw new Error('The canonical Mintea site requires a valid public publisher name and support email. Set EXPO_PUBLIC_MINTEA_PUBLISHER_NAME and EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL.');
   }
-  return checkReleaseIdentity(env);
+  const identity = checkReleaseIdentity(env);
+  requireHeldWebSignIn(env);
+  return identity;
+}
+
+// This release has no approved public Google support identity or audience.
+// A failed check never edits hosted providers or disables existing sign-ins.
+function requireHeldWebSignIn(env) {
+  if (env.EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN !== 'false') {
+    throw new Error('Verify recovery for existing Google accounts before setting EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN to false for this release.');
+  }
+}
+
+function checkHeldWebEntry(entries) {
+  if (!hasWebValue(entries, 'mintea-email-only-v1') || hasWebValue(entries, 'mintea-web-google-v1')) {
+    throw new Error('The active web client must have email-only sign-in for this release. Rebuild and verify returning access.');
+  }
 }
 
 function productionWebConfig(env, storeWeb) {
   const store = storeWeb ? checkReleaseIdentity(env) : null;
+  if (store) requireHeldWebSignIn(env);
   const webOrigin = env.EXPO_PUBLIC_MINTEA_WEB_ORIGIN;
   if (webOrigin && !httpsSiteOrigin(webOrigin)) {
     throw new Error('Set EXPO_PUBLIC_MINTEA_WEB_ORIGIN to an HTTPS DNS origin without a port, path, query or fragment for production web.');
@@ -474,7 +498,13 @@ function checkSiteMode(entries, expectPublisher) {
 }
 
 function checkWebPages(directory, env, files, styles, entries, { origin, contact }) {
-  if (origin === officialStoreOrigin) checkSiteMode(entries, Boolean(contact));
+  if (origin === officialStoreOrigin) {
+    checkSiteMode(entries, Boolean(contact));
+    if (contact && httpsSiteOrigin(env.EXPO_PUBLIC_SUPABASE_URL) === withdrawalProject) {
+      requireHeldWebSignIn(env);
+      checkHeldWebEntry(entries);
+    }
+  }
   if (contact && (!hasWebValue(entries, env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME) ||
       !hasWebValue(entries, env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL))) {
     throw new Error('The running web app is missing the configured publisher or support email. Rebuild the client.');
@@ -817,6 +847,12 @@ export function checkDemoWebExport(directory, config = JSON.parse(readFileSync(n
       readFileSync(join(directory, authActionFile), 'utf8') !== authActionHtml({ preview: true })) {
     throw new Error('The demo must serve an inert confirmation page.');
   }
+  const withdrawal = config.rewrites?.find(({ source, has, missing }) =>
+    !has && !missing && new RegExp('^(?:' + source + ')$').test(emailWithdrawalPagePath));
+  if (withdrawal?.destination !== '/' + emailWithdrawalPageFile ||
+      readFileSync(join(directory, emailWithdrawalPageFile), 'utf8') !== optionalEmailWithdrawalHtml()) {
+    throw new Error('The demo must serve an inert email withdrawal page.');
+  }
   const pages = [
     { path: '/preview', file: 'index.html' },
     ...publishedRevisionPages.filter(({ route }) => route),
@@ -876,6 +912,13 @@ export function checkBuiltWebRevision(directory, env) {
     [path, builtLandingImageIntegrity(directory, path, integrity)]);
   const confirmation = readFileSync(join(directory, authActionFile), { encoding: 'utf8', flag: constants.O_RDONLY | constants.O_NOFOLLOW });
   if (confirmation !== authActionHtml()) throw new Error('Rebuild the protected email confirmation page before publishing.');
+  const withdrawal = readFileSync(join(directory, emailWithdrawalPageFile), { encoding: 'utf8', flag: constants.O_RDONLY | constants.O_NOFOLLOW });
+  const projectUrl = httpsSiteOrigin(env.EXPO_PUBLIC_SUPABASE_URL ?? withdrawalProject);
+  const supportEmail = env.EXPO_PUBLIC_MINTEA_SITE_URL || env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL
+    ? productionWebConfig(env, false).contact?.email : withdrawalSupport;
+  if (!projectUrl || withdrawal !== optionalEmailWithdrawalHtml({ projectUrl, supportEmail })) {
+    throw new Error('Rebuild the protected email withdrawal page with the correct destination and support contact.');
+  }
   return { revision, pages, stylesheets, publicPages, landingImages };
 }
 
@@ -948,19 +991,29 @@ export async function checkPublishedWebRevision(revision, request = fetch, { man
       ...landingImages.map((entry) => checkPublishedAsset(entry, request, signal)),
     ]);
   }));
-  await checkPublishedAuthAction(request, signal);
+  await checkPublishedEmailPages(request, signal, withdrawalSupport);
 }
 
 // The isolated document cannot use the Expo entry or inject analytics. The
 // exact HTML includes the inline code and its matching script/style CSP pins.
 export async function checkPublishedAuthAction(request = fetch, signal = AbortSignal.timeout(10_000)) {
-  const { html, headers } = await readPublishedPage(new URL(authActionUrl), authActionPath, request, signal);
+  await checkProtectedEmailPage(authActionUrl, authActionPath, 'confirmation', authActionHtml(), request, signal);
+}
+
+async function checkPublishedEmailPages(request, signal, supportEmail) {
+  await checkPublishedAuthAction(request, signal);
+  await checkProtectedEmailPage(canonicalMinteaOrigin + emailWithdrawalPagePath, emailWithdrawalPagePath,
+    'withdrawal', optionalEmailWithdrawalHtml({ projectUrl: withdrawalProject, supportEmail }), request, signal);
+}
+
+async function checkProtectedEmailPage(url, path, operation, expected, request, signal) {
+  const { html, headers } = await readPublishedPage(new URL(url), path, request, signal);
   signal.throwIfAborted();
-  if (html !== authActionHtml() || !privateReturnHeaders(headers) ||
+  if (html !== expected || !privateReturnHeaders(headers) ||
       headers.get('x-content-type-options')?.toLowerCase() !== 'nosniff' ||
       headers.get('x-frame-options')?.toUpperCase() !== 'DENY' ||
       !/^frame-ancestors\s+'none';?$/i.test(headers.get('content-security-policy') ?? '')) {
-    throw new Error('The protected email confirmation page or its privacy headers do not match the approved build.');
+    throw new Error(`The protected email ${operation} page or its privacy headers do not match the approved build.`);
   }
 }
 
@@ -1032,6 +1085,7 @@ function verifyPublishedClient(env, scripts) {
     throw new Error('The published web entry is missing the configured site, publisher or support email.');
   }
   checkSiteMode(scripts, true);
+  checkHeldWebEntry(scripts);
 }
 
 function distinctPublishedAssets(entries, label) {
@@ -1134,8 +1188,10 @@ export async function checkPublishedStorePages(env, request = fetch, { iosBankRe
     if (!entries.some(({ kind, active, url }) => kind === 'script' && active && legacyClientScripts.has(url))) {
       throw new Error(`The published ${page} page does not load the expected public Supabase configuration.`);
     }
+    checkHeldWebEntry(entries.filter(({ kind, active }) => kind === 'script' && active)
+      .map(({ url }) => legacySources.get(url)));
   }
-  if (checkLegacy) await checkPublishedAuthAction(request, signal);
+  if (checkLegacy) await checkPublishedEmailPages(request, signal, config.contact.email);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

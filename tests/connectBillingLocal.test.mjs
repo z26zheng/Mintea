@@ -185,6 +185,8 @@ async function exerciseBilling(store, interactive) {
           };
           const send = (reader, input, status) => post('connect-billing', bearer(reader),
             { householdId, source, ...input }, status);
+          const sendHeld = (reader, input, status) => post('connect-billing-held', bearer(reader),
+            { householdId, source, ...input }, status);
           const webhook = (payload, status, authorization = 'Bearer ' + webhookSecret) =>
             post('connect-billing-webhook', authorization, payload, status);
           const denyLogin = async () => {
@@ -199,17 +201,25 @@ async function exerciseBilling(store, interactive) {
             assert.match(options.headers.get('access-control-allow-methods'), /POST/);
             assert.match(options.headers.get('access-control-allow-headers'), /authorization/);
           };
-          await exercise({ send, webhook, denyLogin });
+          await exercise({ send, sendHeld, webhook, denyLogin });
         });
     }
 
     if (interactive) {
-      await rehearsal(configuration, async ({ send }) => {
+      await rehearsal(configuration, async ({ send, sendHeld }) => {
         const storeActions = [];
         let customer;
+        let held = false;
+        const free = await sendHeld(owner, { action: 'status' });
+        assert.equal(free.available, false);
+        assert.equal(free.prices, undefined);
+        assert.equal(free.subject, undefined);
+        assert.match((await sendHeld(owner, { action: 'checkout', cadence: 'monthly', confirmed: true }, 503)).error, /paused/);
+        assert.equal(await issued(), 0);
+        assert.deepEqual(rc.calls, []);
         await withConnectPlanClient({
           source,
-          send: body => send(owner, body),
+          send: body => (held ? sendHeld : send)(owner, body),
           verify(subject, current) {
             assert.ok(current());
             customer = subject;
@@ -250,7 +260,8 @@ async function exerciseBilling(store, interactive) {
           assert.equal((await setRole(member, 'owner')).role, 'owner');
           assert.equal((await setRole(owner, 'member')).role, 'member');
           data(await service.rpc('qa_connect_store_delay', { p_household_id: householdId }));
-          const pending = await send(owner, { action: 'status' });
+          held = true;
+          const pending = await sendHeld(owner, { action: 'status' });
           assert.equal(pending.status, 'checkout_pending');
           assert.equal(pending.canRestore, true);
           assert.equal(pending.available, false);

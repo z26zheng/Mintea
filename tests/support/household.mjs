@@ -1,3 +1,4 @@
+import { fictionalEnrollment } from '../../scripts/local-ledger-enrollment.mjs';
 import { readdir, readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 
@@ -7,7 +8,7 @@ const [owner, member, outsider, home, otherHome, cash, card, linked, property] =
   Array.from({ length: 9 }, (_, index) => id(index + 1));
 const rows = async (db, sql, params) => (await db.query(sql, params)).rows;
 
-async function scenario(run, { deferFrom } = {}) {
+async function scenario(run, { deferFrom, launchHold = false, storage = false } = {}) {
   const db = new PGlite();
   try {
     await db.exec("create role anon; create role authenticated; create role service_role bypassrls; create schema auth; grant usage on schema auth to anon, authenticated; "
@@ -16,6 +17,13 @@ async function scenario(run, { deferFrom } = {}) {
       + "create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}', "
       + "email_confirmed_at timestamptz default now(), deleted_at timestamptz, banned_until timestamptz); "
       + "create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;");
+    if (storage) await db.exec(`
+      create schema storage;
+      create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
+      create table storage.objects (bucket_id text, name text, primary key(bucket_id, name));
+      alter table storage.buckets enable row level security;
+      alter table storage.objects enable row level security;
+    `);
     const paths = (await readdir(dir)).filter((file) => file.endsWith('.sql')).sort();
     async function install(path) {
       let sql = await readFile(new URL(path, dir), 'utf8');
@@ -25,7 +33,11 @@ async function scenario(run, { deferFrom } = {}) {
       }
       await db.exec(sql);
     }
-    for (const path of paths.filter((path) => !deferFrom || path < deferFrom)) await install(path);
+    // Seed pre-existing families before the launch migration. A launch-hold
+    // test receives the complete, unchanged contract after this history.
+    const initial = paths.filter((path) => !deferFrom || path < deferFrom);
+    const familyHold = '20261228085600';
+    for (const path of initial.filter(path => path < familyHold)) await install(path);
     await db.exec('alter table auth.users disable trigger on_auth_user_created');
     await db.query("insert into auth.users (id, email) values ($1, 'owner@example.test'), ($2, 'member@example.test'), ($3, 'outside@example.test')", [owner, member, outsider]);
     await db.query("insert into households (id,name,timezone) values ($1, 'Family', 'Etc/GMT+12'), ($2, 'Outside', 'UTC')", [home, otherHome]);
@@ -43,11 +55,14 @@ async function scenario(run, { deferFrom } = {}) {
       "insert into account_balances (household_id,account_id,date,balance_cents) values "
       + "($1,$2,'2020-02-29',500),($1,$3,'2020-02-29',-26000)", [home, cash, card],
     );
+    for (const path of initial.filter(path => path >= familyHold)) await install(path);
+    if (!launchHold && !deferFrom) await db.exec(fictionalEnrollment);
     await run(db, async (afterInstall) => {
       if (deferFrom) for (const path of paths.filter((path) => path >= deferFrom)) {
         await install(path);
         await afterInstall?.(path);
       }
+      if (!launchHold && deferFrom) await db.exec(fictionalEnrollment);
     });
   } finally {
     await db.close();

@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { setImmediate as flushReceiptReads } from 'node:timers/promises';
+import * as React from 'react';
+import * as jsxRuntime from 'react/jsx-runtime';
 import ts from 'typescript';
+import { mountDomFixture } from './support/mountDomFixture.mjs';
 import { canConfirmManualAccountBalance, isManualAccountCurrency, manualAccountContribution, manualActivityAccounts, parseManualAccountAmount, manualAccountAmountInput, reviewAccountEdits, reviewManualCardLimit } from '../packages/core/src/domain/manualAccounts.ts';
 
 import { hasCardLimit } from '../packages/core/src/domain/cardUsage.ts';
@@ -14,6 +17,7 @@ import {
 } from '../packages/core/src/domain/connectionHealth.ts';
 import { formatExactMoney, formatMoney } from '../packages/core/src/domain/money.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
+import * as familyLaunchScope from '../apps/mintea/lib/familyLaunchScope.ts';
 import { bankConnectionsHref, createBankConnectionIntent } from '../apps/mintea/lib/bankConnectionNavigation.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as recordingOutcome from '../apps/mintea/lib/recordedActivityOutcome.ts';
@@ -104,6 +108,35 @@ function load(file, modules, environment = {}) {
   return exports;
 }
 
+test('manual removal keeps the retention warning visible with and without a restore period', async (t) => {
+  const { document, root } = mountDomFixture(t);
+  const client = {};
+  const account = { id: 'private', updated_at: 'revision', visibility: 'private' };
+  const { ManualRemovalDialog } = load('components/ManualRemovalDialog.tsx', {
+    react: React, 'react/jsx-runtime': jsxRuntime,
+    'react-native': { Platform: { OS: 'android' }, Text: 'span', View: 'div' },
+    '../lib/auth': { useClient: () => client },
+    './LedgerActionDialog': { LedgerActionDialog: ({ children }) => children },
+    './ui': { Button: ({ label }) => label, ErrorNotice: () => 'Error', Loading: () => 'Loading' },
+    '@mintea/core': { previewManualAccountRemoval: async (_, id) => ({
+      account_updated_at: 'revision', recovery_window_days: id === 'private' ? 30 : null,
+      posted_count: 1, pending_count: 0, balance_point_count: 1,
+    }) },
+  });
+  for (const id of ['private', 'unrecoverable']) {
+    await React.act(async () => root.render(React.createElement(ManualRemovalDialog, {
+      key: id, account: { ...account, id }, accountLabel: 'Travel', busy: false, failure: null,
+    })));
+    const text = document.body.textContent;
+    assert.match(text, /history and import records can remain in Mintea/);
+    if (id === 'private') assert.match(text, /restore this account privately from Accounts for up to 30 days.*after that deadline/);
+    else {
+      assert.match(text, /can’t restore this account/);
+      assert.doesNotMatch(text, /30 days|Recently removed/);
+    }
+  }
+});
+
 function recoveryStorage() {
   const records = new Map();
   return {
@@ -123,7 +156,8 @@ function recoveryStorage() {
 }
 
 function accountEntry(platform, { transferSetup, recordActivity, activityReturn, invalidateQueries, verifyAfterReturn, destinationCurrency,
-  width = 1280, fontScale = 1, storage = recoveryStorage(), capture, previousRoute, fromStatement, verifiedAccountAdded, inlineSetup } = {}) {
+  width = 1280, fontScale = 1, storage = recoveryStorage(), capture, previousRoute, fromStatement, verifiedAccountAdded, inlineSetup,
+  familyScope = { familySharingOpen: true } } = {}) {
   const virtual = (type, props) => ({ type, props });
   const profile = { data: { id: 'viewer', household_id: 'home' }, isSuccess: true, isPaused: false };
   const defaultCurrency = { data: 'USD', isPaused: false };
@@ -281,6 +315,7 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
     },
     '../../lib/accountAccess': { verifiedOutcomeAccount },
     '../../lib/accountCreationRecovery': accountCreationRecovery,
+    '../../lib/familyLaunchScope': familyScope,
     '../../lib/useAccountSaveFocus': { useAccountSaveFocus: () => ({ request: noop }) },
     '../../lib/requestDeadline': { withRequestDeadline },
     '../../lib/sessionStorage': { sessionStorage: storage },
@@ -398,6 +433,20 @@ const createdAccount = {
   id: 'created', name: 'Checking', owner_user_id: 'viewer', household_id: 'home', type: 'depository',
   currency: 'USD', is_manual: true, is_asset: true, visibility: 'private', current_balance_cents: 0,
 };
+
+test('new manual accounts stay Private during the Family release hold', async () => {
+  const entry = accountEntry('web', { familyScope: familyLaunchScope });
+  const form = entry.render();
+  assert.equal(form('Only me'), undefined);
+  assert.equal(form('Family'), undefined);
+  form('Account name').onChangeText('Fictional checking');
+  form('Balance held (USD)').onChangeText('0');
+  entry.render()('Add account').onPress();
+  await entry.settle();
+  assert.equal(entry.rpcWrites.length, 1);
+  assert.equal(entry.rpcWrites[0].visibility, 'private');
+  assert.equal(entry.rpcWrites[0].expectedReaders, undefined);
+});
 
 test('compact first-account setup keeps its defaults visible and follows the expanded keyboard order', () => {
   for (const [platform, width, fontScale] of [['web', 320, 1], ['android', 390, 1.25], ['ios', 1024, 1.6]]) {
@@ -1672,7 +1721,8 @@ test('the reviewed card RPC transmits a separate nullable limit and a signed bal
 
 function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', siblings = [], familyVisibility,
   { focus, accountRead = {}, initialSnapshot = null, removeManual, balanceTransport = (commit) => commit(),
-    balanceDeadline = withRequestDeadline, refreshBarrier, canGoBack = false, readBalance, reportingDate, importAccess } = {}) {
+    balanceDeadline = withRequestDeadline, refreshBarrier, canGoBack = false, readBalance, reportingDate, importAccess,
+    familyScope = { familySharingOpen: true } } = {}) {
   let account = {
     id: 'card', household_id: 'home', owner_user_id: owner, visibility: 'family', name: 'Card', type: 'credit', currency: 'CAD',
     updated_at: 'revision', is_manual: true, is_asset: false, current_balance_cents: -1_100, limit_cents: 2_000,
@@ -1905,6 +1955,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
   if (familyVisibility) {
     const { AccountVisibilityReview } = load('components/family/FamilyVisibility.tsx', {
       ...modules,
+      '../../lib/familyLaunchScope': familyScope,
       '@mintea/core': { reportCurrencyCode: (currency) => currency, ...familyVisibility },
       '../SceneModal': hosts,
       '../DialogFocusReturn': hosts,
@@ -2004,7 +2055,7 @@ test('account details send an unsupported connection to import and keep sign-in 
     '../domain/connectionHealth': { isBalanceRefreshUnsupported, isPlaidSetupPending, isUnsupportedBankConnection },
   });
   const account = { is_manual: false, plaid_item_id: 'private-bank' };
-  const connection = { id: account.plaid_item_id, status: 'error', error_code: 'ITEM_NOT_SUPPORTED' };
+  const connection = { id: account.plaid_item_id, plaid_environment: 'sandbox', status: 'error', error_code: 'ITEM_NOT_SUPPORTED' };
   const [unsupported] = attachInstitutions([account], [connection]);
   assert.equal(unsupported.institution.unsupported, true);
   assert.equal(Object.hasOwn(unsupported.institution, 'errorCode'), false);
@@ -2031,6 +2082,18 @@ test('account details send an unsupported connection to import and keep sign-in 
   const ownerView = manualCardEditor('viewer', authError).render();
   assert.equal(ownerView('Import statements'), undefined);
   assert.equal(ownerView('Reconnect').itemId, account.plaid_item_id);
+
+  const [paused] = attachInstitutions([account], [{ ...connection, plaid_environment: 'production',
+    error_code: 'ITEM_LOGIN_REQUIRED', status: 'login_required' }]);
+  const pausedEditor = manualCardEditor('viewer', paused, 'web', [], undefined, { importAccess: {
+    managed: true, status: 'ready', revision: 4, statementDestination, monitor: { getSnapshot: () => ({ status: 'ready', revision: 4 }) },
+  } });
+  const pausedView = pausedEditor.render();
+  assert.equal(pausedView('Reconnect'), undefined);
+  assert.ok(pausedView('Reconnecting live banks is paused. You can still import a statement.'));
+  pausedView('Import statements').onPress({ currentTarget: {} });
+  pausedView('Review bank connection').onPress();
+  assert.deepEqual(pausedEditor.opened, ['/import', bankConnectionsHref]);
 
   const [limited] = attachInstitutions([account], [{ ...connection, error_code: 'BALANCE_REFRESH_UNSUPPORTED' }]);
   assert.equal(limited.institution.unsupported, false);
@@ -2078,7 +2141,7 @@ test('reconnect offers statement import only for the verified account and rechec
     const importAccess = { managed: true, status: 'ready', revision: 4, statementDestination,
       monitor: { getSnapshot: () => ({ status: 'ready', revision }) } };
     const account = { type, is_asset: type === 'depository', is_manual: false, plaid_item_id: 'saved-bank',
-      institution: { status: 'login_required' } };
+      institution: { environment: 'sandbox', status: 'login_required' } };
     const editor = manualCardEditor('viewer', account, platform, [], undefined, { importAccess });
     const reconnect = editor.render()('Reconnect');
     assert.equal(reconnect.itemId, 'saved-bank');
@@ -2749,7 +2812,7 @@ test('account privacy can be confirmed while other account controls remain locke
       writes.push(reviewed);
       return response.promise;
     },
-  });
+  }, { familyScope: familyLaunchScope });
   editor.render()('Review privacy').onPress();
   await editor.visibilityDone;
   editor.render();
@@ -2773,7 +2836,7 @@ test('account privacy can be confirmed while other account controls remain locke
   editor.render();
   find = editor.render();
   assert.equal(find('Confirm private access'), undefined);
-  assert.equal(find('Review sharing').disabled, false);
+  assert.equal(find('Review sharing'), undefined);
   assert.equal(find('Name').editable, true);
 });
 

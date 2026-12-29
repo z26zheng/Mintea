@@ -17,13 +17,14 @@ const request = (method = 'POST') => new Request('https://supabase.example.test/
 });
 
 function fixture({
-  env, currentUser = userId, confirmed = true, authenticated = true,
+  env, currentUser = userId, confirmed = true, authenticated = true, allowFixtureSend = true,
   suppression = () => false, response = () => Response.json({ id: providerId }),
 }: {
   env?: Record<string, string | undefined>;
   currentUser?: string;
   confirmed?: boolean;
   authenticated?: boolean;
+  allowFixtureSend?: boolean;
   suppression?: () => boolean;
   response?: () => Response;
 } = {}) {
@@ -40,6 +41,7 @@ function fixture({
   const calls: string[] = [];
   const sent: { key: string | null; content: Record<string, string> }[] = [];
   const welcome = createWelcomeEmailHandler({
+    allowFixtureSend,
     env: (name) => settings[name],
     authenticate() {
       calls.push('authenticate');
@@ -70,6 +72,13 @@ function fixture({
   });
   return { welcome, calls, sent };
 }
+
+Deno.test('welcome stays excluded under the production gate with both legacy send switches enabled', async () => {
+  const { welcome, calls, sent } = fixture({ allowFixtureSend: false });
+  assert.equal((await welcome(request())).status, 503);
+  assert.deepEqual(calls, ['authenticate']);
+  assert.deepEqual(sent, []);
+});
 
 Deno.test('send mode and product email opt-in cannot enable welcome delivery on their own', async () => {
   for (const value of [undefined, 'false', 'TRUE', ' true ']) {

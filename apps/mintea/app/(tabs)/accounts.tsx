@@ -5,8 +5,8 @@ import { useIsFocused, useLocalSearchParams, useNavigation, useRouter, type Href
 import { onlineManager, useQuery } from '@tanstack/react-query';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
-  accountsQuery, assessConnection, attachInstitutions, filterAccountsForList,
-  groupAccounts, groupAccountsByCurrency, isValidTimeZone, matchesAccountSearch, plaidItemsQuery, profileQuery, propertiesQuery, propertyAddress,
+  accountsQuery, assessConnectionForLaunch, attachInstitutions, bankStatusItemsQuery, filterAccountsForList,
+  groupAccounts, groupAccountsByCurrency, isValidTimeZone, matchesAccountSearch, profileQuery, propertiesQuery, propertyAddress,
   reportCurrencyCode, summarizeNetWorth, visibleCreditCards, type AccountWithInstitution,
 } from '@mintea/core';
 
@@ -133,7 +133,7 @@ function AddAccounts() {
   const openModal = useRouteModal();
   const { enrollmentPaused, review, store } = usePlaidExchangeReview();
   const pausedReview = enrollmentPaused && !!review;
-  const canAdd = () => !(store?.isEnrollmentPaused() && store.read());
+  const canAdd = () => !store?.isEnrollmentPaused() || !store.read() || (pausedReview && store.read() === review);
   const manual = useRef<View>(null);
   const property = useRef<View>(null);
   const csv = useRef<View>(null);
@@ -141,10 +141,13 @@ function AddAccounts() {
   return (
     <Card className="gap-4 p-5">
       <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={2} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">Add an account</Text>
+      {pausedReview ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+        Review Bank connections before adding or importing the same bank account. For other accounts, you can continue here.
+      </Text> : null}
       <View className="gap-2">
-        <Button ref={manual} label="Add manual account" disabled={pausedReview}
+        <Button ref={manual} label="Add manual account"
           onPress={() => { if (canAdd()) openModal('/account/new', manual.current, () => heading.current); }} />
-        <Button ref={csv} variant="secondary" label="Import statements" disabled={pausedReview}
+        <Button ref={csv} variant="secondary" label="Import statements"
           onPress={() => { if (canAdd()) openModal('/import', csv.current, () => heading.current); }} />
       </View>
       <View className="gap-2 border-t border-ink-100 pt-3 dark:border-ink-800">
@@ -181,12 +184,14 @@ export default function Accounts() {
   const { outcome, revision } = useAccountOutcome();
   const profile = useQuery(profileQuery(client));
   const accounts = useQuery(accountsQuery(client));
-  const institutions = useQuery(plaidItemsQuery(client));
-  const properties = useQuery(propertiesQuery(client));
-  const connections = (institutions.data ?? []).filter((item) => item.owner_user_id === session?.user.id);
   const readerId = session?.user.id;
+  const properties = useQuery(propertiesQuery(client));
   const householdId = !profile.isError && !profile.isPaused && !profile.isPlaceholderData && profile.data?.id === readerId
     ? profile.data?.household_id : undefined;
+  const institutions = useQuery(bankStatusItemsQuery(client, readerId, householdId));
+  const visibleItems = readerId && householdId && !institutions.isPlaceholderData
+    ? (institutions.data ?? []).filter((item) => item.household_id === householdId) : [];
+  const connections = visibleItems.filter((item) => item.owner_user_id === readerId);
   const hasOwnedBanks = Boolean(householdId && (connections.length > 0 ||
     accounts.data?.some((a) => a.plaid_item_id && a.owner_user_id === readerId)));
   const sync = useAccountRefresh(hasOwnedBanks, householdId);
@@ -198,7 +203,7 @@ export default function Accounts() {
     if (Platform.OS !== 'web') creditFocus.remember('credit');
     openModal('/credit', creditLink.current, () => creditLink.current ?? heading.current);
   };
-  const accountQualifiers = useAccountDisambiguation(accounts.data, readerId, householdId, institutions.data);
+  const accountQualifiers = useAccountDisambiguation(accounts.data, readerId, householdId, visibleItems);
   const verifiedAccounts = accounts.isSuccess && !accounts.isPaused && !accounts.isPlaceholderData ? accounts.data : undefined;
   const waitingForRecovery = outcome?.kind === 'recovery' && outcome.viewer === readerId && outcome.householdId === householdId &&
     revision >= outcome.revision && revision <= outcome.revision + 1 && !verifiedOutcomeAccount(outcome, verifiedAccounts, readerId, revision);
@@ -285,7 +290,7 @@ export default function Accounts() {
   const currencies = accountCurrencies(eligible);
   const combined = currencies.length > 1 && choice === 'combined';
   const currency = activeCurrency(currencies, choice ?? null, profile.data?.currency ?? 'USD');
-  const allAccounts = attachInstitutions(eligible, institutions.data ?? []);
+  const allAccounts = attachInstitutions(eligible, visibleItems);
   const selected = combined ? allAccounts : allAccounts.filter((account) => account.currency === currency);
   const cardScope = readerId && householdId && profile.isSuccess && !profile.isPlaceholderData &&
     isValidTimeZone(profile.data.timezone) && mfaStatus === 'ready'
@@ -316,11 +321,9 @@ export default function Accounts() {
   const matchCount = showing.length + hiddenMatches.length;
   const zeroBalancesFiltered = hideZero && zeros > 0;
   const listFilteredEmpty = !searchTerms.length && matchCount === 0 && (hidden.length > 0 || zeroBalancesFiltered);
-  const connectionLabels = bankConnectionLabels(
-    (institutions.data ?? []).filter((item) => item.household_id === householdId), readerId,
-  );
+  const connectionLabels = bankConnectionLabels(visibleItems, readerId);
   const connectionHealth = connections.map((item) => ({
-    item, health: assessConnection(item, new Date()),
+    item, health: assessConnectionForLaunch(item, new Date()),
     label: connectionLabels.get(item.id) ?? (item.institution_name || 'Bank connection'),
   }));
   const retry = () => { void profile.refetch(); void accounts.refetch(); void institutions.refetch(); void properties.refetch(); };

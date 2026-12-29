@@ -17,6 +17,133 @@ const snapshot = account_id => ({
   account_id, balances: { current: account_id === 'keep' ? 12.34 : 999, iso_currency_code: 'USD' },
 });
 const encode = input => Buffer.from(JSON.stringify(input)).toString('base64url');
+const bankHoldFixtureSql = `
+  create function public.qa_seed_unfinished_bank_setup(
+    reader uuid, home uuid, login uuid, fingerprint text, bridge_connection uuid,
+    bank_account uuid, bank_transaction uuid
+  ) returns void language sql security definer set search_path = '' as $$
+    insert into public.plaid_exchange_requests
+      (owner_user_id, household_id, session_id, membership_token, token_fingerprint, environment,
+       attempt_id, lease_expires_at, staged_at, provider_item_id, provider_access_token)
+    select reader, home, login, member.membership_token, fingerprint, 'production',
+      gen_random_uuid(), clock_timestamp() - interval '1 minute', clock_timestamp() - interval '1 minute',
+      'fixture-unfinished-item', 'fixture-unfinished-credential'
+    from public.household_members member where member.household_id = home and member.user_id = reader;
+    insert into mintea_bridge.connections (owner_id, household_id, connection_id, envelope)
+    values (reader, home, bridge_connection, 'v1:AAAAAAAAAAAAAAAA:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
+    insert into public.transactions (id, household_id, account_id, plaid_transaction_id, date, amount_cents, currency, description)
+    values (bank_transaction, home, bank_account, 'fixture-posted-purchase', '2025-01-01', -32, 'USD', 'Fictional retained purchase');
+    select mintea_bridge.set_activity_enabled(true);
+  $$;
+  revoke all on function public.qa_seed_unfinished_bank_setup(uuid, uuid, uuid, text, uuid, uuid, uuid)
+    from public, anon, authenticated;
+  grant execute on function public.qa_seed_unfinished_bank_setup(uuid, uuid, uuid, text, uuid, uuid, uuid)
+    to service_role;
+`;
+
+test('the live setup hold preserves late private authorization, owner withdrawal and history through the actual workers', fixtures, async () => {
+  const signal = AbortSignal.timeout(110_000);
+  await withLedgerFixture(async ({ service, client, edge, readers }) => {
+    const { owner, member } = readers;
+    const { household_id } = checked(await client(owner).from('profiles').select('household_id').eq('id', owner.id).single());
+    checked(await service.from('households').update({ plaid_environment: 'production' }).eq('id', household_id));
+    const common = { household_id, owner_user_id: owner.id };
+    const { id } = checked(await service.from('plaid_items').insert({
+      ...common, plaid_item_id: 'fixture-existing-item', plaid_environment: 'production', status: 'revoked', consent_expires_at: later,
+    }).select('id').single());
+    const { id: pendingId } = checked(await service.from('plaid_items').insert({
+      ...common, plaid_item_id: 'fixture-partial-item', plaid_environment: 'production', setup_pending: true,
+    }).select('id').single());
+    checked(await service.from('plaid_item_secrets').insert([
+      { item_id: id, access_token: 'fixture-existing-credential' }, { item_id: pendingId, access_token: 'fixture-partial-credential' },
+    ]));
+    const { id: accountId } = checked(await service.from('accounts').insert({
+      ...common, plaid_item_id: id, plaid_account_id: 'fixture-existing-account', name: 'Fictional account',
+      current_balance_cents: 200, currency: 'USD', visibility: 'private',
+    }).select('id').single());
+    const transactionId = randomUUID();
+    const lateToken = 'public-production-fixture-late';
+    const connectionId = randomUUID();
+    checked(await service.rpc('qa_seed_unfinished_bank_setup', {
+      reader: owner.id, home: household_id, login: owner.session,
+      fingerprint: createHash('sha256').update(lateToken).digest('hex'), bridge_connection: connectionId,
+      bank_account: accountId, bank_transaction: transactionId,
+    }));
+    const calls = [];
+    await withLedgerEdgeWorker({
+      edge, readers, signal, script: new URL('../scripts/local-plaid-permission-worker.mjs', import.meta.url),
+      variables: {
+        PLAID_CLIENT_ID: 'fictional-client', PLAID_SECRET_PRODUCTION: 'fictional-provider-key', PLAID_COUNTRY_CODES: 'US,CA',
+        MINTEA_PLAID_PRODUCTION_ENROLLMENT: 'pilot', MINTEA_PLAID_PRODUCTION_PILOT_USER_ID: owner.id,
+        MINTEA_PLAID_PAID_CONNECT_ENABLED: 'true', MINTEA_SIMPLEFIN_ENABLED: 'true', MINTEA_SIMPLEFIN_SCOPE: 'all',
+        MINTEA_SIMPLEFIN_ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'),
+      },
+      provider: async ({ url, body }) => {
+        assert.equal(url.pathname, '/fixture/item/remove');
+        const { access_token } = JSON.parse(body);
+        assert.equal(access_token, 'fixture-existing-credential');
+        calls.push(url.pathname);
+        return { request_id: 'provider-fixture-removal' };
+      },
+    }, async ({ address, bearer }) => {
+      const send = async (path, body, expected, reader = owner) => {
+        const response = await fetch(address + path, {
+          method: 'POST', headers: { Authorization: bearer(reader), 'Content-Type': 'application/json' },
+          body: JSON.stringify(body), signal,
+        });
+        const raw = await response.text();
+        assert.doesNotMatch(raw, /fixture-(?:existing|partial|unfinished)-credential/);
+        assert.equal(response.status, expected, raw);
+        if (expected === 503 && path !== 'simplefin-connect') {
+          assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+        }
+        return JSON.parse(raw);
+      };
+      const plaidPause = 'PLAID_PRODUCTION_ENROLLMENT_PAUSED';
+      const repairPause = 'PLAID_PRODUCTION_REPAIR_PAUSED';
+      assert.equal((await send('plaid-link-token', { platform: 'web', environment: 'sandbox' }, 503)).code, plaidPause);
+      assert.equal((await send('plaid-link-token', { platform: 'web', itemId: id }, 503)).code, repairPause);
+      assert.equal((await send('plaid-sync', { itemId: id, afterReconnect: true }, 503)).code, repairPause);
+      assert.equal((await send('plaid-sync', { itemId: pendingId, transactionsOnly: true }, 200)).pausedConnections, 1);
+      await send('plaid-link-token', { platform: 'web', itemId: id }, 404, member);
+      await send('plaid-sync', { itemId: id, afterReconnect: true }, 404, member);
+      assert.deepEqual(await send('plaid-exchange', { action: 'availability-v1' }, 200),
+        { availability: 'unavailable', periodEndsAt: null });
+      for (const body of [
+        { publicToken: lateToken }, { action: 'continue-link', publicToken: lateToken },
+        { action: 'finish-saved', selector: 'a'.repeat(64) },
+      ]) assert.equal((await send('plaid-exchange', body, 503)).code, plaidPause);
+      assert.deepEqual(await send('plaid-exchange', { action: 'review-saved' }, 200), { review: null });
+      assert.deepEqual(await send('plaid-exchange', { action: 'status' }, 200), { status: 'pending' });
+      assert.deepEqual(await send('plaid-exchange', { action: 'status' }, 200, member), { status: 'none' });
+      const bridge = { ownerId: owner.id, householdId: household_id };
+      assert.deepEqual(await send('simplefin-connect', { ...bridge, action: 'status' }, 200),
+        { enabled: false, connectionId, refreshAfter: null });
+      await send('simplefin-connect', { ...bridge, action: 'claim', setupToken: 'previously-issued' }, 503);
+      await send('simplefin-connect', { ...bridge, action: 'read', connectionId }, 503);
+      await send('simplefin-connect', { ...bridge, action: 'forget', connectionId }, 403, member);
+      assert.deepEqual(await send('simplefin-connect', { ...bridge, action: 'forget', connectionId }, 200),
+        { enabled: false, connectionId: null, refreshAfter: null });
+      assert.deepEqual(calls, []);
+      assert.deepEqual(checked(await service.from('plaid_items').select('id').eq('household_id', household_id))
+        .map(item => item.id).sort(), [id, pendingId].sort());
+
+      await send('plaid-remove', { itemId: id, mode: 'keep' }, 404, member);
+      const removed = await send('plaid-remove', { itemId: id, mode: 'keep' }, 200);
+      assert.equal(removed.accountsKept, 1);
+      assert.deepEqual(await send('plaid-remove', { itemId: id, mode: 'keep' }, 200), removed);
+      assert.deepEqual(calls, ['/fixture/item/remove']);
+      assert.deepEqual(checked(await client(owner).from('accounts')
+        .select('plaid_item_id,current_balance_cents,visibility').eq('id', accountId).single()),
+        { plaid_item_id: null, current_balance_cents: 200, visibility: 'private' });
+      assert.deepEqual(checked(await client(member).from('accounts').select('id').eq('id', accountId)), []);
+      assert.deepEqual(checked(await client(owner).from('transactions').select('amount_cents,description').eq('id', transactionId).single()),
+        { amount_cents: -32, description: 'Fictional retained purchase' });
+      assert.deepEqual(checked(await client(member).from('transactions').select('id').eq('id', transactionId)), []);
+      assert.deepEqual(await send('plaid-exchange', { action: 'status' }, 200), { status: 'pending' });
+    });
+  }, signal, { fixtureSql: bankHoldFixtureSql, serviceAccess: true, edgeAccess: true });
+});
 
 function fixtureSigner() {
   const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });

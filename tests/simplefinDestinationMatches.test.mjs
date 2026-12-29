@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createClient } from '@supabase/supabase-js';
-import { checkSimplefinImportReceipt, fetchSimplefinDestinationMatches, prepareCsvImport } from '../packages/core/src/db/import.ts';
+import { checkSimplefinImportReceipt, fetchSimplefinDestinationMatches, ImportConnectionError, prepareCsvImport } from '../packages/core/src/db/import.ts';
 
 const id = (number) => 'd1273200-0000-4000-8000-' + String(number).padStart(12, '0');
 const [reader, house, destinationId, cardId, bankId, otherHouse, partner] =
@@ -63,10 +63,22 @@ test('a SimpleFIN receipt check sends only the household and opaque request ID, 
     args: { p_household_id: house, p_request_id: requestId } });
 });
 
+test('the actual Supabase client distinguishes a lost statement response from a paused import', async () => {
+  const client = createClient('https://fictional.example.test', 'fixture-only', {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { fetch: async () => { throw new TypeError('Failed to fetch'); } },
+  });
+  const approval = { approved: [21], reviewedPossible: [], overrides: [], reviewedPending: [] };
+  for (const format of ['simplefin', 'ofx', 'qfx', 'camt', 'apple-card', null]) {
+    const request = { ...input, bankStatement: format ? { ...input.bankStatement, format, simplefinReviewId: id(31) } : undefined };
+    await assert.rejects(prepareCsvImport(client, request, approval), ImportConnectionError);
+  }
+});
+
 test('a paused SimpleFIN review explains how to check earlier saves without exposing provider errors', async () => {
   const review = { ...input, bankStatement: { ...input.bankStatement, simplefinReviewId: id(31) } };
   const client = { rpc: () => ({ single: async () => ({
-    data: null, error: { code: 'PT503', message: 'Private diagnostic' },
+    status: 503, data: null, error: { code: 'PT503', message: 'Private diagnostic' },
   }) }) };
   for (const approval of [undefined, { approved: [2], reviewedPossible: [], overrides: [], reviewedPending: [] }]) {
     await assert.rejects(prepareCsvImport(client, review, approval), {

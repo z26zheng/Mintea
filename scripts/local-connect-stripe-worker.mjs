@@ -249,13 +249,13 @@ const serve = handler(async req => {
       throw unavailable();
     }
   }
-  if (path !== '/billing') throw new HttpError(404, 'Unknown fixture route.');
+  if (path !== '/billing' && path !== '/billing-held') throw new HttpError(404, 'Unknown fixture route.');
   const caller = await requireCaller(req);
   const session = await requireCallerSession(req, caller);
   try {
     return await billingAction(req, {
       scope: { p_user_id: caller.userId, p_household_id: caller.householdId, ...session },
-      db: billingDatabase(caller.admin), get, stripe, stores: storeVerifier(get),
+      db: billingDatabase(caller.admin), get, stripe, stores: storeVerifier(get), salesOpen: path === '/billing',
     });
   } catch (error) {
     if (error instanceof HttpError) throw error;

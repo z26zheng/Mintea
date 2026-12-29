@@ -1,3 +1,4 @@
+import { fictionalEnrollment } from '../scripts/local-ledger-enrollment.mjs';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -43,6 +44,7 @@ async function fixture(db) {
     }
     await db.exec(sql);
   }
+  await db.exec(fictionalEnrollment);
   await db.query("insert into auth.users(id,email) values ($1,'alice@example.test'),($2,'bob@example.test'),($3,'carol@example.test')", [alice,bob,carol]);
   const { rows } = await db.query('select id,household_id from profiles');
   const [home, bobHome, carolHome] = [alice,bob,carol].map(user => rows.find(({ id }) => id === user).household_id);

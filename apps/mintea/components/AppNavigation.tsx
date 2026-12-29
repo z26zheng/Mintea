@@ -78,9 +78,11 @@ export function AppearancePicker({ showLabels = false }: { showLabels?: boolean 
 }
 
 export function useUnreadCount() {
-  const { client } = useAuth();
+  const { client, session } = useAuth();
   const notifications = useQuery(notificationsQuery(client));
-  return countUnreadNotifications(notifications.isError ? [] : notifications.data ?? []);
+  const inbox = notifications.data;
+  return countUnreadNotifications(inbox && inbox.scope.userId === session?.user.id && !notifications.isError && !notifications.isPaused &&
+    !(inbox.incomplete && notifications.isFetching) ? inbox.notices : []);
 }
 
 export function ProfileShortcut({ placement, current, compact = false, horizontalRail = false }: {

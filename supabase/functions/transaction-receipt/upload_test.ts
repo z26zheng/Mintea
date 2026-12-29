@@ -3,19 +3,28 @@ import { handler } from '../_shared/http.ts';
 import type { Caller } from '../_shared/supabase.ts';
 import { uploadReceipt } from './upload.ts';
 
-function fixture({ initialError, recoveryError, phase = 'uploading', mark = true, removalError, legacy = false }: {
+function fixture({ initialError, recoveryError, phase = 'uploading', mark = true, removalError, legacy = false,
+  edgeEnabled = true, intakeOpen = true, intakeError = false }: {
   initialError?: string;
   recoveryError?: string;
   phase?: 'uploading' | 'available';
   mark?: boolean;
   removalError?: 'storage' | 'database';
   legacy?: boolean;
+  edgeEnabled?: boolean;
+  intakeOpen?: boolean | null;
+  intakeError?: boolean;
 } = {}) {
   const receiptId = 'synthetic-receipt';
   const events: string[] = [];
   let reservations = 0;
+  let intakeReads = 0;
   const admin = {
     rpc(name: string) {
+      if (name === 'read_receipt_attachment_intake') {
+        intakeReads += 1;
+        return { data: intakeOpen, error: intakeError ? { code: 'PGRST202' } : null };
+      }
       events.push(name);
       if (name === 'reserve_transaction_receipt_upload_v2') {
         const initial = reservations++ === 0;
@@ -40,17 +49,32 @@ function fixture({ initialError, recoveryError, phase = 'uploading', mark = true
     }) },
   } as unknown as Caller['admin'];
   const caller = { userId: 'synthetic-user', householdId: 'synthetic-household', admin };
-  const run = () => handler((req) => uploadReceipt(req, caller, 'synthetic-transaction', legacy ? null : 'synthetic-request'))(
-    new Request('https://receipt.example.test', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' },
-      body: Uint8Array.of(0xff, 0xd8, 0xff, 0) }),
+  const request = new Request('https://receipt.example.test', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' },
+    body: Uint8Array.of(0xff, 0xd8, 0xff, 0) });
+  const run = () => handler((req) => uploadReceipt(req, caller, 'synthetic-transaction', legacy ? null : 'synthetic-request', edgeEnabled))(
+    request,
   );
-  return { events, run };
+  return { events, run, request, get intakeReads() { return intakeReads; } };
 }
 
 const retired = {
   code: 'receipt_upload_retired',
   error: 'The upload was cleared. Choose Save receipt to start a new upload.',
 };
+
+Deno.test('legacy and gallery hold checks precede all body consumption and Storage', async () => {
+  for (const legacy of [false, true]) {
+    for (const options of [{ edgeEnabled: false }, { intakeOpen: false }, { intakeOpen: null }, { intakeError: true }]) {
+      const held = fixture({ ...options, legacy });
+      const response = await held.run();
+      assert.equal(response.status, 503);
+      assert.equal((await response.json()).code, 'receipt_upload_paused');
+      assert.equal(held.request.bodyUsed, false);
+      assert.equal(held.intakeReads, options.edgeEnabled === false ? 0 : 1);
+      assert.deepEqual(held.events, []);
+    }
+  }
+});
 
 Deno.test('a failed gallery upload signals retirement after Storage and database cleanup', async () => {
   const { events, run } = fixture();

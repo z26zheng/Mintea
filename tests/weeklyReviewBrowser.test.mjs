@@ -9,7 +9,7 @@ import { authOrigin, directory, serveWebFile, verifyBrowserExport } from './supp
 const enabled = directory && process.env.MINTEA_EMAIL_WEBKIT_QA === '1' && process.env.MINTEA_LOCAL_LEDGER_QA === '1';
 const acknowledge = '/rest/v1/rpc/acknowledge_weekly_review';
 const preferenceSave = '/rest/v1/rpc/set_alert_email_preference';
-const preferenceRpcs = [preferenceSave, ...['initialize_reporting_timezone', 'refresh_my_weekly_review_notification',
+const preferenceRpcs = [preferenceSave, ...['read_optional_email_consent_offer', 'initialize_reporting_timezone', 'refresh_my_weekly_review_notification',
   'get_visible_bank_connections_with_environment', 'current_account_alert_details'].map(name => '/rest/v1/rpc/' + name)];
 const schedules = '/rest/v1/recurring_bill_plans';
 const data = result => {
@@ -197,7 +197,7 @@ test('a deliberate switch from Alerts returns to the second reader’s preferenc
       page.setDefaultTimeout(12_000);
       const byName = name => page.getByRole('button', { name, exact: true });
       await page.goto(origin + '/notifications?pane=preferences', { waitUntil: 'domcontentloaded' });
-      await page.getByText('Weekly only', { exact: true }).waitFor();
+      await page.getByText('1 of 4 saved', { exact: true }).waitFor();
       await byName('Switch account').click();
       await byName('Cancel').click();
       assert.deepEqual(api.authCalls, []);
@@ -246,7 +246,9 @@ test('weekly email preferences reflow at double text size and confirm one opt-ou
       page.setDefaultTimeout(15_000);
       const byName = (role, name) => page.getByRole(role, { name, exact: true });
       await page.goto(origin + '/notifications?pane=preferences', { waitUntil: 'domcontentloaded' });
-      await page.getByText('Weekly only', { exact: true }).waitFor();
+      await page.getByText('1 of 4 saved', { exact: true }).waitFor();
+      await page.getByText(/Optional email delivery is paused/).waitFor();
+      assert.equal(await byName('switch', 'Budget updates by email').isDisabled(), true);
       await byName('button', 'Set quiet hours').click();
       const start = byName('textbox', 'Start time');
       assert.equal(await start.inputValue(), '10:00 PM');
@@ -294,7 +296,7 @@ test('weekly email preferences reflow at double text size and confirm one opt-ou
       assert.ok(await page.evaluate(() => document.activeElement.textContent === 'Optional alert emails are off.'));
       await review.setWeeklyEmail(true);
       await refresh();
-      await page.getByText('Weekly only', { exact: true }).waitFor();
+      await page.getByText('1 of 4 saved', { exact: true }).waitFor();
       assert.ok(await page.evaluate(() => document.activeElement.textContent === 'Your email choices changed. Review the topics above.'));
       await review.setWeeklyEmail(false);
       await page.reload({ waitUntil: 'domcontentloaded' });

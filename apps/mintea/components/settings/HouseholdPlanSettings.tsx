@@ -48,8 +48,8 @@ function FreePlan({ current }: { current: boolean }) {
       <View className="gap-1.5">
         <Text className={body}>Add accounts by hand or import bank statements.</Text>
         <Text className={body}>Organize activity with rules and split transactions.</Text>
-        <Text className={body}>Set budgets, track goals and review spending together.</Text>
-        <Text className={body}>Share accounts you choose with your household.</Text>
+        <Text className={body}>Set budgets, track goals and review spending.</Text>
+        <Text className={body}>Review who in your household can see shared accounts.</Text>
         <Text className={body}>Export your accounts and activity.</Text>
       </View>
       <View className="-ml-2 flex-row flex-wrap gap-x-1">

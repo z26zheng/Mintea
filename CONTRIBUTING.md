@@ -156,7 +156,7 @@ re-export it from wrapper modules that need runtime wiring.
 
 To start everything locally and check the ten message templates together,
 follow the [Auth email rehearsal](docs/AUTH_EMAIL.md#local-rehearsal).
-It runs ten independent scenarios and also checks who received each
+It runs twelve independent scenarios and also checks who received each
 message, including the security notices. It requires no hosted project,
 mail provider or third-party login.
 
@@ -257,7 +257,8 @@ confirmation resend return rule, empty the local mail queue and set the
 fixture’s SMTP minimum interval to one second or less. Run the same command with
 `MINTEA_LOCAL_AUTH_CONFIRM_RESEND=1`. The check requests a replacement
 email, redeems the fresh link from separate client storage and verifies
-that the family invitation survives. Never print the verification links.
+that a paused Family invitation cannot follow the reader into the app.
+Never print the verification links.
 For a lost reply, use `MINTEA_LOCAL_AUTH_LOST_RESPONSE=1` with the same
 short interval and the signed-out reset redirect allowed. The harness
 substitutes an HTTP 502 after Auth accepts the POST. It checks that a
@@ -589,8 +590,10 @@ with green CI. Force-pushes and deletion of `main` are blocked too.
 **Merging to `main` starts release checks.** Follow the [release procedure](docs/RELEASE.md).
 For a populated database, merges deploy automatically only while a backend
 revision is recorded. The first upgrade and any retry that starts without
-a published revision need a separate owner run on the current revision after
-verifying recovery. The initial upgrade pauses legacy workers, protects old
+a published revision need a fresh owner run on the exact final main revision
+with [verified recovery or explicit backup deferral](docs/RELEASE.md#start-the-initial-upgrade).
+Deferral accepts the possibility of irreversible data loss. Keep both fields
+empty for preflight and staging. The initial upgrade pauses legacy workers, protects old
 writes and applies the ordered migrations. The web production build checks the compiled client,
 schema and Edge endpoints before promotion. Use the deployment workflow for
 the shared installation. A standalone database push would skip the drain.

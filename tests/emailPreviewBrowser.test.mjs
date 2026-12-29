@@ -4,6 +4,58 @@ import test from 'node:test';
 import { renderEmailGallery, sampleEmailMessages } from '../scripts/preview-email.mjs';
 
 const enabled = process.env.MINTEA_EMAIL_WEBKIT_QA === '1';
+const exampleCounts = [['held', 1], ['off', 2], ['weekly', 3], ['all', 5]];
+
+// Check the surrounding gallery separately from the sample inboxes. The
+// browser's preferred text size must reach the headings and radio labels.
+async function checkExpandedGallery(page) {
+  await page.locator('details').evaluateAll(items => items.forEach(item => { item.open = true; }));
+  assert.equal(await page.locator('article').count(), 19);
+  assert.equal(await page.locator('article pre:visible').count(), 8);
+  assert.equal(await page.locator('[data-notice]:visible').count(), 52);
+  // Bring offscreen samples into the check without changing their sandbox.
+  await page.locator('iframe').evaluateAll(items => items.forEach(item => { item.loading = 'eager'; }));
+  const frames = page.frames().filter(frame => frame !== page.mainFrame());
+  assert.equal(frames.length, 19);
+  await Promise.all(frames.map(frame => frame.locator('h1').waitFor({ state: 'attached' })));
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme });
+    for (const width of [280, 320, 390, 680, 1050]) {
+      await page.setViewportSize({ width, height: 820 });
+      for (const size of [16, 24, 32]) {
+        await page.evaluate(px => { document.documentElement.style.fontSize = px + 'px'; }, size);
+        for (const preview of ['desktop', 'phone']) {
+          await page.locator('input[name="width"][value="' + preview + '"]').check();
+          const clipped = await Promise.all(frames.map(frame => frame.evaluate(() => {
+            const root = document.documentElement;
+            return root.scrollHeight > innerHeight + 1 || root.scrollWidth > innerWidth + 1
+              ? document.querySelector('h1').textContent : null;
+          })));
+          assert.deepEqual(clipped.filter(Boolean), [], [colorScheme, width, size, preview].join(' '));
+        }
+        for (const [choice, count] of exampleCounts) {
+          await page.locator('input[name="cadence"][value="' + choice + '"]').check();
+          const state = await page.evaluate(() => {
+            const panels = [...document.querySelectorAll('.week')].filter(node => node.clientWidth);
+            const overflow = [...document.querySelectorAll('main *')].find(node => {
+              const box = node.getBoundingClientRect();
+              return box.width && (box.left < -1 || box.right > innerWidth + 1 ||
+                node.scrollWidth > node.clientWidth + 1);
+            });
+            return {
+              textSize: parseFloat(getComputedStyle(document.body).fontSize),
+              messages: panels.map(panel => panel.querySelectorAll('.sent').length),
+              overflow: overflow?.outerHTML.slice(0, 75) ?? null,
+              fits: document.documentElement.scrollWidth <= innerWidth + 1,
+            };
+          });
+          assert.deepEqual(state, { textSize: size, messages: [count], overflow: null, fits: true },
+            [colorScheme, width, size, choice].join(' '));
+        }
+      }
+    }
+  }
+}
 
 // Use actual links in memory to test keyboard order. Never activate a link
 // or fetch an asset. No executable, email account or network is needed in CI.
@@ -94,18 +146,22 @@ test('all customer email layouts fit narrow inboxes and keep their actions in ke
         renders++;
       }
     }
-    assert.equal(links, 58);
+    assert.equal(links, 78);
     assert.equal(renders, 209);
     await page.setContent(await renderEmailGallery());
     await page.locator('#cadence > summary').click();
     const sample = page.locator('#cadence .week:visible');
-    for (const [value, total] of [['off', 2], ['weekly', 3], ['all', 5]]) {
+    assert.equal(await page.locator('input[name="cadence"]:checked').inputValue(), 'held');
+    for (const [value, total] of exampleCounts) {
       await page.locator('input[name="cadence"][value="' + value + '"]').check();
       assert.equal(await sample.count(), 1);
       assert.equal(await sample.locator('li.sent').count(), total);
-      assert.equal(await sample.locator('h3').innerText(), total + ' emails this week');
+      const count = total === 1 ? '1 email' : total + ' emails';
+      assert.equal(await sample.locator('h3').innerText(), count + ' this week');
+      assert.ok((await page.locator('input[name="cadence"]:checked').getAttribute('aria-label')).includes(count + ' in this example'));
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
     }
+    await checkExpandedGallery(page);
     assert.equal(requests, 0);
   } finally {
     await browser.close();

@@ -18,7 +18,16 @@ globalThis.fetch = async (input, options) => {
 };
 
 const serve = Deno.serve;
-Object.defineProperty(Deno, 'serve', { value: handler => serve({
+const routes = new Map();
+let name = 'property-value-held';
+Object.defineProperty(Deno, 'serve', { value: handler => routes.set(name, handler) });
+const { propertyValueHandler } = await import('../supabase/functions/property-value/index.ts');
+name = 'address-search';
+await import('../supabase/functions/address-search/index.ts');
+
+// The shared client exercises the synthetic approved mode. Requests to the
+// held route exercise the actual released handler with the same test flags.
+routes.set('property-value', propertyValueHandler(true));
+serve({
   hostname: '127.0.0.1', port: 0, onListen: ({ port }) => console.log(`Fixture worker port ${port}`),
-}, handler) });
-await import('../supabase/functions/property-value/index.ts');
+}, request => routes.get(new URL(request.url).pathname.split('/').at(-1))?.(request) ?? new Response(null, { status: 404 }));

@@ -42,6 +42,12 @@ lapse cannot authorize a snapshot. The owner can still remove the connection.
 
 ## Reconnect an existing Production bank after the upgrade
 
+Production repair is paused for the market review. The owner can still
+review the connection, keep its history, disconnect or use a statement
+file. Use the repair sequence below after the
+[bank launch hold](PLAID_TRANSPORT.md#bank-connections-during-the-market-review)
+is cleared in a later reviewed release.
+
 The [cutover migration](../supabase/migrations/20261228078000_hold_legacy_plaid_permissions.sql)
 pauses existing Production connections that lack a recorded permission
 scope and whose disconnection hasn’t started. Earlier workers could acknowledge a withdrawal

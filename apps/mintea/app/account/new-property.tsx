@@ -5,6 +5,7 @@ import { Keyboard, Platform, ScrollView, Text, type TextInput, View } from 'reac
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   createProperty,
+  externalPropertyLookupsOpen,
   isValidIsoDate,
   parseManualAccountAmount,
   parsePropertyMeasurement,
@@ -34,6 +35,7 @@ import { useDismiss } from '../../lib/useDismiss';
 import { sessionStorage } from '../../lib/sessionStorage';
 import { withRequestDeadline } from '../../lib/requestDeadline';
 import { useAccountSaveFocus } from '../../lib/useAccountSaveFocus';
+import { familySharingOpen } from '../../lib/familyLaunchScope';
 import {
   createAccountRecoveryStore, findAccountCreation, newAccountCreationAttempt, waitForAccountRecoveryStorage,
   type AccountCreationAttempt, type AccountCreationScope,
@@ -105,7 +107,8 @@ function NewProperty() {
   const [value, setValue] = useState('');
   const [purchasePrice, setPurchasePrice] = useState('');
   const [purchaseDate, setPurchaseDate] = useState('');
-  const [visibility, setVisibility] = useState<AccountVisibility>('private');
+  const [visibilityChoice, setVisibility] = useState<AccountVisibility>('private');
+  const visibility = familySharingOpen ? visibilityChoice : 'private';
   const audience = useNewAccountAudience(client, household, visibility);
   const [propertyType, setPropertyType] = useState<PropertyType>();
   const [bedrooms, setBedrooms] = useState('');
@@ -134,7 +137,7 @@ function NewProperty() {
   const sqft = parsePropertyMeasurement(squareFootage, true);
   const measurementsValid = bedCount !== null && bathCount !== null && sqft !== null;
   const typedValue = parseManualAccountAmount(normalizeOpeningBalance(value));
-  const useEstimate = estimate !== null && value.trim() === '';
+  const useEstimate = externalPropertyLookupsOpen && estimate !== null && value.trim() === '';
   const waitingForEstimate = gettingEstimate && !value.trim();
   const marketValue = useEstimate ? estimate.priceCents : typedValue;
   const purchaseCents = parseManualAccountAmount(normalizeOpeningBalance(purchasePrice));
@@ -243,7 +246,7 @@ function NewProperty() {
 
   async function requestEstimate() {
     const reviewed = liveScope.current;
-    if (!reviewed || reviewed.session !== sessionScope || reviewed.key !== scopeKey || !addressValid ||
+    if (!externalPropertyLookupsOpen || !reviewed || reviewed.session !== sessionScope || reviewed.key !== scopeKey || !addressValid ||
         !measurementsValid || gettingEstimate || estimateRequest.current || saving.current || busy || saveBlocked) return;
     const controller = new AbortController();
     estimateRequest.current = controller;
@@ -376,7 +379,7 @@ function NewProperty() {
 
   return (
     <Screen maxWidth="5xl">
-      <ModalHeader title="Add property" subtitle="US real estate" closeDisabled={busy} onClose={exit.close} />
+      <ModalHeader title="Add property" subtitle="U.S. addresses only · USD values" closeDisabled={busy} onClose={exit.close} />
       {exit.confirmation}
       <ScrollView ref={saveFocus.scroll} keyboardShouldPersistTaps="handled" contentContainerClassName="gap-4 p-4 pb-16"
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'} keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}>
@@ -416,6 +419,9 @@ function NewProperty() {
                 <IconBadge name="home-outline" size={40} />
                 <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Property details</Text>
               </View>
+              <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">
+                For a Canadian property valued in CAD, open Accounts and choose Add manual account. Choose Other asset and set the currency to CAD. This records a balance without a property address or estimates.
+              </Text>
               <Field {...field('name', 'line')} label="Property name" value={name} onChangeText={setName} editable={!busy} maxLength={100}
                 placeholder="Primary home" error={attempted && !name.trim() ? 'Enter a property name.' : undefined} />
               <Field {...field('line', 'city')} label="Street address" value={address.line} onChangeText={(text) => updateAddress('line', text)}
@@ -431,14 +437,17 @@ function NewProperty() {
               {attempted && !addressValid ? <Text accessibilityRole="alert" className="text-sm text-red-700 dark:text-red-300">
                 Enter the street, city, valid US state code, and ZIP code.
               </Text> : null}
-              {showLookup ? <AddressSearch onSelect={chooseAddress} onClose={closeLookup} /> : (
+              {externalPropertyLookupsOpen && (showLookup ? <AddressSearch onSelect={chooseAddress} onClose={closeLookup} /> : (
                 <Button ref={lookup} label="Look up address (optional)" variant="secondary" disabled={busy} onPress={() => setShowLookup(true)} />
-              )}
+              ))}
             </Card>
 
             <Card className="gap-3 p-4">
-              <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Sharing</Text>
-              <SegmentedControl disabled={busy} options={SHARING} value={visibility} onChange={(next) => { if (!busy) setVisibility(next); }} />
+              <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">
+                {familySharingOpen ? 'Sharing' : 'Property visibility'}
+              </Text>
+              {familySharingOpen ? <SegmentedControl disabled={busy} options={SHARING} value={visibility} onChange={(next) => { if (!busy) setVisibility(next); }} />
+                : <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">Only you can see this property’s address, value, and history.</Text>}
               {visibility === 'family' ? <NewAccountAudience audience={audience} busy={busy} records="this property’s address, value, and history" /> : null}
             </Card>
           </View>
@@ -451,10 +460,12 @@ function NewProperty() {
                 placeholder={estimate ? 'Leave blank to use the estimate' : '0.00'}
                 error={attempted && (marketValue === null || marketValue <= 0) ? 'Enter a positive amount in USD with up to two decimal places.' : undefined} />
               <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">
-                Enter your own value for free. For a one-time estimate, RentCast receives this address and any property type and measurements you enter. Monthly estimates are unavailable for new properties.
+                {externalPropertyLookupsOpen
+                  ? 'Enter your own value for free. For a one-time estimate, RentCast receives this address and any property type and measurements you enter. Monthly estimates are unavailable for new properties.'
+                  : 'Address lookup and property estimates are paused. Enter the address and your own value.'}
               </Text>
-              <Button label="Send address to RentCast" variant="secondary" onPress={() => void requestEstimate()}
-                disabled={!addressValid || !measurementsValid || busy || saveBlocked || !focused} loading={gettingEstimate} />
+              {externalPropertyLookupsOpen ? <Button label="Send address to RentCast" variant="secondary" onPress={() => void requestEstimate()}
+                disabled={!addressValid || !measurementsValid || busy || saveBlocked || !focused} loading={gettingEstimate} /> : null}
               {gettingEstimate ? <Button label="Cancel estimate request" variant="ghost" onPress={cancelEstimateRequest} /> : null}
               {estimateError ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" className="text-sm text-red-700 dark:text-red-300">{estimateError}</Text> : null}
               {estimate ? (

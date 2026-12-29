@@ -64,7 +64,10 @@ test('shared property clients cannot grant monthly sharing implicitly or save a 
       };
       await withLedgerEdgeWorker({
         edge, readers, signal, provider, script: new URL('../scripts/local-property-consent-worker.mjs', import.meta.url),
-        variables: { RENTCAST_API_KEY: 'fictional-estimate-key', MINTEA_PROPERTY_RENTCAST_ENABLED: 'true' },
+        variables: {
+          RENTCAST_API_KEY: 'fictional-estimate-key', MINTEA_PROPERTY_RENTCAST_ENABLED: 'true',
+          MINTEA_PROPERTY_PHOTON_ENABLED: 'true', MINTEA_PROPERTY_CENSUS_ENABLED: 'true',
+        },
       }, async ({ address: worker, bearer }) => {
         const api = createClient(new URL(worker).origin, 'synthetic-public-client', {
           global: { headers: { Authorization: bearer(owner) } },
@@ -92,16 +95,18 @@ test('shared property clients cannot grant monthly sharing implicitly or save a 
         }, signal);
         const accountId = created.account.id;
         const read = () => app.fetchProperty(db, accountId);
-        const action = async (body, reader = owner, status = 200) => {
-          const response = await fetch(worker + 'property-value', {
+        const send = async (endpoint, body, reader = owner, status = 200) => {
+          const response = await fetch(worker + endpoint, {
             method: 'POST', headers: { Authorization: bearer(reader), 'Content-Type': 'application/json' },
-            body: JSON.stringify({ accountId, ...body }), signal,
+            body: JSON.stringify(body), signal,
           });
           assert.equal(response.headers.get('cache-control'), 'private, no-store');
           const result = await response.json();
           assert.equal(response.status, status, JSON.stringify(result));
           return result;
         };
+        const action = (body, reader, status) => send('property-value', { accountId, ...body }, reader, status);
+        const held = (body, reader, status) => send('property-value-held', body, reader, status);
         const review = { action: 'review-monthly-estimates' };
         const grant = snapshot => ({
           action: 'allow-monthly-estimates', requestId: randomUUID(),
@@ -139,6 +144,24 @@ test('shared property clients cannot grant monthly sharing implicitly or save a 
         assert.deepEqual(await action(approved), receipt);
         assert.equal((await action(review)).activeGrantId, receipt.grantId);
         assert.ok((await read()).rentcast_consent_at);
+
+        // Enabled pilot secrets, an active grant and legacy requests cannot
+        // send anything through the route installed for the market review.
+        const beforeHold = await read();
+        for (const body of [
+          {}, { address, providerConsent: true }, { accountId, monthly: true },
+          { accountId, providerConsent: true, expectedRevision: beforeHold.updated_at, monthly: true },
+          { accountId, ...grant(await action(review)) },
+        ]) assert.equal((await held(body, owner, 503)).code, 'paused');
+        for (const body of [{ query: address }, { query: address, providerConsent: true }]) {
+          const response = await send('address-search', body, owner, 503);
+          assert.match(response.error, /Enter the address manually/);
+          assert.ok(!response.error.includes(address));
+        }
+        assert.equal((await held({ accountId, ...review })).activeGrantId, receipt.grantId);
+        await held({ accountId, ...review }, member, 409);
+        assert.deepEqual(await read(), beforeHold);
+        assert.equal(calls, 2);
 
         // Prove the existing app's independent stop wins against a response
         // already in flight. A new dispatch must not follow the withdrawal.
@@ -181,9 +204,9 @@ test('shared property clients cannot grant monthly sharing implicitly or save a 
         data(await service.rpc('qa_set_property_budget_policy', {
           p_enabled: false, p_household_limit: 8, p_service_limit: 10,
         }));
-        const withdrawn = await action(stop);
+        const withdrawn = await held({ accountId, ...stop });
         assert.equal(withdrawn.status, 'withdrawn');
-        assert.deepEqual(await action(stop), withdrawn);
+        assert.deepEqual(await held({ accountId, ...stop }), withdrawn);
         const finalGrant = await action(grant(await action(review)));
         await app.setPropertyValue(db, {
           householdId, accountId, expectedUpdatedAt: finalGrant.revision, valueCents: 31_000_000,

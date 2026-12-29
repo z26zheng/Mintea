@@ -15,8 +15,11 @@ const pausedUpload = () => json({
 type Reservation = { receipt_id: string; phase: 'available' | 'uploading' | 'deleting' | 'reserved' };
 
 export async function uploadReceipt(
-  req: Request, { userId, householdId, admin }: Caller, transactionId: string, uploadRequestId: string | null,
+  req: Request, { userId, householdId, admin }: Caller, transactionId: string, uploadRequestId: string | null, uploadsEnabled: boolean,
 ): Promise<Response> {
+  if (!uploadsEnabled) return pausedUpload();
+  const { data: intakeOpen, error: intakeError } = await admin.rpc('read_receipt_attachment_intake');
+  if (intakeError || intakeOpen !== true) return pausedUpload();
   const { contentType, size, file } = await readReceiptUpload(req);
   const scope = {
     p_user_id: userId,

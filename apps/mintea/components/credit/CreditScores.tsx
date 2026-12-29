@@ -620,7 +620,7 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
         <BudgetDialog title={dialog.action === 'remove' ? finished ? 'Score removal status' : 'Remove this score?' : 'Export a private copy?'} close={close} busy={busy}
           focusKey={recovery?.kind} focusTarget={recovery ? recoveryText : undefined}>
           {!finished ? <Text className={detail}>{dialog.action === 'remove'
-            ? `Remove ${scoreDetails(dialog.original)}. This permanently deletes the entry in Mintea.`
+            ? `Remove ${scoreDetails(dialog.original)} from your Credit center. You can’t undo this. Copies you exported can remain where you saved or shared them.`
             : 'The JSON file includes all your manually entered scores and review dates. Anyone with the file can read it. Save it somewhere private.'}</Text> : null}
           {error ? <Text accessibilityRole="alert" className="text-sm text-negative dark:text-red-300">{error}</Text> : null}
           {recoveryNotice}

@@ -32,8 +32,12 @@ test('Search distinguishes alternative bank guidance, a SimpleFIN access check, 
       assert.deepEqual(search(phrase)[0]?.href, guide, phrase);
       assert.deepEqual(submittedSearchResult(phrase, '', 0, [], search)?.href, guide, phrase);
     }
-    for (const phrase of ['Open SimpleFIN', 'check my SimpleFIN access', 'Manage SimpleFIN connection', 'check Simple FIN Bridge availability']) {
-      assert.deepEqual(search(phrase)[0]?.href, simplefinImportHref, phrase);
+    for (const phrase of ['Open SimpleFIN', 'check my SimpleFIN access', 'Manage SimpleFIN connection', 'check Simple FIN Bridge availability',
+      'forget SimpleFIN connection', 'remove SimpleFIN connection', 'disconnect SimpleFIN']) {
+      const [result] = search(phrase);
+      assert.deepEqual(result?.href, simplefinImportHref, phrase);
+      assert.equal(result.label, 'Manage SimpleFIN connection');
+      assert.match(result.detail, /Review or forget saved access.*New setup is paused/);
       assert.deepEqual(submittedSearchResult(phrase, '', 0, [], search)?.href, simplefinImportHref, phrase);
     }
     for (const phrase of ['SimpleFIN', 'SimpleFIN Bridge', 'Import transactions', 'QFX', 'can’t find my bank']) {
@@ -320,7 +324,7 @@ test('automated savings search distinguishes contribution tracking from enrolled
   for (const phrase of ['test automated savings', 'test savings transfers', 'pause test transfer', 'manage sandbox transfers']) {
     const [route] = searchWorkspaceCommands(phrase);
     assert.equal(route?.label, 'Test savings transfers', phrase);
-    assert.match(route?.detail, /enrolled test workspaces/, phrase);
+    assert.match(route?.detail, /Review test schedules.*New Dwolla Sandbox transfers are paused/, phrase);
     assert.equal(route?.href.params.task, 'automated-savings', phrase);
   }
 });

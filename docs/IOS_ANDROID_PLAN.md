@@ -1,8 +1,17 @@
 # Mintea on iOS and Android
 
-Updated December 27, 2026 · [Product roadmap](PRODUCT_ROADMAP.md) · [Verification record](PRODUCT_REVIEW.md) · [August build notes](https://github.com/z26zheng/Mintea/blob/f19c439/docs/IOS_ANDROID_PLAN.md)
+Updated December 29, 2026 · [Product roadmap](PRODUCT_ROADMAP.md) · [Verification record](PRODUCT_REVIEW.md) · [August build notes](https://github.com/z26zheng/Mintea/blob/f19c439/docs/IOS_ANDROID_PLAN.md)
 
 ## Current state
+
+The [release candidate](LAUNCH_SCOPE.md) keeps existing sign-in, Help,
+Privacy, account deletion, manual accounts and statement imports available.
+New accounts, Family invitations, expanded sharing, live bank setup and
+repair, receipt uploads and scans, push enrollment and purchases are paused.
+Earlier simulator and emulator results below cover features that may now
+be paused. Test the [held build](STORE_SUBMISSION.md#verify-the-held-release)
+before distribution. Neither a bundle export nor Play account verification
+establishes store approval.
 
 Local iOS and Android release builds kept device plans private when switching
 readers. A lost account deletion reply paused device saving across a cold
@@ -104,9 +113,10 @@ Follow that case before resubmitting. Google
 received the organization certificate and saved the Trader declaration.
 Play Console confirmed [website ownership](STORE_SUBMISSION.md#verify-the-organization-website).
 On December 28 UTC the identity review message cleared after a reload.
-Play showed **Verify your phone numbers** as the remaining setup item.
-Verify the contact and public developer phone entries, then confirm
-whether the console permits app creation.
+The release engineer subsequently confirmed that both the contact and
+public developer phones were verified and **Create app** was available.
+Continue with the [existing organization](STORE_SUBMISSION.md#verify-the-organization-record)
+and check for a listing before creating one.
 
 The development candidate includes Apple Card and other CSV files, OFX,
 QFX, QBO and CAMT.053 statement pickers, private Credit center scores and review dates, and
@@ -343,7 +353,7 @@ different example clears unfinished text and keeps saved sample changes.
 | Expo production export | Hermes bundle generated | Hermes bundle generated |
 | Generated project | Swift, UIKit scene delegate, privacy purpose strings, URL scheme | Gradle project, disabled backup, URL scheme, permission exclusions |
 | Home screen | WidgetKit extension embedded in a simulator build, static shortcuts | Generated widget receiver, layout and launcher shortcuts |
-| Notifications | Native registration, consent and notification opening implemented with a build flag | Same consent path and a dedicated Android channel in configured builds |
+| Notifications | [New registration and dispatch paused](NATIVE_PUSH_LAUNCH_HOLD.md). Verify existing device removal. | Same pause and removal checks. Verify older installed clients separately. |
 | Local native verification | Xcode 27.0 built and installed Debug and Release on an arm64 iPhone 17e simulator running iOS 27.0. A locally signed Hermes test build verified Keychain, local sign-in, ledger totals and Apple Vision receipt text. | An ARM64 Release test APK built locally, passed signature and packaged permission checks, and ran on an Android 16 Pixel 8 emulator. Checked the fictional sample, local sign-in, posted and pending activity, the launcher icon and a home screen widget. |
 | Distribution | TestFlight, physical hardware and App Store review outstanding | Play internal testing, physical hardware and Play review outstanding |
 
@@ -598,11 +608,10 @@ navigation and real hosted returns for the device review.
 
 ## Experience and platform boundaries
 
-- **Start and navigate.** Native welcome pairs the original mint artwork and
-  sample balances with two choices, explore a sample household or create a
-  free account. Sign in stays available from welcome in a configured app.
-  An offline release keeps the sample chart, Help and Privacy, and omits
-  all account actions. The native sample gives
+- **Start and navigate.** Native Welcome offers **Explore a sample household**.
+  A configured app also offers **Sign in** and **Check signup status**.
+  The held build explains that new accounts are paused. Both modes include
+  Help, Privacy policy, Connect terms and Delete account. The native sample gives
   direct access to categorizing a purchase, changing a budget limit, marking
   a bill paid, and trying a new savings contribution. The bill summary keeps
   the paid count, paid amount and remaining estimate across both months
@@ -646,12 +655,14 @@ navigation and real hosted returns for the device review.
   recovery codes on the device that made the request. A token-only link from
   an older flow needs a new request. Automatic session renewal pauses in
   the background. A downgrade after a storage upgrade can require sign-in.
-  Opening a second invitation on the same screen starts a new review.
-  Test that the first household and its confirmation never reappear.
-  Google sign-in is available on web. Android Google and iOS Google plus
-  Apple are opt-in native builds. Check the hosted provider, redirect list
-  and signed callback before enabling either build. The iOS store path
-  also requires verified Apple token revocation on deletion. [Build settings](STORE_BUILDS.md)
+  A prior Family invitation must not join a household during the pause.
+  Test an address change and a second reader before reopening an old link.
+  The earlier website offers Google sign-in. Prove [provider-only and
+  relay recovery](AUTH_EMAIL.md#before-changing-sign-in-options) before
+  moving to email-only clients. Separate native Google and Apple test builds
+  require hosted provider settings, redirects and signed return checks.
+  An iOS build offering Apple sign-in also requires verified Apple token
+  revocation on deletion. [Build settings](STORE_BUILDS.md)
 - **Switch readers.** Open **More → Profile**, confirm the current name,
   try **Switch account**, cancel, then repeat and sign in as another person.
   Verify that Back, app switching, notification routes and cold launch
@@ -700,13 +711,16 @@ navigation and real hosted returns for the device review.
   text** sends the descriptions for duplicate checking. Change the source
   and verify the choice clears. Cancel leaves the ledger unchanged. Verify
   the original file stays untouched.
-- **Keep receipts.** The owner can attach multiple JPEG, PNG or PDF
+- **Review receipts.** The [held app](RECEIPT_LAUNCH_PRIVACY.md) keeps
+  existing owner access, download, removal and manual price entry available.
+  Verify that a stale upload or scan shortcut cannot start new processing.
+- **Upload rehearsal.** In a separate test build the owner can attach JPEG, PNG or PDF
   files to a posted transaction. Each file can be up to 5 MiB and can
   have a description. The native camera and photo paths render a
   JPEG with a maximum long edge of 2,400 pixels. File selection preserves
   bytes. Android API 26–28 offers photos and files without broad storage
   access. Use physical hardware for camera validation.
-- **Read item prices.** Choose a new JPEG or PNG, or open a saved picture in
+- **Recognition rehearsal.** In a test build choose a JPEG or PNG, or open a saved picture in
   **Receipts** on a posted purchase before splitting it. The account owner
   needs current access to open the file. Explicitly request
   [on-device recognition](roadmap/P1-smart-transactions.md#on-device-receipt-prices).
@@ -745,11 +759,11 @@ each action. Check that an email link to `/review` returns to the intended
 screen only after the account is verified. Test malformed and external
 redirects separately.
 
-Keep native push disabled in ordinary development builds. A configured
-build needs an EAS project, APNs or FCM credentials and per-device
-consent. Enrollment, renewal and withdrawal must follow the signed-in
-session. Verify generic lock-screen copy and loss of access before acting
-on an alert. Follow the [push release checks](roadmap/P11-notifications.md#native-push-release-checks).
+Verify the [push hold](NATIVE_PUSH_LAUNCH_HOLD.md) in the candidate and
+confirm that no push project remains enabled for older clients. Check removal of a
+registered device and verify that dispatch and provider receipt schedules
+stay off. A future release requires APNs or FCM credentials, per-device
+consent and tests of lock-screen copy and loss of account access. Follow the [push release checks](roadmap/P11-notifications.md#native-push-release-checks).
 Provider credentials and registration tokens stay outside test artifacts.
 
 ## Local verification
@@ -840,16 +854,16 @@ when changing SDK dependencies.
 
 | Test | Expected result |
 |---|---|
-| Empty account, demo, manual setup | Demo resets. Failed reads offer retry. A verified empty household can create an account without a bank. |
+| Empty account, demo, manual setup | Demo resets. Failed reads offer retry. An existing user with an empty household can add a manual account without a bank connection. |
 | Narrow phone, tablet, large text, both themes | Primary actions, labels and monetary amounts stay reachable. No keyboard, status-bar or tab overlap. |
 | Foreground and day changes | Revalidate access first. A reporting-day change refreshes bill dates and month-to-date figures. An unchanged user retains drafts. |
 | Account switch and private data | The second reader never sees the first reader's charts, saved questions, receipts or device plans. |
-| Files | Import known CSV, OFX, QFX, QBO and CAMT.053 files, cancel the picker and verify that the selected account type and currency match. Check an interrupted confirmation. Attach a synthetic photo, retrieve it as its owner, deny another reader and reopen the saved CSV, JSON and calendar in a local viewer. |
-| Auth | Confirm sign-in, resend, recovery, invitation, authenticator enrollment and removal, device lock, cold return and expired-link handling. |
-| Bank | Exercise Sandbox Link exit, success, retry, update mode and OAuth return. Verify balances, posted changes, privacy and revocation with two members. |
+| Files | Import CSV, OFX, QFX, QBO and CAMT.053 files. Cancel the picker, verify account and currency and check interrupted confirmation. Open and remove an existing fictional receipt as its owner and deny a different reader. Verify new uploads and recognition stay unavailable. Reopen saved CSV, JSON and calendar files in a local viewer. |
+| Auth | Confirm returning sign-in, resend, recovery, authenticator enrollment and removal, device lock, cold return and expired-link handling. An old Family invitation cannot add a member. |
+| Bank | Confirm the test household is assigned to Sandbox before Link. Exercise Sandbox exit, success, retry, update mode and OAuth return. Verify balances, posted changes, privacy and revocation with two members. |
 | Partial bank updates | Return one valid balance and omit another, then retry inside the hourly limit. Verify that the warning remains, the retry action goes away, and a full refresh clears it. Confirm the date in Settings is qualified. |
 | Statement handoff | Try a missing bank, a linked account in the wrong currency and the correct QBO. Confirm the destination explicitly. Reopen the same statement as OFX and check for a duplicate. |
-| Saved bank authorization | In the original live login, open **Bank connections**, choose **Check bank connections**, then review and finish an eligible authorization. Drop the confirmation reply, check for one saved connection and use **Refresh banks** to import. Repeat after changing the household or login and after the review expires. Those reviews must fail. [Bank recovery](roadmap/P8-connectivity.md#finish-a-saved-authorization) |
+| Saved bank authorization | In the [held release](PLAID_TRANSPORT.md#bank-connections-during-the-market-review), check an unfinished connection without completing it or expanding access. Confirm refresh of eligible existing accounts and disconnection still work. Test completion and a lost reply only in a confirmed Sandbox household. [Bank recovery](roadmap/P8-connectivity.md#finish-a-saved-authorization) |
 | Recovery | Retry interrupted import, export, connection removal and deletion on a disposable test identity. Check that incomplete requests have a clear safe next step. |
 | Bill payment review | At large text sizes, open two same-day charges. Verify that the notes, date and amount distinguish them, the action buttons stay reachable, and Back exits a status check. Switch users with a choice pending. Check a saved match and its removal after reopening. |
 | Savings corrections | Open **Goal activity** and review Undo on the latest private manual contribution. Repeat for a planned contribution and confirm the next due date stays the same. Check Back or Escape, a lost reply, an intervening goal edit and an account switch. The next user must see no old goal or review. Verify that only an explicit confirmation can change the recorded total. |
@@ -870,16 +884,18 @@ when changing SDK dependencies.
    mixed Sandbox and Production pair could not be merged. Verify the
    [current contract and migration counts](RELEASE.md) against the
    installation, including the [Family preview history](RELEASE.md#family-preview-history).
-   Recheck the release environment, including receipt
-   retries after a lost reply or confirmed removal.
+   Verify new upload and scan actions stay unavailable while existing
+   owners can open and remove saved receipts. Check interrupted removal.
    Verify the authorization cutover, row access,
    authentication assurance, private storage and the matching Edge revision.
    Verify email delivery and suppression in staging before enabling hosted
    delivery. [Release procedure](RELEASE.md)
 2. **Authentication.** Confirm the hosted redirect allow-list, including the
    custom scheme and the intended callback, reset and email change paths.
-   Verify the approved public web domain, invitation links, SMTP, templates
-   and expiry on the intended hosted project.
+   Check both public sites and the approved inbox with an existing account.
+   Verify current SMTP delivery, confirmation, recovery and earlier unexpired
+   links before changing a working sign-in provider or publishing templates.
+   Keep new registration closed throughout this check.
 3. **Bank access.** Test [Free review](STORE_SUBMISSION.md#free-review-on-both-platforms)
    without starting Link. Confirm manual setup, statement review,
    duplicate checks and exports remain available while new enrollment is off.
@@ -906,7 +922,7 @@ when changing SDK dependencies.
    Compare the app-root privacy manifest and SDK declarations with the
    Xcode archive privacy report. On Android verify both the bundle's
    alignment policy and 16 KiB native library offsets in Play-generated
-   APKs. Check the installed OCR reader on a supported device.
+   APKs. Verify that an installed recognition module stays inactive.
    Use authorized synthetic review records. [Store builds](STORE_BUILDS.md) · [Store submission](STORE_SUBMISSION.md)
 
 ## References
@@ -960,8 +976,9 @@ pickers, Android IME Back, and app-switcher protection with a native modal
 open before release. The synthetic tests retain state during suspension.
 An OS-terminated process can still lose an in-memory draft or staged file.
 
-On iOS, enable device lock, open **Receipts → Choose a file** and send the app
-to the background with Files still open. After unlocking, verify that the
-picker resumes or cancels cleanly. Open a bank CSV in the same process.
+In a separate iOS test build with fixture uploads enabled, enable device lock,
+open **Receipts → Choose a file** and send the app to the background with
+Files still open. After unlocking, verify that the picker resumes or cancels
+cleanly. Open a fictional bank CSV in the same process.
 This checks a possible missed dismissal callback when iOS removes a modal
 presenter. The interruption still needs a physical device test.

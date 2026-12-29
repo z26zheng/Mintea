@@ -7,11 +7,12 @@ import { checkBuiltWebRevision, stampWebRelease } from './check-client-export.mj
 import { authActionFile, authActionHtml } from './auth-email-action.mjs';
 import { escapeHtml } from './web-html.mjs';
 import { writeIosAssociation } from './plaid-ios-association.mjs';
+import { writeOptionalEmailWithdrawalPage } from './optional-email-withdrawal-page.mjs';
 import { guides } from '../apps/mintea/lib/guideTopics.ts';
 import { httpsSiteOrigin, legacyMinteaOrigin, publishedMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 import {
   connectAppleEula, connectTermsPrices, connectTermsSections, connectTermsTax,
-  deletionSections, getPublicSupportContact, landingSiteTitle, publicContactCopy, publicContactSafety,
+  deletionSections, getPublicSupportContact, landingSiteTitle, privacyPolicyRevision, publicContactCopy, publicContactSafety, publicContactVerification,
   publicIssueScope, publicIssueTracker, publicResources,
 } from '../apps/mintea/lib/publicResources.ts';
 
@@ -26,7 +27,7 @@ const contact = offlinePreview ? null : getPublicSupportContact();
 const indexPath = path.resolve(process.cwd(), 'dist/index.html');
 await writeIosAssociation(path.dirname(indexPath), offlinePreview ? {} : process.env);
 const description =
-  'Track net worth, plan a budget, spot recurring bills and set savings goals for free. Try Mintea with sample data before connecting an account.';
+  'Track net worth, plan a budget, spot recurring bills and set savings goals for free. Explore Mintea with sample data. No bank login needed.';
 function demoPreviewOrigin(env) {
   // Only use Vercel's deployment hostname in an explicit Preview environment.
   // A local or independently hosted export has no approved sharing origin yet.
@@ -187,9 +188,10 @@ function section({ id, title, paragraphs, creditReportLinkLabel }) {
 function contactSection(route) {
   if (!contact) return '';
   const { heading, description } = publicContactCopy[route];
+  const verification = route === 'terms' ? '' : `<p>${escapeHtml(publicContactVerification)}</p>`;
   return `<section data-mintea-publisher-contact><h2>${escapeHtml(heading)}</h2><p>Published by ${escapeHtml(contact.publisher)}</p>
     <p>${escapeHtml(description)} <a href="${escapeHtml(contact.href)}">${escapeHtml(contact.email)}</a></p>
-    <p>${escapeHtml(publicContactSafety)}</p></section>`;
+    <p>${escapeHtml(publicContactSafety)}</p>${verification}</section>`;
 }
 
 const fallbackStyle = `<style>
@@ -223,7 +225,7 @@ function homeFallback() {
   return `<noscript>${fallbackStyle}
     <main class="mintea-resource">
       ${intro}
-        <p>Mintea is a free personal finance app for tracking balances and spending, creating budgets, and planning for bills and savings. You can enter balances and transactions yourself. Connecting a bank is optional.</p>
+        <p>Mintea is a free personal finance app for tracking balances and spending, creating budgets, and planning for bills and savings. You can enter balances and transactions yourself. New accounts and new bank connections are paused.</p>
         <p>Enable JavaScript to ${offlinePreview ? 'try the demo with sample data' : 'sign in or try the demo'}. You can read the pages below without it.</p>
         <h2>Support and account information</h2>
         ${support}
@@ -247,6 +249,8 @@ function resourceFallback(route, page) {
   const introduction = resourceDescription(route, page);
   const reviewLink = deletion && accountReviewAvailable
     ? '<p>Use the Mintea app or enable JavaScript to <a href="/security/delete-account">open the signed-in deletion review</a>.</p>' : '';
+  const revision = route === 'privacy'
+    ? `<p>Policy revision <time datetime="${privacyPolicyRevision.date}">${privacyPolicyRevision.displayDate}</time></p>` : '';
   const related = Object.entries(publicResources).filter(([slug]) => slug !== route)
     .map(([slug, resource]) => `<a href="/${slug}">${escapeHtml(resource.heading)}</a>`).join('');
   const pricing = terms ? `<section><h2>Proposed pricing</h2><dl>${connectTermsPrices.map(({ label, price, period }) =>
@@ -256,6 +260,7 @@ function resourceFallback(route, page) {
     <main class="mintea-resource" data-mintea-resource="${route}">
       <nav aria-label="Mintea resources"><a href="/">Mintea</a>${related}</nav>
       <h1>${escapeHtml(page.heading)}</h1><p>${escapeHtml(introduction)}</p>
+      ${revision}
       ${reviewLink}
       ${pricing}
       ${contactSection(route)}
@@ -284,4 +289,8 @@ await Promise.all(Object.entries(publicResources).map(([route, page]) => {
 const confirmation = path.join(path.dirname(indexPath), authActionFile);
 await mkdir(path.dirname(confirmation), { recursive: true });
 await writeFile(confirmation, authActionHtml({ preview: !productionWeb }));
+await writeOptionalEmailWithdrawalPage(path.dirname(indexPath), productionWeb ? {
+  projectUrl: accountReviewAvailable ? httpsSiteOrigin(process.env.EXPO_PUBLIC_SUPABASE_URL) : null,
+  supportEmail: contact?.email,
+} : {});
 if (productionWeb) checkBuiltWebRevision(path.dirname(indexPath), process.env);

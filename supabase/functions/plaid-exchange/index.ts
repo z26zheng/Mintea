@@ -1,5 +1,6 @@
 /** Exchange a single-use Plaid token and keep partial account setup recoverable. */
 import { handler, json, readJson, HttpError } from '../_shared/http.ts';
+import { liveBankSetupOpen } from '../_shared/bankLaunchScope.ts';
 import { permitsNewPlaidEnrollment, permitsPaidPlaidEnrollment, PlaidEnrollmentPaused, plaidEnrollmentPausedResponse } from '../_shared/plaidEnrollment.ts';
 import { plaidAutomationSignal } from '../_shared/plaidAutomation.ts';
 import { householdPlaidEnvironment, loadItemForCaller, requireCaller, requireCallerSession } from '../_shared/supabase.ts';
@@ -22,16 +23,23 @@ Deno.serve(handler(async (req) => {
   if (req.method !== 'POST') throw new HttpError(405, 'Use POST.');
 
   const session = await requireCallerSession(req, caller);
+  const environment = await householdPlaidEnvironment(caller);
+  const liveSetupHeld = environment === 'production' && !liveBankSetupOpen;
   if (recovery) {
+    if (liveSetupHeld) {
+      if (recovery.action === 'finish-saved') return plaidEnrollmentPausedResponse();
+      const response = json({ review: null });
+      response.headers.set('Cache-Control', 'private, no-store');
+      return response;
+    }
     return recoverSavedAuthorization(caller.admin, {
-      p_owner_id: caller.userId, p_household_id: caller.householdId, p_environment: await householdPlaidEnvironment(caller),
+      p_owner_id: caller.userId, p_household_id: caller.householdId, p_environment: environment,
       ...session,
     }, recovery, req.signal);
   }
   if (availabilityRequest) {
-    const environment = await householdPlaidEnvironment(caller);
-    const allowPilot = permitsNewPlaidEnrollment(environment, caller.userId);
-    const allowPaid = permitsPaidPlaidEnrollment(environment);
+    const allowPilot = !liveSetupHeld && permitsNewPlaidEnrollment(environment, caller.userId);
+    const allowPaid = !liveSetupHeld && permitsPaidPlaidEnrollment(environment);
     const result = environment === 'sandbox'
       ? { availability: 'available', periodEndsAt: null }
       : allowPilot || allowPaid
@@ -42,12 +50,14 @@ Deno.serve(handler(async (req) => {
     return response;
   }
   if (statusRequest) {
-    const environment = await householdPlaidEnvironment(caller);
     const status = await readExchangeStatus(caller, environment, session.p_session_id, session.p_aal);
     const response = json({ status });
     response.headers.set('Cache-Control', 'private, no-store');
     return response;
   }
+  // A late token or saved retry could otherwise attach a staged grant
+  // without contacting Plaid. Keep it in the existing reconciliation flow.
+  if (liveSetupHeld) return plaidEnrollmentPausedResponse();
 
   const { publicToken, phoneNumber } = body ?? {};
   if (typeof publicToken !== 'string' || publicToken.length === 0 || publicToken.length > 1024) {
@@ -57,7 +67,6 @@ Deno.serve(handler(async (req) => {
     throw new HttpError(400, 'Enter a valid phone number including its country code.');
   }
 
-  const environment = await householdPlaidEnvironment(caller);
   if (continuing && (environment !== 'production' ||
     Object.keys(body ?? {}).some(key => key !== 'action' && key !== 'publicToken' && key !== 'phoneNumber'))) {
     throw new HttpError(400, 'This retry must use the original live bank connection.');

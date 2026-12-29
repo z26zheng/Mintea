@@ -25,6 +25,7 @@ async function initialize(db) {
     $$;
   `);
   for (const name of (await readdir(migrations)).filter((file) => file.endsWith('.sql')).sort()) {
+    if (name === '20261228085600_hold_new_family_access.sql') await seedFamily(db);
     let sql = await readFile(new URL(name, migrations), 'utf8');
     if (name === '20260727000100_initial_schema.sql') {
       sql = sql.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
@@ -32,8 +33,12 @@ async function initialize(db) {
     }
     await db.exec(sql);
   }
+}
+
+async function seedFamily(db) {
   await db.exec('alter table auth.users disable trigger on_auth_user_created');
   await db.query('insert into auth.users (id, email) values ($1,$2), ($3,$4)', [user, address.toUpperCase(), otherUser, otherAddress]);
+  await db.exec('alter table auth.users enable trigger on_auth_user_created');
   await db.query("insert into public.households (id, name, timezone) values ($1,'Fixture','UTC')", [home]);
   await db.query('insert into public.profiles (id, household_id) values ($1,$3),($2,$3)', [user, otherUser, home]);
   await db.query("insert into public.household_members (household_id, user_id, role) values ($1,$2,'owner'),($1,$3,'member')", [home, user, otherUser]);

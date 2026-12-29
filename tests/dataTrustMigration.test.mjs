@@ -8,6 +8,8 @@ import { PGlite } from '@electric-sql/pglite';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const MIGRATIONS = join(ROOT, 'supabase', 'migrations');
+const FAMILY_HOLD = '20261228085600_hold_new_family_access.sql';
+const RECEIPT_HOLD = '20261228085700_hold_new_receipt_attachments.sql';
 
 const ids = {
   user: '00000000-0000-4000-8000-000000000001',
@@ -31,7 +33,7 @@ const ids = {
     '00000000-0000-4000-8000-000000000018',
 };
 
-async function applyMigrations(db) {
+async function applyMigrations(db, { before, existingUsers = [] } = {}) {
   await db.exec(`
     create role anon;
     create role authenticated;
@@ -52,35 +54,46 @@ async function applyMigrations(db) {
     as $$ select null::uuid $$;
   `);
 
+  // Start with existing Auth identities. The ledger fixtures supply the
+  // corresponding households and memberships with stable test IDs.
+  for (const user of [[ids.user, 'qa@example.test'], ...existingUsers]) {
+    await db.query('insert into auth.users (id, email) values ($1, $2)', user);
+  }
+
   const names = (await readdir(MIGRATIONS))
     .filter((name) => name.endsWith('.sql'))
     .sort();
 
-  for (const name of names) {
-    let sql = await readFile(join(MIGRATIONS, name), 'utf8');
+  let next = 0;
+  async function migrate(stopBefore) {
+    const end = stopBefore === undefined ? names.length : names.indexOf(stopBefore);
+    assert.ok(end >= next, `Missing or already applied migration: ${stopBefore}`);
+    for (; next < end; next++) {
+      const name = names[next];
+      let sql = await readFile(join(MIGRATIONS, name), 'utf8');
 
-    // PGlite supplies gen_random_uuid but not Supabase's pg_trgm extension.
-    // The omitted index is unrelated to these migration behavior checks.
-    if (name === '20260727000100_initial_schema.sql') {
-      sql = sql
-        .replace(/create extension if not exists pgcrypto;\s*/g, '')
-        .replace(/create extension if not exists pg_trgm;\s*/g, '')
-        .replace(
-          /create index transactions_description_trgm_idx[\s\S]*?;\s*/g,
-          '',
-        );
+      // PGlite supplies gen_random_uuid but not Supabase's pg_trgm extension.
+      // The omitted index is unrelated to these migration behavior checks.
+      if (name === '20260727000100_initial_schema.sql') {
+        sql = sql
+          .replace(/create extension if not exists pgcrypto;\s*/g, '')
+          .replace(/create extension if not exists pg_trgm;\s*/g, '')
+          .replace(
+            /create index transactions_description_trgm_idx[\s\S]*?;\s*/g,
+            '',
+          );
+      }
+
+      await db.exec(sql);
     }
-
-    await db.exec(sql);
   }
+
+  await migrate(before);
+  return migrate;
 }
 
 async function seedMergeScenario(db) {
   await db.exec(`
-    alter table auth.users disable trigger on_auth_user_created;
-    insert into auth.users (id, email)
-    values ('${ids.user}', 'qa@example.com');
-
     create or replace function auth.uid()
     returns uuid
     language sql
@@ -382,9 +395,11 @@ test('an explicit verified-balance merge retains only reviewed, exact missing de
   const member = '00000000-0000-4000-8000-000000000097';
   const otherHousehold = '00000000-0000-4000-8000-000000000098';
   try {
-    await applyMigrations(db);
+    const migrate = await applyMigrations(db, {
+      before: FAMILY_HOLD,
+      existingUsers: [[member, 'nonowner-merge@example.test']],
+    });
     await seedMergeScenario(db);
-    await db.query("insert into auth.users (id, email) values ($1, 'nonowner-merge@example.test')", [member]);
     await db.query("insert into households (id, name) values ($1, 'Another household')", [otherHousehold]);
     await db.query(`insert into household_members (user_id, household_id, role) values ($1,$2,'member'), ($3,$4,'owner')`,
       [member, ids.household, ids.user, otherHousehold]);
@@ -425,6 +440,15 @@ test('an explicit verified-balance merge retains only reviewed, exact missing de
     [ids.household, ids.source, ids.destination]);
     await db.exec('alter table account_balances enable trigger account_balances_sync_investment_currency');
 
+    // Exercise the historical audience change before the hold. The reviews
+    // below use the existing shared accounts on the upgraded schema.
+    const sharedReview = await reviewMerge(db);
+    await db.query("update accounts set visibility = 'private' where id = $1", [ids.source]);
+    await assert.rejects(reviewMerge(db), /same sharing setting/);
+    await assert.rejects(merge(sharedReview), /same sharing setting/);
+    await db.query("update accounts set visibility = 'family' where id = $1", [ids.source]);
+    await migrate();
+
     const earlier = await reviewMerge(db);
     assert.deepEqual(reviewFields(earlier), { verified_balance_matches: 4, verified_balance_conflicts: 5,
       verified_balance_match_dates: ['2026-07-07', '2026-07-06', '2026-07-05'],
@@ -460,10 +484,6 @@ test('an explicit verified-balance merge retains only reviewed, exact missing de
     await db.query("insert into auth.mfa_factors (user_id, status) values ($1, 'verified')", [ids.user]);
     await assert.rejects(merge(current), /Verify your authenticator/);
     await db.query('delete from auth.mfa_factors where user_id = $1', [ids.user]);
-    await db.query("update accounts set visibility = 'private' where id = $1", [ids.source]);
-    await assert.rejects(reviewMerge(db), /same sharing setting/);
-    await assert.rejects(merge(current), /same sharing setting/);
-    await db.query("update accounts set visibility = 'family' where id = $1", [ids.source]);
 
     const ready = await reviewMerge(db);
     const sourceBefore = await balanceRows(ids.source);
@@ -498,9 +518,11 @@ test('merge history records current evidence only for the owner who performed th
   const member = '00000000-0000-4000-8000-000000000071';
   const anotherHousehold = '00000000-0000-4000-8000-000000000072';
   try {
-    await applyMigrations(db);
+    const migrate = await applyMigrations(db, {
+      before: FAMILY_HOLD,
+      existingUsers: [[member, 'merge-history-member@example.test']],
+    });
     await seedMergeScenario(db);
-    await db.query('insert into auth.users (id, email) values ($1,$2)', [member, 'merge-history-member@example.test']);
     await db.query('insert into households (id,name) values ($1,\'Other household\')', [anotherHousehold]);
     await db.query('insert into household_members (household_id,user_id,role) values ($1,$2,\'member\'),($3,$2,\'owner\')',
       [ids.household, member, anotherHousehold]);
@@ -510,6 +532,7 @@ test('merge history records current evidence only for the owner who performed th
     await db.query("select set_config('request.jwt.claim.sub', $1, false)", [ids.user]);
     await db.query('update accounts set plaid_item_id = $1 where id = $2', [ids.itemA, ids.savings]);
     await db.query('update accounts set visibility = \'family\' where id in ($1,$2)', [ids.source, ids.destination]);
+    await migrate();
     const [manualA, manualB] = (await db.query(`insert into accounts (household_id, owner_user_id, name, type, currency, is_manual, mask)
       values ($1,$2,'Two manual accounts','depository','USD',true,'1234'), ($1,$2,'Two manual accounts','depository','USD',true,'1234')
       returning id`, [ids.household, ids.user])).rows;
@@ -572,7 +595,7 @@ test('data-trust migration executes and preserves merge invariants', async () =>
   await db.waitReady;
 
   try {
-    await applyMigrations(db);
+    const migrate = await applyMigrations(db, { before: RECEIPT_HOLD });
     await seedMergeScenario(db);
 
     const preview = await reviewMerge(db);
@@ -598,8 +621,10 @@ test('data-trust migration executes and preserves merge invariants', async () =>
       insert into plaid_item_secrets (item_id, access_token) values ('${ids.itemA}', 'synthetic');
       insert into transaction_receipts (transaction_id, household_id,owner_user_id,content_type,size_bytes,state)
       values ('${ids.sourceOverlapA}', '${ids.household}', '${ids.user}', 'image/jpeg',100,'available');
-      set role authenticated;
     `);
+    // A receipt added after the preview still invalidates it after the hold.
+    await migrate();
+    await db.exec('set role authenticated');
     await assert.rejects(db.query('select * from merge_duplicate_accounts($1,$2)', [ids.source,ids.destination]), /Preview the merge again/);
     await assert.rejects(db.query('select * from move_verified_duplicate_data($1,$2)', [ids.source,ids.destination]), /permission denied/);
     await assert.rejects(db.query('select * from merge_duplicate_accounts($1,$2,$3,$4)',
@@ -941,9 +966,11 @@ test('review requires ownership of both connections and protects other membersâ€
   const memberItem = '00000000-0000-4000-8000-000000000092';
   const memberAccount = '00000000-0000-4000-8000-000000000093';
   try {
-    await applyMigrations(db);
+    const migrate = await applyMigrations(db, {
+      before: FAMILY_HOLD,
+      existingUsers: [[member, 'merge-member@example.test']],
+    });
     await seedMergeScenario(db);
-    await db.query("insert into auth.users (id, email) values ($1,'merge-member@example.test')", [member]);
     await db.query("insert into household_members (user_id, household_id, role) values ($1,$2,'member')", [member, ids.household]);
     await db.query("update accounts set visibility = 'family' where id in ($1,$2)", [ids.source, ids.destination]);
     await db.query(`insert into plaid_items (id, household_id, owner_user_id, plaid_item_id, plaid_institution_id, institution_name)
@@ -952,6 +979,7 @@ test('review requires ownership of both connections and protects other membersâ€
       plaid_account_id, name, type, currency, mask, is_asset)
       values ($1,$2,$3,'family',$4,'member-checking','Member checking','depository','USD','1234',true)`,
     [memberAccount, ids.household, member, memberItem]);
+    await migrate();
     await db.exec('set role authenticated');
     await assert.rejects(db.query('select review_duplicate_account_merge($1,$2)', [ids.source, memberAccount]), /must belong to you/);
     await db.exec('reset role');
@@ -969,11 +997,12 @@ test('review requires ownership of both connections and protects other membersâ€
 test('an authenticated owner can merge with a surviving sibling, protecting receipts, access and explicit choices', async () => {
   const db = new PGlite();
   try {
-    await applyMigrations(db);
+    const migrate = await applyMigrations(db, { before: FAMILY_HOLD });
     await seedMergeScenario(db);
+    await db.query("update accounts set visibility = 'family' where id = $1", [ids.source]);
+    await migrate(RECEIPT_HOLD);
     await db.exec(`
       update accounts set plaid_item_id = '${ids.itemA}' where id = '${ids.savings}';
-      update accounts set visibility = 'family' where id = '${ids.source}';
       update transactions set review_overridden = true, needs_review = true where id = '${ids.destinationOverlap}';
       insert into transaction_receipts (
         transaction_id, household_id, owner_user_id, content_type, size_bytes, state, description, legacy_primary
@@ -987,8 +1016,11 @@ test('an authenticated owner can merge with a surviving sibling, protecting rece
     await assert.rejects(merge(), /same sharing/);
     await db.exec(`reset role; update accounts set visibility = 'private' where id = '${ids.source}'; set role authenticated`);
     await assert.rejects(merge(), /receipts/);
-    await db.exec(`reset role; update transaction_receipts set state = 'available' where transaction_id = '${ids.destinationOverlap}';
-      insert into auth.mfa_factors (user_id,status) values ('${ids.user}','verified'); set role authenticated`);
+    await db.exec(`reset role; update transaction_receipts set state = 'available'
+      where transaction_id = '${ids.destinationOverlap}'`);
+    // Finish the pre-existing upload before testing receipt moves on the held schema.
+    await migrate();
+    await db.exec(`insert into auth.mfa_factors (user_id,status) values ('${ids.user}','verified'); set role authenticated`);
     await assert.rejects(merge(), /authenticator/);
     await db.exec('reset role; delete from auth.mfa_factors');
     const before = (await db.query('select id, size_bytes from transaction_receipts order by size_bytes')).rows;

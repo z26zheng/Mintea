@@ -16,6 +16,7 @@ test('workspace results open only known settings without executing account actio
   for (const [phrase, task] of [
     ['change display name', 'name'], ['time zone', 'timezone'], ['dark mode', 'appearance'],
     ['sign out', 'session'], ['change password', 'password'], ['forgot password', 'password'], ['bank connections', 'connections'], ['connect bank', 'connect'],
+    ['signup declaration', 'declaration'], ['withdraw declaration', 'declaration'],
     ['sign out other devices', 'other-sessions'], ['lost phone', 'other-sessions'],
   ]) {
     assert.equal(searchWorkspaceCommands(phrase)[0]?.href.params.task, task, phrase);
@@ -90,6 +91,7 @@ test('existing section links resolve and malformed sections fall back to Profile
 
 test('search opens the matching setting rather than another form in its section', () => {
   const settings = [
+    ['signup declaration', 'access', 'declaration'], ['withdraw declaration', 'access', 'declaration'],
     ['time zóne', 'profile', 'timezone'],
     ['edit display name', 'profile', 'name'],
     ['remove display name', 'profile', 'name'],
@@ -143,6 +145,54 @@ test('both search catalogs open Family account sharing for visibility choices', 
   }
   assert.equal(searchWorkspaceCommands('family invite')[0]?.href, '/family');
   assert.equal(searchSettings('family invite', true)[0]?.path, '/family');
+});
+
+test('search describes launch holds while keeping reviews and manual alternatives available', () => {
+  const preferences = { pathname: '/(tabs)/notifications', params: { pane: 'preferences' } };
+  const banks = { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } };
+  for (const native of [false, true]) {
+    const settings = (query) => searchSettings(query, native)[0];
+    const command = (query) => searchWorkspaceCommands(query, native)[0];
+
+    for (const result of [settings('connect a bank'), command('connect a bank')]) {
+      assert.match(result.detail, /New live bank connections are paused/);
+    }
+    for (const query of ['import statements', 'import a statement']) {
+      assert.equal(settings(query).path, '/import', query);
+      assert.equal(command(query).href, '/import', query);
+    }
+    for (const query of ['disconnect bank', 'repair bank', 'refresh bank']) {
+      assert.equal(settings(query).topic, 'connections', query);
+      assert.deepEqual(command(query).href, banks, query);
+      assert.match(command(query).detail, /refresh eligible accounts or disconnect/);
+    }
+
+    for (const query of ['family invite', 'revoke invitation', 'leave family', 'review pending invitations']) {
+      assert.equal(settings(query).path, '/family', query);
+      assert.equal(command(query).href, '/family', query);
+      assert.match(settings(query).detail, /Review members, invitations and existing access/);
+    }
+    for (const query of ['make account private', 'make shared account private', 'make shared accounts private']) {
+      const sharing = { pathname: '/family', params: { task: 'account-sharing' } };
+      assert.deepEqual(settings(query).path, sharing, query);
+      assert.deepEqual(command(query).href, sharing, query);
+      assert.match(settings(query).detail, /make them private/);
+      assert.match(command(query).detail, /make them private/);
+    }
+
+    assert.deepEqual(settings('turn off optional alert emails').path, preferences);
+    assert.deepEqual(command('turn off optional alert emails').href, preferences);
+    assert.match(settings('alert preferences').detail, /turn off optional emails/);
+    assert.match(command('alert preferences').detail, /turn off optional emails/);
+    assert.match(command('cancel Mintea subscription').detail, /manage an existing Connect subscription/);
+    assert.match(command('add real estate').detail, /value you enter/);
+    assert.equal(command('remove receipt').href, '/(tabs)/transactions');
+    assert.equal(settings('delete account').path, '/security/delete-account');
+    for (const [query, path] of [['contact support', '/help'], ['privacy policy', '/privacy']]) {
+      assert.equal(settings(query).path, path, query);
+      assert.equal(command(query).href, path, query);
+    }
+  }
 });
 
 test('device lock searches lead to the native control or the browser privacy guide', () => {

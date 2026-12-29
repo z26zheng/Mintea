@@ -10,6 +10,7 @@ type Dependencies = {
   env: Environment;
   createRpc: () => (name: string, args: Record<string, unknown>) => Promise<unknown>;
   request?: (url: string, init: RequestInit) => Promise<Response>;
+  externalTransfersOpen?: boolean;
 };
 
 function localSimulatorAllowed(env: Environment): boolean {
@@ -20,7 +21,7 @@ function localSimulatorAllowed(env: Environment): boolean {
   return url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]', 'kong'].includes(url.hostname);
 }
 
-export function createSavingsWorkerHandler({ env, createRpc, request: fetchDwolla = fetch }: Dependencies) {
+export function createSavingsWorkerHandler({ env, createRpc, request: fetchDwolla = fetch, externalTransfersOpen = false }: Dependencies) {
   return handler(async (request) => {
     if (request.method !== 'POST') throw new HttpError(405, 'Use POST for the savings scheduler');
     if (!hasSeparateServiceAuthorization(request.headers, env('SUPABASE_SERVICE_ROLE_KEY'),
@@ -39,6 +40,8 @@ export function createSavingsWorkerHandler({ env, createRpc, request: fetchDwoll
       throw new HttpError(400, 'Choose a supported savings scheduler provider');
     }
 
+    const allowSubmission = provider === 'simulator' || externalTransfersOpen;
+    if (checkOnly && !allowSubmission) throw new HttpError(409, 'New Dwolla Sandbox transfers are paused');
     let externalProcessor: TransferProcessor | undefined;
     if (provider === 'simulator') {
       if (!localSimulatorAllowed(env)) throw new HttpError(409, 'The local savings simulator is disabled');
@@ -49,11 +52,28 @@ export function createSavingsWorkerHandler({ env, createRpc, request: fetchDwoll
         throw new HttpError(409, 'Dwolla Sandbox access is disabled');
       }
       const processor = createDwollaSandboxProcessor({ key, secret, request: fetchDwolla });
-      const access = await processor.verifyAccess(env('MINTEA_DWOLLA_SANDBOX_ACCOUNT_ID'));
-      // Staging refreshes the database heartbeat even when the queue is empty.
-      if (access.status !== 'verified') return json({ error: access.error }, 503);
-      if (checkOnly) return json({ environment: access.environment, status: access.status });
-      externalProcessor = processor;
+      const pin = env('MINTEA_DWOLLA_SANDBOX_ACCOUNT_ID');
+      if (allowSubmission) {
+        const access = await processor.verifyAccess(pin);
+        // Staging refreshes the database heartbeat even when the queue is empty.
+        if (access.status !== 'verified') return json({ error: access.error }, 503);
+        if (checkOnly) return json({ environment: access.environment, status: access.status });
+        externalProcessor = processor;
+      } else {
+        let access: ReturnType<typeof processor.verifyAccess> | undefined;
+        externalProcessor = {
+          readAvailability: async () => null,
+          submit: async () => { throw new Error('New Dwolla Sandbox transfers are paused'); },
+          lookup: async (...args) => {
+            // Reconciliation is the only reason to contact Dwolla during the hold.
+            // A queue of scheduled work must never authenticate with the provider.
+            if ((await (access ??= processor.verifyAccess(pin))).status !== 'verified') {
+              throw new Error('Could not verify Dwolla Sandbox access');
+            }
+            return processor.lookup(...args);
+          },
+        };
+      }
     }
 
     const invoke = createRpc();
@@ -84,7 +104,7 @@ export function createSavingsWorkerHandler({ env, createRpc, request: fetchDwoll
         submit: () => rpc<ProcessorObservation>('run_automated_savings_simulator', { ...claim, p_submit: true }),
         lookup: () => rpc<ProcessorObservation>('run_automated_savings_simulator', { ...claim, p_submit: false }),
       };
-    });
+    }, { allowSubmission });
     return json(results);
   });
 }

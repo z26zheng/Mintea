@@ -57,6 +57,8 @@ function localPlaidLink(service, reader, householdId, pilotEnabled) {
   const callbacks = loadEdge('_shared/plaidLinkCallback.ts', { './emailOrigin.ts': loadEdge('_shared/emailOrigin.ts') });
   loadEdge('plaid-link-token/index.ts', {
     '../_shared/http.ts': http,
+    // This test exercises the staged pilot policy with a fictional provider.
+    '../_shared/bankLaunchScope.ts': { liveBankSetupOpen: true },
     '../_shared/plaidEnrollment.ts': loadEdge('_shared/plaidEnrollment.ts', { './http.ts': http }, deno),
     '../_shared/plaidLinkCallback.ts': callbacks,
     '../_shared/plaid.ts': {

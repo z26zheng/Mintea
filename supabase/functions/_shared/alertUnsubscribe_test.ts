@@ -18,6 +18,7 @@ Deno.test('alert unsubscribe uses a purpose-bound stable HMAC and stores a diges
     .digest('hex');
   assert.deepEqual(result, {
     url: `${origin}/functions/v1/notification-email-feedback/unsubscribe?token=${token}`,
+    token,
     digest: createHash('sha256').update(token, 'ascii').digest('hex'),
   });
   assert.deepEqual(await alertUnsubscribe({ ...input, email: ` ${input.email.toUpperCase()} ` }, env), result);

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { cleanupCreditReports, runCreditCleanupCommand } from '../scripts/credit-cleanup.ts';
 import { handleCreditCleanup } from '../supabase/functions/credit-report/cleanup.ts';
-import { inspectSpinwheel, spinwheelConfiguration } from '../supabase/functions/credit-report/configuration.ts';
+import { inspectSpinwheel, loadSpinwheelSandbox, spinwheelConfiguration } from '../supabase/functions/credit-report/configuration.ts';
 
 const local = 'http://127.0.0.1:54351';
 const env = (overrides={}) => key => ({
@@ -149,13 +149,25 @@ const settings = {
 };
 const emptyQueue = { open: 0, retryScheduled: 0, awaitingProviderEvidence: 0 };
 
+test('the release keeps a configured, enrolled Spinwheel case unavailable for new provider work', async () => {
+  const configured = spinwheelConfiguration(env(testConfig));
+  assert.equal(configured.enabled, false);
+  assert.equal(configured.apiKey, 'fixture-vendor', 'the existing withdrawal adapter can still authenticate');
+  for (const action of ['status', 'connect', 'verify', 'pull', 'read', 'pdf']) {
+    assert.equal(loadSpinwheelSandbox(env(testConfig), configuredTester, action, configuredTester), null);
+  }
+  assert.equal(typeof loadSpinwheelSandbox(env(testConfig), configuredTester, 'revoke', null), 'function');
+  const inspection = await inspectSpinwheel(env(testConfig), async () => ({ data: enrolled, error: null }));
+  assert.deepEqual(inspection, { ...settings, enabled: false });
+});
+
 test('Spinwheel checks read the configured tester and aggregate counts without starting a provider or cleanup action', async () => {
   let calls = 0;
   const inspect = () => inspectSpinwheel(env(testConfig), async tester => {
     calls++;
     assert.equal(tester, configuredTester);
     return { data: { ...enrolled, raw: 'private' }, error: null };
-  });
+  }, true);
   const result = await runCreditCleanupCommand(['--check-spinwheel'], env(), async (url, request) => {
     assert.equal(url, local + '/functions/v1/credit-report?check=spinwheel');
     assert.equal(request.method, 'GET');
@@ -225,7 +237,7 @@ test('Spinwheel diagnostics distinguish incomplete configuration from queued cle
   const diagnostic = await inspectSpinwheel(invalid, async tester => {
     assert.equal(tester, null);
     return { data: { enrolled: false, eligibleHousehold: false, verifiedFactor: false }, error: null };
-  });
+  }, true);
   assert.deepEqual(diagnostic, { ...settings, testerConfigured: false, phoneConfigured: false,
     enrolled: false, eligibleHousehold: false, verifiedFactor: false });
   assert.equal(await inspectSpinwheel(env(testConfig), async () => ({ data: enrolled, error: new Error('private') })), null);

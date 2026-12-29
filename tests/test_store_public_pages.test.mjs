@@ -8,7 +8,8 @@ import { pathToFileURL } from 'node:url';
 import { copyPublicVerifier } from './publicIdentityFixture.mjs';
 import { parseStoreSiteOptions } from '../scripts/check-client-export.mjs';
 import { authActionPath } from '../scripts/auth-email-action.mjs';
-import { actionResponse } from './support/authActionFixture.mjs';
+import { actionResponse, withdrawalResponse } from './support/authActionFixture.mjs';
+import { emailWithdrawalPagePath } from '../supabase/functions/_shared/emailOrigin.ts';
 import project from '../scripts/production-supabase.json' with { type: 'json' };
 
 const origin = 'https://mintea.example.com';
@@ -123,7 +124,7 @@ function html(content, headers = {}) {
 }
 
 const scriptBody = (values = settings) => 'globalThis.mintea = ' + JSON.stringify({
-  ...values, mode: values.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME ? 'mintea-publisher-site-v1' : 'mintea-personal-site-v1',
+  ...values, signIn: 'mintea-email-only-v1', mode: values.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME ? 'mintea-publisher-site-v1' : 'mintea-personal-site-v1',
 }) + ';';
 function asset(path, values = settings) {
   return path.endsWith('.css')
@@ -138,6 +139,7 @@ function shellMarkup(script, style) {
 
 function officialResponse({ origin: site, pathname, search }) {
   if (site === officialOrigin && pathname === authActionPath && !search) return actionResponse();
+  if (site === officialOrigin && pathname === emailWithdrawalPagePath && !search) return withdrawalResponse(support);
   if (site === legacyOrigin) {
     if (pathname === legacyStyle || pathname === legacyScript) return asset(pathname, legacySettings);
     return html(shellMarkup(legacyScript, legacyStyle));
@@ -225,10 +227,18 @@ test('checks official auth returns on both origins and keeps public pages and th
     return officialResponse(page);
   }, { iosBankReturn: true });
   assert.deepEqual(seen.filter((url) => url.startsWith(officialOrigin)),
-    [...information, deletionReviewPath, ...returns, bankReturn, entryStyle, entryScript, authActionPath].map((path) => officialOrigin + path));
+    [...information, deletionReviewPath, ...returns, bankReturn, entryStyle, entryScript, authActionPath, emailWithdrawalPagePath]
+      .map((path) => officialOrigin + path));
   assert.deepEqual(seen.filter((url) => url.startsWith(legacyOrigin)),
     [...returns, legacyStyle, legacyScript].map((path) => legacyOrigin + path));
-  assert.equal(seen.length, information.length + 2 * returns.length + 7);
+  assert.equal(seen.length, information.length + 2 * returns.length + 8);
+});
+
+test('store submission checks the published withdrawal page against its reviewed support address', async () => {
+  await assert.rejects(checkOfficialSite(officialSettings, async url => {
+    const target = new URL(url);
+    return target.pathname === emailWithdrawalPagePath ? withdrawalResponse('old@example.test') : officialResponse(target);
+  }), /protected email withdrawal/);
 });
 
 const revision = 'a'.repeat(40);
@@ -337,6 +347,10 @@ test('requires private headers on each action page on both Mintea origins', asyn
 });
 
 test('requires the approved project and public key in each legacy return’s active entry scripts', async () => {
+  await assert.rejects(checkOfficialSite(officialSettings, async url => url === legacyOrigin + legacyScript
+    ? new Response(scriptBody(legacySettings).replace('mintea-email-only-v1', 'mintea-web-google-v1'),
+      { headers: { 'content-type': 'application/javascript' } })
+    : officialResponse(new URL(url))), /email-only sign-in/);
   const wrongProject = 'https://different-project.example.com';
   const wrongKey = 'sb_publishable_differentFixture';
   for (const values of [
@@ -584,6 +598,9 @@ test('the active entry must carry the correct project, public key, website and c
   for (const [source, reason] of [
     ['globalThis.mintea = {};', /public Supabase/],
     [scriptBody().replace('mintea-publisher-site-v1', ''), /personal or publisher site/],
+    [scriptBody().replace('mintea-email-only-v1', ''), /email-only sign-in/],
+    [scriptBody().replace('mintea-email-only-v1', 'mintea-web-google-v1'), /email-only sign-in/],
+    [scriptBody() + '"mintea-web-google-v1"', /email-only sign-in/],
     [scriptBody().replace('mintea-publisher-site-v1', 'mintea-personal-site-v1'), /personal or publisher site/],
     [scriptBody() + '"mintea-personal-site-v1"', /personal or publisher site/],
     [scriptBody({ ...settings, EXPO_PUBLIC_SUPABASE_URL: settings.EXPO_PUBLIC_SUPABASE_URL + '.example.org' }), /public Supabase/],

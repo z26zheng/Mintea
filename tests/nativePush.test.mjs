@@ -14,6 +14,7 @@ function fakeEnrollment(overrides = {}) {
   let stored = null;
   const events = [];
   const enrollment = createPushEnrollment({
+    registrationAllowed: true,
     load: async () => stored,
     save: async (value) => { stored = value; events.push(value?.phase ?? 'cleared'); },
     identifiers: async () => ({ id, installationId, proof }),

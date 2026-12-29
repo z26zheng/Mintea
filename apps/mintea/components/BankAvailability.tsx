@@ -7,14 +7,14 @@ import { useAccountAccess } from '../lib/accountAccessBoundary';
 import { useAuth } from '../lib/auth';
 import { useDeviceLock } from '../lib/deviceLock';
 import { deviceLockCoversSession } from '../lib/deviceLockState';
-import type { PlaidExchangeStore } from '../lib/usePlaidConnect';
+import type { PlaidExchangeReview, PlaidExchangeStore } from '../lib/usePlaidConnect';
 import { Button } from './ui';
 
 type CheckAvailability = () => Promise<PlaidLinkAvailability>;
 type CheckState = { view: object; result?: PlaidLinkAvailability; checkedAt?: number };
 
 const checkNote = 'Only starting setup can reserve a slot.';
-const otherOptions = 'You can still import statements, reconnect or disconnect. Review unfinished setup before importing the same account.';
+const otherOptions = 'You can still import statements or disconnect a bank. Review unfinished setup before importing the same account.';
 const unknownAvailability: PlaidLinkAvailability = { availability: 'unknown', periodEndsAt: null };
 const availabilityLifetimeMs = 60_000;
 const maxTimerDelayMs = 2_147_483_647;
@@ -29,9 +29,9 @@ export function BankAvailability({ check, automatic = false, scope, disabled = f
   showCheck = true, renderSetup }: {
   check?: CheckAvailability;
   automatic?: boolean;
-  scope?: object;
+  scope?: PlaidExchangeReview;
   disabled?: boolean;
-  enrollment?: Pick<PlaidExchangeStore, 'subscribe' | 'getEnrollmentPauseRevision' | 'clearEnrollmentPause'>;
+  enrollment?: Pick<PlaidExchangeStore, 'subscribe' | 'getEnrollmentPauseRevision' | 'clearEnrollmentPause' | 'beginReviewAvailabilityCheck'>;
   reviewRequired?: boolean;
   showCheck?: boolean;
   renderSetup?: (available: boolean, availabilityControl: ReactNode, canStartSetup: () => boolean) => ReactNode;
@@ -79,6 +79,7 @@ export function BankAvailability({ check, automatic = false, scope, disabled = f
     if (!start || pending.current || !isCurrent()) return;
     const attempt = {};
     pending.current = attempt;
+    const recordAvailability = !automatic && scope ? enrollment?.beginReviewAvailabilityCheck(scope) : undefined;
     publish({ view });
     let result: PlaidLinkAvailability;
     try {
@@ -93,8 +94,9 @@ export function BankAvailability({ check, automatic = false, scope, disabled = f
       return;
     }
     if (!automatic && result.availability === 'available') enrollment?.clearEnrollmentPause(pauseRevision);
+    recordAvailability?.(result.availability);
     publish({ view, result, checkedAt: Date.now() });
-  }, [automatic, enrollment, isCurrent, pauseRevision, publish, view]);
+  }, [automatic, enrollment, isCurrent, pauseRevision, publish, scope, view]);
 
   useLayoutEffect(() => {
     if (!ready) return;
@@ -140,7 +142,7 @@ export function BankAvailability({ check, automatic = false, scope, disabled = f
   const fallback = renderSetup && !scope ? 'You can add a manual account or import statements for free.' : otherOptions;
   const status = expiresAt <= now ? '' : result?.availability === 'available'
     ? `Setup was available at this check. ${reviewRequired ? 'Review the earlier connection before starting again.' : 'Mintea checks again when you start.'}`
-    : result?.availability === 'unavailable' ? `New bank setup was unavailable at this check. ${fallback}`
+    : result?.availability === 'unavailable' ? `New bank setup is paused. ${fallback}`
       : `Couldn’t verify bank availability. ${fallback}`;
   const message = automatic ? period : [status, period].filter(Boolean).join(' ');
   const announcement = <Text role="status" accessibilityLiveRegion="polite" className={message ? detail : 'h-0'}>

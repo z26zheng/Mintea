@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import * as familyLaunchScope from '../apps/mintea/lib/familyLaunchScope.ts';
 
 const file = new URL('../apps/mintea/app/family/index.tsx', import.meta.url);
 const { outputText } = ts.transpileModule(readFileSync(file, 'utf8') + '\nexport { FamilyScreen };', {
@@ -9,7 +10,8 @@ const { outputText } = ts.transpileModule(readFileSync(file, 'utf8') + '\nexport
 });
 
 function familyScreen({ solo = false, fontScale = 1, shared = [], platform = 'web', task, from, extraParams = {},
-  preparePlans = async () => {}, fetchProfile = async () => assert.fail('a successful exit needs no receipt check') } = {}) {
+  preparePlans = async () => {}, fetchProfile = async () => assert.fail('a successful exit needs no receipt check'),
+  familyScope = { familyInvitationsOpen: true, familySharingOpen: true } } = {}) {
   const state = [];
   const focused = [];
   const rechecks = [];
@@ -96,6 +98,7 @@ function familyScreen({ solo = false, fontScale = 1, shared = [], platform = 'we
     },
     '@mintea/core': { fetchProfile },
     '../../lib/auth': { useClient: () => ({}), useAuth: () => ({ authTask, sessionScope }) },
+    '../../lib/familyLaunchScope': familyScope,
     '../../lib/routeModal': { useRouteModal: () => (...args) => pushed.push(args) },
     '../../lib/useDismiss': { useDismiss: () => () => {} },
     '../../lib/useFamilyMoney': { useFamilyAccess: () => access },
@@ -144,6 +147,19 @@ function familyScreen({ solo = false, fontScale = 1, shared = [], platform = 'we
     },
   };
 }
+
+test('the released Family screen preserves people, sharing review, and existing invitation management', () => {
+  const screen = familyScreen({ solo: true, familyScope: familyLaunchScope });
+  const home = screen.render();
+  assert.equal(home('Button', 'Join a family'), undefined);
+  assert.equal(home('Button', 'Invite someone'), undefined);
+  home('Button', 'Review invitations').onPress();
+  assert.equal(screen.render()('FamilyPeople').section, 'invitations');
+  screen.render()('SegmentedControl').onChange('people');
+  assert.equal(screen.render()('FamilyPeople').section, 'people');
+  screen.render()('SegmentedControl').onChange('sharing');
+  assert.ok(screen.render()('FamilyVisibility'));
+});
 
 function openNativeReview(screen) {
   screen.render()('SegmentedControl').onChange('sharing');
@@ -202,6 +218,31 @@ test('the account sharing task opens the visibility panel and can be used again'
   const malformed = familyScreen({ task: ['account-sharing'] });
   assert.equal(malformed.render()('SegmentedControl').value, 'money');
   assert.deepEqual(malformed.params, []);
+});
+
+test('a Family sharing alert reopens Shared money from People while new sharing is paused', () => {
+  for (const platform of ['web', 'android', 'ios']) {
+    const screen = familyScreen({ platform, task: 'people', familyScope: familyLaunchScope });
+    let find = screen.render();
+    assert.equal(find('SegmentedControl').value, 'people');
+    assert.equal(find('FamilyPeople').section, 'people');
+    assert.equal(find('Button', 'Join a family'), undefined);
+
+    screen.openTask('shared-money');
+    screen.render();
+    find = screen.render();
+    assert.equal(find('SegmentedControl').value, 'money');
+    assert.ok(find('FamilyMoney'));
+    assert.equal(find('FamilyPeople'), undefined);
+    assert.deepEqual(screen.focused, ['people', 'money']);
+    assert.deepEqual(screen.params, [{ task: undefined }, { task: undefined }]);
+    assert.deepEqual(screen.pushed, []);
+  }
+
+  const ambiguous = familyScreen({ task: 'shared-money', extraParams: { account: 'ignored' }, familyScope: familyLaunchScope });
+  ambiguous.render();
+  assert.deepEqual(ambiguous.params, []);
+  assert.deepEqual(ambiguous.focused, []);
 });
 
 test('Family email opens People once, whether already signed in or returning after login', () => {

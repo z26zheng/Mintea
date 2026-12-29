@@ -4,7 +4,7 @@ import { useIsFocused } from 'expo-router';
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { useAuth } from '../../lib/auth';
-import type { SignInStatus } from '../../lib/authFlow';
+import { sessionExitCopy, type SignInStatus } from '../../lib/authFlow';
 import { useTheme } from '../../lib/theme';
 import { useInlineFocus } from '../../lib/useInlineFocus';
 import { Button, DecorativeIcon, ErrorNotice } from '../ui';
@@ -167,13 +167,11 @@ export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, 
   }
 
   const question = switching ? 'Switch accounts?' : 'Sign out of Mintea?';
-  const exitScope = Platform.OS === 'web' ? 'You’ll sign out in all tabs at this Mintea web address.' : 'You’ll sign out on this device.';
+  const { scope: exitScope, warning: draftWarning, retained } = sessionExitCopy(Platform.OS,
+    Platform.OS === 'web' ? 'unsaved' : hasDrafts ? 'settings' : 'none');
   const nextSignIn = !switching ? '' : alertPreferencesSwitch
     ? ' Sign in to open Alerts preferences for the other account.' : ' Then sign in to another Mintea account.';
-  const deviceDraftWarning = hasDrafts ? 'You’ll lose unsaved settings drafts and scenarios on this device.'
-    : 'Unsaved scenarios on this device will close.';
-  const draftWarning = Platform.OS === 'web' ? 'Unsaved drafts and scenarios will be lost.' : deviceDraftWarning;
-  const reassurance = 'Other devices stay signed in. Banks stay connected.';
+  const reassurance = `${retained} Other devices stay signed in. Banks stay connected.`;
   const invitationDetails = invitationSwitch
     ? 'Mintea will keep this invitation so you can review it after signing in.'
       + (invitationSwitch.mayNeedRepaste ? ' If you use Google or follow an email link, paste it again after signing in.' : '')

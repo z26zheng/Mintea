@@ -4,6 +4,7 @@ import test from 'node:test';
 import ts from 'typescript';
 
 import * as deviceLockState from '../apps/mintea/lib/deviceLockState.ts';
+import * as nativePushRelease from '../apps/mintea/lib/nativePushRelease.ts';
 import * as nativePushState from '../apps/mintea/lib/nativePushState.ts';
 import * as nativeTabIntent from '../apps/mintea/lib/nativeTabIntent.ts';
 
@@ -46,7 +47,8 @@ const enrollmentCode = ts.transpileModule(readFileSync(enrollmentSource, 'utf8')
 
 function loadEnrollmentAdapter(modules, env = {}) {
   const exports = {};
-  new Function('require', 'exports', 'process', enrollmentCode)((id) => modules[id], exports, { env });
+  const imports = { './nativePushRelease': { nativePushEnrollmentApproved: true }, ...modules };
+  new Function('require', 'exports', 'process', enrollmentCode)((id) => imports[id], exports, { env });
   return exports;
 }
 
@@ -75,6 +77,49 @@ test('native push uses the verified package marker even when Metro and prebuild 
       assert.equal(binding({ nativePushProjectId: bad, eas: { projectId: bad } }, bad, metroOn), null);
     }
   }
+});
+
+test('the release hold overrides a legacy Expo project before enrollment and preserves proof-based removal', async (t) => {
+  const project = firstDelivery;
+  const storedBinding = { ...reader, id: deviceId, userId: secondDelivery, proof: 'a'.repeat(64), phase: 'active' };
+  let stored = JSON.stringify(storedBinding);
+  const removalCalls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, 'https://fixture.example.test/rest/v1/rpc/revoke_native_push_device');
+    const payload = JSON.parse(options.body);
+    assert.deepEqual(payload, { p_id: storedBinding.id, p_proof: storedBinding.proof });
+    removalCalls.push(payload.p_id);
+    return new Response(null, { status: 204 });
+  });
+  const forbidden = () => assert.fail('The held build attempted enrollment work.');
+  const adapter = loadEnrollmentAdapter({
+    './nativePushRelease': nativePushRelease,
+    './nativePushState': nativePushState,
+    'expo-constants': { default: { expoConfig: { extra: { nativePushProjectId: project, eas: { projectId: project } } } },
+      ExecutionEnvironment: { StoreClient: 'store' } },
+    'react-native': { Platform: { OS: 'android' } },
+    'expo-crypto': { randomUUID: forbidden },
+    'expo-notifications': { getPermissionsAsync: forbidden, getExpoPushTokenAsync: forbidden },
+    'expo-secure-store': {
+      getItemAsync: async () => stored,
+      setItemAsync: async (_name, value) => { stored = value; },
+      deleteItemAsync: async () => { stored = null; },
+    },
+  }, {
+    EXPO_PUBLIC_MINTEA_NATIVE_PUSH: 'true', EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID: project,
+    EXPO_PUBLIC_SUPABASE_URL: 'https://fixture.example.test', EXPO_PUBLIC_SUPABASE_ANON_KEY: 'fixture',
+  });
+  assert.equal(adapter.pushProjectId, null);
+  await adapter.pushEnrollment.enable(reader, { reserve: forbidden, activate: forbidden }, () => true);
+  assert.equal(stored, JSON.stringify(storedBinding));
+  await adapter.pushEnrollment.reconcile({
+    reader: null, userId: null, identityKnown: true, available: true, canReconcile: () => true, canRenew: () => true,
+    getPermission: forbidden, renew: forbidden,
+  });
+  assert.deepEqual(removalCalls, [storedBinding.id]);
+  assert.equal(stored, null);
+  await adapter.pushEnrollment.enable(reader, { reserve: forbidden, activate: forbidden }, () => true);
+  assert.equal(stored, null);
 });
 
 test('native notification preflight recognizes Android app and channel settings without prompting', async () => {
@@ -163,7 +208,7 @@ test('native sign-out still attempts remote removal after local notification fai
 });
 
 function loadProvider(t, { connection = { online: true }, signedOut = false, pushEnrollment, enrolled = true,
-  project = 'test', permissionStatus = async () => 'allowed', openSettings = async () => {},
+  project = 'test', approved = true, permissionStatus = async () => 'allowed', openSettings = async () => {},
   refreshAlerts = async () => {} } = {}) {
   const routes = [];
   const dismissals = [];
@@ -254,6 +299,7 @@ function loadProvider(t, { connection = { online: true }, signedOut = false, pus
     './accountAccessBoundary': { useAccountAccess: () => ({ ...accessState, managed: true, monitor }) },
     './deviceLock': { useDeviceLock: () => ({ ...lock, getSnapshot: getLockSnapshot }) },
     './deviceLockState': deviceLockState,
+    './nativePushRelease': { nativePushEnrollmentApproved: approved },
     './nativePushState': nativePushState,
     './nativeTabIntent': { nativeTabHandoff: handoff },
     './pushEnrollment.native': {
@@ -295,6 +341,35 @@ function loadProvider(t, { connection = { online: true }, signedOut = false, pus
     setLocked(locked) { lock = { ...unlocked, locked }; },
   };
 }
+
+test('held Settings retain device turn-off and retry removal without an enrollment action', (t) => {
+  const snapshot = { loaded: true, binding: { ...reader, id: deviceId, phase: 'active' }, busy: false };
+  const calls = [];
+  const view = loadProvider(t, {
+    approved: nativePushRelease.nativePushEnrollmentApproved,
+    permissionStatus: () => assert.fail('The held provider checked notification permission.'),
+    pushEnrollment: {
+      getSnapshot: () => snapshot, enable: () => assert.fail('The held provider attempted enrollment.'),
+      async reconcile({ available }) { assert.equal(available, false); }, revoke: () => { calls.push('remove'); },
+    },
+  });
+  const held = view.render();
+  assert.equal(held.canEnable, false);
+  held.enable();
+  assert.equal(held.held, true);
+  assert.deepEqual(notificationSettingsButtons(held).map(({ label }) => label), ['Turn off on this device']);
+  notificationSettingsButtons(held)[0].onPress();
+  snapshot.binding = { ...snapshot.binding, phase: 'revoking' };
+  const retry = view.render();
+  assert.deepEqual(notificationSettingsButtons(retry).map(({ label }) => label), ['Retry removal']);
+  notificationSettingsButtons(retry)[0].onPress();
+  assert.deepEqual(calls, ['remove', 'remove']);
+  snapshot.binding = null;
+  const removed = view.render();
+  assert.deepEqual(notificationSettingsButtons(removed), []);
+  const text = renderNotificationSettings(removed).find((child) => child?.props?.children?.includes?.('check Alerts'));
+  assert.match(text.props.children, /Phone notifications are paused.*check Alerts/);
+});
 
 test('notification settings show enrollment errors only to the login that started the request', async (t) => {
   const message = 'Could not enable phone notifications. Try again.';
@@ -560,6 +635,7 @@ for (const reconnectBeforeFailure of [false, true]) {
     const revoked = [];
     let started = false;
     const pushEnrollment = nativePushState.createPushEnrollment({
+      registrationAllowed: true,
       load: async () => stored,
       save: async (next) => { stored = next; },
       identifiers: () => assert.fail('Sign-out must not enroll a new device'),

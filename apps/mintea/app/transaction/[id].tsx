@@ -2936,7 +2936,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
             <Text className="text-sm text-ink-700 dark:text-ink-300">To {transferAccounts[1]}</Text>
           </View> : null}
           <Text className="text-sm text-ink-600 dark:text-ink-400">
-            Both entries will be removed from Activity and statement comparisons. Account balances are recorded separately. This removal is permanent.
+            Both entries will disappear from Activity and statement comparisons. Account balances are recorded separately. You can’t undo this removal. Mintea keeps a record of both entries.
             {account?.visibility === 'family' || pairedAccount?.visibility === 'family'
               ? ' This affects everyone who can see either account.' : ''}
             {account?.type === 'credit' || pairedAccount?.type === 'credit'
@@ -2973,6 +2973,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
               ? `This removes the original transaction and its ${reviewedRemoval.splitParts} split parts from lists and reports.`
               : record.parent_id ? 'This removes the original transaction and all of its split parts from lists and reports.'
                 : 'This transaction will disappear from lists and reports.'}
+            {' Transaction details can remain stored in Mintea after removal.'}
             {account?.visibility === 'family' ? ' This affects everyone who can see this account.' : ''}
             {reviewedRemoval?.linked ? ' Its matching transaction will stay in the ledger and become unlinked.' : ''}
           </Text>

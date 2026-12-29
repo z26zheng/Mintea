@@ -2,15 +2,15 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { enableWeeklyReviewEmail } from './support/alertChoices.mjs';
-import { withNotificationMailFixture } from './support/notificationMailCapacity.mjs';
+import { fixtureReplyTo, mailReviewId, withNotificationMailFixture } from './support/notificationMailCapacity.mjs';
 import { dispatchRecipient } from '../supabase/functions/notification-dispatch/delivery.ts';
 
 // The worker uses the real PostgREST fixture. Auth and Resend are in-process adapters.
-const config = { deliveryMode: 'send', from: 'Mintea <alerts@example.test>', apiKey: 'local-only' };
+const config = { deliveryMode: 'send', from: 'Mintea <alerts@example.test>', replyTo: fixtureReplyTo, apiKey: 'local-only' };
 const env = name => ({
   MINTEA_APP_URL: 'https://accounts.example.com',
   SUPABASE_URL: 'https://mintea.example.com',
-  MINTEA_ALERT_UNSUBSCRIBE_SECRET: 'ab'.repeat(32),
+  MINTEA_OPTIONAL_EMAIL_REVIEW_ID: mailReviewId, MINTEA_ALERT_UNSUBSCRIBE_SECRET: 'ab'.repeat(32),
 })[name];
 const reconnect = 'condition:connection-reconnect';
 const stale = 'condition:connection-stale';

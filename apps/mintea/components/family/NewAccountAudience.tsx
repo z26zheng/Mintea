@@ -4,19 +4,21 @@ import { Pressable, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { fetchFamilyReportRecipients, type AccountVisibility, type MinteaClient } from '@mintea/core';
 import { ErrorNotice } from '../ui';
+import { familySharingOpen } from '../../lib/familyLaunchScope';
 
 export function useNewAccountAudience(client: MinteaClient, profile: { id: string; household_id: string } | undefined, visibility: AccountVisibility) {
   const [confirmed, setConfirmed] = useState<string | null>(null);
+  const sharing = familySharingOpen && visibility === 'family';
   const audience = useQuery({
     queryKey: ['family', 'new-account-audience', profile?.id, profile?.household_id],
-    queryFn: ({ signal }) => fetchFamilyReportRecipients(client, profile!.household_id, signal),
-    enabled: visibility === 'family' && Boolean(profile),
+    queryFn: ({ signal }) => sharing && profile ? fetchFamilyReportRecipients(client, profile.household_id, signal) : Promise.resolve([]),
+    enabled: sharing && Boolean(profile),
     gcTime: 0,
     staleTime: 0,
     refetchOnMount: 'always',
     retry: false,
   });
-  const current = visibility === 'family' && profile && audience.isSuccess && audience.isFetchedAfterMount &&
+  const current = sharing && profile && audience.isSuccess && audience.isFetchedAfterMount &&
     !audience.isPaused ? audience.data : null;
   const tokens = current?.map(({ membership_token }) => membership_token).sort();
   const identity = tokens ? JSON.stringify([profile?.id, profile?.household_id, tokens]) : null;
@@ -42,6 +44,7 @@ export function NewAccountAudience({ audience, records, busy }: {
   records: string;
   busy: boolean;
 }) {
+  if (!familySharingOpen) return null;
   if (audience.failed) return <ErrorNotice message="Could not check who can see this account."
     onRetry={() => { void audience.refresh(); }} />;
   const names = audience.names;

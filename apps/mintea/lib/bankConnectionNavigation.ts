@@ -5,7 +5,7 @@ type BankIntent = BankScope & { itemId: string; expiresAt: number };
 
 export const bankConnectionsHref = { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } } as const satisfies Href;
 export const simplefinImportHref = { pathname: '/import', params: { source: 'simplefin' } } as const satisfies Href;
-export const simplefinAccessLabel = 'Check SimpleFIN access';
+export const simplefinAccessLabel = 'Manage SimpleFIN connection';
 
 // Only the generic task is part of the route. The viewer's chosen bank can
 // be opened once, during this navigation, after the destination verifies it.

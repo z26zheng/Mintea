@@ -9,7 +9,7 @@ import { onlineManager, useIsMutating, useMutation, useQuery, useQueryClient } f
 import {
   assessConnection, formatFullDate, formatPlaidPhoneNumber, normalizePlaidPhoneNumber,
   profileQuery, queryKeys, disconnectPlaidItem, fetchAccounts, fetchPlaidDisconnectProgress, fetchPlaidItems, type PlaidDisconnectMode,
-  tryToIsoDateInTimeZone, updatePlaidItemPhone, type BankConnection, type PlaidExchangeStatus,
+  tryToIsoDateInTimeZone, updatePlaidItemPhone, type BankConnection, type PlaidExchangeStatus, type PlaidLinkAvailability,
 } from '@mintea/core';
 
 import { accountTypeLabels } from '../../lib/accountDisambiguation';
@@ -144,7 +144,16 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
   const uncertaintyKey = ['unconfirmed-bank-disconnect', item.owner_user_id, item.household_id, item.id] as const;
   const { data: needsCheck } = useQuery({ queryKey: uncertaintyKey, queryFn: () => false, enabled: false, gcTime: Infinity });
   const owner = session?.user.id === item.owner_user_id;
-  const health = assessConnection(item, new Date(), owner);
+  const assessedHealth = assessConnection(item, new Date(), owner);
+  const liveBank = item.plaid_environment !== 'sandbox';
+  const repairPaused = owner && liveBank && assessedHealth.action === 'reconnect';
+  const setupPaused = owner && liveBank && item.error_code === 'INITIAL_SETUP_PENDING';
+  const health = repairPaused || setupPaused ? {
+    ...assessedHealth,
+    detail: repairPaused ? 'Reconnecting live banks is paused. Your saved history is still here.'
+      : 'Finishing live bank setup is paused. You can review or disconnect this connection.',
+    action: 'import-statement' as const,
+  } : assessedHealth;
   const environment = owner && showOwnerDetails ? item.plaid_environment : null;
   const source = environment === 'sandbox' ? 'Plaid Sandbox' : environment === 'production' ? 'Real bank via Plaid' : null;
   const snapshot = {
@@ -369,13 +378,14 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
   const focused = useIsFocused();
   const navigation = useNavigation();
   const queries = useQueryClient();
-  const { review: exchangeReview, enrollmentPaused, store: exchange, checkStatus: checkExchangeStatus, checkAvailability } = usePlaidExchangeReview();
+  const { review: exchangeReview, enrollmentPaused, unavailableReview, store: exchange, checkStatus: checkExchangeStatus, checkAvailability } = usePlaidExchangeReview();
   const access = useAccountAccess();
   const device = useDeviceLock();
   const { retryConfirmation } = usePlaidConnect(access);
   const confirmationView = useRef<object | null>(null);
   const [checkedExchange, setCheckedExchange] = useState<{
-    store: typeof exchange; review: PlaidExchangeReview | null; status: PlaidExchangeStatus; saved: CheckedSavedAuthorization | null;
+    store: typeof exchange; review: PlaidExchangeReview | null; status: PlaidExchangeStatus;
+    availability?: PlaidLinkAvailability['availability']; saved: CheckedSavedAuthorization | null;
   } | null>(null);
   const [exchangeCheckError, setExchangeCheckError] = useState<{ store: typeof exchange; message: string } | null>(null);
   const checked = checkedExchange?.store === exchange ? checkedExchange : null;
@@ -446,7 +456,9 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
   }
 
   const exchangeBusy = plaidExchangeReviewBusy(exchangeReview);
-  const pausedReview = enrollmentPaused && !!exchangeReview;
+  const checkedAvailability = checked && checked.review === exchangeReview ? checked.availability : undefined;
+  const setupPaused = enrollmentPaused || Boolean(unavailableReview) || checkedAvailability === 'unavailable';
+  const pausedReview = setupPaused && !!exchangeReview;
   const awaitingConfirmation = exchangeReview?.phase === 'awaiting-confirmation';
   const reviewingIssuance = exchangeReview?.phase === 'link-issuance-review';
   useLayoutEffect(() => {
@@ -459,6 +471,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
     const maySend = () => {
       const lock = device?.getSnapshot();
       return Boolean(view && confirmationView.current === view && navigation.isFocused() && isCurrentSession() &&
+        !setupPaused && !exchange?.isEnrollmentPaused() && !exchange?.readUnavailableReview() &&
         (!lock || (lock.appState === 'active' && !deviceLockCoversSession(lock, userId ?? null))));
     };
     if (!exchangeReview || !awaitingConfirmation || busy || checkingExchangeRef.current || !maySend()) return;
@@ -474,6 +487,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
         checkingExchangeRef.current === exchange || !householdId || items.isFetching || !isCurrentSession()) return;
     const generation = checkGeneration.current;
     const sameCheck = () => checkGeneration.current === generation && isCurrentSession();
+    const previousAvailability = exchange.beginReviewAvailabilityCheck(exchangeReview);
     checkingExchangeRef.current = exchange;
     setCheckingExchange(exchange);
     setCheckedExchange(null);
@@ -486,12 +500,21 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
         return;
       }
       const review = exchange.observe(exchangeReview, status);
+      if (review === undefined) return;
       const revision = exchange.getRevision();
-      const refreshed = await readSavedConnections();
-      if (!sameCheck() || review === undefined || exchange.read() !== review || exchange.getRevision() !== revision) return;
-      const saved = status === 'pending' && (review?.phase === 'pending' || review?.phase === 'link-issuance-review')
+      const recordAvailability = review === exchangeReview ? previousAvailability : exchange.beginReviewAvailabilityCheck(review);
+      // The status check can find an unfinished attempt while setup is held.
+      // A separate, read-only availability check keeps Sandbox setup reachable.
+      const [refreshed, availability] = await Promise.all([
+        readSavedConnections(),
+        status === 'none' ? undefined : checkAvailability?.().catch(() => undefined),
+      ]);
+      if (!sameCheck() || exchange.read() !== review || exchange.getRevision() !== revision) return;
+      if (navigation.isFocused()) recordAvailability?.(availability?.availability);
+      const saved = availability?.availability === 'available' && !exchange.isEnrollmentPaused() && !exchange.readUnavailableReview() &&
+        status === 'pending' && (review?.phase === 'pending' || review?.phase === 'link-issuance-review')
         ? { store: exchange, review, revision, snapshot: bankConnectionSnapshot(refreshed) } : null;
-      setCheckedExchange({ store: exchange, review, status, saved });
+      setCheckedExchange({ store: exchange, review, status, availability: availability?.availability, saved });
     } catch {
       if (sameCheck()) setExchangeCheckError({ store: exchange, message: 'Could not check the latest bank connection. Try checking again.' });
     } finally {
@@ -554,12 +577,14 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
   // Status and removal of an existing Bridge grant are independent of a
   // Plaid review. Keep setup, preview and the import handoff separate.
   const canManageBridge = !!verifiedHousehold && focused && !busy && !exchangeBusy;
-  const independentImport = !exchangeReview && (topic !== 'connections' || (listUnavailable && verifiedHousehold && !checkingExchange));
-  const canImport = !busy && !exchangeBusy && !pausedReview &&
-    (independentImport || (settled && items.isFetchedAfterMount));
+  const independentImport = (!exchangeReview || ((enrollmentPaused || unavailableReview) && verifiedHousehold)) &&
+    (topic !== 'connections' || (listUnavailable && verifiedHousehold && !checkingExchange));
+  const canImport = !busy && !exchangeBusy && (independentImport || (settled && items.isFetchedAfterMount));
   function importStatement(opener: unknown, href: Href = '/import') {
     if (!canImport || !navigation.isFocused() || !isCurrentSession() || (exchange?.read() ?? null) !== exchangeReview ||
-        (exchange?.isEnrollmentPaused() && exchange.read()) || (listUnavailable && checkingExchangeRef.current)) return;
+        (unavailableReview && exchange?.readUnavailableReview() !== unavailableReview) ||
+        (exchange?.isEnrollmentPaused() && exchange.read() && !pausedReview) ||
+        (listUnavailable && checkingExchangeRef.current)) return;
     if (href === simplefinImportHref && (exchangeReview || checkingExchangeRef.current)) return;
     openModal(href, opener, () => connectionsHeading.current);
   }
@@ -581,7 +606,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
             detail={settingsTopics.connect.detail} expanded={topic === 'connect'} disabled={busy}
             onToggle={() => onTopic(topic === 'connect' ? null : 'connect')}>
             <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">
-              You can keep tracking accounts manually. You choose which accounts to share.
+              You can keep tracking accounts manually. New accounts you add here stay private.
             </Text>
             <PlaidConnectOptions primaryLabel="Connect a bank" statementHelp={false} />
           </SettingsDisclosure>
@@ -642,12 +667,12 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
           <SettingsHeading>Review the latest bank connection</SettingsHeading>
           {exchangeReview?.phase !== 'recovering' ? <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-600 dark:text-ink-300">
             {exchangeReview?.phase === 'exchanging' ? 'Mintea is checking the result with your bank.'
-              : exchangeReview?.phase === 'saved' ? 'The bank connection was saved. Find it above, then use Refresh banks to import available accounts and activity.'
+              : exchangeReview?.phase === 'saved' ? 'The bank connection was saved. Find it above to review its status.'
                 : reviewingIssuance ? (checked?.review === exchangeReview && checked.status === 'none'
                   ? 'This check found no unfinished authorization. The earlier attempt may still count toward your household connection limit.'
                   : 'The earlier Link attempt may have used a household connection slot. Check your saved connections before starting again.')
-                : awaitingConfirmation ? enrollmentPaused
-                  ? 'New live bank connections are paused. You can retry this same connection here. Mintea will check whether it can finish.'
+                : awaitingConfirmation ? setupPaused
+                  ? 'New live bank connections are paused. Check your saved connections and contact support if the authorization is unfinished.'
                   : 'This connection is unconfirmed. Keep Mintea open and retry here to check or finish the same setup.'
                 : pausedReview ? 'New live bank connections are paused. This setup may still count toward a household connection limit. Check your saved connections before adding or importing the same account.'
                   : exchangeReview ? 'Setup may still finish after this check. An unfinished setup may count toward a household connection limit. Review your saved connections before reconnecting or importing the same account.'
@@ -655,21 +680,22 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
                       : 'If a bank connection was interrupted, check its latest status and review your saved connections.'}
           </Text> : null}
           {exchangeCheckError && exchangeCheckError.store === exchange ? <ErrorNotice message={exchangeCheckError.message} /> : null}
-          {awaitingConfirmation && topic === 'connections' ? <Button label="Retry this bank connection" variant="primary"
+          {awaitingConfirmation && !setupPaused && topic === 'connections' ? <Button label="Retry this bank connection" variant="primary"
             disabled={busy || !settled || checkingExchange === exchange} onPress={() => void retryBankConfirmation()} /> : null}
           {!exchangeBusy ? <Button label="Check bank connections" variant="secondary"
             disabled={busy || items.isFetching || !householdId} loading={!!exchange && checkingExchange === exchange} onPress={() => void checkExchange()} /> : null}
           {!exchangeBusy && exchangeReview && checkAvailability ? <BankAvailability check={checkAvailability}
             scope={exchangeReview} enrollment={exchange} reviewRequired disabled={busy || !householdId} /> : null}
-          <SavedBankAuthorization check={checked?.saved ?? null}
+          <SavedBankAuthorization check={setupPaused ? null : checked?.saved ?? null}
             snapshot={!unavailable && items.isSuccess && !items.isPlaceholderData && visibleItems ? bankConnectionSnapshot(visibleItems) : undefined}
             ready={focused && topic === 'connections' && !busy && checkingExchange !== exchange && !!householdId}
             loadingConnections={items.isFetching} timeZone={profile.data?.timezone} readConnections={readSavedConnections} />
-          {!exchangeBusy && !awaitingConfirmation && exchangeReview && checked?.review === exchangeReview && (!enrollmentPaused || checked.status === 'none') ? <Button
+          {!exchangeBusy && !awaitingConfirmation && exchangeReview && checked?.review === exchangeReview &&
+            (checked.status === 'none' || (!setupPaused && checkedAvailability === 'available')) ? <Button
             label={checked.status === 'none' ? 'I’ve reviewed the connections' : 'Continue to connect a different bank'} variant="ghost"
             disabled={busy || !settled} onPress={() => {
-              if (!settled || !isCurrentSession() || exchange?.read() !== exchangeReview ||
-                  (exchange.isEnrollmentPaused() && checked.status !== 'none')) return;
+              if (!settled || checkingExchangeRef.current || !isCurrentSession() || exchange?.read() !== exchangeReview ||
+                  (checked.status !== 'none' && (exchange.isEnrollmentPaused() || exchange.readUnavailableReview() || checkedAvailability !== 'available'))) return;
               exchange.acknowledge(exchangeReview, checked.status);
               setCheckedExchange(null);
               if (checked.status !== 'none') onTopic('connect');
@@ -682,6 +708,9 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
           Download a CSV, OFX, QFX, QBO or CAMT.053 statement from your bank.
         </Text>
         <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{statementAccountGuidance}</Text>
+        {exchangeReview ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+          Review the unfinished connection before importing a statement for the same account.
+        </Text> : null}
         <Button ref={importButton} label="Import statements" variant="secondary" disabled={!canImport}
           onPress={() => importStatement(importButton.current)} />
         {exchangeReview ? (

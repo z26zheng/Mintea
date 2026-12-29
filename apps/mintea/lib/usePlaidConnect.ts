@@ -26,6 +26,7 @@ import {
   type ExchangeResponse,
   type LinkTokenOptions,
   type PlaidBalanceRefreshState,
+  type PlaidLinkAvailability,
   type PlaidLinkPlatform,
   type PlaidStatementRecovery,
   type PlaidExchangeStatus,
@@ -176,6 +177,7 @@ function createExchangeReview() {
   let prior: PlaidExchangeReview | null = null;
   let enrollmentPaused = false;
   let enrollmentPauseRevision = 0;
+  let availabilityCheck: { review: PlaidExchangeReview; unavailable: boolean } | null = null;
   // The credential stays private to the in-memory store. No status read
   // dispatches it. Each explicit retry must recheck the exact server receipt.
   let confirmation: PendingConfirmation | null = null;
@@ -185,6 +187,7 @@ function createExchangeReview() {
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((listener) => listener());
   function publish(next: PlaidExchangeReview | null) {
+    availabilityCheck = null;
     current = next;
     revision++;
     notify();
@@ -214,6 +217,22 @@ function createExchangeReview() {
   }
   return {
     read: () => current,
+    readUnavailableReview: () => availabilityCheck?.unavailable ? availabilityCheck : null,
+    beginReviewAvailabilityCheck(expected: PlaidExchangeReview | null) {
+      if (!expected || current !== expected || plaidExchangeReviewBusy(expected)) return;
+      const hadUnavailable = availabilityCheck?.unavailable;
+      const check = { review: expected, unavailable: false };
+      availabilityCheck = check;
+      if (hadUnavailable) notify();
+      return (availability: PlaidLinkAvailability['availability'] | undefined) => {
+        if (availabilityCheck !== check || current !== expected || availability !== 'unavailable' || check.unavailable) return;
+        // Carry this result across screens for this review. A fresh check or
+        // a review transition retires it without changing the Link pause.
+        check.unavailable = true;
+        revision++;
+        notify();
+      };
+    },
     isEnrollmentPaused: () => enrollmentPaused,
     getEnrollmentPauseRevision: () => enrollmentPauseRevision,
     pauseEnrollment() {
@@ -321,7 +340,8 @@ function useExchangeReview(sessionScope?: object, userId?: string, householdId?:
   }
   const review = useSyncExternalStore(store?.subscribe ?? noSubscription, store?.read ?? emptyReview, emptyReview);
   const enrollmentPaused = useSyncExternalStore(store?.subscribe ?? noSubscription, store?.isEnrollmentPaused ?? enrollmentOpen, enrollmentOpen);
-  return { review, enrollmentPaused, store };
+  const unavailableReview = useSyncExternalStore(store?.subscribe ?? noSubscription, store?.readUnavailableReview ?? emptyReview, emptyReview);
+  return { review, enrollmentPaused, unavailableReview, store };
 }
 
 export function usePlaidExchangeReview() {
@@ -628,7 +648,8 @@ function useActivePlaidToken({ client, userId, householdId, loginId, isCurrentSe
 export function usePlaidConnect(access?: AccountAccess | null) {
   const scope = usePlaidScope();
   const { client, sessionScope, userId, householdId, loginId, isCurrentSession, mfaStatus, scopeReady, loadingHousehold } = scope;
-  const { review, enrollmentPaused, store: exchange } = useExchangeReview(sessionScope, userId, householdId);
+  const { review, enrollmentPaused, unavailableReview, store: exchange } = useExchangeReview(sessionScope, userId, householdId);
+  const setupPaused = enrollmentPaused || Boolean(unavailableReview);
   const queryClient = useQueryClient();
   const setupRevision = useRef(0);
   const setupReview = useRef<PlaidExchangeReview | null>(null);
@@ -668,7 +689,7 @@ export function usePlaidConnect(access?: AccountAccess | null) {
 
   const begin = useCallback(async (options: BeginOptions = {}, authorize?: Authorize) => {
     const pending = exchange?.read() ?? null;
-    if (!options.itemId && (exchange?.isEnrollmentPaused() || (pending && !pending.differentBank))) return null;
+    if (!options.itemId && (exchange?.isEnrollmentPaused() || exchange?.readUnavailableReview() || (pending && !pending.differentBank))) return null;
     let reviewRevision = exchange?.getRevision();
     const revision = ++setupRevision.current;
     setupReview.current = null;
@@ -1024,18 +1045,19 @@ export function usePlaidConnect(access?: AccountAccess | null) {
   const reviewConnections = Boolean(review && !plaidExchangeReviewBusy(review));
   const error = review?.phase === 'link-issuance-review' ? linkIssuanceReviewCopy
     : review?.phase === 'awaiting-confirmation'
-    ? 'This bank connection is unconfirmed. You can retry the same connection from Bank connections.'
+    ? setupPaused ? `${enrollmentPausedCopy} This connection is unconfirmed. Check your saved connections.`
+      : 'This bank connection is unconfirmed. You can retry the same connection from Bank connections.'
     : review?.phase === 'pending' ? 'A bank connection may still be finishing. Check Bank connections before trying again.'
     : review?.phase === 'saved' ? 'The bank connection was saved. Review Bank connections and retry sync there.'
-      : enrollmentPaused ? enrollmentPausedCopy
+      : setupPaused ? enrollmentPausedCopy
         : review?.phase === 'unconfirmed' ? 'Could not confirm whether this bank connection was saved.'
           : failure?.message ?? null;
   const statementRecovery = review ? undefined : failure?.statementRecovery;
   return { error, localError: failure?.message ?? null, reviewConnections, exchangePending: plaidExchangeReviewBusy(review),
     statementRecovery, recommendStatementImport: statementRecovery === 'import-first',
-    enrollmentPaused, differentBank: !enrollmentPaused && Boolean(review?.differentBank), canLinkNewBank: () => {
+    enrollmentPaused: setupPaused, differentBank: !setupPaused && Boolean(review?.differentBank), canLinkNewBank: () => {
       const pending = exchange?.read();
-      return !exchange?.isEnrollmentPaused() && (!pending || Boolean(pending.differentBank));
+      return !exchange?.isEnrollmentPaused() && !exchange?.readUnavailableReview() && (!pending || Boolean(pending.differentBank));
     }, connectionSaved: status === 'done', notice, isBusy,
     begin, complete, retryConfirmation: (expected: PlaidExchangeReview, maySend: () => boolean) =>
       complete(null, {}, undefined, { expected, maySend }),

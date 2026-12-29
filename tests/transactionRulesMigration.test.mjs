@@ -9,6 +9,7 @@ import { PGlite } from '@electric-sql/pglite';
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const MIGRATIONS = join(ROOT, 'supabase', 'migrations');
 const SCOPE_MIGRATION = '20261221001000_account_scoped_merchants_and_rules.sql';
+const SIGNUP_HOLD = '20261228085500_review_new_account_eligibility.sql';
 
 const ids = {
   user: '10000000-0000-4000-8000-000000000001',
@@ -34,7 +35,7 @@ const ids = {
   orphanMerchant: '10000000-0000-4000-8000-000000000021',
 };
 
-async function applyMigrations(db, { legacy = false } = {}) {
+async function applyMigrations(db, { legacy = false, beforeSignupHold } = {}) {
   await db.exec(`
     create role anon;
     create role authenticated;
@@ -60,6 +61,7 @@ async function applyMigrations(db, { legacy = false } = {}) {
     .sort();
 
   for (const name of names) {
+    if (name === SIGNUP_HOLD) await beforeSignupHold?.();
     let sql = await readFile(join(MIGRATIONS, name), 'utf8');
 
     if (name === '20260727000100_initial_schema.sql') {
@@ -740,8 +742,12 @@ test('tag rules preview exact rows, respect removed tags and stale reviews, and 
   const priorCategory = '55000000-0000-4000-8000-000000000004';
   const newTag = '55000000-0000-4000-8000-000000000005';
   try {
-    await applyMigrations(db);
-    await seedScenario(db);
+    await applyMigrations(db, { beforeSignupHold: async () => {
+      await seedScenario(db);
+      await db.query("insert into auth.users (id, email) values ($1, 'tag-rule-member@example.test')", [ids.member]);
+      await db.exec('alter table auth.users enable trigger on_auth_user_created');
+      await db.query("insert into household_members (household_id,user_id,role) values ($1,$2,'member')", [ids.household, ids.member]);
+    } });
     await db.query("update transactions set plaid_transaction_id = 'tag-rule-source' where id = $1", [ids.source]);
     await db.query(`insert into tags (id,household_id,name) values
       ($1,$2,'Coffee visits'),($3,$4,'Other household')`, [tag, ids.household, foreignTag, ids.otherHousehold]);
@@ -749,8 +755,6 @@ test('tag rules preview exact rows, respect removed tags and stale reviews, and 
       values ($1,$2,$3,'Reassigned'),($4,$2,$3,'Prior category')`, [
       replacement, ids.household, ids.categoryGroup, priorCategory,
     ]);
-    await db.query("insert into auth.users (id, email) values ($1, 'tag-rule-member@example.test')", [ids.member]);
-    await db.query("insert into household_members (household_id,user_id,role) values ($1,$2,'member')", [ids.household, ids.member]);
     const tagLinks = async () => (await db.query(
       'select transaction_id from transaction_tags where tag_id = $1 order by transaction_id', [tag],
     )).rows.map(({ transaction_id }) => transaction_id);

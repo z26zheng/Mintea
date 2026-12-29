@@ -68,7 +68,7 @@ export default function EmailChangeReturn() {
   return (
     <AuthFrame title={unavailable ? 'This email change link is unavailable' : 'Check your sign-in email'} glyph="mail-outline"
       description={unavailable
-        ? 'This link may have expired or already been used. Check the sign-in email for the intended account in Settings before requesting a new change.'
+        ? 'This link may have expired or already been used. For the intended account, open Settings → Access → Sign-in email and choose Check email status before requesting new links.'
         : 'Confirm the change from both inboxes. After both are confirmed, use the new address the next time you sign in.'}>
       {canCheck ? <>
         <AuthNotice>Check this sign-in only if it’s the account whose email you’re changing. Use Profile to switch accounts.</AuthNotice>

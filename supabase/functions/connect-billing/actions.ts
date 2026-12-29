@@ -6,7 +6,7 @@ import { type BillingDatabase, persistEvent, settleStripe, unavailable } from '.
 import { type Cadence, type Env, isUuid, prices, record, type Source, type VerifiedEvent } from './verified.ts';
 
 type Scope = { p_user_id: string; p_household_id: string; p_session_id: string; p_aal: string };
-type Service = { scope: Scope; db: BillingDatabase; get: Env; stripe: StripeAdapter | null; stores: StoreVerifier };
+type Service = { scope: Scope; db: BillingDatabase; get: Env; stripe: StripeAdapter | null; stores: StoreVerifier; salesOpen?: boolean };
 type Plan = {
   status: VerifiedEvent['status'] | 'free' | 'checkout_pending';
   checkout_available: boolean;
@@ -22,8 +22,8 @@ type Pending = Checkout & { stripe_session: string | null; can_resume: boolean; 
 type Restore = { billing_subject: string; restore_id: string; expires_at: string };
 type Quota = { status: string; resets_at: string };
 
-function privateReply(body: Record<string, unknown>) {
-  const res = json(body);
+function privateReply(body: Record<string, unknown>, status = 200) {
+  const res = json(body, status);
   res.headers.set('Cache-Control', 'private, no-store');
   return res;
 }
@@ -44,7 +44,7 @@ function verifiedDisplayPrice(stripe: StripeAdapter) {
 
 export async function billingAction(req: Request, service: Service): Promise<Response> {
   if (req.method !== 'POST') throw new HttpError(405, 'Use POST.');
-  const { scope, db, get, stripe, stores } = service;
+  const { scope, db, get, stripe, stores, salesOpen = false } = service;
   const input = record(await readJson(req));
   const action = input?.action;
   const source = input?.source;
@@ -62,6 +62,9 @@ export async function billingAction(req: Request, service: Service): Promise<Res
       (action === 'resume' && (input.confirmed !== true || source !== 'stripe'))) {
     throw new HttpError(400, 'Review the plan for this household.');
   }
+  if (!salesOpen && (action === 'checkout' || action === 'resume')) {
+    return privateReply({ error: 'New Connect purchases are paused. You can still manage or restore an existing subscription.' }, 503);
+  }
   const ownerArgs = { ...scope, p_source: source };
   const read = async () => {
     const result = await db.one<Plan>('read_connect_billing', scope);
@@ -71,9 +74,9 @@ export async function billingAction(req: Request, service: Service): Promise<Res
   const pending = () => db.one<Pending>('read_connect_pending_checkout', scope);
   const owner = () => db.one<Owner>('read_connect_billing_owner', ownerArgs);
   const providerReady = source === 'stripe' ? Boolean(stripe) : stores.available(source);
-  const model = get('MINTEA_CONNECT_COST_MODEL');
+  const model = salesOpen ? get('MINTEA_CONNECT_COST_MODEL') : undefined;
   const sales = async () => {
-    return Boolean(providerReady && get('MINTEA_CONNECT_' + source.toUpperCase() + '_SALES') === 'true' &&
+    return Boolean(salesOpen && providerReady && get('MINTEA_CONNECT_' + source.toUpperCase() + '_SALES') === 'true' &&
       permitsPaidPlaidEnrollment('production', get) && model && /^[0-9a-f]{64}$/.test(model) &&
       await db.check('connect_sales_funded', { ...scope, p_model: model }));
   };

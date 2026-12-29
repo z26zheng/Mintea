@@ -3,7 +3,13 @@
 Mintea is a free personal finance app built for web, iOS and Android. One
 Expo client uses Supabase for sign-in, storage and data access. Start with a
 manual account, review a statement file or open `/preview` to try a fictional
-household without a bank login. Plaid connections are optional.
+household without a bank login.
+
+**Release scope.** The [candidate](docs/LAUNCH_SCOPE.md) preserves sign-in,
+recovery and account rights for existing users. New accounts, new bank
+connections and new Family sharing are paused. The public site runs an
+earlier version. Verify the [deployed checks](docs/RELEASE.md#inspect-the-deployed-integrations)
+before relying on any of these controls.
 
 Use Overview to choose which balances, spending, savings and bills to see.
 Weekly review compares seven household calendar dates with the preceding
@@ -20,7 +26,9 @@ and JSON exports are included in the development branch.
 
 The [household pricing plan](docs/roadmap/P14-pricing.md) explains what
 stays free, how to test the cost of bank updates and which evidence is
-needed before a paid pilot. The current app has no checkout.
+needed before a paid pilot. [Connect billing](docs/CONNECT_BILLING.md)
+includes web and store purchase flows. Sales and checkout resumption
+stay off. Free requires no payment method.
 
 ## What the development candidate includes
 
@@ -33,13 +41,13 @@ physical-device checks and signed store distribution are pending.
 
 - **[Import](docs/roadmap/P8-connectivity.md#review-a-bank-statement)** accepts
   CSV, OFX, QFX, QuickBooks Web Connect (QBO) and CAMT.053 files. Review the destination and duplicate or pending
-  matches before importing posted transactions. SimpleFIN Bridge is a
-  disabled-by-default, on-demand preview for users with existing Bridge access.
-- **[Bank connections](docs/roadmap/P8-connectivity.md#finish-a-saved-authorization)**
-  can finish an eligible saved Plaid authorization in the original sign-in.
-  After confirming the connection, use **Refresh banks** to import accounts and activity.
-  For missing or unsupported banks, reuse a compatible account from **Import
-  statements** and review the suggested destination before saving.
+  matches before importing posted transactions. Preview sends the included
+  rows for matching. Only approved entries are saved to Activity.
+- **[Bank connections](docs/PLAID_TRANSPORT.md#bank-connections-during-the-market-review)**
+  keep previously authorized updates, history and disconnection available.
+  Production setup and repair, including completion of a saved authorization,
+  are paused. [SimpleFIN](docs/SIMPLEFIN_ACTIVITY.md) setup and imports are
+  paused too. Use **Import statements** with a compatible account instead.
 - **[Activity](docs/roadmap/P1-smart-transactions.md#find-a-purchase)** shows
   newer recorded purchases first within each transaction date. Splits keep
   the original purchase’s place in the list. Search for `coffee seattle` to
@@ -61,9 +69,9 @@ physical-device checks and signed store distribution are pending.
 - **[Investments](docs/roadmap/P7-investments.md#compare-account-returns)**
   compares time-weighted returns on two eligible accounts using verified
   balance and cash-flow records for the same dates and currency.
-- **[Receipt scanning](docs/ANDROID_RECEIPTS.md)** reads prices on the device
-  with Apple Vision or the bundled Android English model. Review the items
-  and split before saving. Web supports pasted and typed prices.
+- **[Receipts](docs/RECEIPT_LAUNCH_PRIVACY.md)** can still be opened,
+  downloaded and removed by their owner. Type or paste prices for a split.
+  New uploads and on-device scanning stay paused.
 
 See the [roadmap](docs/PRODUCT_ROADMAP.md), [product review](docs/PRODUCT_REVIEW.md),
 [architecture](docs/IMPLEMENTATION_PLAN.md) and [release procedure](docs/RELEASE.md).
@@ -196,8 +204,9 @@ external addresses before opening signup to the public. Product alerts and
 2. In **Supabase → Authentication → SMTP Settings**, enable custom SMTP and use
    Resend's SMTP credentials (`smtp.resend.com`, port `465`, username `resend`,
    and a Resend API key as the password). Set the sender name to **Mintea**
-   and use a verified address on the sending domain. Template sync leaves
-   these settings unchanged.
+   and the production sender address to `support@mintea-ai.app`. Verify the
+   [sender settings and current recovery flow](docs/AUTH_EMAIL.md#production-configuration)
+   before changing templates. Template sync leaves SMTP unchanged.
 3. Publish the [protected confirmation page](docs/AUTH_EMAIL.md#protect-one-time-links)
    before syncing production templates. A normal mail preview cannot consume
    the action. The page waits for a deliberate confirmation. Local Supabase
@@ -231,33 +240,40 @@ EMAIL_DELIVERY_MODE=log
 This is the default and records delivery metadata without contacting Resend.
 The disposable fixture identity `mintea-e2e@example.com` is intentionally
 undeliverable by design; log-only mode is not a bounce or suppression list.
-Set `EMAIL_DELIVERY_MODE=send` only in a controlled environment that has a
-verified sender domain, then add the server-side secrets:
+Keep both product dispatchers and their schedules paused. Set the production
+sender and reply address on the server exactly as shown below.
 
-```bash
-supabase secrets set EMAIL_DELIVERY_MODE=send
-supabase secrets set RESEND_API_KEY=…
-supabase secrets set EMAIL_FROM="Mintea <notifications@YOUR_DOMAIN>"
-supabase secrets set EMAIL_REPLY_TO="support@YOUR_DOMAIN"
+```dotenv
+EMAIL_FROM="Mintea <support@mintea-ai.app>"
+EMAIL_REPLY_TO="support@mintea-ai.app"
 ```
+
+Use a private server-side `RESEND_API_KEY`. Verify the public inbox and a
+reply from that address. Enable `EMAIL_DELIVERY_MODE=send` only for an
+authorized delivery check after [reviewing the separate controls](docs/RELEASE.md#delivery-settings).
+Local fixtures use fictional recipients and senders.
 
 Never put the Resend key in `apps/mintea/.env.local` or an `EXPO_PUBLIC_*`
 variable. Application emails use `supabase/functions/_shared/email.ts`, which
 sends both HTML and plaintext and requires an idempotency key for safe retries.
-The welcome message is the only current direct-send exception: it is an account
-onboarding message, not a notification about household financial state. Any
-future budget, connection-health, import, or other product alert must be generated
-from P11's in-app notification store and use email only as a delivery channel.
-The authenticated `email-welcome` function accepts POST and resolves the
-recipient from the caller’s Supabase account. It checks address suppression
-and returns a status of `suppressed`, `log-only` or `accepted`. Provider acceptance
-cannot confirm inbox delivery. Delivery logs omit message text, addresses,
-provider IDs and retry keys.
+The authenticated [welcome function](docs/WELCOME_EMAIL.md) returns HTTP 503
+for live delivery in this release. Budget, connection and other product
+alerts originate in the in-app inbox. [Optional email](docs/OPTIONAL_EMAIL_WITHDRAWAL.md)
+is paused while the sender and consent review is pending. New messages must
+include a free signed-out stop link. Provider acceptance cannot confirm
+inbox delivery. Delivery logs omit message text, addresses, provider IDs
+and retry keys.
 
 In **Alerts → Preferences**, the four optional email topics start off.
-They share one allowance per recipient of one message in any 24 hours
-and three in any seven days. Auth email and sensitive Family access notices
-are independent. Keep standalone welcome mail off for launch.
+When enabled, Mintea can start one optional email per recipient in any
+24 hours and three in any seven days across all four topics, including the
+weekly review. Messages in transit can reach the inbox later, even during
+Quiet hours. Account requests, security emails and essential Family access
+notices follow separate rules. Keep standalone welcome mail off for launch.
+Use the [offline previews](docs/AUTH_EMAIL.md) to compare the same week
+with different preferences. Ordinary purchases stay in the app. Review
+[financial notices](docs/FINANCIAL_NOTICES.md) with each provider before
+enabling a service so a payment or refund gets a single receipt.
 The dispatcher rechecks preferences and active conditions before sending. The server uses the durable
 `notifications` and `notification_deliveries` tables. The local browser fixture
 for the first alert paths is available at `/dev/notifications`: trigger the
@@ -335,14 +351,15 @@ every connected account. The following Deno functions handle the bank connection
 Reading transactions, editing categories and adding manual accounts go
 straight from the app to Postgres over PostgREST, protected by RLS.
 
-New production connections start paused. The [pilot budget](docs/PLAID_PILOT_BUDGET.md)
-requires a specific reader, household and server allowance. The legacy hosted
-workers predate these safeguards. [Check the installation](docs/RELEASE.md#inspect-the-deployed-integrations)
+The [release hold](docs/PLAID_TRANSPORT.md#bank-connections-during-the-market-review)
+blocks production setup and repair even if the [pilot budget](docs/PLAID_PILOT_BUDGET.md)
+would otherwise permit them. The legacy hosted workers predate these
+safeguards. [Check the installation](docs/RELEASE.md#inspect-the-deployed-integrations)
 before relying on them.
 
 Ordinary refreshes use cached Production balances, including for a single
-bank. Reconnecting checks consent and syncs activity. The free client has
-no live Production balance action. A future request needs specific user
+bank. The free client has no live Production balance action.
+A future request needs specific user
 confirmation and [household and service caps](docs/PLAID_BALANCE_COSTS.md)
 in addition to the per-Item hourly limit.
 Transaction webhooks use the free cached `/accounts/get` endpoint instead, preserving
@@ -436,29 +453,21 @@ through net worth, the balance history and the accounts list with no special
 cases. Its mortgage stays a separate `loan` account, which is what makes equity
 visible rather than netted away.
 
-Enter a US address and value in USD to add a property manually. Address
-lookup and valuation are optional. A lookup shares the submitted search
-with Photon by Komoot and, if needed, the US Census Geocoder. Asking for an
-estimate sends the property address and supplied details to RentCast.
-Saving manually needs neither provider.
+Enter a US address and value in USD to add a property manually. The
+[release hold](docs/PROPERTY_ESTIMATE_CONSENT.md#property-lookups-during-the-market-review)
+pauses address search through Photon and the US Census Geocoder and
+one-time and monthly RentCast estimates. A provider key cannot lift it.
 
-RentCast uses an Edge Function secret for deployments that offer estimates.
-
-```bash
-supabase secrets set RENTCAST_API_KEY=…
-```
-
-- The owner can request a single estimate or separately allow future monthly
-  refreshes. Saving a manual value revokes that permission. Older estimates
-  keep their RentCast label and require fresh consent for future refreshes.
-  Update older Mintea apps before requesting a new estimate for a saved property.
-  The current app lets you review the saved details before sending the address.
+- Owners can review the stored value and history and turn off earlier
+  monthly permission. Saving a manual value also revokes that permission.
+  Older estimates keep their RentCast label. A future monthly estimate
+  requires fresh consent to share the saved address and property details.
 - Property creation and valuation changes save the account, valuation details,
   and reporting-date snapshot together. Enter a purchase price and date to
   add an estimated monthly history between purchase and the current value.
-- Property details are private by default. Sharing with the household lets
-  household members see the stored address, value, and history. The owner
-  controls the valuation and sharing.
+- Property details start private. Members with existing shared access can
+  see the stored address, value and history. Owners can narrow access.
+  Expanding the audience is paused.
 
 Coverage is US-only, and note that storing a home address makes the database
 meaningfully more sensitive than it was — RLS covers it, but the stakes on that

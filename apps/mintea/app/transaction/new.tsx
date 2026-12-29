@@ -35,6 +35,7 @@ import { manualRecordingScope, manualRecordingStore } from '../../lib/manualReco
 import { withRequestDeadline } from '../../lib/requestDeadline';
 import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { categoryImpact, categoryImpactContext } from '../../lib/categoryImpact';
+import { receiptUploadsEnabled } from '../../lib/receiptAvailability';
 import { canUseReceiptFiles } from '../../lib/receiptFile';
 import { BREAKPOINTS } from '../../lib/breakpoints';
 import { decimalFormAmount, formKeyboardDismissMode } from '../../lib/formKeyboard';
@@ -334,7 +335,7 @@ function NewTransaction() {
     ? categoryImpact(currentCategory, categoryGroup.type, manualImpact) : null;
   const outsideBudgetCurrency = source && source.currency !== BUDGET_CURRENCY && (kind === 'expense' || isRefund);
 
-  const receiptEligible = Boolean(canUseReceiptFiles && !isTransfer && ownerId && source?.owner_user_id === ownerId);
+  const receiptEligible = Boolean(receiptUploadsEnabled && canUseReceiptFiles && !isTransfer && ownerId && source?.owner_user_id === ownerId);
   const create = useMutation({
     networkMode: 'always',
     gcTime: 0,
@@ -496,7 +497,7 @@ function NewTransaction() {
   const savedFrom = savedInput && eligible.find(({ id }) => id === savedInput.accountId);
   const savedTo = savedInput?.destinationAccountId ? eligible.find(({ id }) => id === savedInput.destinationAccountId) : undefined;
   const recorded = savedFrom && (savedInput?.kind !== 'transfer' || savedTo) ? create.data?.transaction_id : undefined;
-  const addReceipt = completed?.openReceipt;
+  const addReceipt = receiptUploadsEnabled && completed?.openReceipt;
   const balanceActionsReady = Boolean(recorded && !checking && monitor.verifiedScope() && monitor.getSnapshot().revision === revision);
   const latestBalanceAccounts = useRef<AccountRow[]>([]);
   latestBalanceAccounts.current = balanceActionsReady

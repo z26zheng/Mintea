@@ -2,8 +2,8 @@ import { corsHeaders, handler, HttpError, json, readJson } from '../_shared/http
 import { workerRelease } from '../_shared/release.ts';
 import { requireUser, serviceClient, type SupabaseClient } from '../_shared/supabase.ts';
 import { creditCleanupCounts, creditCleanupSecretHeader, handleCreditCleanup } from './cleanup.ts';
-import { identifier, type Mode, type Provider, spinwheelSandbox } from './spinwheel.ts';
-import { inspectSpinwheel, spinwheelConfiguration } from './configuration.ts';
+import { identifier, type Mode, type Provider } from './spinwheel.ts';
+import { inspectSpinwheel, loadSpinwheelSandbox } from './configuration.ts';
 import { type Access, type CreditAction, executeCreditRequest, parseAction, simulatedReport } from './run.ts';
 
 function store(admin: SupabaseClient, owner: string, session: string | null): Access {
@@ -52,11 +52,7 @@ function load(owner: string, mode: Mode, action: CreditAction['action'], session
       : null;
   }
   if (mode !== 'spinwheel-sandbox') return null;
-  const { enabled, apiKey, phone, tester, reviewKey } = spinwheelConfiguration((name) => Deno.env.get(name));
-  if (!apiKey) return null;
-  if (action === 'revoke') return spinwheelSandbox({ apiKey });
-  if (!enabled || tester !== owner || !phone) return null;
-  return spinwheelSandbox({ apiKey, phone, reviewKey, reviewSession: session });
+  return loadSpinwheelSandbox((name) => Deno.env.get(name), owner, action, session);
 }
 
 async function cleanupPass() {

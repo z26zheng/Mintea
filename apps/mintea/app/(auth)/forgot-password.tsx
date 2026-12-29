@@ -1,3 +1,4 @@
+import { familyInvitationsOpen } from '../../lib/familyLaunchScope';
 import { useCallback, useRef, useState } from 'react';
 import { BackHandler, Platform, Text, TextInput, View } from 'react-native';
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
@@ -24,16 +25,17 @@ export default function ForgotPassword() {
 }
 
 function ResetRequest({ setup, fromAccountInvite }: { setup?: string | string[]; fromAccountInvite: boolean }) {
-  const { requestPasswordReset, resumedInvite, providers,
+  const { requestPasswordReset, resumedInvite, providers, authTask,
     passwordResetDraft, setPasswordResetDraft } = useAuth();
   const router = useRouter();
-  const { resume, status: statusParam } = useLocalSearchParams<{ resume?: string; status?: string | string[] }>();
+  const { resume, status: statusParam, task } = useLocalSearchParams<{ resume?: string; status?: string | string[]; task?: string }>();
   // The hint changes copy only. This uses the usual reset flow and never
   // creates a second account or accepts a provider password.
   const fromGoogle = setup === 'google' && !providers.includes('google');
-  const reviewFamily = !fromAccountInvite && resume === FAMILY_SWITCH_RESUME;
+  const linkLocation = Platform.OS === 'web' ? 'in this browser' : 'in Mintea on this device';
+  const reviewFamily = familyInvitationsOpen && !fromAccountInvite && resume === FAMILY_SWITCH_RESUME;
   const status = fromAccountInvite ? null : normalizeSignInStatus(statusParam);
-  const invite = !fromAccountInvite && (reviewFamily || resume === 'family') ? resumedInvite : null;
+  const invite = familyInvitationsOpen && !fromAccountInvite && (reviewFamily || resume === 'family') ? resumedInvite : null;
   const input = useRef<TextInput>(null);
   const request = useRef<AbortController>(null);
   const [email, setEmail] = useState(fromAccountInvite ? '' : passwordResetDraft);
@@ -63,6 +65,12 @@ function ResetRequest({ setup, fromAccountInvite }: { setup?: string | string[];
   }, []);
 
   useClearOnLeave(stopWaiting);
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS !== 'web' || typeof task !== 'string') return;
+    return () => {
+      requestAnimationFrame(() => authTask.leaveWebSignIn(task, window.location));
+    };
+  }, [authTask, task]));
 
   const backToSignIn = useCallback(() => {
     stopWaiting();
@@ -103,7 +111,7 @@ function ResetRequest({ setup, fromAccountInvite }: { setup?: string | string[];
       await requestPasswordReset(address, invite, pending.signal);
       if (request.current !== pending) return;
       setSentTo(address);
-      if (sentTo) setNotice('If a Mintea account uses this address, a new link is on its way.');
+      if (sentTo) setNotice('If a Mintea account uses this address, check your inbox for the newest reset link.');
       cooldown.start();
     } catch (caught) {
       if (request.current === pending) {
@@ -128,8 +136,8 @@ function ResetRequest({ setup, fromAccountInvite }: { setup?: string | string[];
         glyph="mail-outline"
       >
         <Text className="text-base leading-6 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
-          If a Mintea account uses <Text className="font-semibold text-ink-950 dark:text-ink-50">{sentTo}</Text>, a reset link is on its way.
-          Open it {Platform.OS === 'web' ? 'in this browser' : 'on this device'}.
+          If a Mintea account uses <Text className="font-semibold text-ink-950 dark:text-ink-50">{sentTo}</Text>, check your inbox for a reset link.
+          Open the newest link {linkLocation}. If it doesn’t arrive, check spam or use Help for account support.
         </Text>
         {error ? <AuthNotice error>{error}</AuthNotice> : null}
         {notice ? <AuthNotice>{notice}</AuthNotice> : null}
@@ -155,8 +163,8 @@ function ResetRequest({ setup, fromAccountInvite }: { setup?: string | string[];
       description={fromAccountInvite
         ? 'Enter the email that received the invitation. Request a reset link and open it in this browser to choose a password.'
         : fromGoogle
-        ? `Enter the email you used with Google. Open the reset link ${Platform.OS === 'web' ? 'in this browser' : 'on this device'} to keep your existing Mintea account and history. Your Google password stays the same.`
-        : 'Enter your email address and we’ll send you a link to choose a new password.'}
+        ? `Enter the email you used with Google. Open the reset link ${linkLocation} to keep your existing Mintea account and history. Your Google password stays the same.`
+        : 'Enter the email on your Mintea account. If you used Apple’s Hide My Email, enter the relay address Apple shared with Mintea.'}
       glyph="key-outline"
     >
       <Field

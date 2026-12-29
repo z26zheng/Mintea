@@ -10,7 +10,7 @@ const [owner, member, home, otherHome, cash, card, shared, source, category, gro
   Array.from({ length: 15 }, (_, index) => id(index + 1));
 const rows = async (db, sql, params) => (await db.query(sql, params)).rows;
 
-async function scenario(run) {
+async function scenario(run, { priorShare = false } = {}) {
   const db = new PGlite();
   try {
     await db.exec("create role anon; create role authenticated; create role service_role bypassrls; create schema auth; grant usage on schema auth to anon, authenticated; "
@@ -18,7 +18,10 @@ async function scenario(run) {
       + "create table auth.sessions (id uuid primary key, user_id uuid not null, aal text); "
       + "create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}'); "
       + "create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;");
-    for (const path of (await readdir(dir)).filter((file) => file.endsWith('.sql')).sort()) {
+    const paths = (await readdir(dir)).filter((file) => file.endsWith('.sql')).sort();
+    const hold = paths.indexOf('20261228085600_hold_new_family_access.sql');
+    assert.ok(hold > 0);
+    for (const path of paths.slice(0, hold)) {
       let sql = await readFile(new URL(path, dir), 'utf8');
       if (path === '20260727000100_initial_schema.sql') {
         sql = sql.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
@@ -41,7 +44,15 @@ async function scenario(run) {
     await db.query("insert into transactions (id,household_id,account_id,plaid_transaction_id,date,amount_cents,description,original_description) values "
       + "($1,$3,$4,'synthetic-bank-1','2025-12-19',-300,'BANK RAW','BANK RAW'),"
       + "($2,$3,$5,null,'2025-12-19',300,'Incoming leg','Incoming leg')", [source, peer, home, shared, cash]);
-    await run(db);
+    const deferred = paths.slice(hold);
+    async function upgrade() {
+      await db.exec('alter table auth.users enable trigger on_auth_user_created');
+      for (const path of deferred) await db.exec(await readFile(new URL(path, dir), 'utf8'));
+      deferred.length = 0;
+    }
+    if (!priorShare) await upgrade();
+    await run(db, upgrade);
+    assert.equal(deferred.length, 0);
   } finally {
     await db.close();
   }
@@ -92,7 +103,7 @@ test('the editor snapshot reads current dependencies without exposing a private 
   await asUser(db, owner, async () => assert.equal((await snapshot()).length, 1));
 }));
 
-test('private category suggestions learn only from fresh, independent owner corrections and recheck on save', () => scenario(async (db) => {
+test('private category suggestions learn only from fresh, independent owner corrections and recheck on save', () => scenario(async (db, upgrade) => {
   const [merchant, target, first, second, third, fourth, old, similar, alternate, session, foreign] =
     Array.from({ length: 11 }, (_, index) => id(index + 80));
   await db.query('insert into merchants (id,household_id,account_id,name) values ($1,$2,$3,$4)',
@@ -153,12 +164,15 @@ test('private category suggestions learn only from fresh, independent owner corr
   await db.exec('delete from auth.mfa_factors; reset request.jwt.claims');
 
   await asUser(db, owner, () => db.query("update accounts set visibility='family' where id=$1", [cash]));
+  await upgrade();
   await asUser(db, owner, async () => assert.deepEqual(await suggest(opening), []));
   await asUser(db, member, async () => {
     assert.deepEqual(await suggest(opening), []);
     await changeCategory(fourth, alternate);
   });
   await asUser(db, owner, () => db.query("update accounts set visibility='private' where id=$1", [cash]));
+  await assert.rejects(asUser(db, owner, () => db.query("update accounts set visibility='family' where id=$1", [cash])),
+    { code: '42501', message: /sharing is paused/ });
 
   await asUser(db, owner, async () => {
     assert.deepEqual(await suggest(opening), [{ category_id: category, correction_count: 3 }]);
@@ -247,7 +261,7 @@ test('private category suggestions learn only from fresh, independent owner corr
   await asUser(db, owner, async () => assert.deepEqual(await suggest(await record(db, olderTarget)), []));
   assert.deepEqual(await rows(db, 'select transaction_id from transaction_category_corrections where transaction_id = $1', [target]), []);
   assert.deepEqual(await rows(db, 'select id from transaction_rules'), []);
-}));
+}, { priorShare: true }));
 
 test('reviewed receipt allocations use existing shared split permissions and preserve the original transaction', () => scenario(async (db) => {
   await asUser(db, owner, async () => {

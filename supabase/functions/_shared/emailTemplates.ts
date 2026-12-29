@@ -14,21 +14,27 @@ const escapeHtml = (value: string): string =>
   );
 
 type EmailLink = { label: string; url: string };
+export type OptionalEmailFooter = {
+  withdrawalUrl: string;
+  legalName: string;
+  postalAddress: string;
+  contactEmail: string;
+};
 
 type BrandedEmailInput = {
   preheader: string;
   title: string;
   body: string;
   action?: EmailLink;
-  footer?: { reason: string } & ({ preferencesUrl: string; detail?: string } | { help: EmailLink });
+  footer?: { reason: string } & ({ preferencesUrl: string; detail?: string; optional?: OptionalEmailFooter } | { help: EmailLink });
 };
 
 const preferencesLabel = 'Manage email preferences';
 const preferencesInstruction = 'Use the account that received this email.';
 export const alertEmailFooter = {
-  reason: 'You chose these alerts. Sign in with this account to turn off all optional emails. Security notices continue.',
-  detail: 'If your inbox offers Unsubscribe, it works for 45 days at your current sign-in address. '
-    + 'It stops only topics that have stayed on since this email.',
+  reason: 'You chose optional alert emails. Turning them off leaves your in-app choices unchanged. Requested messages, account security emails and Family access notices are separate.',
+  detail: 'Unsubscribe for free without signing in. The link works for at least 60 days while the receiving address is your sign-in address. '
+    + 'It covers topics you have kept on since this email. Use Manage email preferences for later choices or a new address.',
 };
 
 /** Produces inbox-safe table markup with inline styles and a plaintext peer. */
@@ -47,11 +53,17 @@ export function brandedEmail(input: BrandedEmailInput): {
   const footerLink = input.footer && ('preferencesUrl' in input.footer
     ? { label: preferencesLabel, url: input.footer.preferencesUrl, detail: input.footer.detail ?? preferencesInstruction }
     : { ...input.footer.help, detail: '' });
+  const optional = input.footer && 'optional' in input.footer ? input.footer.optional : undefined;
+  const unsubscribeLabel = 'Turn off optional alert emails';
+  const optionalFooter = optional ? `<p style="margin:0"><a href="${escapeHtml(optional.withdrawalUrl)}" style="display:inline-block;padding:9px 0;color:#006342;font-weight:700;line-height:22px;text-decoration:underline">${unsubscribeLabel}</a></p>` : '';
+  const contact = optional ? `<p style="margin:12px 0 0;overflow-wrap:anywhere">${escapeHtml(optional.legalName)}<br>${escapeHtml(optional.postalAddress)}<br><a href="mailto:${escapeHtml(encodeURIComponent(optional.contactEmail).replace('%40', '@'))}" style="color:#006342;text-decoration:underline">${escapeHtml(optional.contactEmail)}</a></p>` : '';
   const footer = input.footer && footerLink
     ? `<tr><td class="email-footer" style="padding:20px 28px;border-top:1px solid #DFE6E2;color:#495851;font-size:14px;line-height:22px">
 <p style="margin:0 0 2px">${escapeHtml(input.footer.reason)}</p>
+${optionalFooter}
 <p style="margin:0"><a href="${escapeHtml(footerLink.url)}" style="display:inline-block;padding:9px 0;color:#006342;font-weight:700;line-height:22px;text-decoration:underline">${escapeHtml(footerLink.label)}</a></p>
 ${footerLink.detail ? '<p style="margin:2px 0 0">' + escapeHtml(footerLink.detail) + '</p>' : ''}
+${contact}
 </td></tr>`
     : '';
 
@@ -99,7 +111,9 @@ ${footer}
     input.body,
     ...(input.action ? ['', `${input.action.label}: ${input.action.url}`] : []),
     ...(input.footer && footerLink
-      ? ['', input.footer.reason, `${footerLink.label}: ${footerLink.url}`, ...(footerLink.detail ? [footerLink.detail] : [])]
+      ? ['', input.footer.reason, ...(optional ? [`${unsubscribeLabel}: ${optional.withdrawalUrl}`] : []),
+        `${footerLink.label}: ${footerLink.url}`, ...(footerLink.detail ? [footerLink.detail] : []),
+        ...(optional ? ['', optional.legalName, optional.postalAddress, optional.contactEmail] : [])]
       : []),
   ].join('\n');
 
@@ -114,13 +128,14 @@ export function productEmail(appUrl: string | undefined, input: Omit<BrandedEmai
   action: { label: string; path: ProductEmailPath };
   reason: string;
   detail?: string;
+  optional?: OptionalEmailFooter;
 }) {
   const origin = emailOrigin(appUrl);
   const { preheader, title, body, action, reason } = input;
   return { subject: title, ...brandedEmail({
     preheader, title, body,
     action: { label: action.label, url: origin + action.path },
-    footer: { reason, detail: input.detail, preferencesUrl: origin + emailPreferencesPath },
+    footer: { reason, detail: input.detail, preferencesUrl: origin + emailPreferencesPath, optional: input.optional },
   }) };
 }
 
@@ -138,7 +153,7 @@ export function welcomeEmail(appUrl?: string) {
 // payloads, balances, people or institution names into inbox content.
 const alertCopy = {
   '/settings?section=banks&task=connections': {
-    body: 'Review the status of your connections before relying on the latest balances. Mintea will show you if you need to reconnect.',
+    body: 'Check your connections before relying on the latest balances. Reconnecting live banks is paused. You can disconnect a bank or import a statement.',
     label: 'Review connections',
   },
   '/budget': {
@@ -155,7 +170,7 @@ const alertCopy = {
   },
 } as const;
 
-export function notificationEmail(appUrl?: string, destination?: string) {
+export function notificationEmail(appUrl?: string, destination?: string, optional?: OptionalEmailFooter) {
   const path = alertDestinations.find(allowed => allowed === destination) ?? '/notifications';
   const copy = alertCopy[path];
   // Some inboxes build their own snippets. Keep the subject, title and
@@ -166,6 +181,7 @@ export function notificationEmail(appUrl?: string, destination?: string) {
     body: copy.body,
     action: { label: copy.label, path: path === '/budget' || path === '/family' ? alertEmailPaths[path] : path },
     ...alertEmailFooter,
+    optional,
   });
 }
 

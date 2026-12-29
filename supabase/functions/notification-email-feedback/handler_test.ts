@@ -97,7 +97,7 @@ Deno.test('verified delivery outcomes keep only the original receipt identity an
   const occurredAt = '2026-11-22T23:41:12.126789Z';
   const expected = [];
   for (const [type, outcome] of [
-    ['email.delivered', 'delivered'], ['email.delivery_delayed', 'delayed'],
+    ['email.sent', 'sent'], ['email.delivered', 'delivered'], ['email.delivery_delayed', 'delayed'],
     ['email.failed', 'failed'], ['email.suppressed', 'suppressed'],
   ]) {
     const event = { ...example(type, { tags: { mintea_delivery: reference, ignored: 'private' } }),
@@ -150,7 +150,7 @@ Deno.test('transient, temporary, unsupported and multiple-recipient events have 
     example('email.bounced', { bounce: { type: 'Temporary' } }),
     example('email.bounced', { bounce: { type: 'Transient' } }),
     example('email.bounced', { bounce: { type: 'Undetermined' } }),
-    example('email.sent'), example('suppression.added'),
+    example('email.opened'), example('suppression.added'),
     example('email.failed', { to: [address, 'another@example.test'] }),
     example('email.complained', { to: [address, 'another@example.test'] }),
   ];
@@ -266,7 +266,7 @@ Deno.test('one-click opts out on exact URL-encoded or multipart POSTs without re
   }
 });
 
-Deno.test('opening an unsubscribe link offers preferences without forwarding the token or reading consent', async () => {
+Deno.test('opening an old inbox link offers the standalone page without reading consent', async () => {
   for (const site of [undefined, 'https://accounts.example.com/']) {
     const { handler, calls, signedFeedback } = optOutFixture(undefined, site);
     for (const method of ['GET', 'HEAD']) {
@@ -278,7 +278,7 @@ Deno.test('opening an unsubscribe link offers preferences without forwarding the
         assert.equal(reply.body, null);
         assert.deepEqual([...reply.headers], [
           ['cache-control', 'no-store'],
-          ['location', (site ?? 'https://mintea-ai.app/') + 'notifications?pane=preferences#'],
+          ['location', (site ?? 'https://mintea-ai.app/') + 'static/email/withdrawal#token=' + new URL(path).searchParams.get('token')],
           ['referrer-policy', 'no-referrer'],
           ['x-robots-tag', 'noindex, nofollow'],
         ]);
@@ -294,7 +294,7 @@ Deno.test('opening an unsubscribe link offers preferences without forwarding the
   }
 });
 
-Deno.test('a broken site address blocks only the preferences redirect, never one-click opt-out', async () => {
+Deno.test('a broken site address blocks the browser redirect while inbox withdrawal still works', async () => {
   const { handler, calls } = optOutFixture(undefined, 'https://accounts.example.com/?private');
   const result = await handler(new Request(optOutUrl));
   assert.equal(result.status, 503);
@@ -348,4 +348,40 @@ Deno.test('an unavailable one-click store gets an empty retry while the signed w
   assert.equal((await handler(signedRequest(signed))).status, 200);
   assert.deepEqual(signedFeedback, [{ providerId, email: address.toLowerCase(), reason: 'complaint' }]);
   assert.equal(calls.length, 1);
+});
+
+
+Deno.test('browser withdrawal takes a bounded token only from the approved origin and returns neutral outcomes', async () => {
+  const site = 'https://accounts.example.com';
+  const url = 'https://database.example.com/functions/v1/notification-email-feedback/withdrawal';
+  const invoke = (overrides: RequestInit = {}, target = url) => new Request(target, {
+    method: 'POST', headers: { origin: site, 'content-type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+    body: 'token=' + token, ...overrides,
+  });
+  for (const known of [true, false]) {
+    const { handler, calls, signedFeedback } = optOutFixture(() => Promise.resolve(known), site);
+    for (const [request, status] of [
+      [invoke({ method: 'GET', body: undefined }), 405],
+      [invoke({ headers: { origin: site + '.test' } }), 403],
+      [invoke({ headers: { 'content-type': 'application/x-www-form-urlencoded' } }), 403],
+      [invoke({}, url + '?token=' + token), 400],
+      [invoke({ body: 'token=' + token.slice(2) }), 400],
+      [invoke({ body: 'token=' + token + '&id=private' }), 413],
+      [invoke({ headers: { origin: site, 'content-type': 'application/json' } }), 415],
+    ] as const) {
+      const result = await handler(request);
+      assert.equal(result.status, status);
+      if (status === 403) assert.equal(result.headers.get('access-control-allow-origin'), null);
+    }
+    assert.deepEqual(calls, []);
+    const result = await handler(invoke());
+    assert.equal(result.status, 200);
+    assert.equal(result.body, null);
+    assert.equal(result.headers.get('vary'), 'Origin');
+    assert.equal(result.headers.get('cache-control'), 'no-store');
+    assert.equal(result.headers.get('access-control-allow-origin'), site);
+    assert.equal(result.headers.get('access-control-allow-credentials'), null);
+    assert.deepEqual(calls, [createHash('sha256').update(token).digest('hex')]);
+    assert.deepEqual(signedFeedback, []);
+  }
 });

@@ -23,16 +23,19 @@ async function welcomeIdempotencyKey(userId: string, secret: string | undefined)
 }
 
 /** Sends the welcome message only to the authenticated caller's own address. */
-export function createWelcomeEmailHandler({ authenticate, env, fetcher }: {
+export function createWelcomeEmailHandler({ authenticate, env, fetcher, allowFixtureSend = false }: {
   authenticate: (req: Request) => Promise<WelcomeCaller>;
   env: (name: string) => string | undefined;
   fetcher?: typeof fetch;
+  allowFixtureSend?: boolean;
 }) {
   return handler(async (req) => {
     if (req.method !== 'POST') throw new HttpError(405, 'Use POST to request a welcome email');
     const caller = await authenticate(req);
     const mode = parseEmailDeliveryMode(env('EMAIL_DELIVERY_MODE'));
-    if (mode === 'send' && env('MINTEA_WELCOME_EMAIL_ENABLED') !== 'true') {
+    // Direct onboarding mail has no reviewed opt-in or withdrawal scope.
+    // The real entry point cannot send even if a legacy flag survives.
+    if (mode === 'send' && (!allowFixtureSend || !fetcher || env('MINTEA_WELCOME_EMAIL_ENABLED') !== 'true')) {
       return json({ delivered: false, status: 'paused' }, 503);
     }
     const delivery = mode === 'send' ? {

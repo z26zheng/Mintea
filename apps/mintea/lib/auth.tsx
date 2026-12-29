@@ -1,3 +1,4 @@
+import { familyInvitationsOpen } from './familyLaunchScope';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import Constants from 'expo-constants';
@@ -44,6 +45,7 @@ import {
   nativeAuthReturnUrl,
   nativeAuthTaskDestination,
   normalizeInviteToken,
+  passwordRecoveryDestination,
   readAuthIntent,
   readAuthReturn,
   readAuthTaskIntent,
@@ -52,7 +54,7 @@ import {
   revokeCurrentDeviceSession,
   validateAuthEmail,
   webAuthTask,
-  type AccountPath,
+  type RecoveryDestination,
   type AuthFlow,
   type AuthIntent,
   type AuthTaskIntent,
@@ -135,9 +137,9 @@ type AuthState = {
   retryAccountSwitchWithInvite: (invite: string, isActive: () => boolean) => Promise<void>;
   linkError: string | null;
   clearLinkError: () => void;
-  cancelWebSignIn: () => void;
+  cancelWebSignIn: (preferencesId?: string) => string | null;
   signIn: (email: string, password: string, reviewFamily?: boolean, webPasswordForm?: object, signal?: AbortSignal) => Promise<void>;
-  signUp: (email: string, password: string, invite?: string | null, reviewFamily?: boolean, signal?: AbortSignal) => Promise<SignUpResult>;
+  signUp: (email: string, password: string, ticket: string, invite?: string | null, reviewFamily?: boolean, signal?: AbortSignal) => Promise<SignUpResult>;
   resendConfirmation: (email: string, invite?: string | null, signal?: AbortSignal) => Promise<void>;
   providers: readonly SocialProvider[];
   signInWithProvider: (provider: SocialProvider, invite: string | null, switching: boolean,
@@ -366,9 +368,9 @@ function takeAuthTaskIntent(info: ReturnType<typeof readAuthReturn>) {
 
 function prepareAuthRedirect(flow: AuthFlow, invite: string | null, task: ReturnType<typeof createAuthTask>,
   { resetSessionId, webOAuthAttempt }: { resetSessionId?: string; webOAuthAttempt?: string } = {}) {
-  const token = normalizeInviteToken(invite);
-  const pending = token ? null : task.peekForExternalFlow();
-  const destination = flow === 'recovery' && typeof pending !== 'string' ? null : pending;
+  const token = familyInvitationsOpen ? normalizeInviteToken(invite) : null;
+  const pending = token ? null : task.peekForExternalFlow(Platform.OS === 'web' && typeof window !== 'undefined' ? window.location : undefined);
+  const destination = flow === 'recovery' ? passwordRecoveryDestination(pending) : pending;
   // Correlate the local continuation with its return. Supabase independently
   // authenticates the callback using its authorization code and PKCE verifier.
   const attempt = webOAuthAttempt ?? (resetSessionId ? SIGNED_IN_RESET_PREFIX : MAIL_ATTEMPT_PREFIX) + Crypto.randomUUID();
@@ -376,7 +378,9 @@ function prepareAuthRedirect(flow: AuthFlow, invite: string | null, task: Return
     ? { flow, attempt, invite: token, expiresAt: Date.now() + AUTH_INTENT_TTL_MS }
     : null;
   const taskIntent: AuthTaskIntent | null = destination
-    ? { flow, attempt, path: destination, expiresAt: Date.now() + (typeof destination === 'string' ? AUTH_INTENT_TTL_MS : WEB_TASK_TTL_MS) }
+    ? { flow, attempt, path: destination, expiresAt: Date.now() +
+      (typeof destination === 'string' || (flow === 'recovery' && destination.kind !== 'alert-preferences')
+        ? AUTH_INTENT_TTL_MS : WEB_TASK_TTL_MS) }
     : null;
   const inviteRecord = intent && JSON.stringify(intent);
   const emailRecord = JSON.stringify({ flow, attempt, sessionId: resetSessionId, expiresAt: Date.now() + AUTH_INTENT_TTL_MS });
@@ -567,7 +571,7 @@ function accountEmailError(error: EmailRequestError, fallback: string, checkRegi
 
 // Keep signup and resend writes private until we can publish the new request
 // and its verifier together. An SDK error must not clear another tab's link.
-async function requestConfirmation(email: string, password: string | null, invite: string | null,
+async function requestConfirmation(email: string, password: string | null, ticket: string | null, invite: string | null,
   task: ReturnType<typeof createAuthTask>, signedIn: (next: Session) => void, isCurrent: () => boolean,
   sameContext: () => boolean, signal?: AbortSignal) {
   const { redirectTo, attempt, emailRecord, inviteRecord, taskIntent } = prepareAuthRedirect('signup', invite, task);
@@ -651,7 +655,7 @@ async function requestConfirmation(email: string, password: string | null, invit
       const message = password === null ? 'Could not send the confirmation link. Try again.' : 'Could not create your account. Try again.';
       const { data, error: sdkError } = await (password === null
         ? auth.resend({ type: 'signup', email, options: { emailRedirectTo: redirectTo } })
-        : auth.signUp({ email, password, options: { emailRedirectTo: redirectTo, data: { timezone: getDeviceTimeZone() } } }))
+        : auth.signUp({ email, password, options: { emailRedirectTo: redirectTo, data: { timezone: getDeviceTimeZone(), mintea_signup: ticket } } }))
         .catch((error: unknown) => { throw verifiedBeforeSend ? unconfirmed() : error; });
       if (superseded) throw changed();
       const error: EmailRequestError | null = emailThrottled ? { status: 429, message: EMAIL_REQUEST_THROTTLED } : sdkError;
@@ -811,7 +815,7 @@ async function sessionForReturn(client: MinteaClient, info: ReturnType<typeof re
   return { session: data.session, emailRecord: raw };
 }
 
-function recoveryRecord(userId: string, sessionId: string, invite: string | null, destination: AccountPath | null) {
+function recoveryRecord(userId: string, sessionId: string, invite: string | null, destination: RecoveryDestination | null) {
   return JSON.stringify({ userId, sessionId, expiresAt: Date.now() + RECOVERY_INVITE_TTL_MS, invite, destination });
 }
 
@@ -895,7 +899,7 @@ async function inspectNativeLogin(next: Session | null) {
 }
 
 function rememberRecovery(client: MinteaClient, session: Session, invite: string | null,
-  destination: AccountPath | null, isCurrent: () => boolean) {
+  destination: RecoveryDestination | null, isCurrent: () => boolean) {
   return writeRecovery(async () => {
     if (!isCurrent()) return;
     const sessionId = await authSessionId(client, session);
@@ -993,12 +997,20 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       }
     }, Platform.OS === 'web' ? signal : undefined);
   }, [authTask, nativeReturns, runAuthCommand]);
-  const sendConfirmation = useCallback((email: string, password: string | null, invite?: string | null, reviewFamily?: boolean, signal?: AbortSignal) => {
+  const sendConfirmation = useCallback((email: string, password: string | null, ticket: string | null,
+    invite?: string | null, reviewFamily?: boolean, signal?: AbortSignal) => {
+    if (!familyInvitationsOpen && password !== null && (invite || reviewFamily)) {
+      return Promise.reject(new AuthActionError('Family invitations are paused.'));
+    }
+    if (password !== null && (typeof ticket !== 'string' ||
+        !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(ticket))) {
+      return Promise.reject(new AuthActionError('Check signup availability again before creating an account.'));
+    }
     const epoch = callbackEpoch.current;
     const location = Platform.OS === 'web' ? window.location.href : null;
     const sameContext = () => receiveSession.current !== null && callbackEpoch.current === epoch && boundary.snapshot().scope === dataScope;
     const current = () => !signal?.aborted && sameContext() && (location === null || location === window.location.href);
-    return runSignInCommand(() => requestConfirmation(normalizeEmail(email), password, invite ?? null, authTask,
+    return runSignInCommand(() => requestConfirmation(normalizeEmail(email), password, ticket, familyInvitationsOpen ? invite ?? null : null, authTask,
       (next) => receiveSession.current?.('SIGNED_IN', next), current, sameContext, signal), reviewFamily, undefined, current, signal);
   }, [authTask, boundary, dataScope, runSignInCommand]);
   const [assurance, setAssurance] = useState<Assurance | null>(null);
@@ -1140,8 +1152,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
   ) => {
     const start = boundary.snapshot();
     if (expectedCallback !== callbackEpoch.current || nextSession && start.session?.access_token !== nextSession.access_token) return;
-    const invite = nativeAttempt ? nativeAttempt.invite : webAttempt === undefined
+    const priorInvitation = nativeAttempt ? nativeAttempt.invite : webAttempt === undefined
       ? await getReturnIntent(info, Boolean(nextSession)) : webAttempt?.invite ?? null;
+    const invite = familyInvitationsOpen ? priorInvitation : null;
     const reader = nextSession?.user.id ?? null;
     const savedPath = !nextSession && info.flow !== 'oauth' ? null : nativeAttempt ? nativeAttempt.destination
       : Platform.OS === 'web' || (!invite && info.attempt) ? await takeAuthTaskIntent(info) : null;
@@ -1157,7 +1170,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         outcome: nextSession ? 'success' : 'failed',
         invite,
         userId: reader,
-        ...(webAttempt?.reviewFamily ? { reviewFamily: true } : {}),
+        ...(familyInvitationsOpen && webAttempt?.reviewFamily ? { reviewFamily: true } : {}),
         ...(!nextSession && (nativeAttempt?.switching || webAttempt?.switching) ? { retryAccountSwitch: true } : {}),
       });
     }
@@ -1165,7 +1178,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     setLinkError(nextSession ? null : nativeAttempt ? `Could not finish ${provider} sign-in. Try again.` : authReturnFailureMessage(info.flow));
     if (info.flow === 'recovery' && nextSession) {
       setRecoveryScope(start.scope);
-      await rememberRecovery(client, nextSession, invite, restored && typeof path === 'string' ? path : null,
+      await rememberRecovery(client, nextSession, invite, restored ? passwordRecoveryDestination(path) : null,
         () => boundary.snapshot().scope === start.scope && boundary.snapshot().recovering);
     }
   }, [authTask, boundary, client]);
@@ -1176,7 +1189,33 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     const expectedCallback = callbackEpoch.current;
     if (isNativeOAuthPath(url)) {
       const callback = readNativeOAuthReturn(url);
-      if (!callback || !PROVIDERS.length || !authSessionKey) return;
+      if (!callback || !authSessionKey) return;
+      if (!PROVIDERS.length) {
+        if (!callback.code) return;
+        const { scope } = boundary.snapshot();
+        const taskEpoch = authTask.getEpoch();
+        return nativeReturns.run(callback.attempt, (signal) => runAuthCommand(async () => {
+          const current = () => {
+            const live = boundary.snapshot();
+            return !signal.aborted && !live.session && live.scope === scope &&
+              expectedCallback === callbackEpoch.current && authTask.getEpoch() === taskEpoch;
+          };
+          if (!current()) return;
+          const saved = await sessionStorage.getItem(NATIVE_OAUTH_KEY);
+          const attempt = readNativeOAuthAttempt(saved);
+          if (!attempt || attempt.id !== callback.attempt || attempt.expiresAt <= Date.now()) return;
+          const verifier = await sessionStorage.getItem(NATIVE_VERIFIER_KEY);
+          if (!verifier) return;
+          const fresh = () => current() && attempt.expiresAt > Date.now();
+          // Retire only the disabled provider's local attempt. Never ask Auth
+          // to exchange this code or clear a newer email flow's verifier.
+          const retired = await sessionStorage.updateIfCurrent(authSessionKey, (raw) => raw === null && fresh(),
+            [[NATIVE_VERIFIER_KEY, null], [NATIVE_OAUTH_KEY, null]], [[NATIVE_OAUTH_KEY, saved], [NATIVE_VERIFIER_KEY, verifier]]);
+          if (!retired || !current()) return;
+          await finishLink({ flow: 'oauth', attempt: attempt.id, hasCode: true, hasTokens: false, hasError: false },
+            null, taskEpoch, expectedCallback, { ...attempt, invite: null, destination: null });
+        })).catch(() => {});
+      }
       return nativeReturns.run(callback.attempt, async (signal) => {
         const canceled = () => signal.aborted || canceledNativeOAuth.current.has(callback.attempt) ||
           expectedCallback !== callbackEpoch.current ||
@@ -1276,6 +1315,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     const epoch = callbackEpoch.current;
     const pending = handleNativeLink(url);
     if (!pending) return;
+    if (!PROVIDERS.length && isNativeOAuthPath(url)) return pending;
     setPendingNativeLinks((current) => ({ epoch, count: current?.epoch === epoch ? current.count + 1 : 1 }));
     const settled = pending.finally(() => setPendingNativeLinks((current) => {
       if (current?.epoch !== epoch) return current;
@@ -1423,7 +1463,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       onSession(recovery ? 'PASSWORD_RECOVERY' : event, next, restoreAfterAuthLink && event === 'SIGNED_OUT');
       if (recovery && next) {
         if (recovery.destination) authTask.restore(recovery.destination, next.user.id, authTask.getEpoch());
-        setAuthReturn({ flow: 'recovery', outcome: 'success', invite: recovery.invite, userId: next.user.id });
+        setAuthReturn({ flow: 'recovery', outcome: 'success', invite: familyInvitationsOpen ? recovery.invite : null, userId: next.user.id });
         setLinkError(null);
       }
       setIsLoading(false);
@@ -1677,7 +1717,10 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           const url = await initialNativeUrl(Platform.OS, Linking);
           if (!active) return;
           const scheme = Array.isArray(APP_SCHEME) ? APP_SCHEME[0] : APP_SCHEME;
-          nativeReturn = Boolean(url && (isNativeOAuthPath(url) || scheme && parseAuthLink(url, { scheme }).kind !== 'none'));
+          // A disabled provider return cannot exchange a credential. Keep the
+          // ordinary startup checks for an existing login and its recovery.
+          nativeReturn = Boolean(url && (isNativeOAuthPath(url) ? PROVIDERS.length > 0
+            : scheme && parseAuthLink(url, { scheme }).kind !== 'none'));
           if (!signedOut && authTask.getEpoch() === taskEpoch) {
             authTask.receiveNative(url, true);
             // Router and Auth can both see the native launch intent.
@@ -1848,7 +1891,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       if (!signedOut && recovery && next && boundary.snapshot().scope === readScope && current?.user.id === next.user.id) {
         if (recovery.destination) authTask.restore(recovery.destination, next.user.id, taskEpoch);
         setRecoveryScope(boundary.snapshot().recovering ? readScope : boundary.record('PASSWORD_RECOVERY', current));
-        setAuthReturn({ flow: 'recovery', outcome: 'success', invite: recovery.invite, userId: next.user.id });
+        setAuthReturn({ flow: 'recovery', outcome: 'success', invite: familyInvitationsOpen ? recovery.invite : null, userId: next.user.id });
         setLinkError(null);
       }
       initialized = true;
@@ -2210,6 +2253,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     if (!raw) throw changed();
     const matchesSnapshot = async () => await readCurrentStorage() === raw;
 
+    let throttled = false;
     const status = await withSignInEmailClient(session, matchesSnapshot, async (auth) => {
       const { data, error } = await auth.getUser(session.access_token);
       if (error || !data.user || data.user.id !== session.user.id || !data.user.email) {
@@ -2226,11 +2270,16 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         if (isCurrent()) recheckMfa();
         throw new AuthActionError('Verify your authenticator before changing your sign-in email.');
       }
+      if (throttled || (updated.error && emailRequestThrottled(updated.error))) {
+        throw new AuthActionError('Too many email change requests. Check both inboxes and spam for confirmation links, '
+          + 'then choose Check email status. If you still need new links, wait before requesting them.');
+      }
       if (updated.error || !updated.data.user || updated.data.user.id !== session.user.id) {
-        throw new AuthActionError('Could not request an email change. Check both inboxes before trying again.');
+        throw new AuthActionError('Couldn’t confirm your email change request. Check both inboxes and spam, '
+          + 'then choose Check email status before requesting new links.');
       }
       return updated.data.user;
-    });
+    }, () => { throttled = true; });
 
     // Update only server-confirmed identity metadata on the exact credential
     // being displayed. The pending address stays out of shared storage.
@@ -2291,31 +2340,34 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       void writeAuthTaskIntent(null);
       return { path };
     },
-    resumedInvite,
-    familySwitch,
+    resumedInvite: familyInvitationsOpen ? resumedInvite : null,
+    familySwitch: familyInvitationsOpen ? familySwitch : null,
     switchFamilyAccount: (invite, isActive) => {
+      if (!familyInvitationsOpen) return Promise.reject(new AuthActionError('Family invitations are paused.'));
       if (!normalizeInviteToken(invite.token)) return Promise.reject(new AuthActionError('Enter a valid family invitation.'));
       return authTask.endSession('switch-account', () => leaveSession(invite, isActive));
     },
     retryAccountSwitchWithInvite: async (invite, isActive) => {
+      if (!familyInvitationsOpen) throw new AuthActionError('Family invitations are paused.');
       const token = normalizeInviteToken(invite);
       if (!token) throw new AuthActionError('Enter a valid family invitation.');
       await authTask.endSession('switch-account', () => leaveSession(undefined, isActive, token));
     },
     passwordResetDraft,
     setPasswordResetDraft,
-    resumeInvite: setResumedInvite,
+    resumeInvite: familyInvitationsOpen ? setResumedInvite : () => {},
     linkError,
     clearLinkError: () => setLinkError(null),
-    cancelWebSignIn: () => {
-      if (Platform.OS !== 'web') return;
+    cancelWebSignIn: preferencesId => {
+      if (Platform.OS !== 'web') return null;
       if (launchedWebOAuth.current) clearWebOAuthAttempt(launchedWebOAuth.current);
       launchedWebOAuth.current = null;
-      authTask.discardPublicTask();
       void writeAuthTaskIntent(null);
+      return authTask.closeWebSignIn(window.location, preferencesId);
     },
 
     signIn: (email, password, reviewFamily, webPasswordForm, signal) => {
+      if (!familyInvitationsOpen && reviewFamily) return Promise.reject(new AuthActionError('Family invitations are paused.'));
       const location = Platform.OS === 'web' ? window.location.href : null;
       const epoch = callbackEpoch.current;
       const isCurrent = () => !signal?.aborted && receiveSession.current !== null &&
@@ -2353,10 +2405,11 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     },
 
     signUp: sendConfirmation,
-    resendConfirmation: async (email, invite, signal) => { await sendConfirmation(email, null, invite, false, signal); },
+    resendConfirmation: async (email, invite, signal) => { await sendConfirmation(email, null, null, invite, false, signal); },
 
     providers: PROVIDERS,
     signInWithProvider: async (provider, invite, switching, reviewFamily, signal) => {
+      if (!familyInvitationsOpen && (invite || reviewFamily)) throw new AuthActionError('Family invitations are paused.');
       if (!PROVIDERS.includes(provider)) throw new AuthActionError('This sign-in option is unavailable.');
       const queryParams = provider === 'google' ? { prompt: 'select_account' } : undefined;
       if (Platform.OS === 'web') {
@@ -2662,7 +2715,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
             if (!isCurrent()) throw changed();
             if (Platform.OS === 'web') {
               clearWebOAuthAttempt();
-              authTask.discardPublicTask();
+              authTask.retireWebSignInForReset(window.location);
             } else nativeReturns.cancel();
             await writeAuthTaskIntent(taskIntent, isCurrent);
             if (!isCurrent()) throw changed();

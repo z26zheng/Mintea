@@ -1,3 +1,4 @@
+import { fictionalEnrollment } from '../scripts/local-ledger-enrollment.mjs';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -49,6 +50,7 @@ async function withDatabase(run, { beforeLoginBinding = false } = {}) {
         .replace(/create index transactions_description_trgm_idx[\s\S]*?;\s*/g, '') : sql);
     }
 
+    await db.exec(fictionalEnrollment);
     await db.query(`insert into auth.users (id, email)
       values ($1, 'alice@example.com'), ($2, 'bob@example.com'), ($3, 'carol@example.com')`, [alice, bob, carol]);
     const { rows } = await db.query('select id, household_id from profiles');

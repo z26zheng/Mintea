@@ -3,14 +3,14 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { asUser, home, member, owner, rows, scenario } from './support/household.mjs';
-import { notificationMailCapacitySql } from './support/notificationMailCapacity.mjs';
+import { mailReviewId, notificationMailCapacitySql, notificationMailConsentFixtureSql, notificationMailReviewSql } from './support/notificationMailCapacity.mjs';
 
 const digest = n => n.toString(16).padStart(64, '0');
 const addresses = { [owner]: 'owner@example.test', [member]: 'member@example.test' };
 const migration = '20261228063000';
 
 const mailScenario = run => scenario(async db => {
-  await db.exec(notificationMailCapacitySql);
+  await db.exec(notificationMailCapacitySql + notificationMailReviewSql() + notificationMailConsentFixtureSql);
   await run(db);
 });
 
@@ -343,7 +343,7 @@ test('one-click unsubscribe is private, bound to the address, preserves later ch
         await assert.rejects(reserve(db, first, digest(1)), { code: '42501' });
         await assert.rejects(rows(db, 'select public.begin_weekly_review_email_handoff(null,null,1,1,null)'), { code: '42501' });
         if (role !== 'service_role') {
-          await assert.rejects(rows(db, 'select public.begin_notification_email_handoff(null,null,null,1,1,null,null,null)'), { code: '42501' });
+          await assert.rejects(rows(db, 'select public.begin_notification_email_handoff(null,null,null,1,1,null,null,null,null)'), { code: '42501' });
           await assert.rejects(rows(db, 'select public.accept_notification_email_handoff(null,null,1,1,null)'), { code: '42501' });
           await assert.rejects(rows(db, 'select public.notification_email_page(null,null)'), { code: '42501' });
           await assert.rejects(unsubscribe(db, digest(1)), { code: '42501' });
@@ -380,7 +380,7 @@ test('one-click unsubscribe is private, bound to the address, preserves later ch
     assert.equal((await enabled(owner)).length, 4);
     assert.equal(await reserve(db, await prepare(db), digest(3)), 'limited');
     assert.equal(await reserve(db, await prepare(db, member), digest(4), member), 'ready');
-    await db.exec("update mintea_mail.handoffs set first_at = now() - interval '46 days', last_at = now() - interval '46 days'");
+    await db.exec("update mintea_mail.handoffs set first_at = now() - interval '76 days', last_at = now() - interval '76 days'");
     assert.equal(await stop(db, digest(4)), false);
     assert.equal(await reserve(db, await prepare(db), digest(5)), 'ready');
     assert.equal((await rows(db, 'select * from mintea_mail.handoffs')).length, 1);
@@ -414,8 +414,8 @@ test('a newly eligible weekly review gets priority over a Family job selected be
     const page = () => asWorker(db, async () =>
       (await rows(db, 'select public.notification_email_page($1,$2) as jobs', [owner, home]))[0].jobs);
     const claim = id => asWorker(db, async () =>
-      (await rows(db, 'select public.begin_notification_email_handoff($1,$2,$3,1,1,$4,$5,$6) as decision',
-        [id, owner, home, addresses[owner], digest(1), digest(2)]))[0].decision);
+      (await rows(db, 'select public.begin_notification_email_handoff($1,$2,$3,1,1,$4,$5,$6,$7) as decision',
+        [id, owner, home, addresses[owner], digest(1), digest(2), mailReviewId]))[0].decision);
     assert.equal((await page())[0].id, family);
     assert.equal(await claim(family), 'skipped');
     assert.deepEqual(await rows(db, 'select attempts, status from public.notification_deliveries where id = $1', [family]),
@@ -444,8 +444,8 @@ test('a transaction that began before quiet hours waits without spending an atte
         quiet_hours_end = ((now() at time zone 'UTC') + interval '1 hour')::time where user_id = $1`, [owner]);
       await new Promise(resolve => setTimeout(resolve, 60));
       const result = await asWorker(db, () => rows(db,
-        'select public.begin_notification_email_handoff($1,$2,$3,1,1,$4,$5,$6) as status',
-        [id, owner, home, addresses[owner], digest(1), digest(2)]));
+        'select public.begin_notification_email_handoff($1,$2,$3,1,1,$4,$5,$6,$7) as status',
+        [id, owner, home, addresses[owner], digest(1), digest(2), mailReviewId]));
       assert.deepEqual(result, [{ status: 'skipped' }]);
       assert.deepEqual(await rows(db, 'select attempts, status, last_error from public.notification_deliveries where id = $1', [id]),
         [{ attempts: 0, status: 'pending', last_error: 'Held for quiet hours' }]);
@@ -466,8 +466,8 @@ test('a delayed provider reply for an old version cannot mark the new connection
     const [delivery] = await rows(db, 'select id from public.notification_deliveries where notification_id = $1', [notice.id]);
     const providerId = randomUUID();
     const call = async (sql, params) => (await asWorker(db, () => rows(db, sql, params)))[0].value;
-    assert.equal(await call('select public.begin_notification_email_handoff($1,$2,$3,1,1,$4,$5,$6) as value',
-      [delivery.id, owner, home, addresses[owner], digest(1), digest(2)]), 'ready');
+    assert.equal(await call('select public.begin_notification_email_handoff($1,$2,$3,1,1,$4,$5,$6,$7) as value',
+      [delivery.id, owner, home, addresses[owner], digest(1), digest(2), mailReviewId]), 'ready');
     await db.query('update public.notifications set resolved_at = now() where id = $1', [notice.id]);
     await db.query('update public.notifications set resolved_at = null where id = $1', [notice.id]);
     const accept = provider => call('select public.accept_notification_email_handoff($1,$2,1,1,$3) as value',
@@ -641,7 +641,7 @@ test('the scheduler can purge bounded batches while all senders are off, leaving
     await asUser(db, owner, () => rows(db, "select * from public.update_family_member_role($1,'owner')", [member]));
     const delivery = await prepare(db);
     assert.equal(await reserve(db, delivery, digest(3)), 'ready');
-    await db.exec("update mintea_mail.handoffs set first_at = now() - interval '46 days', last_at = now() - interval '46 days'");
+    await db.exec("update mintea_mail.handoffs set first_at = now() - interval '76 days', last_at = now() - interval '76 days'");
     const run = () => asWorker(db, prune).then(([row]) => row.maintenance);
     assert.deepEqual(await run(), { jobs_removed: 100, receipts_changed: 1 });
     assert.deepEqual(await run(), { jobs_removed: 1, receipts_changed: 0 });

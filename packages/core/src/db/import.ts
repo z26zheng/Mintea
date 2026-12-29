@@ -53,6 +53,15 @@ function readCsvOverrideEvidence(value: unknown, lines: readonly number[]): Read
   return evidence as Record<string, string>;
 }
 
+// A missing HTTP reply has a different recovery path from a declined import.
+// PostgREST represents a fetch failure with status 0, including on native.
+export class ImportConnectionError extends Error {
+  constructor() {
+    super('Mintea couldn’t reach the import service.');
+    this.name = 'ImportConnectionError';
+  }
+}
+
 /** Preview and commit both use the account-scoped, atomic database matcher. */
 export async function prepareCsvImport(
   client: MinteaClient,
@@ -132,9 +141,10 @@ export async function prepareCsvImport(
         })),
       } } : {}),
     });
-  const { data, error } = await (signal ? request.abortSignal(signal) : request).single();
+  const { data, error, status } = await (signal ? request.abortSignal(signal) : request).single();
   if (signal?.aborted) throw new Error('Import canceled.');
   if (error) {
+    if (status === 0 || (!error.code && [502, 503, 504].includes(status))) throw new ImportConnectionError();
     if (statement && ['PGRST202', '42883'].includes(error.code)) {
       throw new Error('Reviewed statement imports are currently unavailable. Your import was not saved.');
     }

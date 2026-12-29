@@ -52,7 +52,7 @@ export function waitForPushPermissionReturn(
 }
 
 export function createPushEnrollment({
-  load, save, identifiers, requestPermission, getToken, revokeRemote,
+  load, save, identifiers, requestPermission, getToken, revokeRemote, registrationAllowed,
 }: {
   load: () => Promise<PushBinding | null>;
   save: (binding: PushBinding | null) => Promise<void>;
@@ -60,6 +60,7 @@ export function createPushEnrollment({
   requestPermission: () => Promise<boolean>;
   getToken: () => Promise<string>;
   revokeRemote: (binding: PushBinding) => Promise<void>;
+  registrationAllowed: boolean;
 }) {
   let state: PushSnapshot = {
     binding: null, busy: false, loaded: false, enrollmentError: null, removalFailed: false, permissionDeniedFor: null,
@@ -128,7 +129,7 @@ export function createPushEnrollment({
   }
 
   async function enable(reader: PushReader, registration: Registration, stillCurrent: () => boolean) {
-    if (state.busy || revocation || !stillCurrent()) return;
+    if (!registrationAllowed || state.busy || revocation || !stillCurrent()) return;
     const request = ++generation;
     const current = () => request === generation && stillCurrent();
     publish({ busy: true, enrollmentError: null, permissionDeniedFor: null });
@@ -194,7 +195,7 @@ export function createPushEnrollment({
       await ready();
       const binding = state.binding;
       if (!binding || !canReconcile()) return;
-      if (binding.phase === 'revoking' || !available || (userId && binding.userId !== userId) ||
+      if (binding.phase === 'revoking' || !registrationAllowed || !available || (userId && binding.userId !== userId) ||
           (identityKnown && !samePushReader(reader, binding))) {
         // Reconnection can arrive before the earlier offline removal fails.
         const pending = revocation;

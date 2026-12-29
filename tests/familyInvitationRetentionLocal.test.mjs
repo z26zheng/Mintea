@@ -30,7 +30,7 @@ const bootstrap = `
 const actAs = (id) => `set request.jwt.claim.sub='${id}'; set role authenticated;`;
 
 test('a reviewed purge skips an uncommitted redemption on the original invitation lock',
-  { skip: !enabled, timeout: 30_000 }, async () => {
+  { skip: !enabled, timeout: 120_000 }, async () => {
     const temporary = mkdtempSync('/tmp/mt-invite-');
     const data = join(temporary, 'db');
     const pg = (name) => process.env.MINTEA_LOCAL_LEDGER_PG_BIN ? join(process.env.MINTEA_LOCAL_LEDGER_PG_BIN, name) : name;
@@ -45,7 +45,7 @@ test('a reviewed purge skips an uncommitted redemption on the original invitatio
     let redeemed;
     try {
       execFileSync(pg('initdb'), ['-D', data, '-U', 'invite_fixture', '--auth-local=trust', '--auth-host=reject',
-        '--no-locale', '--encoding=UTF8'], { env, timeout: 12_000 });
+        '--no-locale', '--encoding=UTF8', '--no-sync'], { env, timeout: 25_000 });
       execFileSync(pg('pg_ctl'), ['-D', data, '-l', join(temporary, 'postgres.log'), '-w', '-t', '5', 'start',
         '-o', `-h '' -k '${temporary}' -c statement_timeout=8000`], { env, timeout: 8_000 });
       const setup = join(temporary, 'setup.sql');
@@ -53,7 +53,9 @@ test('a reviewed purge skips an uncommitted redemption on the original invitatio
       assert.ok(names.includes(retentionMigration));
       const files = names.map((name) => `\\i ${name}`);
       writeFileSync(setup, [bootstrap, ...files].join('\n'), { mode: 0o600 });
-      await run(psql, [...args, '-f', setup], { cwd: migrations, env, timeout: 10_000 });
+      // Loading hundreds of historical migrations can exceed ten seconds on
+      // a busy laptop. The later lock and statement deadlines stay independent.
+      await run(psql, [...args, '-f', setup], { cwd: migrations, env, timeout: 60_000 });
 
       const owner = randomUUID();
       const reader = randomUUID();

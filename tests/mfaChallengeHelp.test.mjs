@@ -55,7 +55,7 @@ function screen(platform, initialCheck = false) {
       useRouter: () => ({ replace: (href) => fixture.replaced.push(href) }),
     },
     'react-native-safe-area-context': {}, 'react-native-svg': {}, '@expo/vector-icons/Ionicons': {}, '../BrandMark': {}, '../ui': {},
-    '../../lib/theme': {}, '../../lib/formKeyboard': {}, '../../lib/authFlow': flow, '../../lib/useUnobscuredWindowHeight': {},
+    '../../lib/theme': {}, '../../lib/formKeyboard': {}, '../../lib/familyLaunchScope': { familyInvitationsOpen: true }, '../../lib/authFlow': flow, '../../lib/useUnobscuredWindowHeight': {},
     '../../lib/useMotionAllowed': { useMotionAllowed: () => false },
     '../../lib/auth': { useAuth: () => auth },
     '@mintea/core': {

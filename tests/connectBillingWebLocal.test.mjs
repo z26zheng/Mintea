@@ -98,9 +98,17 @@ test('a lost Stripe reply on a busy account reconciles once during a sales pause
       checked(await service.rpc('qa_fund_web_connect', {
         p_first_home: householdId, p_second_home: second, p_pilot_reader: readers.outsider.id, p_pilot_home: pilot,
       }));
-      await withConnectStripeWorker({ edge, readers, signal, workerPath }, async ({ action, webhook, control }) => {
+      await withConnectStripeWorker({ edge, readers, signal, workerPath }, async ({ action, heldAction, webhook, control }) => {
+        let held = false;
         const send = (name, extra = {}, reader = readers.owner) =>
-          action(reader, { householdId, source: 'stripe', action: name, ...extra });
+          (held ? heldAction : action)(reader, { householdId, source: 'stripe', action: name, ...extra });
+        held = true;
+        const free = success(await send('status'));
+        assert.equal(free.available, false);
+        assert.equal(free.prices, undefined);
+        assert.equal((await send('checkout', { cadence: 'annual', confirmed: true })).status, 503);
+        assert.equal((await control({ kind: 'stats' })).checkoutAttempts.length, 0);
+        held = false;
         await control({ kind: 'lose_next' });
         await control({ kind: 'busy_window' });
         assert.equal((await send('checkout', { cadence: 'annual', confirmed: true })).status, 503);
@@ -110,7 +118,9 @@ test('a lost Stripe reply on a busy account reconciles once during a sales pause
         const [sessionId] = original.sessions;
         assert.equal((await send('confirm', { sessionId, status: 'active' })).status, 400);
         assert.equal(success(await send('status')).status, 'checkout_pending');
-        await control({ kind: 'sales', enabled: false });
+        held = true;
+        assert.equal(success(await send('status')).canResume, false);
+        assert.equal((await send('resume', { confirmed: true })).status, 503);
         // Withhold delivery until after the server has reconciled independently.
         const notice = await control({ kind: 'paid', sessionId });
         const notices = captureNotices(service, 'stripe', householdId, readers.owner, readers.member);

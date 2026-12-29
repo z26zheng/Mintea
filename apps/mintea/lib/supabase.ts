@@ -89,7 +89,7 @@ export async function withWebOAuthClient<T>(verifier: string | null,
 
 /** Run the email request and status read without writing primary auth storage. */
 export async function withSignInEmailClient<T>(session: Session, isCurrent: () => Promise<boolean>,
-  run: (auth: Pick<MinteaClient['auth'], 'getUser' | 'updateUser'>) => Promise<T>): Promise<T> {
+  run: (auth: Pick<MinteaClient['auth'], 'getUser' | 'updateUser'>) => Promise<T>, onThrottle?: () => void): Promise<T> {
   const storageKey = `${authSessionKey}-email-change-${Crypto.randomUUID()}`;
   const values = new Map([[storageKey, JSON.stringify(session)]]);
   const authUrl = new URL('auth/v1', `${url.replace(/\/$/, '')}/`).href;
@@ -122,7 +122,10 @@ export async function withSignInEmailClient<T>(session: Session, isCurrent: () =
           throw new Error('This device cannot start a secure email change.');
         }
       }
-      return globalThis.fetch(input, { ...init, redirect: 'error', signal: controller.signal });
+      const response = await globalThis.fetch(input, { ...init, redirect: 'error', signal: controller.signal });
+      // An upstream 429 without JSON can lose its status in the SDK.
+      if (init.method === 'PUT' && response.status === 429) onThrottle?.();
+      return response;
     },
   });
   const timeout = setTimeout(() => controller.abort(), 15_000);

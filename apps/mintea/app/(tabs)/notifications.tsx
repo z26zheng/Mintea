@@ -22,6 +22,7 @@ import {
   type BillReminderTarget,
   type ConnectionNotificationSeverity,
   type InAppNotification,
+  type InAppNotificationInbox,
   type NotificationStateScope,
 } from '@mintea/core';
 
@@ -47,6 +48,12 @@ type AlertDestination = { href: Href; billTarget?: BillReminderTarget };
 const noNotices: InAppNotification[] = [];
 const closedGroups: ReadonlySet<string> = new Set();
 
+function availableNotices(inbox: InAppNotificationInbox, fetching: boolean) {
+  // A background retry can replace optional alerts. The verified Family
+  // access events are durable and belong to the same reader and household.
+  return inbox.incomplete && fetching ? inbox.notices.filter(({ kind }) => kind === 'family-access') : inbox.notices;
+}
+
 const PANES: { value: AlertPane; label: string }[] = [
   { value: 'inbox', label: 'Inbox' },
   { value: 'preferences', label: 'Preferences' },
@@ -65,6 +72,10 @@ function destinationFor(notification: InAppNotification): AlertDestination | nul
       return { href, billTarget: { planId, nominalDate, date } };
     }
     return { href: { pathname: href, params: { fromOverview: 'calendar', billDay: inboxDueDate(notification) ?? undefined } } };
+  }
+  if (href === '/family') {
+    if (kind === 'family-access' || kind === 'family-membership') return { href: { pathname: '/family', params: { task: 'people' } } };
+    if (kind === 'family-sharing') return { href: { pathname: '/family', params: { task: 'shared-money' } } };
   }
   return { href: href as Href };
 }
@@ -92,8 +103,8 @@ export default function Notifications() {
   const knownParams = Object.entries(params).every(([name, value]) => name === 'pane' || value === undefined);
   const pane: AlertPane = knownParams && params.pane === 'preferences' ? 'preferences' : 'inbox';
   const notifications = useQuery(notificationsQuery(client, pane === 'inbox'));
-  const [checkingVisibility, setCheckingVisibility] = useState(true);
   const inboxScope = useMemo(() => ({ pending: new Set<string>() }), [userId, householdId, sessionScope]);
+  const [checkedScope, setCheckedScope] = useState<typeof inboxScope | null>(null);
   const focusScope = useMemo(() => ({ inboxScope, pane }), [inboxScope, pane]);
   const timeZone = householdId ? profile.data?.timezone : undefined;
   const heading = useRef<Text>(null);
@@ -121,11 +132,18 @@ export default function Notifications() {
   const openRequest = useRef(0);
   useLayoutEffect(() => { openRequest.current += 1; }, [pane]);
   const profileUnavailable = profile.isError || profile.isPaused || (profile.isSuccess && !householdId);
-  const unavailable = !householdId || profileUnavailable || notifications.isError || notifications.isPaused;
-  const loading = !notifications.isError && !notifications.isPaused && !profileUnavailable &&
-    (checkingVisibility || notifications.isPending || profile.isPending);
-  const parsed = unavailable || checkingVisibility ? noNotices : notifications.data ?? noNotices;
+  const inbox = notifications.data;
+  const matchesScope = inbox && inbox.scope.userId === userId && inbox.scope.householdId === householdId;
+  const checkingVisibility = checkedScope !== inboxScope;
+  const recheckingOptional = inbox?.incomplete === true && notifications.isFetching;
+  const inboxUnavailable = notifications.isError || notifications.isPaused ||
+    (!checkingVisibility && notifications.isSuccess && !matchesScope);
+  const unavailable = !householdId || profileUnavailable || inboxUnavailable || !isCurrentSession();
+  const parsed = unavailable || checkingVisibility || !matchesScope ? noNotices : availableNotices(inbox, notifications.isFetching);
   const sections = useMemo(() => buildAlertInbox(parsed), [parsed]);
+  const loading = !notifications.isError && !notifications.isPaused && !profileUnavailable &&
+    (checkingVisibility || notifications.isPending || profile.isPending || (recheckingOptional && !sections.length));
+  const incomplete = !unavailable && !checkingVisibility && !recheckingOptional && inbox?.incomplete;
   const unread = countUnreadNotifications(parsed);
   const refresh = useMutation({
     mutationFn: () => evaluateNotifications(client),
@@ -140,9 +158,9 @@ export default function Notifications() {
     let generation = 0;
     const verify = () => {
       const requested = ++generation;
-      setCheckingVisibility(true);
+      setCheckedScope(null);
       void queryClient.invalidateQueries({ queryKey: queryKeys.notifications, exact: true })
-        .finally(() => { if (active && requested === generation) setCheckingVisibility(false); });
+        .finally(() => { if (active && requested === generation) setCheckedScope(inboxScope); });
     };
     verify();
     const subscription = AppState.addEventListener('change', (state) => {
@@ -150,14 +168,14 @@ export default function Notifications() {
       else {
         generation += 1;
         openRequest.current += 1;
-        setCheckingVisibility(true);
+        setCheckedScope(null);
       }
     });
     return () => {
       active = false;
       openRequest.current += 1;
       subscription.remove();
-      setCheckingVisibility(true);
+      setCheckedScope(null);
     };
   }, [inboxScope, pane, queryClient]));
   const [actionError, setActionError] = useState<{ scope: object; message: string }>();
@@ -184,16 +202,20 @@ export default function Notifications() {
   });
   const { idFor, remember, restoreAfterUpdate } = useEvidenceFocus(focusScope,
     pane === 'inbox' && !loading && !unavailable, heading, nativeControl);
-  const cachedNotices = () => queryClient.getQueryData<InAppNotification[]>(queryKeys.notifications) ?? noNotices;
+  const cachedNotices = () => {
+    const cached = queryClient.getQueryState<InAppNotificationInbox>(queryKeys.notifications);
+    const data = cached?.data;
+    return cached?.status === 'success' && cached.fetchStatus !== 'paused' && data &&
+      data.scope.userId === userId && data.scope.householdId === householdId
+      ? availableNotices(data, cached.fetchStatus === 'fetching') : noNotices;
+  };
   const refreshInbox = () => { void queryClient.invalidateQueries({ queryKey: queryKeys.notifications, exact: true }); };
   const refreshChangedConnection = () => {
     setActionError({ scope: inboxScope, message: 'This bank alert changed. Review your alerts and try again.' });
     refreshInbox();
   };
   const currentNotice = (key: string) => {
-    const inbox = queryClient.getQueryState<InAppNotification[]>(queryKeys.notifications);
-    if (inbox?.status !== 'success' || inbox.fetchStatus === 'paused') return undefined;
-    return inbox.data?.find((notice) => notice.key === key && !notice.isDismissed &&
+    return cachedNotices().find((notice) => notice.key === key && !notice.isDismissed &&
       (!('resolvedAt' in notice) || notice.resolvedAt === null));
   };
 
@@ -211,10 +233,13 @@ export default function Notifications() {
       }
       // Use the confirmed write for the card and focus target while the inbox refreshes.
       if (current) {
-        queryClient.setQueryData<InAppNotification[]>(queryKeys.notifications, (current) => current?.flatMap((notice) => {
-          if (notice.key !== key) return [notice];
-          if (action === 'snooze' || action === 'dismiss') return [];
-          return [{ ...notice, readAt: saved.read_at, isUnread: !saved.read_at }];
+        queryClient.setQueryData<InAppNotificationInbox>(queryKeys.notifications, (inbox) => inbox && ({
+          ...inbox,
+          notices: inbox.notices.flatMap((notice) => {
+            if (notice.key !== key) return [notice];
+            if (action === 'snooze' || action === 'dismiss') return [];
+            return [{ ...notice, readAt: saved.read_at, isUnread: !saved.read_at }];
+          }),
         }));
       }
       return true;
@@ -350,8 +375,10 @@ export default function Notifications() {
             {refresh.error ? <ErrorNotice message="Could not update all alerts. Check your connection and try again." /> : null}
             {loading ? <Loading label="Checking your alerts…" /> : null}
             {profileUnavailable ? <ErrorNotice message="Could not verify your household." onRetry={() => { void profile.refetch(); }} /> : null}
-            {notifications.isError || notifications.isPaused ? <ErrorNotice message="Could not load your alerts." onRetry={() => { void notifications.refetch(); }} /> : null}
-            {notifications.isSuccess && !unavailable && !checkingVisibility && !sections.length ? (
+            {inboxUnavailable ? <ErrorNotice message="Could not load your alerts." onRetry={() => { void notifications.refetch(); }} /> : null}
+            {incomplete ? <ErrorNotice message="Some alerts could not be checked. Showing alerts Mintea could verify."
+              onRetry={() => { void notifications.refetch(); }} /> : null}
+            {notifications.isSuccess && !unavailable && !loading && !incomplete && !sections.length ? (
               <EmptyState icon="checkmark-circle-outline" title="You’re all caught up" message="New alerts will appear here." />
             ) : null}
             {sections.length ? (

@@ -314,6 +314,7 @@ test('repeated review failures offer deletion help with no private route paramet
 
 for (const [label, destination, detailRouteName, blockedReason, changedBlocker] of [
   ['Get help with deletion', '/delete-account', 'delete-account', 'household-review', null],
+  ['What records can remain?', { pathname: '/privacy', params: { topic: 'retention' } }, 'privacy', null, 'last-owner'],
   ['Open Credit center', '/credit', 'credit', 'credit-session', 'last-owner'],
   ['Open Credit center', '/credit', 'credit', null, 'last-owner'],
   ['Manage family', '/family', 'family/index', 'last-owner', null],
@@ -339,7 +340,8 @@ for (const [label, destination, detailRouteName, blockedReason, changedBlocker] 
       const review = { name: 'security/delete-account', key: 'deletion-review' };
       const reviewRoute = { routes: [review] };
       const focus = createModalRouteFocus();
-      focus.arm(reviewRoute, review.key, '/security/delete-account', { name: modalRouteName(targets.destination) }, targets);
+      const pathname = typeof targets.destination === 'string' ? targets.destination : targets.destination.pathname;
+      focus.arm(reviewRoute, review.key, '/security/delete-account', { name: modalRouteName(pathname) }, targets);
       focus.observe({ routes: [review, { name: detailRouteName, key: 'detail' }], index: 1 });
       if (!openerStillPresent) {
         screen.setPreview({ ...preview, blockedReason: changedBlocker });
@@ -354,6 +356,63 @@ for (const [label, destination, detailRouteName, blockedReason, changedBlocker] 
     }
   });
 }
+
+test('solo and Family deletion explain active copies and open retention without carrying typed consent', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    for (const outcome of ['left-household', 'household-deleted']) {
+      const screen = deletionScreen({ platform, initial: { ...preview, outcome } });
+      screen.render();
+      await screen.read();
+      const review = screen.render();
+      const scope = review('Text', ({ children }) => String(children).includes('active systems'));
+      assert.match(scope.children, /delete your sign-in/);
+      if (outcome === 'left-household') {
+        assert.match(scope.children, /private accounts and records.*Other members keep their accounts and shared household history/);
+      } else {
+        assert.match(scope.children, /remove your household.*transactions, properties, goals/);
+        assert.doesNotMatch(scope.children, /Other members/);
+      }
+      assert.ok(review('Text', ({ children }) => /removed or merged accounts.*no longer appear/.test(String(children))));
+      assert.ok(review('Text', ({ children }) => /disconnects Plaid.*SimpleFIN credential.*revoke access there separately/.test(String(children))));
+      assert.ok(review('Text', ({ children }) =>
+        /email address on a past Family invitation.*billing references.*logs, backups, provider systems.*downloaded or shared/.test(String(children))));
+      assert.equal(review('Text', ({ children }) => /permanently removed/.test(String(children))), undefined);
+      screen.confirm();
+      const ready = screen.render();
+      const stale = ready('Button', 'Delete permanently');
+      assert.equal(stale.disabled, false);
+      ready('Button', 'What records can remain?').onPress();
+      stale.onPress();
+      assert.deepEqual(screen.destinations, [{ pathname: '/privacy', params: { topic: 'retention' } }]);
+      assert.equal(screen.render()('Field', 'Type DELETE to confirm').value, '');
+      assert.deepEqual(screen.writes, []);
+    }
+  }
+});
+
+test('a resumed deletion can open retention and return without confirming or reusing a prior approval', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const screen = deletionScreen({ platform, resume: '1', initial: { ...preview, inProgress: true } });
+    screen.render();
+    await screen.read();
+    screen.confirm();
+    const before = screen.render();
+    const stale = before('Button', 'Resume deletion');
+    assert.equal(stale.disabled, false);
+    before('Button', 'What records can remain?').onPress();
+    assert.deepEqual(screen.destinations, [{ pathname: '/privacy', params: { topic: 'retention' } }]);
+    screen.setFocused(false);
+    screen.render();
+    screen.setFocused(true);
+    const after = screen.render();
+    assert.equal(after('Field', 'Type DELETE to confirm').value, '');
+    assert.equal(after('Button', 'Resume deletion').disabled, true);
+    stale.onPress();
+    assert.deepEqual(screen.writes, []);
+    screen.confirm();
+    assert.equal(screen.render()('Button', 'Resume deletion').disabled, false);
+  }
+});
 
 test('the totals offer relevant review links and leaving clears typed consent', async () => {
   const screen = deletionScreen();

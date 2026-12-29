@@ -9,7 +9,12 @@ import { useRouteModal } from '../lib/routeModal';
 import { allowsSimplefinActivity } from '../lib/simplefin';
 import { Button } from './ui';
 
-export type BankLinkAlternatives = { manualHref: Href; importCsv?: boolean; firstAccount?: boolean };
+export type BankLinkAlternatives = {
+  manualHref: Href;
+  importCsv?: boolean;
+  firstAccount?: boolean;
+  canContinuePausedReview?: () => boolean;
+};
 
 const detail = 'text-sm leading-5 text-ink-700 dark:text-ink-200';
 export const statementAccountGuidance = 'Choose the existing account that matches the statement and review the transactions. Add a manual account only if it’s missing.';
@@ -51,12 +56,11 @@ export function SimplefinBankOption({ onPress, allowManagement = false, disabled
 }) {
   const allowsActivity = allowsSimplefinActivity(Platform.OS, Constants.expoConfig?.extra?.nativeSimplefin);
   if (!allowsActivity && !allowManagement) return null;
-  const guidance = allowsActivity ? 'Requires an existing paid SimpleFIN Bridge subscription. Availability depends on your Mintea account.'
-    : 'Check SimpleFIN availability for browser setup or manage a saved connection.';
+  const guidance = 'New SimpleFIN setup is paused. You can review or forget saved access.';
   return (
     <View className="gap-1">
       <Text className={detail}>{guidance}</Text>
-      <Button ref={ref} label={allowsActivity ? simplefinAccessLabel : 'Manage SimpleFIN connection'} accessibilityHint={guidance}
+      <Button ref={ref} label={simplefinAccessLabel} accessibilityHint={guidance}
         variant="ghost" disabled={disabled} onPress={onPress} />
     </View>
   );
@@ -102,6 +106,8 @@ export function PlaidLinkFailure({ message, alternatives, reviewConnections, dif
   const open = useRouteModal();
   const router = useRouter();
   const heading = useRef<Text>(null);
+  const canContinuePausedReview = enrollmentPaused && reviewConnections ? alternatives?.canContinuePausedReview : undefined;
+  const canContinue = () => !reviewConnections || canContinuePausedReview?.() === true;
   const importAction = preferImport || alternatives?.importCsv || onImportStatement ? (
     <View className="gap-2">
       <Text className={detail}>File imports are free. {alternatives?.firstAccount
@@ -109,6 +115,7 @@ export function PlaidLinkFailure({ message, alternatives, reviewConnections, dif
         : statementAccountGuidance}</Text>
       {hasStatementImport ? null : <Button label="Import statements" variant={preferImport ? 'primary' : onImportStatement ? 'secondary' : 'ghost'}
         onPress={(event) => {
+          if (!canContinue()) return;
           if (onImportStatement) onImportStatement(event.currentTarget);
           else open('/import', event.currentTarget, () => heading.current);
         }} />}
@@ -133,13 +140,14 @@ export function PlaidLinkFailure({ message, alternatives, reviewConnections, dif
           {differentBank ? 'The earlier bank may still finish connecting. Use this attempt only for a different institution.'
             : reviewConnections ? 'Check for a saved connection before adding or importing the same account.'
             : 'You can continue without a bank connection.'}
+          {canContinuePausedReview ? ' For other accounts, you can continue here.' : null}
         </Text>
       ) : null}
-      {!reviewConnections && showAlternativeActions ? (
+      {showAlternativeActions && (!reviewConnections || canContinuePausedReview) ? (
         <>
           {preferImport ? importAction : null}
-          {alternatives ? <Button label="Add manual account" variant="secondary"
-            onPress={(event) => open(alternatives.manualHref, event.currentTarget, () => heading.current)} /> : null}
+          {alternatives ? <Button label="Add manual account" variant={reviewConnections ? 'ghost' : 'secondary'}
+            onPress={(event) => { if (canContinue()) open(alternatives.manualHref, event.currentTarget, () => heading.current); }} /> : null}
           {preferImport && !alternatives && !(enrollmentPaused && hasStatementImport) ? <Button label="Record activity" variant="secondary"
             onPress={(event) => open('/transaction/new', event.currentTarget, () => heading.current)} /> : null}
           {!preferImport ? importAction : null}

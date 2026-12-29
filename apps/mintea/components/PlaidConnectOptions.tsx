@@ -7,7 +7,7 @@ import { BankAvailability } from './BankAvailability';
 import { LinkAccountButton } from './PlaidLink';
 import type { BankLinkAlternatives } from './PlaidLinkFailure';
 import { Button, Field } from './ui';
-import { usePlaidConnectionFeedback, usePlaidExchangeReview } from '../lib/usePlaidConnect';
+import { plaidExchangeReviewBusy, usePlaidConnectionFeedback, usePlaidExchangeReview } from '../lib/usePlaidConnect';
 import { bankConnectionIntent, bankConnectionsHref } from '../lib/bankConnectionNavigation';
 import { useRouteModal } from '../lib/routeModal';
 
@@ -37,13 +37,19 @@ export function PlaidConnectOptions({
   statementHelp?: boolean;
   firstSetup?: { actions: ReactNode; fitContent: boolean; bankStatus?: ReactNode; alternateProfileScope: object | undefined };
 }) {
-  const alternatives = firstSetup ? firstBankAlternatives : hasManualActions ? undefined : bankAlternatives;
   const navigation = useNavigation();
   const [profileDraft, setProfileDraft] = useState<{ scope: object | undefined; phoneNumber: string } | null>(null);
-  const { review, enrollmentPaused, checkAvailability, store: exchange } = usePlaidExchangeReview();
+  const { review, enrollmentPaused, unavailableReview, checkAvailability, isCurrentSession, store: exchange } = usePlaidExchangeReview();
+  const pausedFirstReview = firstSetup && (enrollmentPaused || unavailableReview) && review && !plaidExchangeReviewBusy(review);
+  const canContinuePausedReview = pausedFirstReview && exchange
+    ? () => isCurrentSession() && exchange.read() === review &&
+      (unavailableReview ? exchange.readUnavailableReview() === unavailableReview : exchange.isEnrollmentPaused())
+    : undefined;
+  const alternatives = firstSetup ? { ...firstBankAlternatives, canContinuePausedReview }
+    : hasManualActions ? undefined : bankAlternatives;
   const scope = firstSetup?.alternateProfileScope;
   const canKeepDraft = !enrollmentPaused && !review && (!firstSetup || scope !== undefined);
-  const showCheck = (!review || Boolean(review.differentBank)) && firstSetup?.bankStatus === undefined;
+  const showCheck = !pausedFirstReview && (!review || Boolean(review.differentBank)) && firstSetup?.bankStatus === undefined;
   const draft = canKeepDraft && profileDraft?.scope === scope ? profileDraft : null;
   const hasDraft = draft !== null;
   const phoneNumber = draft?.phoneNumber ?? '';
@@ -75,9 +81,10 @@ export function PlaidConnectOptions({
       : undefined;
 
   const closeDifferentAccount = () => setProfileDraft(null);
+  const recentActivity = 'The initial Plaid request covers up to 90 days of activity.';
   const connectionDescription = firstSetup
-    ? `Approve read-only access to balances and transactions through Plaid and your bank. You don’t need a separate Plaid account. ${newConnectionLimit}`
-    : newConnectionDetails;
+    ? `Approve read-only access to balances and transactions through Plaid and your bank. You don’t need a separate Plaid account. ${recentActivity} ${newConnectionLimit}`
+    : `${newConnectionDetails} ${recentActivity}`;
 
   function renderSetup(available: boolean, availabilityControl: ReactNode, canStartSetup: () => boolean) {
     const canChooseProfile = available && canKeepDraft && firstSetup?.bankStatus === undefined;

@@ -5,7 +5,7 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
 import { setAlertEmailChoice } from './support/alertChoices.mjs';
-import { withNotificationMailFixture } from './support/notificationMailCapacity.mjs';
+import { fixtureReplyTo, mailReviewId, withNotificationMailFixture } from './support/notificationMailCapacity.mjs';
 import { dispatchAccessNotices } from '../supabase/functions/notification-dispatch/access.ts';
 import { dispatchRecipient } from '../supabase/functions/notification-dispatch/delivery.ts';
 
@@ -64,14 +64,20 @@ function quietHoursRequest(scope, start, end, expected) {
 }
 
 test('a delayed opt-in cannot undo a verified all-off on another login, including an absent topic', local, async ({ signal }) => {
-  await withLedgerFixture(async ({ client, readers: { owner, member, outsider }, memberAgain, service }) => {
+  await withNotificationMailFixture(async ({ client, readers: { owner, member, outsider }, memberAgain, service }) => {
     const scope = await readerScope(service, member);
     const one = client(member), two = client(memberAgain);
     const read = api => alertClient.fetchAlertPreferences(api, member.id, signal);
     const choose = (api, kind, enabled, expected = null) =>
-      alertClient.setAlertEmailPreference(api, { ...scope, kind, enabled, expected }, signal);
+      alertClient.setAlertEmailPreference(api, { ...scope, kind, enabled, expected, reviewId: mailReviewId, expectedEmail: member.email }, signal);
     const allOff = () => alertClient.turnOffAllAlertEmails(two, member.id, scope.householdId, signal);
     await alertClient.setInAppAlertPreference(one, member.id, 'family-membership', false, signal);
+    // The real consent procedure must bind the address shown to this reader.
+    await assert.rejects(alertClient.setAlertEmailPreference(one, {
+      ...scope, kind: 'family-membership', enabled: true, expected: null,
+      reviewId: mailReviewId, expectedEmail: owner.email,
+    }, signal), /Could not save the alert email/);
+    assert.equal((await read(one)).some(row => row.email_enabled), false);
     await choose(one, 'family-membership', true);
     assert.equal((await read(one)).some(row => row.notification_kind === 'weekly-review'), false);
 
@@ -135,15 +141,15 @@ test('a delayed opt-in cannot undo a verified all-off on another login, includin
       assert.equal((await save(one, change)).error?.code, '22023');
     }
     assert.deepEqual((await read(two)).filter(row => row.email_enabled).map(row => row.notification_kind), ['budget']);
-  }, signal, { serviceAccess: true });
+  }, signal, { serviceAccess: true, reviewedConsentFixture: false, app: 'https://app.example.com', project: 'https://project.example.com' });
 });
 
 test('an installed client stopping mail also retires delayed opt-ins on absent and already-off topics', local, async ({ signal }) => {
-  await withLedgerFixture(async ({ client, readers: { owner, member }, memberAgain, service }) => {
+  await withNotificationMailFixture(async ({ client, readers: { owner, member }, memberAgain, service }) => {
     const old = client(member), current = client(memberAgain);
     const scope = await readerScope(service, member);
     const choose = (kind, expected = null) =>
-      alertClient.setAlertEmailPreference(current, { ...scope, kind, enabled: true, expected }, signal);
+      alertClient.setAlertEmailPreference(current, { ...scope, kind, enabled: true, expected, reviewId: mailReviewId, expectedEmail: member.email }, signal);
     const saved = () => alertClient.fetchAlertPreferences(current, member.id, signal);
     const patch = () => old.from('notification_preferences')
       .update({ email_enabled: false }).eq('user_id', member.id).eq('email_enabled', true).then(data);
@@ -170,7 +176,7 @@ test('an installed client stopping mail also retires delayed opt-ins on absent a
     assert.equal(weekly(final), issued);
     assert.deepEqual(final.filter(row => row.email_enabled).map(row => row.notification_kind), ['weekly-review']);
     assert.deepEqual(await alertClient.fetchAlertPreferences(client(owner), owner.id, signal), []);
-  }, signal, { serviceAccess: true });
+  }, signal, { serviceAccess: true, reviewedConsentFixture: false, app: 'https://app.example.com', project: 'https://project.example.com' });
 });
 
 // Hold an opt-in after it takes the reader lock but before it commits.
@@ -239,7 +245,7 @@ test('an installed opt-out cannot report success from an older snapshot during a
     const reloaded = await saved();
     assert.equal(reloaded.length, topics.length);
     assert.ok(reloaded.every(row => !row.email_enabled && row.email_choice_version));
-  }, signal, { serviceAccess: true, fixtureSql: conflictingChoice });
+  }, signal, { serviceAccess: true, app: 'https://app.example.com', project: 'https://project.example.com', fixtureSql: conflictingChoice });
 });
 
 test('quiet hours preserve consent and defaults and reject stale or out-of-scope edits', local, async ({ signal }) => {
@@ -323,7 +329,7 @@ test('quiet hours preserve consent and defaults and reject stale or out-of-scope
     assert.deepEqual(await preferences(service, owner.id), saved.map((record) => topics.includes(record.notification_kind)
       ? { ...record, quiet_hours_start: null, quiet_hours_end: null } : record));
     assert.deepEqual(await preferences(service, member.id), otherBefore);
-  }, signal, { serviceAccess: true });
+  }, signal, { serviceAccess: true, app: 'https://app.example.com', project: 'https://project.example.com' });
 });
 
 // Choose fixed UTC offsets so each branch can run at any time of day and
@@ -360,7 +366,7 @@ function mailFixture(service, reader, householdId) {
     title: 'Fixture', message: 'Fixture', action_label: 'Open', href: '/family',
   }).select('id,notification_key').single());
   const provider = [];
-  const config = { deliveryMode: 'send', from: 'Mintea <alerts@example.test>', apiKey: 'local-only' };
+  const config = { deliveryMode: 'send', from: 'Mintea <alerts@example.test>', replyTo: fixtureReplyTo, apiKey: 'local-only' };
   const admin = {
     from: service.from.bind(service), rpc: service.rpc.bind(service),
     auth: { admin: { async getUserById(id) {
@@ -370,7 +376,7 @@ function mailFixture(service, reader, householdId) {
   };
   const options = {
     env: name => ({ MINTEA_APP_URL: 'https://app.example.com', SUPABASE_URL: 'https://project.example.com',
-      MINTEA_ALERT_UNSUBSCRIBE_SECRET: 'ab'.repeat(32) })[name],
+      MINTEA_OPTIONAL_EMAIL_REVIEW_ID: mailReviewId, MINTEA_ALERT_UNSUBSCRIBE_SECRET: 'ab'.repeat(32) })[name],
     fetcher: async (_url, init) => {
       const id = randomUUID();
       provider.push({ ...JSON.parse(init.body), providerId: id });
@@ -426,7 +432,7 @@ test('quiet hours allow essential Family mail and never replay a handled alert o
     assert.equal((await check()).sent, 1, 'the essential message did not spend the optional allowance');
     assert.equal(provider.length, 2);
     assert.equal(provider[1].headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
-  }, signal, { serviceAccess: true, fixtureSql });
+  }, signal, { serviceAccess: true, app: 'https://app.example.com', project: 'https://project.example.com', fixtureSql });
 });
 
 test('saved overnight hours defer email and supported push without spending an email attempt', local, async ({ signal }) => {
@@ -470,5 +476,5 @@ test('saved overnight hours defer email and supported push without spending an e
       assert.equal(sent.provider_id, provider[0].providerId);
       assert.equal(provider[0].to, reader.email);
     }
-  }, signal, { serviceAccess: true, fixtureSql });
+  }, signal, { serviceAccess: true, app: 'https://app.example.com', project: 'https://project.example.com', fixtureSql });
 });

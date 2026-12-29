@@ -51,13 +51,13 @@ export function readAuthAction(fragment, endpoint, sites) {
 function confirmationPage(parse, page, endpoint, sites) {
   const choices = {
     signup: ['Confirm your email', 'Use the same browser profile or private window where you requested this confirmation email. On a different device, choose “Resend confirmation” on the Mintea sign-in screen.', 'Confirm email'],
-    recovery: ['Reset your password', 'Open this email link in the same browser profile or private window where you requested the reset. Then continue to choose a new password.', 'Continue to reset'],
+    recovery: ['Choose a Mintea password', 'Open this link in the same browser profile or private window where you requested it. Continue to set your first Mintea password or replace your current one.', 'Continue to Mintea'],
     email_change: ['Confirm your email change', 'Confirm the change in both inboxes. Your current sign-in email stays active until you confirm both.', 'Confirm email change'],
     invite: ['Accept your invitation', 'After you accept, choose “Set a Mintea password” and enter the email that received this invitation. On the sign-in screen, choose “Forgot your password?”', 'Accept invitation'],
   };
   const appInstructions = {
     signup: 'Use the device where you requested this confirmation email in the Mintea app. On a different device, choose “Resend confirmation” on the Mintea sign-in screen.',
-    recovery: 'Use the device where you requested the reset in the Mintea app. Continue to open Mintea and choose a new password.',
+    recovery: 'Use the device where you requested this link in the Mintea app. Continue to open Mintea and choose a password.',
   };
   let action = null;
   let traversingHash = false;

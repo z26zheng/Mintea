@@ -4,6 +4,7 @@ import { Platform, Pressable, Text, View } from 'react-native';
 import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { useAuth } from '../../lib/auth';
 import { useRouteModal } from '../../lib/routeModal';
+import { familyInvitationsOpen } from '../../lib/familyLaunchScope';
 
 const hint = 'Use your invitation before adding accounts or saving a budget.';
 
@@ -21,7 +22,7 @@ export function FamilyInvitationFirst({ householdId, fallback, disabled = false,
   const descriptionId = useId();
 
   function canOfferJoin() {
-    return Boolean(queryViewer && access &&
+    return Boolean(familyInvitationsOpen && queryViewer && access &&
       access.monitor.getSnapshot().recoveryExit?.scope !== sessionScope &&
       access.monitor.isSoloOwnerWithNoAccounts(queryViewer, householdId));
   }

@@ -16,6 +16,7 @@ import { FAMILY_SWITCH_RESUME, familyInviteDestination, familyInviteFromLinkPara
 import { withRequestDeadline } from '../../lib/requestDeadline';
 import { SessionSettings } from '../../components/settings/SessionSettings';
 import { preparePlanningForFamilyJoin } from '../../lib/usePlanningWorkspace';
+import { familyInvitationsOpen } from '../../lib/familyLaunchScope';
 import {
   Button,
   Card,
@@ -437,7 +438,29 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff, inv
 }
 
 export default function AcceptFamilyInvitationRoute() {
-  return isSupabaseConfigured ? <InvitationGate /> : <Redirect href="/" />;
+  if (!isSupabaseConfigured) return <Redirect href="/" />;
+  return familyInvitationsOpen ? <InvitationGate /> : <FamilyInvitationsPaused />;
+}
+
+function FamilyInvitationsPaused() {
+  const { session, isRecoveringPassword, authTask } = useAuth();
+  const router = useRouter();
+  const dismiss = useDismiss(session ? '/(tabs)/dashboard' : '/');
+  if (isRecoveringPassword) return <Redirect href="/(auth)/reset-password" />;
+  return (
+    <Screen>
+      <ModalHeader title="Family invitations" headingLevel={1} onClose={dismiss} />
+      <ScrollView contentContainerClassName="flex-grow justify-center p-4 sm:p-6">
+        <Card className="w-full max-w-lg gap-3 self-center p-5">
+          <Text className={detail}>Family invitations are paused. Current members can still open Family.</Text>
+          <Button label={session ? 'Open Family' : 'Sign in'} onPress={() => {
+            if (!session) authTask.requestFamilyPeopleReview();
+            router.replace({ pathname: '/family', params: { task: 'people' } });
+          }} />
+        </Card>
+      </ScrollView>
+    </Screen>
+  );
 }
 
 function EnterInvitationLink({ invalidLink }: { invalidLink: boolean }) {

@@ -11,7 +11,7 @@ import { creditProtectionDirectory, creditReportSite, creditScoreGuideSite } fro
 import { useAuth } from '../lib/auth';
 import { formKeyboardDismissMode, formSubmitProps } from '../lib/formKeyboard';
 import { guideResults, guideTopic, type GuideKind, type GuideTopic } from '../lib/guideTopics';
-import { publicIssueScope, publicIssueTracker, publicResources } from '../lib/publicResources';
+import { privacyPolicyRevision, publicIssueScope, publicIssueTracker, publicResources } from '../lib/publicResources';
 import { useRememberRouteModal } from '../lib/routeModal';
 import { allowsSimplefinActivity } from '../lib/simplefin';
 import { isSupabaseConfigured } from '../lib/supabase';
@@ -25,17 +25,21 @@ import { PublicResourceHeader, PublicResourceLink, PublicSupportContact, publicF
 import { DecorativeIcon } from './ui';
 
 export function Guide({ kind }: { kind: GuideKind }) {
-  const { topic, from } = useLocalSearchParams<{ topic?: string | string[]; from?: string | string[] }>();
+  const { topic, from, task } = useLocalSearchParams<{ topic?: string | string[]; from?: string | string[]; task?: string }>();
   const simplefinActivityAllowed = allowsSimplefinActivity(Platform.OS, Constants.expoConfig?.extra?.nativeSimplefin);
   const initial = guideTopic(kind, topic, simplefinActivityAllowed);
-  const props = { kind, initial, simplefinActivityAllowed, fromVerification: kind === 'help' && from === 'verification' };
+  const props = { kind, initial, simplefinActivityAllowed, fromVerification: kind === 'help' && from === 'verification',
+    webSignInTask: kind === 'help' && topic === 'sign-in' && typeof task === 'string' ? task : undefined };
   // These routes also work in a demo-only build and during account recovery.
   return isSupabaseConfigured
     ? <ConfiguredGuide key={initial?.id} {...props} />
     : <GuideBody key={initial?.id} {...props} canOpenAccount={false} canOpenSample />;
 }
 
-type GuideProps = { kind: GuideKind; initial: GuideTopic | undefined; fromVerification: boolean; simplefinActivityAllowed: boolean };
+type GuideProps = {
+  kind: GuideKind; initial: GuideTopic | undefined; fromVerification: boolean; simplefinActivityAllowed: boolean;
+  webSignInTask: string | undefined;
+};
 
 function ConfiguredGuide(props: GuideProps) {
   const {
@@ -45,6 +49,14 @@ function ConfiguredGuide(props: GuideProps) {
   const signInAction = isLoading || retainingSession ? undefined
     : !session ? 'reset' : mfaStatus !== 'ready' ? 'verify'
     : isRecoveringPassword ? 'finish-reset' : undefined;
+  const task = Platform.OS === 'web' ? props.webSignInTask : undefined;
+  const deletionTask = task && authTask.canUseDeletionRecoveryTask(task) ? task : undefined;
+  useFocusEffect(useCallback(() => {
+    if (!task) return;
+    return () => {
+      requestAnimationFrame(() => authTask.leaveWebSignIn(task, window.location));
+    };
+  }, [authTask, task]));
   const canOpenAccount = Boolean(session && !isLoading && !retainingSession && !isRecoveringPassword && mfaStatus === 'ready');
   const canOpenSample = !session && !isLoading && !retainingSession && !props.fromVerification;
   // Only a direct Help visit needs a destination. Leave verification and
@@ -55,11 +67,14 @@ function ConfiguredGuide(props: GuideProps) {
     !authReturn?.invite && !authReturn?.reviewFamily &&
     !authTask.peek() && !authTask.signInStatus();
   return <GuideBody {...props} key={session?.user.id}
-    signInAction={signInAction} canOpenAccount={canOpenAccount} canOpenSample={canOpenSample} returnToOverview={returnToOverview} />;
+    signInAction={signInAction} canOpenAccount={canOpenAccount} canOpenSample={canOpenSample} returnToOverview={returnToOverview}
+    deletionTask={deletionTask} />;
 }
 
-function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, canOpenAccount, canOpenSample, returnToOverview, signInAction }: GuideProps & {
+function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, canOpenAccount, canOpenSample, returnToOverview,
+  signInAction, deletionTask }: GuideProps & {
   canOpenAccount: boolean; canOpenSample: boolean; returnToOverview?: boolean; signInAction?: 'reset' | 'verify' | 'finish-reset' | undefined;
+  deletionTask?: string | undefined;
 }) {
   const dismiss = useDismiss(returnToOverview ? '/(tabs)/dashboard' : '/');
   // Return to the original screen so it can resume its invitation or recovery.
@@ -197,7 +212,8 @@ function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, 
               </View>
             ) : null}
             {entry.id === 'sign-in' && signInAction === 'reset' ? (
-              <PublicResourceLink href="/(auth)/forgot-password" label="Reset your password" />
+              <PublicResourceLink href={deletionTask ? { pathname: '/(auth)/forgot-password', params: { task: deletionTask } }
+                : '/(auth)/forgot-password'} label="Reset your password" />
             ) : null}
             {(entry.id === 'sign-in' || entry.id === 'authenticator') && signInAction === 'verify' ? (
               fromVerification ? (
@@ -245,6 +261,9 @@ function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, 
               <Text className={`text-base leading-6 ${muted}`}>
                 {publicResources[kind].description}
               </Text>
+              {privacy ? <Text selectable className={`text-sm leading-5 ${muted}`}>
+                Policy revision {privacyPolicyRevision.displayDate}
+              </Text> : null}
               <View className="flex-row flex-wrap gap-x-2">
                 {!privacy && initial?.id !== 'sign-in' ? <PublicResourceLink href={{ pathname: '/help', params: { topic: 'sign-in' } }} label="Sign-in help" /> : null}
                 <PublicResourceLink href={privacy ? '/help' : '/privacy'} label={privacy ? 'Mintea support' : 'Privacy policy'} />

@@ -13,6 +13,7 @@ import {
   isAccessRecovery, keepPersonalPlans, verifiedTransactionMoveRecovery,
 } from '../apps/mintea/lib/accountAccess.ts';
 import * as appDestinations from '../apps/mintea/lib/appDestinations.ts';
+import * as familyLaunchScope from '../apps/mintea/lib/familyLaunchScope.ts';
 import * as transactionEditorExit from '../apps/mintea/lib/transactionEditorExit.ts';
 import * as sample from '../apps/mintea/lib/sample.ts';
 import * as graph from '../apps/mintea/components/landing/sampleGraph.ts';
@@ -76,6 +77,7 @@ test('the account scene retains the originating transfer while Device app lock d
   const effects = [];
   const access = { managed: true, monitor: {}, transferSetup: setup, revision: 0, status: 'ready' };
   const gate = loadRoute('lib/accountAccessBoundary.tsx', {
+    './authFlow': authFlow,
     react: {
       ...require('react'), useContext: () => access, useCallback: (cb) => cb,
       useMemo: (create) => create(), useEffect: (run) => { effects.push(run); },
@@ -251,8 +253,48 @@ test('native layout failure can recover without a navigator or a working workspa
 });
 
 function loadFamilyInviteRoute(modules, deadline = withRequestDeadline) {
-  return loadRoute('app/family/accept.tsx', { '../../lib/requestDeadline': { withRequestDeadline: deadline }, ...modules });
+  return loadRoute('app/family/accept.tsx', {
+    '../../lib/requestDeadline': { withRequestDeadline: deadline },
+    '../../lib/familyLaunchScope': { familyInvitationsOpen: true }, ...modules,
+  });
 }
+
+test('released Family links stop before reading a token and preserve clean sign-in and password recovery', () => {
+  const replaced = [];
+  const buttons = new Map();
+  const auth = { session: null, isRecoveringPassword: false, authTask: authFlow.createAuthTask() };
+  const redirect = () => null;
+  const { default: Route } = loadFamilyInviteRoute({
+    '@mintea/core': {},
+    '../../lib/familyLaunchScope': familyLaunchScope,
+    '../../lib/auth': { useAuth: () => auth, useClient: unexpected },
+    '../../lib/authFlow': { familyInviteFromLinkParams: unexpected },
+    '../../lib/accountAccessBoundary': {},
+    '../../lib/usePlanningWorkspace': {},
+    '../../components/auth/VerificationExit': {},
+    '../../components/settings/SessionSettings': {},
+    '../../lib/useDismiss': { useDismiss: () => empty },
+    '../../lib/supabase': { isSupabaseConfigured: true },
+    'expo-router': { useLocalSearchParams: unexpected, Redirect: redirect, useRouter: () => ({ replace: (route) => replaced.push(route) }) },
+    'react-native': { Text: pass, ScrollView: pass },
+    '../../components/ui': {
+      Screen: pass, Card: pass, ModalHeader: empty, Field: unexpected,
+      Button: ({ label, onPress }) => { buttons.set(label, onPress); return null; },
+    },
+  });
+  assert.match(renderToStaticMarkup(createElement(Route)), /Family invitations are paused/);
+  buttons.get('Sign in')();
+  assert.deepEqual(auth.authTask.peek(), { kind: 'email-family' });
+  auth.session = { user: { id: 'reader' } };
+  renderToStaticMarkup(createElement(Route));
+  buttons.get('Open Family')();
+  assert.deepEqual(replaced, [
+    { pathname: '/family', params: { task: 'people' } },
+    { pathname: '/family', params: { task: 'people' } },
+  ]);
+  auth.isRecoveringPassword = true;
+  assert.equal(Route().type().props.href, '/(auth)/reset-password');
+});
 
 test('closing an invitation returns to Family, with Overview as the fallback for a direct link', () => {
   for (const hasBack of [true, false]) {
@@ -1137,7 +1179,7 @@ test('the signed-out public guides show the configured contact on web and native
       [createElement(DeleteAccount), 'Request account deletion by email'],
     ]) {
       const html = renderToStaticMarkup(screen);
-      if (privacyPolicy) assert.match(html, /<h1>Privacy <p>policy<\/p><\/h1>/);
+      if (privacyPolicy) assert.match(html, /<h1>Privacy <p>policy<\/p><\/h1>.*Policy revision December 29, 2026/);
       if (!support) {
         assert.doesNotMatch(html, /Published by|mailto:|Open email app/);
         continue;
@@ -1145,7 +1187,10 @@ test('the signed-out public guides show the configured contact on web and native
       assert.ok(html.includes(`<h2>${heading}</h2>`));
       assert.match(html, /Published by Fixture &amp; Company/);
       assert.match(html, /help\+mintea@example\.test/);
-      if (heading === 'Request account deletion by email') assert.match(html, /email this address to request deletion of your Mintea account/);
+      assert.match(html, /verify your identity.*Wait for instructions before sending any documents.*Never send sign-in or reset links/);
+      if (heading === 'Request account deletion by email') {
+        assert.match(html, /email this address to request deletion of your Mintea account.*<h2>Before you confirm<\/h2>/);
+      }
       if (platform === 'web') assert.match(html, /href="mailto:help%2Bmintea@example\.test"/);
       else assert.match(html, /Open email app/);
     }
@@ -1468,7 +1513,7 @@ test('Free Help explains paused signups and links to the demo and free workflows
         PublicResourceHeader: empty, PublicSupportContact: empty },
     });
     const html = renderToStaticMarkup(createElement(Guide, { kind: 'help' }));
-    assert.match(html, /When signups are open, you can create a free account without a payment card/);
+    assert.match(html, /New accounts are paused.*sample household without a payment card.*sign in to an existing account/);
     assert.match(html, /In Settings, open Household plan to see Connect availability/);
     assert.match(html, /Mintea Connect is a proposed U\.S\. paid plan.*Public enrollment is closed/);
     assert.ok(links.includes('/terms'));
@@ -1540,7 +1585,7 @@ test('a public bill guide exposes provider instructions and a template without a
       assert.equal(html.includes(trackedAction), status === 'verified');
       const billLinks = links.filter((href) => href?.pathname === '/(tabs)/bills');
       assert.deepEqual(billLinks, status === 'verified' ? [{ pathname: '/(tabs)/bills', params: { fromOverview: intent } }] : []);
-      assert.doesNotMatch(html, /Send private request|Authorize concierge help|Optional concierge help/);
+      assert.doesNotMatch(html, /Send private request|Authorize concierge help|Bill help and requests/);
       if (kind === 'cancel') assert.match(html, /Official instructions for apple.*Official instructions for google-play/s);
     }
   }
@@ -1841,6 +1886,8 @@ test('public sign-in Help offers only the action available for the current auth 
   let auth;
   let topic = 'sign-in';
   let from;
+  let task;
+  let resetHref;
   let canGoBack = true;
   let resume;
   let verificationTarget;
@@ -1849,7 +1896,7 @@ test('public sign-in Help offers only the action available for the current auth 
   const router = {
     canGoBack: () => canGoBack, back: () => navigation.push('back'), replace: (href) => navigation.push(href),
   };
-  const expo = { useRouter: () => router, useFocusEffect: empty, useLocalSearchParams: () => ({ topic, from }), Link: pass };
+  const expo = { useRouter: () => router, useFocusEffect: empty, useLocalSearchParams: () => ({ topic, from, task }), Link: pass };
   const { Guide } = loadRoute('components/Guide.tsx', {
     'expo-router': expo,
     'react-native': {
@@ -1873,7 +1920,10 @@ test('public sign-in Help offers only the action available for the current auth 
     ...billGuideComponents, './PublicResources': {
       ...recoveryResources, PublicSupportContact: empty,
       PublicResourceHeader: ({ onClose }) => { close = onClose; return null; },
-      PublicResourceLink: ({ href, label }) => createElement('a', { href: typeof href === 'string' ? href : href.pathname }, label),
+      PublicResourceLink: ({ href, label }) => {
+        if (label === 'Reset your password') resetHref = href;
+        return createElement('a', { href: typeof href === 'string' ? href : href.pathname }, label);
+      },
     },
   });
   const render = (kind = 'help') => renderToStaticMarkup(createElement(Guide, { kind }));
@@ -1881,6 +1931,19 @@ test('public sign-in Help offers only the action available for the current auth 
   assert.doesNotMatch(render(), /href="\/\(auth\)\/forgot-password"/);
   auth = { session: null, isLoading: false };
   assert.match(render(), /href="\/\(auth\)\/forgot-password">Reset your password/);
+  assert.equal(resetHref, '/(auth)/forgot-password');
+  auth.authTask = authFlow.createAuthTask(Date.now, '/security/delete-account', {
+    location: { pathname: '/security/delete-account', search: '' },
+    newId: () => '12345678-1234-4234-8234-123456789abc',
+    storage: () => ({ getItem: () => null, setItem: empty, removeItem: empty }),
+  });
+  task = auth.authTask.prepareWebSignIn();
+  render();
+  assert.deepEqual(resetHref, { pathname: '/(auth)/forgot-password', params: { task } });
+  task = 'unrelated';
+  render();
+  assert.equal(resetHref, '/(auth)/forgot-password');
+  task = undefined;
   for (const mfaStatus of ['checking', 'required', 'unavailable']) {
     auth = { session, isLoading: false, mfaStatus };
     const markup = render();
@@ -1993,6 +2056,7 @@ function moveAccessBoundary() {
   const hooks = [];
   const makeQueryClient = () => new QueryClient();
   const gate = loadRoute('lib/accountAccessBoundary.tsx', {
+    './authFlow': authFlow,
     react: {
       ...require('react'),
       useMemo(create, deps) {
@@ -2134,6 +2198,7 @@ test('web tab checks hide the contents, badge and search while leaving the selec
   const status = { cache: {}, revision: 0, status: 'ready' };
   const ui = { Button: ({ label }) => label, ErrorNotice: ({ message }) => message, Loading: ({ label }) => label };
   const gate = loadRoute('lib/accountAccessBoundary.tsx', {
+    './authFlow': authFlow,
     'expo-router': expo, 'react-native': { Platform: { OS: 'web' }, View: pass, Text: pass, ScrollView: pass },
     '@tanstack/react-query': { QueryClientProvider: pass }, '../components/ui': ui,
     '../components/PublicResources': recoveryResources, './useInlineFocus': {},
@@ -2300,6 +2365,7 @@ test('slow and failed account access offer public help and review safe exits bef
       effects.push(() => { previous?.cleanup?.(); state[index] = { deps, cleanup: effect() }; });
     }
     const { AccountAccessScene } = loadRoute('lib/accountAccessBoundary.tsx', {
+      './authFlow': authFlow,
       react: {
         Activity: pass, createContext: () => ({ Provider: pass }), useCallback: (callback) => callback,
         useContext: readContext, useMemo: (make) => make(),
@@ -2419,6 +2485,8 @@ test('slow and failed account access offer public help and review safe exits bef
 
     controls.get(opener).onPress();
     const reviewed = render();
+    assert.match(reviewed, /unsaved drafts.*savings goals or scenarios kept only for this session.*You’ll keep synced goals/);
+    assert.equal(reviewed.includes('plans saved on this device'), platform !== 'web');
     assert.match(reviewed, /Other devices stay signed in.*You can sign out offline.*Cancel/);
     assert.match(reviewed, platform === 'web' ? /You’ll sign out in all tabs at this Mintea web address/ : /You’ll sign out on this device/);
     if (status === 'switch-account') assert.match(reviewed, /Connect to the internet to sign in with another account/);
@@ -2621,9 +2689,12 @@ test('narrow Welcome balances text scaling with reachable account and demo contr
   assert.match(css, /\.mt-intro p \{ font-size: 1\.0625rem;/);
   assert.match(smallPhone, /\.mt-hero h1 \{ font-size: clamp\(2\.5rem, 14\.4vw, 3\.375rem\);/);
   const welcome = renderToStaticMarkup(createElement(loadLanding()));
-  assert.match(welcome, /<header[^>]*>.*?href="\/sign-in"[^>]*>Sign in.*?href="\/sign-in\?mode=sign-up"[^>]*class="mt-pill"[^>]*>Check signup availability/);
+  const header = welcome.match(/<header[^>]*>.*?<\/header>/)?.[0] ?? '';
+  assert.match(header, /href="\/sign-in"[^>]*>Sign in/);
+  assert.doesNotMatch(header, /mode=sign-up/);
   assert.match(welcome, /<h1 id="headline"[^>]*>.*?<\/h1>.*?href="\/preview"[^>]*>Try the demo/);
-  assert.match(welcome, /<main[^>]*>.*?href="\/sign-in\?mode=sign-up"[^>]*>Check signup availability/);
+  assert.match(welcome, /New accounts are paused\. <a href="\/sign-in\?mode=sign-up"[^>]*>Check signup status/);
+  assert.equal((welcome.match(/href="\/sign-in\?mode=sign-up"/g) ?? []).length, 1);
 });
 
 test('Welcome describes the demo separately from signup and uses the resolved theme for chart inspection', () => {
@@ -2635,11 +2706,12 @@ test('Welcome describes the demo separately from signup and uses the resolved th
     assert.match(page, /stroke="var\(--spark-line\)"/);
     assert.match(page, /fill="var\(--spark-line\)" stroke="var\(--surface\)"/);
     if (configured) {
-      assert.match(hero, /Bank linking is optional\./);
-      assert.match(hero, /data-entry-actions="".*Try the demo.*href="\/sign-in\?mode=sign-up"[^>]*class="mt-pill mt-hero-secondary"[^>]*>Check signup availability/);
+      assert.match(hero, /No bank login needed\./);
+      assert.match(hero, /data-entry-actions="".*Try the demo.*href="\/sign-in"[^>]*class="mt-pill mt-hero-secondary"[^>]*>Sign in/);
+      assert.match(hero, /class="mt-demo-note mt-signup-note">New accounts are paused\. <a href="\/sign-in\?mode=sign-up"[^>]*>Check signup status/);
       assert.match(hero, /id="demo-note"[^>]*>Explore a fictional household\. No sign-in needed\./);
     } else {
-      assert.doesNotMatch(hero, /data-entry-actions|Check signup availability|Bank linking/);
+      assert.doesNotMatch(hero, /data-entry-actions|Check signup status|Bank linking/);
       assert.match(hero, /id="demo-note"[^>]*>No account needed to try the demo\./);
     }
   }
@@ -2659,7 +2731,7 @@ test('Welcome describes the demo separately from signup and uses the resolved th
 test('Pricing shows only the current free household plan and keeps account actions scoped to sign-in state', () => {
   const Landing = loadLanding();
   const page = (props) => renderToStaticMarkup(createElement(Landing, props));
-  for (const [props, action] of [[{}, /href="\/sign-in\?mode=sign-up"[^>]*>Check signup availability/],
+  for (const [props, action] of [[{}, /href="\/sign-in"[^>]*>Sign in/],
     [{ isAuthenticated: true }, /href="\/dashboard"[^>]*data-landing-account="open-app"[^>]*>Open app/],
     [{ authPending: true }, null]]) {
     const html = page(props);
@@ -2669,10 +2741,10 @@ test('Pricing shows only the current free household plan and keeps account actio
     assert.match(section, /Mintea Free.*\$0.*per household.*per month.*No trial or payment card/);
     assert.match(section, /without a bank login.*Import statements.*Split transactions.*save rules for private manual accounts/);
     assert.match(section, /href="\/help\?topic=import"[^>]*data-landing-pricing=""[^>]*>Import a CSV from Monarch Money or Rocket Money/);
-    assert.equal(/href="\/preview"[^>]*data-landing-pricing=""[^>]*>try the demo/.test(section), !props.isAuthenticated && !props.authPending);
+    assert.equal(/href="\/preview"[^>]*data-landing-pricing=""[^>]*>Try the demo/.test(section), !props.isAuthenticated && !props.authPending);
     assert.match(section, /Share a budget.*separate login.*private.*export.*CSV/);
-    assert.match(section, /optional.*SimpleFIN Bridge requires a separate paid subscription.*on the web before subscribing/);
-    assert.equal(section.includes('If signups are paused'), !props.isAuthenticated && !props.authPending);
+    assert.match(section, /optional.*New bank links and SimpleFIN imports are paused.*import statement files for free/);
+    assert.doesNotMatch(section, /mode=sign-up|Check signup status/);
     assert.doesNotMatch(section, /checkout|4\.99|49\.99|forever|free trial|unlimited/i);
     if (action) assert.match(section, action);
     else assert.doesNotMatch(section, /href="\/(?:sign-in|dashboard)/);
@@ -2686,14 +2758,14 @@ test('the public FAQ answers what Mintea costs and how to get started', () => {
   const Landing = loadLanding();
   const page = renderToStaticMarkup(createElement(Landing));
   const faq = /<details><summary>How much does Mintea cost\?<span[^>]*><\/span><\/summary><p>([^<]+)<\/p><\/details>/.exec(page)?.[1];
-  assert.match(faq, /free to use today.*When signups are open.*without a payment card/);
+  assert.match(faq, /free to use today.*New accounts are paused.*try the demo without a payment card/);
   assert.match(faq, /Start with a statement import or a manual account.*Rules can organize activity in private manual cash, bank or credit card accounts.*export your records/);
   assert.match(faq, /Bank connections are optional.*SimpleFIN Bridge is a separate paid service/);
   const bank = /<details><summary>Do I have to connect my bank\?<span[^>]*><\/span><\/summary><p>([^<]+)<\/p><\/details>/.exec(page)?.[1];
   assert.match(bank, /Add balances and transactions by hand or import a CSV, OFX, QFX, QBO or CAMT\.053 file/);
   assert.match(bank, /transaction CSV from Monarch Money or Rocket Money/);
-  assert.match(bank, /Plaid availability depends on your institution.*connections are open for your household/);
-  assert.match(page, /Accept the invitation before you set up accounts or import records.*when signups are open/);
+  assert.match(bank, /New bank connections and reconnecting are paused.*status or disconnect/);
+  assert.match(page, /New invitations and joining a Family are paused.*older link.*Family → People/);
 });
 
 test('compact Welcome navigation opens its section links and dismisses with focus in the right place', () => {
@@ -2783,14 +2855,15 @@ test('the signed-out marketing page publishes About and its public routes only w
   assert.ok(about);
   assert.match(about, /tabindex="-1" aria-labelledby="about-title"/);
   assert.match(about, /id="about-title">About Mintea.*operated by <strong>Fixture &amp; Company LLC/);
-  assert.match(about, /free personal finance app.*Connecting a bank is optional/);
+  assert.match(about, /free personal finance app.*New accounts and new bank connections are paused/);
   assert.match(about, /href="mailto:help%2Bmintea@example\.test">help\+mintea@example\.test/);
   for (const route of ['/help', '/privacy', '/delete-account']) assert.ok(about.includes(`href="${route}"`));
   assert.match(about, /href="\/privacy"[^>]*data-landing-resource[^>]*>Privacy policy/);
   assert.doesNotMatch(about, /href="\/sign-in|href="\/dashboard/);
   const header = visible.match(/<header[\s\S]*?<\/header>/)?.[0];
   assert.match(header, /<nav aria-label="Main navigation">.*href="#features".*href="#how".*href="#questions".*<a class="mt-about-link" href="#about" aria-label="About Mintea">About<\/a><\/nav>/);
-  assert.match(header, /<div class="mt-account">.*href="\/sign-in"[^>]*>Sign in.*href="\/sign-in\?mode=sign-up"[^>]*>Check signup availability/);
+  assert.match(header, /<div class="mt-account">.*href="\/sign-in"[^>]*>Sign in/);
+  assert.doesNotMatch(header, /mode=sign-up/);
   assert.match(visible, /<main[\s\S]*?href="\/preview"[^>]*>Try the demo/);
   assert.match(visible, /<footer.*href="#about">About Mintea.*href="\/privacy"[^>]*data-landing-resource[^>]*>Privacy policy/);
   assert.match(visible, /<footer.*href="\/terms"[^>]*data-landing-resource[^>]*>Connect terms/);
@@ -2930,10 +3003,10 @@ test('release previews show the entire welcome page without offering unavailable
   assert.match(offline, /href="#purchase">Plan a purchase/);
   assert.match(offline, /purchase calculator/);
   assert.match(offline, /Personal accounts, bank connections and imports are unavailable/);
-  assert.doesNotMatch(offline, /href="\/(?:sign-in|dashboard)|Check signup availability|Developer setup|Supabase/);
+  assert.doesNotMatch(offline, /href="\/(?:sign-in|dashboard)|Check signup status|Developer setup|Supabase/);
   const configured = renderToStaticMarkup(createElement(LandingPage));
   assert.match(configured, /href="\/sign-in"[^>]*data-landing-auth[^>]*>Sign in/);
-  assert.match(configured, /href="\/sign-in\?mode=sign-up"[^>]*data-landing-auth[^>]*>Check signup availability/);
+  assert.match(configured, /href="\/sign-in\?mode=sign-up"[^>]*data-landing-auth[^>]*>Check signup status/);
   assert.match(configured, /href="\/preview"[^>]*data-landing-preview[^>]*>Try the demo/);
   const signedIn = renderToStaticMarkup(createElement(LandingPage, { isAuthenticated: true }));
   assert.match(signedIn, /href="\/dashboard"[^>]*>Open app/);
@@ -3004,11 +3077,12 @@ test('Welcome keeps public links stable and reserves inert account space for eit
   const closing = /<section class="landing-final-cta[\s\S]*?<\/section>/;
   const footer = /<footer[\s\S]*?<\/footer>/;
   const placeholders = (page) => Array.from(page.matchAll(/<span class="[^"]*mt-account-placeholder" aria-hidden="true">([^<]+)<\/span>/g), ([, label]) => label);
-  const reserved = ['Sign in', 'Profile', 'Check signup availability', 'Open app', 'Check signup availability', 'Open app',
-    'Check signup availability', 'Open app', 'Sign in', 'Overview'];
-  const reservedWithSignup = [...reserved.slice(0, 4), 'Check signup availability', ...reserved.slice(4)];
+  const accountSlots = ['Sign in', 'Open app', 'Try the demo', 'Open app', 'Sign in', 'Overview'];
+  const signedInSlots = ['Sign in', 'Profile', 'Open app', ...accountSlots];
+  const signedOutSlots = ['Sign in', 'Profile', 'Sign in', ...accountSlots];
 
-  assert.deepEqual(placeholders(pending), reservedWithSignup);
+  assert.deepEqual(placeholders(pending), ['Sign in', 'Profile', 'Open app', 'Sign in', ...accountSlots]);
+  assert.doesNotMatch(pending, /mode=sign-up|Check signup status/);
   assert.doesNotMatch(matches(pending, header), /href="\/(?:help|preview|sign-in|dashboard|settings)/);
   assert.doesNotMatch(matches(pending, closing), /<a |tabindex=/);
   assert.match(matches(pending, footer), footerHelp);
@@ -3020,10 +3094,10 @@ test('Welcome keeps public links stable and reserves inert account space for eit
   const heroLinks = (props) => Children.toArray(findElement(inspectLanding(props), 'div', ({ className }) => className === 'mt-actions').props.children);
   const pendingDemo = heroLinks(pendingProps)[0];
   assert.ok(pendingDemo.key);
-  for (const [authenticated, destination, label] of [[false, '/sign-in?mode=sign-up', 'Check signup availability'], [true, '/dashboard', 'Open app']]) {
+  for (const authenticated of [false, true]) {
     const props = { isAuthenticated: authenticated };
     const ready = render(props);
-    assert.deepEqual(placeholders(ready), authenticated ? reserved : reservedWithSignup);
+    assert.deepEqual(placeholders(ready), authenticated ? signedInSlots : signedOutSlots);
     const links = heroLinks(props);
     const readyDemo = links.find(({ props }) => props.href === '/preview');
     assert.equal(readyDemo.type, pendingDemo.type);
@@ -3036,9 +3110,13 @@ test('Welcome keeps public links stable and reserves inert account space for eit
       assert.equal(matches(ready, publicDemo), matches(pending, publicDemo));
     }
     assert.equal(matches(matches(ready, footer), footerHelp), matches(matches(pending, footer), footerHelp));
-    for (const section of [header, closing]) {
-      const links = matches(ready, section).match(/<a\b[^>]*>[^<]*<\/a>/g);
-      assert.ok(links.some((link) => link.includes('href="' + destination + '"') && link.endsWith('>' + label + '</a>')));
+    if (authenticated) {
+      for (const section of [header, closing]) {
+        assert.match(matches(ready, section), /href="\/dashboard"[^>]*>Open app<\/a>/);
+      }
+    } else {
+      assert.match(matches(ready, header), /href="\/sign-in"[^>]*>Sign in<\/a>/);
+      assert.match(matches(ready, closing), /href="\/preview"[^>]*>Try the demo<\/a>/);
     }
   }
   const css = readFileSync(new URL('../apps/mintea/landing.css', import.meta.url), 'utf8');
@@ -3125,7 +3203,7 @@ test('Home shows account invitation setup without exposing the address or switch
   assert.equal(notice(), '');
   auth.signInRestore = null;
   startup.initialHomeAuthHelp = 'expired-email-link';
-  assert.match(notice(), /This link didn’t work.*ask the sender for a new invitation/);
+  assert.match(notice(), /This link didn’t work.*existing account.*Forgot your password.*Help.*New invitations are paused/);
   assert.doesNotMatch(notice(), /setup=account-invite/);
 });
 
@@ -3159,7 +3237,7 @@ test('Home keeps an interrupted browser sign-out visible and sends the reader ba
   assert.doesNotMatch(page(), /Finish signing out|still signed in/);
   auth.session = null;
   auth.verificationExit = 'failed';
-  assert.match(page(), /Check signup availability/);
+  assert.match(page(), /Check signup status/);
   assert.doesNotMatch(page(), /Finish signing out|still signed in/);
 });
 
@@ -4943,7 +5021,7 @@ test('signed-in web navigation keeps Overview reachable without clamping enlarge
     },
     'expo-router': { Link: ({ href, children }) => createElement('a', { href }, children) },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
-    '@tanstack/react-query': { useQuery: () => ({ data: [] }) },
+    '@tanstack/react-query': { useQuery: () => ({ data: { scope: { userId: 'reader' }, notices: [], incomplete: false } }) },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
     '@mintea/core': { countUnreadNotifications: () => 0, notificationsQuery: () => ({}) },
     '../lib/appDestinations': appDestinations,

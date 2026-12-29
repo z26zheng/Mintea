@@ -14,12 +14,17 @@ Production runs the public site and the Supabase project named in
 to main runs tests and builds. On a populated installation without a
 published backend revision, a merge runs preflight and leaves production in
 its current state. The owner authorizes the [upgrade or retry](#start-the-initial-upgrade)
-after checking recovery. Normal main deployments resume automatically while
+with a recorded recovery decision. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261228085000` and the exact build
-revision on the schema and Edge Functions. A clean database has 335 migration
-records. A project with the [Family preview](#family-preview-history) has 338.
+The current candidate requires contract `20261229012000` and the exact build
+revision on the schema and Edge Functions. A clean database has 343 migration
+records. A project with the [Family preview](#family-preview-history) has 346.
+
+Keep [new accounts on hold](ACCOUNT_ELIGIBILITY.md) at the Auth service and
+in both database markets. Verify returning sign-in separately. Follow the
+[launch checklist](LAUNCH_SCOPE.md) before distributing any web or native
+build. A successful build or an earlier account does not authorize a market.
 
 Track [each integration's production approval](PRODUCTION_INTEGRATIONS.md)
 separately from the release revision. A deployed worker can be disabled,
@@ -38,12 +43,25 @@ GITHUB_SHA="$(git rev-parse HEAD)" node scripts/check-integration-deployment.mjs
 The [read-only check](../scripts/check-integration-deployment.mjs) reports
 every Edge preflight, including when the version RPC is missing. It compares
 the database marker before and after the probes and reports a fixed set of
-public Auth flags. A missing flag appears as `null`. An inaccessible endpoint,
-an unknown flag or a revision mismatch gives a nonzero exit. A zero exit
-means the revision headers match and the flags were readable. Verify their
-values separately, especially email confirmation and anonymous access.
+public Auth flags. It also reads the current and legacy signup status. A
+missing or malformed Boolean appears as `null`. A zero exit requires matching
+revisions, readable Auth flags, email sign-in and confirmation enabled,
+upstream signup and anonymous creation disabled, and both signup responses
+closed. A missing response cannot count as closed. These reads create no
+account and cannot prove what a provider would do with a signup attempt.
 This check cannot confirm SMTP, social sign-in, provider contracts, regional
 rollout, secret values or the served web client. It sends no customer request.
+
+The backend rollout reads the upstream Auth settings **before changing the
+published revision or pausing any worker**, then again after a worker drain.
+It uses the same project URL and public client key as the web job. The first
+check needs no registration RPC, so it works on the original installation.
+After migration the rollout checks settings and both status functions before
+installing the new workers and again before recording their revision. A
+missing, malformed or open response stops the rollout. If a later check
+fails during maintenance, keep the hold, check returning access and follow
+the recovery procedure before retrying. A deferred read-only upgrade does
+not run this change sequence or imply that registration has stopped.
 
 Before a business launch, confirm the hosting plan permits the intended use.
 Section 4 of [Vercel's terms](https://vercel.com/legal/terms) limits Hobby to
@@ -51,6 +69,39 @@ personal or noncommercial use. A free app and low traffic alone do not
 establish eligibility. Confirm coverage or choose an approved hosting plan
 before serving the business release. Preserve existing email, domain proofs
 and sign-in returns if the host changes.
+
+### Recheck launch settings after deployment
+
+After the approved deployment, rerun the read-only hosted database check
+on protected `main` at the exact published revision. On a fully migrated,
+published database, the [preflight](../scripts/check-hosted-backend.mjs)
+compares that revision, the contract and the current
+[launch settings](../scripts/release/launch-scope.mjs) in one SQL statement.
+Only a Boolean leaves that query. Stale revisions, changed settings and
+ambiguous results stop the check. On an older or unpublished installation
+the preflight can still review the upgrade plan. It explicitly reports that
+launch settings remain unverified.
+
+The [web and store verifier](../scripts/verify-production-readiness.mjs)
+also makes a final anonymous GET to `mintea_distribution_version`. That
+[read](../supabase/migrations/20261229002000_require_current_launch_holds.sql)
+checks the publication and current database settings together. It returns only
+the already public release stamp when all checks pass. A missing response,
+a different stamp or a changed hold blocks distribution. The ordinary
+`mintea_release_version` read remains available for diagnosis. The operator
+checks the installed function, grants and matching policy before publication.
+A public check requires only the project's public key.
+
+Check again after web promotion and immediately before each store rollout.
+The check describes one instant. An alias change or publication in a store
+is a separate operation. Do not change launch settings during that window.
+
+Record the matching result and the [public checks](#inspect-the-deployed-integrations)
+when verifying the published website and before store distribution. Repeat
+after restoring data or changing configuration. An earlier pass cannot
+prove ongoing enforcement. Verify scheduled jobs, in-flight requests and
+previously issued links separately. Keep database credentials out of web
+and mobile build jobs.
 
 ## Backend deployment credentials
 
@@ -72,6 +123,49 @@ name. Do not print, export or copy the earlier token through a workflow.
 Until the repository copy is removed and the old token revoked, the move is
 incomplete. Verify the configured scope in GitHub as well as the job result.
 
+## Stage the exact backend before merging
+
+Use the **CI** manual workflow on the reviewed branch. Set **only**
+`staging_revision` to its full commit SHA, or the full SHA of a reviewed
+parent in the same stack. The selected workflow must contain the staging
+job. Run once per candidate and repeat after bringing main forward.
+
+```sh
+gh workflow run ci.yml --ref "$REVIEWED_BRANCH" -f staging_revision="$CANDIDATE_SHA"
+```
+
+Verify **Disposable backend staging** ran and passed for the intended
+commit in the job log. GitHub labels the run with the workflow commit,
+which may differ from the staged parent. Record both revisions and the run
+URL. Check the three ordinary required jobs separately on the actual PR.
+Staging has its own concurrency group and skips production jobs, builds
+and uploads. A skipped job is never staging evidence.
+
+The runner installs PostgreSQL 17, PostgREST 16.8, GoTrue 2.200.0 and Deno
+2.8.2. It deploys the selected migrations to disposable databases with
+fictional households, rehearses the historical Family upgrade and exercises
+the matching client, SQL and worker tests. The current release also checks
+session continuity across the signup pause and migration, captured SMTP,
+all packaged worker versions, maintenance responses and the final distribution
+check. Older parents run the suites available at their contract. No hosted
+project secret, public web promotion, upload of fixture logs or customer
+delivery is needed. A failure, skip or missing suite stops the check.
+
+To reproduce locally, use a clean checkout of the candidate, install its
+dependencies, cache the matching worker imports and set
+`MINTEA_LOCAL_LEDGER_PG_BIN`, `MINTEA_LOCAL_LEDGER_POSTGREST` and
+`MINTEA_LOCAL_AUTH_GOTRUE`. Keep the GoTrue migrations next to the executable.
+Run `node scripts/staging/verify.mjs "$(git rev-parse HEAD)"` from that
+checkout, using the newer workflow's absolute script path for an older
+parent. The runner reports the failing file. Rerun that file with the
+same local fixture flags for private diagnostics. Keep action URLs and
+credentials out of public logs.
+
+This deployment verifies isolated services. It cannot establish managed
+gateway configuration, regional propagation, production permissions, real
+OAuth providers, inbox delivery, store signing or the live website. Keep
+those checks separate. Do not switch a hosted client to the test runner.
+
 ## Before the first upgrade
 
 The repository owner can select **Check the hosted database and recovery
@@ -82,12 +176,12 @@ link, migration dry run and catalog read. It never holds writes, applies
 migrations, changes the revision or deploys workers. Check the preflight
 job itself succeeded. A skipped job is inconclusive. When backup metadata
 is unavailable, the job can still check the hosted schema and migration plan.
-Verify the recovery point separately, including an isolated restore.
+The preflight cannot establish a usable recovery point or accept risk.
 [Preflight](../scripts/check-hosted-backend.mjs)
 
-While recovery remains unverified, use this read-only preflight for the hosted
-project and continue upgrade and restore rehearsals on isolated fixtures.
-Leave `recovery_revision` empty until the recovery checklist is complete.
+For preflight, staging and every intermediate merge leave both rollout
+inputs empty. Rehearse on isolated fixtures. Keep `recovery_revision` empty
+unless the [recovery checklist](#start-the-initial-upgrade) is complete.
 
 The same preflight checks the linked SQL role's schema usage, sequence and
 table privileges, and effective RLS in `public`, `auth`, `storage`,
@@ -105,7 +199,7 @@ independently.
 
 - Use an isolated populated database to rehearse from the 19 original
   migrations. Follow the [upgrade checks](PRODUCT_ROADMAP.md#upgrade-checks).
-  Confirm the hosted project's recovery point and how to restore it. Keep
+  Check the hosted recovery options and record any gaps. Keep
   existing bank connections and credentials out of test fixtures.
 - Check how far the hosted project has progressed and how it got there.
   If a manual database push or a restore skipped a drain, inspect activity
@@ -133,7 +227,7 @@ independently.
   integration, Vercel and the backend deployment run independently.
   A failed frontend configuration check in Vercel will stop promotion
   there, but the backend upgrade can continue in GitHub Actions. Confirm
-  both targets and the restore procedure before the upgrade. After a timeout,
+  both targets and the recovery decision before the upgrade. After a timeout,
   compare the served version with the merged commit before retrying.
 - Allow for a maintenance window. Bank setup, disconnection and account
   deletion pause during the authorization cutover. The original schema
@@ -170,8 +264,8 @@ The deployment table can exist before worker verification. With a missing or
 `NULL` revision, a populated database still requires owner approval.
 Keep the scheduled backup, private export and restore evidence under
 operator control. Never put records, secrets or export links in a PR or workflow input.
-On a free project without a managed backup, use this recovery checklist before
-authorizing the upgrade. For PostgreSQL 17 with an empty Storage object
+For a verified recovery point on a free project without a managed backup,
+use the checklist below. For PostgreSQL 17 with an empty Storage object
 catalog, the [private archive procedure](RECOVERY_ARCHIVE.md) includes
 an offline rehearsal and comparison against the source.
 
@@ -195,12 +289,23 @@ an offline rehearsal and comparison against the source.
   write guard only covers application tables and API roles. Confirm that the
   remaining window meets the agreed RPO before dispatching CI.
 
-After verifying recovery and the target, the repository owner can run **CI**
-on protected `main`. Leave **Check the hosted database** off and supply the
-current full main commit as `recovery_revision`. This records the operator’s
-decision for the first attempt of that dispatch. For a recovery-sensitive
-retry, recheck the recovery point and start a new owner dispatch. A
-different revision fails before linking on the first attempt. The job
+After staging, approval and target checks, the repository owner starts a
+**new CI run** on the final protected `main`. Leave the hosted check off.
+Supply the full current 40-character main commit in **exactly one** field.
+
+| Field | Owner decision |
+| --- | --- |
+| `recovery_revision` | Recovery and coverage of later writes were verified as described above. |
+| `backup_deferred_revision` | The owner explicitly accepts possible irreversible data loss for this upgrade without a verified backup. Record the decision, repair owner and stop conditions privately. The job emits a warning. A disposable rehearsal cannot recover production records. |
+
+Deferral is limited to an unpublished, populated target. It cannot authorize
+an empty or already published database. Neither decision changes the
+signup pause, migration order, maintenance checks, write protection or
+publication checks. Without a decision the unpublished upgrade stops after
+preflight. Do not supply both fields, reuse a previous run or dispatch on
+an intermediate commit. For an interrupted upgrade, check the applied
+state, reassess recovery and start a new owner dispatch. A different
+revision fails before linking on the first attempt. The job
 repeats the target and migration checks. It verifies the remote main tip
 before maintenance, after the drain before any write hold or migration push, and
 before deploying workers and recording their verified revision. If main
@@ -309,7 +414,8 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    | Published installation before [monthly consent](PROPERTY_ESTIMATE_CONSENT.md) at `20261228074000` | Pause `property-value` to finish older work under the previous estimate and budget rules. |
    | Published installation before shared mail capacity at `20261228081000` | Pause `notification-dispatch` for both optional and Family mail. Let admitted requests finish before counting the retained attempts. |
    | Published installation before [deletion receipt binding](DELETION_RECEIPTS.md) at `20261228085000` | Pause `delete-account` so an older request cannot add a receipt after the registry has copied the pending requests. |
-   | Fresh empty installation or published installation at or after `20261228085000` with authorization fenced | Proceed to migration and verification without a drain. |
+   | Populated installation before `20261228090000` or a retry without a published revision | Also pause the [launch workers](../scripts/release/launch-scope.mjs). Hold address search, estimates, welcome and alert dispatch, Plaid setup, exchange and sync. Include receipt uploads, native push, transfers, credit, SimpleFIN and Connect billing when their schema is present. Keep email feedback and the billing webhook available. |
+   | Fresh empty installation or published installation at or after `20261228090000` with authorization fenced | Proceed to migration and verification without a drain. |
 
    Combine all applicable rows in a single pause. An unpublished installation
    with `connect-balance` also pauses that worker alongside the original eleven.
@@ -945,8 +1051,26 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    Run both [deletion rehearsals](DELETION_RECEIPTS.md#local-verification).
    Verify that two requests cannot reuse a receipt, including after
    eviction, and that a lost reply can be checked after sign-out.
-   Require `20261228085000` and a cleared deployment revision before
-   deploying workers. Check the authenticated transaction read, hide
+   Apply the five following migrations in order. At each step verify
+   the exact previous contract was required and the revision is cleared.
+
+   | Contract | Required rehearsal |
+   |---|---|
+   | `20261228085500` | [New accounts](ACCOUNT_ELIGIBILITY.md) stay closed through email, social, invitation and old-client paths. Existing sign-in and recovery work. |
+   | `20261228085550` | A reader can review and withdraw their own declaration. Check expiry, the quiet-period preview and a lost response with fictional accounts. |
+   | `20261228085600` | Verify older clients cannot add Family members or expand an account audience. Revoke an old invitation, narrow access, and leave. |
+   | `20261228085700` | [Receipt intake](RECEIPT_LAUNCH_PRIVACY.md) blocks legacy and gallery reservations, pending object writes and activation. Preserve owner downloads and removal. |
+   | `20261228090000` | [Optional mail](OPTIONAL_EMAIL_WITHDRAWAL.md) has no active or future sender review. Prune before a signed-out stop on day 60, retry it and verify the saved choice with the test owner. |
+   | `20261229000500` | [Email recipient and delivery checks](OPTIONAL_EMAIL_WITHDRAWAL.md) reject an old opt-in after an address change. Test an exact signed event after a lost API response and cleanup, followed by withdrawal 60 days after sending. |
+   | `20261229002000` | [Distribution check](#recheck-launch-settings-after-deployment) requires the current revision and all holds in one read. Exercise a switch changed after publication and a reset revision. |
+   | `20261229012000` | [Optional email changes](OPTIONAL_EMAIL_WITHDRAWAL.md) turn off saved topics before closing remaining grants. Check simultaneous opt-out and address change, plus a signed event after day 90 while the link is still valid. |
+
+   Require `20261229012000` and a cleared deployment revision before
+   deploying workers. The [publication checks](../scripts/release/launch-scope.mjs)
+   test the closed settings after schema verification and in the final
+   revision write. Web and store checks also require Auth signup and
+   anonymous access disabled, email sign-in enabled, auto-confirm off and
+   explicit closed replies from both public status functions. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
    later bank posting can be compared, then hide the extra entry and
@@ -1160,10 +1284,12 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    all 20 Edge preflights. The push scheduler and email feedback handler
    return the release header on an empty response without reading credentials,
    processing an event or sending anything. Each result must equal
-   `20261228085000@<full commit SHA>` for the exact build.
+   `20261229012000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
-   cannot promote a client. The check performs
-   no bank operations or household queries. An early Git build can wait
+   cannot promote a client. The final read verifies [current launch
+   settings](#recheck-launch-settings-after-deployment) on that same revision.
+   It performs no bank operation and returns no household data.
+   An early Git build can wait
    for the backend. It stops accepting results after 35 minutes, including
    request time.
    A failed probe leaves the last production web version in place. [Readiness probe](../scripts/verify-production-readiness.mjs)
@@ -1248,8 +1374,8 @@ found 22 migration records through `20260809000600`, including the three
 historical Family versions. No completed managed backup was reported.
 A separate [main run](https://github.com/z26zheng/Mintea/actions/runs/51940143148)
 also completed read-only checks. [The next main check](https://github.com/z26zheng/Mintea/actions/runs/51962912982)
-confirmed that the upgrade remains deferred. Verify a hosted recovery point, a restore
-and coverage of writes made after that snapshot before starting the upgrade.
+confirmed that the upgrade remains deferred. Follow the
+[owner decision procedure](#start-the-initial-upgrade) before starting the upgrade.
 The [main check at 746ff0d2](https://github.com/z26zheng/Mintea/actions/runs/51977552826)
 also deferred the rollout. Both production hosts served the previous
 home page to signed-out Chrome at the help, privacy and deletion paths.
@@ -1928,6 +2054,15 @@ unprefixed UUID, copy the corresponding `mail.` rule and remove that prefix.
 If the installed build sends a different attempt shape, retain its scoped
 compatibility rule until that build and its issued links retire.
 
+These older forms have separate limits. The [protected email page](AUTH_EMAIL.md#protect-one-time-links)
+requires a current attempt for confirmation and recovery. It rejects the
+earlier forms even if Auth still accepts the redirect. Before a global
+template change, inventory the supported builds and rehearse new requests
+from each one, then check older, unexpired direct links separately. Keep
+current templates in place if any supported build needs an incompatible
+return. The release check requires all three current email patterns on
+both published web origins and the signed app scheme.
+
 Use a disposable account to check both the existing installed build and the
 candidate before changing the hosted **Site URL** or removing a compatibility
 rule. Verify the submitted URL first, then the return with Supabase’s code or
@@ -1938,14 +2073,53 @@ At Google or Apple, use the Supabase project's exact HTTPS
 `/auth/v1/callback` as the provider return. Mintea app returns belong in the
 Supabase allowlist. Family invitations and Plaid use their own routes.
 
-Google appears in a configured web build when
-`EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN` is unset, empty or `true`. Set it to
-`false` and rebuild for email-only web sign-in. A reader who previously used
-Google can choose **Previously used Google?**, enter their existing verified
+### Preserve provider-only access before changing sign-in
+
+This candidate permits **email-only** sign-in on the official web release
+and both store submissions. The general web client displays Google when
+`EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN` is unset, empty or `true`. The
+release checks reject that default. They inspect the active web entry,
+including each legacy return, and the native submission settings. Those
+checks cannot establish access to a mailbox.
+
+1. **Before authorizing promotion**, follow the
+   [controlled recovery sequence](AUTH_EMAIL.md#before-changing-sign-in-options)
+   on both sites as currently served and each supported installed client.
+   Keep existing providers enabled. Verify actual delivery and return to
+   the same identity, household and MFA state for each provider-only or
+   relay address path in use. Record results privately.
+2. **Rehearse the candidate separately.** Use an isolated, revision-matched
+   web build and test signed candidate apps on a controlled distribution
+   track. Check fresh requests, pending links and an upgrade during provider
+   sign-in. The ordinary Vercel preview is an offline demo. Neither that
+   preview nor a simulated client can prove real recovery. If the current
+   flow cannot recover an account, keep its existing sign-in and stop.
+   A compatibility release retaining Google needs a separately reviewed
+   implementation or staging path. This production check requires Google off.
+3. **Authorize the exact web build only after those checks.** Until then,
+   keep the current setting. Review the Vercel Git integration and the
+   CLI pipeline before selecting `EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN=false`.
+   The CLI has no manual pause between its last automated check and moving
+   the aliases. Vercel Git can publish independently.
+4. **Immediately after promotion**, verify the served revision and repeat
+   controlled recovery, pending returns and MFA on both newly served hosts.
+   Check both even if the deploy command reported an error. On failure,
+   stop distribution, follow the approved rollback plan and restore the
+   working sign-in path. Before publishing dependent templates or releasing
+   store builds, verify the protected confirmation page and all required
+   return routes. Repeat recovery after each change.
+5. Keep the upstream providers enabled for existing clients. To offer
+   Google publicly, review a separate release after the consent screen
+   shows `support@mintea-ai.app`, the audience is approved and returning
+   accounts work. The current checks must change with that review.
+
+A reader who previously used Google can choose **Previously used Google?**, enter their existing verified
 email and select **Send reset link**. Opening the link in the initiating
 browser uses the standard recovery flow to set a Mintea password for the
-existing account. Confirm live provider and mail behavior separately.
-Android and iOS use their independent provider switches.
+existing account. If Google is shown but fails, use **Forgot your password?**
+with that same address. Confirm live provider and mail behavior separately.
+Android and iOS use their independent provider switches. Changing a client
+switch does not change the provider's public consent screen.
 
 Serve the dedicated [confirmation page](AUTH_EMAIL.md#protect-one-time-links)
 at `https://mintea-ai.app/auth/confirm` before syncing Auth templates. The
@@ -2106,14 +2280,21 @@ hold. These offline checks neither send messages nor enable delivery.
 Keep both dispatchers paused during the upgrade. After verifying the
 sending domain, feedback signature, suppression and test recipient, configure
 `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_REPLY_TO` and the approved public
-`MINTEA_APP_URL` in the Edge environment. Set `RESEND_NOTIFICATION_WEBHOOK_SECRET` for feedback and an
+`MINTEA_APP_URL` in the Edge environment. Published workers require
+`Mintea <support@mintea-ai.app>` as From and `support@mintea-ai.app` as
+Reply-To before reading a recipient or reserving a delivery. Recheck both
+in the received message. Set `RESEND_NOTIFICATION_WEBHOOK_SECRET` for feedback and an
 independent `MINTEA_ALERT_UNSUBSCRIBE_SECRET` of 32 random bytes encoded
 as 64 hex characters. Keep these settings out of clients and logs.
 Verify that `SUPABASE_URL` is the same project's public HTTPS origin and
 that the [unsubscribe checks](roadmap/P11-notifications.md#optional-mail-budget)
 pass. Test both signed headers in a received optional message. Open the
-link in a browser and verify it leads to Preferences without changing
-consent. Require an empty 200 for one-click POST and no redirect.
+link in a browser and verify it offers [free signed-out withdrawal](OPTIONAL_EMAIL_WITHDRAWAL.md)
+without a change on open. Confirm the saved state and pending suppression
+after cleanup through day 60. Require an empty 200 for one-click POST and
+no redirect. A future approved optional rollout also requires a matching
+`MINTEA_OPTIONAL_EMAIL_REVIEW_ID`, verified sender and postal details and
+current per-topic consent. Leave this review unset for this release.
 Keep tracking off. Verify the original recipient and delivery tag on signed
 feedback, including after an interrupted send. Both paths require
 `EMAIL_DELIVERY_MODE=send`, their own switch and a current [approved
@@ -2150,11 +2331,12 @@ Native push requires separate configuration and consent.
 
 - **Before maintenance**, fix the failed preflight. No cutover has begun.
 - **After maintenance starts**, check which functions report the maintenance
-  header and which migrations have run. Fix the cause and review whether the
-  verified recovery point still covers the deployment. If the populated
+  header and which migrations have run. Fix the cause and review whether a
+  verified recovery point still covers the deployment. Without one, assess
+  forward repair and potential data loss before proceeding. If the populated
   database has no published revision, the repository owner starts
   [CI on the reviewed main commit](#start-the-initial-upgrade) with its exact
-  `recovery_revision`. This also applies after a later rollout clears its revision
+  revision and a fresh recovery decision. This also applies after a later rollout clears its revision
   and stops before publishing the next one. In both cases the run repeats the
   legacy worker drain, including Connect balance when present. It
   reinstalls the write guard only when the verified

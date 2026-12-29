@@ -1,3 +1,5 @@
+import { fictionalSignup } from '../scripts/local-ledger-enrollment.mjs';
+import { launchHoldSql } from '../scripts/release/launch-scope.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
@@ -177,6 +179,22 @@ const mailHandoffMigration = 'supabase/migrations/20261228083000_recheck_alert_h
 const waitingAlertRelease = '20261228084000';
 const waitingAlertMigration = 'supabase/migrations/20261228084000_recheck_waiting_alert_priority.sql';
 const higherPriorityConnection = 'mintea_mail.higher_priority_connection_at(uuid,uuid,text,text,timestamptz)';
+const eligibilityRelease = '20261228085500';
+const eligibilityMigration = 'supabase/migrations/20261228085500_review_new_account_eligibility.sql';
+const expiryRelease = '20261228085550';
+const expiryMigration = 'supabase/migrations/20261228085550_review_account_declaration_and_expired_records.sql';
+const familyLaunchRelease = '20261228085600';
+const familyLaunchMigration = 'supabase/migrations/20261228085600_hold_new_family_access.sql';
+const receiptPrivacyRelease = '20261228085700';
+const receiptPrivacyMigration = 'supabase/migrations/20261228085700_hold_new_receipt_attachments.sql';
+const mailChangesRelease = '20261229012000';
+const mailChangesMigration = 'supabase/migrations/20261229012000_coordinate_optional_email_changes.sql';
+const distributionRelease = '20261229002000';
+const distributionMigration = 'supabase/migrations/20261229002000_require_current_launch_holds.sql';
+const recipientRelease = '20261229000500';
+const recipientMigration = 'supabase/migrations/20261229000500_recheck_optional_email_recipient.sql';
+const optionalEmailRelease = '20261228090000';
+const optionalEmailMigration = 'supabase/migrations/20261228090000_control_optional_email_withdrawal.sql';
 const boundReceiptRelease = '20261228085000';
 const boundReceiptMigration = 'supabase/migrations/20261228085000_bind_deletion_receipt_to_request.sql';
 const budgetConditions = 'mintea_mail.budget_notification_conditions(uuid,uuid,date)';
@@ -299,7 +317,7 @@ const scenario = (run, options) => householdScenario(async (db, upgrade) => {
   // The shared fixture seeds its fictional users with the bootstrap disabled.
   await db.exec('alter table auth.users enable trigger on_auth_user_created');
   await run(db, upgrade);
-}, options);
+}, { ...options, launchHold: true, storage: true });
 
 test('release instructions match the current backend contract and both supported migration histories', () => {
   const summary = readFileSync(new URL('../docs/RELEASE.md', import.meta.url), 'utf8').split(/^## /m)[0];
@@ -587,11 +605,12 @@ test('the release check verifies the production Plaid connection pilot without r
     assert.equal(clean.contract, release);
     assert.equal(clean.plaid_exchange_guard, true);
     assert.equal(clean.plaid_pilot_guard, true);
-    assert.deepEqual(await rows(db, ledgerReadySql), [{ ready: 1 }]);
+    assert.deepEqual(await rows(db, ledgerReadySql), [], 'an inherited active bank pilot blocks publication');
     assert.deepEqual(await rows(db, 'select * from mintea_connect.policy'), []);
     assert.deepEqual(await rows(db, 'select enabled, spent from mintea_plaid_pilot.policy'), [{ enabled: true, spent: 1 }]);
     assert.deepEqual(await rows(db, 'select household_id, action from mintea_plaid_pilot.receipts'), [{ household_id: home, action: 'link' }]);
     await db.exec('update mintea_plaid_pilot.policy set enabled = false');
+    assert.deepEqual(await rows(db, ledgerReadySql), [{ ready: 1 }]);
     assert.deepEqual(await read(), clean);
 
     const oldReserve = readFileSync(plaidPilotMigration, 'utf8')
@@ -889,6 +908,9 @@ test('the release check verifies the private property estimate budget without re
     await db.exec(`update mintea_property_estimates.policy set enabled = true, household_monthly_limit = 2, service_monthly_limit = 3;
       insert into mintea_property_estimates.service_usage values ('2026-12-01', 1)`);
     assert.deepEqual(await read(), clean);
+    assert.deepEqual(await rows(db, launchHoldSql), [{ held: false }]);
+    await db.exec('update mintea_property_estimates.policy set enabled = false');
+    assert.deepEqual(await rows(db, launchHoldSql), [{ held: true }]);
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${propertyEstimateRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${monthlyConsentRelease}'`,
@@ -949,10 +971,14 @@ test('registration release verifies the Auth trigger and status permissions with
     await db.exec('create schema supabase_migrations; create table supabase_migrations.schema_migrations (version text primary key)');
     await db.query('insert into supabase_migrations.schema_migrations select unnest($1::text[])', [canonicalVersions]);
     const read = async () => (await rows(db, releasedSchemaSql))[0];
-    const status = async () => (await rows(db, 'select public.mintea_registration_available() as available'))[0].available;
+    const status = async () => (await rows(db, 'select public.mintea_signup_open() as available'))[0].available;
     const baseline = await read();
     assert.equal(baseline.registration_budget_guard, true);
     assert.deepEqual(await rows(db, ledgerReadySql), [{ ready: 1 }]);
+    assert.equal(await status(), false);
+    assert.deepEqual(await rows(db, launchHoldSql), [{ held: true }]);
+    await db.exec(fictionalSignup);
+    assert.deepEqual(await rows(db, ledgerReadySql), []);
     assert.equal(await status(), true);
 
     await db.exec("update mintea_registration.policy set activated = true, lifetime_limit = 2");
@@ -973,6 +999,8 @@ test('registration release verifies the Auth trigger and status permissions with
     assert.equal(await status(), false);
     assert.deepEqual(await rows(db, 'select used from mintea_registration.policy'), [{ used: 1 }]);
     assert.deepEqual(await read(), baseline);
+    await db.exec('update mintea_registration.launch set us_email=false');
+    assert.deepEqual(await rows(db, ledgerReadySql), [{ ready: 1 }]);
 
     for (const brokenPolicy of [
       `alter table mintea_registration.policy disable trigger registration_keep_lifetime_usage;
@@ -1003,6 +1031,21 @@ test('registration release verifies the Auth trigger and status permissions with
       'grant select (used) on mintea_registration.policy to service_role',
       'grant usage on schema mintea_registration to anon',
       'grant execute on function mintea_registration.claim() to service_role',
+      `delete from supabase_migrations.schema_migrations where version='${eligibilityRelease}'`,
+      'grant execute on function public.begin_mintea_signup(text,boolean,text) to service_role',
+      'grant execute on function public.withdraw_mintea_declaration() to anon',
+      `delete from supabase_migrations.schema_migrations where version = '${expiryRelease}'`,
+      'grant execute on function public.read_mintea_declaration() to service_role',
+      'grant usage on schema mintea_ephemeral_retention to authenticated',
+      'grant execute on function mintea_ephemeral_retention.prune(text,timestamptz,integer,text) to service_role',
+      'drop index mintea_registration.signup_expiry',
+      'revoke execute on function public.mintea_signup_open() from anon',
+      'alter function mintea_registration.record_signup(auth.users) security definer',
+      'alter table mintea_registration.launch alter column us_email set default true',
+      'alter table mintea_registration.launch disable trigger invalidate_signup_forms',
+      'alter table mintea_registration.declarations drop constraint declarations_user_id_fkey',
+      'alter table mintea_registration.pending_signup disable row level security',
+      'grant select (market) on mintea_registration.declarations to authenticated',
       'grant execute on function public.handle_new_user() to authenticated',
       'grant execute on function public.mintea_registration_available() to service_role',
       'revoke execute on function public.mintea_registration_available() from anon',
@@ -1046,7 +1089,15 @@ test('each deployed Edge entry point is in the release inventory with its expect
   }
   for (const name of connectFunctions) {
     assert.ok(!legacyFunctions.includes(name));
-    assert.match(readFileSync(join(directory, name, 'index.ts'), 'utf8'), /Deno\.serve\(handler\(/);
+    const source = readFileSync(join(directory, name, 'index.ts'), 'utf8');
+    if (name === 'connect-billing') {
+      // The loopback billing fixture explicitly opens sales. The deployed
+      // entry must use the closed default and retain the common handler.
+      assert.match(source, /function connectBillingHandler\(salesOpen = false\)\s*\{\s*return handler\(/);
+      assert.match(source, /^Deno\.serve\(connectBillingHandler\(\)\);\s*$/m);
+    } else {
+      assert.match(source, /Deno\.serve\(handler\(/);
+    }
   }
   assertConnectGatewayAuth(readFileSync('supabase/config.toml', 'utf8'));
 });
@@ -1055,13 +1106,23 @@ test('web promotion verifies the exact schema and all client endpoints without s
   assert.ok(release >= connectBillingRelease);
   const observed = [];
   const authProbes = [];
+  const reads = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
     assert.equal(options.cache, 'no-store');
     assert.equal(new URL(url).origin, origin);
-    if (url.endsWith('/rest/v1/rpc/mintea_release_version')) {
+    if (options.method === 'GET') {
       assert.deepEqual(options.headers, { apikey: 'sb_publishable_fixture' });
-      return Response.json(version);
+      assert.equal(options.credentials, 'omit');
+      assert.equal(options.body, undefined);
+      reads.push(url.split('/').at(-1));
+      if (url.endsWith('/rest/v1/rpc/mintea_release_version') ||
+          url.endsWith('/rest/v1/rpc/mintea_distribution_version')) return Response.json(version);
+      if (url.endsWith('/auth/v1/settings')) {
+        return Response.json({ disable_signup: true, external: { email: true, anonymous_users: false }, mailer_autoconfirm: false });
+      }
+      assert.match(url, /\/rest\/v1\/rpc\/mintea_(signup_open|registration_available)$/);
+      return Response.json(false);
     }
     if (options.method === 'POST') {
       authProbes.push(url.split('/').at(-1));
@@ -1074,12 +1135,24 @@ test('web promotion verifies the exact schema and all client endpoints without s
   };
   assert.equal(await ready(env, request), true);
   assert.deepEqual(observed, clientFunctions);
+  assert.deepEqual(reads, ['mintea_release_version', 'settings', 'mintea_signup_open',
+    'mintea_registration_available', 'mintea_release_version', 'mintea_distribution_version']);
   assert.deepEqual(authProbes.sort(), ['connect-balance', 'connect-billing', 'connect-billing-webhook', 'connect-billing-webhook']);
   let markerReads = 0;
   assert.equal(await ready(env, (url, options) => url.endsWith('/mintea_release_version') && ++markerReads === 2
     ? Response.json(release)
     : request(url, options)), false);
   assert.equal(markerReads, 2);
+  for (const result of [
+    Response.json(null), Response.json(false), Response.json({ version }), Response.json([version]),
+    Response.json(release), Response.json(recipientRelease + '@' + revision), Response.json(release + '@' + 'b'.repeat(40)),
+    Response.json(version, { status: 206 }), Response.json(version, { status: 404 }),
+    new Response(JSON.stringify(version)), new Response('broken', { headers: { 'content-type': 'application/json' } }),
+    new Response(' '.repeat(32768) + JSON.stringify(version), { headers: { 'content-type': 'application/json' } }),
+  ]) {
+    assert.equal(await ready(env, (url, options) => url.endsWith('/mintea_distribution_version')
+      ? result : request(url, options)), false);
+  }
   for (const stale of clientFunctions) {
     assert.equal(await ready(env, (url, options) => url.endsWith('/' + stale)
       ? new Response(null, { headers: { 'X-Mintea-Release': maintenanceVersion } })
@@ -1113,7 +1186,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
     propertyEstimateRelease + '@' + revision, cachedCoverageRelease + '@' + revision, pilotAdmissionRelease + '@' + revision,
     skipCaptureRelease + '@' + revision, adjacentCsvRelease + '@' + revision, connectSeatsRelease + '@' + revision,
     linkPreviewRelease + '@' + revision, incompleteCoverageRelease + '@' + revision, csvPostingLockRelease + '@' + revision,
-    privatePlaidItemsRelease + '@' + revision, release, release + '@' + 'a'.repeat(40)]) {
+    privatePlaidItemsRelease + '@' + revision, recipientRelease + '@' + revision, release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
   }
@@ -1225,9 +1298,18 @@ test('maintenance handles CORS without acknowledging an unprocessed webhook', as
   }
 });
 
+const earlyLaunchWorkers = ['transaction-receipt', 'native-push-dispatch'];
+const addedLaunchWorkers = [...earlyLaunchWorkers, 'savings-transfer-worker', 'credit-report', 'simplefin-connect', 'connect-billing'];
+const allLaunchWorkers = [
+  'address-search', 'email-welcome', 'notification-dispatch', 'plaid-exchange',
+  'plaid-link-token', 'plaid-sync', 'property-value', ...addedLaunchWorkers,
+];
+
+const closedAuth = { disable_signup: true, mailer_autoconfirm: false, external: { email: true, anonymous_users: false } };
 function harness({ populated = true, upgraded = false, fenced = upgraded, published = upgraded, fail, compatible = true,
+  signupReply, publicClient = env,
   hook = true, postgres17 = true, activityCollation = true, agentEnvelope = false, recoveryRevision = revision,
-  mainMovesAfter, through, runAttempt = '1', pauseNames = published ? bankCutoverFunctions : legacyFunctions } = {}) {
+  mainMovesAfter, through, runAttempt = '1', workflow, pauseNames = published ? bankCutoverFunctions : legacyFunctions } = {}) {
   const order = [];
   const temps = [];
   const queryFiles = [];
@@ -1246,6 +1328,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       args = [...args.slice(0, -2), sql];
     }
     if (capture) assert.deepEqual(args.slice(0, -1), ['db', 'query', '--linked', '--output', 'json', '--agent', 'no']);
+    if (capture && args.at(-1) === launchHoldSql) return stdout(fail === 'missing-launch-hold' ? [] : [{ held: fail !== 'open-registration' }]);
     if (capture && args.at(-1) === historyCatalogSql) return stdout([{ ...standard, ledger: populated || upgraded }]);
     if (capture && args.at(-1).includes('json_agg(version')) {
       const versions = upgraded ? canonicalVersions : initial;
@@ -1260,6 +1343,8 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       return stdout([{ revision: fail === 'invalidate-revision' ? revision : null }]);
     }
     if (capture && args.at(-1).includes('update mintea_deploy.backend')) {
+      assert.ok(args.at(-1).includes(launchHoldSql));
+      if (fail === 'hold-changed') return stdout([]);
       order.push('confirm-revision');
       assert.match(args.at(-1), new RegExp(revision));
       return stdout([{ revision }]);
@@ -1329,12 +1414,14 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         mailRelease, deletionReceiptRelease, familyVisibilityRelease, familyRoleRelease, accessNoticeRelease, accessGroupingRelease,
         quietRelease, coordinationRelease, permissionRelease, inviteRetentionRelease, monthlyConsentRelease,
         reviewReadRelease, accessAddressRelease, alertPriorityRelease, legacyHoldRelease, priorityRecheckRelease, outcomeRelease,
-        mailCapacityRelease, mailChoiceRelease, mailHandoffRelease, waitingAlertRelease, boundReceiptRelease]) {
+        mailCapacityRelease, mailChoiceRelease, mailHandoffRelease, waitingAlertRelease, boundReceiptRelease, eligibilityRelease, expiryRelease, familyLaunchRelease, receiptPrivacyRelease, optionalEmailRelease, recipientRelease, distributionRelease,
+        mailChangesRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
       return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? adjacentCsvRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
+        distribution_guard: fail === 'missing-distribution-result' ? undefined : fail !== 'missing-distribution-guard',
         registration_budget_guard: fail === 'missing-registration-result' ? undefined : fail !== 'missing-registration-guard',
         receipt_budget_guard: fail === 'missing-receipt-budget-result' ? undefined : fail !== 'missing-receipt-budget-guard',
         connect_balance_guard: fail === 'missing-connect-balance-result' ? undefined : fail !== 'missing-connect-balance-guard',
@@ -1444,10 +1531,77 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
   const checkMain = () => {
     if (order.includes(mainMovesAfter)) throw new Error('The deployment checkout is no longer the current main revision.');
   };
-  const deployment = { ...env, MINTEA_RECOVERY_REVISION: recoveryRevision, GITHUB_RUN_ATTEMPT: runAttempt };
-  return { order, run: () => deployBackend({ env: deployment, run, check, checkMain, wait: async (ms) => { order.push(ms); } }),
+  const deployment = { ...env, ...publicClient, MINTEA_RECOVERY_REVISION: recoveryRevision, GITHUB_RUN_ATTEMPT: runAttempt, ...workflow };
+  const reads = [];
+  const request = async (url, options) => {
+    const path = url.slice(origin.length);
+    reads.push({ url, options, after: order.at(-1) });
+    const normal = path === '/auth/v1/settings' ? closedAuth : false;
+    return signupReply ? signupReply(path, normal, order.at(-1)) : Response.json(normal);
+  };
+  return { order, reads, run: () => deployBackend({ env: deployment, run, check, checkMain, request, wait: async (ms) => { order.push(ms); } }),
     queryFiles, clean: () => temps.every((dir) => !existsSync(dir)) && queryFiles.every(file => !existsSync(dirname(file))) };
 }
+
+test('a backend rollout verifies the upstream signup pause before making changes and rechecks during cutover', async () => {
+  const auth = '/auth/v1/settings';
+  const now = '/rest/v1/rpc/mintea_signup_open';
+  const old = '/rest/v1/rpc/mintea_registration_available';
+  const stop = /Could not verify the signup pause/;
+  const deferred = harness({ recoveryRevision: '' });
+  assert.equal(await deferred.run(), false);
+  assert.deepEqual(deferred.reads, []);
+  for (const publicClient of [
+    { EXPO_PUBLIC_SUPABASE_URL: 'https://wrong.example.test' }, { EXPO_PUBLIC_SUPABASE_ANON_KEY: 'not-public' },
+  ]) {
+    const run = harness({ upgraded: true, publicClient });
+    await assert.rejects(run.run(), stop);
+    assert.deepEqual(run.reads, []);
+    assert.deepEqual(run.order, ['link', 'dry-run', 'check-publication']);
+  }
+  for (const signupReply of [
+    () => Response.json({ ...closedAuth, disable_signup: false }),
+    () => Response.json({ ...closedAuth, external: { email: false, anonymous_users: false } }),
+    () => Response.json({ ...closedAuth, external: { email: true, anonymous_users: true } }),
+    () => Response.json({ ...closedAuth, mailer_autoconfirm: true }),
+    () => Response.json({ ...closedAuth, disable_signup: 'true' }),
+    () => new Response('unavailable', { status: 503 }),
+    () => { throw new Error('untrusted provider details'); },
+  ]) {
+    const run = harness({ upgraded: true, signupReply });
+    await assert.rejects(run.run(), stop);
+    assert.deepEqual(run.order, ['link', 'dry-run', 'check-publication']);
+    assert.deepEqual(run.reads.map(read => read.url), [origin + auth]);
+  }
+  const initial = harness({ signupReply: () => Response.json({}) });
+  await assert.rejects(initial.run(), stop);
+  assert.deepEqual(initial.order, ['link', 'dry-run']);
+  const full = harness();
+  assert.equal(await full.run(), true);
+  assert.deepEqual(full.reads.map(({ url, after }) => [url, after]), [
+    [origin + auth, 'dry-run'], [origin + auth, 'verify-pause'],
+    ...[auth, now, old].map(path => [origin + path, 'verify-schema']),
+    ...[auth, now, old].map(path => [origin + path, 'verify-release']),
+  ]);
+  for (const { options } of full.reads) {
+    assert.equal(options.method, 'GET');
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.cache, 'no-store');
+    assert.deepEqual(options.headers, { apikey: env.EXPO_PUBLIC_SUPABASE_ANON_KEY });
+    assert.equal(options.body, undefined);
+  }
+  for (const [stage, changed] of [
+    ['verify-pause', auth], ['verify-schema', now], ['verify-release', old], ['verify-release', auth],
+  ]) {
+    const run = harness({ signupReply: (path, normal, after) =>
+      Response.json(path === changed && after === stage ? true : normal) });
+    await assert.rejects(run.run(), stop);
+    assert.equal(run.order.at(-1), stage);
+    assert.equal(run.clean(), true);
+    assert.equal(run.order.includes('confirm-revision'), false);
+  }
+});
 
 test('the full release query fits the Linux CLI and its private files are removed on every outcome', async () => {
   for (const fail of [undefined, 'read-query-file', 'invalid-query-response']) {
@@ -1460,7 +1614,7 @@ test('the full release query fits the Linux CLI and its private files are remove
   }
 });
 
-test('a merge preflights an original installation without maintenance until recovery is checked for this revision', async () => {
+test('a merge preflights an original installation without maintenance until the owner decides for this revision', async () => {
   const merged = harness({ recoveryRevision: '' });
   assert.equal(await merged.run(), false);
   assert.deepEqual(merged.order, ['link', 'dry-run']);
@@ -1476,9 +1630,48 @@ test('a merge preflights an original installation without maintenance until reco
   }
 });
 
+test('only a fresh owner dispatch for the exact protected main revision can defer a backup', async () => {
+  const workflow = {
+    GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF_PROTECTED: 'true', GITHUB_REF_TYPE: 'branch',
+    GITHUB_REF: 'refs/heads/main', GITHUB_REPOSITORY_OWNER: 'operator', GITHUB_ACTOR: 'operator',
+    GITHUB_TRIGGERING_ACTOR: 'operator', MINTEA_BACKUP_DEFERRED_REVISION: revision,
+  };
+  for (const change of [
+    { GITHUB_EVENT_NAME: 'push' }, { GITHUB_EVENT_NAME: 'pull_request' }, { GITHUB_REF_PROTECTED: 'false' },
+    { GITHUB_REF: 'refs/heads/preview' }, { GITHUB_REF_TYPE: 'tag' }, { GITHUB_RUN_ATTEMPT: '2' },
+    { GITHUB_RUN_ATTEMPT: undefined }, { GITHUB_ACTOR: 'reviewer' }, { GITHUB_TRIGGERING_ACTOR: 'reviewer' },
+    { GITHUB_REPOSITORY_OWNER: undefined }, { MINTEA_BACKUP_DEFERRED_REVISION: '1' },
+    { MINTEA_BACKUP_DEFERRED_REVISION: revision.slice(0, 8) }, { MINTEA_BACKUP_DEFERRED_REVISION: 'a'.repeat(40) },
+    { MINTEA_RECOVERY_REVISION: revision },
+  ]) {
+    const denied = harness({ recoveryRevision: '', workflow: { ...workflow, ...change } });
+    await assert.rejects(denied.run(), /fresh owner dispatch|only one recovery decision/);
+    assert.deepEqual(denied.order, []);
+    assert.deepEqual(denied.reads, []);
+  }
+  for (const options of [{ populated: false }, { upgraded: true }]) {
+    const denied = harness({ ...options, recoveryRevision: '', workflow });
+    await assert.rejects(denied.run(), /unpublished populated database/);
+    assert.deepEqual(denied.order, ['link', 'dry-run', ...(options.upgraded ? ['check-publication'] : [])]);
+  }
+  const unsafe = harness({ workflow, recoveryRevision: '', signupReply: () => Response.json({ ...closedAuth, disable_signup: false }) });
+  await assert.rejects(unsafe.run(), /verify the signup pause/);
+  assert.deepEqual(unsafe.order, ['link', 'dry-run']);
+  for (const options of [{}, { upgraded: true, published: false, pauseNames: [...legacyFunctions, 'connect-balance', ...addedLaunchWorkers] }]) {
+    const original = harness(options);
+    const deferred = harness({ ...options, workflow, recoveryRevision: '' });
+    assert.equal(await original.run(), true);
+    assert.equal(await deferred.run(), true);
+    assert.deepEqual(deferred.order, original.order);
+    assert.deepEqual(deferred.reads.map(item => item.url), original.reads.map(item => item.url));
+    assert.equal(deferred.order.at(-1), 'confirm-revision');
+    assert.equal(deferred.clean(), true);
+  }
+});
+
 test('a populated unpublished deployment needs approval even after its deployment marker or bank fence exists', async () => {
   for (const fenced of [false, true]) {
-    const options = { upgraded: true, fenced, published: false, pauseNames: [...legacyFunctions, 'connect-balance'] };
+    const options = { upgraded: true, fenced, published: false, pauseNames: [...legacyFunctions, 'connect-balance', ...addedLaunchWorkers] };
     const merged = harness({ ...options, recoveryRevision: '' });
     assert.equal(await merged.run(), false);
     assert.deepEqual(merged.order, ['link', 'dry-run', 'check-publication']);
@@ -1498,7 +1691,7 @@ test('a populated unpublished deployment needs approval even after its deploymen
 
 test('a stopped compatibility upgrade drains every legacy handler and restores the hold only before its removal', async () => {
   for (const through of ['20261221046000', '20261221046400', '20261221047000']) {
-    const options = { upgraded: true, published: false, fenced: false, through };
+    const options = { upgraded: true, published: false, fenced: false, through, pauseNames: [...legacyFunctions, ...earlyLaunchWorkers] };
     const pending = harness({ ...options, recoveryRevision: '' });
     assert.equal(await pending.run(), false);
     assert.deepEqual(pending.order, ['link', 'dry-run', 'check-publication']);
@@ -1616,9 +1809,15 @@ test('permission, property, email and deletion upgrades drain old workers once a
     { through: mailCapacityRelease, pauseNames: [] },
     { through: mailHandoffRelease, pauseNames: [] },
     { through: waitingAlertRelease, pauseNames: [] },
+    ...[boundReceiptRelease, eligibilityRelease, expiryRelease, familyLaunchRelease, receiptPrivacyRelease]
+      .map(through => ({ through, pauseNames: [] })),
   ]) {
     const mail = config.through < mailCapacityRelease ? ['notification-dispatch'] : [];
-    const options = { upgraded: true, ...config, pauseNames: [...new Set([...config.pauseNames, ...mail, 'delete-account'])] };
+    const deletion = config.through < boundReceiptRelease ? ['delete-account'] : [];
+    const launch = allLaunchWorkers.filter(name => name !== 'connect-billing' || config.through >= connectBillingRelease);
+    const options = { upgraded: true, ...config,
+      pauseNames: [...new Set([...config.pauseNames, ...mail, ...deletion, ...launch])] };
+    for (const open of ['notification-email-feedback', 'connect-billing-webhook']) assert.ok(!options.pauseNames.includes(open));
     const cutover = ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'pause-cutover',
       'verify-pause', 420000, 'verify-pause'];
     const attempt = harness(options);
@@ -1631,10 +1830,10 @@ test('permission, property, email and deletion upgrades drain old workers once a
     assert.equal(changedWorker.clean(), true);
   }
   const resumed = harness({ upgraded: true, published: false, through: coordinationRelease,
-    pauseNames: [...legacyFunctions, 'connect-balance'] });
+    pauseNames: [...legacyFunctions, 'connect-balance', ...addedLaunchWorkers] });
   assert.equal(await resumed.run(), true);
   assert.equal(resumed.order.filter(step => step === 420000).length, 1);
-  const current = harness({ upgraded: true, through: boundReceiptRelease });
+  const current = harness({ upgraded: true, through: optionalEmailRelease });
   assert.equal(await current.run(), true);
   assert.equal(current.order.includes(420000), false);
 });
@@ -1800,6 +1999,19 @@ test('failures and unclear remote state stop before the next deployment step', a
   for (const fail of ['missing-plaid-pilot-guard', 'missing-plaid-pilot-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the production Plaid connection limits and private receipts/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  const changedDuringDeploy = harness({ upgraded: true, fail: 'hold-changed' });
+  await assert.rejects(changedDuringDeploy.run(), /verified revision could not be recorded/);
+  assert.equal(changedDuringDeploy.order.at(-1), 'verify-release');
+  for (const fail of ['missing-launch-hold', 'open-registration']) {
+    const interrupted = harness({ fail });
+    await assert.rejects(interrupted.run(), /Could not confirm the launch holds/);
+    assert.ok(!interrupted.order.includes('confirm-revision'));
+  }
+  for (const fail of ['missing-distribution-guard', 'missing-distribution-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the distribution check/);
     assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   for (const fail of ['missing-registration-guard', 'missing-registration-result']) {
@@ -1978,7 +2190,14 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= boundReceiptRelease ? boundReceiptRelease
+        const expected = step >= distributionRelease ? distributionRelease
+          : step >= recipientRelease ? recipientRelease
+          : step >= optionalEmailRelease ? optionalEmailRelease
+          : step >= receiptPrivacyRelease ? receiptPrivacyRelease
+          : step >= familyLaunchRelease ? familyLaunchRelease
+          : step >= expiryRelease ? expiryRelease
+          : step >= eligibilityRelease ? eligibilityRelease
+          : step >= boundReceiptRelease ? boundReceiptRelease
           : step >= waitingAlertRelease ? waitingAlertRelease
           : step >= mailHandoffRelease ? mailHandoffRelease
           : step >= mailChoiceRelease ? mailChoiceRelease
@@ -2115,7 +2334,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         if (step === '20261224040000') {
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, deletion_recovery_guard: false, capture_guard: true,
-            registration_budget_guard: false, receipt_budget_guard: false, connect_balance_guard: true, notification_email_guard: true, access_notice_guard: true, family_role_guard: true, family_visibility_guard: true, deletion_receipt_guard: true, connect_billing_guard: true, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
+            distribution_guard: false, registration_budget_guard: false, receipt_budget_guard: false, connect_balance_guard: true, notification_email_guard: true, access_notice_guard: true, family_role_guard: true, family_visibility_guard: true, deletion_receipt_guard: true, connect_billing_guard: true, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
             csv_guard: false, manual_account_rule_guard: false, property_estimate_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, simplefin_posting_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false, plaid_pilot_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false, plaid_balance_cost_guard: false, transaction_move_check_guard: false, service_consent_guard: false, subscription_rate_review_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_return_check_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
@@ -2135,7 +2354,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, deletion_recovery_guard: false, capture_guard: true,
-            registration_budget_guard: false, receipt_budget_guard: false, connect_balance_guard: true, notification_email_guard: true, access_notice_guard: true, family_role_guard: true, family_visibility_guard: true, deletion_receipt_guard: true, connect_billing_guard: true, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
+            distribution_guard: false, registration_budget_guard: false, receipt_budget_guard: false, connect_balance_guard: true, notification_email_guard: true, access_notice_guard: true, family_role_guard: true, family_visibility_guard: true, deletion_receipt_guard: true, connect_billing_guard: true, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
             csv_guard: false, manual_account_rule_guard: false, property_estimate_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, simplefin_posting_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false, plaid_pilot_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false, plaid_balance_cost_guard: false, transaction_move_check_guard: false, service_consent_guard: false, subscription_rate_review_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_return_check_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
@@ -2154,7 +2373,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, deletion_recovery_guard: false, capture_guard: true,
-            registration_budget_guard: false, receipt_budget_guard: false, connect_balance_guard: true, notification_email_guard: true, access_notice_guard: true, family_role_guard: true, family_visibility_guard: true, deletion_receipt_guard: true, connect_billing_guard: true, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
+            distribution_guard: false, registration_budget_guard: false, receipt_budget_guard: false, connect_balance_guard: true, notification_email_guard: true, access_notice_guard: true, family_role_guard: true, family_visibility_guard: true, deletion_receipt_guard: true, connect_billing_guard: true, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
             csv_guard: false, manual_account_rule_guard: false, property_estimate_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, simplefin_posting_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false, plaid_pilot_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false, plaid_balance_cost_guard: false, transaction_move_check_guard: false, service_consent_guard: false, subscription_rate_review_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_return_check_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
@@ -2262,6 +2481,14 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [mailChoiceRelease, mailHandoffMigration, mailCapacityRelease],
           [mailHandoffRelease, waitingAlertMigration, mailChoiceRelease],
           [waitingAlertRelease, boundReceiptMigration, mailHandoffRelease],
+          [boundReceiptRelease, eligibilityMigration, waitingAlertRelease],
+          [eligibilityRelease, expiryMigration, boundReceiptRelease],
+          [expiryRelease, familyLaunchMigration, eligibilityRelease],
+          [familyLaunchRelease, receiptPrivacyMigration, expiryRelease],
+          [receiptPrivacyRelease, optionalEmailMigration, familyLaunchRelease],
+          [optionalEmailRelease, recipientMigration, receiptPrivacyRelease],
+          [recipientRelease, distributionMigration, optionalEmailRelease],
+          [distributionRelease, mailChangesMigration, recipientRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -2270,6 +2497,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           const [previous] = await rows(db, releasedSchemaSql);
           assert.equal(previous.contract, step + '@' + revision);
+          assert.equal(previous.distribution_guard, step >= distributionRelease);
           assert.equal(previous.registration_budget_guard, step >= registrationRelease);
           assert.equal(previous.receipt_budget_guard, step >= receiptBudgetRelease);
           assert.equal(previous.balance_coverage_guard, true);
@@ -2477,7 +2705,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, deletion_recovery_guard: false, capture_guard: true,
-            registration_budget_guard: false, receipt_budget_guard: false, connect_balance_guard: true, notification_email_guard: true, access_notice_guard: true, family_role_guard: true, family_visibility_guard: true, deletion_receipt_guard: true, connect_billing_guard: true, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
+            distribution_guard: false, registration_budget_guard: false, receipt_budget_guard: false, connect_balance_guard: true, notification_email_guard: true, access_notice_guard: true, family_role_guard: true, family_visibility_guard: true, deletion_receipt_guard: true, connect_billing_guard: true, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
             csv_guard: false, manual_account_rule_guard: false, property_estimate_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, simplefin_posting_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false, plaid_pilot_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false, plaid_balance_cost_guard: false, transaction_move_check_guard: false, service_consent_guard: false, subscription_rate_review_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_return_check_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
@@ -2568,6 +2796,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     try { assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: release }]); }
     finally { await db.exec('reset role'); }
     const expectedSchema = {
+      distribution_guard: true,
       registration_budget_guard: true,
       receipt_budget_guard: true,
       connect_balance_guard: true,
@@ -2692,6 +2921,15 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     }
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${familyVisibilityRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${familyLaunchRelease}'`,
+      'grant execute on function public.accept_family_invitation(text) to authenticated',
+      'grant execute on function public.accept_reviewed_family_invitation(text,text) to service_role',
+      'grant execute on function public.create_family_invitation(text,text) to public',
+      'revoke execute on function public.revoke_family_invitation(uuid) from authenticated',
+      'alter table public.family_invitations disable trigger hold_family_invitation',
+      'alter table public.accounts disable trigger hold_family_sharing',
+      'alter table public.household_members disable trigger hold_family_join',
+      'alter function mintea_family_launch.hold_new_access() security invoker',
       'grant execute on function public.family_visibility_audience(uuid,uuid) to anon',
       'grant execute on function public.family_visibility_audience(uuid,uuid) to service_role',
       'grant execute on function public.apply_family_account_visibility(uuid,text,jsonb) to anon',
@@ -2950,11 +3188,15 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       'grant execute on function public.unsubscribe_notification_email(text) to authenticated',
       'grant execute on function public.notification_dispatch_status(uuid,uuid,integer,integer,text) to service_role',
       'grant execute on function public.begin_weekly_review_email_handoff(uuid,uuid,integer,integer,text) to service_role',
-      'revoke execute on function public.begin_notification_email_handoff(uuid,uuid,uuid,integer,integer,text,text,text) from service_role',
+      `delete from supabase_migrations.schema_migrations where version = '${mailChangesRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${recipientRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${optionalEmailRelease}'`,
+      'grant execute on function mintea_mail.begin_notification_email_handoff(uuid,uuid,uuid,integer,integer,text,text,text) to service_role',
+      'revoke execute on function public.begin_notification_email_handoff(uuid,uuid,uuid,integer,integer,text,text,text,uuid) from service_role',
       "create function public.unsubscribe_notification_email(uuid) returns boolean language sql as 'select true'",
       `create or replace function public.begin_notification_email_handoff(
         p_delivery_id uuid,p_recipient_user_id uuid,p_household_id uuid,p_version integer,p_attempt integer,
-        p_email text,p_token_digest text,p_payload_digest text
+        p_email text,p_token_digest text,p_payload_digest text,p_sender_review_id uuid
       ) returns text language plpgsql security definer set search_path = '' as $$ begin return 'ready'; end; $$`,
     ]) {
       await db.exec('begin');
@@ -3010,6 +3252,9 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${receiptBudgetRelease}'`,
       `update mintea_deploy.backend set contract = '${registrationRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${receiptPrivacyRelease}'`,
+      'alter table storage.objects disable trigger receipt_privacy_before_object_write',
+      'alter table public.transaction_receipts disable trigger receipt_privacy_before_activation',
       'alter table public.transaction_receipts disable trigger receipt_budget_charge_reservation',
       'alter table public.transaction_receipts disable trigger receipt_budget_keep_reservation_size',
       'alter table mintea_receipt_budget.policy disable trigger receipt_budget_keep_lifetime_usage',
@@ -4465,6 +4710,32 @@ $$;
         await db.exec('rollback');
       }
     }
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '${distributionRelease}'`,
+      'drop function public.mintea_distribution_version()',
+      'alter function public.mintea_distribution_version() security invoker',
+      'alter function public.mintea_distribution_version() reset row_security',
+      'alter function public.mintea_distribution_version() set search_path = public',
+      'alter function public.mintea_distribution_version() immutable',
+      'alter function public.mintea_distribution_version() volatile',
+      'grant execute on function public.mintea_distribution_version() to public',
+      'grant execute on function public.mintea_distribution_version() to service_role',
+      'grant execute on function public.mintea_distribution_version() to authenticated',
+      'grant execute on function public.mintea_distribution_version() to anon with grant option',
+      'revoke execute on function public.mintea_distribution_version() from anon',
+      `create function public.mintea_distribution_version(text) returns text language sql as $$select $1$$`,
+      `create or replace function public.mintea_distribution_version() returns text language sql stable security definer
+        set search_path = '' set row_security = off as $$select public.mintea_release_version()$$`,
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.equal((await rows(db, releasedSchemaSql))[0].distribution_guard, false, drift);
+        assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
     const receiptFunctions = readFileSync(receiptUploadMigration, 'utf8').split('do $release$')[0];
     for (const drift of [
       "delete from supabase_migrations.schema_migrations where version = '20261225165000'",
@@ -4493,12 +4764,6 @@ $$;
         await db.exec('rollback');
       }
     }
-    await db.exec(`
-      create schema storage;
-      create table storage.buckets (id text primary key, public boolean not null);
-      create table storage.objects (bucket_id text not null, name text not null);
-      insert into storage.buckets values ('transaction-receipts', false);
-    `);
     const [{ id: purchase }] = await rows(db, `
       insert into public.transactions (household_id, account_id, date, amount_cents, description)
       values ($1,$2,'2026-12-20',-100,'Synthetic receipt purchase') returning id
@@ -4512,6 +4777,10 @@ $$;
       await db.exec('set role service_role');
       try { return await action(); } finally { await db.exec('reset role'); }
     };
+    await assert.rejects(asService(reserveReceipt), { code: 'MTR02' });
+    await db.exec('update mintea_receipt_budget.policy set privacy_hold = false');
+    assert.deepEqual(await rows(db, launchHoldSql), [{ held: false }]);
+    assert.deepEqual(await rows(db, ledgerReadySql), []);
     const [{ receipt_id: receipt, phase }] = await asService(reserveReceipt);
     assert.equal(phase, 'reserved');
     await assert.rejects(asService(() => reserveReceipt('b'.repeat(64))), { code: '40001' });

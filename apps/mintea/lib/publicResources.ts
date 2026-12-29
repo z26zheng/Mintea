@@ -3,8 +3,15 @@ import { validatePublicSupportContact } from './publicSupportContact.js';
 // WebDestinationTitle imports this module at startup. Keep the mode beside
 // the contact in an entry script, even when Expo splits the landing route.
 export const publicSiteMode = process.env.EXPO_PUBLIC_MINTEA_SITE_MODE;
+export const publicWebSignInMode = process.env.EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN === 'false'
+  ? 'mintea-email-only-v1' : 'mintea-web-google-v1';
 
 export const landingSiteTitle = 'Mintea — Free budgeting and personal finance';
+
+export const privacyPolicyRevision = {
+  date: '2026-12-29',
+  displayDate: 'December 29, 2026',
+} as const;
 
 export const publicResources = {
   help: {
@@ -32,13 +39,23 @@ export const publicResources = {
 export type PublicResourceKind = keyof typeof publicResources;
 
 export const publicContactCopy = {
-  help: { heading: 'Account support', description: 'Email for help with sign-in or other account questions.' },
-  privacy: { heading: 'Privacy contact', description: 'Email about Mintea’s privacy practices or your personal data. Mintea uses your address and message to respond.' },
+  help: {
+    heading: 'Account support',
+    description: 'Email for help with sign-in or other account questions. Tell us which step you reached and how to reply. If you have a case reference, include it.',
+  },
+  privacy: {
+    heading: 'Privacy contact',
+    description: 'Email to ask about privacy or request access, a correction, withdrawal of permission or deletion. Include a short description of the request. Mintea uses your address and message to respond.',
+  },
   terms: { heading: 'Connect support', description: 'Email Mintea with questions about Connect or help finding the provider on your receipt.' },
-  'delete-account': { heading: 'Request account deletion by email', description: 'If you can’t sign in or finish the review, email this address to request deletion of your Mintea account.' },
+  'delete-account': {
+    heading: 'Request account deletion by email',
+    description: 'If you can’t sign in or finish the review, email this address to request deletion of your Mintea account. Tell us whether you’re locked out or blocked at a step in the review.',
+  },
 } satisfies Record<PublicResourceKind, { heading: string; description: string }>;
 
 export const publicContactSafety = 'Keep passwords, verification codes and financial details out of email.';
+export const publicContactVerification = 'If you’re writing from an address other than your Mintea sign-in address, mention that in your message. Before sharing or changing private records, Mintea may need to verify your identity. Wait for instructions before sending any documents. Never send sign-in or reset links.';
 
 export function getPublicSupportContact(contact: Parameters<typeof validatePublicSupportContact>[0] = {
   publisherName: process.env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME,
@@ -48,7 +65,7 @@ export function getPublicSupportContact(contact: Parameters<typeof validatePubli
 }
 
 export const publicIssueTracker = 'https://github.com/z26zheng/Mintea/issues';
-export const publicIssueScope = 'Use the public GitHub tracker for general app issues. Use Mintea’s sign-in and account deletion flows for account-specific steps.';
+export const publicIssueScope = 'Use the public GitHub tracker for general app issues. For private account or privacy requests, use the contacts on Help, Privacy or Delete account.';
 
 export const connectTermsPrices = [
   { label: 'Monthly', price: '$4.99', period: 'per month' },
@@ -84,7 +101,7 @@ export const connectTermsSections = [
   {
     title: 'What stays free',
     paragraphs: [
-      'Manual accounts, statement imports, budgets, reports, household sharing and data exports are free. When signups are open, you can create an account without a payment card.',
+      'Manual accounts, statement imports, budgets, reports, existing Family access and data exports are free. New accounts and Family invitations are paused.',
     ],
   },
 ];
@@ -102,10 +119,11 @@ export const deletionSections = [
   {
     title: 'What Mintea removes',
     paragraphs: [
-      'For a solo household, deletion removes your sign-in and household records. If others remain, Mintea removes your sign-in, private accounts and personal records. It disconnects your bank connections and removes receipt files you attached. Your Family keeps its shared history and other members’ records.',
+      'For a solo household, deletion removes your sign-in and household records from Mintea’s active systems. If others remain, Mintea removes your sign-in, private accounts and personal records from those systems. Your Family keeps its shared history and other members’ records.',
+      'Mintea disconnects your Plaid connections and removes receipt files you attached. Deletion also covers manual accounts you previously removed, even after the 30-day restore window ends. The review total can include removed or merged accounts that no longer appear in Accounts.',
       'The review shows any ownership, credit test cleanup or pending test transfer steps you need to resolve first. Deletion removes any saved SimpleFIN credential from Mintea. Revoke SimpleFIN authorization separately in SimpleFIN.',
       'If your household joins a bank connection pilot, limited records of connection attempts and removals remain after deletion to track provider charges. If a bank sign-in was interrupted, Mintea may need to verify that access has ended before deletion can finish. Check Bank connections or contact support for help.',
-      'Information may remain in service logs, backups or records held by providers after Mintea removes it from your active account. Copies already downloaded or shared outside Mintea may remain. For retention questions, see the privacy policy.',
+      'A Family invitation can still contain your email address after deletion. Information may remain in service logs, backups or records held by providers after Mintea removes it from your active account. Copies already downloaded or shared outside Mintea may remain. For retention questions, see the privacy policy.',
     ],
   },
   {
@@ -113,6 +131,7 @@ export const deletionSections = [
     paragraphs: [
       'If you use a Mintea password, choose Forgot your password? on the sign-in screen. If you used Google or Apple, choose Continue with Google or Sign in with Apple when available, then select the same account you used before.',
       'If Continue with Google is unavailable, choose Previously used Google? on the web or Used Google on the web? in the iOS or Android app. Enter the verified email address you used with Google and choose Send reset link. Open the newest link in the browser or on the device that requested it to set a Mintea password for your existing account.',
+      'If Sign in with Apple is unavailable, choose Forgot your password? and enter the exact email on your Mintea account. For Hide My Email, open Sign in with Apple in your Apple Account settings and use the relay address for Mintea. Open the newest link in the browser or Mintea app where you requested it. If forwarding fails, you can request deletion by email without signing in.',
       'If you enabled two-factor sign-in, use an enrolled authenticator.',
       'If you confirmed deletion and lost the reply, open Check a recent deletion in the app or website within seven days. Use the same tab or device before signing in again. A new sign-in can remove the saved receipt. If you can still sign in, reopen the review or choose Check account deletion status when it appears.',
     ],

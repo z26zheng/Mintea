@@ -19,7 +19,8 @@ export function PushNotificationSettings({ disabled }: { disabled: boolean }) {
           Phone notifications
         </Text>
         <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-          {unsupported ? 'Phone notifications aren’t available in this build. You can still check Alerts in Mintea.'
+          {push.held ? 'Phone notifications are paused. You can still check Alerts in Mintea.'
+            : unsupported ? 'Phone notifications aren’t available in this build. You can still check Alerts in Mintea.'
             : 'Phone reminders follow the In app switches in Alerts for connections, budgets, family membership, and weekly review.'}
         </Text>
         {push.message ? <ErrorNotice message={push.message} /> : null}

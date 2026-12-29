@@ -2792,6 +2792,7 @@ test('removing a recorded transfer requires a clean draft and reviews both accou
   assert.ok(get('Text', ({ children }) => Array.isArray(children) && children.join('') === 'From Checking'));
   assert.ok(get('Text', ({ children }) => Array.isArray(children) && children.join('') === 'To Card'));
   assert.ok(get('Text', ({ children }) => /everyone who can see either account/.test(String(children))));
+  assert.ok(get('Text', ({ children }) => /can’t undo this removal.*keeps a record of both entries/.test(String(children))));
   assert.ok(get('Text', ({ children }) => /statement matched to this payment/.test(String(children))));
   assert.equal(get('Button', 'Remove transaction'), undefined);
   const confirm = get('Button', (props) => props.label === 'Remove transfer' && 'loading' in props);
@@ -3908,6 +3909,7 @@ test('shared removals state who loses the entry, what happens to related rows an
     const get = reviewRemoval(screen);
     const explanation = get('Text', (props) => String(props.children).includes('everyone who can see this account'));
     assert.ok(explanation);
+    assert.match(String(explanation.children), /Transaction details can remain stored in Mintea after removal/);
     if (preview.splitParts) assert.match(String(explanation.children), /3 split parts/);
     if (preview.linked) assert.match(String(explanation.children), /stay in the ledger and become unlinked/);
     assert.ok(get('Text', (props) => props.children === 'You can’t undo this removal.'));
@@ -3916,6 +3918,7 @@ test('shared removals state who loses the entry, what happens to related rows an
     assert.deepEqual(screen.removals, []);
   }
   const eligible = reviewRemoval(transactionScreen({ canUndoRemoval: true }));
+  assert.ok(eligible('Text', (props) => String(props.children).includes('Transaction details can remain stored in Mintea')));
   assert.ok(eligible('Text', (props) => String(props.children).includes('most recent removal for up to 10 minutes')));
   assert.equal(eligible('Text', (props) => /everyone who can see|can’t undo/.test(String(props.children))), undefined);
 });

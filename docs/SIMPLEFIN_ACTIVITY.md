@@ -1,8 +1,11 @@
 # Pause SimpleFIN activity
 
 The database activity switch starts closed after migration
-`20261227054000`. The Edge rollout settings still select approved readers.
-Enable activity only after confirming the intended Edge scope and release.
+`20261227054000`. During the market review the release also holds Bridge
+setup and previews at the Edge worker, including when an older rollout
+setting enables them. Keep the database switch closed to pause saves from
+previously issued reviews. Readers can still import a statement file and
+check or forget a saved connection.
 
 Run these commands in the intended database as its operator. To check the
 current setting, select the single private control row.
@@ -26,7 +29,8 @@ If an in-flight setup already consumed a one-time provider token, the existing
 lease can still save that grant so the owner can manage it. Revoke access
 separately through SimpleFIN when removing the link.
 
-After checking approval and configuration, resume with this command.
+Once a future release has separate approval for the provider, market and
+Edge scope, an operator can resume the database activity with this command.
 
 ```sql
 select mintea_bridge.set_activity_enabled(true);

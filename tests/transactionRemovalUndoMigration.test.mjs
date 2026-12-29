@@ -54,7 +54,7 @@ test('Undo restores the same private manual entry, its visibility and tags exact
   assert.deepEqual(await entryState(db, entry), before);
   assert.deepEqual(await rows(db, 'select tag_id as id from transaction_tags where transaction_id=$1', [entry.id]), [tag]);
   assert.equal((await remove(db, entry, accountRevision, request))[0].status, 'restored');
-}));
+}, { launchHold: true }));
 
 test('undoing a removal leaves a move prepared before that removal retired', () => scenario(async (db) => {
   const entry = await capture(db);
@@ -89,15 +89,16 @@ test('undoing a removal leaves a move prepared before that removal retired', () 
   assert.notEqual(requestId, interrupted);
   assert.equal(await move(revised, requestId), entry.id);
   assert.equal((await entryState(db, restored)).account_id, destination);
-}));
+}, { launchHold: true }));
 
-test('Undo excludes Family, provider, split, transferred and receipt-bearing entries and legacy tombstones', () => scenario(async (db) => {
+test('Undo excludes Family, provider, split, transferred and receipt-bearing entries and legacy tombstones', () => scenario(async (db, upgrade) => {
   const shared = await capture(db, cash);
   const transfer = await capture(db, card, cash);
   await asUser(db, owner, () => rows(db, 'select unlink_transfer_pair($1)', [transfer.id]));
   const receiptEntry = await capture(db);
   await rows(db, `insert into transaction_receipts(transaction_id,household_id,owner_user_id,content_type,size_bytes,state)
     values($1,$2,$3,'image/jpeg',25,'uploading')`, [receiptEntry.id, home, owner]);
+  await upgrade();
   let split = await capture(db);
   await asUser(db, owner, () => rows(db, 'select save_transaction_split_edit($1,$2,$3,$4)',
     [split.id, split.revision, '[]', '[{"amount_cents":-700},{"amount_cents":-1400}]']));
@@ -114,7 +115,7 @@ test('Undo excludes Family, provider, split, transferred and receipt-bearing ent
   }
   assert.equal((await rows(db, 'select count(*)::int as count from manual_transaction_removal_undos'))[0].count, 0);
   assert.deepEqual(await recent(db), []);
-}));
+}, { deferFrom: '20261228085700_hold_new_receipt_attachments.sql', launchHold: true }));
 
 test('Activity can review only the owner’s latest eligible removal and then restore the same receipt', () => scenario(async (db) => {
   const first = await capture(db);
@@ -153,9 +154,9 @@ test('Activity can review only the owner’s latest eligible removal and then re
   await undo(db, latest, requestId);
   assert.deepEqual(await recent(db), []);
   assert.ok((await entryState(db, first)).deleted_at);
-}));
+}, { launchHold: true }));
 
-test('Undo stops if the account, tombstone or eligibility changes, and keeps one expiring receipt per owner', () => scenario(async (db) => {
+test('Undo stops if the account, tombstone or eligibility changes, and keeps one expiring receipt per owner', () => scenario(async (db, upgrade) => {
   const first = await capture(db);
   const second = await capture(db);
   const third = await capture(db);
@@ -172,6 +173,7 @@ test('Undo stops if the account, tombstone or eligibility changes, and keeps one
   const thirdRequest = randomUUID();
   await remove(db, third, accountRevision, thirdRequest);
   await rows(db, "update accounts set visibility='family' where id=$1", [card]);
+  await upgrade();
   assert.deepEqual(await recent(db), []);
   await assert.rejects(undo(db, third, thirdRequest), { code: '40001' });
   const fourthAccount = await rows(db, "update accounts set visibility='private' where id=$1 returning updated_at", [card]);
@@ -189,7 +191,7 @@ test('Undo stops if the account, tombstone or eligibility changes, and keeps one
   assert.deepEqual(await recent(db), []);
   await assert.rejects(undo(db, fourth, fourthRequest), { code: '40001' });
   assert.ok((await entryState(db, fourth)).deleted_at);
-}));
+}, { deferFrom: '20261228085600_hold_new_family_access.sql', launchHold: true }));
 
 test('active membership and MFA protect the undo receipt', () => scenario(async (db) => {
   const entry = await capture(db);
@@ -208,4 +210,4 @@ test('active membership and MFA protect the undo receipt', () => scenario(async 
   assert.deepEqual(await recent(db), []);
   await assert.rejects(undo(db, entry, requestId), { code: '40001' });
   assert.ok((await entryState(db, entry)).deleted_at);
-}));
+}, { launchHold: true }));

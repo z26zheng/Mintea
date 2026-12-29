@@ -6,6 +6,8 @@ import { extname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import vercel from '../vercel.json' with { type: 'json' };
 import { authActionFile, authActionHtml } from './auth-email-action.mjs';
+import { emailWithdrawalPageFile } from '../supabase/functions/_shared/withdrawalPaths.mjs';
+import { optionalEmailWithdrawalHtml } from './optional-email-withdrawal-page.mjs';
 import { checkDemoWebFiles } from './check-client-export.mjs';
 
 const host = '127.0.0.1';
@@ -78,6 +80,8 @@ export async function serveWebDemo(directory) {
     const html = readFileSync(join(root, file), 'utf8');
     if (file === authActionFile) {
       if (html !== authActionHtml({ preview: true })) throw new Error('The demo must serve an inert confirmation page.');
+    } else if (file === emailWithdrawalPageFile) {
+      if (html !== optionalEmailWithdrawalHtml()) throw new Error('The demo must serve an inert email withdrawal page.');
     } else if (!html.includes(demoMarker)) {
       throw new Error('Use an extracted web-dist demo or run sh scripts/build-web-demo.sh first.');
     }

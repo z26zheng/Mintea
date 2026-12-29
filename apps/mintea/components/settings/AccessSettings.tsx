@@ -6,6 +6,7 @@ import { SignInEmailSettings } from './SignInEmailSettings';
 import type { SetSignInEmailDraft, SignInEmailDraft } from './settingsDrafts';
 import { PasswordSettings } from './PasswordSettings';
 import { OtherSessionsSettings } from './OtherSessionsSettings';
+import { DeclarationSettings } from './DeclarationSettings';
 import { SessionSettings } from './SessionSettings';
 import { SettingsDisclosure, SettingsHeading, SettingsLinks, type SettingsPanelProps } from './SettingsLinks';
 import { DeviceLockSettings } from './DeviceLockSettings';
@@ -44,6 +45,7 @@ export function AccessSettings({ topic, onTopic, targetRef, revealSession, hasDr
       <PushNotificationSettings disabled={busy} />
       <View className="gap-2">
         <SettingsHeading>Account data</SettingsHeading>
+        <DeclarationSettings topic={topic} onTopic={onTopic} targetRef={targetRef} disabled={busy} />
         <SettingsLinks items={exitLinks} disabled={busy} />
       </View>
     </View>

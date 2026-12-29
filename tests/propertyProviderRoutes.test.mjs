@@ -26,14 +26,18 @@ const properties = origins.map((word, index) => ({
   rentcast_consent_at: '2026-07-01T00:00:00Z',
 }));
 
-function valuationRoute({ revoked = [], pending = [], rateLimited = false, budget = 'granted', settings = providerEnv } = {}) {
+function valuationRoute({
+  revoked = [], pending = [], rateLimited = false, budget = 'granted', settings = providerEnv, useReleaseHold = false,
+} = {}) {
   const env = (name) => settings[name];
   const requested = [];
   const saved = [];
   const claims = [];
   const valuationErrors = [];
+  const tables = [];
   const admin = {
     from(table) {
+      tables.push(table);
       const filters = new Map();
       const lists = new Map();
       const chain = {
@@ -76,7 +80,7 @@ function valuationRoute({ revoked = [], pending = [], rateLimited = false, budge
     },
   };
   let route;
-  load('property-value/index.ts', {
+  const { propertyValueHandler } = load('property-value/index.ts', {
     '../_shared/http.ts': http,
     '../_shared/propertyProviderHttp.ts': propertyHttp,
     '../_shared/rentcast.ts': {
@@ -96,9 +100,53 @@ function valuationRoute({ revoked = [], pending = [], rateLimited = false, budge
       requireCallerSession: async () => ({ p_session_id: 'current-session', p_aal: 'aal2' }),
     },
   }, { Deno: { serve: (handler) => { route = handler; } } });
+  if (!useReleaseHold) route = propertyValueHandler(true);
   const run = (body = {}) => route(new Request('https://mintea.example.test/property-value', { method: 'POST', body: JSON.stringify(body) }));
-  return { run, requested, claims, saved, valuationErrors };
+  return { run, requested, claims, saved, valuationErrors, tables };
 }
+
+test('released workers reject legacy searches, estimates, batches and monthly opt-ins before provider work', async () => {
+  const valuation = valuationRoute({ useReleaseHold: true });
+  for (const body of [
+    {},
+    { address: '12 Fictional Street' },
+    { address: '12 Fictional Street, Austin, TX, 78701', providerConsent: true, bedrooms: 3 },
+    { accountId: properties[0].account_id, monthly: true },
+    { accountId: properties[0].account_id, expectedRevision: properties[0].updated_at, providerConsent: true, monthly: true },
+    { action: 'allow-monthly-estimates', accountId: properties[0].account_id, version: 'rentcast-monthly-us-fixture',
+      expectedRevision: properties[0].updated_at, requestId: 'a0000000-0000-4000-8000-000000000009' },
+  ]) {
+    const response = await valuation.run(body);
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+    assert.deepEqual(await response.json(), { code: 'paused', error: 'Property estimates are paused. Enter the property value manually.' });
+  }
+  assert.deepEqual(valuation.tables, []);
+  assert.deepEqual(valuation.claims, []);
+  assert.deepEqual(valuation.requested, []);
+  assert.deepEqual(valuation.saved, []);
+
+  let addressRoute;
+  const lookups = [];
+  const { addressSearchHandler } = load('address-search/index.ts', {
+    '../_shared/http.ts': http, '../_shared/propertyProviderHttp.ts': propertyHttp,
+    '../_shared/supabase.ts': { requireCaller: async () => {} },
+    '../_shared/geocode.ts': { searchAddresses: async query => { lookups.push(query); return []; } },
+  }, { Deno: { serve: (handler) => { addressRoute = handler; } } });
+  const request = (body) => new Request('https://mintea.example.test/address-search', { method: 'POST', body: JSON.stringify(body) });
+  for (const body of [{ query: '12 Fictional' }, { query: '12 Fictional Street', providerConsent: true }]) {
+    const response = await addressRoute(request(body));
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+    assert.doesNotMatch(await response.text(), /Fictional/);
+  }
+  assert.deepEqual(lookups, []);
+  const syntheticAddressRoute = addressSearchHandler(true);
+  assert.equal((await syntheticAddressRoute(request({ query: '12 Fictional Street' }))).status, 400);
+  assert.deepEqual(lookups, []);
+  assert.equal((await syntheticAddressRoute(request({ query: ' 12 Fictional Street ', providerConsent: true }))).status, 200);
+  assert.deepEqual(lookups, ['12 Fictional Street']);
+});
 
 test('bulk property refresh rechecks consent in every claim and defers work beyond the batch', async () => {
   const fixture = valuationRoute({ revoked: [properties[0].account_id] });

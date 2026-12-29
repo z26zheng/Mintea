@@ -41,18 +41,32 @@ function bankAction(file, component, platform = 'web', support = {}) {
   let retryConfirmation = async () => null;
   let checkAvailability;
   let verifiedAvailability = false;
-  const makeExchangeStore = () => ({
-    read: () => exchangeReview,
-    isEnrollmentPaused: () => enrollmentPaused,
-    getRevision: () => 0,
-    observe: (_, status) => {
-      if (status !== 'none') exchangeReview = { phase: status === 'pending' ? 'pending' : 'unconfirmed' };
-      return exchangeReview;
-    },
-    acknowledge: (review, status) => {
-      if (review === exchangeReview) exchangeReview = status === 'none' ? null : { ...review, differentBank: status };
-    },
-  });
+  const makeExchangeStore = () => {
+    let unavailableReview = null;
+    let latestAvailabilityCheck;
+    return {
+      read: () => exchangeReview,
+      readUnavailableReview: () => unavailableReview?.review === exchangeReview ? unavailableReview : null,
+      beginReviewAvailabilityCheck(review) {
+        if (!review || review !== exchangeReview) return;
+        unavailableReview = null;
+        const check = { review };
+        latestAvailabilityCheck = check;
+        return (availability) => {
+          if (latestAvailabilityCheck === check && review === exchangeReview && availability === 'unavailable') unavailableReview = check;
+        };
+      },
+      isEnrollmentPaused: () => enrollmentPaused,
+      getRevision: () => 0,
+      observe: (_, status) => {
+        if (status !== 'none') exchangeReview = { phase: status === 'pending' ? 'pending' : 'unconfirmed' };
+        return exchangeReview;
+      },
+      acknowledge: (review, status) => {
+        if (review === exchangeReview) exchangeReview = status === 'none' ? null : { ...review, differentBank: status };
+      },
+    };
+  };
   let exchangeStore = makeExchangeStore();
   const client = {};
   const node = (type, props) => ({ type, props });
@@ -122,7 +136,8 @@ function bankAction(file, component, platform = 'web', support = {}) {
     '../../lib/requestDeadline': deadlines,
     '../../lib/usePlaidConnect': { plaidExchangeReviewBusy: (review) => review?.phase === 'exchanging' || review?.phase === 'recovering',
       usePlaidConnect: () => ({ retryConfirmation }),
-      usePlaidExchangeReview: () => ({ review: exchangeReview, enrollmentPaused, checkStatus: statusReply, checkAvailability, store: exchangeStore }) },
+      usePlaidExchangeReview: () => ({ review: exchangeReview, enrollmentPaused, unavailableReview: exchangeStore.readUnavailableReview(),
+        checkStatus: statusReply, checkAvailability, store: exchangeStore }) },
     './SavedBankAuthorization': { SavedBankAuthorization: 'SavedBankAuthorization', bankConnectionSnapshot: JSON.stringify },
     '../../lib/routeModal': { useRouteModal: () => (...args) => routes.push(args) },
     '../../lib/choiceKeyboard': { moveInlineRadio },
@@ -181,6 +196,7 @@ function bankAction(file, component, platform = 'web', support = {}) {
   return { queryClient, reads, queries, requests, routes, signals,
     setAccountReply: (next) => { accountReply = next; }, operation: () => operation, setReply: (next) => { reply = next; },
     exchangeReview: () => exchangeReview,
+    unavailableReview: () => exchangeStore.readUnavailableReview(),
     setExchangeReview(value) { exchangeReview = value; },
     pauseEnrollment() { enrollmentPaused = true; },
     setStatusReply(value) { statusReply = value; },
@@ -507,14 +523,14 @@ test('a saving exchange also blocks statement import from Settings and stale pre
   bank.queryClient.clear();
 });
 
-test('Bank Settings keeps saved SimpleFIN management on native and identifies paid access on web', () => {
+test('Bank Settings keeps saved SimpleFIN management available while new setup is paused', () => {
   for (const platform of ['ios', 'android', 'web']) {
     const bank = bankAction('BankSettings', 'BankSettings', platform);
     bank.reads.set('profile', { isSuccess: true, data: { id: 'reader', household_id: 'household' } });
     bank.reads.set('plaid-items', { isSuccess: true, isFetchedAfterMount: true, data: [], refetch() {} });
     const props = { topic: 'connect', phoneDrafts: {} };
-    const label = platform === 'web' ? simplefinAccessLabel : 'Manage SimpleFIN connection';
-    const guidance = platform === 'web' ? /existing paid SimpleFIN Bridge subscription.*depends on your Mintea account/ : /availability for browser setup.*manage a saved connection/i;
+    const label = simplefinAccessLabel;
+    const guidance = /New SimpleFIN setup is paused.*review or forget saved access/;
     assert.equal(bank.find(props, 'Button', 'Import statements').disabled, false);
     const button = bank.find(props, 'Button', label);
     assert.match(button.accessibilityHint, guidance);
@@ -638,8 +654,8 @@ test('Bank connections offers the exact pending confirmation and retires its act
   assert.ok(bank.find(props, 'Text', /An unfinished setup may count toward a household connection limit/));
   bank.setExchangeReview(review);
   bank.pauseEnrollment();
-  assert.ok(bank.find(props, 'Text', /New live bank connections are paused.*retry this same connection/));
-  assert.equal(action('Retry this bank connection').disabled, false);
+  assert.ok(bank.find(props, 'Text', /New live bank connections are paused.*contact support/));
+  assert.equal(action('Retry this bank connection'), undefined);
   bank.queryClient.clear();
 });
 
@@ -671,13 +687,14 @@ test('a lost Link issuance still needs explicit review when the authorization re
   bank.queryClient.clear();
 });
 
-test('Bank Settings discovers pending evidence without a local operation and offers a reviewed different-bank launch', async () => {
+test('Bank Settings discovers pending evidence and offers a different-bank setup when available', async () => {
   const bank = bankAction('BankSettings', 'BankSettings');
   const topics = [];
   const props = { topic: 'connections', phoneDrafts: {}, onTopic: (topic) => topics.push(topic) };
   const action = (label) => bank.find(props, 'Button', label);
   let checks = 0;
   bank.setStatusReply(async () => { checks++; return 'pending'; });
+  bank.setCheckAvailability(async () => ({ availability: 'available', periodEndsAt: null }));
   bank.reads.set('profile', { isSuccess: true, data: { id: 'reader', household_id: 'household' } });
   bank.reads.set('plaid-items', { isSuccess: true, isFetchedAfterMount: true, data: [],
     refetch: async () => ({ isSuccess: true, data: [] }) });
@@ -695,7 +712,63 @@ test('Bank Settings discovers pending evidence without a local operation and off
   bank.queryClient.clear();
 });
 
-test('Bank Settings keeps imports behind review when enrollment paused after Link', async () => {
+test('pending bank status stays visible when new setup is unavailable or unverified', async () => {
+  for (const availability of ['unavailable', 'unknown', 'failed']) {
+    const bank = bankAction('BankSettings', 'BankSettings');
+    const props = { topic: 'connections', phoneDrafts: {} };
+    const action = (label) => bank.find(props, 'Button', label);
+    bank.setStatusReply(async () => 'pending');
+    bank.setCheckAvailability(async () => {
+      if (availability === 'failed') throw new Error('Availability check failed.');
+      return { availability, periodEndsAt: null };
+    });
+    bank.reads.set('profile', { isSuccess: true, data: { id: 'reader', household_id: 'household' } });
+    bank.reads.set('plaid-items', { isSuccess: true, isFetchedAfterMount: true, data: [],
+      refetch: async () => ({ isSuccess: true, data: [] }) });
+
+    action('Check bank connections').onPress();
+    await flush();
+    assert.equal(bank.exchangeReview().phase, 'pending');
+    assert.equal(bank.find(props, 'SavedBankAuthorization').check, null);
+    assert.equal(action('Continue to connect a different bank'), undefined);
+    assert.equal(action('Check bank connections').disabled, false);
+    assert.equal(action('Import statements').disabled, false);
+    assert.equal(bank.unavailableReview()?.review, availability === 'unavailable' ? bank.exchangeReview() : undefined);
+    if (availability === 'unavailable') {
+      assert.ok(bank.find(props, 'Text', /New live bank connections are paused.*before adding or importing the same account/));
+    }
+    bank.queryClient.clear();
+  }
+});
+
+test('a late unavailable reply cannot authorize the replacement bank review or login', async () => {
+  for (const replace of [(bank) => bank.setExchangeReview({ phase: 'pending' }), (bank) => bank.changeSession()]) {
+    const bank = bankAction('BankSettings', 'BankSettings');
+    const props = { topic: 'connections', phoneDrafts: {} };
+    const action = (label) => bank.find(props, 'Button', label);
+    bank.reads.set('profile', { isSuccess: true, data: { id: 'reader', household_id: 'household' } });
+    bank.reads.set('plaid-items', { isSuccess: true, isFetchedAfterMount: true, data: [],
+      refetch: async () => ({ isSuccess: true, data: [] }) });
+    bank.setStatusReply(async () => 'pending');
+    bank.setCheckAvailability(async () => ({ availability: 'unavailable', periodEndsAt: null }));
+    action('Check bank connections').onPress();
+    await flush();
+    assert.equal(bank.unavailableReview()?.review, bank.exchangeReview());
+
+    const waiting = Promise.withResolvers();
+    bank.setCheckAvailability(() => waiting.promise);
+    action('Check bank connections').onPress();
+    assert.equal(bank.unavailableReview(), null);
+    await flush();
+    replace(bank);
+    waiting.resolve({ availability: 'unavailable', periodEndsAt: null });
+    await flush();
+    assert.equal(bank.unavailableReview(), null);
+    bank.queryClient.clear();
+  }
+});
+
+test('Bank Settings keeps independent imports available while a paused Link remains reviewable', async () => {
   const bank = bankAction('BankSettings', 'BankSettings');
   const props = { topic: 'connections', phoneDrafts: {} };
   const action = (label) => bank.find(props, 'Button', label);
@@ -709,8 +782,12 @@ test('Bank Settings keeps imports behind review when enrollment paused after Lin
   bank.pauseEnrollment();
   staleImport.onPress();
   assert.deepEqual(bank.routes, []);
-  assert.equal(action('Import statements').disabled, true);
+  assert.equal(action('Import statements').disabled, false);
   assert.ok(bank.find(props, 'Text', 'Manual tracking and statement imports are free.'));
+  assert.ok(bank.find(props, 'Text', /Review the unfinished connection before importing a statement for the same account/));
+  action('Import statements').onPress();
+  assert.deepEqual(bank.routes.pop().slice(0, 1), ['/import']);
+  assert.equal(bank.exchangeReview(), review);
   assert.ok(bank.find(props, 'Text', /New live bank connections are paused.*may still count toward a household connection limit/));
   const availability = bank.find(props, 'BankAvailability');
   assert.equal(availability.scope, review);
@@ -719,13 +796,13 @@ test('Bank Settings keeps imports behind review when enrollment paused after Lin
   bank.setStatusReply(async () => 'pending');
   action('Check bank connections').onPress();
   await flush();
-  assert.ok(bank.find(props, 'SavedBankAuthorization').check);
+  assert.equal(bank.find(props, 'SavedBankAuthorization').check, null);
   assert.equal(action('Continue to connect a different bank'), undefined);
-  assert.equal(action('Import statements').disabled, true);
+  assert.equal(action('Import statements').disabled, false);
   bank.setStatusReply(async () => 'none');
   action('Check bank connections').onPress();
   await flush();
-  assert.equal(action('Import statements').disabled, true);
+  assert.equal(action('Import statements').disabled, false);
   action('I’ve reviewed the connections').onPress();
   const importer = action('Import statements');
   assert.equal(importer.disabled, false);
@@ -758,7 +835,7 @@ test('the owner of an unsupported bank can open import without sending a destina
   assert.equal(bank.find({ ...props, item: { ...unsupported, owner_user_id: 'another-member' } },
     'Button', 'Import statements'), undefined);
 
-  const signIn = { item: { ...item, status: 'login_required', error_code: 'ITEM_LOGIN_REQUIRED' }, verifiedStatus: true };
+  const signIn = { item: { ...item, plaid_environment: 'sandbox', status: 'login_required', error_code: 'ITEM_LOGIN_REQUIRED' }, verifiedStatus: true };
   assert.ok(bank.find(signIn, 'LinkAccountButton', 'Reconnect'));
   assert.equal(bank.find(signIn, 'LinkAccountButton', 'Reconnect').onImportStatement, undefined);
   assert.equal(bank.find(signIn, 'Button', 'Import statements'), undefined);
@@ -773,7 +850,7 @@ test('the owner of an unsupported bank can open import without sending a destina
   assert.equal(bank.find(balanceOnly, 'Button', 'Import statements'), undefined);
   assert.equal(bank.find(balanceOnly, 'LinkAccountButton', 'Reconnect'), undefined);
 
-  const setup = { ...props, item: { ...unsupported, error_code: 'INITIAL_SETUP_PENDING' } };
+  const setup = { ...props, item: { ...unsupported, plaid_environment: 'sandbox', error_code: 'INITIAL_SETUP_PENDING' } };
   assert.equal(bank.find(setup, 'ConnectionDetail').health.label, 'Account setup pending');
   assert.match(bank.find(setup, 'ConnectionDetail').health.detail, /Refresh banks/);
   assert.equal(bank.find(setup, 'LinkAccountButton', 'Reconnect'), undefined);
@@ -784,7 +861,7 @@ test('the owner of an unsupported bank can open import without sending a destina
 
 test('a verified reconnect in Bank Settings passes the opener to the unselected import action', () => {
   const bank = bankAction('BankSettings', 'Bank');
-  const signIn = { item: { ...item, status: 'login_required', error_code: 'ITEM_LOGIN_REQUIRED' }, verifiedStatus: true,
+  const signIn = { item: { ...item, plaid_environment: 'sandbox', status: 'login_required', error_code: 'ITEM_LOGIN_REQUIRED' }, verifiedStatus: true,
     onImport: (opener) => bank.routes.push(['/import', opener]) };
   const reconnect = (props) => bank.find(props, 'LinkAccountButton', 'Reconnect');
   const opener = {};
@@ -799,6 +876,23 @@ test('a verified reconnect in Bank Settings passes the opener to the unselected 
   reconnect(signIn);
   choose(opener);
   assert.equal(bank.routes.length, 1);
+  bank.queryClient.clear();
+});
+
+test('Bank settings holds live or unverified repair while keeping owner withdrawal and file import available', () => {
+  const bank = bankAction('BankSettings', 'Bank');
+  for (const plaid_environment of ['production', undefined]) {
+    const props = {
+      item: { ...item, plaid_environment, status: 'login_required', error_code: 'ITEM_LOGIN_REQUIRED' },
+      verifiedStatus: true, onImport: (opener) => bank.routes.push(['/import', opener]),
+    };
+    assert.match(bank.find(props, 'ConnectionDetail').health.detail, /Reconnecting live banks is paused/);
+    assert.equal(bank.find(props, 'LinkAccountButton', 'Reconnect'), undefined);
+    assert.ok(bank.find(props, 'Button', 'Disconnect'));
+    const opener = {};
+    bank.find(props, 'Button', 'Import statements').onPress({ currentTarget: opener });
+    assert.deepEqual(bank.routes.at(-1), ['/import', opener]);
+  }
   bank.queryClient.clear();
 });
 

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import {
-  checkHostedBackend, cronInventorySql, recoveryCatalogSql, storageInventorySql, writerCatalogSql, writerLockInventorySql,
+  checkHostedBackend, cronInventorySql, publishedLaunchSql, recoveryCatalogSql, storageInventorySql, writerCatalogSql, writerLockInventorySql,
 } from '../scripts/check-hosted-backend.mjs';
 import { deployBackend } from '../scripts/deploy-backend.mjs';
 import { canonicalVersions, checkMigrationHistory, historyCatalogSql, legacyBridgeCatalogSql, legacyFiles, pushMigrations } from '../scripts/release/migration-history.mjs';
@@ -210,7 +210,7 @@ test('preflight distinguishes missing backup access from a rejected credential a
 test('manual database checks cannot run deployment jobs or displace a pending main release', () => {
   const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
   assert.match(workflow, /workflow_dispatch:[\s\S]*backend_preflight:[\s\S]*type: boolean/);
-  assert.match(workflow, /group: ci-\$\{\{ inputs.backend_preflight && 'preflight-'/);
+  assert.match(workflow, /inputs.backend_preflight && format\('preflight-\{0\}', github.ref\) \|\| github.ref/);
   const check = workflow.split('  backend-preflight:\n')[1].split('  migrations:\n')[0];
   assert.match(check, /github\.event_name == 'workflow_dispatch' && inputs.backend_preflight/);
   assert.match(check, /github\.actor == github\.repository_owner && github\.triggering_actor == github\.repository_owner/);
@@ -221,7 +221,7 @@ test('manual database checks cannot run deployment jobs or displace a pending ma
   assert.doesNotMatch(check, /run: .*deploy-backend/);
   for (const job of ['deploy', 'deploy-functions']) {
     const section = workflow.split('\n  ' + job + ':\n')[1].split('    runs-on:')[0];
-    assert.match(section, /if: inputs.backend_preflight != true && github.ref == 'refs\/heads\/main'/);
+    assert.match(section, /if: inputs.backend_preflight != true && !inputs.staging_revision && github.ref == 'refs\/heads\/main'/);
   }
 });
 
@@ -242,10 +242,17 @@ test('only protected main backend jobs select the dedicated GitHub environment a
   }
 });
 
-test('only an owner dispatch on protected main can supply the recovery revision and permit web publication', () => {
+test('only an owner dispatch on protected main can supply either recovery decision and permit web publication', () => {
   const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
   const deployment = workflow.split('\n  deploy-functions:\n')[1];
+  assert.match(workflow, /backup_deferred_revision:\s+description: .*data loss.*without a verified backup\s+type: string\s+required: false/);
+  assert.match(deployment, /needs: \[build, migrations, mobile\]/);
+  assert.match(deployment, /MINTEA_BACKUP_DEFERRED_REVISION: >-\s+\$\{\{ github\.event_name == 'workflow_dispatch' && github\.ref_protected &&\s+github\.actor == github\.repository_owner && github\.triggering_actor == github\.repository_owner &&\s+inputs\.backup_deferred_revision \|\| '' \}\}/);
+  assert.doesNotMatch(workflow.split('\n  deploy-functions:\n')[0], /MINTEA_(?:BACKUP_DEFERRED|RECOVERY)_REVISION/);
   assert.match(deployment, /deployed: \$\{\{ steps\.rollout\.outputs\.deployed \}\}/);
+  for (const name of ['EXPO_PUBLIC_SUPABASE_URL', 'EXPO_PUBLIC_SUPABASE_ANON_KEY']) {
+    assert.ok(deployment.includes(name + ': ${{ secrets.' + name + ' }}'));
+  }
   assert.match(deployment, /id: rollout\s+env:\s+MINTEA_RECOVERY_REVISION: >-\s+\$\{\{ github\.event_name == 'workflow_dispatch' && github\.ref_protected &&\s+github\.actor == github\.repository_owner && github\.triggering_actor == github\.repository_owner &&\s+inputs\.recovery_revision \|\| '' \}\}/);
   assert.match(deployment, /if sh scripts\/check-current-main.sh --report-superseded-push; then\s+node scripts\/deploy-backend.mjs/);
   const web = workflow.split('\n  deploy:\n')[1].split('    runs-on:')[0];
@@ -257,13 +264,14 @@ const bridgeReady = {
   migration_permissions: true, archive_permissions: true,
 };
 
+const deployedEnv = { GITHUB_SHA: 'a'.repeat(40) };
 function inventoryFixture({ populated = true, catalog = recoveryCatalog, storage = emptyStorage, writer = writerCatalog,
-  locks = writerLocks, cron = visibleCron,
+  locks = writerLocks, cron = visibleCron, published, snapshot, env = deployedEnv,
   request = async () => new Response(null, { status: 403 }),
 } = {}) {
   const calls = [], output = [];
   const check = () => checkHostedBackend({
-    token, request, log: line => output.push(line),
+    token, request, env, log: line => output.push(line),
     run: args => {
       const sql = args.at(-1);
       calls.push(sql);
@@ -272,6 +280,12 @@ function inventoryFixture({ populated = true, catalog = recoveryCatalog, storage
         assert.ok(args.includes('--dry-run'));
         return '';
       }
+      if (published !== undefined) {
+        if (sql === historyCatalogSql) return JSON.stringify([standard]);
+        if (sql.includes('json_agg(version')) return JSON.stringify([{ versions: canonicalVersions }]);
+        if (sql.includes('postgres_17_or_later')) return JSON.stringify([{ ...state, upgraded: true, protected: true }]);
+        if (sql.includes('as published') && !sql.includes('as published_hold')) return JSON.stringify([{ published }]);
+      }
       if (sql === historyCatalogSql) return JSON.stringify([populated ? preview : { ...standard, ledger: false }]);
       if (sql === legacyBridgeCatalogSql) return JSON.stringify([bridgeReady]);
       if (sql.includes('json_agg(version')) return JSON.stringify([{ versions: mixed }]);
@@ -279,6 +293,7 @@ function inventoryFixture({ populated = true, catalog = recoveryCatalog, storage
       const results = new Map([
         [recoveryCatalogSql, catalog], [storageInventorySql, storage],
         [writerCatalogSql, writer], [writerLockInventorySql, locks], [cronInventorySql, cron],
+        [publishedLaunchSql(deployedEnv), snapshot],
       ]);
       if (results.has(sql)) {
         const flags = results.get(sql);
@@ -290,6 +305,33 @@ function inventoryFixture({ populated = true, catalog = recoveryCatalog, storage
   });
   return { check, calls, output };
 }
+
+test('hosted preflight rechecks the exact published revision and settings without releasing or editing anything', async () => {
+  const sql = publishedLaunchSql(deployedEnv);
+  assert.doesNotMatch(sql, /\b(insert|update|delete|create|drop|alter|grant|revoke|truncate)\b/i);
+  for (const published of [undefined, false]) {
+    const previous = inventoryFixture({ published });
+    await previous.check();
+    assert.ok(!previous.calls.includes(sql));
+    assert.match(previous.output.join(' '), /Launch settings are unverified/);
+  }
+  const current = inventoryFixture({ published: true, snapshot: JSON.stringify({ rows: [{ published_hold: true, details: 'private-fixture' }] }) });
+  await current.check();
+  assert.equal(current.calls.filter(entry => entry === sql).length, 1);
+  assert.match(current.output.join(' '), /revision and launch settings matched/);
+  assert.doesNotMatch(current.output.join(' '), /private-fixture/);
+  for (const snapshot of [
+    { published_hold: false }, { published_hold: 'true' }, {}, '[]', 'private-fixture',
+    new Error('private-fixture'), '[{"published_hold":true},{"published_hold":true}]',
+  ]) {
+    const unavailable = inventoryFixture({ published: true, snapshot });
+    await assert.rejects(unavailable.check(), /^Error: Could not verify the published backend revision and launch settings\.$/);
+    assert.doesNotMatch(unavailable.output.join(' '), /private-fixture|compatibility check passed/);
+  }
+  const invalid = inventoryFixture({ published: true, env: { GITHUB_SHA: 'private-fixture' } });
+  await assert.rejects(invalid.check(), /Could not verify the published backend revision/);
+  assert.ok(invalid.calls.every(entry => !entry.includes('private-fixture')));
+});
 
 test('writer preflight distinguishes visible evidence, a filtered negative and an absent local scheduler', async () => {
   for (const [cron, expected] of [
@@ -497,7 +539,13 @@ test('the initial Family rollout rechecks history and main before holding writes
           (failure === 'main moved after hold' && steps.includes('hold writes'))) throw new Error(staleMain);
     };
     await assert.rejects(deployBackend({
-      run, checkMain, env: { GITHUB_SHA: revision, MINTEA_RECOVERY_REVISION: revision },
+      run, checkMain, env: { GITHUB_SHA: revision, MINTEA_RECOVERY_REVISION: revision,
+        EXPO_PUBLIC_SUPABASE_URL: 'https://' + project.projectRef + '.supabase.co',
+        EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture' },
+      request: async url => {
+        assert.equal(url, 'https://' + project.projectRef + '.supabase.co/auth/v1/settings');
+        return Response.json({ disable_signup: true, mailer_autoconfirm: false, external: { email: true, anonymous_users: false } });
+      },
       check: async () => { steps.push('verify pause'); return true; },
       wait: async (ms) => { steps.push(ms); },
     }), { message });

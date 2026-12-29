@@ -27,6 +27,32 @@ function loadComponent(name, modules, exportName = name, {
   return exports[exportName];
 }
 
+test('receipt file intake and native recognition stay paused even with old build flags', () => {
+  function load(name, env, modules = {}) {
+    const file = new URL(`../apps/mintea/lib/${name}.ts`, import.meta.url);
+    const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
+      fileName: file.pathname, compilerOptions: { module: ts.ModuleKind.CommonJS },
+    });
+    const exports = {};
+    new Function('require', 'exports', 'process', outputText)((key) => modules[key], exports, { env });
+    return exports;
+  }
+  for (const [upload, ocr] of [[undefined, undefined], ['1', 'TRUE'], ['false', 'true'], ['true', 'false'], ['true', 'true']]) {
+    const env = { EXPO_PUBLIC_MINTEA_RECEIPT_UPLOADS: upload, EXPO_PUBLIC_MINTEA_RECEIPT_OCR: ocr };
+    const availability = load('receiptAvailability', env);
+    let nativeLookups = 0;
+    const native = load('receiptScan.native', env, {
+      './receiptAvailability': availability,
+      './receiptScanData': { createReceiptTextReader: (module) => ({ available: Boolean(module) }) },
+      expo: { requireOptionalNativeModule(name) { assert.equal(name, 'MinteaReceiptText'); nativeLookups++; return {}; } },
+    });
+    assert.equal(availability.receiptUploadsEnabled, false);
+    assert.equal(availability.receiptOcrEnabled, false);
+    assert.equal(native.receiptTextReader.available, false);
+    assert.equal(nativeLookups, 0);
+  }
+});
+
 const node = (type, props, key) => ({ type, props, key });
 const jsxRuntime = { jsx: node, jsxs: node, Fragment: 'Fragment' };
 const sourcePicture = { uri: 'data:image/jpeg;base64,/9j/4A==', width: 900, height: 1800 };
@@ -55,7 +81,8 @@ function entryControl(elements) {
 }
 
 function gallery({ initiallyAdding = false, read, chooseFile, prepare = async () => ({}), download, remove, list, document,
-  ownsReceipt = true, platform = 'ios', items = [], openSettings = async () => {}, protection, uploadFile, canEnterReceiptItems } = {}) {
+  ownsReceipt = true, platform = 'ios', items = [], openSettings = async () => {}, protection, uploadFile, canEnterReceiptItems,
+  receiptUploadsEnabled = true } = {}) {
   const state = [];
   const frames = new Map();
   let frameId = 0;
@@ -213,6 +240,7 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
     '../lib/deviceLock': { ProtectOlderAndroid: 'ProtectOlderAndroid' },
     '../lib/accountAccessBoundary': { useAccountAccess: () => ({ ...access, monitor }) },
     '../lib/modalRouteFocus': modalRouteFocus,
+    '../lib/receiptAvailability': { receiptUploadsEnabled },
     '../lib/receiptFile': { canCaptureReceipt: true, pickReceiptFile: chooseFile ?? (async () => chosen), prepareReceiptView: prepare,
       saveReceiptFile: async (name, _file, type, isCurrent) => { if (isCurrent()) calls.push(['save', name, type]); } },
     '../lib/receiptScan': {
@@ -524,6 +552,7 @@ test('Close still waits for a receipt write to settle', async () => {
   const view = gallery({ items: [savedReceipt], remove: () => removal.promise });
   view.connect();
   view.render()('Button', 'Remove').onPress();
+  assert.match(view.render().textContent(), /attachment and its description.*Copies you downloaded or shared can remain/);
   view.render()('Button', 'Remove receipt').onPress();
   const pending = view.render();
   assert.equal(pending('Button', 'Remove receipt').loading, true);
@@ -1394,6 +1423,25 @@ const pausedUploadResponse = () => Response.json({
   code: 'receipt_upload_paused',
   error: 'Private fixture detail',
 }, { status: 503 });
+
+test('a held build ignores an add-receipt deep link and keeps owner read and removal', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const view = gallery({ platform, initiallyAdding: true, items: [savedReceipt], canEnterReceiptItems: true,
+      receiptUploadsEnabled: false, prepare: async () => ({ loadScanImage: async () => view.chosen }),
+    });
+    view.connect();
+    const held = view.render(purchase);
+    assert.match(held.textContent(), /Adding new receipt attachments is paused.*Calculate from receipt under Actions/s);
+    for (const label of ['Add a receipt', 'Choose a file', 'Choose a photo', 'Take a photo', 'Save receipt']) {
+      assert.equal(held('Button', label), undefined, label);
+    }
+    assert.ok(held('Button', 'Remove'));
+    held('Button', 'Open').onPress();
+    await flush();
+    assert.deepEqual(view.calls, [['download', savedReceipt.id]]);
+    assert.equal(view.render(purchase)('Button', 'Read item prices on this device'), undefined);
+  }
+});
 
 test('paused uploads keep the file and manual price entry available, and the reader can open existing receipts', async () => {
   const view = gallery({ platform: 'web', initiallyAdding: true, items: [savedReceipt], canEnterReceiptItems: true,

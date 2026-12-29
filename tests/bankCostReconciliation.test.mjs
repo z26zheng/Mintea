@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { release } from '../scripts/verify-production-readiness.mjs';
 import { freeRolloutSnapshotSql } from '../scripts/pricing/free-rollout.mjs';
+import { scenario as householdScenario } from './support/household.mjs';
 
 const sql = await readFile(new URL('../scripts/bank-cost-reconciliation.sql', import.meta.url), 'utf8');
 
@@ -147,9 +148,42 @@ test('empty inventories are explicit and a scoped role cannot produce misleading
   });
 });
 
+test('free rollout snapshot checks current registration and receipt controls against the installed migrations', () =>
+  householdScenario(async db => {
+    const migrations = await readdir(new URL('../supabase/migrations/', import.meta.url));
+    const versions = migrations.filter(file => file.endsWith('.sql')).map(file => file.slice(0, 14));
+    // The synthetic household seed suspends bootstrap while it creates
+    // existing members. Restore the actual trigger before checking policy.
+    await db.exec(`alter table auth.users enable trigger on_auth_user_created;
+      create schema supabase_migrations;
+      create table supabase_migrations.schema_migrations (version text primary key);`);
+    await db.query('insert into supabase_migrations.schema_migrations select unnest($1::text[])', [versions]);
+    const revision = 'b'.repeat(40);
+    await db.query('update mintea_deploy.backend set revision = $1 where singleton', [revision]);
+    const sql = freeRolloutSnapshotSql();
+    const read = async () => {
+      const rows = (await db.exec(sql)).flatMap(result => result.rows);
+      assert.equal(rows.length, 1);
+      return rows[0].free_rollout_snapshot;
+    };
+    const installed = await read();
+    assert.equal(installed.backend_release, release + '@' + revision);
+    assert.equal(installed.registration.verified, true);
+    assert.equal(installed.receipts.verified, true);
+    assert.equal(installed.households, 2);
+    assert.equal(installed.family_separation_slots, 1);
+    await db.exec("delete from supabase_migrations.schema_migrations where version = '20261228085500'");
+    assert.equal((await read()).registration.verified, false);
+    await db.exec('alter table public.transaction_receipts disable trigger receipt_budget_charge_reservation');
+    assert.equal((await read()).receipts.verified, false);
+  }, { storage: true, launchHold: true }));
+
 test('free rollout snapshot adds verified policy and three ordered UTC reservation months to Production inventory', async () => {
   await scenario(async db => {
     const revision = 'a'.repeat(40);
+    // This compact fixture only installs the original two budget migrations.
+    // It cannot claim the later eligibility, retention or receipt controls.
+    const budgetContract = '20261227150000';
     const registration = await readFile(new URL(
       '../supabase/migrations/20261227140000_limit_new_registrations.sql', import.meta.url), 'utf8');
     const receipts = await readFile(new URL(
@@ -178,7 +212,7 @@ test('free rollout snapshot adds verified policy and three ordered UTC reservati
       );
       insert into public.transaction_receipts values ('${id(100)}', 'available', 750);
       ${receipts}
-      update mintea_deploy.backend set contract = '${release}', revision = '${revision}';
+      update mintea_deploy.backend set revision = '${revision}';
 
       create table public.households (id uuid, plaid_environment text);
       insert into public.households values ('${id(101)}', 'production'), ('${id(102)}', 'sandbox');
@@ -254,7 +288,7 @@ test('free rollout snapshot adds verified policy and three ordered UTC reservati
       snapshot_schema: 5,
       registration: { verified: true, activated: true, lifetime_limit: 9, used: 2 },
       receipts: { verified: true, activated: true, lifetime_limit_bytes: 400, used_bytes: 322, recorded_bytes: 1072, largest_bytes: 750 },
-      backend_release: release + '@' + revision,
+      backend_release: budgetContract + '@' + revision,
       snapshot_utc: report.snapshot_utc,
       month_utc: report.snapshot_utc.slice(0, 7),
       production_saved_items: 1,

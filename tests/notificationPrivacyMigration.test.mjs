@@ -4,6 +4,8 @@ import test from 'node:test';
 
 import { PGlite } from '@electric-sql/pglite';
 
+import { mailReviewId, notificationMailReviewSql } from './support/notificationMailCapacity.mjs';
+
 const migrations = new URL('../supabase/migrations/', import.meta.url);
 const migrationName = '20260809000700_scope_budget_notifications.sql';
 const controlsMigration = '20261221001600_private_alert_controls.sql';
@@ -23,7 +25,8 @@ async function withDb(run, beforeMigration, beforeName = migrationName) {
       create table auth.mfa_factors (user_id uuid not null, status text not null);
       create table auth.sessions (id uuid primary key, user_id uuid not null, aal text);
       grant usage on schema auth to authenticated;
-      create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb not null default '{}'::jsonb);
+      create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb not null default '{}'::jsonb,
+        email_confirmed_at timestamptz default now(), deleted_at timestamptz, banned_until timestamptz);
       create function auth.uid() returns uuid language sql stable as $$
         select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
       $$;
@@ -247,8 +250,30 @@ test('a bank reduction of split pay lowers only the owner’s unallocated income
   });
 });
 
-test('current scope hides revoked and prior-month alerts and closes their old delivery attempts', async () => {
-  await withDb(async (db) => {
+// Re-sharing is possible only in the earlier schema. Exercise both the
+// deployed restriction and the upgrade of a formerly restored share.
+async function checkSharingHistory(t, review) {
+  await t.test('with sharing paused', () => withDb(async (db) => {
+    const verify = await review(db, false);
+    await verify();
+  }));
+  await t.test('after pre-pause re-sharing', async () => {
+    let verify;
+    await withDb(() => verify(), async (db) => {
+      verify = await review(db, true);
+    }, '20261228085600_hold_new_family_access.sql');
+  });
+}
+
+async function tryRestoringShare(db, beforeHold) {
+  const restore = () => asAuthenticated(db, alice, () =>
+    db.exec(`update public.accounts set visibility = 'family' where id = '${shared}'`));
+  if (beforeHold) await restore();
+  else await assert.rejects(restore(), { code: '42501', message: /sharing is paused/ });
+}
+
+test('current scope hides revoked and prior-month alerts and closes their old delivery attempts', async (t) => {
+  await checkSharingHistory(t, async (db, beforeHold) => {
     await seedActivity(db);
     await optIntoBudgetEmail(db);
     const [{ month: currentMonth }] = await refresh(db, bob);
@@ -278,9 +303,11 @@ test('current scope hides revoked and prior-month alerts and closes their old de
     assert.deepEqual(stillOver.accounts, [bobPrivate]);
     assert.equal((await rows(db, `select status from public.notification_deliveries where id = '${deliveryId}'`))[0].status, 'suppressed');
     assert.equal((await rows(db, `select status from public.notification_deliveries where notification_id = '${historical}'`))[0].status, 'suppressed');
-    await asAuthenticated(db, alice, () => db.exec(`update public.accounts set visibility = 'family' where id = '${shared}'`));
-    await refresh(db, bob);
-    assert.equal((await rows(db, `select status from public.notification_deliveries where id = '${deliveryId}'`))[0].status, 'suppressed');
+    await tryRestoringShare(db, beforeHold);
+    return async () => {
+      await refresh(db, bob);
+      assert.equal((await rows(db, `select status from public.notification_deliveries where id = '${deliveryId}'`))[0].status, 'suppressed');
+    };
   });
 });
 
@@ -482,8 +509,8 @@ test('account alerts and rules follow current ownership, visibility, currency an
   });
 });
 
-test('bill reminders recheck schedule revisions, overrides, preference, and live account access', async () => {
-  await withDb(async (db) => {
+test('bill reminders recheck schedule revisions, overrides, preference, and live account access', async (t) => {
+  await checkSharingHistory(t, async (db, beforeHold) => {
     const plan = id(950);
     await db.exec(`
       insert into public.profiles (id, household_id) values ('${alice}', '${household}'), ('${bob}', '${household}');
@@ -536,10 +563,12 @@ test('bill reminders recheck schedule revisions, overrides, preference, and live
     assert.equal(await hasReminder(active), true);
     await asAuthenticated(db, alice, () => db.exec(`update public.accounts set visibility = 'private' where id = '${shared}'`));
     assert.equal(await hasReminder(active), false);
-    await asAuthenticated(db, alice, () => db.exec(`update public.accounts set visibility = 'family' where id = '${shared}'`));
-    assert.equal(await hasReminder(active), true);
-    await db.exec(`update public.notification_preferences set in_app_enabled = false where user_id = '${bob}'`);
-    assert.equal(await hasReminder(active), false);
+    await tryRestoringShare(db, beforeHold);
+    return async () => {
+      assert.equal(await hasReminder(active), beforeHold);
+      await db.exec(`update public.notification_preferences set in_app_enabled = false where user_id = '${bob}'`);
+      assert.equal(await hasReminder(active), false);
+    };
   });
 });
 
@@ -587,16 +616,29 @@ test('scheduled delivery uses only opted-in members and rechecks address, quiet 
     await db.exec(`
       insert into public.profiles (id, household_id) values ('${alice}', '${household}'), ('${bob}', '${household}');
       insert into public.notification_preferences (user_id, notification_kind, email_enabled) values
-        ('${alice}', 'family-membership', true), ('${bob}', 'bill-due', true)
+        ('${bob}', 'bill-due', true);
+      insert into auth.sessions (id, user_id, aal) values ('${alice}', '${alice}', 'aal1');
+      ${notificationMailReviewSql()}
     `);
-    const notification = await insertAlert(db, alice, 'family-membership', 'event:family-membership:dispatch-test');
-    const [delivery] = await rows(db, `
-      update public.notification_deliveries set status = 'sending', attempts = 1
-      where notification_id = '${notification}' returning id
-    `);
-    const status = async (email = 'alice@example.test') => (await db.query(
-      'select public.notification_dispatch_status($1,$2,1,1,$3) as status', [delivery.id, alice, email],
-    )).rows[0].status;
+    await db.query("select set_config('request.jwt.claims', $1, false)", [
+      JSON.stringify({ session_id: alice, aal: 'aal1' }),
+    ]);
+    const consent = (email, expected) => asAuthenticated(db, alice, () => db.query(
+      `select public.consent_optional_notification_email($1,$2,'family-membership',$3,'optional-alerts-v1',$4,$5)`,
+      [alice, household, expected, mailReviewId, email],
+    ));
+    const claim = async (key) => {
+      const notice = await insertAlert(db, alice, 'family-membership', `event:family-membership:${key}`);
+      const [delivery] = await rows(db, `
+        update public.notification_deliveries set status = 'sending', attempts = 1
+        where notification_id = '${notice}' returning id
+      `);
+      return async (email = 'alice@example.test') => (await db.query(
+        'select public.notification_dispatch_status($1,$2,1,1,$3) as status', [delivery.id, alice, email],
+      )).rows[0].status;
+    };
+    await consent('alice@example.test', null);
+    const status = await claim('dispatch-test');
 
     const welcomeBlocked = async (email = 'alice@example.test') => (await db.query(
       'select public.welcome_email_is_suppressed($1,$2) as suppressed', [alice, email],
@@ -635,13 +677,31 @@ test('scheduled delivery uses only opted-in members and rechecks address, quiet 
     assert.equal(await status(), 'suppressed');
     assert.equal(await welcomeBlocked(), true);
     await db.exec("delete from public.notification_email_suppressions where email = 'alice@example.test'");
+    assert.equal(await status(), 'ready');
+
+    // The account address check is independent of permission for optional alerts.
     await db.exec(`update auth.users set email = 'updated@example.test' where id = '${alice}'`);
-    assert.equal(await status(), 'suppressed');
-    assert.equal(await status('updated@example.test'), 'ready');
     assert.equal(await welcomeBlocked(), true);
     assert.equal(await welcomeBlocked('updated@example.test'), false);
-    await db.exec(`update public.notification_preferences set email_enabled = false where user_id = '${alice}'`);
+    assert.equal(await status(), 'suppressed');
     assert.equal(await status('updated@example.test'), 'suppressed');
+    const [choice] = await rows(db, `select email_enabled, email_choice_version
+      from public.notification_preferences where user_id = '${alice}' and notification_kind = 'family-membership'`);
+    assert.equal(choice.email_enabled, false);
+    assert.deepEqual(await rows(db, `select ended_at is not null as retired from mintea_mail.optional_consent
+      where recipient_id = '${alice}' and topic = 'family-membership'`), [{ retired: true }]);
+    assert.deepEqual(await rows(db, 'select * from public.notification_dispatch_recipients(null, 10)'), []);
+
+    // Fresh consent may release a new alert, never the claim from the previous inbox.
+    await consent('updated@example.test', choice.email_choice_version);
+    assert.equal(await status('updated@example.test'), 'suppressed');
+    const nextStatus = await claim('new-address');
+    assert.equal(await nextStatus(), 'suppressed');
+    assert.equal(await nextStatus('updated@example.test'), 'ready');
+    await asAuthenticated(db, alice, () => db.query(
+      "select public.set_alert_email_preference($1,$2,'family-membership',false,null)", [alice, household],
+    ));
+    assert.equal(await nextStatus('updated@example.test'), 'suppressed');
   });
 });
 

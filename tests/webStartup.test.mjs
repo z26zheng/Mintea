@@ -88,7 +88,7 @@ test('Expo exports with missing, partial or duplicate page metadata receive one 
   assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
   assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630]);
   const title = 'Mintea — Free budgeting and personal finance';
-  const description = 'Track net worth, plan a budget, spot recurring bills and set savings goals for free. Try Mintea with sample data before connecting an account.';
+  const description = 'Track net worth, plan a budget, spot recurring bills and set savings goals for free. Explore Mintea with sample data. No bank login needed.';
   const url = 'https://mintea-ai.app/';
   const alt = 'Mintea — Your whole financial life, in focus.';
   const expected = {
@@ -245,7 +245,7 @@ test('static public pages use escaped build-time publisher details and a blank s
   const home = resource('home');
   assert.match(home, /<noscript>[\s\S]*<section id="about" tabindex="-1" aria-labelledby="about-title">[\s\S]*<h1 id="about-title">About Mintea<\/h1>/);
   assert.match(home, /Mintea is operated by Société d&#39;Essai &amp; Fils &quot;Test&quot;\./);
-  assert.match(home, /You can enter balances and transactions yourself\. Connecting a bank is optional\./);
+  assert.match(home, /You can enter balances and transactions yourself\. New accounts and new bank connections are paused\./);
   assert.match(home, /href="\/help">Help center<\/a><a href="\/privacy">Privacy policy<\/a><a href="\/terms">Connect terms<\/a><a href="\/delete-account">Delete your Mintea account<\/a>/);
   const shell = readFileSync(join(cwd, 'dist/index.html'), 'utf8');
   assert.doesNotMatch(shell, /rel="canonical"|og:url|id="about"/);
@@ -274,6 +274,15 @@ test('static public pages use escaped build-time publisher details and a blank s
     assert.doesNotMatch(html, /id="about"/);
   }
   assert.match(resource('delete-account'), /email this address to request deletion of your Mintea account/);
+  assert.match(resource('delete-account'), /name="description".*<h2>Request account deletion by email<\/h2>.*Tell us whether you’re locked out.*<h2>Before you confirm<\/h2>/s);
+  for (const route of ['help', 'privacy', 'delete-account']) {
+    assert.match(resource(route), /verify your identity.*Wait for instructions before sending any documents.*Never send sign-in or reset links/);
+  }
+  assert.match(resource('privacy'), /<p>Policy revision <time datetime="2026-12-29">December 29, 2026<\/time><\/p>/);
+  assert.match(resource('privacy'), /30-day window.*fingerprint also covers rows you skipped after preview/s);
+  assert.match(resource('delete-account'), /active systems.*even after the 30-day restore window ends/s);
+  assert.match(resource('privacy'), /Before a material change.*what is changing, why and when.*notify affected account holders/s);
+  assert.match(resource('privacy'), /bank username, password or verification code only in the Plaid or bank sign-in flow.*access token on its server/s);
   const terms = resource('terms');
   assert.match(terms, /<title>Connect terms · Mintea<\/title>/);
   assert.match(terms, /<h1>Mintea Connect terms<\/h1><p>Public enrollment is closed/);
@@ -284,7 +293,11 @@ test('static public pages use escaped build-time publisher details and a blank s
   assert.match(resource('help'), /Mintea Connect is a proposed U\.S\. paid plan.*Public enrollment is closed/);
   const helpFallback = [...resource('help').matchAll(/<noscript>([\s\S]*?)<\/noscript>/g)]
     .find(([, content]) => content.includes('data-mintea-resource="help"'))?.[1] ?? '';
-  assert.match(helpFallback, /<h2>How do I manage alert emails and Quiet hours\?<\/h2><p>Open Alerts → Preferences\./);
+  assert.match(helpFallback, /<h2>How do I manage alert emails and Quiet hours\?<\/h2><p>Open Alerts → Preferences to review.*delivery are paused/);
+  assert.match(helpFallback, /New Family invitations and joining are paused/);
+  assert.match(helpFallback, /New receipt uploads and scanning are paused/);
+  assert.doesNotMatch(helpFallback, /Paste a one-time setup token|Select Read item prices|accept the invitation before/);
+  assert.match(resource('privacy'), /Do Not Track signal/);
   assert.match(helpFallback, /Quiet hours to pause delivery of those four optional emails and matching phone notifications.*personal schedule when you travel/);
   assert.match(resource('privacy'), /Stripe’s hosted checkout.*RevenueCat uses a pseudonymous billing identifier.*does not send bank sign-in credentials/s);
   assert.match(resource('privacy'), /search Activity or Account activity while signed in.*sends your search text to Supabase/);
@@ -324,11 +337,11 @@ test('store web proof checks the publisher and blank email link on each final pu
     EXPO_PUBLIC_SUPABASE_URL: `https://${projectRef}.supabase.co`,
     EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture',
   };
-  const env = { ...contactEnv, ...client, EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: 'Société & Fils',
+  const env = { ...contactEnv, ...client, EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: 'Société & Fils', EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN: 'false',
     EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'help+mintea@publisher.example.test',
     EXPO_PUBLIC_MINTEA_SITE_URL: 'https://budget.example.com/' };
   const webValues = [...Object.values(client), env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME,
-    env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL, env.EXPO_PUBLIC_MINTEA_SITE_URL, 'mintea-publisher-site-v1'];
+    env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL, env.EXPO_PUBLIC_MINTEA_SITE_URL, 'mintea-publisher-site-v1', 'mintea-email-only-v1'];
   const writeEntry = (values) => writeFileSync(join(dist, entry), JSON.stringify(values));
   writeEntry(webValues);
   delete env.MINTEA_STORE_BUILD;

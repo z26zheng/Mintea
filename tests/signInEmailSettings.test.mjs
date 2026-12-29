@@ -143,7 +143,10 @@ function setup(platform = 'web') {
 
 test('Sign-in email previews both confirmations and sends only an explicitly reviewed draft', async () => {
   const ui = setup();
-  assert.match(ui.render(), /current@example\.test.*Family members can see your sign-in email.*Confirm from both inboxes/);
+  const beforeRequest = ui.render();
+  assert.match(beforeRequest, /current@example\.test.*Family members can see your sign-in email.*Confirm from both inboxes/);
+  assert.match(beforeRequest, /all four optional alert email topics turn off.*stay off if you change back.*Alerts → Preferences/);
+  assert.doesNotMatch(beforeRequest, /outstanding Family invitations/);
   assert.deepEqual(ui.requests, []);
   await tick();
   ui.render();
@@ -232,7 +235,9 @@ test('Sign-in email resumes an unsent draft only when the session can change its
   assert.deepEqual(ui.requests, []);
 
   ui.eligible = false;
-  assert.match(ui.render(), /Email changes aren’t available here/);
+  const unavailable = ui.render();
+  assert.match(unavailable, /Email changes aren’t available here.*requires a Mintea account that signs in only with email/);
+  assert.doesNotMatch(unavailable, /Google or Apple/);
   assert.equal(ui.field(), undefined);
   assert.equal(ui.buttons.has('Send confirmation emails'), false);
   assert.deepEqual(ui.requests, []);

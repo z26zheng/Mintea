@@ -1471,6 +1471,14 @@ export type Database = {
     };
     Views: Record<string, never>;
     Functions: {
+      read_mintea_declaration: {
+        Args: Record<string, never>;
+        Returns: 'US' | 'CA-excluding-QC' | 'withdrawn' | 'none';
+      };
+      withdraw_mintea_declaration: {
+        Args: Record<string, never>;
+        Returns: undefined;
+      };
       assisted_bill_staff_access: {
         Args: Record<string, never>;
         Returns: boolean;
@@ -1659,6 +1667,15 @@ export type Database = {
       };
       set_alert_email_preference: {
         Args: { p_user_id: string; p_household_id: string; p_kind: string | null; p_enabled: boolean; p_expected: string | null };
+        Returns: undefined;
+      };
+      read_optional_email_consent_offer: {
+        Args: Record<string, never>;
+        Returns: Json;
+      };
+      consent_optional_notification_email: {
+        Args: { p_user_id: string; p_household_id: string; p_kind: string; p_expected: string | null;
+          p_disclosure: string; p_review_id: string; p_expected_email: string };
         Returns: undefined;
       };
       set_alert_quiet_hours: {

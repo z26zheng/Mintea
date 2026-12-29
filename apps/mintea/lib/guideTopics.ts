@@ -16,6 +16,8 @@ export type GuideTopic = {
   creditReportLinkLabel?: string;
 };
 
+const statementPreview = 'Mintea reads statement files on your device. Preview sends the selected account details and currency to Mintea’s server to check for matches. For each included row, Mintea sends dates, amount and descriptions, including original statement text, plus any hidden, transfer or card payment flags. Apple Card includes both transaction and clearing dates. Only transactions you approve are added to Activity.';
+const statementOmissions = 'To omit rows that may contain sensitive numbers, choose Skip flagged rows when offered. To leave out other entries, use a narrower export or remove the entry from a copy of your CSV. With Apple Card you can also deselect individual entries before previewing.';
 const bankCoverageHelp = 'When Mintea’s support address is configured, Settings → Banks → Can’t find your bank? offers Prepare bank coverage email. Fill in the institution’s public name, country or market, and account type in your email app. Review the draft before sending and leave out personal financial details.';
 const simplefinReceiptPrivacy = 'For each posting you import, Mintea keeps a private receipt with comparison references for the source, posting and reported details. It also records which Mintea account received the transaction and links to the saved entry while it exists. The receipt stays after you delete the transaction or forget the connection. Mintea removes the receipt when your membership in that household ends, including when you delete your Mintea account.';
 
@@ -26,17 +28,17 @@ const help: readonly GuideTopic[] = [
     paragraphs: [
       'Yes. In Overview, choose Add manual account to enter a balance or Import statements to bring in your transactions. You can add a manual account while your file is open.',
       'You can also add a manual account in Accounts. Pick its type, enter a name and balance, then check who can see it. Open the account and choose Record activity, or use Add transaction in Activity. A manual balance is a separate reading. Update it in Accounts when your balance changes.',
-      'To see whether you can link a new bank, open Settings → Banks → Bank linking availability. You can keep using manual accounts and free statement imports if bank linking is unavailable.',
+      'New bank connections are paused. For status, open Settings → Banks → Bank linking availability. You can keep using manual accounts and free statement imports.',
     ], command: 'add-account',
   },
   {
     id: 'pricing', group: 'Getting started', title: 'How much does Mintea cost?', exactMatchOnly: true,
     paragraphs: [
-      'You can use Mintea Free without a trial or recurring charge. When signups are open, you can create a free account without a payment card. Manual accounts, statement imports, budgets, bills, savings goals, reports and data exports are included. In Settings, open Household plan to see Connect availability.',
-      'You can record transactions, add memos and tags, create categories, split purchases and track net worth for free. Family members can sign in separately and choose which accounts to share.',
+      'You can use Mintea Free without a trial or recurring charge. New accounts are paused. You can explore the sample household without a payment card or sign in to an existing account. Manual accounts, statement imports, budgets, bills, savings goals, reports and data exports are included. In Settings, open Household plan to see Connect availability.',
+      'You can record transactions, add memos and tags, create categories, split purchases and track net worth for free. Existing Family members can sign in separately and make their shared accounts private. New invitations and sharing additional accounts are paused.',
       'In Overview, choose Import statements or Add manual account. For a file, look for Download or Export transactions at your bank and choose CSV, OFX, QFX, QBO or CAMT.053. Pick the matching account or add a manual account, then review the entries before saving.',
       'To organize future entries, open a saved purchase or deposit in a private manual cash, bank or credit card account. Under Organize, choose Set up a rule. Rules fill missing details on matching manual entries and supported statement imports in that account.',
-      'Bank connections are optional. Where available, SimpleFIN Bridge is a separate paid service. Manage that subscription directly with SimpleFIN.',
+      'Bank connections are optional. SimpleFIN Bridge is a separate paid service. New setup and SimpleFIN imports are paused. Manage that subscription directly with SimpleFIN.',
       'Mintea Connect is a proposed U.S. paid plan for automatic bank updates. Public enrollment is closed. If it becomes available, checkout will show the price and renewal terms before you decide. See Connect terms for the proposed limits and how billing would work.',
     ], command: 'import', relatedTopics: ['split-purchase', 'organize-purchase', 'manual-rules'],
   },
@@ -52,12 +54,14 @@ const help: readonly GuideTopic[] = [
   {
     id: 'import', group: 'Getting started', title: 'How do I bring in a statement?',
     aliases: 'upload csv ofx qfx qbo quickbooks quick books web connect camt camt053 iso 20022 xml excel monarch money rocket rocketmoney mint apple card wallet monthly statement file duplicates switch duplicate payment overlap',
-    exactAliases: ['duplicate refund', 'duplicate card payment', 'duplicate deposit', 'double counted refund', 'double counted deposit', 'bank posted twice'],
+    exactAliases: ['Mint CSV', 'import statements', 'transaction file', 'transactions file', 'duplicate refund', 'duplicate card payment', 'duplicate deposit', 'double counted refund', 'double counted deposit', 'bank posted twice'],
     paragraphs: [
       'File imports are free and work without bank linking. In Activity, choose Import or open Actions → Import transactions. You can also choose Import statements in Overview or from an account.',
+      statementPreview,
+      statementOmissions,
       'Use a transaction CSV from your bank, Monarch Money or Rocket Money. For a file with several accounts, match and review one account at a time. Add a manual account while the file is open if you need one. You can keep matching categories after preview. Notes and tags stay in your file. Enter balances separately in Accounts.',
       'You can also use a single bank or card statement in OFX, QFX or QuickBooks Web Connect (.qbo) format. Mintea reads CAMT.053 XML for one bank account (camt.053.001.08 and camt.053.001.10).',
-      'For Apple Card, open the card in Wallet on iPhone. Tap Card Balance, select a monthly statement, then choose Export Transactions and CSV. Choose a USD credit card you own in Mintea. Refresh linked cards first and skip entries your bank can still send. Check transaction and clearing dates, purchases, refunds, payments and who can see the account. The Purchased By column stays out of Mintea. This is a file import. Repeat it for each month you want to add.',
+      'For Apple Card, open the card in Wallet on iPhone. Tap Card Balance, select a monthly statement, then choose Export Transactions and CSV. Choose a USD credit card you own in Mintea. If your bank still sends updates, refresh the card first and skip entries that may arrive later. Check transaction and clearing dates, purchases, refunds, payments and who can see the account. The Purchased By column stays out of Mintea. This is a file import. Repeat it for each month you want to add.',
       'Imported card payments count as transfers even if you have no checking account in Mintea. You can link each card payment to its bank withdrawal in Activity. Refunds and credits reduce spending. Choose the original purchase category in Activity to reduce spending in that category. The import does not update your balance.',
       'If a bank posts a second copy, choose Review overlaps in Import transactions. You can compare purchases, refunds and card payments, plus some deposits and refunds in linked checking and savings accounts. If no match appears, check Activity. Compare both entries with your statement before hiding an extra copy. The bank entry stays visible. You can undo a hide.',
       'Choose the original account in the statement’s currency. For CSV, match the columns and check the dates and amount signs. Review possible duplicates and charges that may still be pending before importing.',
@@ -71,7 +75,7 @@ const help: readonly GuideTopic[] = [
       'bank not listed', 'bank isn’t listed', 'bank isn’t supported'],
     paragraphs: [
       'Look for Download or Export transactions in your bank’s app or website. File imports are free with CSV, OFX, QFX, QBO or CAMT.053. In Import transactions, choose the existing account that matches the file, or add a manual account if it’s missing. If your bank only offers PDFs, record transactions by hand in Activity.',
-      'Review the transactions and possible duplicates before importing. If you already subscribe to the separate paid SimpleFIN Bridge service, you can check whether it’s available in Import.',
+      'Review the transactions and possible duplicates before importing. New connections and imports through the separate paid SimpleFIN Bridge service are paused.',
       bankCoverageHelp,
     ], command: 'import',
   },
@@ -82,13 +86,10 @@ const help: readonly GuideTopic[] = [
     exactAliases: ['simplefin', 'simplefin bridge', 'simplefin already imported', 'simplefin changed transaction',
       'simplefin duplicate transaction', 'simplefin import receipt', 'check import receipt', 'simplefin import interrupted'],
     paragraphs: [
-      'Bank coverage varies. Statement files are free to import. SimpleFIN Bridge is a separate paid service. Existing subscribers can open SimpleFIN in Import where available.',
-      'Paste a one-time setup token from SimpleFIN. Never enter your bank password here. Request a preview to see posted transactions from today and the previous 29 days in your household’s reporting time zone. You can refresh once an hour. An interrupted refresh still uses that hour’s attempt.',
-      'Choose a manual bank or card account you own in the same currency, or add one from the preview. Review each source and destination before you import. Update your manual balance separately in Accounts.',
-      'Mintea keeps a private import receipt for each saved posting. If the same posting comes back, Mintea skips it even if you edited, moved, split or deleted the transaction, or choose a different destination. Review possible matches in Activity before including them.',
-      'If SimpleFIN sends the same posting with a different date, amount, currency or description, Mintea flags it as changed and skips it. Compare SimpleFIN with Activity and make any confirmed correction manually.',
-      'If a save is interrupted and the preview disappears, stay in Import and choose Check import receipt. This shows how many transactions Mintea originally saved without adding rows or contacting your bank. If you closed Import or the check can’t confirm a save, check Activity before trying again.',
-      'Leaving Import or switching apps clears the preview. To remove saved access, choose Forget SimpleFIN connection in Import and revoke access in SimpleFIN. Your imported transactions and private import receipts stay in Mintea.',
+      'New SimpleFIN setup, previews and imports are paused. Existing subscribers can still manage a saved connection. Statement files are free to import.',
+      'For past imports, Mintea keeps a private import receipt for each posting. A posting could be skipped if it was previously saved, even if you edited, moved, split or deleted it or chose a different destination.',
+      'If a posting changed, compare its date, amount, currency and description with Activity before making a correction manually. If you’re unsure whether an import finished, check Activity for the original posting before importing a statement.',
+      'Open Import → Manage SimpleFIN connection. Choose Forget SimpleFIN connection to remove saved access from Mintea, then revoke access in SimpleFIN. Your imported transactions and private import receipts stay in Mintea.',
     ], command: 'import',
   },
   {
@@ -120,8 +121,8 @@ const help: readonly GuideTopic[] = [
     id: 'bank', group: 'Accounts and activity', title: 'Why is my bank missing new transactions?',
     aliases: 'stale disconnected plaid reconnect delayed refresh sync balance',
     paragraphs: [
-      'Open Settings → Banks → Bank connections and check the latest update. A bank can send a balance before its transaction history. Follow any reconnect prompt for the existing connection.',
-      'Choose Refresh banks to sync transactions and check the latest balances available from Plaid. On a phone, pulling down on Overview or Accounts reloads the data already saved in Mintea.',
+      'Open Settings → Banks → Bank connections and check the latest update. A bank can send a balance before its transaction history. Reconnecting live banks is paused. If access has ended, import a statement into the matching account or disconnect the bank.',
+      'For an eligible connection, choose Refresh banks to sync transactions and check the latest balances available from Plaid. On a phone, pulling down on Overview or Accounts reloads the data already saved in Mintea.',
       'Check your bank directly for current balances. Adding the same bank again can create duplicate accounts.',
     ], command: 'bank-settings',
   },
@@ -130,9 +131,8 @@ const help: readonly GuideTopic[] = [
     aliases: 'plaid timed out stuck stalled failed expired authorization connection lost duplicate connections returning',
     exactAliases: ['different bank', 'check bank connections', 'lost bank connection', 'retry this bank connection', 'waiting for plaid'],
     paragraphs: [
-      'Choose Review bank connections or open Settings → Banks → Bank connections. Choose Check bank connections and look for the bank in your list. An earlier attempt can still finish after you check. If the bank appears, check its sync status before trying again.',
-      'If you see Retry this bank connection, keep Mintea open and use it to finish the same sign-in. You can retry up to twice within two minutes of finishing at the bank. If the button disappears, check your saved connections first.',
-      'Use Continue to connect a different bank only for a different institution. Connecting the same bank twice can create duplicate accounts.',
+      'Open Settings → Banks → Bank connections. Choose Check bank connections if it appears. An earlier attempt can still finish after you check. Review your saved connections to avoid adding the same bank twice.',
+      'New live connections and reconnecting are paused. If the bank is listed, you can check its status or disconnect it. A connection that needs a new sign-in may stop receiving updates.',
       'In a limited pilot, an unfinished sign-in can still count toward your bank limit. It can also delay leaving a Family or deleting your account. If the review stays open, contact support without sending bank details or codes.',
       'If your bank is unavailable, choose Import statements. Match the file to the existing account and review possible duplicates. Add a manual account only if you don’t have a matching account.',
     ], command: 'bank-settings',
@@ -213,21 +213,19 @@ const help: readonly GuideTopic[] = [
   },
   {
     id: 'receipt-prices', group: 'Accounts and activity', title: 'How do I split a purchase using a receipt?',
-    aliases: 'ocr scan item prices photo camera image jpeg png attachment category split saved receipt',
+    aliases: 'ocr scan cancel reading item prices photo camera image jpeg png attachment category split saved receipt',
     paragraphs: [
-      'On Android or iPhone, open an eligible posted purchase in your own account before splitting it. In Receipts, open a saved JPEG or PNG, or choose a picture under Add a receipt. Select Read item prices on this device. Android reads English receipts.',
-      'To stop a scan, choose Cancel reading. If a scan is interrupted, return to the picture and choose Read item prices on this device again.',
-      'Check the prices against the picture. Use Show more prices to see the rest. Edit or deselect items before adding them to the draft. To keep a new picture on this purchase, choose Save receipt during review. Adding the items without saving clears the selection and leaves the picture on your device.',
-      'If new attachments are paused, you can still open saved receipts and read prices on your device. Add the reviewed items to your split without uploading a picture.',
-      'Assign categories to the items. Review allocation shows how tax or any difference is shared across the items. If everything belongs in one category, set it under Details instead.',
-      'You can also enter prices or paste receipt text in the split calculator. Save split stores the category amounts.',
+      'New receipt uploads and scanning are paused. You can still open a saved receipt and enter its prices by hand. You don’t need to upload a picture.',
+      'Open an eligible posted purchase in your account. Choose Calculate from receipt, then enter the prices or choose Paste receipt text. Check the amounts and assign a category to each item.',
+      'Review allocation shows how tax or any difference is shared across the items. If everything belongs in one category, set it under Details instead. Save split stores the category amounts.',
     ], command: 'transactions',
   },
   {
     id: 'restore', group: 'Accounts and activity', title: 'Where did my manual account go?',
     aliases: 'recently removed hidden private recover deleted missing',
     paragraphs: [
-      'Check the hidden accounts in Accounts. If you removed an eligible manual account in the last 30 days, open Recently removed and review its entries before choosing Restore privately.',
+      'Check the hidden accounts in Accounts. You can restore an eligible manual account for up to 30 days. Open Recently removed, or choose Review removed accounts if your list is empty. Review the entries before choosing Restore privately.',
+      'After 30 days the account leaves Recently removed. Its history and import records can remain in Mintea. To ask for erasure, use the Privacy contact on the Privacy policy page.',
       'Restoring keeps the account private. Check any transfer matches and sharing choices again. Some removals, including properties and investment accounts, have no recovery option.',
     ], command: 'accounts',
   },
@@ -320,13 +318,14 @@ const help: readonly GuideTopic[] = [
   },
   {
     id: 'sign-in', group: 'Sign-in and access', title: 'How do I get back into my account?',
-    aliases: 'login forgot password reset locked out signup confirmation email recovery link verify 2fa mfa two factor code',
+    aliases: 'login forgot password reset locked out signup confirmation email recovery link verify 2fa mfa two factor code apple relay forwarding hide my email',
     paragraphs: [
       'If you use a Mintea password, choose Forgot your password? on the sign-in screen. To change your Mintea password while signed in, open Settings → Access → Password and sign-in and choose Email me a reset link. Stay signed in and open the newest link in the browser or on the device that requested it.',
       'If you used Google or Apple, choose Continue with Google or Sign in with Apple when available, then select the same account you used before. If sign-in fails while opening the iOS or Android app, choose Home when it appears to return to Welcome.',
       'If Continue with Google is unavailable, choose Previously used Google? on the web or Used Google on the web? in the iOS or Android app. Enter the verified email address you used with Google and choose Send reset link. Open the newest link in the browser or on the device that requested it to set a Mintea password for your existing account.',
+      'If Sign in with Apple is unavailable, choose Forgot your password? and enter the exact email on your Mintea account. If you used Hide My Email, look for Mintea under Sign in with Apple in your Apple Account settings and use the relay address shown there. Open the newest link in the browser or Mintea app where you requested it. If the link doesn’t arrive, check spam or use Account support on this page without signing in.',
       'If your confirmation email never arrived, check spam or choose Resend confirmation on the sign-in screen. If a link expired, was already used, or failed after opening inside your mail app, request a fresh confirmation or password reset. Open the newest link in the browser or Mintea app where you made the request.',
-      'If Mintea can’t send account email, try the sign-in method you used before. If you still need help, use the Account support address when shown. Never share passwords, verification codes or sign-in links.',
+      'If Mintea can’t send account email, try the sign-in method you used before. If you still need help, use Account support on this page. You can email without signing in. Never share passwords, verification codes or sign-in links.',
       'If you enabled two-factor sign-in, use an enrolled authenticator. A password reset still requires that second step.',
     ],
   },
@@ -342,20 +341,21 @@ const help: readonly GuideTopic[] = [
     id: 'alert-email', group: 'Sign-in and access', title: 'How do I manage alert emails and Quiet hours?',
     aliases: 'unsubscribe opt out stop notifications quiet optional reminders inbox preferences',
     paragraphs: [
-      'Open Alerts → Preferences. Under Optional alert emails, choose Connection health, Budget updates, Family membership or Weekly review reminder. All four start off. You can turn off one topic or choose Turn off optional alert emails. Your in-app choices stay the same.',
-      'Use Quiet hours to pause delivery of those four optional emails and matching phone notifications you’ve enabled. Saving records your household’s current time zone and uses it for your personal schedule when you travel. Your topic choices still apply, and you can check your Alerts inbox anytime. Requested messages, account security emails and Family access notices can still arrive during Quiet hours.',
-      'Where email delivery is available, these topics share a limit of one email in any 24 hours and three in any seven days. Weekly review reminders can start on Monday at 9 AM in your household’s time zone. Importing purchases won’t email you about each transaction.',
-      'If your inbox offers Unsubscribe, use it within 45 days on a message sent to your current sign-in address. It stops only topics that have stayed on since we sent that message. Use Alerts → Preferences to check what’s on or turn off all optional alert emails.',
-      'You can still receive messages you request, account security emails and Family access notices. Alerts always shows when your Family role changes or a new member gains access to accounts you share. If you don’t recognize a change, review Family → People and contact support.',
+      'Open Alerts → Preferences to review Connection health, Budget updates, Family membership and Weekly review reminder. New optional email signups and delivery are paused. All four start off. You can turn off one topic or choose Turn off optional alert emails. Your in-app choices stay the same.',
+      'Use Quiet hours to pause delivery of those four optional emails and matching phone notifications before Mintea sends them. Messages already on their way can still arrive. Saving records your household’s current time zone and uses it for your personal schedule when you travel. Your topic choices still apply, and you can check your Alerts inbox anytime. Requested messages and account security emails can still arrive during Quiet hours. Family access notices in Alerts are always available.',
+      'When available, Mintea starts sending at most one new optional email in any 24 hours and three in any seven days across all four topics. Emails can reach your inbox later. Weekly review reminders can start on Monday at 9 AM in your household’s time zone. Importing purchases won’t email you about each transaction.',
+      'Use the link in a past optional alert email or choose Unsubscribe in your inbox. Eligible links work without signing in for at least 60 days after the email was sent to your current address. This stops topics that have stayed on since the email. Some older links were already removed. If the link is unavailable or you want to change a later choice, open Alerts → Preferences. If you can’t sign in, use Account support on this page.',
+      'Alerts shows when your Family role changes or a new member gains access to accounts you share. Where available, Family access emails are separate from optional alerts and Quiet hours. If you don’t recognize a change, review Family → People and contact support.',
     ], command: 'alert-preferences',
   },
   {
     id: 'sign-in-email', group: 'Sign-in and access', title: 'How do I change my sign-in email?',
     aliases: 'update email address new login pending verification old inbox',
     paragraphs: [
-      'Open Settings → Access → Sign-in email. If Change sign-in email is available, enter the new address and choose Send confirmation emails. Confirm the request in both inboxes. Until both are confirmed, continue signing in with the current address.',
-      'Choose Check email status to see whether a change is pending. Sending another request replaces the previous one. If you use Google or Apple, manage your sign-in address with that provider.',
-      'Your Family can see your confirmed email in People. Ask for outstanding invitations to be resent to the new address. If you only want to use a different Mintea account, choose Switch account in Profile.',
+      'Open Settings → Access → Sign-in email. When available, Change sign-in email requires a Mintea account that signs in only with email. Enter the new address and choose Send confirmation emails. Confirm the request in both inboxes. Until both are confirmed, continue signing in with the current address.',
+      'Choose Check email status to see whether a change is pending. Sending another request replaces the previous one. Manage the address for your Google or Apple account in that provider’s settings.',
+      'Once your address changes, all four optional alert email topics turn off. They stay off if you change back. Review them in Alerts → Preferences.',
+      'Your Family can see your confirmed email in People. New Family invitations and joining are paused, including with older links. If you only want to use a different Mintea account, choose Switch account in Profile.',
     ], command: 'email',
   },
   {
@@ -382,6 +382,7 @@ const help: readonly GuideTopic[] = [
       'Open Profile in the sidebar or More → Profile on a phone. Choose Sign out or Switch account next to your name. Check the email and confirm. You can also find both actions in Settings → Access.',
       'If Mintea is locked on your phone, choose Switch account or Sign out on the lock screen. You can leave without unlocking the previous account.',
       'If Mintea takes a while to check account access, you can choose Switch account or Sign out on that screen. You can sign out offline. Sign in again when you have a connection.',
+      'Signing out or switching accounts clears savings goals and scenarios kept only for this session. You keep synced goals. In the iOS or Android app, use Save on this device in Plan before signing out to keep local goals and scenarios for your next sign-in.',
       'On a shared computer, sign out before you leave. This signs you out in all tabs at the same Mintea web address. If you signed in at another Mintea web address, sign out there too. If you no longer have access to that computer, use Sign out other devices from a device you trust.',
       'Switch account signs you out here and opens sign-in. Enter the other account’s email and password or use a sign-in provider shown on that screen. When you see Choose a Google account, use it to select the other account. Other devices stay signed in and your bank connections stay in place.',
     ], command: 'session',
@@ -412,10 +413,9 @@ const help: readonly GuideTopic[] = [
     id: 'invitation', group: 'Sign-in and access', title: 'Why can’t I join a Family?',
     aliases: 'invite partner household member invitation shared link merge',
     paragraphs: [
-      'Open the newest private link from the Family owner, or choose Family → Join a family and paste it. If you see a different email, choose Switch account and confirm. Sign in with the address that received the invitation. If asked, paste the link again after signing in.',
-      'Choose Check invitation to see the Family name, your role and anything that would prevent you from joining. Switching accounts never joins a Family automatically. If you join, other members can see your sign-in email and any display name.',
-      'If you’re new to Mintea, accept the invitation before adding accounts, connecting a bank or importing activity. Joining replaces an eligible empty signup household. If signup is paused, people who still need an account must wait for signup to reopen.',
-      'An existing household with bank connections or account history cannot move automatically. Keep your records. Removing an account can still leave history that blocks a move.',
+      'New Family invitations and joining are paused, including with an older link. Switching accounts never joins a Family automatically. Keep your records. Removing an account will not make an invitation work.',
+      'Already a member? Sign in with the email you used to join and open Family → People. Use Switch account in Profile if someone else is signed in. Other members can see your sign-in email and any display name.',
+      'The owner can still revoke a pending invitation. If you received an invitation in error, ask the Privacy contact for help without forwarding the private link.',
     ], command: 'family',
   },
   {
@@ -423,22 +423,32 @@ const help: readonly GuideTopic[] = [
     aliases: 'partner move separate household separation exit stop sharing split divorce',
     paragraphs: [
       'If you only want to switch users on this device, use Switch account in Profile. Signing out keeps your Family membership.',
-      'To review leaving a Family with other members, choose Family → People → Separation review. Review any records or ownership that need attention. You can change which accounts you share without leaving.',
+      'To review leaving a Family with other members, choose Family → People → Separation review. Review any records or ownership that need attention. You can make a shared account private without leaving.',
       'When eligible, choose Review leaving Family. You keep your sign-in and start a personal workspace. The Family keeps its shared records and you lose access to them. People may still have copies they saved. Stay in Family cancels the change.',
     ], command: 'family',
   },
 ];
 
 const privacy: readonly GuideTopic[] = [
+
+  {
+    id: 'policy-changes', group: 'About this policy', title: 'How will I know if this policy changes?',
+    aliases: 'privacy policy version date effective prior previous update notice material changes',
+    exactAliases: ['privacy policy changes', 'material change', 'previous policy'],
+    paragraphs: [
+      'The revision date at the top identifies the text you’re reading. You can print or save this page for your records. Ask the Privacy contact about an earlier version and include the date if you know it.',
+      'Before a material change to how Mintea collects, uses or shares personal information takes effect, we’ll update this page with what is changing, why and when it starts. We’ll also notify affected account holders in Mintea or at their account email. If a change requires your consent, we’ll ask before applying it to your information.',
+    ],
+  },
   {
     id: 'family', group: 'What others can see', title: 'Who can see my balances and purchases?',
     aliases: 'privacy visibility private partner spouse shared family members hide invitation',
     exactAliases: ['invitation email', 'Family invitation retention'],
     paragraphs: [
       'Family → People shows your sign-in email, your role and any display name to other members. Setting or removing a display name does not hide your email.',
-      'When a Family owner invites someone, Mintea saves the invited email address even if that person has no account. The Family’s invitation record can remain after the link expires, the owner revokes it or the invited person deletes their account.',
-      'Private accounts and their transactions are visible only to their owner in the household. Members with Family access can see the shared account’s balance and its past and future transactions. People who join later can see them too.',
-      'New manual accounts and properties start private. Sharing a property includes its address, value and history. Open Family → Account sharing to review your choices. Hiding an account from a list does not change who can see it.',
+      'New invitations are paused. For past invitations, Mintea saves the invited email address even if that person has no account. The Family’s invitation record can remain after the link expires, the owner revokes it or the invited person deletes their account.',
+      'Private accounts and their transactions are visible only to their owner in the household. Members with Family access can see the shared account’s balance and its past and future transactions. Adding members is paused. A future member could also see the account’s history if joining reopens.',
+      'New manual accounts and properties stay private while new sharing is paused. A previously shared property can show its address, value and history. Open Family → Account sharing to review your choices. Hiding an account from a list does not change who can see it.',
     ], command: 'family',
   },
   {
@@ -454,7 +464,7 @@ const privacy: readonly GuideTopic[] = [
     aliases: 'log off logout logoff signout switch accounts user users change different here phone computer browser web address',
     paragraphs: [
       'On a shared device, open Profile or Settings → Access. Choose Sign out or Switch account, check the current email address, and confirm. Switch account opens sign-in so you can use another Mintea account.',
-      'On the web, this signs you out in all tabs at the same Mintea web address. In the mobile app, it signs you out on this device. Mintea stays signed in elsewhere. Banks stay connected. You’ll lose unsaved drafts and scenarios on this device. Files you downloaded remain where you saved them.',
+      'On the web, this signs you out in all tabs at the same Mintea web address. In the mobile app, it signs you out on this device. Mintea stays signed in elsewhere. Banks stay connected. You’ll lose unsaved drafts and any savings goals or scenarios kept only for this session. You keep synced goals and plans saved on this device. Files you downloaded remain where you saved them.',
     ], command: 'session',
   },
   {
@@ -470,23 +480,40 @@ const privacy: readonly GuideTopic[] = [
   {
     id: 'storage', group: 'Data and services', title: 'Where does Mintea keep my information?',
     aliases: 'privacy data security hosting server supabase vercel browser cloud apple google session sign in smtp email delivery',
-    exactAliases: ['account email', 'password reset email', 'email delivery', 'security email'],
+    exactAliases: ['account email', 'password reset email', 'email delivery', 'security email',
+      'statement data', 'how is my statement processed', 'statement privacy', 'what does preview send'],
     paragraphs: [
-      'Vercel hosts the website. Mintea uses Supabase for sign-in and to store your profile, accounts, transactions, synced goals and other records you save online. If you choose Google or Apple sign-in where available, that provider handles sign-in and gives Supabase your account identifier, email and available profile details. Apple may provide a relay email address. Family members can see your sign-in email and any display name.',
+      'Vercel hosts the website. Mintea uses Supabase for sign-in and to store your profile, accounts, transactions, synced goals and other records you save online. We use these records to provide the features you choose, protect access to your account and answer support requests.',
+      statementPreview,
+      'A description can include an account or reference number. Skipping a row after preview does not undo sending it for matching.',
+      statementOmissions,
+      'If you choose Google or Apple sign-in where available, that provider handles sign-in and gives Supabase your account identifier, email and available profile details. Apple may provide a relay email address. Family members can see your sign-in email and any display name.',
       'Supabase handles account email for sign-up, password resets, address changes and security alerts. When Mintea uses Resend for delivery, Resend processes the recipient address, message and delivery status. Turning off reminders does not stop account email.',
+      'Email to Mintea support is forwarded through ImprovMX to a Gmail inbox. These services handle your address, message and anything you attach. Keep financial details, passwords and verification links out of support email.',
       'For an email change, Supabase sends a confirmation to your current inbox and your proposed address. Both must confirm before the new address becomes your sign-in email.',
-      'Your browser stores your sign-in session locally. The mobile apps keep the session in device secure storage. You can sign out under Settings → Profile or Settings → Access.',
     ], command: 'session',
+  },
+
+  {
+    id: 'site-storage', group: 'Data and services', title: 'What does Mintea use site storage and service data for?',
+    aliases: 'cookie cookies tracking advertising pixels analytics diagnostics ip address local storage secure storage site data',
+    exactAliases: ['cookies', 'tracking', 'advertising', 'site storage', 'session storage', 'do not track', 'cross-site tracking'],
+    paragraphs: [
+      'Mintea uses browser storage to remember your appearance preferences and keep you signed in. You can sign out under Settings → Access. Clearing Mintea’s site data in your browser can remove your saved sign-in and preferences there. The mobile apps keep your sign-in session in device secure storage.',
+      'Hosting, sign-in and delivery services can process network, device and delivery information such as an IP address or whether a message bounced. These records help load the service, protect access and troubleshoot delivery. Mintea does not sell your financial records or use them for targeted advertising.',
+      'Mintea does not add advertising trackers to follow you across other websites. The website uses the same sign-in and preference storage whether or not your browser sends a Do Not Track signal. External sites you open, such as a sign-in provider or your bank, have their own policies.',
+    ],
   },
   {
     id: 'providers', group: 'Data and services', title: 'How does Mintea use Plaid and bank data?',
     aliases: 'credentials access token disconnect consent bank connection plaid phone number returning profile',
     paragraphs: [
-      'Bank linking is optional. When you connect or reconnect a bank, Mintea sends your Mintea user ID to Plaid. Plaid and your institution handle the connection. Mintea uses that connection to receive account details, balances and transaction history. Review the accounts you authorize in the bank flow.',
+      'New live connections and reconnecting are paused. When bank linking is available and you connect or reconnect a bank, Mintea sends your Mintea user ID to Plaid. Enter any bank username, password or verification code only in the Plaid or bank sign-in flow. Mintea does not receive those details. Mintea uses the connection to receive account details, balances and transaction history. Review the accounts you authorize in the bank flow.',
       'If you choose to enter a phone number for a returning Plaid profile, Mintea sends it to Plaid for that session. When the connection is saved, Mintea keeps the number as a private label visible only to the connection owner.',
       'On an existing connection, you can add, change or remove your phone label in Settings → Banks → Edit phone. The change is saved in Mintea and doesn’t update your number with Plaid or your bank.',
       'For posted transactions, Mintea keeps the latest date, amount and currency it receives from the bank separately from your edits. This lets you compare an eligible purchase with your saved version before restoring a value.',
       'Mintea keeps an access token on its server to sync the connection. A completed disconnection removes the token and the phone label from your active Mintea records. Use Settings → Banks to review what happens to saved history. Plaid and your bank handle their own records under their own policies.',
+      'To stop future access, disconnect in Settings → Banks. Follow any steps to revoke access with Plaid or your bank. Withdrawal does not by itself erase data already received. Ask the Privacy contact for help if you cannot access Mintea or need to review saved records.',
     ], command: 'bank-settings',
   },
   {
@@ -502,21 +529,21 @@ const privacy: readonly GuideTopic[] = [
     id: 'simplefin-data', group: 'Data and services', title: 'How does Mintea use SimpleFIN Bridge data?',
     aliases: 'simple fin setup token encrypted credential import disconnect revoke',
     paragraphs: [
-      'If SimpleFIN Bridge is available to you, Mintea exchanges your one-time setup token for read-only access and stores the resulting credential encrypted on its server. The connection belongs to you in your current household.',
-      'When you request a preview, Mintea receives account names, currencies, balances and posted transaction details. Its server turns SimpleFIN connection, account and transaction identifiers into comparison references. The raw identifiers stay out of the app preview and Mintea’s import receipts.',
-      'Mintea clears the preview from the app when you leave Import, switch apps or change access. A preview can authorize new imports for up to two hours. Expired preview references can stay on the server until a newer preview replaces them or you remove the connection.',
-      'Transactions you confirm are saved to the selected Mintea account. People with access to a shared account can see them there.',
+      'New SimpleFIN setup, previews and imports are paused. For earlier connections, Mintea exchanged a one-time setup token for read-only access and keeps the resulting credential encrypted on its server. The connection belongs to you in your current household.',
+      'Past previews included account names, currencies, balances and posted transactions. The server turned connection, account and transaction identifiers into comparison references. The raw identifiers stay out of the app preview and Mintea’s import receipts.',
+      'Older previews cannot authorize new imports during this pause. Preview references can remain on the server until you remove the connection. Transactions already saved to the selected Mintea account stay there. People with access to a shared account can see them.',
       simplefinReceiptPrivacy,
-      'After an interrupted save, the open Import screen can keep a request ID in memory to check the original count. Closing Import, switching users or changing households clears that ID. Mintea verifies the original session and your access to the destination before showing a count.',
       'Forget the connection in Import to remove the saved credential and preview references from Mintea. Leaving your current household or deleting your account also removes them. Revoke access separately in SimpleFIN. Imported transactions stay in Activity when you forget the connection.',
     ],
   },
   {
     id: 'property-services', group: 'Data and services', title: 'What do address lookup and property estimates share?',
-    aliases: 'photon komoot census geocoder rentcast valuation property type bedrooms bathrooms square footage',
+    aliases: 'photon komoot census geocoder rentcast valuation property type bedrooms bathrooms square footage canadian property cad other asset',
     paragraphs: [
-      'You can enter an address and property value manually. If you choose Send search to address providers, Mintea sends what you typed to Photon by Komoot when it is enabled. If Photon returns no usable match or is disabled, Mintea can send the same search to the U.S. Census Geocoder when it is enabled.',
-      'When you request a RentCast estimate, Mintea sends the address and any property type, bedroom count, bathroom count and square footage you provided. You can request one estimate at a time. New monthly estimates are currently unavailable. If monthly estimates are already on, these details can be sent again for refreshes. Open the property to turn off monthly estimates.',
+      'External address searches and property estimates are paused. You can enter an address and value manually. Open the property to turn off monthly estimates or save a manual value. Stopping estimates doesn’t erase earlier valuations or recall a request already sent.',
+      'Add property accepts U.S. addresses and USD values. For a Canadian property, choose Accounts → Add manual account → Other asset and set the currency to CAD. This records a balance without an address or estimates.',
+      'Earlier address searches could send the text you typed to Photon by Komoot and, if it returned no usable match or was disabled, to the U.S. Census Geocoder. Older property records can include coordinates.',
+      'An earlier RentCast estimate could share the address and any property type, bedroom count, bathroom count and square footage you provided. Monthly estimates could repeat that request.',
     ],
   },
   {
@@ -532,8 +559,10 @@ const privacy: readonly GuideTopic[] = [
     id: 'receipt-storage', group: 'Data and services', title: 'How are receipts scanned and stored?',
     aliases: 'ocr image jpeg png file camera photo attachment split',
     paragraphs: [
-      'Receipt scanning is optional on iOS and Android. Opening a saved receipt downloads a copy after an access check. The image and recognized text stay on the device during scanning. Reading prices from a saved picture does not upload another copy. If you save a split, Mintea stores the reviewed category amounts with your transaction.',
-      'Save receipt separately uploads a selected file to private Supabase storage. New attachment uploads may pause when storage capacity is reached. Existing attachments remain available to open, download or remove. Your device or file provider can keep the original image, and copies you download or share remain outside Mintea.',
+      'New uploads and receipt scanning are paused on iOS and Android. New uploads are also paused on the web. Existing attachments remain available to open, download or remove. Opening a saved receipt downloads a copy after an access check.',
+      'Earlier on-device scans processed images and recognized text on your device. Saving an attachment separately uploaded the file to private Supabase storage. Your device or file provider can keep the original and any copies you download or share.',
+      'When you remove a receipt, Mintea can keep your account ID and the upload request ID to prevent a delayed retry from restoring it. This record no longer contains the receipt ID or the file fingerprint.',
+      'You can still type prices or paste receipt text into the calculator. Saving a split stores the reviewed category amounts with the transaction.',
     ],
   },
   {
@@ -541,7 +570,7 @@ const privacy: readonly GuideTopic[] = [
     aliases: 'credit center bureau journal vantagescore fico spinwheel consent test pdf',
     paragraphs: [
       'Scores you enter and report review dates are synced in your private Credit center. Family members cannot see them. They’re excluded from shared reports, regular CSV and portable archives. You can remove entries or download a separate credit history from Credit center.',
-      'Eligible sandbox testers can authorize one fictional credit report for 15 minutes, using a simulator or Spinwheel Sandbox. Mintea does not save the report or automatically add its score to your journal. A PDF you download remains wherever you save it.',
+      'Mintea does not pull live credit reports. New Spinwheel Sandbox requests are paused. A simulator uses fictional reports for testing. Mintea does not save the report or automatically add its score to your journal. A PDF you download remains wherever you save it.',
       'Resolved test consent records become eligible for removal in a cleanup run 30 days after provider cleanup. For unresolved cases, a cleanup run removes details it no longer needs once the authorization is more than 30 days old.',
     ],
   },
@@ -549,7 +578,7 @@ const privacy: readonly GuideTopic[] = [
     id: 'bill-requests', group: 'Data and services', title: 'What can a bill concierge see?',
     aliases: 'advisory support private request cancellation negotiation contact handoff',
     paragraphs: [
-      'If you authorize an eligible request, assigned Mintea staff see the provider, request type, currency, a handoff reference and limited request details. Staff access is time-limited. Mintea keeps private request history, and you can withdraw permission.',
+      'New requests for staff assistance are paused. For a previously authorized request, assigned Mintea staff can see the provider, request type, currency, a handoff reference and limited request details. Staff access is time-limited. Mintea keeps private request history, and you can withdraw permission.',
       'A handoff or quote helps you speak with your provider. You confirm cancellation or accept a quote yourself. Mintea collects no provider passwords, payment details or customer numbers in this flow.',
     ],
   },
@@ -557,7 +586,7 @@ const privacy: readonly GuideTopic[] = [
     id: 'test-transfers', group: 'Data and services', title: 'What is stored for test savings transfers?',
     aliases: 'sandbox dwolla simulated schedule automated savings funding accounts',
     paragraphs: [
-      'Automated savings schedules are limited to enrolled test households using synthetic accounts. The simulator and Dwolla Sandbox use test references, schedule authorization and transfer activity. No real funds move.',
+      'New Dwolla Sandbox transfers are paused. Test schedules use synthetic accounts. The simulator and past Dwolla Sandbox tests use test references, schedule authorization and transfer activity. No real funds move.',
       'Pause or revoke a schedule to stop future authorization. A test transfer already authorized can take longer to resolve, and account deletion waits for a pending outcome.',
     ],
   },
@@ -566,11 +595,11 @@ const privacy: readonly GuideTopic[] = [
     aliases: 'push opt out email notification unsubscribe resend optional alert preferences',
     exactAliases: ['email alerts', 'alert emails', 'unsubscribe', 'delivery preferences', 'Family access notices'],
     paragraphs: [
-      'Open Alerts → Preferences to choose optional emails and in-app alerts. If you enable phone notifications, Expo and your platform’s notification service use a device token for delivery.',
+      'Open Alerts → Preferences to manage in-app alerts and turn off optional emails. New optional email signups, optional delivery and phone notifications are paused. Previously enabled phone notifications used a device token with Expo and your platform’s notification service.',
       'Mintea saves which alerts you read, snooze or dismiss so your inbox stays in sync across devices. This works even with email and phone notifications off. Opening a weekly review from a phone notification can also save when you opened it and stop a pending reminder.',
       'Where available, Resend processes your verified email address, the message and a delivery reference for optional alerts and Family access notices. The reference helps Mintea match a failed delivery or complaint, even if your address changes. A permanent bounce or spam complaint can stop these messages to that address.',
-      'Mintea schedules the choices recorded at delivery for cleanup after 45 days. A record linking a confirmed delivery to its destination can remain for 90 days or longer while the sent alert is still on file. Blocked addresses are tracked separately to prevent more sends.',
-      'Turning off optional emails leaves requested messages, account security emails and Family access notices separate. A role change or a new member gaining access to your shared accounts always appears in Alerts and may also reach your verified inbox.',
+      'To honor signed-out unsubscribe requests, Mintea keeps a record of the covered choices and a link to the receiving address. Unused links are eligible for cleanup 75 days after the last send attempt or a later verified report of sending, delay or delivery. A report that a message was sent does not confirm it reached your inbox. A used link retires immediately. Mintea keeps proof of your choice while it’s active and schedules it for cleanup 90 days after it ends, once no delivery still needs it. An accepted delivery can stay on file for 90 days or longer while its sent alert remains. Blocked addresses are tracked separately to prevent more sends.',
+      'Turning off optional emails leaves requested messages, account security emails and Family access notices separate. A role change or a new member gaining access to your shared accounts always appears in Alerts. When Family access email is available, Mintea may also notify your verified inbox.',
     ], command: 'alert-preferences',
   },
   {
@@ -579,27 +608,48 @@ const privacy: readonly GuideTopic[] = [
     paragraphs: [
       'Open Settings → Tools → Export data. Use CSV for selected account or transaction data. Review the portable JSON archive for a broader copy of the records you can access.',
       'The archive includes receipt details. Download the files separately from each transaction and any credit entries separately from Credit center. Exports can contain names, notes and amounts in plain text. Choose a private destination before saving or sharing.',
+      'If you can’t sign in or need information outside these exports, ask the Privacy contact for access to the records you need.',
     ], command: 'export',
+  },
+
+  {
+    id: 'privacy-request', group: 'Your records', title: 'How do I correct data, withdraw permission or make a privacy request?',
+    aliases: 'rights access request correct rectify amend wrong personal information withdraw consent restriction appeal complaint regulator agent non-user',
+    exactAliases: ['privacy request', 'privacy rights', 'personal data request', 'withdraw consent', 'correct my data', 'privacy complaint'],
+    paragraphs: [
+      'Use Settings → Profile to edit your display name or Settings → Access to change your sign-in email. You can correct saved entries in Activity. If an entry came from a bank, Mintea may also keep the original details the bank reported. Contact your bank to correct its records.',
+      'If you move or need to correct your region, open Settings → Access → Signup declaration. You can withdraw the statement without giving Mintea your new address. Mintea keeps the original declaration and withdrawal date with your account. Contact us for a correction. Your bank and email choices stay separate.',
+      'Turn off optional processing from the feature that asked for permission. For example, disconnect a bank in Settings → Banks, turn off monthly estimates from the property or change optional delivery in Alerts → Preferences. You can also ask the Privacy contact to help withdraw a specific permission. You can keep using other available features.',
+      'Use the Privacy contact on this page to ask for access, a correction, withdrawal or deletion. You can ask about a Family invitation even if you never joined Mintea. Describe which records or permission you want reviewed. If you’re writing for someone else, say so in the first message.',
+      'For a concern about how a request was handled, reply with the case reference if you have one and ask for a privacy review. You can also contact the privacy or consumer protection authority for your location.',
+    ],
   },
   {
     id: 'retention', group: 'Your records', title: 'How long does Mintea keep my records?',
-    aliases: 'retention retained logs backups backup storage copies after deletion',
+    aliases: 'retention retained logs backups backup storage copies after deletion restore erasure statement import records',
+    exactAliases: ['removed manual account', 'removed transactions', 'import records', 'restore window'],
     paragraphs: [
       'Mintea keeps records you save for ongoing use, such as transactions and receipt files, in your account. How removal works depends on the record. The account deletion review tells you what Mintea will remove from its active systems and what the Family will keep.',
+      'Removing a transaction or manual account takes it out of lists and reports. The 30-day window for eligible manual accounts only limits how long you can restore them. Transaction details, including descriptions and notes, can remain after removal or after an undo or restore deadline passes.',
+      'When you save an OFX, QFX, QBO, CAMT.053 or Apple Card statement, Mintea keeps an import record to prevent duplicate saves on retry. It links your profile and the destination account to the saved line numbers and a digital fingerprint of the rows sent for review. The fingerprint also covers rows you skipped after preview. The import record can remain after you remove the transaction or manual account.',
+      'After you delete your Mintea account, a Family invitation can still contain your email address. If you purchased Connect, Mintea may keep a billing reference while confirming cancellation.',
       'If your household joins a bank connection pilot, Mintea keeps limited records of connection attempts and removals to track provider charges, even after account deletion. These can include a household ID, a reference to the connection, counts, dates and confirmation status. They contain no bank passwords, balances or transactions. In some pilots, Mintea keeps temporary references to you, your sign-in and the bank request, its expiry and any confirmation of cleanup. It uses these to verify the bank’s reply and removes them after resolving open requests and reviewing the billing period.',
-      'When Plaid confirmation is delayed, Mintea can hold a temporary bank authorization and any phone label in memory for up to two minutes so you can retry the same connection. It does not save this retry information to device storage.',
-      'Service logs and backups may retain information after it is removed from your account. Copies you downloaded or shared can remain where you saved or sent them. Outside services handle their own records under their policies. Use the Privacy contact for questions about retention or your personal data.',
+      'New live bank connections and repairs are paused. When setup is available and Plaid is slow to confirm, Mintea can hold a temporary bank authorization and any phone label in memory for up to two minutes. It does not save this retry information to device storage.',
+      'When signup is open, we check your region and whether you are at least 18 and a legal adult where you live. An unfinished eligibility check expires in 15 minutes. Its record can remain until cleanup. If you create an account, Supabase can keep the used signup reference in your sign-in records, even before you confirm your email. The reference can’t open another account.',
+      'Service logs and backups may retain information after it is removed from your account. Copies you downloaded or shared can remain where you saved or sent them. Outside services handle their own records under their policies. Your email to support can be kept for follow-up to your request. Use the Privacy contact to ask what is still held, why and for how long.',
     ],
   },
   {
     id: 'delete', group: 'Your records', title: 'How do I delete my Mintea account?',
     aliases: 'deletion erase remove sign in close permanently data recovery locked out',
     paragraphs: [
-      'Sign in and open Settings → Access → Review account deletion. Save any exports and receipt files you want to keep first. The review shows account and bank connection totals. Open Accounts or Bank connections to see individual records, then return to the review. You can cancel before confirming.',
-      'In a solo household, deletion removes your sign-in and household records. If others remain, the Family keeps its shared history and other members’ data. Mintea removes your own private records, including private credit history, bill requests and uploaded receipts, and disconnects your bank connections.',
+      'Sign in and open Settings → Access → Review account deletion. Save any exports and receipt files you want to keep first. The review shows account and bank connection totals. Open Accounts or Bank connections to see current records, then return to the review. The total can include removed or merged accounts that no longer appear in Accounts. You can cancel before confirming.',
+      'In a solo household, deletion removes your sign-in and household records from Mintea’s active systems. If others remain, the Family keeps its shared history and other members’ data. Mintea removes your sign-in and private records from its active systems, including private credit history, bill requests and uploaded receipts.',
+      'Mintea disconnects Plaid and deletes any saved SimpleFIN credential. If you used SimpleFIN, revoke access there separately.',
       'If others remain in the household, the review may ask you to resolve shared accounts or make another member an owner first. It also shows any provider cleanup that must finish before deletion can continue.',
-      'To proceed, type DELETE and choose Delete permanently. This cannot be undone. If the reply is interrupted, open Delete account → Check a recent deletion in the same browser tab or app. If a receipt was saved, you can check for up to seven days, even after your sign-in is removed. If you can still sign in, reopen the deletion review and use Check account deletion status when shown.',
+      'To proceed, type DELETE and choose Delete permanently. This cannot be undone. If the reply is interrupted, open Delete account → Check a recent deletion in the same browser tab or app. Choose Check deletion status. If a receipt was saved, you can check for up to seven days, even after your sign-in is removed.',
       'Check before signing in again. A new sign-in can remove the receipt. On iOS and Android, a confirmed check also tries to clear your saved plans on that device. If removal is uncertain, unlock the device and choose Retry device cleanup. This does not request another account deletion.',
+      'If you’re still signed in, reopen the deletion review. If your workspace won’t open, choose Check account deletion status when shown. Resume deletion requires you to review the details and type DELETE again.',
       'You can start from the public Delete account page in a browser, even if you removed the app. If you can’t sign in or finish the review, you can request account deletion by email using the address on that page when shown. Deleting the app alone leaves your account in place.',
       'If you purchase a Connect subscription when it is offered, manage cancellation with your original billing provider. Uninstalling the app or deleting your Mintea account does not cancel an App Store or Google Play subscription.',
     ], command: 'access-settings',
@@ -613,13 +663,13 @@ const connectionManagementGuides = {
       entry.paragraphs[0]!, 'Review the transactions and possible duplicates before importing.', bankCoverageHelp,
     ] };
     if (entry.id === 'simplefin') return { ...entry, title: 'How do I manage existing SimpleFIN access?', paragraphs: [
-      'Statement files are free to import. To check saved SimpleFIN access, open Import and choose Manage SimpleFIN connection.',
+      'New SimpleFIN setup, previews and imports are paused. Statement files are free to import. To check saved SimpleFIN access, open Import and choose Manage SimpleFIN connection.',
       'Choose Forget SimpleFIN connection to remove access from Mintea, then revoke access separately in SimpleFIN. Your imported transactions and private import receipts stay in Mintea.',
     ] };
     return entry;
   }),
   privacy: privacy.map((entry) => entry.id === 'simplefin-data' ? { ...entry, paragraphs: [
-    'Any saved SimpleFIN connection belongs to you in your current household. Mintea stores its read-only credential encrypted on the server.',
+    'New SimpleFIN activity is paused. Any saved SimpleFIN connection belongs to you in your current household. Mintea stores its read-only credential encrypted on the server.',
     'Previously imported transactions stay in the selected Mintea account. People with access to a shared account can see transactions saved there.',
     simplefinReceiptPrivacy,
     'Open Manage SimpleFIN connection in Import to check or forget access. Forget removes the saved credential and any server preview references. Leaving your current household or deleting your account also removes them. Revoke access separately in SimpleFIN.',

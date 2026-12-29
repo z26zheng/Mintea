@@ -171,7 +171,7 @@ export function FamilySavingsEditor({
                     </Pressable>
                   );
                 })
-              ) : <Text className={detail}>No Family recipients are available. Open Family to invite someone.</Text>}
+              ) : <Text className={detail}>No other Family members are available. Invitations are paused.</Text>}
               {attempted && audienceReady && !noRecipients && (!selected.length || selected.length !== selectedIds.length) ? (
                 <ErrorNotice message="Choose at least one current Family recipient." />
               ) : null}

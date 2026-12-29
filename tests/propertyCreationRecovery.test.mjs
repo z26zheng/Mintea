@@ -4,7 +4,9 @@ import test from 'node:test';
 import ts from 'typescript';
 
 import * as recovery from '../apps/mintea/lib/accountCreationRecovery.ts';
+import * as familyLaunchScope from '../apps/mintea/lib/familyLaunchScope.ts';
 import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
+import { firstInvalidAddressField } from '../packages/core/src/domain/property.ts';
 
 const scope = { viewerId: 'owner', householdId: 'household' };
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -55,9 +57,9 @@ test('property recovery stores only an expiring opaque key and cannot replace an
 const { outputText } = ts.transpileModule(readFileSync(new URL('../apps/mintea/app/account/new-property.tsx', import.meta.url), 'utf8'), {
   compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
 });
-const run = new Function('require', 'exports', outputText);
+const run = new Function('require', 'exports', 'requestAnimationFrame', outputText);
 
-function propertyForm(disk, { capture, read, invalidateQueries, preview } = {}) {
+function propertyForm(disk, { capture, read, invalidateQueries, preview, externalLookups = true } = {}) {
   const slots = [];
   const effects = [];
   let nextSlot;
@@ -130,12 +132,14 @@ function propertyForm(disk, { capture, read, invalidateQueries, preview } = {}) 
       } }),
     },
     '@mintea/core': {
-      profileQuery: () => ({ queryKey: ['profile'] }), firstInvalidAddressField: () => null,
+      externalPropertyLookupsOpen: externalLookups,
+      profileQuery: () => ({ queryKey: ['profile'] }), firstInvalidAddressField,
       parseManualAccountAmount: (amount) => Number(amount) * 100, parsePropertyMeasurement: () => 0, PROPERTY_TYPES: [],
       async createProperty(_client, input, signal) { calls.saves.push(input); calls.writeSignals.push(signal); return capture?.(input, signal); },
       async previewPropertyValue(_client, input, signal) { calls.previews.push({ input, signal }); return preview(input, signal); },
     },
     '../../lib/auth': { useAuth: () => ({ client, session: { user: { id: viewer } }, queryViewer: viewer, sessionScope: session }) },
+    '../../lib/familyLaunchScope': familyLaunchScope,
     '../../lib/accountCreationRecovery': recovery,
     '../../lib/useAccountSaveFocus': { useAccountSaveFocus: () => ({ request: empty }) },
     '../../lib/requestDeadline': { withRequestDeadline },
@@ -151,7 +155,7 @@ function propertyForm(disk, { capture, read, invalidateQueries, preview } = {}) 
   };
   const exports = {};
   const host = new Proxy({}, { get: (_, key) => key });
-  run((name) => modules[name] ?? host, exports);
+  run((name) => modules[name] ?? host, exports, (callback) => callback());
   function render() {
     nextSlot = 0;
     nextEffect = 0;
@@ -166,7 +170,7 @@ function propertyForm(disk, { capture, read, invalidateQueries, preview } = {}) 
       visit(element.props.children);
     }
     visit(exports.default());
-    return { text: text.join(' '), get: (label) => elements.find(({ props }) =>
+    return { elements, text: text.join(' '), get: (label) => elements.find(({ props }) =>
       props.label === label || props.accessibilityLabel === label)?.props };
   }
   return {
@@ -176,12 +180,53 @@ function propertyForm(disk, { capture, read, invalidateQueries, preview } = {}) 
   };
 }
 
-function fillProperty(form) {
+function fillProperty(form, { state = 'WA', postalCode = '98101' } = {}) {
   const fields = form.render();
   fields.get('Property name').onChangeText('Fictional test home');
   fields.get('Street address').onChangeText('Fictional test street');
+  fields.get('City').onChangeText('Fictional test city');
+  fields.get('State (two letters)').onChangeText(state);
+  fields.get('ZIP code').onChangeText(postalCode);
   fields.get('Property value (USD)').onChangeText('250000');
 }
+
+test('property entry explains its U.S. address and USD limits before offering a manual CAD alternative', async () => {
+  const form = propertyForm(storage(), { externalLookups: false });
+  const initial = form.render();
+  assert.equal(initial.elements.find(({ type }) => type === 'ModalHeader').props.subtitle, 'U.S. addresses only · USD values');
+  const note = initial.elements.findIndex(({ props }) =>
+    typeof props.children === 'string' && props.children.includes('For a Canadian property'));
+  const firstField = initial.elements.findIndex(({ type }) => type === 'Field');
+  assert.ok(note >= 0 && note < firstField);
+  assert.match(initial.text, /Accounts and choose Add manual account\. Choose Other asset and set the currency to CAD/);
+
+  await form.load();
+  fillProperty(form, { state: 'ON', postalCode: 'M5V 1A1' });
+  form.render().get('Add property').onPress();
+  assert.match(form.render().text, /Enter the street, city, valid US state code, and ZIP code/);
+  assert.deepEqual(form.calls.saves, []);
+  assert.deepEqual(form.calls.previews, []);
+});
+
+test('typing and manually saving a property leaves address and estimate providers unused during the hold', async () => {
+  const form = propertyForm(storage(), { externalLookups: false });
+  form.render();
+  await form.load();
+  fillProperty(form);
+  const view = form.render();
+  assert.match(view.text, /Address lookup and property estimates are paused/);
+  assert.equal(view.get('Look up address (optional)'), undefined);
+  assert.equal(view.get('Send address to RentCast'), undefined);
+  assert.match(view.text, /Only you can see this property/);
+  view.get('Add property').onPress();
+  await form.settle();
+  assert.deepEqual(form.calls.previews, []);
+  assert.equal(form.calls.saves.length, 1);
+  assert.equal(form.calls.saves[0].estimatedValueCents, 25_000_000);
+  assert.equal(form.calls.saves[0].estimate, undefined);
+  assert.equal(form.calls.saves[0].visibility, 'private');
+  assert.equal(form.calls.saves[0].monthly, false);
+});
 
 test('a one-time RentCast preview saves its value without offering or requesting monthly access', async () => {
   const estimate = { priceCents: 31_000_000, lowCents: null, highCents: null };

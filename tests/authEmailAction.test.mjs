@@ -20,8 +20,8 @@ const action = (type = 'signup', target = first, value = type === 'invite' ? tok
   verificationEndpoint + '?' + new URLSearchParams({ token: value, type, redirect_to: target });
 const read = value => readAuthAction(value, verificationEndpoint, sites);
 const tasks = [
-  ['signup', signup, 'Confirm email'], ['recovery', recovery, 'Continue to reset'],
-  ['recovery', signedIn, 'Continue to reset'], ['email_change', change, 'Confirm email change'],
+  ['signup', signup, 'Confirm email'], ['recovery', recovery, 'Continue to Mintea'],
+  ['recovery', signedIn, 'Continue to Mintea'], ['email_change', change, 'Confirm email change'],
 ];
 
 test('scoped Auth actions retain the issuing login attempt across web and native destinations', () => {
@@ -34,6 +34,20 @@ test('scoped Auth actions retain the issuing login attempt across web and native
   for (const target of [sites[0], sites[0] + '/']) {
     const url = action('invite', target);
     assert.deepEqual(read(fragment(url)), { type: 'invite', native: false, url });
+  }
+});
+
+test('an earlier direct redirect cannot stand in for a fresh protected email from a supported build', () => {
+  for (const prefix of [...sites.map(site => site + '/'), 'mintea:///']) {
+    for (const [type, path] of [
+      ['signup', ''], ['signup', 'auth/callback?flow=signup'], ['signup', signup.replace('mail.', '')],
+      ['recovery', 'reset-password'], ['recovery', recovery.replace('mail.', '')],
+    ]) {
+      assert.equal(read(fragment(action(type, prefix + path))), null);
+    }
+  }
+  for (const [type, path] of tasks) {
+    assert.equal(read(fragment(action(type, 'mintea:///' + path))), null);
   }
 });
 
@@ -174,7 +188,7 @@ for (const [name, enabled, executablePath] of [
         await previous.focus();
         const firstDocument = loaded;
         await openHash(replacement);
-        const next = page.getByRole('button', { name: 'Continue to reset', exact: true });
+        const next = page.getByRole('button', { name: 'Continue to Mintea', exact: true });
         await next.waitFor();
         assert.equal(loaded, firstDocument, 'a pasted link can reuse the scrubbed document');
         assert.equal(await previous.evaluate(button => button.isConnected), false);

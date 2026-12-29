@@ -5,6 +5,10 @@ import { accessNoticeEmail, notificationEmail, welcomeEmail } from '../supabase/
 import { weeklyReviewEmail } from '../supabase/functions/_shared/weeklyReviewEmail.ts';
 
 const site = 'https://accounts.example.com';
+const optional = {
+  withdrawalUrl: site + '/static/email/withdrawal#token=' + 'b'.repeat(64),
+  legalName: 'Fictional Mail & Notice Company', postalAddress: '1 Fixture Lane, Testville', contactEmail: 'help@example.test',
+};
 const messages = [
   { email: welcomeEmail(site), title: 'Welcome to Mintea', preview: 'A simple way to get started.', action: 'Open Mintea', path: '/' },
   ...[
@@ -12,9 +16,9 @@ const messages = [
     ['/family', 'Review Family', '/family?from=email'],
     ['/settings?section=banks&task=connections', 'Review connections'],
     ['/notifications', 'Open Alerts'],
-  ].map(([destination, action, path = destination]) => ({ email: notificationEmail(site, destination), title: 'You have a Mintea alert',
+  ].map(([destination, action, path = destination]) => ({ email: notificationEmail(site, destination, optional), title: 'You have a Mintea alert',
     preview: 'Sign in to Mintea to review the details and decide what to do next. For your privacy, names, balances and transactions stay in the app.', action, path })),
-  { email: weeklyReviewEmail(site), title: 'Review your week in Mintea', preview: 'Check recent activity and upcoming bills.',
+  { email: weeklyReviewEmail(site, optional), title: 'Review your week in Mintea', preview: 'Check recent activity and upcoming bills.',
     action: 'Open weekly review', path: '/review?from=email' },
 ];
 
@@ -50,11 +54,19 @@ test('product mail has fixed notification previews and equivalent actions and co
       assert.doesNotMatch(email.html.slice(0, email.html.indexOf('</h1>')), /family changed|budget|connections/i);
     }
     if (path !== '/') {
-      assert.match(email.text, /If your inbox offers Unsubscribe, it works for 45 days at your current sign-in address/);
-      assert.match(email.text, /stops only topics that have stayed on since this email/);
-      assert.match(email.text, /Sign in with this account to turn off all optional emails\. Security notices continue\./);
+      assert.match(email.text, /Unsubscribe for free without signing in\. The link works for at least 60 days while the receiving address is your sign-in address/);
+      assert.match(email.text, /covers topics you have kept on since this email\. Use Manage email preferences for later choices or a new address/);
+      for (const copy of [email.html, email.text]) {
+        assert.match(copy, /You chose optional alert emails\. Turning them off leaves your in-app choices unchanged\. Requested messages, account security emails and Family access notices are separate/);
+      }
+      for (const value of [optional.legalName, optional.postalAddress, optional.contactEmail]) assert.ok(email.text.includes(value));
     } else {
       assert.doesNotMatch(email.text, /Unsubscribe/);
+    }
+    if (path === '/settings?section=banks&task=connections') {
+      for (const copy of [email.text, email.html]) {
+        assert.match(copy, /Reconnecting live banks is paused\. You can disconnect a bank or import a statement\./);
+      }
     }
     if (path === '/family?from=email') {
       assert.match(email.text, /Membership in your Family changed.*People.*Account sharing/);
@@ -69,9 +81,13 @@ test('product mail has fixed notification previews and equivalent actions and co
 
     const links = find('a');
     assert.deepEqual(links.map(link => [text(link), attr(link, 'href')]), [
-      [action, site + path], ['Manage email preferences', site + '/notifications?pane=preferences'],
+      [action, site + path], ...(path !== '/' ? [['Turn off optional alert emails', optional.withdrawalUrl]] : []),
+      ['Manage email preferences', site + '/notifications?pane=preferences'],
+      ...(path !== '/' ? [[optional.contactEmail, 'mailto:' + optional.contactEmail]] : []),
     ]);
-    for (const link of links) assert.ok(email.text.includes(`${text(link)}: ${attr(link, 'href')}`));
+    for (const link of links.filter(link => !attr(link, 'href').startsWith('mailto:'))) {
+      assert.ok(email.text.includes(`${text(link)}: ${attr(link, 'href')}`));
+    }
     for (const node of find('p')) {
       for (const child of node.childNodes) {
         if (child.nodeName === '#text') assert.ok(email.text.includes(text(child)));

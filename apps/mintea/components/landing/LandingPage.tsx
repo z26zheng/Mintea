@@ -67,18 +67,17 @@ export function LandingPage({ configured = true }: {
           : 'This demo uses fictional data. Changes reset when you exit. Personal accounts are unavailable here.'}
       </Text>
       {configured ? (
-        <>
-          <Button label="Check signup availability" variant="secondary" accessibilityHint="Opens account setup"
+        <View className="flex-row flex-wrap items-center justify-center gap-x-2">
+          <Text className="text-center text-sm leading-5 text-ink-600 dark:text-ink-300">New accounts are paused.</Text>
+          <AuthTextButton label="Check signup status"
             onPress={() => router.push({ pathname: '/(auth)/sign-in', params: { mode: 'sign-up' } })} />
-          <Text className="text-center text-sm leading-5 text-ink-600 dark:text-ink-300">
-            Manual accounts, budgets and reports are free for your household. No payment card required. New accounts may be paused during the pilot.
-          </Text>
-        </>
+        </View>
       ) : null}
       <View className="flex-row flex-wrap justify-center gap-x-3">
         <AuthTextButton label="Help" onPress={() => router.push('/help')} />
         <AuthTextButton label="Privacy policy" onPress={() => router.push('/privacy')} />
         <AuthTextButton label="Connect terms" onPress={() => router.push('/terms')} />
+        <AuthTextButton label="Delete account" onPress={() => router.push('/delete-account')} />
       </View>
     </View>
   );
@@ -91,7 +90,10 @@ export function LandingPage({ configured = true }: {
           style={chartFirst ? { minHeight: Math.min(availableHeight, 930), justifyContent: 'space-between' } : undefined}>
           <View className="flex-row flex-wrap items-center justify-between gap-2">
             <MinteaLockup compact />
-            {configured ? <AuthTextButton label="Sign in" onPress={() => router.push('/(auth)/sign-in')} /> : (
+            {configured ? (
+              <AuthTextButton label="Sign in" onPress={() => router.push('/(auth)/sign-in')}
+                className="border border-mint-300 bg-white dark:border-mint-700 dark:bg-mint-950" />
+            ) : (
               <Text className="text-sm font-medium text-mint-800 dark:text-mint-300">Interactive demo</Text>
             )}
           </View>

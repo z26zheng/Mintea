@@ -379,7 +379,7 @@ function Plan({ calendar }: { calendar: Calendar }) {
                   <SavingsGoals goals={workspace.localGoals} maxGoals={MAX_LOCAL_GOALS} today={today} saving={workspace.isSaving}
                     active={focused && section === 'goals' && goalLocation === 'local'}
                     onSave={saveGoal} onSaveEstimate={saveLocalEstimate} onContribution={recordContribution}
-                    storageLabel={state.remember ? 'Saved on this device' : 'This session'}
+                    remembered={state.remember}
                     onRemove={(id) => workspace.update((previous) => ({ ...previous, goals: previous.goals.filter((goal) => goal.id !== id) }))} />
                 ) : workspace.isPending && !online ? <ErrorNotice message="Connect to open your local savings workspace." />
                   : workspace.isPending ? <Skeleton className="h-36 rounded-2xl" /> : null}
@@ -405,7 +405,7 @@ function Plan({ calendar }: { calendar: Calendar }) {
                     <Text ref={savingsGuideHeading} nativeID="automated-savings" tabIndex={-1} accessibilityRole="header" aria-level={2}
                       className="text-base font-semibold text-ink-950 dark:text-ink-50">Test savings transfers</Text>
                     <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
-                      Transfer schedules appear on eligible goals in enrolled test workspaces. They use the simulator or Dwolla Sandbox. No real funds move.
+                      Review existing test schedules here. New Dwolla Sandbox transfers are paused. The simulator uses fictional funds in enrolled local test workspaces.
                     </Text>
                     <Button label="Plan recurring savings" variant="secondary" onPress={() => router.setParams({ task: 'recurring-contributions' })} />
                   </Card>
@@ -490,7 +490,8 @@ function Plan({ calendar }: { calendar: Calendar }) {
                 <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{state.remember ? 'Device storage is on' : 'Local plans stay in this session'}</Text>
                 <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">
                   {state.remember ? 'Local goals and kept scenarios are stored securely on this device.'
-                    : workspace.canRemember ? 'Save local goals and kept scenarios securely on this device.' : 'Reloading or closing this tab clears local goals and kept scenarios.'}
+                    : workspace.canRemember ? 'Choose Save on this device to keep local goals and scenarios after signing out.'
+                      : 'Local goals and kept scenarios clear when you sign out, switch accounts, close this tab, or reload it.'}
                 </Text>
               </View>
               {workspace.canRemember ? <Button label={state.remember ? 'Turn off device saving' : 'Save on this device'} variant="secondary"

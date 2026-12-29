@@ -9,6 +9,7 @@ import {
 
 import { useAuth } from '../../lib/auth';
 import { browserFamilyInviteUrl, productionFamilyInviteUrl, validateAuthEmail } from '../../lib/authFlow';
+import { familyInvitationsOpen } from '../../lib/familyLaunchScope';
 import { useFamilyReveal } from './useFamilyReveal';
 import { BudgetDialog } from '../budget/BudgetDialog';
 import { DialogFocusReturn } from '../DialogFocusReturn';
@@ -61,7 +62,8 @@ function reviewCopy(review: Review) {
   };
   return review.role === 'owner' ? {
     title: 'Grant owner access?',
-    message: `${review.name} will be able to invite people, manage roles and rename the family.`,
+    message: familyInvitationsOpen ? `${review.name} will be able to invite people, manage roles and rename the family.`
+      : `${review.name} will be able to manage roles and rename the family.`,
     action: 'Make owner',
   } : {
     title: 'Change to member?',
@@ -100,12 +102,14 @@ export function FamilyPeople({ workspace, readerId, checking, section, afterMemb
   const isOwner = Boolean(owner);
   const invites = isOwner ? workspace.invitations.filter((invitation) =>
     invitation.household_id === householdId && Date.parse(invitation.expires_at) > Date.now()) : [];
-  const availableInvite = !checking && invite?.isCurrent() && invites.some(({ id }) => invite.id === id) ? invite : null;
+  const availableInvite = familyInvitationsOpen && !checking && invite?.isCurrent() &&
+    invites.some(({ id }) => invite.id === id) ? invite : null;
   const canCopy = Platform.OS === 'web' && typeof navigator !== 'undefined' && Boolean(navigator.clipboard);
   const { reveal, rowRef } = useFamilyReveal(!checking && section === 'invitations');
 
   const write = useMutation({
     mutationFn: async ({ action, isCurrent }: OwnerRequest) => {
+      if (!familyInvitationsOpen && action.kind === 'invite') throw new Error('Family invitations are paused.');
       if (!isCurrent()) throw new Error('Your family access changed. Refresh to try again.');
       const profile = await fetchProfile(client);
       if (!isCurrent() || profile.id !== readerId || profile.household_id !== householdId) {
@@ -149,7 +153,7 @@ export function FamilyPeople({ workspace, readerId, checking, section, afterMemb
 
   function run(action: OwnerAction) {
     const isCurrent = () => ownerView.current === ownerScope && isCurrentSession();
-    if (!isOwner || busy || writing.current || !isCurrent()) return;
+    if ((!familyInvitationsOpen && action.kind === 'invite') || !isOwner || busy || writing.current || !isCurrent()) return;
     writing.current = true;
     setError(undefined);
     setNotice(undefined);
@@ -157,17 +161,17 @@ export function FamilyPeople({ workspace, readerId, checking, section, afterMemb
   }
 
   function canShare(invitation: GeneratedInvite) {
-    return invitation.isCurrent() && Date.parse(invitation.expiresAt) > Date.now();
+    return familyInvitationsOpen && invitation.isCurrent() && Date.parse(invitation.expiresAt) > Date.now();
   }
 
   function openReview(action: Review) {
-    if (busy || !isOwner) return;
+    if ((!familyInvitationsOpen && action.kind === 'invite') || busy || !isOwner) return;
     setError(undefined);
     setReview(action);
   }
 
   function inspectInvite() {
-    if (busy || !isOwner) return;
+    if (!familyInvitationsOpen || busy || !isOwner) return;
     const validation = validateAuthEmail(email);
     setEmailError(validation);
     if (validation) { emailInput.current?.focus(); return; }
@@ -240,10 +244,13 @@ export function FamilyPeople({ workspace, readerId, checking, section, afterMemb
       ) : (
         <>
           <Card className="gap-2 p-4 sm:p-5">
-            <Text ref={sectionHeading} tabIndex={-1} accessibilityRole="header" aria-level={3} className={heading}>{isOwner ? 'Invite a family member' : 'Family invitations'}</Text>
-            <Text className={detail}>{isOwner ? 'Create a private link for someone with a new or empty Mintea account, then send it to them. It works only for their email and expires after 7 days. Members can see each other’s email addresses and display names.'
+            <Text ref={sectionHeading} tabIndex={-1} accessibilityRole="header" aria-level={3} className={heading}>
+              {familyInvitationsOpen && isOwner ? 'Invite a family member' : 'Family invitations'}
+            </Text>
+            <Text className={detail}>{!familyInvitationsOpen ? (isOwner ? 'New invitations are paused. You can still revoke a pending invitation.' : 'New invitations are paused.')
+              : isOwner ? 'Create a private link for someone with a new or empty Mintea account, then send it to them. It works only for their email and expires after 7 days. Members can see each other’s email addresses and display names.'
               : 'An owner can invite someone with a new or empty Mintea account.'}</Text>
-            {isOwner ? (
+            {familyInvitationsOpen && isOwner ? (
               <View className="gap-3 pt-1">
                 <Field ref={emailInput} label="Email address" value={email} autoComplete="email" editable={!busy}
                   keyboardType="email-address" autoCapitalize="none" autoCorrect={false} spellCheck={false}
@@ -298,7 +305,7 @@ export function FamilyPeople({ workspace, readerId, checking, section, afterMemb
                     <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{invitation.email}</Text>
                     <Text className={detail}>Expires {new Date(invitation.expires_at).toLocaleDateString()}</Text>
                   </View>
-                  {invitation.id !== availableInvite?.id ? (
+                  {familyInvitationsOpen && invitation.id !== availableInvite?.id ? (
                     <Pressable accessibilityRole="button" accessibilityLabel={`Replace invitation for ${invitation.email}`} disabled={busy}
                       onPress={() => openReview({ kind: 'invite', email: invitation.email })} className={focus}>
                       <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">Replace link</Text>

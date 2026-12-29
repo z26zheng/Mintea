@@ -92,8 +92,19 @@ test('removing a reviewed recorded transfer archives both legs together and repl
   assert.deepEqual(await rows(db, 'select transaction_id from manual_transaction_removal_undos'), []);
 }));
 
-test('a stale leg, account, or newly attached receipt blocks paired removal without touching either side', () => scenario(async (db) => {
+test('a stale leg, account, or newly attached receipt blocks paired removal without touching either side', () => scenario(async (db, install) => {
   const pair = await capture(db);
+  const [review] = await preview(db, pair.outgoing);
+  const [receipt] = await rows(db, `insert into transaction_receipts (transaction_id,household_id,owner_user_id,content_type,size_bytes)
+    values ($1,$2,$3,'application/pdf',100) returning id`, [pair.incoming, home, owner]);
+  // A receipt attached after review still blocks removal after the intake hold.
+  await install();
+  assert.equal((await preview(db, pair.outgoing))[0].blocked_reason, 'receipt');
+  await assert.rejects(remove(db, pair.outgoing, review.review_revision), { code: '40001', message: /has a receipt/ });
+  assert.deepEqual(await rows(db, 'select id from transaction_receipts where id=$1', [receipt.id]), [receipt]);
+  assert.ok((await entries(db, pair)).every((entry) => entry.deleted_at === null));
+  await db.query('delete from transaction_receipts where id=$1', [receipt.id]);
+
   const [initial] = await preview(db, pair.outgoing);
   await db.query("update transactions set notes='A new memo' where id=$1", [pair.incoming]);
   await assert.rejects(remove(db, pair.outgoing, initial.review_revision), stale);
@@ -102,17 +113,9 @@ test('a stale leg, account, or newly attached receipt blocks paired removal with
   await db.query("update accounts set name='Renamed card' where id=$1", [card]);
   await assert.rejects(remove(db, pair.outgoing, latest.review_revision), stale);
 
-  const [review] = await preview(db, pair.outgoing);
-  const [receipt] = await rows(db, `insert into transaction_receipts (transaction_id,household_id,owner_user_id,content_type,size_bytes)
-    values ($1,$2,$3,'application/pdf',100) returning id`, [pair.incoming, home, owner]);
-  assert.equal((await preview(db, pair.outgoing))[0].blocked_reason, 'receipt');
-  await assert.rejects(remove(db, pair.outgoing, review.review_revision), { code: '40001', message: /has a receipt/ });
-  assert.deepEqual(await rows(db, 'select id from transaction_receipts where id=$1', [receipt.id]), [receipt]);
-  assert.ok((await entries(db, pair)).every((entry) => entry.deleted_at === null));
-  await db.query('delete from transaction_receipts where id=$1', [receipt.id]);
-
+  const [visible] = await preview(db, pair.outgoing);
   await db.query('update accounts set is_hidden=true where id=$1', [card]);
-  await assert.rejects(remove(db, pair.outgoing, review.review_revision), stale);
+  await assert.rejects(remove(db, pair.outgoing, visible.review_revision), stale);
   assert.deepEqual(await preview(db, pair.outgoing), []);
   await db.query('update accounts set is_hidden=false where id=$1', [card]);
   const [restored] = await preview(db, pair.outgoing);
@@ -126,7 +129,7 @@ test('a stale leg, account, or newly attached receipt blocks paired removal with
   await db.query('update household_members set membership_token=gen_random_uuid() where household_id=$1 and user_id=$2', [home, owner]);
   await assert.rejects(remove(db, pair.outgoing, restored.review_revision), stale);
   assert.deepEqual(await entries(db, pair), removed);
-}));
+}, { deferFrom: '20261228085700_hold_new_receipt_attachments.sql', launchHold: true }));
 
 test('private bill payment rejections neither block pair removal nor expose the other reader’s bill', () => scenario(async (db) => {
   const pair = await capture(db);

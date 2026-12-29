@@ -102,6 +102,8 @@ for (const platform of ['web', 'ios', 'android']) {
     assert.match(text, /Mintea Free \$0 per household/);
     assert.match(text, /Current household plan/);
     assert.match(text, /import bank statements.*rules and split transactions.*household.*Export/i);
+    assert.match(text, /Review who in your household can see shared accounts/);
+    assert.doesNotMatch(text, /Share accounts you choose/);
     assert.match(text, /New Connect subscriptions are paused/);
     assert.match(text, /Set budgets, track goals/);
     assert.match(text, /SimpleFIN Bridge has its own subscription, billed separately by SimpleFIN/);

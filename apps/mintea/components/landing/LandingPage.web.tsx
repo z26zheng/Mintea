@@ -8,7 +8,7 @@ import { MinteaMark } from '../BrandMark';
 import { profileIdentityHref } from '../../lib/appDestinations';
 import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { nearestPlotMarker } from '../../lib/plot';
-import { getPublicSupportContact, publicSiteMode } from '../../lib/publicResources';
+import { getPublicSupportContact, publicSiteMode, publicWebSignInMode } from '../../lib/publicResources';
 import { sampleDate, sampleHistory, sampleStart } from '../../lib/sample';
 import { Arrow, MoneyStories } from './MoneyStories.web';
 import { HowItWorks } from './HowItWorks.web';
@@ -265,9 +265,9 @@ function BalanceStory() {
 }
 
 const questions = [
-  ['How much does Mintea cost?', 'Mintea is free to use today. When signups are open, you can create an account without a payment card. Start with a statement import or a manual account. Rules can organize activity in private manual cash, bank or credit card accounts. You can budget, track bills and savings goals, and export your records. Bank connections are optional. SimpleFIN Bridge is a separate paid service. Check availability in Mintea on the web before subscribing.'],
-  ['Do I have to connect my bank?', 'No. Add balances and transactions by hand or import a CSV, OFX, QFX, QBO or CAMT.053 file. You can bring a transaction CSV from Monarch Money or Rocket Money. Plaid availability depends on your institution and whether connections are open for your household.'],
-  ['How do I join a Family?', 'Accept the invitation before you set up accounts or import records. Mintea can’t merge two households with financial records. New members who need an account can join when signups are open.'],
+  ['How much does Mintea cost?', 'Mintea is free to use today. New accounts are paused. You can try the demo without a payment card or sign in to an existing account. Start with a statement import or a manual account. Rules can organize activity in private manual cash, bank or credit card accounts. You can budget, track bills and savings goals, and export your records. Bank connections are optional. SimpleFIN Bridge is a separate paid service. New connections and imports from SimpleFIN are paused.'],
+  ['Do I have to connect my bank?', 'No. Add balances and transactions by hand or import a CSV, OFX, QFX, QBO or CAMT.053 file. You can bring a transaction CSV from Monarch Money or Rocket Money. New bank connections and reconnecting are paused. If you already have a connection, you can check its status or disconnect it in Settings.'],
+  ['How do I join a Family?', 'New invitations and joining a Family are paused, including with an older link. Existing members can review access in Family → People.'],
   ['What will my household see?', 'Family accounts are visible to household members. Private accounts and their activity are visible only to their owner in Mintea. Category limits are shared, so review amounts before saving them.'],
   ['Can Mintea pay or cancel a bill?', 'Mintea helps you spot upcoming charges and keep track of them. Marking a bill paid only updates your list. Pay or cancel directly with the provider.'],
   ['Can I take my data with me?', 'Yes. Export accounts and transactions as CSV files. The export includes the records you have access to, with a separate ledger amount to keep transaction splits from counting twice.'],
@@ -280,7 +280,6 @@ const demoQuestions = [
 ] as const;
 
 type AccountAction = 'open-app' | 'finish-sign-out';
-const signupLabel = 'Check signup availability';
 
 function AccountActionSlot({ labels, className, arrow = false, children }: {
   labels: readonly string[]; className: string; arrow?: boolean; children: ReactNode;
@@ -303,12 +302,12 @@ function FreePlan({ signedIn, pending }: { signedIn: boolean; pending: boolean }
           <h2 id="pricing-title">Mintea Free</h2>
           <p className="mt-plan-rate"><strong>$0</strong> <span>per household<br /> per month</span></p>
           <p>Free today. No trial or payment card.</p>
-          {!signedIn && !pending ? <p className="mt-plan-availability">If signups are paused, <LandingLink data-landing-pricing="" href="/preview">try the demo</LandingLink>.</p> : null}
-          <AccountActionSlot labels={[signupLabel, 'Open app']} className="mt-pill mt-green" arrow>
+          {!signedIn && !pending ? <p className="mt-plan-availability">New to Mintea? <LandingLink data-landing-pricing="" href="/preview">Try the demo</LandingLink>.</p> : null}
+          <AccountActionSlot labels={['Sign in', 'Open app']} className="mt-pill mt-green" arrow>
             {pending ? null : signedIn ? (
               <LandingLink key="open" href="/dashboard" data-landing-pricing="" data-landing-account="open-app" className="mt-pill mt-green">Open app<Arrow /></LandingLink>
             ) : (
-              <LandingLink key="signup" href="/sign-in?mode=sign-up" data-landing-pricing="" className="mt-pill mt-green">{signupLabel}<Arrow /></LandingLink>
+              <LandingLink key="sign-in" href="/sign-in" data-landing-pricing="" className="mt-pill mt-green">Sign in<Arrow /></LandingLink>
             )}
           </AccountActionSlot>
         </div>
@@ -320,10 +319,10 @@ function FreePlan({ signedIn, pending }: { signedIn: boolean; pending: boolean }
                 Import a CSV from Monarch Money or Rocket Money<Arrow />
               </LandingLink>
             </li>
-            <li><b>Plan together.</b> Share a budget, track bills and set savings goals. Each person gets a separate login and can keep accounts private.</li>
+            <li><b>Plan together.</b> Share a budget, track bills and set savings goals with your existing Family. Each member has a separate login and can keep accounts private.</li>
             <li><b>Take your records with you.</b> Review reports and export your accounts and transactions as CSV files.</li>
           </ul>
-          <p>Bank connections are optional. SimpleFIN Bridge requires a separate paid subscription. Check availability in Mintea on the web before subscribing.</p>
+          <p>Bank connections are optional. New bank links and SimpleFIN imports are paused. You can still import statement files for free.</p>
         </div>
       </div>
     </section>
@@ -347,7 +346,7 @@ function ClosingScene({ primary, label, accountAction, configured, authPending }
       <div className="mt-last-copy">
         <h2>Ready for your first check-in?</h2>
         {configured ? (
-          <AccountActionSlot labels={[signupLabel, 'Open app']} className="mt-pill mt-bright" arrow>
+          <AccountActionSlot labels={['Try the demo', 'Open app']} className="mt-pill mt-bright" arrow>
             {authPending ? null : <LandingLink key={label} href={primary} data-landing-account={accountAction} className="mt-pill mt-bright">{label}<Arrow /></LandingLink>}
           </AccountActionSlot>
         ) : <LandingLink href={primary} className="mt-pill mt-bright">{label}<Arrow /></LandingLink>}
@@ -457,8 +456,8 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
   const publicContact = getPublicSupportContact();
   const resumeExit = signedIn && interruptedSignOut;
   const accountAction = resumeExit ? 'finish-sign-out' : signedIn ? 'open-app' : undefined;
-  const primary = !showAccountActions ? '/preview' : signedIn ? '/dashboard' : '/sign-in?mode=sign-up';
-  const label = !showAccountActions ? 'Open demo' : resumeExit ? 'Finish signing out' : signedIn ? 'Open app' : signupLabel;
+  const primary = signedIn ? '/dashboard' : '/preview';
+  const label = resumeExit ? 'Finish signing out' : signedIn ? 'Open app' : 'Open demo';
 
   useEffect(() => {
     const removed = focusedRouteLink.current;
@@ -477,7 +476,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
   }, [resumeExit, showAccountActions, signedIn]);
 
   return (
-    <div className="mintea-landing" ref={page} data-mintea-site={publicSiteMode} onFocusCapture={(event) => {
+    <div className="mintea-landing" ref={page} data-mintea-site={publicSiteMode} data-mintea-sign-in={publicWebSignInMode} onFocusCapture={(event) => {
       focusedRouteLink.current = event.target.closest<HTMLAnchorElement>(returnLinks);
     }} onBlurCapture={(event) => {
       const anchor = event.target.closest<HTMLAnchorElement>(returnLinks);
@@ -542,9 +541,11 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
                   </LandingLink>
                 ) : <LandingLink key="sign-in" href="/sign-in" className="mt-plain">Sign in</LandingLink>}
               </AccountActionSlot>
-              <AccountActionSlot labels={[signupLabel, 'Open app']} className="mt-pill" arrow>
-                {showAccountActions ? <LandingLink key={label} href={primary} data-landing-account={accountAction} className="mt-pill">{label}<Arrow /></LandingLink> : null}
-              </AccountActionSlot>
+              {signedIn || authPending ? (
+                <AccountActionSlot labels={['Open app']} className="mt-pill" arrow>
+                  {signedIn ? <LandingLink key={label} href={primary} data-landing-account={accountAction} className="mt-pill">{label}<Arrow /></LandingLink> : null}
+                </AccountActionSlot>
+              ) : null}
             </>
           ) : (
             <>
@@ -565,14 +566,14 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
             <p><strong>Set up a Mintea password.</strong>{signedIn
               ? ' You’re signed in on this browser. In a private browser window, open Mintea and choose Sign in, then “Forgot your password?” Enter the email that received the invitation. Open the newest reset link in that same private window. If your mail app opens a regular window, close it before confirming and open the link in the private window instead.'
               : ' Enter the email that received the invitation. Request a reset link, then open it in this browser to choose a password.'}</p>
-            <p>If the invitation has expired, ask the sender for a new invitation.</p>
+            <p>If you can’t access an existing account, visit Help. New account invitations are paused.</p>
             {signedIn ? <LandingLink href="/dashboard">Continue to your account</LandingLink>
               : <LandingLink href="/forgot-password?setup=account-invite">Set a Mintea password</LandingLink>}
           </div>
         ) : showAccountActions && failedHomeLink ? (
           <div className="mt-shell mt-link-notice" role="alert">
             <p><strong>This link didn’t work.</strong>{signedIn ? ' You’re still signed in on this browser.' : ' It may have expired or already been used.'}</p>
-            {failedHomeLink === 'expired-email-link' ? <p>If you were invited to set up a Mintea account, ask the sender for a new invitation.</p> : null}
+            {failedHomeLink === 'expired-email-link' ? <p>For an existing account, choose Forgot your password? on Sign in or visit Help. New invitations are paused.</p> : null}
             {failedHomeLink === 'recovery' ? (
               signedIn
                 ? <LandingLink href="/reset-password">Review reset options</LandingLink>
@@ -588,7 +589,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
           <div className="mt-intro">
             <h1 id="headline" ref={headline} tabIndex={-1}>{resumeExit ? 'Finish signing out' : <>Your money,<br />{' '}<em>in focus.</em></>}</h1>
             {resumeExit ? null : <p>{configured
-              ? 'See what you own, owe and have left to spend. Bank linking is optional.'
+              ? 'See what you own, owe and have left to spend. No bank login needed.'
               : 'Explore spending, bills and savings with a fictional household.'}</p>}
             <div className="mt-actions" data-entry-actions={configured && !signedIn ? '' : undefined}>
               {signedIn ? (
@@ -601,14 +602,19 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
                 </LandingLink>
               )}
               {signedIn ? null : configured ? (
-                <AccountActionSlot labels={[signupLabel]} className="mt-pill mt-hero-secondary">
-                  {showAccountActions ? <LandingLink href={primary} className="mt-pill mt-hero-secondary">{signupLabel}</LandingLink> : null}
+                <AccountActionSlot labels={['Sign in']} className="mt-pill mt-hero-secondary">
+                  {showAccountActions ? <LandingLink href="/sign-in" className="mt-pill mt-hero-secondary">Sign in</LandingLink> : null}
                 </AccountActionSlot>
               ) : <a className="mt-plain" href="#purchase">Plan a purchase<Arrow /></a>}
             </div>
             {!signedIn ? (
               <small id="demo-note" className="mt-demo-note">
                 {configured ? 'Explore a fictional household. No sign-in needed.' : 'No account needed to try the demo.'}
+              </small>
+            ) : null}
+            {showAccountActions && !signedIn ? (
+              <small className="mt-demo-note mt-signup-note">
+                New accounts are paused. <LandingLink href="/sign-in?mode=sign-up">Check signup status</LandingLink>
               </small>
             ) : null}
           </div>
@@ -628,7 +634,8 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
             ))}
           </div>
         </section>
-        {resumeExit ? null : <ClosingScene primary={primary} label={label} accountAction={accountAction} configured={configured} authPending={authPending} />}
+        {resumeExit ? null : <ClosingScene primary={primary} label={signedIn ? label : 'Try the demo'}
+          accountAction={accountAction} configured={configured} authPending={authPending} />}
         {publicContact ? <PublicCompany contact={publicContact} /> : null}
       </main>
       <footer className="mt-shell mt-foot">

@@ -1,3 +1,6 @@
+import { accountRetentionGuard } from './privacy-guards.mjs';
+import { enrollmentApplied, enrollmentGuard, enrollmentMigration } from './enrollment.mjs';
+
 const release = '20261227140000';
 const migration = `${release}_limit_new_registrations.sql`;
 const privateSchema = 'mintea_registration';
@@ -12,11 +15,16 @@ export function registrationBudgetGuard(migrationDigest) {
     ['public', 'mintea_registration_available', 'boolean', 'sql', 's', true, true],
   ].map(([schema, name, type, language, volatility, definer, readable]) =>
     `('${schema}.${name}()', '${type}'::regtype, '${language}', '${volatility}'::"char",
-      ${definer}, ${readable}, '${migrationDigest(migration, name, schema)}')`).join(',\n      ');
+      ${definer}, ${readable}, ${schema === 'public'
+        ? `case when ${enrollmentApplied} then '${migrationDigest(enrollmentMigration, name, schema)}'
+            else '${migrationDigest(migration, name, schema)}' end`
+        : `'${migrationDigest(migration, name, schema)}'`})`).join(',\n      ');
   const apiRoles = `(values ('anon'::regrole), ('authenticated'::regrole), ('service_role'::regrole)) api(role)`;
 
   return `
   exists (select 1 from supabase_migrations.schema_migrations where version = '${release}')
+  and (${enrollmentGuard(migrationDigest)})
+  and (${accountRetentionGuard(migrationDigest)})
   and split_part(public.mintea_release_version(), '@', 1) >= '${release}'
   and exists (
     select 1 from pg_catalog.pg_namespace n where n.nspname = '${privateSchema}'

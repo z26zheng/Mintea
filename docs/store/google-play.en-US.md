@@ -44,9 +44,9 @@ Create a monthly budget, categorize transactions, and see how much you have left
 
 Find guides for canceling subscriptions yourself and compare first-year costs using a quote you enter.
 
-Keep a private history of credit scores you enter, record when you reviewed each bureau’s report, and find official U.S. credit report resources. Choose which eligible accounts to share with invited household members, and export a copy of your records when you need it.
+Keep a private history of credit scores you enter, record when you reviewed each bureau’s report, and find official U.S. credit report resources. Review access to accounts you already share with Family and export a copy of your records.
 
-Explore the built-in fictional sample without signing in. Sign in to save your own records.
+Explore the built-in fictional sample without signing in. Sign in with an existing Mintea account to use your saved records. New account registration is paused.
 ```
 
 ## Release notes
@@ -58,7 +58,7 @@ Start with a manual account or review a supported statement before importing it.
 ## App access notes
 
 ```text
-Choose Sign in and use the review credentials in App access. In Accounts, choose Add manual account. Choose Import statements to review a fictional file. Open More > Credit center for fictional scores and report review dates. Settings > Profile > Household plan shows Mintea Free. To test permanent deletion, use the separate deletion account and open Settings > Access > Review account deletion. The sample household is available signed out.
+New account registration is paused. Sign in with the App access credentials. In Accounts, choose Add manual account or Import statements. Open More > Credit center for fictional scores and report review dates. Settings > Profile > Household plan shows Mintea Free. For permanent deletion, use the separate deletion account and open Settings > Access > Review account deletion. Explore a sample household is available signed out.
 ```
 
 Declare that **some functionality is restricted**. Provide usable, durable
@@ -69,9 +69,12 @@ manual setup, statement preview, budgets and exports with that account. Label
 the separate, expendable Mintea account for permanent deletion testing.
 
 Use a separately labeled fictional fixture if review covers existing read-only
-Plaid history or an eligible saved authorization. Verify that new public Plaid
-enrollment, Connect purchases, SimpleFIN, staffed bill requests, in-app bureau
-access and automated transfers are disabled for this Free submission.
+Plaid history or checking the outcome of an earlier connection attempt. New
+live bank setup, repair and attaching a previously authorized connection are
+paused. In Import, an existing SimpleFIN user can check or forget saved access.
+New SimpleFIN setup, previews and imports are paused. Verify that Connect
+purchases, staffed bill requests, in-app bureau access and automated transfers
+are disabled for this Free submission.
 
 The release notes field allows up to 500 Unicode characters per language.
 [App access](https://support.google.com/googleplay/android-developer/answer/9859455?hl=en) · [Release notes](https://support.google.com/googleplay/android-developer/answer/9859348?hl=en)

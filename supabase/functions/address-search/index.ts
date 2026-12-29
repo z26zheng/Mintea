@@ -2,14 +2,15 @@
 import { handler, json, HttpError } from '../_shared/http.ts';
 import { searchAddresses } from '../_shared/geocode.ts';
 import { requireCaller } from '../_shared/supabase.ts';
-import { privatePropertyResponse, readPropertyRequest } from '../_shared/propertyProviderHttp.ts';
+import { externalPropertyLookupsOpen, privatePropertyResponse, readPropertyRequest } from '../_shared/propertyProviderHttp.ts';
 
-Deno.serve(
-  privatePropertyResponse(handler(async (req) => {
+export function addressSearchHandler(allowExternalLookups: boolean) {
+  return privatePropertyResponse(handler(async (req) => {
     if (req.method !== 'POST') throw new HttpError(405, 'Use POST to search for an address.');
     // Still gated on a session: this is an authenticated app, and an open
     // proxy is an invitation to use us as free geocoding infrastructure.
     await requireCaller(req);
+    if (!allowExternalLookups) throw new HttpError(503, 'Address lookup is paused. Enter the address manually.');
 
     const { query, providerConsent } = await readPropertyRequest(req);
     if (providerConsent !== true) {
@@ -26,5 +27,7 @@ Deno.serve(
     }
 
     return json({ matches: await searchAddresses(trimmed, { signal: req.signal }) });
-  })),
-);
+  }));
+}
+
+Deno.serve(addressSearchHandler(externalPropertyLookupsOpen));

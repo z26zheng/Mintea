@@ -157,6 +157,7 @@ export default function DeleteAccountInformation() {
               <PublicResourceLink href="/privacy" label="Privacy policy" />
               <PublicResourceLink href={{ pathname: '/help', params: { topic: 'sign-in' } }} label="Sign-in help" />
             </View>
+            <PublicSupportContact kind="delete-account" />
           </View>
 
           <View className={`gap-6 rounded-[22px] border border-ink-200 bg-white p-5 dark:border-ink-800 dark:bg-ink-900 sm:p-7 ${desktop ? 'min-w-0 flex-1' : ''}`}>
@@ -166,7 +167,6 @@ export default function DeleteAccountInformation() {
               </DeletionSection>
             ))}
             {isSupabaseConfigured ? <DeletionReceiptCheck /> : null}
-            <PublicSupportContact kind="delete-account" />
           </View>
         </View>
       </ScrollView>

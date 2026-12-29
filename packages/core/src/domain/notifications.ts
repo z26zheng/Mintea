@@ -271,6 +271,8 @@ function countLabel(count: number, singular: string, plural = `${singular}s`): s
   return `${count} ${count === 1 ? singular : plural}`;
 }
 
+const bankConnections = '/(tabs)/settings?section=banks&task=connections';
+
 function connectionAttentionNotification(
   connections: ConnectionNotificationSource[],
 ): DerivedNotification {
@@ -281,12 +283,16 @@ function connectionAttentionNotification(
   const count = connections.length;
   const importCount = connections.filter(({ health }) => health.action === 'import-statement').length;
   const importOnly = importCount === count;
+  const hasPausedRepair = connections.some(({ health }) => health.action === 'review-connection');
   let message = count === 1
     ? first?.health.detail ?? 'Reconnect to keep this connection updating.'
     : 'Reconnect the affected banks to keep balances and activity current.';
   if (importOnly) {
     const detail = count === 1 && first ? first.health.detail : 'These banks no longer support syncing through their connections.';
     message = `${detail} Choose the matching existing account when importing a statement.`;
+  } else if (count > 1 && hasPausedRepair) {
+    const importCopy = importCount > 0 ? ' For banks that no longer support syncing, import statements into the matching existing accounts.' : '';
+    message = `Reconnecting live banks is paused. Review your connections to check their status or disconnect them.${importCopy}`;
   } else if (importCount > 0) {
     message = 'Some banks need a new sign-in. For banks that no longer support syncing, import statements into the matching existing accounts.';
   }
@@ -304,7 +310,7 @@ function connectionAttentionNotification(
         : `${countLabel(count, 'connection')} need attention`,
     message,
     actionLabel: importOnly ? 'Import statements' : 'Review connections',
-    href: importOnly ? '/import' : importCount > 0 ? '/(tabs)/settings?section=banks&task=connections' : '/(tabs)/settings',
+    href: importOnly ? '/import' : bankConnections,
   };
 }
 
@@ -329,7 +335,7 @@ function connectionStaleNotification(
         ? first?.health.detail ?? 'Balances and totals may be behind.'
         : 'These connections have not sent new data in five days. Balances and totals may be behind.',
     actionLabel: 'Review connections',
-    href: '/(tabs)/settings',
+    href: bankConnections,
   };
 }
 
@@ -345,7 +351,7 @@ export function buildDerivedNotifications(
   duplicateCount: number,
 ): DerivedNotification[] {
   const needsAttention = connections.filter(
-    ({ health }) => health.action === 'reconnect' || health.action === 'import-statement',
+    ({ health }) => health.action === 'reconnect' || health.action === 'review-connection' || health.action === 'import-statement',
   );
   const stale = connections.filter(
     ({ health }) => health.label === 'Out of date',

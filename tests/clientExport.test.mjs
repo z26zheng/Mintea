@@ -471,7 +471,7 @@ test('the operator rehearsal requires the approved contact on the canonical prod
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const env = { ...production, VERCEL_ENV: 'production', GITHUB_REPOSITORY: 'z26zheng/Mintea' };
   const canonical = { ...env, EXPO_PUBLIC_MINTEA_SITE_URL: 'https://mintea-ai.app' };
-  const approved = { ...canonical, ...storeContact };
+  const approved = { ...canonical, ...storeContact, EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN: 'false' };
   const { checkProductionWebSettings } = await import(pathToFileURL(copyPublicVerifier(cwd, approved)).href);
   assert.throws(() => checkProductionWebSettings(env), /approved Mintea domain/);
   assert.throws(() => checkProductionWebSettings(canonical), /valid public publisher name and support email/);
@@ -479,6 +479,13 @@ test('the operator rehearsal requires the approved contact on the canonical prod
     /valid public publisher name and support email/);
   assert.throws(() => checkProductionWebSettings({ ...approved, EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'another@example.test' }),
     /approved Mintea release identity/);
+  for (const value of [undefined, '', 'true']) {
+    for (const mode of ['0', '1']) {
+      assert.throws(() => checkProductionWebSettings({
+        ...approved, EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN: value, MINTEA_STORE_BUILD: mode,
+      }), /Verify recovery for existing Google accounts/);
+    }
+  }
   assert.doesNotThrow(() => checkProductionWebSettings(approved));
   assert.throws(() => checkProductionWebSettings({ ...approved, EXPO_PUBLIC_MINTEA_WEB_ORIGIN: 'http://127.0.0.1' }),
     /HTTPS DNS origin/);
@@ -487,7 +494,7 @@ test('the operator rehearsal requires the approved contact on the canonical prod
   for (const host of ['mintea-ai.app', 'mintea-seven.vercel.app']) {
     const deployment = { ...canonical, GITHUB_REPOSITORY: undefined, VERCEL_PROJECT_PRODUCTION_URL: host };
     assert.throws(() => checkProductionWebSettings(deployment), /valid public publisher name and support email/);
-    assert.doesNotThrow(() => checkProductionWebSettings({ ...deployment, ...storeContact }));
+    assert.doesNotThrow(() => checkProductionWebSettings({ ...deployment, ...storeContact, EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN: 'false' }));
   }
   const independent = { ...production, ...storeSite, VERCEL_ENV: 'production', VERCEL_PROJECT_PRODUCTION_URL: 'budget.example.com' };
   assert.doesNotThrow(() => checkProductionWebSettings(independent));
@@ -555,7 +562,7 @@ test('the outer Vercel verification uses only allowlisted production settings an
     mkdirSync(join(temporaryExport, dirname(entry)), { recursive: true });
     writeFileSync(join(temporaryExport, 'index.html'),
       `<html><head>${writeWebStyles(temporaryExport)}</head><body><div id="root"></div><script src="/${entry}"></script></body></html>`);
-    const values = Object.values(env);
+    const values = [...Object.values(env), env.EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN === 'false' ? 'mintea-email-only-v1' : 'mintea-web-google-v1'];
     if (personal) values.push('mintea-personal-site-v1');
     else if (env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME) values.push('mintea-publisher-site-v1');
     writeFileSync(join(temporaryExport, entry), JSON.stringify(values));
@@ -702,7 +709,7 @@ test('the outer Vercel verification uses only allowlisted production settings an
   assert.match(check(deployed).stderr, /approved Mintea release identity/);
   assert.match(check().stderr, /approved Mintea release identity/);
 
-  const approved = { ...supported, ...canonical };
+  const approved = { ...supported, ...canonical, EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN: 'false' };
   prepareArtifact(approved);
   writePulled(approved);
   const verifiedCanonical = check(deployed);
@@ -725,6 +732,11 @@ test('the outer Vercel verification uses only allowlisted production settings an
   writeFileSync(deletionPage, storeDeletion);
   const liveBundle = join(artifact, entry);
   const publisherEntry = readFileSync(liveBundle, 'utf8');
+  for (const wrongMode of ['', 'mintea-web-google-v1', 'mintea-email-only-v1","mintea-web-google-v1']) {
+    writeFileSync(liveBundle, publisherEntry.replace('mintea-email-only-v1', wrongMode));
+    assert.match(check(deployed).stderr, /email-only sign-in/);
+  }
+  writeFileSync(liveBundle, publisherEntry);
   // A route split from the executing app may also be left over from an old export.
   writeFileSync(join(dirname(liveBundle), 'unreferenced.js'), publisherEntry);
   for (const wrongMode of ['', 'mintea-personal-site-v1', 'mintea-publisher-site-v1","mintea-personal-site-v1']) {
@@ -831,6 +843,7 @@ test('Vercel checks production and builds previews offline even with production 
         JSON.stringify([process.env.EXPO_PUBLIC_SUPABASE_URL, process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY,
           process.env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME, process.env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL,
           process.env.EXPO_PUBLIC_MINTEA_SITE_URL,
+          process.env.EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN === 'false' ? 'mintea-email-only-v1' : 'mintea-web-google-v1',
           process.env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME ? 'mintea-publisher-site-v1' : 'mintea-personal-site-v1']));
       if (process.env.FIXTURE_STORE_PAGES) {
         const dir = root + '/static/resources';
@@ -918,7 +931,7 @@ test('Vercel checks production and builds previews offline even with production 
     assert.deepEqual(run({ VERCEL_ENV: 'production', ...production, FIXTURE_DEMO_EXPORT: '1' }), [1, 'build\n']);
     assert.deepEqual(run({ VERCEL_ENV: 'production', ...production }), [0, 'build\nreadiness\n']);
     assert.deepEqual(run({ VERCEL_ENV: 'production', ...production, MINTEA_WALLET_PICKER: 'invalid' }), [1, 'build\n']);
-    const store = { VERCEL_ENV: 'production', ...production, MINTEA_STORE_BUILD: '1' };
+    const store = { VERCEL_ENV: 'production', ...production, MINTEA_STORE_BUILD: '1', EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN: 'false' };
     assert.deepEqual(run(store), [1, '']);
     assert.deepEqual(run({ ...store, ...storeContact }), [1, '']);
     assert.deepEqual(run({ ...store, ...storePublicConfig }), [1, 'build\n']);

@@ -460,12 +460,16 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
   const unsupported = account.institution?.unsupported;
   const balanceRefreshUnsupported = account.institution?.balanceRefreshUnsupported;
   const setupPending = ownsAccount && account.institution?.setupPending;
-  const reviewNotice = setupPending ? { label: PLAID_SETUP_PENDING_LABEL, detail: PLAID_SETUP_PENDING_DETAIL }
+  const liveBank = account.institution?.environment !== 'sandbox';
+  const broken = needsReconnect(account);
+  const reviewNotice = setupPending ? {
+    label: PLAID_SETUP_PENDING_LABEL,
+    detail: liveBank ? 'Finishing live bank setup is paused. Review the connection in Bank settings.' : PLAID_SETUP_PENDING_DETAIL,
+  }
     : balanceRefreshUnsupported ? { label: BALANCE_REFRESH_UNAVAILABLE_LABEL, detail: BALANCE_REFRESH_UNAVAILABLE_DETAIL } : null;
-  const reviewConnectionId = reviewNotice && ownsAccount && profile.isSuccess &&
+  const reviewConnectionId = (reviewNotice || (broken && liveBank)) && ownsAccount && profile.isSuccess &&
     !profile.isPaused && !profile.isPlaceholderData && profile.data.id === session?.user.id &&
     profile.data.household_id === account.household_id ? account.plaid_item_id : null;
-  const broken = needsReconnect(account);
   const shortcutsLocked = settingsBusy || editing;
   const canRecordActivity = session && manualActivityAccounts([account], account.household_id, session.user.id).eligible.length > 0;
   const canImportStatement = ownsAccount && canRecordActivity;
@@ -606,6 +610,7 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
             </Text>
             <Text className="text-sm text-amber-700 dark:text-amber-300 mt-1 mb-3">
               {reviewNotice?.detail ?? (unsupported ? 'Your bank no longer supports syncing through this connection.'
+                : broken && ownsAccount && liveBank ? 'Reconnecting live banks is paused. You can still import a statement.'
                 : account.institution?.errorMessage ?? (ownsAccount
                   ? 'Your bank needs you to sign in again before we can sync.' : 'Some updates from this bank may be unavailable.'))}
             </Text>
@@ -618,7 +623,7 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
                   onPress={(event) => openStatementImport(event.currentTarget)} />
               </View>
             ) : null}
-            {broken && account.plaid_item_id && ownsAccount ? (
+            {broken && account.plaid_item_id && ownsAccount && !liveBank ? (
               <LinkAccountButton
                 label="Reconnect"
                 itemId={account.plaid_item_id}
@@ -627,6 +632,10 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
                   ? (opener) => openStatementImport(opener, true) : undefined}
                 onLinked={() => queryClient.invalidateQueries()}
               />
+            ) : null}
+            {broken && liveBank && canImportAfterReconnect ? (
+              <Button label="Import statements" variant="secondary" disabled={shortcutsLocked}
+                onPress={(event) => openStatementImport(event.currentTarget, true)} />
             ) : null}
             {reviewConnectionId ? (
               <Button label="Review bank connection" variant="secondary" disabled={shortcutsLocked} onPress={() => {

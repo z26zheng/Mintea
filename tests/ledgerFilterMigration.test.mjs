@@ -1,3 +1,4 @@
+import { fictionalEnrollment } from '../scripts/local-ledger-enrollment.mjs';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -68,6 +69,7 @@ async function fixture(db) {
       assert.deepEqual(await matcherContract(), before);
     } else await db.exec(sql);
   }
+  await db.exec(fictionalEnrollment);
   await db.query("insert into auth.users(id,email) values ($1,'owner@example.test'),($2,'member@example.test')", [owner, member]);
   const { rows: [{ household_id: home }] } = await db.query('select household_id from profiles where id=$1', [owner]);
   const token = await asUser(db, owner, async () => (await db.query(

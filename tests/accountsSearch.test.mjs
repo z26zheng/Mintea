@@ -4,6 +4,7 @@ import test from 'node:test';
 import ts from 'typescript';
 import * as accounts from '../packages/core/src/domain/accounts.ts';
 import { filterAccountsForList } from '../packages/core/src/domain/accountList.ts';
+import { assessConnectionForLaunch } from '../packages/core/src/domain/connectionHealth.ts';
 import { visibleCreditCards } from '../packages/core/src/domain/cardUsage.ts';
 import { reportCurrencyCode } from '../packages/core/src/domain/reports.ts';
 import { formatMoney } from '../packages/core/src/domain/money.ts';
@@ -43,7 +44,10 @@ function accountsPage(rows, width = 390, fontScale = 1) {
   const types = (names) => Object.fromEntries(names.split(' ').map((name) => [name, name]));
   const jsx = (type, props) => ({ type, props });
   const query = (key) => () => ({ queryKey: [key] });
-  const navigation = { setParams: (patch) => { visits.push(patch); params = { ...params, ...patch }; } };
+  const navigation = {
+    setParams: (patch) => { visits.push(patch); params = { ...params, ...patch }; },
+    navigate: (route) => visits.push(route),
+  };
   const modules = {
     react: {
       Fragment: 'Fragment', useCallback: (fn) => fn, useRef: (current) => ({ current }),
@@ -72,9 +76,9 @@ function accountsPage(rows, width = 390, fontScale = 1) {
       onlineManager: { isOnline: () => online },
     },
     '@mintea/core': {
-      ...accounts, filterAccountsForList, reportCurrencyCode, isValidTimeZone: () => true, visibleCreditCards,
+      ...accounts, assessConnectionForLaunch, filterAccountsForList, reportCurrencyCode, isValidTimeZone: () => true, visibleCreditCards,
       attachInstitutions: (rows) => rows.map((row) => ({ ...row, institution: null })),
-      accountsQuery: query('accounts'), profileQuery: query('profile'), propertiesQuery: query('properties'), plaidItemsQuery: query('institutions'),
+      accountsQuery: query('accounts'), profileQuery: query('profile'), propertiesQuery: query('properties'), bankStatusItemsQuery: query('institutions'),
     },
     '../../lib/choiceKeyboard': {},
     '../../lib/accountDisambiguation': accountDisambiguation,
@@ -82,7 +86,10 @@ function accountsPage(rows, width = 390, fontScale = 1) {
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/breakpoints': { useBreakpoint: () => ({ width, isCompact: width < 768 }) },
     '../../lib/bankConnectionLabels': { bankConnectionLabels: () => new Map() },
-    '../../lib/bankConnectionNavigation': {},
+    '../../lib/bankConnectionNavigation': {
+      bankConnectionsHref: { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } },
+      bankConnectionIntent: { remember: (scope, itemId) => visits.push({ scope, itemId }) },
+    },
     '../../lib/useEvidenceFocus': { useEvidenceFocus: () => ({}) },
     '../../lib/usePlaidConnect': { usePlaidExchangeReview: () => ({ enrollmentPaused, review: exchangeReview,
       store: { isEnrollmentPaused: () => enrollmentPaused, read: () => exchangeReview } }) },
@@ -165,6 +172,30 @@ test('Accounts can request bank sync explicitly while the pull gesture reloads s
     action.props.onPress();
     assert.deepEqual(page.refreshActions, ['saved', hasOwner ? 'banks' : 'saved']);
   }
+});
+
+test('Accounts tells owners which saved connections can be repaired during the launch hold', () => {
+  const page = accountsPage([account('checking')]);
+  const live = { id: 'live', owner_user_id: 'reader', household_id: 'home', status: 'revoked',
+    error_code: 'USER_PERMISSION_REVOKED', plaid_environment: 'production', institution_name: 'Live bank' };
+  page.data.institutions = [
+    live,
+    { ...live, id: 'sandbox', plaid_environment: 'sandbox', institution_name: 'Test bank' },
+    { ...live, id: 'previous', household_id: 'previous', institution_name: 'Previous household bank' },
+    { ...live, id: 'shared', owner_user_id: 'another', institution_name: 'Another member’s bank' },
+  ];
+  const { tree } = page.render();
+  const text = tree.filter(({ type }) => type === 'Text').map(({ props }) => String(props.children));
+  assert.ok(text.some((value) => value.includes('Reconnecting live banks is paused. Review or disconnect')));
+  assert.ok(text.includes('Access was revoked at the bank. Reconnect to restore it.'));
+  assert.ok(!text.includes('Previous household bank'));
+  assert.ok(!text.includes('Another member’s bank'));
+  const liveRow = tree.find(({ type, props }) => type === 'Row' && props.children?.[0]?.props.children?.[0]?.props.children === 'Live bank');
+  liveRow.props.onPress();
+  assert.deepEqual(page.visits, [
+    { scope: { userId: 'reader', householdId: 'home' }, itemId: 'live' },
+    { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } },
+  ]);
 });
 
 test('Accounts uses the fitted balance for signed net worth and both subtotals', () => {
@@ -538,24 +569,22 @@ test('the hidden-account shortcut reveals verified accounts across currencies an
   assert.equal(page.visits.at(-1), '/account/new');
 });
 
-test('Accounts keeps manual entry and imports available for a pause before Link, but blocks them during post-Link review', () => {
+test('Accounts keeps manual entry and statement review available during a paused Link review', () => {
   const page = accountsPage([account('Cash')]);
   page.render().tree.find(({ props }) => props.label === 'Add account').props.onPress();
   const labels = ['Add manual account', 'Import statements'];
   page.setEnrollmentPause(null);
   const actions = labels.map(label => page.render().addAction(label));
-  assert.deepEqual(actions.map(action => action.disabled), [false, false]);
+  assert.ok(actions.every(action => !action.disabled));
   page.setEnrollmentPause({ phase: 'unconfirmed' });
   for (const old of actions) old.onPress();
+  assert.deepEqual(page.visits, []);
   for (const label of labels) {
     const action = page.render().addAction(label);
-    assert.equal(action.disabled, true);
+    assert.ok(!action.disabled);
     action.onPress();
   }
-  assert.deepEqual(page.visits, []);
-  page.setEnrollmentPause(null);
-  page.render().addAction('Import statements').onPress();
-  assert.deepEqual(page.visits, ['/import']);
+  assert.deepEqual(page.visits, ['/account/new', '/import']);
 });
 
 test('a single account has the same search and clear path', () => {

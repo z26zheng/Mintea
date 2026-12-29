@@ -6,6 +6,8 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { authActionFile, authActionHtml, authActionPath } from '../scripts/auth-email-action.mjs';
 import { serveWebDemo } from '../scripts/serve-web-demo.mjs';
+import { optionalEmailWithdrawalHtml } from '../scripts/optional-email-withdrawal-page.mjs';
+import { emailWithdrawalPageFile, emailWithdrawalPagePath } from '../supabase/functions/_shared/emailOrigin.ts';
 
 const demoMarker = '<meta name="mintea-build-mode" content="demo" />';
 const previewConfirmation = authActionHtml({ preview: true });
@@ -28,6 +30,7 @@ async function demoFixture(t) {
     write('static/resources/terms.html', page('Connect terms')),
     write('static/resources/delete-account.html', page('Delete account')),
     write(authActionFile, previewConfirmation),
+    write(emailWithdrawalPageFile, optionalEmailWithdrawalHtml()),
     write('_expo/static/js/web/entry.js', 'console.log("demo");'),
     write('_expo/static/css/style.css', 'h1 { color: green; }'),
     write('static/landing/leaf.glb', 'model'),
@@ -63,6 +66,11 @@ test('the local demo rewrites public and SPA routes and delivers the exported as
   assert.equal(confirmation.headers.get('cache-control'), 'no-store');
   assert.equal(confirmation.headers.get('referrer-policy'), 'no-referrer');
   assert.equal(await confirmation.text(), previewConfirmation);
+  const withdrawal = await fetch(new URL(emailWithdrawalPagePath, origin), { redirect: 'manual' });
+  assert.equal(withdrawal.status, 200);
+  assert.equal(withdrawal.headers.get('cache-control'), 'no-store');
+  assert.equal(withdrawal.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal(await withdrawal.text(), optionalEmailWithdrawalHtml());
   for (const [path, type, body] of [
     ['/_expo/static/js/web/entry.js', 'text/javascript; charset=utf-8', 'console.log("demo");'],
     ['/_expo/static/css/style.css', 'text/css; charset=utf-8', 'h1 { color: green; }'],
@@ -135,4 +143,12 @@ test('the demo server requires the generated inert confirmation page before list
 
   await rm(join(directory, authActionFile));
   await assert.rejects(serveWebDemo(directory), { code: 'ENOENT' });
+});
+
+test('the demo refuses an active email withdrawal destination or a rewritten app entry', async (t) => {
+  const { directory, write } = await demoFixture(t);
+  for (const content of [optionalEmailWithdrawalHtml({ projectUrl: 'https://mail.example.com' }), demoMarker]) {
+    await write(emailWithdrawalPageFile, content);
+    await assert.rejects(serveWebDemo(directory), /inert email withdrawal page/);
+  }
 });

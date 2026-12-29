@@ -10,6 +10,7 @@ import ts from 'typescript';
 import { mountDomFixture } from './support/mountDomFixture.mjs';
 
 import * as overviewReadScope from '../apps/mintea/components/overview/overviewReadScope.ts';
+import * as familyLaunchScope from '../apps/mintea/lib/familyLaunchScope.ts';
 import { overviewBillScopeMatches, overviewEmptyActivity, overviewHistoryScope, overviewReviewAction } from '../apps/mintea/components/overview/overviewReadScope.ts';
 import { addBillDays, recurringTotals } from '../packages/core/src/domain/recurring.ts';
 import * as dates from '../packages/core/src/domain/dates.ts';
@@ -970,7 +971,9 @@ test('first-account setup keeps manual and budget actions available while bank a
   let offerInvite = true;
   let currentInviteSession = true;
   let inviteScreenFocused = true;
+  const familyFixture = { familyInvitationsOpen: true };
   const { FamilyInvitationFirst } = loadOverview('../family/FamilyInvitationFirst.tsx', {
+    '../../lib/familyLaunchScope': familyFixture,
     'expo-router': { useNavigation: () => ({ isFocused: () => inviteScreenFocused }) },
     'react-native': {
       Platform: platform, View: pass,
@@ -1179,6 +1182,10 @@ test('first-account setup keeps manual and budget actions available while bank a
   renderSetup(ready);
   controls.get('Join a family').onPress();
   assert.deepEqual(routes.slice(routeCount), ['/family/accept']);
+  familyFixture.familyInvitationsOpen = familyLaunchScope.familyInvitationsOpen;
+  assert.doesNotMatch(renderSetup(ready), /Join a family/);
+  openInvitation();
+  assert.equal(routes.length, routeCount + 1);
 
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const queries = new QueryClient();
@@ -1368,7 +1375,6 @@ test('first-account bank checks keep setup controls and an open Plaid profile dr
 
 test('Plaid offers a free statement route and gates setup while an exchange saves or needs review', async () => {
   for (const [platform, nativeSimplefin] of [['web', false], ['ios', false], ['android', false], ['ios', true]]) {
-    const canStartSimplefin = platform === 'web' || nativeSimplefin;
     const actions = new Map();
     const modals = [];
     const setupRoutes = [];
@@ -1377,14 +1383,16 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     let slot = 0;
     let phase = 'idle';
     let persisted = false;
+    let currentSession = true;
     let waitingExchange;
-    const sessionScope = {};
+    let sessionScope = {};
     const heading = { focus() {} };
     const manualHref = { pathname: '/account/new', params: { recordActivity: '1' } };
     const connectionsHref = { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } };
     const modules = {
       react: {
-        useCallback: (callback) => callback, useEffect: empty, useId, useRef: (current) => ({ current }),
+        useCallback: (callback) => callback, useEffect: empty, useLayoutEffect: empty, useMemo: (factory) => factory(),
+        useId, useRef: (current) => ({ current }),
         useState(initial) {
           const index = slot++;
           if (!(index in slots)) slots[index] = initial;
@@ -1411,7 +1419,10 @@ test('Plaid offers a free statement route and gates setup while an exchange save
         if (!persisted) throw new EdgeFunctionTransportError('Exchange response lost');
         return { itemId: 'existing-bank' };
       } },
-      './auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, sessionScope, isCurrentSession: () => true }) },
+      './auth': { useAuth: () => {
+        const login = sessionScope;
+        return { session: { user: { id: 'reader' } }, sessionScope, isCurrentSession: () => currentSession && sessionScope === login };
+      } },
       './authSession': { localSessionId: empty },
       './requestDeadline': deadlines,
       'expo-constants': { __esModule: true, default: { expoConfig: { extra: { nativeSimplefin } } } },
@@ -1437,6 +1448,32 @@ test('Plaid offers a free statement route and gates setup while an exchange save
       '../lib/useWebPlaidFlow': { useWebPlaidFlow: () => ({ ...connect.usePlaidConnect(), phase }) },
       './PlaidLinkFailure': loadOverview('../PlaidLinkFailure.tsx', modules),
     });
+    const { PlaidConnectOptions } = loadOverview('../PlaidConnectOptions.tsx', {
+      ...modules, '@mintea/core': { normalizePlaidPhoneNumber }, '../lib/usePlaidConnect': connect,
+      './BankAvailability': { BankAvailability: ({ showCheck, renderSetup }) =>
+        renderSetup(false, showCheck ? 'Check bank linking availability' : null, () => false) },
+      './PlaidLink': { LinkAccountButton },
+    });
+    const { FirstBankAction } = loadOverview('FirstBankAction.tsx', {
+      ...modules, '@tanstack/react-query': { useQuery: () => ({ data: [], isSuccess: true, isFetchedAfterMount: true }) },
+      '@mintea/core': { queryKeys: { plaidItems: ['plaid-items'] } }, '../../lib/auth': modules['./auth'],
+      '../../lib/accountAccessBoundary': modules['../lib/accountAccessBoundary'],
+      '../../lib/bankConnectionNavigation': modules['../lib/bankConnectionNavigation'],
+      '../../lib/requestDeadline': deadlines, '../../lib/useInlineFocus': { useInlineFocus: () => ({ target: empty }) },
+      '../../lib/usePlaidConnect': connect, '../PlaidConnectOptions': { PlaidConnectOptions }, '../ui': modules['./ui'],
+    });
+    const { Welcome, AccountSetupCard } = loadOverview('Welcome.tsx', {
+      ...modules, 'react-native': { ...modules['react-native'], useWindowDimensions: () => ({ width: 390, height: 700, fontScale: 1 }) },
+      'react-native-safe-area-context': { SafeAreaView: pass }, '../../lib/routeModal': modules['../lib/routeModal'],
+      '../ui': { ...modules['./ui'], Card: pass, Screen: pass }, '../PlaidConnectOptions': { PlaidConnectionFeedback: empty },
+      './FirstBankAction': { FirstBankAction }, './WelcomeIllustration': { WelcomeIllustration: empty },
+    });
+    function renderEmptySetup(page) {
+      slots.length = 0;
+      slot = 0;
+      actions.clear();
+      return renderToStaticMarkup(createElement(page === 'Accounts' ? Welcome : AccountSetupCard, { householdId: 'home', page }));
+    }
     const alternatives = { manualHref, importCsv: true };
     const setupActions = [['Add manual account', manualHref], ['Import statements', '/import']];
     const beforeLink = createElement('div', null, setupActions.map(([label, href]) =>
@@ -1475,15 +1512,9 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     const statementOpener = {};
     actions.get('Import a statement').onPress({ currentTarget: statementOpener });
     assert.deepEqual(modals.pop().slice(0, 2), ['/import', statementOpener]);
-    if (canStartSimplefin) {
-      assert.match(expanded, /existing paid SimpleFIN Bridge subscription.*Availability depends on your Mintea account/);
-      assert.equal(actions.has('Manage SimpleFIN connection'), false);
-    } else {
-      assert.match(expanded, /Check SimpleFIN availability for browser setup or manage a saved connection/);
-      assert.doesNotMatch(expanded, /existing paid SimpleFIN Bridge subscription/);
-      assert.equal(actions.has(simplefinAccessLabel), false);
-    }
-    const bridgeAction = canStartSimplefin ? simplefinAccessLabel : 'Manage SimpleFIN connection';
+    assert.match(expanded, /New SimpleFIN setup is paused.*review or forget saved access/);
+    assert.doesNotMatch(expanded, /existing paid SimpleFIN Bridge subscription|browser setup/);
+    const bridgeAction = simplefinAccessLabel;
     actions.get(bridgeAction).onPress({ currentTarget: statementOpener });
     assert.deepEqual(modals.pop().slice(0, 2), [simplefinImportHref, statementOpener]);
     actions.get('Can’t find your bank?').onPress();
@@ -1506,11 +1537,10 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     assert.equal(actions.has('Can’t find your bank?'), false);
     assert.equal(actions.get(recoveryLabel).expanded, false);
     assert.equal(actions.has(simplefinAccessLabel), false);
-    assert.equal(actions.has('Manage SimpleFIN connection'), false);
     actions.get(recoveryLabel).onPress();
     assert.match(render({ beforeLink, statementHelp: true }), /Other ways to add activity.*Use Import statements/);
     assert.equal(actions.has('Import a statement'), false);
-    assert.equal(actions.has(simplefinAccessLabel), canStartSimplefin);
+    assert.equal(actions.has(simplefinAccessLabel), true);
     render({ statementHelp: true });
     assert.equal(actions.has('Import statements'), true, 'the failure panel offers import without first setup');
     assert.equal(actions.has('Import a statement'), false);
@@ -1557,15 +1587,11 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     assert.deepEqual(modals, []);
     actions.get('Record activity').onPress({ currentTarget: importOpener });
     assert.deepEqual(modals.pop().slice(0, 2), ['/transaction/new', importOpener]);
-    if (canStartSimplefin) {
-      actions.get(simplefinAccessLabel).onPress({ currentTarget: importOpener });
-      const [bridgeDestination, bridgeOpener, bridgeFallback] = modals.pop();
-      assert.deepEqual(bridgeDestination, simplefinImportHref);
-      assert.equal(bridgeOpener, importOpener);
-      assert.equal(bridgeFallback(), heading);
-    } else {
-      assert.equal(actions.has(simplefinAccessLabel), false);
-    }
+    actions.get(simplefinAccessLabel).onPress({ currentTarget: importOpener });
+    const [bridgeDestination, bridgeOpener, bridgeFallback] = modals.pop();
+    assert.deepEqual(bridgeDestination, simplefinImportHref);
+    assert.equal(bridgeOpener, importOpener);
+    assert.equal(bridgeFallback(), heading);
 
     hook.failToOpen('Your bank is unavailable through Plaid right now. Try again later or import a statement.', 'retry-first');
     assert.match(render(reconnect), /Reconnect.*Your bank is unavailable.*File imports are free.*Import statements/);
@@ -1664,6 +1690,100 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     const reviewPause = render({ beforeLink, statementHelp: true });
     assert.match(reviewPause, /New live bank connections are paused.*Review bank connections.*Check for a saved connection/);
     assert.doesNotMatch(reviewPause, /Connect an account|Import statements|Add manual account|SimpleFIN/);
+
+    const noNewBankActions = /Connect a bank with Plaid|Connect a different bank|Use a different Plaid profile|Check bank linking availability|Bank linking \(optional\)|SimpleFIN|Prepare bank coverage email/;
+    const uncertainReview = known.store.read();
+    for (const page of ['Accounts', 'Overview']) {
+      const firstReview = renderEmptySetup(page);
+      assert.match(firstReview, /New live bank connections are paused.*Review bank connections.*Check for a saved connection before adding or importing the same account.*For other accounts.*Add manual account.*Import statements/);
+      assert.doesNotMatch(firstReview, noNewBankActions);
+      assert.equal(firstReview.match(/Add manual account/g)?.length, 1);
+      assert.equal(firstReview.match(/Import statements/g)?.length, 1);
+      assert.equal(actions.get('Review bank connections').variant, 'secondary');
+      actions.get('Review bank connections').onPress();
+      assert.deepEqual(navigation.slice(-2), ['clear', connectionsHref]);
+      actions.get('Add manual account').onPress({ currentTarget: importOpener });
+      actions.get('Import statements').onPress({ currentTarget: importOpener });
+      assert.deepEqual(modals.splice(-2).map(([href, opener, fallback]) => [href, opener, fallback()]), [
+        [manualHref, importOpener, heading], ['/import', importOpener, heading],
+      ]);
+      assert.equal(known.store.read(), uncertainReview);
+      assert.equal(known.store.isEnrollmentPaused(), true);
+    }
+
+    const oldManual = actions.get('Add manual account').onPress;
+    const oldImport = actions.get('Import statements').onPress;
+    const opens = modals.length;
+    currentSession = false;
+    oldManual({ currentTarget: importOpener });
+    oldImport({ currentTarget: importOpener });
+    currentSession = true;
+    assert.equal(modals.length, opens);
+    const recovery = known.store.begin(uncertainReview, 'recovering');
+    oldManual({ currentTarget: importOpener });
+    oldImport({ currentTarget: importOpener });
+    assert.equal(modals.length, opens);
+    const pausedSaving = renderEmptySetup('Overview');
+    assert.match(pausedSaving, /Saving your bank connection…/);
+    assert.doesNotMatch(pausedSaving, /Add manual account|Import statements/);
+
+    known.store.settle(recovery, 'saved');
+    known.store.acknowledge(known.store.read(), 'uncertain');
+    oldManual({ currentTarget: importOpener });
+    oldImport({ currentTarget: importOpener });
+    assert.equal(modals.length, opens);
+    phase = 'open';
+    assert.doesNotMatch(renderEmptySetup('Overview'), /Add manual account|Import statements/);
+    phase = 'idle';
+    const pausedSaved = renderEmptySetup('Overview');
+    assert.match(pausedSaved, /The bank connection was saved.*Review bank connections.*Check for a saved connection.*Add manual account.*Import statements/);
+    assert.doesNotMatch(pausedSaved, noNewBankActions);
+    const pausedImport = actions.get('Import statements').onPress;
+    known.store.clearEnrollmentPause(known.store.getEnrollmentPauseRevision());
+    pausedImport({ currentTarget: importOpener });
+    assert.equal(modals.length, opens);
+    const unpausedSaved = renderEmptySetup('Overview');
+    assert.match(unpausedSaved, /Connect a different bank.*The bank connection was saved.*Review bank connections/);
+    assert.doesNotMatch(unpausedSaved, /Add manual account|Import statements/);
+
+    known.store.acknowledge(known.store.read(), 'none');
+    // The return page reconstructs the review from the status read. No Link
+    // request has failed in this login to set the original enrollment flag.
+    const returnedReview = known.store.observe(null, 'pending');
+    assert.doesNotMatch(renderEmptySetup('Accounts'), /Add manual account|Import statements/);
+    known.store.beginReviewAvailabilityCheck(returnedReview)('unavailable');
+    assert.equal(known.store.isEnrollmentPaused(), false);
+    for (const page of ['Accounts', 'Overview']) {
+      const afterSettings = renderEmptySetup(page);
+      assert.match(afterSettings, /Review bank connections.*Check for a saved connection.*For other accounts.*Add manual account.*Import statements/);
+      assert.doesNotMatch(afterSettings, noNewBankActions);
+      actions.get('Import statements').onPress({ currentTarget: importOpener });
+      assert.deepEqual(modals.pop().slice(0, 2), ['/import', importOpener]);
+    }
+    const checkedImport = actions.get('Import statements').onPress;
+    const completeRecheck = known.store.beginReviewAvailabilityCheck(returnedReview);
+    checkedImport({ currentTarget: importOpener });
+    assert.equal(modals.length, opens);
+    completeRecheck('unknown');
+    assert.doesNotMatch(renderEmptySetup('Overview'), /Add manual account|Import statements/);
+    const outdatedCheck = known.store.beginReviewAvailabilityCheck(returnedReview);
+    const currentCheck = known.store.beginReviewAvailabilityCheck(returnedReview);
+    outdatedCheck('unavailable');
+    currentCheck('available');
+    assert.doesNotMatch(renderEmptySetup('Accounts'), /Add manual account|Import statements/);
+    known.store.beginReviewAvailabilityCheck(returnedReview)('unavailable');
+    assert.match(renderEmptySetup('Accounts'), /Add manual account.*Import statements/);
+    checkedImport({ currentTarget: importOpener });
+    assert.equal(modals.length, opens);
+
+    const previousLoginImport = actions.get('Import statements').onPress;
+    sessionScope = {};
+    previousLoginImport({ currentTarget: importOpener });
+    assert.equal(modals.length, opens);
+    const nextStore = connect.usePlaidExchangeReview().store;
+    assert.notEqual(nextStore, known.store);
+    nextStore.observe(null, 'pending');
+    assert.doesNotMatch(renderEmptySetup('Accounts'), /Add manual account|Import statements/);
   }
 });
 

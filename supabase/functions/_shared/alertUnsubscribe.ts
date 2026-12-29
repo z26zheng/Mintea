@@ -6,6 +6,7 @@ const encoder = new TextEncoder();
 
 export const alertUnsubscribeWorkerPath = '/notification-email-feedback/unsubscribe';
 export const alertUnsubscribePublicPath = `/functions/v1${alertUnsubscribeWorkerPath}`;
+export { alertBrowserWithdrawalWorkerPath, alertBrowserWithdrawalPublicPath } from './withdrawalPaths.mjs';
 
 const lowerHex = (bytes: ArrayBuffer) => Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('');
 
@@ -48,7 +49,7 @@ export async function alertUnsubscribe({ userId, idempotencyKey, email }: {
   userId: string;
   idempotencyKey: string;
   email: string;
-}, env: Environment = edgeEnv): Promise<{ url: string; digest: string }> {
+}, env: Environment = edgeEnv): Promise<{ url: string; token: string; digest: string }> {
   const { origin, secret } = unsubscribeSettings(env);
   const address = email.trim().toLowerCase();
   if (!userId.trim() || userId.length > 128 || !idempotencyKey.trim() || idempotencyKey.length > 256 ||
@@ -61,7 +62,7 @@ export async function alertUnsubscribe({ userId, idempotencyKey, email }: {
     const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
     const input = encoder.encode(JSON.stringify(['mintea:alert-unsubscribe:v1', userId, idempotencyKey, address]));
     const token = lowerHex(await crypto.subtle.sign('HMAC', key, input));
-    return { url: `${origin}${alertUnsubscribePublicPath}?token=${token}`, digest: await alertUnsubscribeDigest(token) };
+    return { url: `${origin}${alertUnsubscribePublicPath}?token=${token}`, token, digest: await alertUnsubscribeDigest(token) };
   } finally {
     keyBytes.fill(0);
   }

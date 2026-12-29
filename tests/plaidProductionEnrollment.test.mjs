@@ -34,6 +34,7 @@ const status = load('plaid-exchange/status.ts', { '../_shared/http.ts': http, '.
 const persist = load('plaid-exchange/persist.ts');
 
 function fixture(endpoint, { environment = 'production', readerId = owner, settings = {}, phase = 'fresh',
+  useReleaseHold = false,
   linkClaim = { data: { admitted: true, dispatch_budget_ms: null, reservation_id: null } },
   linkReply = { link_token: 'synthetic-link', expiration: '2026-12-27T06:30:00Z' },
   registerLink = async () => ({ data: true }), claimDelay = 0,
@@ -86,6 +87,7 @@ function fixture(endpoint, { environment = 'production', readerId = owner, setti
   };
   const modules = {
     '../_shared/http.ts': http,
+    '../_shared/bankLaunchScope.ts': useReleaseHold ? load('_shared/bankLaunchScope.ts') : { liveBankSetupOpen: true },
     '../_shared/plaid.ts': plaid,
     '../_shared/plaidEnrollment.ts': admission,
     '../_shared/plaidLinkCallback.ts': callbacks,
@@ -117,6 +119,39 @@ function fixture(endpoint, { environment = 'production', readerId = owner, setti
   return { send, calls, settingsRead, setupCalls };
 }
 
+test('the production release hold overrides flags for old clients and late authorization callbacks', async () => {
+  const settings = { ...pilot, MINTEA_PLAID_PAID_CONNECT_ENABLED: 'true', PLAID_COUNTRY_CODES: 'US,CA' };
+  const scope = { useReleaseHold: true, settings };
+  const link = fixture('link-token', scope);
+  assert.deepEqual(await (await link.send({})).json(), pause);
+  const repair = await link.send({ itemId });
+  assert.equal(repair.status, 503);
+  assert.equal((await repair.json()).code, 'PLAID_PRODUCTION_REPAIR_PAUSED');
+  assert.deepEqual(link.calls, []);
+  assert.deepEqual(link.setupCalls, ['load-item']);
+  assert.equal((await fixture('link-token', { ...scope, environment: 'sandbox' }).send({})).status, 200);
+
+  for (const phase of ['fresh', 'busy', 'resume']) {
+    const exchange = fixture('exchange', { ...scope, phase });
+    const availability = await exchange.send({ action: 'availability-v1' });
+    assert.deepEqual(await availability.json(), { availability: 'unavailable', periodEndsAt: null });
+    assert.equal(availability.headers.get('Cache-Control'), 'private, no-store');
+    for (const body of [
+      { publicToken: 'already-issued', initialSync: 'background' },
+      { action: 'continue-link', publicToken: 'already-issued' },
+      { action: 'finish-saved', selector },
+    ]) {
+      const response = await exchange.send(body);
+      assert.equal(response.status, 503);
+      assert.deepEqual(await response.json(), pause);
+    }
+    assert.deepEqual(await (await exchange.send({ action: 'review-saved' })).json(), { review: null });
+    assert.deepEqual(await (await exchange.send({ action: 'status' })).json(), { status: 'uncertain' });
+    assert.deepEqual(exchange.calls.map(({ name }) => name), ['read_plaid_exchange_status']);
+    assert.deepEqual(exchange.setupCalls, []);
+  }
+});
+
 test('new production Link stays paused unless the verified caller matches the configured pilot', async () => {
   for (const setup of [{}, { settings: { ...pilot, MINTEA_PLAID_PRODUCTION_ENROLLMENT: 'off' } },
     { settings: { ...pilot, MINTEA_PLAID_PRODUCTION_ENROLLMENT: 'all' } },
@@ -130,7 +165,7 @@ test('new production Link stays paused unless the verified caller matches the co
     assert.deepEqual(await reply.json(), pause);
     assert.deepEqual(denied.calls, []);
   }
-  const allowed = fixture('link-token', { settings: pilot });
+  const allowed = fixture('link-token', { settings: { ...pilot, PLAID_COUNTRY_CODES: 'CA,US' } });
   const reply = await allowed.send({});
   assert.equal(reply.status, 200);
   assert.deepEqual(await reply.json(), { linkToken: 'synthetic-link', expiration: '2026-12-27T06:30:00Z' });
@@ -144,6 +179,8 @@ test('new production Link stays paused unless the verified caller matches the co
   assert.equal(dispatch.dispatchBefore, undefined);
   assert.deepEqual(dispatch.body.user, { client_user_id: owner });
   assert.deepEqual(dispatch.body.products, ['transactions']);
+  assert.deepEqual(dispatch.body.country_codes, ['US']);
+  assert.deepEqual(dispatch.body.transactions, { days_requested: 90 });
 });
 
 test('Production Link waits for a positive budget claim and does not retry a lost provider reply', async t => {
@@ -299,6 +336,7 @@ test('Sandbox Link and owner-verified production repair do not consult the enrol
   assert.equal((await sandbox.send({})).status, 200);
   assert.equal(sandbox.calls.length, 1);
   assert.equal(sandbox.calls[0].scope, 'sandbox');
+  assert.deepEqual(sandbox.calls[0].body.transactions, { days_requested: 90 });
   assert.equal(sandbox.settingsRead.some((name) => name.startsWith('MINTEA_PLAID_PRODUCTION_')), false);
 
   const repair = fixture('link-token', { environment: 'sandbox' });
@@ -306,6 +344,7 @@ test('Sandbox Link and owner-verified production repair do not consult the enrol
   assert.equal(repair.calls[0].scope, 'production');
   assert.equal(repair.calls[0].body.access_token, 'synthetic-item-credential');
   assert.equal('products' in repair.calls[0].body, false);
+  assert.equal('transactions' in repair.calls[0].body, false);
   assert.equal(repair.settingsRead.some((name) => name.startsWith('MINTEA_PLAID_PRODUCTION_')), false);
   const wrongReader = fixture('link-token', { readerId: other });
   assert.equal((await wrongReader.send({ itemId })).status, 404);

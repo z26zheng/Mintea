@@ -32,6 +32,7 @@ import { useTheme } from '../../lib/theme';
 import { sessionStorage } from '../../lib/sessionStorage';
 import { withRequestDeadline } from '../../lib/requestDeadline';
 import { useAccountSaveFocus } from '../../lib/useAccountSaveFocus';
+import { familySharingOpen } from '../../lib/familyLaunchScope';
 import {
   createAccountRecoveryStore, findAccountCreation, newAccountCreationAttempt, waitForAccountRecoveryStorage,
   type AccountCreationAttempt,
@@ -209,7 +210,8 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
   const { amount: balance, touched: balanceTouched, direction } = (currency ? balanceDrafts[currency] : undefined) ?? emptyBalance;
   const otherBalanceEntered = Object.entries(balanceDrafts).some(([code, draft]) => code !== currency && draft?.amount.trim());
   const hasBalanceDraft = Object.values(balanceDrafts).some((draft) => draft?.amount.trim() || draft?.direction === 'reverse');
-  const [visibility, setVisibility] = useState<AccountVisibility>('private');
+  const [visibilityChoiceDraft, setVisibility] = useState<AccountVisibility>('private');
+  const visibility = familySharingOpen ? visibilityChoiceDraft : 'private';
   const audience = useNewAccountAudience(client, profile.data, visibility);
   const [nameTouched, setNameTouched] = useState(false);
   const attempt = useRef<AccountAttempt | null>(null);
@@ -887,11 +889,12 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
                 {canUseCurrency ? 'Balance history starts today.' : !setupError && !setupPaused && !currency ? 'Loading household currency…' : null}
               </Text> : null}
             </View>
-            <View className="gap-2">
+            <View ref={familySharingOpen ? undefined : visibilityChoice}
+              tabIndex={!familySharingOpen && Platform.OS === 'web' ? -1 : undefined} className="gap-2">
               <Text className="text-sm font-medium text-ink-700 dark:text-ink-300">Who can see this account?</Text>
-              <SegmentedControl selectedRef={visibilityChoice} options={[{ value: 'private', label: 'Only me' }, { value: 'family', label: 'Family' }]}
+              {familySharingOpen ? <SegmentedControl selectedRef={visibilityChoice} options={[{ value: 'private', label: 'Only me' }, { value: 'family', label: 'Family' }]}
                 columns={choiceWidth < 136 ? 1 : undefined}
-                value={visibility} compact={compactForm} disabled={formInputsLocked} onChange={(value) => { if (!attempt.current && !completed) setVisibility(value); }} />
+                value={visibility} compact={compactForm} disabled={formInputsLocked} onChange={(value) => { if (!attempt.current && !completed) setVisibility(value); }} /> : null}
               {visibility === 'family' ? <NewAccountAudience audience={audience} busy={inputsLocked} records="this account and its transactions" /> : (
                 <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">Only you can see this account and its transactions.</Text>
               )}

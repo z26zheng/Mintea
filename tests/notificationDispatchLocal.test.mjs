@@ -9,13 +9,13 @@ import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
 import { refreshNotificationConditions } from '../supabase/functions/_shared/notificationEvaluation.ts';
 import { dispatchRecipient } from '../supabase/functions/notification-dispatch/delivery.ts';
 import { enableWeeklyReviewEmail, setAlertEmailChoice } from './support/alertChoices.mjs';
-import { withNotificationMailFixture } from './support/notificationMailCapacity.mjs';
+import { fixtureReplyTo, mailReviewId, withNotificationMailFixture } from './support/notificationMailCapacity.mjs';
 
 // Only PostgREST is real. Neither the Auth adapter nor the provider stub has a network path.
-const config = { deliveryMode: 'send', from: 'Mintea <alerts@example.test>', apiKey: 'local-only' };
+const config = { deliveryMode: 'send', from: 'Mintea <alerts@example.test>', replyTo: fixtureReplyTo, apiKey: 'local-only' };
 const env = name => ({
   SUPABASE_URL: 'https://mintea.example.com',
-  MINTEA_ALERT_UNSUBSCRIBE_SECRET: 'ab'.repeat(32),
+  MINTEA_OPTIONAL_EMAIL_REVIEW_ID: mailReviewId, MINTEA_ALERT_UNSUBSCRIBE_SECRET: 'ab'.repeat(32),
   MINTEA_APP_URL: 'https://accounts.example.com',
 })[name];
 const data = result => {
@@ -157,13 +157,27 @@ test('a lost provider reply retries the same message and cannot open another slo
     data(await service.from('notification_deliveries').update({ available_at: new Date(0).toISOString() })
       .eq('recipient_user_id', readers.member.id).eq('status', 'failed'));
     let calls = 0;
-    const changed = await dispatchRecipient(member.scope, config, {
-      env: key => key === 'MINTEA_APP_URL' ? 'https://changed.example.com' : env(key),
+    const nextSite = 'https://changed.example.com';
+    const nextReview = randomUUID();
+    const runAtSite = review => dispatchRecipient(member.scope, config, {
+      env: key => key === 'MINTEA_APP_URL' ? nextSite : key === 'MINTEA_OPTIONAL_EMAIL_REVIEW_ID' ? review : env(key),
       fetcher: () => { calls++; return Response.json({ id: randomUUID() }); },
     });
+    const mismatched = await runAtSite(mailReviewId);
+    assert.equal(mismatched.deferred, 1);
+    assert.equal(calls, 0);
+    data(await service.rpc('fixture_replace_mail_review', { p_review: nextReview, p_app: nextSite }));
+    const changed = await runAtSite(nextReview);
     assert.equal(changed.suppressed, 1);
     assert.equal(calls, 0);
-  }, signal, { serviceAccess: true });
+  }, signal, { serviceAccess: true, fixtureSql: `
+    create function public.fixture_replace_mail_review(p_review uuid,p_app text) returns void
+    language sql security definer set search_path = '' as $$
+      update mintea_mail.optional_sender_review set review_id=p_review,app_origin=p_app where singleton;
+    $$;
+    revoke all on function public.fixture_replace_mail_review(uuid,text) from public,anon,authenticated;
+    grant execute on function public.fixture_replace_mail_review(uuid,text) to service_role;
+  ` });
 });
 
 test('a later critical connection beats a full page of routine alerts and stale callers cannot consume a new household queue', {
@@ -177,7 +191,7 @@ test('a later critical connection beats a full page of routine alerts and stale 
     const anotherHome = { ...request, p_household_id: randomUUID() };
     assert.deepEqual(await page(anotherHome), []);
     const [first] = await page(request);
-    const staleClaim = {
+    const staleClaim = { p_sender_review_id: mailReviewId,
       ...request, p_delivery_id: first.id, p_attempt: 1, p_version: first.notification_version,
       p_email: owner.email, p_token_digest: digest('receipt'), p_payload_digest: digest('message'),
     };

@@ -12,6 +12,7 @@ async function seed(db) {
   await db.exec(`
     alter table auth.users disable trigger on_auth_user_created;
     insert into auth.users (id, email) values ('${owner}', 'owner@example.test'), ('${member}', 'member@example.test'), ('${other}', 'other@example.test');
+    alter table auth.users enable trigger on_auth_user_created;
     insert into public.households (id, name, timezone) values
       ('${household}', 'Shared', 'Etc/GMT+12'), ('${outsiderHousehold}', 'Outside', 'UTC');
     insert into public.household_members (household_id, user_id, role) values
@@ -26,7 +27,8 @@ async function seed(db) {
   `);
 }
 
-async function withDb(run) {
+async function withDb(run, { sharedCard = false } = {}) {
+  let existing;
   const db = new PGlite();
   try {
     await db.exec(`create role anon; create role authenticated; create role service_role bypassrls; create schema auth;
@@ -44,9 +46,14 @@ async function withDb(run) {
           .replace(/create index transactions_description_trgm_idx[\s\S]*?;\s*/g, '');
       }
       if (path === '20261221000800_atomic_manual_accounts.sql') await seed(db);
+      if (sharedCard && path === '20261228085600_hold_new_family_access.sql') {
+        // Verify the current reader can edit or limit a card already shared
+        // before the pause. Creation after the pause must stay private.
+        existing = await asUser(db, owner, () => create(db, { visibility: 'family' }));
+      }
       await db.exec(sql);
     }
-    await run(db);
+    await run(db, existing);
   } finally {
     await db.close();
   }
@@ -59,7 +66,7 @@ async function asUser(db, user, run) {
 
 const create = async (db, overrides = {}) => {
   const input = { household, key: 'test-manual-request-0001', name: 'Credit card', type: 'credit', isAsset: false,
-    balance: 2500, currency: 'CAD', visibility: 'family', ...overrides };
+    balance: 2500, currency: 'CAD', visibility: 'private', ...overrides };
   const params = [input.household, input.key, input.name, input.type, input.isAsset, input.balance, input.currency, input.visibility];
   if (input.visibility === 'family') {
     const recipients = await rows(db, 'select membership_token from public.list_family_report_recipients($1)', [input.household]);
@@ -83,8 +90,11 @@ test('manual creation is idempotent, household-currency scoped and writes a repo
       where household_id = $1 and owner_user_id = $2 and manual_create_request_id = $3`,
     [household, member, 'test-manual-request-0001']);
     await asUser(db, member, async () => {
+      await assert.rejects(create(db, { visibility: 'family' }), { code: '42501', message: /sharing is paused/ });
+      assert.deepEqual(await findReceipt(), []);
       await assert.rejects(create(db, { currency: 'USD' }), /currency.*changed|currency.*unavailable/i);
       const account = await create(db);
+      assert.equal(account.visibility, 'private');
       const retried = await create(db);
       assert.equal(retried.id, account.id);
       assert.deepEqual(await findReceipt(), [{ id: account.id }]);
@@ -104,8 +114,8 @@ test('manual creation is idempotent, household-currency scoped and writes a repo
 });
 
 test('manual detail changes are atomic, reject stale overwrites and respect existing privacy and data paths', async () => {
-  await withDb(async (db) => {
-    const shared = await asUser(db, owner, () => create(db));
+  await withDb(async (db, shared) => {
+    assert.equal(shared.visibility, 'family');
     const privateAccount = await asUser(db, owner, () => create(db, { key: 'test-manual-private-002', visibility: 'private',
       name: 'Overdrawn', type: 'depository', isAsset: true, balance: -800 }));
     const updated = await asUser(db, member, () => save(db, shared, -3200, 'Shared credit'));
@@ -132,12 +142,12 @@ test('manual detail changes are atomic, reject stale overwrites and respect exis
     assert.equal((await rows(db, 'select deleted_at is not null as removed from public.transactions where account_id = $1', [shared.id]))[0].removed, true);
     await assert.rejects(db.exec(`insert into public.account_balances (household_id,account_id,date,balance_cents)
       values ('${outsiderHousehold}', '${property}', current_date + 1, 10)`), /account_balances_same_household/);
-  });
+  }, { sharedCard: true });
 });
 
 test('manual card limits require the owner, verified currency and a current account revision', async () => {
-  await withDb(async (db) => {
-    const card = await asUser(db, owner, () => create(db));
+  await withDb(async (db, card) => {
+    assert.equal(card.visibility, 'family');
     const cash = await asUser(db, owner, () => create(db, {
       key: 'test-manual-cash-000002', name: 'Cash', type: 'depository', isAsset: true,
     }));
@@ -196,7 +206,7 @@ test('manual card limits require the owner, verified currency and a current acco
     await rows(db, "insert into auth.sessions (id,user_id,aal) values ($1,$2,'aal2')", [session, owner]);
     await rows(db, "select set_config('request.jwt.claims',$1,false)", [JSON.stringify({ aal: 'aal2', session_id: session })]);
     assert.equal((await asUser(db, owner, () => saveCard(db, cleared, 59_999))).limit_cents, 59_999);
-  });
+  }, { sharedCard: true });
 });
 
 test('a failed snapshot rolls back both creation and balance edits', async () => {

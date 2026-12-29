@@ -4,6 +4,7 @@ import type { PlaidEnvironment } from './plaidEnvironment.ts';
 const readerId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const pauseCode = 'PLAID_PRODUCTION_ENROLLMENT_PAUSED';
 const pauseMessage = 'New live bank connections are paused. Check Bank connections before trying again, or import a statement.';
+const repairPauseMessage = 'Reconnecting live banks is paused. You can review or disconnect your bank, or import a statement.';
 
 export function permitsNewPlaidEnrollment(
   environment: PlaidEnvironment,
@@ -31,6 +32,12 @@ export class PlaidEnrollmentPaused extends HttpError {
 
 export function plaidEnrollmentPausedResponse(): Response {
   const response = json({ code: pauseCode, error: pauseMessage }, 503);
+  response.headers.set('Cache-Control', 'private, no-store');
+  return response;
+}
+
+export function plaidRepairPausedResponse(): Response {
+  const response = json({ code: 'PLAID_PRODUCTION_REPAIR_PAUSED', error: repairPauseMessage }, 503);
   response.headers.set('Cache-Control', 'private, no-store');
   return response;
 }

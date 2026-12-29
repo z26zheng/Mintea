@@ -16,6 +16,8 @@ const { fetchBillPlan, saveBillPlan, saveReviewedFinalBillCharge, updateSubscrip
 hooks.deregister();
 
 const directory = new URL('../supabase/migrations/', import.meta.url);
+const FAMILY_HOLD = '20261228085600_hold_new_family_access.sql';
+const FINAL_CHARGE_MIGRATION = '20261226083000_read_final_bill_charge.sql';
 const uuid = (number) => `b1111111-0000-4000-8000-${String(number).padStart(12, '0')}`;
 const a = uuid(1);
 const b = uuid(2);
@@ -32,7 +34,7 @@ async function asUser(db, id) {
   await db.query("select set_config('request.jwt.claim.sub', $1, false)", [id]);
   await db.exec('set role authenticated');
 }
-async function fixture(callback, beforeFinalChargeMigration) {
+async function fixture(callback, { beforeFinalChargeMigration, startBeforeFamilyHold = false } = {}) {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -48,11 +50,29 @@ async function fixture(callback, beforeFinalChargeMigration) {
       create function auth.uid() returns uuid language sql stable
         as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
       grant usage on schema auth to authenticated;
-    `);
-    const seed = () => db.exec(`
-      alter table auth.users disable trigger on_auth_user_created;
       insert into auth.users (id, email) values
         ('${a}', 'bill-a@example.test'), ('${b}', 'bill-b@example.test'), ('${outside}', 'bill-c@example.test');
+    `);
+
+    const files = (await readdir(directory)).filter(name => name.endsWith('.sql')).sort();
+    const seedBefore = beforeFinalChargeMigration ? FINAL_CHARGE_MIGRATION : FAMILY_HOLD;
+    const boundary = files.indexOf(seedBefore);
+    assert.notEqual(boundary, -1, `Expected fixture migration ${seedBefore}`);
+    const migrate = async names => {
+      for (const file of names) {
+        let sql = await readFile(new URL(file, directory), 'utf8');
+        if (file === '20260727000100_initial_schema.sql') {
+          sql = sql.replace(/create extension if not exists pgcrypto;\s*/g, '')
+            .replace(/create extension if not exists pg_trgm;\s*/g, '')
+            .replace(/create index transactions_description_trgm_idx[\s\S]*?;\s*/g, '');
+        }
+        await db.exec(sql);
+      }
+    };
+
+    await migrate(files.slice(0, boundary));
+    // These Auth users, shared accounts and memberships exist before the hold.
+    await db.exec(`
       insert into households (id, name) values
         ('${household}', 'Private billing'), ('${outsiderHouse}', 'Other household');
       insert into household_members (household_id, user_id, role) values
@@ -65,22 +85,18 @@ async function fixture(callback, beforeFinalChargeMigration) {
         ('${privatePayment}', '${household}', '${privateAccount}', '2026-11-26', -1500, 'Private sample');
     `);
 
-    for (const file of (await readdir(directory)).filter((name) => name.endsWith('.sql')).sort()) {
-      if (beforeFinalChargeMigration && file === '20261226083000_read_final_bill_charge.sql') {
-        await seed();
-        await beforeFinalChargeMigration(db);
-      }
-      let sql = await readFile(new URL(file, directory), 'utf8');
-      if (file === '20260727000100_initial_schema.sql') {
-        sql = sql.replace(/create extension if not exists pgcrypto;\s*/g, '')
-          .replace(/create extension if not exists pg_trgm;\s*/g, '')
-          .replace(/create index transactions_description_trgm_idx[\s\S]*?;\s*/g, '');
-      }
-      await db.exec(sql);
-    }
-    if (!beforeFinalChargeMigration) await seed();
+    await beforeFinalChargeMigration?.(db);
 
-    await callback(db);
+    let upgraded = false;
+    const upgrade = async () => {
+      assert.equal(upgraded, false);
+      await db.exec("reset role; select set_config('request.jwt.claim.sub', '', false)");
+      await migrate(files.slice(boundary));
+      upgraded = true;
+    };
+    if (!startBeforeFamilyHold) await upgrade();
+    await callback(db, upgrade);
+    assert.ok(upgraded, 'The fixture must apply all release migrations');
   } finally {
     await db.close();
   }
@@ -123,7 +139,7 @@ const saveMatch = async (db, proof, remove, request) => (await db.query(`select 
   [household, proof.bill_id, proof.nominal_date, proof.plan_revision, proof.occurrence_revision, proof.payment_id,
     proof.payment_revision, proof.review_token, remove, request])).rows[0];
 
-test('a self-service subscription rate is private, confirms a specific posted debit and can be removed after losing account access', () => fixture(async (db) => {
+test('a self-service subscription rate is private, confirms a specific posted debit and can be removed after losing account access', () => fixture(async (db, upgrade) => {
   const { today } = await reviewedFixture(db);
   const first = uuid(970);
   const second = uuid(971);
@@ -208,7 +224,9 @@ test('a self-service subscription rate is private, confirms a specific posted de
   assert.equal(updated.payment_cents, 1100);
   await confirm(3, updated);
   await db.exec('reset role');
+  // Carry a historically shared account and its existing rate review into the hold.
   await db.query('update accounts set visibility = $1 where id = $2', ['family', privateAccount]);
+  await upgrade();
   await asUser(db, a);
   assert.equal((await read())[0].current, false);
   assert.equal((await read())[0].payment_id, null);
@@ -225,7 +243,7 @@ test('a self-service subscription rate is private, confirms a specific posted de
   await db.query('select finish_subscription_rate_review_create($1,$2)', [household, lost]);
   await assert.rejects(create(bill, 'USD', lost), { code: '23505' });
   assert.deepEqual(await read(), []);
-}));
+}, { startBeforeFamilyHold: true }));
 
 test('self-service rates exclude unpaired bank transfers and can verify a purchase after reclassification', () => fixture(async (db) => {
   const { today } = await reviewedFixture(db);
@@ -679,7 +697,7 @@ test('a current confirmed renewal identifies a later exact debit when the saved 
   await assert.rejects(saveMatch(db, candidates[0], false, uuid(833)), { code: '40001' });
 }));
 
-test('reviewed matches require a private eligible debit and mask stale references across visibility changes', () => fixture(async (db) => {
+test('reviewed matches require a private eligible debit and mask stale references across visibility changes', () => fixture(async (db, upgrade) => {
   const { today, nearby, far_away: farAway } = await reviewedFixture(db);
   await asUser(db, a);
   const first = await matchingPlan(db, today, 'Insurance');
@@ -710,6 +728,8 @@ test('reviewed matches require a private eligible debit and mask stale reference
   }
   await asUser(db, a);
   await db.query("update accounts set visibility = 'family' where id = $1", [privateAccount]);
+  await upgrade();
+  await asUser(db, a);
   assert.deepEqual(await listMatches(db), []);
   await db.query("update accounts set visibility = 'private' where id = $1", [privateAccount]);
   assert.deepEqual(await listMatches(db), []);
@@ -727,7 +747,7 @@ test('reviewed matches require a private eligible debit and mask stale reference
   await db.query('delete from transactions where id = $1', [privatePayment]);
   assert.deepEqual(await listMatches(db), []);
   await assert.rejects(saveMatch(db, updated, false, uuid(433)), { code: '40001' });
-}));
+}, { startBeforeFamilyHold: true }));
 
 test('the ignore limit leaves room to remove the last match and restores its reminder', () => fixture(async (db) => {
   const { today } = await reviewedFixture(db);
@@ -1314,7 +1334,7 @@ test('a legacy final charge keeps its details on upgrade and can be corrected or
     const { rows: [receipt] } = await db.query('select public.check_reviewed_final_bill_charge_request($1, $2) as status',
       [household, chargeId]);
     assert.equal(receipt.status, 'deleted');
-  }, async (db) => {
+  }, { beforeFinalChargeMigration: async (db) => {
     await reviewedFixture(db);
     const source = await matchingPlan(db, '2026-12-26', 'Legacy subscription', privateAccount, 'monthly', 'subscription');
     await asUser(db, a);
@@ -1324,11 +1344,10 @@ test('a legacy final charge keeps its details on upgrade and can be corrected or
       [household, chargeId, source.id, plan.updated_at, cutoff, 'Legacy charge', 1200, 'USD', cutoff, null]);
     await db.query(`update recurring_bill_plans set cadence = 'monthly', classification = 'subscription',
       cancellation_effective_date = '2027-01-12', anchor_date = '2027-01-09' where id = $1`, [chargeId]);
-    await db.exec('reset role');
-  });
+  } });
 });
 
-test('a final charge lookup returns only the surviving bill for the current reviewed cancellation', () => fixture(async (db) => {
+test('a final charge lookup returns only the surviving bill for the current reviewed cancellation', () => fixture(async (db, upgrade) => {
   await reviewedFixture(db);
   const paymentAccount = uuid(2220);
   await db.query("insert into accounts (id, household_id, owner_user_id, visibility, name) values ($1,$2,$3,'family','Final charge account')",
@@ -1357,6 +1376,19 @@ test('a final charge lookup returns only the surviving bill for the current revi
   assert.equal(await recover(), 'saved');
   await assert.rejects(recover(chargeId, outsiderHouse), { code: '42501' });
   assert.equal(await lookup(), chargeId);
+
+  // This receipt lost and regained visibility before new sharing was held.
+  await asUser(db, b);
+  await db.query("update accounts set visibility = 'private' where id = $1", [paymentAccount]);
+  await asUser(db, a);
+  await assert.rejects(lookup(), { code: '40001' });
+  assert.deepEqual((await db.query('select id from recurring_bill_plans where id = $1', [chargeId])).rows, []);
+  await assert.rejects(recover(), { code: '40001' });
+  await asUser(db, b);
+  await db.query("update accounts set visibility = 'family' where id = $1", [paymentAccount]);
+  await upgrade();
+  await asUser(db, a);
+  assert.equal(await recover(), 'saved');
   const { rows: [editedBill] } = await db.query(`update recurring_bill_plans
     set name = 'Renamed final charge', account_id = $2, anchor_date = $3, amount_cents = 1300
     where id = $1 returning final_charge_on_or_after::text, anchor_date::text, name, account_id, amount_cents`,
@@ -1411,16 +1443,6 @@ test('a final charge lookup returns only the surviving bill for the current revi
     await setHidden(account, false);
     assert.equal(await lookup(), chargeId);
   }
-  await asUser(db, b);
-  await db.query("update accounts set visibility = 'private' where id = $1", [paymentAccount]);
-  await asUser(db, a);
-  await assert.rejects(lookup(), { code: '40001' });
-  assert.deepEqual((await db.query('select id from recurring_bill_plans where id = $1', [chargeId])).rows, []);
-  await assert.rejects(recover(), { code: '40001' });
-  await asUser(db, b);
-  await db.query("update accounts set visibility = 'family' where id = $1", [paymentAccount]);
-  await asUser(db, a);
-  assert.equal(await recover(), 'saved');
   await db.exec('reset role');
   const { rows: [membership] } = await db.query('select membership_token from household_members where household_id = $1 and user_id = $2', [household, a]);
   const setToken = (token) => db.query('update household_members set membership_token = $3 where household_id = $1 and user_id = $2',
@@ -1459,7 +1481,7 @@ test('a final charge lookup returns only the surviving bill for the current revi
   await assert.rejects(lookup(), { code: '42501' });
   await assert.rejects(recover(replacement), { code: '42501' });
   await assert.rejects(recover(), { code: '42501' });
-}));
+}, { startBeforeFamilyHold: true }));
 
 test('month anchors remain explicit across corrections and the reminders server uses the saved date rule', () => fixture(async (db) => {
   await db.query('insert into profiles (id, household_id) values ($1, $2)', [a, household]);
@@ -1700,7 +1722,7 @@ test('a due date and its schedule are reviewed together across tabs, including r
   assert.deepEqual(await remove(current), [{ id }]);
 }));
 
-test('private card statements preserve a reviewed occurrence and match only unique posted transfers', () => fixture(async (db) => {
+test('private card statements preserve a reviewed occurrence and match only unique posted transfers', () => fixture(async (db, upgrade) => {
   const card = uuid(20);
   const funding = uuid(21);
   const otherCurrency = uuid(22);
@@ -1804,15 +1826,9 @@ test('private card statements preserve a reviewed occurrence and match only uniq
   assert.equal((await read(`
     select save_reviewed_bill_occurrence($1,$2,$3,null,'paid',null,'{}') as marked`,
   [id, oldRevision, dates.due]))[0].marked, true);
-  await assert.rejects(save({ plan: id, revision: oldRevision }), /This statement changed/);
-  const marked = await snapshot(id);
-  assert.equal(await save({ plan: id, revision: marked.plan_revision, due: dates.corrected }), id);
-  const corrected = await snapshot(id);
-  assert.deepEqual([corrected.nominal_date, corrected.due_date, corrected.status], [dates.due, dates.corrected, 'paid']);
-  await assert.rejects(save({ plan: id, revision: marked.plan_revision, due: dates.corrected }), /This statement changed/);
-  await assert.rejects(db.query("update recurring_bill_plans set amount_cents = 1234 where id = $1", [id]), /Use the statement planner/);
-  await assert.rejects(db.query('update recurring_bill_occurrences set moved_date = null where bill_id = $1', [id]), /Use the statement planner/);
 
+  // Re-sharing either account was possible before the hold. Carry the
+  // restored statement into the current release for correction and removal.
   for (const account of [card, funding]) {
     await asUser(db, a);
     await db.query("update accounts set visibility = 'private' where id = $1", [account]);
@@ -1826,6 +1842,17 @@ test('private card statements preserve a reviewed occurrence and match only uniq
     await asUser(db, b);
     assert.equal((await snapshot(id)).status, 'paid');
   }
+  await upgrade();
+  await asUser(db, b);
+  await assert.rejects(save({ plan: id, revision: oldRevision }), /This statement changed/);
+  const marked = await snapshot(id);
+  assert.equal(await save({ plan: id, revision: marked.plan_revision, due: dates.corrected }), id);
+  const corrected = await snapshot(id);
+  assert.deepEqual([corrected.nominal_date, corrected.due_date, corrected.status], [dates.due, dates.corrected, 'paid']);
+  await assert.rejects(save({ plan: id, revision: marked.plan_revision, due: dates.corrected }), /This statement changed/);
+  await assert.rejects(db.query("update recurring_bill_plans set amount_cents = 1234 where id = $1", [id]), /Use the statement planner/);
+  await assert.rejects(db.query('update recurring_bill_occurrences set moved_date = null where bill_id = $1', [id]), /Use the statement planner/);
+
   await db.exec('reset role');
   await db.query('update accounts set is_hidden = true where id = $1', [card]);
   await asUser(db, b);
@@ -1842,4 +1869,4 @@ test('private card statements preserve a reviewed occurrence and match only uniq
   await db.exec('reset role');
   await db.query('delete from accounts where id = $1', [card]);
   assert.equal(await snapshot(next), undefined);
-}));
+}, { startBeforeFamilyHold: true }));

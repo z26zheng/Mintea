@@ -312,7 +312,7 @@ test('Plan puts one New goal next to the active savings heading, ahead of first-
   view.render(props);
   assert.equal(view.getDialog().title, 'New synced goal');
   view.buttons.get('Cancel').onPress();
-  const local = { ...props, synced: false, storageLabel: 'Saved on this device' };
+  const local = { ...props, synced: false, remembered: true };
   assert.match(view.render(local), /Local savings goals<\/h2>New goal<h3>No local goals yet/);
   view.buttons.get('New goal').onPress();
   view.render(local);
@@ -334,6 +334,46 @@ test('Plan puts one New goal next to the active savings heading, ahead of first-
   view.unmount();
   populated.unmount();
   client.clear();
+});
+
+test('goal creation discloses the current session limit before saving on web and phones', async () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  const cases = [
+    { platform: 'web', storage: {}, subtitle: 'This session only', label: 'Save for this session' },
+    { platform: 'ios', storage: {}, subtitle: 'This session only', label: 'Save for this session' },
+    { platform: 'android', storage: {}, subtitle: 'This session only', label: 'Save for this session' },
+    { platform: 'ios', storage: { remembered: true }, subtitle: 'Saved on this device', label: 'Save goal' },
+    { platform: 'android', storage: { synced: true }, subtitle: 'Private sync', label: 'Save synced goal' },
+  ];
+  for (const { platform, storage, subtitle, label } of cases) {
+    const client = new QueryClient();
+    const view = privateSavingsView(client, { platform, width: 320, fontScale: 1.7 });
+    const saves = [];
+    const props = { ...privateSavingsProps, synced: false, ...storage, goals: [], onSave: async (goal) => saves.push(goal) };
+    view.render(props);
+    view.buttons.get('New goal').onPress();
+    const editor = view.render(props);
+    assert.equal(view.getDialog().subtitle, `${subtitle} · USD`);
+    const save = view.buttons.get(label);
+    assert.ok(save, platform);
+    if (label === 'Save for this session') {
+      assert.match(editor, /clears when you sign out, switch accounts|Signing out or switching accounts clears/);
+      if (platform === 'web') assert.ok(editor.includes(`id="${save.describedBy}">This goal clears when you sign out`));
+      else assert.equal(save.accessibilityHint, 'Signing out or switching accounts clears this goal.');
+    } else {
+      assert.doesNotMatch(editor, /Save for this session|clears this goal|This goal clears/);
+      assert.equal(save.describedBy, undefined);
+      assert.equal(save.accessibilityHint, undefined);
+    }
+    assert.deepEqual(saves, []);
+    view.fields.get('Goal name').onChangeText('Travel fund');
+    view.fields.get('Target amount').onChange('150.00');
+    view.render(props);
+    await view.buttons.get(label).onPress();
+    assert.deepEqual(saves.map(({ name, targetCents }) => [name, targetCents]), [['Travel fund', 15000]]);
+    view.unmount();
+    client.clear();
+  }
 });
 
 test('an unconfirmed synced goal keeps the draft and offers a status check before retrying', async () => {
@@ -417,11 +457,12 @@ test('stopping a checked removal keeps the open goal draft and dismisses removal
   view.fields.get('Goal name').onChangeText('Keep this draft');
   view.buttons.get('Remove goal').onPress();
   const review = view.render(props);
-  assert.match(review, /Remove Emergency savings\?.*permanently removes the goal, its contribution history, and its transfer receipts.*bank accounts, transactions, and balances stay the same/);
+  assert.match(review, /Remove Emergency savings\?.*removes this synced goal, its contribution history and its transfer receipts from your account.*schedule for this goal will end.*bank accounts, transactions, and balances stay the same/);
+  assert.doesNotMatch(review, /from all your devices/);
   const removal = view.buttons.get('Permanently remove goal');
   assert.equal(removal.disabled, false);
   assert.ok(removal.describedBy);
-  assert.ok(review.includes(`<span id="${removal.describedBy}">This permanently removes the goal, its contribution history, and its transfer receipts`));
+  assert.ok(review.includes(`<span id="${removal.describedBy}">Mintea removes this synced goal, its contribution history and its transfer receipts`));
   assert.equal(removal.accessibilityHint, undefined);
   view.buttons.get('Keep goal').onPress();
   view.render(props);
@@ -460,7 +501,8 @@ test('native permanent goal removal announces the loss of contribution history a
     view.render(privateSavingsProps);
     const confirmation = view.buttons.get('Permanently remove goal');
     assert.equal(confirmation.describedBy, undefined);
-    assert.match(confirmation.accessibilityHint, /permanently removes the goal, its contribution history, and its transfer receipts/);
+    assert.match(confirmation.accessibilityHint, /removes this synced goal, its contribution history and its transfer receipts from your account.*saved archives can remain/);
+    assert.doesNotMatch(confirmation.accessibilityHint, /from all your devices/);
     view.unmount();
     client.clear();
   }
@@ -2347,7 +2389,7 @@ test('Family savings offers setup for a verified empty audience and goal creatio
   assert.equal(view.buttons.has('New Family goal'), false);
 
   audience = history;
-  assert.match(view.render(props), /Invite someone or join a Family to create a shared goal/);
+  assert.match(view.render(props), /Shared goals need another Family member.*Invitations are paused.*plan a personal goal/);
   assert.equal(view.buttons.has('New Family goal'), false);
   const trigger = {};
   view.buttons.get('Open Family').onPress({ currentTarget: trigger });
@@ -2383,7 +2425,7 @@ test('a Family goal draft keeps its entries when the last eligible recipient lea
   assert.equal(view.buttons.get('Review').disabled, false);
 
   members = [];
-  assert.match(view.render(props), /No Family recipients are available/);
+  assert.match(view.render(props), /No other Family members are available.*Invitations are paused/);
   assert.equal(view.buttons.get('Review').disabled, true);
   assert.equal(view.fields.get('Goal name').value, 'Trip');
   assert.equal(view.fields.get('Target amount (USD)').value, '52.99');
@@ -5858,7 +5900,9 @@ function alertQueryFixture(reader, alerts) {
   const { QueryClient } = require('@tanstack/react-query');
   const queryClient = new QueryClient();
   queryClient.setQueryData(alertQueryKeys.profile, reader);
-  queryClient.setQueryData(alertQueryKeys.notifications, alerts);
+  queryClient.setQueryData(alertQueryKeys.notifications, {
+    scope: { userId: reader.id, householdId: reader.household_id }, notices: alerts, incomplete: false,
+  });
   return {
     queryClient,
     modules: {
@@ -5948,7 +5992,7 @@ test('Alerts opens only the newest verified action, remembers its return focus a
   assert.equal(pushed.length, 1);
   assert.deepEqual(remembered, ['second']);
   const saved = queries.queryClient.getQueryData(alertQueryKeys.notifications);
-  assert.equal(saved.find(({ key }) => key === 'leaving').readAt, alertReadAt);
+  assert.equal(saved.notices.find(({ key }) => key === 'leaving').readAt, alertReadAt);
 });
 
 test('Alerts expands recurring reminders and keeps critical notices, per-bill actions, and updated counts visible', async () => {
