@@ -172,7 +172,9 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing,
   });
   const rows = preferences.data?.rows ?? NO_PREFERENCES;
   const versionedEmailChoices = preferences.data?.versionedEmailChoices ?? false;
-  const emailOffer = versionedEmailChoices && email ? preferences.data?.emailOffer : null;
+  const offer = versionedEmailChoices ? preferences.data?.emailOffer : null;
+  const emailOffer = email && offer !== 'paused' ? offer : null;
+  const emailPaused = offer === 'paused' && preferences.isSuccess && !preferences.isFetching && !preferences.isPaused;
   const selectedTopics = selectedEmailTopics(rows);
   const optionalEmailsEnabled = selectedTopics.length > 0;
   const visibleNotice = notice?.view.scope === scope ? notice : null;
@@ -189,6 +191,7 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing,
     : 'Optional alert emails are off.';
   const selection = mutation.isPending ? 'Saving…' : preferences.isFetching ? 'Checking…'
     : disabled ? null : !optionalEmailsEnabled ? 'All topics off'
+    : !emailOffer ? `${selectedTopics.length} of ${EMAIL_ALERT_TYPES.length} saved`
     : selectedTopics.length === 1 && selectedTopics[0].kind === 'weekly-review' ? 'Weekly only'
     : `${selectedTopics.length} of ${EMAIL_ALERT_TYPES.length} on`;
   const expected = useMemo(() => alertQuietHoursSnapshot(rows), [rows]);
@@ -366,8 +369,8 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing,
         <View className="flex-row flex-wrap items-center justify-between gap-2">
           <Text ref={focus.target('topics')} tabIndex={-1} accessibilityRole="header" aria-level={2} className={`${heading} shrink`}>Optional alert emails</Text>
           {selection ? (
-            <View className={optionalEmailsEnabled && !disabled ? 'rounded-full bg-mint-50 px-3 py-1 dark:bg-mint-950' : 'rounded-full bg-ink-100 px-3 py-1 dark:bg-ink-800'}>
-              <Text className={optionalEmailsEnabled && !disabled ? 'text-xs font-semibold text-mint-800 dark:text-mint-200' : 'text-xs font-semibold text-ink-700 dark:text-ink-200'}>{selection}</Text>
+            <View className={emailOffer && optionalEmailsEnabled && !disabled ? 'rounded-full bg-mint-50 px-3 py-1 dark:bg-mint-950' : 'rounded-full bg-ink-100 px-3 py-1 dark:bg-ink-800'}>
+              <Text className={emailOffer && optionalEmailsEnabled && !disabled ? 'text-xs font-semibold text-mint-800 dark:text-mint-200' : 'text-xs font-semibold text-ink-700 dark:text-ink-200'}>{selection}</Text>
             </View>
           ) : null}
         </View>
@@ -376,8 +379,11 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing,
             <Text className={`min-w-0 max-w-full shrink ${detail} web:[overflow-wrap:anywhere]`}>Signed in as {email}</Text>
           </SessionSettings>
         ) : null}
+        {emailPaused ? (
+          <Text className="text-sm font-medium text-ink-900 dark:text-ink-50">Optional email delivery is paused. You can still turn off saved topics.</Text>
+        ) : null}
         <Text className={detail}>When email delivery is available, all topics including weekly reminders share a limit of 1 email in any 24 hours and 3 in any 7 days.</Text>
-        <Text className={detail}>Connection, budget and Family emails can go out at the next delivery check after an event.</Text>
+        {emailOffer ? <Text className={detail}>Connection, budget and Family emails can go out at the next delivery check after an event.</Text> : null}
         <Text className={detail}>Security emails and messages you request are separate.</Text>
       </View>
       {preferences.isPending ? <Skeleton className="h-24" /> : null}
@@ -387,7 +393,8 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing,
       {preferences.data ? <>
         {emailOffer ? <Text className={detail}>Turn on a topic to receive optional Mintea alerts from {emailOffer.legal_name}, {emailOffer.postal_address}.
           Changing your account email turns these topics off. Unsubscribe here or from an email. For help, contact {emailOffer.reply_to}.</Text>
-          : <Text className={detail}>You can turn optional emails off. Turning them on is temporarily unavailable. A saved choice alone does not start delivery.</Text>}
+          : !emailPaused && !preferences.isFetching && preferences.isSuccess ?
+            <Text className={detail}>You can turn optional emails off. Turning them on is temporarily unavailable. Saved choices don’t confirm delivery.</Text> : null}
         <View>{EMAIL_ALERT_TYPES.map((topic) => preferenceSwitch(topic, 'email_enabled'))}</View>
         <Button label="Turn off optional alert emails" variant="secondary" className={narrow ? narrowButton : 'self-start'}
           disabled={disabled || !optionalEmailsEnabled} loading={mutation.isPending && mutation.variables.change === 'off'}
@@ -403,7 +410,7 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing,
             {!narrow ? <IconBadge name="moon-outline" size={36} /> : null}
             <View className="min-w-0 flex-1 gap-1">
               <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Quiet hours</Text>
-              <Text className={detail}>Pause optional alert emails, including urgent bank alerts, and supported phone notifications during a window you choose. Afterward, Mintea checks which alerts are still eligible. In-app alerts and essential emails stay available.</Text>
+              <Text className={detail}>When delivery is available, quiet hours pause optional alert emails, including urgent bank alerts, and phone notifications. Afterward, Mintea checks which alerts are still eligible. In-app alerts and essential emails stay available.</Text>
               {savedQuiet.kind === 'scheduled' ? <>
                 <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
                   {formatAlertQuietTime(savedQuiet.start)} to {formatAlertQuietTime(savedQuiet.end)}{savedQuiet.end < savedQuiet.start ? ' the next day' : ''}
@@ -479,7 +486,7 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing,
       {preferences.data ? <>
         <View className="gap-1">
           <Text accessibilityRole="header" aria-level={2} className={heading}>In-app alerts</Text>
-          <Text className={detail}>Choose what appears in Alerts. Supported phone notifications also use these choices.</Text>
+          <Text className={detail}>Choose what appears in Alerts. Phone notifications use these choices when available.</Text>
         </View>
         <View>{ALERT_TYPES.map((topic) => preferenceSwitch(topic, 'in_app_enabled'))}</View>
       </> : null}

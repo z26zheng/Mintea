@@ -88,6 +88,16 @@ test('an unavailable sender disclosure cannot strand opt-out or late-enable a to
   assert.deepEqual(await fetchOptionalEmailConsentOffer(client), offer);
 });
 
+test('only a successful empty sender review confirms a pause', async () => {
+  const offerFor = reply => fetchOptionalEmailConsentOffer({ rpc: () => ({ abortSignal: async () => reply }) });
+  assert.equal(await offerFor({ status: 200, error: null, data: null }), 'paused');
+  for (const reply of [
+    { status: 503, error: null, data: null }, { status: 200, error: { code: 'unavailable' }, data: null },
+    { status: 200, error: null, data: [] }, { status: 200, error: null, data: 'paused' },
+    { status: 200, error: null, data: {} }, { status: 200, error: null },
+  ]) assert.equal(await offerFor(reply), null);
+});
+
 test('optional email saves use only the scoped RPC and expose a generic failure', async () => {
   const signal = new AbortController().signal;
   const { calls, client } = fixtureClient();
@@ -350,9 +360,12 @@ function deliveryScreen(platform = 'web') {
   };
   let rows = fixtures.filter((row) => row.user_id === userId);
   let versionedEmailChoices = true;
-  let delivery = { rows, versionedEmailChoices, emailOffer };
+  let activeOffer = emailOffer;
+  let delivery = { rows, versionedEmailChoices, emailOffer: activeOffer };
   function deliverySettings() {
-    if (delivery.rows !== rows || delivery.versionedEmailChoices !== versionedEmailChoices) delivery = { rows, versionedEmailChoices, emailOffer };
+    if (delivery.rows !== rows || delivery.versionedEmailChoices !== versionedEmailChoices || delivery.emailOffer !== activeOffer) {
+      delivery = { rows, versionedEmailChoices, emailOffer: activeOffer };
+    }
     return delivery;
   }
   const writes = [];
@@ -404,6 +417,7 @@ function deliveryScreen(platform = 'web') {
     writes, refreshes, retries, focusRequests,
     setBusy(value) { busy = value; },
     useOldSchema() { versionedEmailChoices = false; },
+    setOffer(value) { activeOffer = value; },
     changeEmail(value) { shownEmail = value; },
     switchReader() {
       userId = 'second';
@@ -466,7 +480,7 @@ test('alert email settings show four opt-ins, their shared cadence and independe
   assert.match(copy, /Signed in as first@example\.test/);
   assert.match(copy, /When email delivery is available, all topics including weekly reminders share a limit of 1 email in any 24 hours and 3 in any 7 days/);
   assert.match(copy, /Connection, budget and Family emails can go out at the next delivery check after an event/);
-  assert.match(copy, /Pause optional alert emails, including urgent bank alerts.*Afterward, Mintea checks which alerts are still eligible/);
+  assert.match(copy, /When delivery is available, quiet hours pause optional alert emails, including urgent bank alerts.*Afterward, Mintea checks which alerts are still eligible/);
   assert.match(copy, /Security emails and messages you request are separate/);
   assert.match(copy, /Family access notices.*In-app notices are always on.*your Family role/);
   assert.match(copy, /email your verified address even when optional alert emails are off/);
@@ -491,6 +505,38 @@ test('alert email settings show four opt-ins, their shared cadence and independe
   screen.writes[1].resolve();
   await settle();
   assert.deepEqual(screen.refreshes.slice(1), [['notifications', 'preferences', 'first'], queryKeys.notifications]);
+});
+
+test('saved topics stay withdrawable during a verified pause or unavailable disclosure on every platform', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    for (const state of ['paused', null]) {
+      const screen = deliveryScreen(platform);
+      screen.setOffer(state);
+      const initial = screen.render();
+      assert.match(copy(initial), /2 of 4 saved/);
+      assert.doesNotMatch(copy(initial), /2 of 4 on|next delivery check/);
+      assert.match(copy(initial), /Phone notifications use these choices when available/);
+      if (state === 'paused') assert.match(copy(initial), /Optional email delivery is paused.*turn off saved topics/);
+      else {
+        assert.doesNotMatch(copy(initial), /delivery is paused/);
+        assert.match(copy(initial), /Saved choices don’t confirm delivery/);
+      }
+      const unset = find(initial, 'Switch', 'Budget updates by email');
+      assert.equal(unset.disabled, true);
+      unset.onValueChange(true);
+      assert.equal(screen.writes.length, 0);
+      assert.equal(find(initial, 'Switch', 'Connection health by email').disabled, false);
+      screen.setBusy(true);
+      assert.doesNotMatch(copy(screen.render()), /2 of 4 saved|delivery is paused/);
+      screen.setBusy(false);
+      find(screen.render(), 'Button', bulkEmailLabel).onPress();
+      assert.deepEqual(screen.writes[0].change, { userId: 'first', householdId: 'home', off: true });
+      screen.confirmBulkOff();
+      screen.writes[0].resolve();
+      await settle();
+      assert.match(copy(screen.render()), /Optional alert emails are off/);
+    }
+  }
 });
 
 test('an older schema keeps quiet hours, in-app settings and explicit opt-outs available', async () => {

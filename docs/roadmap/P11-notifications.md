@@ -11,6 +11,14 @@ No current or scheduled sender approval is permitted at launch. Keep
 standalone welcome mail and [phone delivery](../NATIVE_PUSH_LAUNCH_HOLD.md)
 off. Existing in-app alerts and withdrawal remain available.
 
+Preferences distinguishes saved topics from active delivery. When the
+sender review confirms a pause, the screen shows the pause and the number
+of saved choices. If the review cannot load, Mintea leaves new opt-ins
+unavailable without claiming that delivery has stopped. Both cases allow
+withdrawal. A confirmed change of email address turns off all four topics
+even when the person changes back to a previous address. In-app settings
+and personal Quiet hours stay in place.
+
 Routine email is opt-in. Eligibility, account visibility and the recipient's
 delivery preferences are checked before sending. An unread condition can go
 away when a member loses access. Use two members with different account

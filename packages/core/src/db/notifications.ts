@@ -148,7 +148,7 @@ const OPTIONAL_EMAIL_DISCLOSURE = 'optional-alerts-v1';
 type OptionalEmailConsentOffer = { review_id: string; legal_name: string; reply_to: string; postal_address: string;
   disclosure: typeof OPTIONAL_EMAIL_DISCLOSURE };
 
-export async function fetchOptionalEmailConsentOffer(client: MinteaClient, signal?: RequestSignal): Promise<OptionalEmailConsentOffer | null> {
+export async function fetchOptionalEmailConsentOffer(client: MinteaClient, signal?: RequestSignal): Promise<OptionalEmailConsentOffer | 'paused' | null> {
   // Opt-out and in-app settings must not wait indefinitely for an optional
   // sender disclosure. An unavailable offer can only disable new opt-ins.
   const optional = optionalAlertReads(signal);
@@ -157,6 +157,9 @@ export async function fetchOptionalEmailConsentOffer(client: MinteaClient, signa
   ).finally(() => optional.close());
   if (!result) return null;
   const { data, error } = result;
+  // An explicit null from the reviewed sender RPC means no active sender.
+  // An unavailable or malformed response proves nothing about delivery.
+  if (result.status === 200 && error === null && data === null) return 'paused';
   // Older backends and inactive or unavailable offers still allow opt-out.
   if (error || !data || typeof data !== 'object' || Array.isArray(data) || data.disclosure !== OPTIONAL_EMAIL_DISCLOSURE ||
       typeof data.review_id !== 'string' || typeof data.legal_name !== 'string' || typeof data.reply_to !== 'string' ||
