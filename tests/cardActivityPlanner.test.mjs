@@ -3,6 +3,8 @@ import test from 'node:test';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { shareOptions } from '../apps/mintea/lib/filePolicy.ts';
 import { guideResults, guideTopic } from '../apps/mintea/lib/guideTopics.ts';
+import { personalCheckInCalendar } from '../apps/mintea/lib/creditCheckInCalendar.ts';
+import { verifyPrivateCheckIns } from './support/privateCheckInCalendar.mjs';
 import { calendarDraft, mountPlanner } from './support/cardActivityPlanner.mjs';
 
 const plan = 'Plan free reminders';
@@ -13,6 +15,19 @@ function eventIds(contents) {
   const events = contents.matchAll(/UID:([-0-9a-f]+)\r\nDTSTAMP:[^\r]+\r\nDTSTART;VALUE=DATE:(\d{8})/g);
   return new Map(Array.from(events, ([, id, day]) => [day, id]));
 }
+
+test('calendar privacy checks accept hexadecimal IDs but reject changed titles and extra fields', () => {
+  const uid = '00000000-0000-4000-8000-00000000feee';
+  const file = personalCheckInCalendar([{ day: '2028-02-29', uid }], '2028-01-24', new Date('2028-01-24T18:00:00Z'));
+  const verify = contents => verifyPrivateCheckIns(contents, ['20280229']);
+  verify(file);
+  for (const invalid of [
+    file.replace(uid, uid + '@issuer.example'),
+    file.replace('Personal check-in', 'Credit card fee'),
+    file.replace('END:VEVENT', 'DESCRIPTION:Private note\r\nEND:VEVENT'),
+    file.replace('CLASS:PRIVATE', 'CLASS:PUBLIC'),
+  ]) assert.throws(() => verify(invalid), assert.AssertionError);
+});
 
 for (const platform of ['ios', 'android']) {
   test(platform + ' retains the reviewed calendar through chooser dismissal and reuses its event IDs', async t => {
@@ -47,9 +62,7 @@ for (const platform of ['ios', 'android']) {
     assert.equal(files[0].name, 'mintea-personal-check-ins.ics');
     assert.equal(files[0].policy.UTI, 'com.apple.ical.ics');
     assert.equal(files[1].contents, files[0].contents);
-    assert.equal(files[0].contents.match(/SUMMARY:Personal check-in/g).length, 4);
-    assert.match(files[0].contents, /DTSTART;VALUE=DATE:20280529/);
-    assert.doesNotMatch(files[0].contents, /issuer|credit|fee|charge|card|autopay|VALARM/i);
+    verifyPrivateCheckIns(files[0].contents, ['20280229', '20280529', '20280829', '20281129']);
   });
 }
 

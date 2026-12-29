@@ -3,6 +3,7 @@ import { createHmac } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import test from 'node:test';
+import { verifyPrivateCheckIns } from './support/privateCheckInCalendar.mjs';
 import { canonicalMinteaOrigin as origin } from '../apps/mintea/lib/siteUrl.js';
 import { authOrigin, directory, serveWebFile, verifyBrowserExport } from './support/isolatedWebExport.mjs';
 
@@ -98,29 +99,6 @@ async function calendarFile(page, action) {
   }
 }
 
-function verifyCalendar(text) {
-  const lines = text.split('\r\n');
-  assert.deepEqual(lines.slice(0, 4), ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Mintea//Calendar//EN', 'CALSCALE:GREGORIAN']);
-  assert.deepEqual(lines.slice(-2), ['END:VCALENDAR', '']);
-  assert.equal(lines.length, 12 * 8 + 6);
-  const dates = ['20280131', '20280229', '20280331', '20280430', '20280531', '20280630',
-    '20280731', '20280831', '20280930', '20281031', '20281130', '20281231'];
-  const uids = new Set();
-  for (const [index, day] of dates.entries()) {
-    const start = 4 + 8 * index;
-    const event = lines.slice(start, start + 8);
-    assert.match(event[1], /^UID:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);
-    assert.match(event[2], /^DTSTAMP:\d{8}T\d{6}Z$/);
-    assert.deepEqual(event, [
-      'BEGIN:VEVENT', event[1], event[2], 'DTSTART;VALUE=DATE:' + day,
-      'SUMMARY:Personal check-in', 'CLASS:PRIVATE', 'TRANSP:TRANSPARENT', 'END:VEVENT',
-    ]);
-    uids.add(event[1]);
-  }
-  assert.equal(uids.size, dates.length);
-  assert.doesNotMatch(text, /VALARM|mailto:|https:|calendar-reader|fictional|payment|charge|autopay/i);
-}
-
 for (const engine of ['chromium', 'webkit']) {
   test(engine + ' release export downloads free card check-ins and requires the current sign-in', {
     skip: !enabled, timeout: 75_000,
@@ -177,7 +155,8 @@ for (const engine of ['chromium', 'webkit']) {
         }, true);
       });
       const content = await calendarFile(page, download);
-      verifyCalendar(content);
+      verifyPrivateCheckIns(content, ['20280131', '20280229', '20280331', '20280430', '20280531', '20280630',
+        '20280731', '20280831', '20280930', '20281031', '20281130', '20281231']);
       await page.getByRole('status').filter({ hasText: 'Download started.' }).waitFor();
       assert.equal(await calendarFile(page, download), content);
       await download.press('Escape');
