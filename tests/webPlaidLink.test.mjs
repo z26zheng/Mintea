@@ -7,6 +7,7 @@ import test from 'node:test';
 import ts from 'typescript';
 
 import { createAccountAccessMonitor } from '../apps/mintea/lib/accountAccess.ts';
+import { createNativePlaidLauncher } from '../apps/mintea/lib/nativePlaidLink.ts';
 import { createWebPlaidLauncher, loadPlaidWeb } from '../apps/mintea/lib/webPlaidLink.ts';
 import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
 import siteUrl from '../apps/mintea/lib/siteUrl.js';
@@ -659,7 +660,63 @@ test('older workers still finish with foreground transaction sync, and reconnect
   assert.deepEqual(reconnect.syncs, [{ itemId: newItem.id, options: { transactionsOnly: true, afterReconnect: true } }]);
 });
 
-test('the enrollment pause blocks new Link tokens on web, iOS and Android while reconnect still works', async () => {
+for (const platform of ['web', 'ios', 'android']) test(`${platform} never starts Link after a setup or repair pause`, async () => {
+  const activity = [];
+  const subscription = () => ({ remove() {} });
+  const launcher = platform === 'web'
+    ? createWebPlaidLauncher(async () => { activity.push('load'); throw new Error('Unexpected load'); })
+    : createNativePlaidLauncher({
+      addListener: subscription,
+      createPlaidLinkSession: async () => { activity.push('create'); },
+      openLinkSession: async () => { activity.push('open'); },
+    }, { currentState: 'active', addEventListener: subscription });
+  const requests = [];
+  const view = connectFixture({ platform, createLinkToken: async (_, request) => {
+    requests.push([request.platform, request.itemId]);
+    throw new EdgeFunctionResponseError('private provider text', 503, request.itemId
+      ? 'PLAID_PRODUCTION_REPAIR_PAUSED' : 'PLAID_PRODUCTION_ENROLLMENT_PAUSED');
+  } });
+  for (const itemId of [undefined, 'saved-bank']) {
+    assert.ok(launcher.start({
+      requestToken: () => view.hook.begin({ itemId }, async () => 'first-bearer'),
+      presentation: async () => { activity.push('present'); return platform === 'web' ? true : 'ready'; },
+      fail: () => activity.push('generic error'),
+      settled: () => activity.push('settled'),
+    }));
+    await flush();
+    assert.equal(launcher.getSnapshot(), 'idle');
+    assert.deepEqual(activity.splice(0), ['settled']);
+    if (!itemId) assert.equal(view.read().error, 'New live bank connections are paused.');
+    else {
+      assert.match(view.updates.at(-1).message, /Reconnecting live banks is paused.*import a statement/);
+      assert.equal(view.updates.at(-1).statementRecovery, 'import-first');
+    }
+  }
+  assert.deepEqual(requests, [[platform, undefined], [platform, 'saved-bank']]);
+  assert.equal(view.review().enrollmentPaused, true);
+  assert.deepEqual(view.syncs, []);
+  assert.doesNotMatch(JSON.stringify(view.updates), /private provider text/);
+});
+
+test('a repair pause is specific to the saved bank and current sign-in', async () => {
+  const paused = () => new EdgeFunctionResponseError('provider details', 503, 'PLAID_PRODUCTION_REPAIR_PAUSED');
+  const view = connectFixture({ createLinkToken: async () => { throw paused(); } });
+  assert.equal(await view.hook.begin({ itemId: 'saved-bank' }), null);
+  assert.equal(view.review().enrollmentPaused, false);
+  assert.equal(view.read().canLinkNewBank(), true);
+  assert.equal(await view.hook.begin(), null);
+  assert.equal(view.updates.at(-1).message, 'Plaid Link could not open. Try again.');
+  const pending = Promise.withResolvers();
+  const retired = connectFixture({ createLinkToken: () => pending.promise });
+  const repair = retired.hook.begin({ itemId: 'saved-bank' });
+  await flush();
+  retired.retire();
+  pending.reject(paused());
+  assert.equal(await repair, null);
+  assert.doesNotMatch(JSON.stringify(retired.updates), /provider details|Reconnecting live banks/);
+});
+
+test('an enrollment-only pause still permits a separate authorized repair on web, iOS and Android', async () => {
   for (const platform of ['web', 'ios', 'android']) {
     const requests = [];
     const view = connectFixture({ platform, createLinkToken: async (_, options) => {

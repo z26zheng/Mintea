@@ -101,8 +101,10 @@ test('the live setup hold preserves late private authorization, owner withdrawal
       };
       const plaidPause = 'PLAID_PRODUCTION_ENROLLMENT_PAUSED';
       const repairPause = 'PLAID_PRODUCTION_REPAIR_PAUSED';
-      assert.equal((await send('plaid-link-token', { platform: 'web', environment: 'sandbox' }, 503)).code, plaidPause);
-      assert.equal((await send('plaid-link-token', { platform: 'web', itemId: id }, 503)).code, repairPause);
+      for (const client of [{ platform: 'web' }, { platform: 'ios', iosRedirectUri: null }, { platform: 'android' }]) {
+        assert.equal((await send('plaid-link-token', { ...client, environment: 'sandbox' }, 503)).code, plaidPause);
+        assert.equal((await send('plaid-link-token', { ...client, itemId: id }, 503)).code, repairPause);
+      }
       assert.equal((await send('plaid-sync', { itemId: id, afterReconnect: true }, 503)).code, repairPause);
       assert.equal((await send('plaid-sync', { itemId: pendingId, transactionsOnly: true }, 200)).pausedConnections, 1);
       await send('plaid-link-token', { platform: 'web', itemId: id }, 404, member);

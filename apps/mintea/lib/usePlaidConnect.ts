@@ -837,6 +837,11 @@ export function usePlaidConnect(access?: AccountAccess | null) {
           } catch { /* The access check can retire an earlier household's response. */ }
         }
         if (revision === setupRevision.current) reset();
+      } else if (itemId && error instanceof EdgeFunctionResponseError &&
+          error.status === 503 && error.code === 'PLAID_PRODUCTION_REPAIR_PAUSED') {
+        // A saved connection can still be on screen when a rollout pauses repair.
+        // Keep this local to the attempted repair, separate from new enrollment.
+        if (isCurrent()) failToOpen('Reconnecting live banks is paused. You can review or disconnect your bank, or import a statement.', 'import-first');
       } else if (revision === setupRevision.current) failToOpen();
       return null;
     }
