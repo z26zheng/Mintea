@@ -1837,6 +1837,27 @@ test('web receipt preparation and cancellation recover focus only when it was lo
   }
 });
 
+test('a native receipt file returned under an access cover is staged only on the original transaction and login', async () => {
+  for (const change of ['same', 'replaceSession', 'replaceTransaction']) {
+    const choice = Promise.withResolvers();
+    const view = gallery({ platform: 'android', initiallyAdding: true, chooseFile: () => choice.promise });
+    view.connect();
+    view.render()('Button', 'Choose a file').onPress();
+    view.changeAppState('background');
+    view.changeAccess({ status: 'checking' });
+    view.suspend();
+    choice.resolve(view.chosen);
+    await flush();
+    if (change !== 'same') view[change]();
+    view.changeAppState('active');
+    view.changeAccess({ status: 'ready' });
+    const resumed = view.render();
+    if (change === 'same') assert.equal(resumed('Button', 'Save receipt').disabled, false);
+    else assert.equal(resumed('Button', 'Save receipt'), undefined);
+    assert.deepEqual(view.calls, []);
+  }
+});
+
 test('Android Back cannot lose a pending selection during resume, and cancel retires only that picker result', async () => {
   const first = Promise.withResolvers();
   const second = Promise.withResolvers();

@@ -152,6 +152,13 @@ function workflow(platform = 'web', eligibleAccounts = accounts) {
   }
 
   return { render, focus, requests, imported, get closed() { return closed; },
+    suspend() {
+      for (const [index, slot] of state.entries()) {
+        if (!slot || !Object.hasOwn(slot, 'cleanup')) continue;
+        slot.cleanup?.();
+        delete state[index];
+      }
+    },
     file: async () => { render().button('Choose CSV').onPress(); await new Promise(setImmediate); },
     async replace(file) {
       pickedFile = file;
@@ -164,6 +171,19 @@ function workflow(platform = 'web', eligibleAccounts = accounts) {
     },
   };
 }
+
+test('a holdings CSV arriving under an Android access cover still requires manual review', async () => {
+  const flow = workflow('android', accounts.slice(0, 1));
+  const picking = flow.file();
+  assert.equal(flow.render().button('Choose CSV').loading, true);
+  flow.suspend();
+  await picking;
+  const resumed = flow.render();
+  assert.match(resumed.text(), /holdings\.csv/);
+  assert.equal(resumed.button('Review import').disabled, false);
+  assert.deepEqual(flow.requests, []);
+  assert.deepEqual(flow.imported, []);
+});
 
 test('the number choice gates the review and expires on a replacement file', async () => {
   const flow = workflow('web', accounts.slice(0, 1));

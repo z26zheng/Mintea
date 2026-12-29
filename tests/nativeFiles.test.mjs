@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { setImmediate as nextTurn } from 'node:timers/promises';
@@ -446,6 +447,30 @@ test('picker cancellation and CSV failures are harmless, and only temporary copi
     root + 'other-user.pdf', root + 'DocumentPicker/../../secret', root + 'ImagePicker/%2Fescape']) {
     assert.equal(ownsPickerCopy(uri, root), false);
   }
+});
+
+test('Android reads the reviewer statement and removes its cache copy before foreground resumes', async (t) => {
+  const original = { os: device.platform.OS, state: device.appState.currentState, picker: device.picker };
+  const uri = root + 'DocumentPicker/2e48d0e0-5678-4779-9efd-86050e447ce0.csv';
+  const text = readFileSync(new URL('../docs/store/apple-review-statement.csv', import.meta.url), 'utf8');
+  const result = Promise.withResolvers();
+  t.after(() => {
+    device.platform.OS = original.os;
+    device.appState.currentState = original.state;
+    device.picker = original.picker;
+    device.storage.delete(uri);
+  });
+  device.platform.OS = 'android';
+  device.picker = result.promise;
+  const file = pickStatementFile();
+  device.appState.currentState = 'background';
+  device.storage.set(uri, text);
+  result.resolve({ canceled: false, assets: [{ uri, name: 'review.csv', mimeType: 'application/octet-stream' }] });
+  assert.deepEqual(await file, { name: 'review.csv', text });
+  assert.ok(device.lastOptions.type.includes('application/octet-stream'));
+  assert.equal(device.lastOptions.copyToCacheDirectory, true);
+  assert.equal(device.storage.has(uri), false);
+  assert.equal(device.appState.currentState, 'background');
 });
 
 test('Android accepts a generic provider MIME type only for a valid CSV selection', async (t) => {

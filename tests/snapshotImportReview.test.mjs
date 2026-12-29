@@ -216,7 +216,7 @@ test('equal cents with an unverified or foreign denomination need explicit per-d
   assert.deepEqual(retry.changes, []);
 });
 
-function historyView(saved, { startAdd = false, platform = 'android' } = {}) {
+function historyView(saved, { startAdd = false, platform = 'android', pickFile = async () => ({ text: csv, name: 'history.csv' }) } = {}) {
   const view = reviewView();
   const file = new URL('../apps/mintea/app/account/history.tsx', import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
@@ -228,6 +228,7 @@ function historyView(saved, { startAdd = false, platform = 'android' } = {}) {
   const profile = { isSuccess: true, isFetchedAfterMount: true, data: { id: 'reader', household_id: 'home', timezone: 'UTC' } };
   const writes = [];
   const hooks = [];
+  const layoutCleanups = [];
   let slot;
   let key;
   let motionAllowed = true;
@@ -242,7 +243,10 @@ function historyView(saved, { startAdd = false, platform = 'android' } = {}) {
       },
       useRef: (value) => hooks[slot++] ??= { current: value },
       useEffect: () => {},
-      useLayoutEffect: (effect) => effect(),
+      useLayoutEffect(effect) {
+        const cleanup = effect();
+        if (cleanup) layoutCleanups.push(cleanup);
+      },
     },
     'react-native': { Platform: { OS: platform }, ScrollView: 'ScrollView', Text: 'Text', View: 'View' },
     'expo-router': { useIsFocused: () => true, useLocalSearchParams: () => ({ id: owner.id, add: startAdd ? '1' : undefined }) },
@@ -265,7 +269,7 @@ function historyView(saved, { startAdd = false, platform = 'android' } = {}) {
     '../../lib/accountDisambiguation': { accountChoiceLabel: ({ name }) => name },
     '../../lib/useAccountDisambiguation': { useConfirmedAccountQualifiers: () => new Map() },
     '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: false }) },
-    '../../lib/pickCsvFile': { canPickCsvFiles: true, pickCsvFile: async () => ({ text: csv, name: 'history.csv' }) },
+    '../../lib/pickCsvFile': { canPickCsvFiles: true, pickCsvFile: pickFile },
     '../../components/useDraftExit': { useDraftExit: ({ dismiss }) => ({ close: dismiss }) },
     '../../lib/useInlineFocus': { useInlineFocus: () => ({ captureOrigin() {}, cancel() {}, request() {}, target() {} }) },
     '../../lib/manualAccountEntry': { normalizeOpeningBalance: (value) => value },
@@ -304,8 +308,22 @@ function historyView(saved, { startAdd = false, platform = 'android' } = {}) {
       editorPanel: find(tree, 'View', (props) => Boolean(props.onLayout)),
     };
   }
-  return { accounts, history, writes, render, actions: view.actions, setMotionAllowed(value) { motionAllowed = value; } };
+  return { accounts, history, writes, render, actions: view.actions, setMotionAllowed(value) { motionAllowed = value; },
+    suspend() { for (const cleanup of layoutCleanups.splice(0)) cleanup(); } };
 }
+
+test('a balance-history file arriving under an Android access cover still requires snapshot review', async () => {
+  const picked = Promise.withResolvers();
+  const flow = historyView(snapshots, { pickFile: () => picked.promise });
+  flow.render().button('Choose balance-history CSV').onPress();
+  flow.suspend();
+  picked.resolve({ text: csv, name: 'history.csv' });
+  await new Promise(setImmediate);
+  const resumed = flow.render();
+  assert.equal(resumed.error, undefined);
+  assert.match(resumed.review, /Review snapshots.*1 to add · 0 to replace/);
+  assert.deepEqual(flow.writes, []);
+});
 
 test('the balance history screen passes the complete verified account timeline to export', () => {
   const dated = Array.from({ length: 24 }, (_, i) => ({
