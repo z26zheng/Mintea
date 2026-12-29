@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import * as nativeTabIntent from '../apps/mintea/lib/nativeTabIntent.ts';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { createClient } from '@supabase/supabase-js';
 import * as React from 'react';
 import ts from 'typescript';
 
@@ -5658,6 +5659,115 @@ test('the App Review file can recover a lost save and check both rows without re
     assert.equal(view.show().button('Import 2 transactions'), undefined);
     assert.deepEqual(view.requests.map(({ approval }) => Boolean(approval)), [false, true, false, false]);
     for (const request of view.requests.slice(2)) assert.deepEqual(request.input, view.requests[0].input);
+  }
+});
+
+test('gateway timeouts on preview, import and comparison keep approvals separate and never display the gateway body', async () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const view = await openReviewCsv(os);
+    const calls = [];
+    const responses = [
+      new Response('<html>private gateway diagnostic</html>', { status: 524 }),
+      new Response('', { status: 408 }),
+      Response.json({ code: 'gateway_timeout', message: 'private gateway diagnostic' }, { status: 504 }),
+    ];
+    const client = createClient('https://fictional.example.test', 'fixture-only', {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      global: { fetch: async (_url, options) => {
+        const body = JSON.parse(options.body);
+        calls.push([options.method, body.p_rows.length, body.p_approved_lines?.length ?? 0]);
+        return responses.shift();
+      } },
+    });
+    view.backend.import = (_, input, approval, signal) => prepareCsvImport(client, input, approval, signal);
+    view.show().button('Preview import').onPress();
+    await view.runRequest();
+    const preview = view.show();
+    assert.match(preview.error.message, /^Mintea couldn’t load the preview/);
+    assert.equal(preview.button('Check for imported rows'), undefined);
+    preview.button('Retry preview').onPress();
+    const rows = view.requests[0].input.rows;
+    await view.complete({ plan: { rows, duplicates: [], possibleMatches: [], pendingMatches: [], toImport: rows },
+      imported: 0, changed: false });
+    view.show().button('Import 2 transactions').onPress();
+    await view.runRequest();
+    const lost = view.show();
+    assert.match(lost.error.message, /couldn’t confirm the import.*may already be in Activity/);
+    assert.equal(lost.button('Import 2 transactions'), undefined);
+    assert.ok(lost.button('Check account activity'));
+    assert.deepEqual(calls, [['POST', 2, 0], ['POST', 2, 2]]);
+    const readAccount = view.backend.accounts;
+    view.backend.accounts = async () => { throw new Error('<html>private gateway diagnostic</html>'); };
+    lost.button('Check for imported rows').onPress();
+    await view.runRequest();
+    const unverified = view.show();
+    assert.match(unverified.error.message, /^Mintea couldn’t check for imported rows/);
+    assert.doesNotMatch(unverified.error.message, /No import started|private gateway|html/);
+    assert.equal(unverified.button('Import 2 transactions'), undefined);
+    assert.equal(calls.length, 2);
+    view.backend.accounts = readAccount;
+    unverified.button('Check for imported rows').onPress();
+    await view.runRequest();
+    const retry = view.show();
+    assert.match(retry.error.message, /^Mintea couldn’t check for imported rows/);
+    assert.equal(retry.button('Import 2 transactions'), undefined);
+    assertFilePreviewDescription(retry, 'Check for imported rows', os);
+    assert.deepEqual(calls, [['POST', 2, 0], ['POST', 2, 2], ['POST', 2, 0]]);
+    for (const state of [preview, lost, retry]) assert.doesNotMatch(state.error.message, /private gateway|html/);
+  }
+});
+
+test('ordinary database refusals stay distinct from a missing statement acknowledgement', async () => {
+  const input = { accountId: account.id, currency: 'USD',
+    rows: [{ line: 2, date: '2026-12-01', description: 'Coffee', amountCents: -425 }] };
+  const approval = { approved: [2], reviewedPossible: [], reviewedPending: [], overrides: [] };
+  const client = response => ({ rpc: () => ({ single: async () => response }) });
+  for (const [status, code, message] of [
+    [403, '42501', 'Destination account not found.'],
+    [409, '40001', 'The selected rows changed.'],
+    [500, '40001', 'The selected rows changed.'],
+    [500, '54000', 'Choose a smaller statement.'],
+    [500, '55000', 'Review this account again.'],
+  ]) {
+    await assert.rejects(prepareCsvImport(client({ status, error: { code, message } }), input, approval), { message });
+  }
+  const unavailable = { status: 404, error: { code: 'PGRST202', message: 'private service details' } };
+  await assert.rejects(prepareCsvImport(client(unavailable), input, approval), /CSV imports are currently unavailable/);
+  for (const status of [204, 408, 502, 503, 504, 520, 524]) {
+    await assert.rejects(prepareCsvImport(client({ status, error: null, data: null }), input, approval), ImportConnectionError);
+  }
+  for (const reply of [
+    { status: 200, error: { message: '<html>private gateway diagnostic</html>' } },
+    { status: 200, data: false }, { status: 200, data: [] },
+    { status: 408, error: { code: 'ERROR', message: 'private gateway diagnostic' } },
+    { status: 503, error: { code: 12345, message: 'private gateway diagnostic' } },
+  ]) await assert.rejects(prepareCsvImport(client(reply), input, approval), ImportConnectionError);
+});
+
+test('the destination check never displays an empty or HTML response and does not send the file', async () => {
+  for (const [read, message] of [['profile', ''], ['accounts', '<html>private gateway diagnostic</html>']]) {
+    const { view } = await previewExitFile('android', rows => ({ toImport: rows }));
+    let sent = 0;
+    view.backend[read] = async () => { throw new Error(message); };
+    view.backend.import = async () => { sent++; };
+    view.show().button('Import 2 transactions').onPress();
+    await view.runRequest();
+    const stopped = view.show();
+    assert.match(stopped.error.message, /destination account\. No import started/);
+    assert.doesNotMatch(stopped.error.message, /private gateway|html/);
+    assert.equal(stopped.button('Check for imported rows'), undefined);
+    stopped.button('Retry preview').onPress();
+    await view.runRequest();
+    assert.match(view.show().error.message, /^Mintea couldn’t load the preview/);
+    assert.equal(sent, 0);
+  }
+  for (const [read, message] of [['profile', 'Not signed in'], ['accounts', 'This account is no longer available. Choose another account.']]) {
+    const { view } = await previewExitFile('android', rows => ({ toImport: rows }));
+    view.backend[read] = async () => { throw new Error(message); };
+    view.show().button('Import 2 transactions').onPress();
+    await view.runRequest();
+    assert.equal(view.show().error.message, message);
+    assert.equal(view.show().button('Check for imported rows'), undefined);
   }
 });
 

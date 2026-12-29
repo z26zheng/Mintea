@@ -143,8 +143,17 @@ export async function prepareCsvImport(
     });
   const { data, error, status } = await (signal ? request.abortSignal(signal) : request).single();
   if (signal?.aborted) throw new Error('Import canceled.');
+  if (simplefin && error?.code === 'PT503') {
+    throw new Error('SimpleFIN imports are paused. Check Activity for earlier saves. When access resumes, refresh your preview.');
+  }
+  // A timeout can arrive after commit. Gateways can even return HTML with
+  // status 200. Preserve the matcher's explicit conflict and limit refusals
+  // that PostgREST reports as HTTP 500.
+  const refused = status === 500 && ['40001', '54000', '55000'].includes(error?.code ?? '');
+  if (status === 0 || status === 408 || (status >= 500 && !refused) || (error && status >= 200 && status < 300)) {
+    throw new ImportConnectionError();
+  }
   if (error) {
-    if (status === 0 || (!error.code && [502, 503, 504].includes(status))) throw new ImportConnectionError();
     if (statement && ['PGRST202', '42883'].includes(error.code)) {
       throw new Error('Reviewed statement imports are currently unavailable. Your import was not saved.');
     }
@@ -152,14 +161,12 @@ export async function prepareCsvImport(
       throw new Error('Reviewed CSV imports are currently unavailable. Your import was not saved.');
     }
     if (simplefin) {
-      if (error.code === 'PT503') {
-        throw new Error('SimpleFIN imports are paused. Check Activity for earlier saves. When access resumes, refresh your preview.');
-      }
       if (error.code === '40001') throw new Error('The SimpleFIN preview or destination changed. Refresh your preview and check the account.');
       throw new Error('Could not verify this SimpleFIN review. Check Activity and refresh your preview.');
     }
     throw new Error(error.message);
   }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new ImportConnectionError();
   const changedPostings = new Set<number>();
   if (simplefin) {
     // A partially upgraded backend must not turn a held posting into an

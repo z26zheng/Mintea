@@ -146,9 +146,9 @@ function importFailureMessage(error: Error, approval: boolean, pending: boolean)
   const unavailable = error instanceof ImportConnectionError ||
     /^(?:(?:TypeError|FetchError|NetworkError):\s*)?(?:failed to fetch|fetch failed|load failed|network request failed|networkerror when attempting to fetch resource|the internet connection appears to be offline)\b/i.test(error.message);
   if (unavailable) {
-    if (pending) return approval ? checkImportMessage : 'Mintea couldn’t check for imported rows. Check your connection and try again.';
-    if (approval) return 'Mintea couldn’t check the destination account. No import started. Check your connection and retry the preview.';
-    return 'Mintea couldn’t load the preview. Check your connection and try again.';
+    if (pending) return approval ? checkImportMessage : 'Mintea couldn’t check for imported rows. Check your connection and account access, then try again.';
+    if (approval) return 'Mintea couldn’t check the destination account. No import started. Check your connection and account access, then retry the preview.';
+    return 'Mintea couldn’t load the preview. Check your connection and account access, then try again.';
   }
   if (error.name === 'RequestDeadlineError' && pending) {
     return approval ? checkImportMessage
@@ -991,7 +991,13 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     mutationFn: async ({ input, approval, simplefinMatches: reviewedMatches, scope, attempt, controller }: ImportRequest) => {
       const [reader, [destination]] = await withRequestDeadline((signal) => Promise.all([
         fetchProfile(client, signal), fetchActiveAccountsForExport(client, input.accountId, signal),
-      ]), 'The destination check took too long. No import started.', 15_000, controller);
+      ]).catch((error: unknown) => {
+        // These reads can throw raw gateway responses without a status.
+        // Keep the two local sign-in and destination messages.
+        if (error instanceof Error && (error.message === 'Not signed in' ||
+            error.message === 'This account is no longer available. Choose another account.')) throw error;
+        throw new ImportConnectionError();
+      }), 'The destination check took too long. No import started.', 15_000, controller);
       if (controller.signal.aborted || !isCurrentSession() || currentReview.current !== attempt ||
           reader.id !== readerId || reader.household_id !== householdId || !destination ||
           !manualActivityAccounts([destination], householdId, readerId).eligible.length ||
