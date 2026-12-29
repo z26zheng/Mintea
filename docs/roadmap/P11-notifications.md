@@ -161,17 +161,17 @@ changes across scheduler calls, when separate access emails can still be sent.
 - Start with **zero** optional email. Offer connection health, budget,
   Family membership and weekly review individually. Turning off all alert
   emails keeps in-app choices, push permissions and account mail intact.
-- A weekly-only reader gets at most one reminder per household week,
-  eligible from Monday 9 a.m. household time. The other topics are considered
-  at delivery checks after their events. All four topics together
-  share **one email in any 24 hours and three in any 168 hours per
-  recipient**. These are ceilings. An empty queue sends nothing.
+- A weekly reminder is eligible once per household week from Monday 9 a.m.
+  household time. The other topics are considered at delivery checks after
+  their events. Across all four topics, Mintea can hand off at most **one new
+  email per recipient in any 24 hours and three in any 168 hours**. Provider
+  delivery can occur later. An empty queue sends nothing.
 - Recheck the latest consent, address, household, source version,
   quiet hours, provider suppression and read, snooze or dismissal state
-  before handing off. Quiet hours can delay any eligible optional email,
-  including urgent bank alerts. When a delivery check hits a limit, that alert
-  stays in Alerts according to the reader's in-app preferences. A delayed first
-  check can send only a still-eligible alert less than 24 hours old.
+  before handing off. Quiet hours can delay a new handoff for any eligible
+  optional email, including urgent bank alerts. When a delivery check hits a
+  limit, that alert stays in Alerts according to the reader's in-app preferences.
+  A delayed first check can send only a still-eligible alert less than 24 hours old.
 - Count an uncertain handoff conservatively. A retry must use the same
   delivery key inside the provider's safe window. A new problem,
   renewed opt-in or change of household does not reset a personal limit.
@@ -323,9 +323,9 @@ or phone provider can still arrive. There is no promise to send every held
 alert when the window ends.
 
 The schedule applies to the four optional email topics and matching
-phone notifications. It leaves the inbox, requested emails, security
-messages and essential Family access notices available. Saving a schedule
-does not opt anyone in. Turning it off keeps delivery choices intact.
+phone notifications. The inbox stays available. Requested emails, security
+messages and Family access emails follow their separate delivery rules.
+Saving a schedule does not opt anyone in. Turning it off keeps delivery choices intact.
 The saved zone follows local daylight saving rules in the household zone
 selected at save time. Travel and later household time zone changes leave
 that personal schedule alone. Edit and save to adopt a new household zone.

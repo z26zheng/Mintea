@@ -619,7 +619,7 @@ test('email opt-out searches open the same reviewable preferences on web and mob
     }
   }
   const copy = topic.paragraphs.join(' ');
-  assert.match(copy, /All four start off.*one email in any 24 hours.*three in any seven days.*Monday at 9 AM/);
+  assert.match(copy, /All four start off.*Mintea starts sending at most one new optional email in any 24 hours.*three in any seven days.*Emails can reach your inbox later.*Monday at 9 AM/);
   assert.match(copy, /past optional alert email.*Unsubscribe in your inbox/);
   assert.match(copy, /Eligible links work without signing in for at least 60 days.*current address/);
   assert.match(copy, /stops topics that have stayed on since the email.*older links were already removed/);
@@ -658,7 +658,7 @@ test('quiet hours searches explain the personal schedule and open Alerts prefere
     }
   }
   const copy = topic.paragraphs.join(' ');
-  assert.match(copy, /Connection health, Budget updates, Family membership and Weekly review reminder.*delivery are paused.*Quiet hours to pause delivery of those four optional emails and matching phone notifications/);
+  assert.match(copy, /Connection health, Budget updates, Family membership and Weekly review reminder.*delivery are paused.*Quiet hours to pause delivery of those four optional emails and matching phone notifications before Mintea sends them\. Messages already on their way can still arrive/);
   assert.match(copy, /records your household’s current time zone.*personal schedule when you travel/);
   assert.match(copy, /topic choices still apply.*check your Alerts inbox anytime.*Requested messages and account security emails can still arrive.*Family access notices in Alerts are always available/);
 });

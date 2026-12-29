@@ -382,7 +382,7 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing,
         {emailPaused ? (
           <Text className="text-sm font-medium text-ink-900 dark:text-ink-50">Optional email delivery is paused. You can still turn off saved topics.</Text>
         ) : null}
-        <Text className={detail}>When email delivery is available, all topics including weekly reminders share a limit of 1 email in any 24 hours and 3 in any 7 days.</Text>
+        <Text className={detail}>When available, Mintea starts sending at most 1 new optional email in any 24 hours and 3 in any 7 days across all four topics. Emails can reach your inbox later.</Text>
         {emailOffer ? <Text className={detail}>Connection, budget and Family emails can go out at the next delivery check after an event.</Text> : null}
         <Text className={detail}>Security emails and messages you request are separate.</Text>
       </View>
@@ -410,7 +410,7 @@ function DeliveryPreferences({ userId, householdId, timeZone, profileRefreshing,
             {!narrow ? <IconBadge name="moon-outline" size={36} /> : null}
             <View className="min-w-0 flex-1 gap-1">
               <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Quiet hours</Text>
-              <Text className={detail}>When delivery is available, quiet hours pause optional alert emails, including urgent bank alerts, and phone notifications. Afterward, Mintea checks which alerts are still eligible. In-app alerts and essential emails stay available.</Text>
+              <Text className={detail}>Quiet hours pause new optional emails, including urgent bank alerts, and new phone notifications. Messages already on their way can still arrive. Afterward, Mintea checks which alerts are still eligible. You can still check Alerts, and quiet hours don’t affect requested or security emails.</Text>
               {savedQuiet.kind === 'scheduled' ? <>
                 <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
                   {formatAlertQuietTime(savedQuiet.start)} to {formatAlertQuietTime(savedQuiet.end)}{savedQuiet.end < savedQuiet.start ? ' the next day' : ''}

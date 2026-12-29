@@ -478,9 +478,9 @@ test('alert email settings show four opt-ins, their shared cadence and independe
   assert.equal(find(initial, 'Switch', 'Shared account updates in app').value, true);
   const copy = initial.filter(({ type }) => type === 'Text').map(({ props }) => [props.children].flat().join('')).join(' ');
   assert.match(copy, /Signed in as first@example\.test/);
-  assert.match(copy, /When email delivery is available, all topics including weekly reminders share a limit of 1 email in any 24 hours and 3 in any 7 days/);
+  assert.match(copy, /Mintea starts sending at most 1 new optional email in any 24 hours and 3 in any 7 days across all four topics\. Emails can reach your inbox later/);
   assert.match(copy, /Connection, budget and Family emails can go out at the next delivery check after an event/);
-  assert.match(copy, /When delivery is available, quiet hours pause optional alert emails, including urgent bank alerts.*Afterward, Mintea checks which alerts are still eligible/);
+  assert.match(copy, /Quiet hours pause new optional emails, including urgent bank alerts, and new phone notifications\. Messages already on their way can still arrive\. Afterward, Mintea checks which alerts are still eligible/);
   assert.match(copy, /Security emails and messages you request are separate/);
   assert.match(copy, /Family access notices.*In-app notices are always on.*your Family role/);
   assert.match(copy, /When Family access email is available.*email your verified address even when optional alert emails are off/);
@@ -853,7 +853,7 @@ test('a stale retry cannot clear a warning in another reader, household, session
 
 test('quiet hours start off, save an explicit overnight window, and keep its saved zone when the household zone changes', async () => {
   const screen = deliveryScreen();
-  assert.match(copy(screen.render()), /Quiet hours.*In-app alerts and essential emails stay available.*Off/);
+  assert.match(copy(screen.render()), /Quiet hours.*You can still check Alerts, and quiet hours don’t affect requested or security emails.*Off/);
   const originalPreferences = screen.savedRows().map(({ notification_kind, in_app_enabled, email_enabled }) =>
     [notification_kind, in_app_enabled, email_enabled]);
   find(screen.render(), 'Button', 'Set quiet hours').onPress();
