@@ -209,6 +209,50 @@ test('backgrounding or losing the current visit retires an unfinished native han
   }
 });
 
+for (const platform of ['web', 'ios', 'android']) {
+  test(platform + ' reconnects an interrupted preparation without releasing an open chooser', async t => {
+    const action = platform === 'web' ? download : share;
+    const interrupted = Promise.withResolvers();
+    const handedOff = Promise.withResolvers();
+    const attempts = [];
+    const planner = mountPlanner(t, { platform, async saveTextFile(_name, text, _mime, ready, _verify, handoff) {
+      attempts.push({ text, signal: handoff.signal });
+      if (attempts.length === 1) await interrupted.promise;
+      if (!ready()) return false;
+      handoff.onHandoff();
+      await handedOff.promise;
+      return true;
+    } });
+    await planner.press(plan);
+    planner.field().onChange('2028-02-29');
+    await planner.press(action);
+    assert.equal(planner.button(action).disabled, true);
+    planner.cover();
+    assert.equal(attempts[0].signal.aborted, true);
+    assert.equal(planner.field().value, '2028-02-29');
+    assert.equal(planner.field().editable, true);
+    assert.equal(planner.button('Close planner').disabled, false);
+    await planner.press(action);
+    assert.equal(attempts.length, 2);
+    assert.equal(attempts[1].text, attempts[0].text);
+
+    interrupted.resolve();
+    await nextTurn();
+    assert.equal(planner.status().children, '');
+    planner.cover();
+    assert.equal(attempts[1].signal.aborted, false);
+    assert.equal(planner.button(action).disabled, true);
+    assert.equal(planner.button('Close planner').disabled, true);
+    assert.equal(planner.field().editable, false);
+    handedOff.resolve();
+    await nextTurn();
+    assert.match(planner.status().children, platform === 'web' ? /Download started/ : /If you saved a copy/);
+    assert.equal(planner.button(action).disabled, false);
+    await planner.press('Close planner');
+    assert.equal(planner.field(), undefined);
+  });
+}
+
 test('a device day change expires the first date before saving', async t => {
   let today = '2028-01-24';
   let attempts = 0;

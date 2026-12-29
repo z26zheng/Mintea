@@ -144,13 +144,23 @@ export function mountPlanner(t, { platform, draftState, prepareHandoff, today = 
     group.onKeyDown({ key, currentTarget: groupNode, target, nativeEvent: {}, preventDefault() { handled = true; } });
     return handled;
   }
-  function unmount() {
-    for (const hook of hooks) hook.cleanup?.();
-    hooks.length = 0;
+  // A hidden React Activity disconnects effects without discarding state or refs.
+  // The next render reconnects the effects for the same mounted planner.
+  function cover() {
+    for (const [i, hook] of hooks.entries()) {
+      if (hook && Object.hasOwn(hook, 'cleanup')) {
+        hook.cleanup?.();
+        hooks[i] = undefined;
+      }
+    }
     assert.equal(listeners.size, 0);
   }
+  function unmount() {
+    cover();
+    hooks.length = 0;
+  }
   t.after(unmount);
-  return { button, field, press, unmount, focus, announcements, match, radios, status, frequencyKey,
+  return { button, field, press, cover, unmount, focus, announcements, match, radios, status, frequencyKey,
     escape: () => match(props => props.onKeyUp).onKeyUp({ key: 'Escape', preventDefault() {}, stopPropagation() {} }),
     appState: value => {
       appState = value;

@@ -96,6 +96,9 @@ export function CardActivityPlanner({ prepareHandoff, draftState }: {
     : !isCardDay(first) ? 'Enter a valid date in YYYY-MM-DD format.'
     : first > latest ? `Choose ${formatFullDate(latest)} or earlier for this frequency.` : 'Choose a date after today.';
   useLayoutEffect(() => {
+    // Activity preserves state while hidden, but cleanup retires the pending operation.
+    // A chooser that already opened stays busy through the draft's handoff.
+    setPreparing(false);
     const changes = Platform.OS === 'web' ? null : AppState.addEventListener('change', state => {
       if (state !== 'active' && !operation.current?.started) operation.current?.controller.abort();
     });
