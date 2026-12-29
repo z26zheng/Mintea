@@ -43,7 +43,7 @@ REQUIRED_PERMISSIONS = {
 OPTIONAL_PERMISSIONS = {
     "android.permission.CHANGE_NETWORK_STATE", "android.permission.DETECT_SCREEN_CAPTURE",
     POST_NOTIFICATIONS_PERMISSION, PLAY_BILLING_PERMISSION, "android.permission.READ_APP_BADGE",
-    "android.permission.READ_BASIC_PHONE_STATE", "android.permission.RECEIVE_BOOT_COMPLETED",
+    "android.permission.RECEIVE_BOOT_COMPLETED",
     "android.permission.USE_FINGERPRINT", "android.permission.VIBRATE", "android.permission.WAKE_LOCK",
     "com.google.android.c2dm.permission.RECEIVE",
     "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE",
@@ -202,6 +202,27 @@ def check_android_launcher(application, package):
     require(False, "The packaged Android launcher is missing its browsable Mintea callback intent filter.")
 
 
+def check_android_plaid(application, package):
+    """Match the reviewed Link module and its one app-scoped image provider."""
+    pinned = json.loads((ROOT / "apps/mintea/package.json").read_text())["dependencies"]["react-native-plaid-link-sdk"]
+    versions = [entry.get(ANDROID + "value") for entry in application.findall("meta-data")
+                if entry.get(ANDROID + "name") == "com.plaid.link.react_native"]
+    require(versions == [pinned], "The AAB must contain the reviewed Plaid module version.")
+    name = "com.plaid.internal.webview.PlaidFileProvider"
+    authority = f"{package}.{name}"
+    providers = [entry for entry in application.findall("provider") if entry.get(ANDROID + "name") == name
+                 or authority in entry.get(ANDROID + "authorities", "").split(";")]
+    require(len(providers) == 1, "Expected one Plaid image provider in the AAB.")
+    provider = providers[0]
+    require(provider.get(ANDROID + "name") == name and provider.get(ANDROID + "authorities") == authority
+            and provider.get(ANDROID + "exported") == "false" and provider.get(ANDROID + "enabled", "true") == "true"
+            and provider.get(ANDROID + "grantUriPermissions") == "true" and len(provider) == 1
+            and provider[0].tag == "meta-data"
+            and provider[0].get(ANDROID + "name") == "android.support.FILE_PROVIDER_PATHS"
+            and provider[0].get(ANDROID + "resource") and ANDROID + "value" not in provider[0].attrib,
+            "The Plaid image provider must be non-exported and scoped to this package.")
+
+
 def check_android_manifest(manifest, build_number, *, push=False, billing=False):
     root = ElementTree.fromstring(manifest)
     package = APP["android"]["package"]
@@ -219,6 +240,7 @@ def check_android_manifest(manifest, build_number, *, push=False, billing=False)
             and app.get(ANDROID + "networkSecurityConfig") is None,
             "Android store builds require the release network policy and a production application.")
     check_android_launcher(app, package)
+    check_android_plaid(app, package)
     declarations = [tag for tag in root if tag.tag.startswith("uses-permission")]
     permissions = {tag.get(ANDROID + "name") for tag in declarations}
     allowed = REQUIRED_PERMISSIONS | OPTIONAL_PERMISSIONS | {f"{package}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}
@@ -306,6 +328,9 @@ def check_android(bundle, bundletool, build_number, url, key):
     run([*command, "validate", bundle_arg], "bundletool rejected the AAB.")
     manifest = run([*command, "dump", "manifest", bundle_arg], "Could not read the base AAB manifest.")
     check_android_manifest(manifest.stdout.decode(), build_number, push=push, billing=billing)
+    run(["java", "--class-path", str(bundletool), str(SCRIPTS / "release/VerifyPlaidFilePaths.java"),
+         str(bundle), APP["android"]["package"]],
+        "The AAB must limit Plaid image sharing to the reviewed cache directory.")
     run(["java", "--class-path", str(bundletool), str(SCRIPTS / "release/VerifyAndroidLabels.java"),
          str(bundle), APP["android"]["package"], APP_NAME],
         "The AAB must use the Mintea application and launcher labels in every configuration.")

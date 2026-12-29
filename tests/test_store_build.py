@@ -23,6 +23,14 @@ WALLET_PICKER = "com.apple.developer.financekit.transaction-picker"
 WALLET_PICKER_MARKER = "MinteaWalletPickerEnabled"
 PLAID_DOMAIN = "applinks:app.example.com"
 PLAID_REDIRECT = "https://app.example.com/link/ios"
+PLAID_PROVIDER_NAME = "com.plaid.internal.webview.PlaidFileProvider"
+PLAID_PROVIDER = (
+    '<meta-data android:name="com.plaid.link.react_native" android:value="13.7.0"/>'
+    f'<provider android:name="{PLAID_PROVIDER_NAME}" android:authorities="{PACKAGE}.{PLAID_PROVIDER_NAME}" '
+    'android:exported="false" android:grantUriPermissions="true">'
+    '<meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/plaid_file_paths"/>'
+    '</provider>'
+)
 PUSH_PROJECT = "01234567-89ab-4def-8123-0123456789ab"
 PRIVACY_MANIFEST = "PrivacyInfo.xcprivacy"
 PRIVACY_API_ENTRY = {
@@ -77,7 +85,7 @@ def android_manifest(*, permission="", flags="", version=BUILD, package=PACKAGE,
         '<uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>'
         '<uses-feature android:name="android.hardware.camera.any" android:required="false"/>'
         f'{permissions}{permission}<application android:allowBackup="false" {flags}>'
-        f'{activity}{components}</application></manifest>'
+        f'{activity}{PLAID_PROVIDER}{components}</application></manifest>'
     )
 
 
@@ -216,7 +224,27 @@ class TestStoreBuild(unittest.TestCase):
             with self.subTest(activity=activity, flags=flags), self.assertRaisesRegex(SystemExit, "launcher|callback"):
                 check(android_manifest(activity=activity, flags=flags), BUILD)
 
-    def test_android_checks_packaged_labels_when_push_is_disabled(self):
+    def test_android_reviews_plaid_provider_and_rejects_the_old_phone_permission(self):
+        check = script["check_android_manifest"]
+        for tag in ("uses-permission", "uses-permission-sdk-23"):
+            with self.subTest(tag=tag), self.assertRaisesRegex(SystemExit, "READ_BASIC_PHONE_STATE"):
+                check(android_manifest(permission=f'<{tag} android:name="android.permission.READ_BASIC_PHONE_STATE"/>'), BUILD)
+        for changed in (
+            "", PLAID_PROVIDER * 2, PLAID_PROVIDER.replace("13.7.0", "13.0.3"),
+            PLAID_PROVIDER.replace('exported="false"', 'exported="true"'),
+            PLAID_PROVIDER.replace('android:exported="false"', ''),
+            PLAID_PROVIDER.replace('grantUriPermissions="true"', 'grantUriPermissions="false"'),
+            PLAID_PROVIDER.replace(PACKAGE + ".", "another.app."),
+            PLAID_PROVIDER.replace('authorities="', 'authorities="another.app;'),
+            PLAID_PROVIDER.replace("android.support.FILE_PROVIDER_PATHS", "another.key"),
+            PLAID_PROVIDER.replace('android:resource=', 'android:value='),
+            PLAID_PROVIDER.replace('</provider>', '<grant-uri-permission android:pathPrefix="/"/></provider>'),
+            PLAID_PROVIDER + f'<provider android:name="Other" android:authorities="{PACKAGE}.{PLAID_PROVIDER_NAME}"/>',
+        ):
+            with self.subTest(changed=changed), self.assertRaisesRegex(SystemExit, "Plaid"):
+                check(android_manifest().replace(PLAID_PROVIDER, changed), BUILD)
+
+    def test_android_checks_packaged_labels_and_plaid_paths_when_push_is_disabled(self):
         check = script["check_android"]
         with TemporaryDirectory() as directory:
             bundle = Path(directory) / "fixture.aab"
@@ -231,7 +259,12 @@ class TestStoreBuild(unittest.TestCase):
             checked = []
 
             def run(command, _):
-                if command[1:2] == ["--class-path"]:
+                if command[1:2] == ["--class-path"] and command[3].endswith("/VerifyPlaidFilePaths.java"):
+                    self.assertEqual(command[2:], [
+                        str(bundletool), str(script["SCRIPTS"] / "release/VerifyPlaidFilePaths.java"), str(bundle), PACKAGE,
+                    ])
+                    checked.append("Plaid images")
+                elif command[1:2] == ["--class-path"]:
                     self.assertEqual(command[2:], [
                         str(bundletool), str(script["SCRIPTS"] / "release/VerifyAndroidLabels.java"),
                         str(bundle), PACKAGE, "Mintea",
@@ -265,7 +298,7 @@ class TestStoreBuild(unittest.TestCase):
                     write_bundle(config)
                     with self.subTest(config=config), self.assertRaisesRegex(SystemExit, "embedded Expo callback scheme"):
                         check(bundle, bundletool, BUILD, "https://example.test", "fixture")
-            self.assertEqual(checked, ["labels", "native libraries"])
+            self.assertEqual(checked, ["Plaid images", "labels", "native libraries"])
 
     def test_simplefin_is_off_by_default_and_matches_reviewed_native_build(self):
         check = script["check_native_simplefin"]

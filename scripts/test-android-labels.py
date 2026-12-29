@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise Mintea's Android name check on temporary unsigned AABs."""
+"""Exercise Mintea's Android labels and Plaid file paths on temporary unsigned AABs."""
 
 import argparse
 from pathlib import Path
@@ -8,6 +8,8 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 CHECKER = Path(__file__).resolve().parent / "release/VerifyAndroidLabels.java"
+PATH_CHECKER = CHECKER.with_name("VerifyPlaidFilePaths.java")
+PLAID_CACHE = '<cache-path name="plaid_images" path="plaid-sdk/images/"/>'
 PACKAGE = "com.example.minteatest"
 LABEL = "@string/app_name"
 
@@ -16,7 +18,8 @@ def run(*parts):
     subprocess.run(parts, check=True, stdout=subprocess.DEVNULL)
 
 
-def fixture(folder, tools, bundletool, *, app=LABEL, activity=None, alias=None, intent=None, translated="Mintea"):
+def fixture(folder, tools, bundletool, *, app=LABEL, activity=None, alias=None, intent=None, translated="Mintea",
+            paths=None, target="plaid_file_paths", override=None):
     def label(value):
         return f' android:label="{value}"' if value is not None else ""
 
@@ -34,6 +37,19 @@ def fixture(folder, tools, bundletool, *, app=LABEL, activity=None, alias=None, 
         components += f"""
       <activity-alias android:name=".Shortcut" android:targetActivity="{PACKAGE}.Main"
                       android:exported="true"{label(alias or None)}>{launcher}</activity-alias>"""
+    if paths is not None:
+        provider = "com.plaid.internal.webview.PlaidFileProvider"
+        components += f"""
+          <provider android:name="{provider}" android:authorities="{PACKAGE}.{provider}"
+                    android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/{target}"/>
+          </provider>"""
+        for directory, name, content in [("xml", "plaid_file_paths", paths), ("xml", "other", PLAID_CACHE),
+                                         ("xml-v31", "plaid_file_paths", override)]:
+            if content is not None:
+                file = folder / "res" / directory / f"{name}.xml"
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(f"<paths>{content}</paths>")
     manifest = folder / "AndroidManifest.xml"
     manifest.write_text(f"""<manifest xmlns:android="http://schemas.android.com/apk/res/android"
         package="{PACKAGE}" android:versionCode="1" android:versionName="1.0">
@@ -52,6 +68,9 @@ def fixture(folder, tools, bundletool, *, app=LABEL, activity=None, alias=None, 
     with ZipFile(folder / "resources.apk") as apk, ZipFile(folder / "base.zip", "w") as module:
         module.writestr("manifest/AndroidManifest.xml", apk.read("AndroidManifest.xml"))
         module.writestr("resources.pb", apk.read("resources.pb"))
+        for name in apk.namelist():
+            if name.startswith("res/"):
+                module.writestr(name, apk.read(name))
     bundle = folder / "fixture.aab"
     run("java", "-jar", bundletool, "build-bundle", f"--modules={folder / 'base.zip'}", f"--output={bundle}")
     return bundle
@@ -86,6 +105,23 @@ def main():
             if result.returncode != (0 if valid else 1) or (not valid and "Mintea application" not in result.stderr):
                 raise SystemExit(f"Unexpected Android label result for {name}. {result.stderr}")
             print(f"Verified {name}")
+
+    for name, valid, options in [
+        ("image cache", True, dict(paths=PLAID_CACHE)),
+        ("missing provider", False, {}),
+        ("different resource", False, dict(paths=PLAID_CACHE, target="other")),
+        ("broader cache", False, dict(paths=PLAID_CACHE.replace("plaid-sdk/images/", "."))),
+        ("alternate directory", False, dict(paths=PLAID_CACHE.replace("cache-path", "files-path"))),
+        ("additional directory", False, dict(paths=PLAID_CACHE + '<files-path name="other" path="."/>')),
+        ("platform override", False, dict(paths=PLAID_CACHE, override=PLAID_CACHE.replace("plaid-sdk/images/", "."))),
+    ]:
+        with TemporaryDirectory(prefix="mintea-paths-") as directory:
+            bundle = fixture(Path(directory), tools, args.bundletool, **options)
+            result = subprocess.run(["java", "--class-path", args.bundletool, PATH_CHECKER, bundle, PACKAGE],
+                                    stderr=subprocess.PIPE, text=True)
+            if result.returncode != (0 if valid else 1) or (not valid and "Plaid provider" not in result.stderr):
+                raise SystemExit(f"Unexpected Android file path result for {name}. {result.stderr}")
+            print(f"Verified Plaid {name}")
 
 
 if __name__ == "__main__":
