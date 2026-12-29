@@ -1,0 +1,4 @@
+interface:
+  display_name: "UGC Shorts"
+  short_description: "Turn product questions into tested vertical video cuts"
+  default_prompt: "Use $ugc-shorts to make three original Mintea shorts using the approved Launch do’s and don’ts, then check each performance, app demo and closing icon."
