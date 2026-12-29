@@ -379,7 +379,7 @@ function NewProperty() {
 
   return (
     <Screen maxWidth="5xl">
-      <ModalHeader title="Add property" subtitle="US real estate" closeDisabled={busy} onClose={exit.close} />
+      <ModalHeader title="Add property" subtitle="U.S. addresses only · USD values" closeDisabled={busy} onClose={exit.close} />
       {exit.confirmation}
       <ScrollView ref={saveFocus.scroll} keyboardShouldPersistTaps="handled" contentContainerClassName="gap-4 p-4 pb-16"
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'} keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}>
@@ -419,6 +419,9 @@ function NewProperty() {
                 <IconBadge name="home-outline" size={40} />
                 <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Property details</Text>
               </View>
+              <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">
+                For a Canadian property valued in CAD, open Accounts and choose Add manual account. Choose Other asset and set the currency to CAD. This records a balance without a property address or estimates.
+              </Text>
               <Field {...field('name', 'line')} label="Property name" value={name} onChangeText={setName} editable={!busy} maxLength={100}
                 placeholder="Primary home" error={attempted && !name.trim() ? 'Enter a property name.' : undefined} />
               <Field {...field('line', 'city')} label="Street address" value={address.line} onChangeText={(text) => updateAddress('line', text)}
