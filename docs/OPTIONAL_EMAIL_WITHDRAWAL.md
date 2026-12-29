@@ -35,6 +35,13 @@ never identifies an account or distinguishes unknown, expired, or used links.
 Readers can still open Alerts → Preferences, choose Unsubscribe in their
 inbox, or ask the monitored contact for help.
 
+Opening a second email link in the same tab clears its fragment and
+requires a new confirmation. An earlier click may already have reached
+the server. Its reply cannot replace the new link’s message or move focus.
+An invalid replacement, overlapping navigation or a restored page asks
+the reader to reopen the original email. Back and Forward cannot submit
+a preference change.
+
 Withdrawal stops every continuous optional choice covered by the email and
 retires its pending deliveries. It also retires stale opt-in drafts for
 topics that are off. A choice made independently after the email stays in
