@@ -33,6 +33,17 @@ def digest(file):
     return h.hexdigest()
 
 
+def model_key(directory):
+    """Distinguish installations without recording private filesystem paths in the cache."""
+    root = directory.resolve()
+    identity = hashlib.sha256(os.fsencode(root))
+    # Hash once per run, including model changes made in place in these local MLX bundles.
+    for file in sorted(root.iterdir()):
+        if not file.name.startswith(".") and file.is_file():
+            identity.update(b"\0" + os.fsencode(file.name) + b"\0" + digest(file).encode("ascii"))
+    return identity.hexdigest()
+
+
 def save(dst, payload):
     tmp = dst.with_suffix(dst.suffix + ".partial")
     tmp.write_text(
@@ -142,6 +153,8 @@ def main():
     from mlx_audio.stt import load
 
     args.out.mkdir(exist_ok=True, parents=True)
+    asr_key = model_key(args.asr)
+    align_key = model_key(args.align)
     paths = []
     for row in files["entries"]:
         name = f"{row['order']:02d}"
@@ -158,8 +171,8 @@ def main():
         key = {
             "source_sha256": row["sha256"],
             "audio_sha256": digest(wav),
-            "asr": args.asr.resolve().name,
-            "align": args.align.resolve().name,
+            "asr": asr_key,
+            "align": align_key,
         }
         paths.append((name, wav, raw, key))
         if raw.exists():

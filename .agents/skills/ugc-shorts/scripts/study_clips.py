@@ -12,6 +12,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+from collect_douyin import read_inventory
 
 cv2.setNumThreads(1)
 
@@ -175,7 +176,7 @@ def main():
     pp.add_argument(
         "--ids",
         type=Path,
-        help="Expected video IDs, one per line. Each local video must have corresponding JSON metadata.",
+        help="Expected IDs or canonical Douyin links, one per line. Each local video must have corresponding JSON metadata.",
     )
     pp.add_argument("--expected", type=int, help="Expected number of entries in the collection")
     pp.add_argument("--jobs", type=int, default=2, choices=[1, 2, 3, 4])
@@ -209,9 +210,7 @@ def main():
     if len(set(ids)) != len(ids):
         errors.append("Repeated video ID")
     if args.ids:
-        expected = [
-            x.strip() for x in args.ids.read_text(encoding="utf-8-sig").splitlines() if x.strip()
-        ]
+        expected = read_inventory(args.ids)
         if ids != expected or len(expected) != len(rows):
             errors.append("Video IDs or their order differ from inventory")
     with (args.out / "study.csv").open("w", encoding="utf-8-sig", newline="") as f:

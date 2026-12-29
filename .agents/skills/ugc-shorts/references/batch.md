@@ -5,7 +5,7 @@ Keep all inputs and results in a private working directory outside the repositor
 1. Enumerate the selected folder and keep its visible count, titles and IDs in that order. Separate the selected folder from likes, recommendations and other saved items. Check that the last loaded item agrees with the count.
 2. Prefer an authorized batch export or an available public download for material the user asks to save. Verify the source ID and the file type. Keep originals private and watermarks intact. Do not collect session cookies or store expiring media URLs in a deliverable. If a source is unavailable, record its ID and the actual limitation. Never call a partial review complete.
 
-For a requested Douyin download, put only the permitted public video IDs in `expected-ids.txt`, one per line. The collector also accepts canonical Douyin video links. It uses the public watermarked share, two workers by default, Python 3.10+, Requests and FFprobe. It never asks for a browser profile. Repeating the command verifies earlier files and only requests missing items.
+For a requested Douyin download, put only the permitted public video IDs in `expected-ids.txt`, one per line. Both the collector and the offline inventory accept the same list of numeric IDs or canonical Douyin video links. It uses the public watermarked share, two workers by default, Python 3.10+, Requests and FFprobe. It never asks for a browser profile. Repeating the command verifies earlier files and only requests missing items.
 
 ```sh
 python3 scripts/collect_douyin.py expected-ids.txt --out clips
@@ -24,7 +24,7 @@ Choose a new folder for every audit. The script checks the entire audio and vide
 
 4. Transcribe the complete speech in the original language with a permitted local recognizer. Check that the end of each transcript is near the actual end of speech. Use a local forced aligner for navigable phrases when available. Verify tool names, numbers and ambiguous words against on-screen captions and the audio. Mark uncertain names as such. Keep private recordings and raw transcripts separate from publishable exports.
 
-On Apple silicon with local Qwen3-ASR and Qwen3-ForcedAligner weights, the optional offline helper writes private transcript JSON, readable text and WebVTT. The original run used MLX Audio 0.6.12, MLX 0.33.0, SoundFile 0.14.0, a 1.7B ASR model and a 0.6B aligner. Pass model directories already available on the machine. The release contains no model weights. Avoid overlapping this step with another large GPU job.
+On Apple silicon with local Qwen3-ASR and Qwen3-ForcedAligner weights, the optional offline helper writes private transcript JSON, readable text and WebVTT. The original run used MLX Audio 0.6.12, MLX 0.33.0, SoundFile 0.14.0, a 1.7B ASR model and a 0.6B aligner. Pass model directories already available on the machine. The helper fingerprints the resolved directories and their top-level files once per run. Start a fresh output folder when changing models or using a cache created by an earlier helper version. The release contains no model weights. Avoid overlapping this step with another large GPU job.
 
 ```sh
 python3 scripts/mandarin_pass.py study-001 --out transcript-001 --asr /path/to/asr --align /path/to/align

@@ -21,19 +21,25 @@ from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
 
-def read_ids(path):
+def read_inventory(path):
+    """Map canonical Douyin links to string IDs and preserve other local identifiers."""
     ids = []
     for line in path.read_text(encoding="utf-8-sig").splitlines():
         line = line.strip()
         if not line:
             continue
         m = re.fullmatch(
-            r"(?:https://(?:www\.)?douyin\.com/video/|https://www\.iesdouyin\.com/share/video/)?([0-9]{12,24})/?(?:\?[^ ]*)?",
+            r"(?:https://(?:www\.)?douyin\.com/video/|https://www\.iesdouyin\.com/share/video/)([0-9]{12,24})/?(?:\?[^ ]*)?",
             line,
         )
-        if not m:
-            raise SystemExit("Use one canonical Douyin video link or numeric ID per line.")
-        ids.append(m.group(1))
+        ids.append(m.group(1) if m else line)
+    return ids
+
+
+def read_ids(path):
+    ids = read_inventory(path)
+    if any(not re.fullmatch(r"[0-9]{12,24}", value) for value in ids):
+        raise SystemExit("Use one canonical Douyin video link or numeric ID per line.")
     if not ids or len(set(ids)) != len(ids):
         raise SystemExit("Provide a nonempty list of distinct video IDs in collection order.")
     return ids

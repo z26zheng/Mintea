@@ -73,7 +73,7 @@ Use a closed keyframe at the exact transition after which both edits should agre
 python3 scripts/compare_openings.py A.mp4 B.mp4 --same-from 44 --out pair.json
 ```
 
-The example uses frame 44 at 25 fps, or 1.76 seconds. The command uses FFmpeg and FFprobe, compares decoded 24-bit audio, checks frame timing and hashes every decoded picture. Different encodes of visually identical content may produce different hashes. Inspect any mismatches before describing the two versions as identical after the cut. If the experiment changes the image and the text layout, its effect concerns the opening treatment as a whole. Do not claim it isolates the presence of a person.
+The example uses frame 44 at 25 fps, or 1.76 seconds. The command uses FFmpeg and FFprobe, compares decoded 24-bit audio, checks frame timing and color metadata, and hashes every decoded picture. Matching decoded frames can look different when the color matrix, primaries, transfer function or range differ. Different encodes of visually identical content may produce different hashes. Inspect any mismatches before describing the two versions as identical after the cut. If the experiment changes the image and the text layout, its effect concerns the opening treatment as a whole. Do not claim it isolates the presence of a person.
 
 ### Human pass
 

@@ -27,6 +27,9 @@ def probe(path):
             "start_time",
             "duration",
             "color_space",
+            "color_primaries",
+            "color_transfer",
+            "color_range",
         )
     ] + [a.get(k) for k in ("sample_rate", "channels", "start_time", "duration")]
 
