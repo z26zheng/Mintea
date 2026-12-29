@@ -185,8 +185,10 @@ test('public privacy routes deliver distinct, accessible content in isolated Chr
           await assertResource(page, origin, path, { javaScriptEnabled });
         }
         await open(page, origin + '/');
-        const signup = page.locator(`main a[href="${signupPath}"]`).first();
+        const signup = page.getByRole('link', { name: 'Check signup status', exact: true });
         await signup.waitFor({ state: 'visible' });
+        assert.equal(await signup.getAttribute('href'), signupPath);
+        assert.equal(registrationReads(), 0);
         assert.equal(await page.locator('#root').getByText(/no credential storage/i).count(), 0);
         await signup.press('Enter');
         await page.waitForURL(origin + signupPath);
@@ -245,7 +247,10 @@ test('public privacy routes deliver distinct, accessible content in isolated Chr
     await t.test(`${new URL(origin).host} privacy and recovery while signup is on hold`, async () => {
       const javaScriptEnabled = true;
       await withPage(browser, { ...surface, javaScriptEnabled, registrationResults: [false, 503, false] }, async (page, registrationReads) => {
-        await open(page, origin + signupPath);
+        await open(page, origin + '/');
+        await page.getByText('New accounts are paused.', { exact: false }).first().waitFor();
+        assert.equal(registrationReads(), 0);
+        await follow(page, page.getByRole('link', { name: 'Check signup status', exact: true }), origin + signupPath);
         await assertSignupHeld(page, 'New accounts are paused');
         await page.getByRole('button', { name: 'Check availability', exact: true }).press('Enter');
         await assertSignupHeld(page, 'Check signup availability');

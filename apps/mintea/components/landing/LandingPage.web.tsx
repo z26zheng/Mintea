@@ -280,7 +280,6 @@ const demoQuestions = [
 ] as const;
 
 type AccountAction = 'open-app' | 'finish-sign-out';
-const signupLabel = 'Check signup availability';
 
 function AccountActionSlot({ labels, className, arrow = false, children }: {
   labels: readonly string[]; className: string; arrow?: boolean; children: ReactNode;
@@ -303,12 +302,12 @@ function FreePlan({ signedIn, pending }: { signedIn: boolean; pending: boolean }
           <h2 id="pricing-title">Mintea Free</h2>
           <p className="mt-plan-rate"><strong>$0</strong> <span>per household<br /> per month</span></p>
           <p>Free today. No trial or payment card.</p>
-          {!signedIn && !pending ? <p className="mt-plan-availability">New accounts are paused. You can <LandingLink data-landing-pricing="" href="/preview">try the demo</LandingLink>.</p> : null}
-          <AccountActionSlot labels={[signupLabel, 'Open app']} className="mt-pill mt-green" arrow>
+          {!signedIn && !pending ? <p className="mt-plan-availability">New to Mintea? <LandingLink data-landing-pricing="" href="/preview">Try the demo</LandingLink>.</p> : null}
+          <AccountActionSlot labels={['Sign in', 'Open app']} className="mt-pill mt-green" arrow>
             {pending ? null : signedIn ? (
               <LandingLink key="open" href="/dashboard" data-landing-pricing="" data-landing-account="open-app" className="mt-pill mt-green">Open app<Arrow /></LandingLink>
             ) : (
-              <LandingLink key="signup" href="/sign-in?mode=sign-up" data-landing-pricing="" className="mt-pill mt-green">{signupLabel}<Arrow /></LandingLink>
+              <LandingLink key="sign-in" href="/sign-in" data-landing-pricing="" className="mt-pill mt-green">Sign in<Arrow /></LandingLink>
             )}
           </AccountActionSlot>
         </div>
@@ -347,7 +346,7 @@ function ClosingScene({ primary, label, accountAction, configured, authPending }
       <div className="mt-last-copy">
         <h2>Ready for your first check-in?</h2>
         {configured ? (
-          <AccountActionSlot labels={[signupLabel, 'Open app']} className="mt-pill mt-bright" arrow>
+          <AccountActionSlot labels={['Try the demo', 'Open app']} className="mt-pill mt-bright" arrow>
             {authPending ? null : <LandingLink key={label} href={primary} data-landing-account={accountAction} className="mt-pill mt-bright">{label}<Arrow /></LandingLink>}
           </AccountActionSlot>
         ) : <LandingLink href={primary} className="mt-pill mt-bright">{label}<Arrow /></LandingLink>}
@@ -457,8 +456,8 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
   const publicContact = getPublicSupportContact();
   const resumeExit = signedIn && interruptedSignOut;
   const accountAction = resumeExit ? 'finish-sign-out' : signedIn ? 'open-app' : undefined;
-  const primary = !showAccountActions ? '/preview' : signedIn ? '/dashboard' : '/sign-in?mode=sign-up';
-  const label = !showAccountActions ? 'Open demo' : resumeExit ? 'Finish signing out' : signedIn ? 'Open app' : signupLabel;
+  const primary = signedIn ? '/dashboard' : '/preview';
+  const label = resumeExit ? 'Finish signing out' : signedIn ? 'Open app' : 'Open demo';
 
   useEffect(() => {
     const removed = focusedRouteLink.current;
@@ -542,9 +541,11 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
                   </LandingLink>
                 ) : <LandingLink key="sign-in" href="/sign-in" className="mt-plain">Sign in</LandingLink>}
               </AccountActionSlot>
-              <AccountActionSlot labels={[signupLabel, 'Open app']} className="mt-pill" arrow>
-                {showAccountActions ? <LandingLink key={label} href={primary} data-landing-account={accountAction} className="mt-pill">{label}<Arrow /></LandingLink> : null}
-              </AccountActionSlot>
+              {signedIn || authPending ? (
+                <AccountActionSlot labels={['Open app']} className="mt-pill" arrow>
+                  {signedIn ? <LandingLink key={label} href={primary} data-landing-account={accountAction} className="mt-pill">{label}<Arrow /></LandingLink> : null}
+                </AccountActionSlot>
+              ) : null}
             </>
           ) : (
             <>
@@ -601,14 +602,19 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
                 </LandingLink>
               )}
               {signedIn ? null : configured ? (
-                <AccountActionSlot labels={[signupLabel]} className="mt-pill mt-hero-secondary">
-                  {showAccountActions ? <LandingLink href={primary} className="mt-pill mt-hero-secondary">{signupLabel}</LandingLink> : null}
+                <AccountActionSlot labels={['Sign in']} className="mt-pill mt-hero-secondary">
+                  {showAccountActions ? <LandingLink href="/sign-in" className="mt-pill mt-hero-secondary">Sign in</LandingLink> : null}
                 </AccountActionSlot>
               ) : <a className="mt-plain" href="#purchase">Plan a purchase<Arrow /></a>}
             </div>
             {!signedIn ? (
               <small id="demo-note" className="mt-demo-note">
                 {configured ? 'Explore a fictional household. No sign-in needed.' : 'No account needed to try the demo.'}
+              </small>
+            ) : null}
+            {showAccountActions && !signedIn ? (
+              <small className="mt-demo-note mt-signup-note">
+                New accounts are paused. <LandingLink href="/sign-in?mode=sign-up">Check signup status</LandingLink>
               </small>
             ) : null}
           </div>
@@ -628,7 +634,8 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
             ))}
           </div>
         </section>
-        {resumeExit ? null : <ClosingScene primary={primary} label={label} accountAction={accountAction} configured={configured} authPending={authPending} />}
+        {resumeExit ? null : <ClosingScene primary={primary} label={signedIn ? label : 'Try the demo'}
+          accountAction={accountAction} configured={configured} authPending={authPending} />}
         {publicContact ? <PublicCompany contact={publicContact} /> : null}
       </main>
       <footer className="mt-shell mt-foot">

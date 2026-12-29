@@ -68,11 +68,13 @@ export function LandingPage({ configured = true }: {
       </Text>
       {configured ? (
         <>
-          <Button label="Check signup availability" variant="secondary" accessibilityHint="Opens account setup"
-            onPress={() => router.push({ pathname: '/(auth)/sign-in', params: { mode: 'sign-up' } })} />
-          <Text className="text-center text-sm leading-5 text-ink-600 dark:text-ink-300">
-            Manual accounts, budgets and reports are free for your household. No payment card required. New accounts are paused.
-          </Text>
+          <Button label="Sign in" variant="secondary" accessibilityHint="For an existing Mintea account"
+            onPress={() => router.push('/(auth)/sign-in')} />
+          <View className="flex-row flex-wrap items-center justify-center gap-x-2">
+            <Text className="text-center text-sm leading-5 text-ink-600 dark:text-ink-300">New accounts are paused.</Text>
+            <AuthTextButton label="Check signup status"
+              onPress={() => router.push({ pathname: '/(auth)/sign-in', params: { mode: 'sign-up' } })} />
+          </View>
         </>
       ) : null}
       <View className="flex-row flex-wrap justify-center gap-x-3">

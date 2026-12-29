@@ -232,6 +232,16 @@
   margin-top: 14px;
   text-wrap: pretty;
 }
+.mt-signup-note { margin-top: 4px; }
+.mt-signup-note a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 32px;
+  max-inline-size: 100%;
+  color: var(--green);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .mt-art {
   display: grid;
   isolation: isolate;

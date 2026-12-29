@@ -2683,9 +2683,12 @@ test('narrow Welcome balances text scaling with reachable account and demo contr
   assert.match(css, /\.mt-intro p \{ font-size: 1\.0625rem;/);
   assert.match(smallPhone, /\.mt-hero h1 \{ font-size: clamp\(2\.5rem, 14\.4vw, 3\.375rem\);/);
   const welcome = renderToStaticMarkup(createElement(loadLanding()));
-  assert.match(welcome, /<header[^>]*>.*?href="\/sign-in"[^>]*>Sign in.*?href="\/sign-in\?mode=sign-up"[^>]*class="mt-pill"[^>]*>Check signup availability/);
+  const header = welcome.match(/<header[^>]*>.*?<\/header>/)?.[0] ?? '';
+  assert.match(header, /href="\/sign-in"[^>]*>Sign in/);
+  assert.doesNotMatch(header, /mode=sign-up/);
   assert.match(welcome, /<h1 id="headline"[^>]*>.*?<\/h1>.*?href="\/preview"[^>]*>Try the demo/);
-  assert.match(welcome, /<main[^>]*>.*?href="\/sign-in\?mode=sign-up"[^>]*>Check signup availability/);
+  assert.match(welcome, /New accounts are paused\. <a href="\/sign-in\?mode=sign-up"[^>]*>Check signup status/);
+  assert.equal((welcome.match(/href="\/sign-in\?mode=sign-up"/g) ?? []).length, 1);
 });
 
 test('Welcome describes the demo separately from signup and uses the resolved theme for chart inspection', () => {
@@ -2698,10 +2701,11 @@ test('Welcome describes the demo separately from signup and uses the resolved th
     assert.match(page, /fill="var\(--spark-line\)" stroke="var\(--surface\)"/);
     if (configured) {
       assert.match(hero, /No bank login needed\./);
-      assert.match(hero, /data-entry-actions="".*Try the demo.*href="\/sign-in\?mode=sign-up"[^>]*class="mt-pill mt-hero-secondary"[^>]*>Check signup availability/);
+      assert.match(hero, /data-entry-actions="".*Try the demo.*href="\/sign-in"[^>]*class="mt-pill mt-hero-secondary"[^>]*>Sign in/);
+      assert.match(hero, /class="mt-demo-note mt-signup-note">New accounts are paused\. <a href="\/sign-in\?mode=sign-up"[^>]*>Check signup status/);
       assert.match(hero, /id="demo-note"[^>]*>Explore a fictional household\. No sign-in needed\./);
     } else {
-      assert.doesNotMatch(hero, /data-entry-actions|Check signup availability|Bank linking/);
+      assert.doesNotMatch(hero, /data-entry-actions|Check signup status|Bank linking/);
       assert.match(hero, /id="demo-note"[^>]*>No account needed to try the demo\./);
     }
   }
@@ -2721,7 +2725,7 @@ test('Welcome describes the demo separately from signup and uses the resolved th
 test('Pricing shows only the current free household plan and keeps account actions scoped to sign-in state', () => {
   const Landing = loadLanding();
   const page = (props) => renderToStaticMarkup(createElement(Landing, props));
-  for (const [props, action] of [[{}, /href="\/sign-in\?mode=sign-up"[^>]*>Check signup availability/],
+  for (const [props, action] of [[{}, /href="\/sign-in"[^>]*>Sign in/],
     [{ isAuthenticated: true }, /href="\/dashboard"[^>]*data-landing-account="open-app"[^>]*>Open app/],
     [{ authPending: true }, null]]) {
     const html = page(props);
@@ -2731,10 +2735,10 @@ test('Pricing shows only the current free household plan and keeps account actio
     assert.match(section, /Mintea Free.*\$0.*per household.*per month.*No trial or payment card/);
     assert.match(section, /without a bank login.*Import statements.*Split transactions.*save rules for private manual accounts/);
     assert.match(section, /href="\/help\?topic=import"[^>]*data-landing-pricing=""[^>]*>Import a CSV from Monarch Money or Rocket Money/);
-    assert.equal(/href="\/preview"[^>]*data-landing-pricing=""[^>]*>try the demo/.test(section), !props.isAuthenticated && !props.authPending);
+    assert.equal(/href="\/preview"[^>]*data-landing-pricing=""[^>]*>Try the demo/.test(section), !props.isAuthenticated && !props.authPending);
     assert.match(section, /Share a budget.*separate login.*private.*export.*CSV/);
     assert.match(section, /optional.*New bank links and SimpleFIN imports are paused.*import statement files for free/);
-    assert.equal(section.includes('New accounts are paused'), !props.isAuthenticated && !props.authPending);
+    assert.doesNotMatch(section, /mode=sign-up|Check signup status/);
     assert.doesNotMatch(section, /checkout|4\.99|49\.99|forever|free trial|unlimited/i);
     if (action) assert.match(section, action);
     else assert.doesNotMatch(section, /href="\/(?:sign-in|dashboard)/);
@@ -2852,7 +2856,8 @@ test('the signed-out marketing page publishes About and its public routes only w
   assert.doesNotMatch(about, /href="\/sign-in|href="\/dashboard/);
   const header = visible.match(/<header[\s\S]*?<\/header>/)?.[0];
   assert.match(header, /<nav aria-label="Main navigation">.*href="#features".*href="#how".*href="#questions".*<a class="mt-about-link" href="#about" aria-label="About Mintea">About<\/a><\/nav>/);
-  assert.match(header, /<div class="mt-account">.*href="\/sign-in"[^>]*>Sign in.*href="\/sign-in\?mode=sign-up"[^>]*>Check signup availability/);
+  assert.match(header, /<div class="mt-account">.*href="\/sign-in"[^>]*>Sign in/);
+  assert.doesNotMatch(header, /mode=sign-up/);
   assert.match(visible, /<main[\s\S]*?href="\/preview"[^>]*>Try the demo/);
   assert.match(visible, /<footer.*href="#about">About Mintea.*href="\/privacy"[^>]*data-landing-resource[^>]*>Privacy policy/);
   assert.match(visible, /<footer.*href="\/terms"[^>]*data-landing-resource[^>]*>Connect terms/);
@@ -2992,10 +2997,10 @@ test('release previews show the entire welcome page without offering unavailable
   assert.match(offline, /href="#purchase">Plan a purchase/);
   assert.match(offline, /purchase calculator/);
   assert.match(offline, /Personal accounts, bank connections and imports are unavailable/);
-  assert.doesNotMatch(offline, /href="\/(?:sign-in|dashboard)|Check signup availability|Developer setup|Supabase/);
+  assert.doesNotMatch(offline, /href="\/(?:sign-in|dashboard)|Check signup status|Developer setup|Supabase/);
   const configured = renderToStaticMarkup(createElement(LandingPage));
   assert.match(configured, /href="\/sign-in"[^>]*data-landing-auth[^>]*>Sign in/);
-  assert.match(configured, /href="\/sign-in\?mode=sign-up"[^>]*data-landing-auth[^>]*>Check signup availability/);
+  assert.match(configured, /href="\/sign-in\?mode=sign-up"[^>]*data-landing-auth[^>]*>Check signup status/);
   assert.match(configured, /href="\/preview"[^>]*data-landing-preview[^>]*>Try the demo/);
   const signedIn = renderToStaticMarkup(createElement(LandingPage, { isAuthenticated: true }));
   assert.match(signedIn, /href="\/dashboard"[^>]*>Open app/);
@@ -3066,11 +3071,12 @@ test('Welcome keeps public links stable and reserves inert account space for eit
   const closing = /<section class="landing-final-cta[\s\S]*?<\/section>/;
   const footer = /<footer[\s\S]*?<\/footer>/;
   const placeholders = (page) => Array.from(page.matchAll(/<span class="[^"]*mt-account-placeholder" aria-hidden="true">([^<]+)<\/span>/g), ([, label]) => label);
-  const reserved = ['Sign in', 'Profile', 'Check signup availability', 'Open app', 'Check signup availability', 'Open app',
-    'Check signup availability', 'Open app', 'Sign in', 'Overview'];
-  const reservedWithSignup = [...reserved.slice(0, 4), 'Check signup availability', ...reserved.slice(4)];
+  const accountSlots = ['Sign in', 'Open app', 'Try the demo', 'Open app', 'Sign in', 'Overview'];
+  const signedInSlots = ['Sign in', 'Profile', 'Open app', ...accountSlots];
+  const signedOutSlots = ['Sign in', 'Profile', 'Sign in', ...accountSlots];
 
-  assert.deepEqual(placeholders(pending), reservedWithSignup);
+  assert.deepEqual(placeholders(pending), ['Sign in', 'Profile', 'Open app', 'Sign in', ...accountSlots]);
+  assert.doesNotMatch(pending, /mode=sign-up|Check signup status/);
   assert.doesNotMatch(matches(pending, header), /href="\/(?:help|preview|sign-in|dashboard|settings)/);
   assert.doesNotMatch(matches(pending, closing), /<a |tabindex=/);
   assert.match(matches(pending, footer), footerHelp);
@@ -3082,10 +3088,10 @@ test('Welcome keeps public links stable and reserves inert account space for eit
   const heroLinks = (props) => Children.toArray(findElement(inspectLanding(props), 'div', ({ className }) => className === 'mt-actions').props.children);
   const pendingDemo = heroLinks(pendingProps)[0];
   assert.ok(pendingDemo.key);
-  for (const [authenticated, destination, label] of [[false, '/sign-in?mode=sign-up', 'Check signup availability'], [true, '/dashboard', 'Open app']]) {
+  for (const authenticated of [false, true]) {
     const props = { isAuthenticated: authenticated };
     const ready = render(props);
-    assert.deepEqual(placeholders(ready), authenticated ? reserved : reservedWithSignup);
+    assert.deepEqual(placeholders(ready), authenticated ? signedInSlots : signedOutSlots);
     const links = heroLinks(props);
     const readyDemo = links.find(({ props }) => props.href === '/preview');
     assert.equal(readyDemo.type, pendingDemo.type);
@@ -3098,9 +3104,13 @@ test('Welcome keeps public links stable and reserves inert account space for eit
       assert.equal(matches(ready, publicDemo), matches(pending, publicDemo));
     }
     assert.equal(matches(matches(ready, footer), footerHelp), matches(matches(pending, footer), footerHelp));
-    for (const section of [header, closing]) {
-      const links = matches(ready, section).match(/<a\b[^>]*>[^<]*<\/a>/g);
-      assert.ok(links.some((link) => link.includes('href="' + destination + '"') && link.endsWith('>' + label + '</a>')));
+    if (authenticated) {
+      for (const section of [header, closing]) {
+        assert.match(matches(ready, section), /href="\/dashboard"[^>]*>Open app<\/a>/);
+      }
+    } else {
+      assert.match(matches(ready, header), /href="\/sign-in"[^>]*>Sign in<\/a>/);
+      assert.match(matches(ready, closing), /href="\/preview"[^>]*>Try the demo<\/a>/);
     }
   }
   const css = readFileSync(new URL('../apps/mintea/landing.css', import.meta.url), 'utf8');
@@ -3221,7 +3231,7 @@ test('Home keeps an interrupted browser sign-out visible and sends the reader ba
   assert.doesNotMatch(page(), /Finish signing out|still signed in/);
   auth.session = null;
   auth.verificationExit = 'failed';
-  assert.match(page(), /Check signup availability/);
+  assert.match(page(), /Check signup status/);
   assert.doesNotMatch(page(), /Finish signing out|still signed in/);
 });
 
