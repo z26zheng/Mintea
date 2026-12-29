@@ -65,6 +65,13 @@ does not need an account. [Apple purpose and collection definitions](https://dev
 
 ## Providers and SDK checks
 
+- **Permission before sharing.** For each enabled service and market,
+  record the publisher's eligibility and any applicable license. Separately
+  verify what the reader sees and agrees to before personal data goes to a
+  third party. Check returning accounts, statement previews, subsequent
+  comparisons and any enabled AI service. Document the recipient, purpose,
+  details sent, withdrawal path and behavior after a reader declines.
+  [Apple App Review Guidelines, 3.2.1(viii), 5.1.1(ix) and 5.1.2(i)](https://developer.apple.com/app-store/review/guidelines/)
 - **Statement preview.** Use a fictional file to check file selection,
   preview, cancellation, failed requests, retries and a partial import.
   Check the account ID and currency, row numbers, dates, amounts, display
@@ -130,8 +137,10 @@ does not need an account. [Apple purpose and collection definitions](https://dev
   revocation and cleanup in the rights inventory. [Property consent](../PROPERTY_ESTIMATE_CONSENT.md) · [Credit](../CREDIT_CENTER.md) · [Transfers](../AUTOMATED_SAVINGS.md) · [Assisted bills](../ASSISTED_BILLS.md)
 - **Receipts and devices.** Verify both legacy and current receipt uploads
   are held at the backend. Older installed binaries can retain offline
-  OCR. The current iOS configuration still declares camera and photo-library
-  usage descriptions. The Android package check requires camera permission
+  OCR. Compare SDWebImage's bundled file timestamp reason with the
+  archived iOS report and verify that viewing an existing receipt works
+  without starting new capture. The iOS configuration still declares camera
+  and photo-library usage descriptions. The Android package check requires camera permission
   and rejects broad media and storage permissions. Verify the held paths show
   no camera or photo-library prompt, and review remaining file access and
   Android backup settings in the signed packages. Push needs zero enabled

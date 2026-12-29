@@ -14,8 +14,10 @@ before distribution. Neither a bundle export nor Play account verification
 establishes store approval.
 
 **Before signing the next candidate**, regenerate both native projects
-with Plaid 13.7.0. Check the iOS FileSystem resource bundle and LinkKit
-declaration, and verify Android has no basic phone-state permission.
+with Plaid 13.7.0. Verify the iOS FileSystem, LinkKit and SDWebImage
+privacy manifests inside the app. Check the source-built image libraries
+and confirm existing receipt images still open with uploads paused.
+Verify Android has no basic phone-state permission.
 Inspect the packaged Plaid image cache and the upgrade from each earlier
 build. Exercise both paused bank actions, saved history, disconnect and
 statement import. [Package checks](STORE_BUILDS.md) and the
@@ -40,6 +42,13 @@ again without approving a save. Verify both matches and zero additional
 entries. Repeat the check, then open Activity and confirm the same two
 purchases. Use Activity alone to inspect the result without sending the
 statement rows again.
+
+Repeat with an empty timeout, a rate limit, an oversized statement and
+an incomplete success response. A preview failure should explain what
+to change. After submitting an approval, an incomplete receipt must leave
+the outcome unconfirmed. Compare the included rows or check Activity
+before considering another import. Confirm that the app never displays
+gateway markup or a success count from an incomplete reply.
 
 **Keyboard recovery.** On the web, reload the
 sign-in form and check that Enter still opens the focused recovery action
