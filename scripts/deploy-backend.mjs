@@ -174,36 +174,40 @@ export function readUpgradeState(run) {
   return state;
 }
 
+// Shared with the disposable release rehearsal. Only the caller can upload.
+export function prepareWorkerProject(dir, version, pauseNames) {
+  // Retain all JWT validation settings. Never copy a developer environment
+  // or local access tokens into the disposable project.
+  const base = join(dir, 'supabase');
+  mkdirSync(base);
+  copyFileSync('supabase/config.toml', join(base, 'config.toml'));
+  cpSync('supabase/templates', join(base, 'templates'), { recursive: true });
+  if (version) {
+    const functions = join(base, 'functions');
+    cpSync('supabase/functions', functions, {
+      recursive: true,
+      filter: (path) => {
+        const entry = lstatSync(path);
+        const name = basename(path);
+        return entry.isDirectory() ? !name.startsWith('.') && !name.endsWith('node_modules')
+          : entry.isFile() && /\.(?:ts|mjs)$|^deno\.(?:jsonc?|lock)$/.test(name);
+      },
+    });
+    writeFileSync(join(functions, '_shared', 'release.ts'), `export const workerRelease = ${JSON.stringify(version)};\n`);
+    return;
+  }
+  for (const name of pauseNames) {
+    const entry = join(base, 'functions', name);
+    mkdirSync(entry, { recursive: true });
+    copyFileSync('scripts/release/maintenance.ts', join(entry, 'index.ts'));
+  }
+}
+
 function deployWorkers(run, deploy, version, pauseNames) {
   const dir = mkdtempSync(join(tmpdir(), 'mintea-upgrade-'));
   try {
-    // Retain all JWT validation settings. Never copy a developer environment
-    // or local access tokens into the disposable project.
-    const base = join(dir, 'supabase');
-    mkdirSync(base);
-    copyFileSync('supabase/config.toml', join(base, 'config.toml'));
-    cpSync('supabase/templates', join(base, 'templates'), { recursive: true });
-    if (version) {
-      const functions = join(base, 'functions');
-      cpSync('supabase/functions', functions, {
-        recursive: true,
-        filter: (path) => {
-          const entry = lstatSync(path);
-          const name = basename(path);
-          return entry.isDirectory() ? !name.startsWith('.') && !name.endsWith('node_modules')
-            : entry.isFile() && /\.(?:ts|mjs)$|^deno\.(?:jsonc?|lock)$/.test(name);
-        },
-      });
-      writeFileSync(join(functions, '_shared', 'release.ts'), `export const workerRelease = ${JSON.stringify(version)};\n`);
-      run([...deploy, '--workdir', dir]);
-      return;
-    }
-    for (const name of pauseNames) {
-      const entry = join(base, 'functions', name);
-      mkdirSync(entry, { recursive: true });
-      copyFileSync('scripts/release/maintenance.ts', join(entry, 'index.ts'));
-    }
-    run([...deploy, '--workdir', dir, ...pauseNames]);
+    prepareWorkerProject(dir, version, pauseNames);
+    run([...deploy, '--workdir', dir, ...(version ? [] : pauseNames)]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
