@@ -88,7 +88,13 @@ does not need an account. [Apple purpose and collection definitions](https://dev
   and can save a label in Mintea. Editing a private label on an existing
   connection changes the Mintea record only. Check retained provider
   access, product scope, bank-return routes, device/network data and exact
-  Link SDK behavior even while intake is closed. Owners can check or
+  Link SDK behavior even while intake is closed. Compare LinkKit's linked
+  User ID declaration and FileSystem's required API reasons with the
+  archived iOS privacy report. On Play, confirm the old basic phone-state
+  permission is absent. Check the non-exported Plaid image provider, its
+  cache scope, temporary grants, deletion and actual file use separately
+  from Mintea receipt capture. [Signed package checks](../STORE_BUILDS.md)
+  Owners can check or
   forget existing SimpleFIN access where supported. Local credential
   removal and provider-side revocation need separate verification.
   [Bank hold and transport](../PLAID_TRANSPORT.md#bank-connections-during-the-market-review) · [Plaid Link request](../../supabase/functions/plaid-link-token/index.ts) · [SimpleFIN activity](../SIMPLEFIN_ACTIVITY.md)

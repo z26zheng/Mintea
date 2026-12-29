@@ -13,6 +13,15 @@ be paused. Test the [held build](STORE_SUBMISSION.md#verify-the-held-release)
 before distribution. Neither a bundle export nor Play account verification
 establishes store approval.
 
+**Before signing the next candidate**, regenerate both native projects
+with Plaid 13.7.0. Check the iOS FileSystem resource bundle and LinkKit
+declaration, and verify Android has no basic phone-state permission.
+Inspect the packaged Plaid image cache and the upgrade from each earlier
+build. Exercise both paused bank actions, saved history, disconnect and
+statement import. [Package checks](STORE_BUILDS.md) and the
+[privacy worksheet](store/privacy-worksheet.md) track the evidence needed
+before either store submission.
+
 Local iOS and Android release builds kept device plans private when switching
 readers. A lost account deletion reply paused device saving across a cold
 launch. Pending, malformed and failed status checks kept it paused. Both

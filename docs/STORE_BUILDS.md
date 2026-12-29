@@ -203,7 +203,7 @@ iOS verification requires macOS and the Xcode tools. App Store Connect
 requires builds made with Xcode 26 or later and the iOS 26 SDK or later.
 [Apple submission requirements][apple-sdk]
 
-To test the Android name check without signing credentials, use JDK 21,
+To check Android labels and Plaid image access without signing credentials, use JDK 21,
 Android SDK Platform 36, Build Tools 36.0.0 and the bundletool JAR. Run
 this from the repository root.
 
@@ -211,9 +211,11 @@ this from the repository root.
 python3 scripts/test-android-labels.py --sdk "$ANDROID_HOME" --bundletool "$BUNDLETOOL_JAR"
 ```
 
-The test builds ten small, temporary unsigned bundles. It checks labels on
-the application, the launcher activity, aliases, intent filters and translated
-resources. Run the signed package checks below on the actual production file.
+The test builds 17 temporary unsigned bundles. Ten check labels on the
+application, launcher activity, aliases, intent filters and translated
+resources. Seven check the Plaid provider's compiled XML, including an
+alternate resource and a platform-specific override. Run the signed package
+checks below on the actual production file.
 
 Supply the production `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`,
 publisher name, support email and `EXPO_PUBLIC_MINTEA_SITE_URL` used by the build
@@ -283,6 +285,16 @@ declares camera permission and keeps camera hardware and autofocus optional.
 Verify the held release exposes no receipt-capture control or camera prompt.
 In the Play device catalog, check that the manifest includes devices that
 support manual entry and the system file picker without camera hardware.
+
+The reviewed Android Link SDK removes the old `READ_BASIC_PHONE_STATE`
+permission. Keep it out of the merged package. The SDK adds a non-exported
+`com.plaid.internal.webview.PlaidFileProvider` with a package-specific
+authority and temporary URI grants. The AAB check follows the manifest's
+resource ID to its compiled XML. It permits only `plaid-sdk/images/` in
+the app cache, with the name `plaid_images`. Recheck on the delivered app.
+Verify actual grants and file lifetime separately during approved Sandbox
+tests. A declared directory alone does not show that a file was shared.
+
 The iOS check validates the signed app and widget, approved team, App Store
 provisioning profiles, entitlements, versions, and permission descriptions.
 The main app must use the default `EXExpoAppSceneDelegate` application scene.
@@ -318,9 +330,10 @@ produced an empty privacy bundle. Keep the vendor's signed LinkKit intact.
 The [Plaid 13.7.0 package](https://github.com/plaid/react-native-plaid-link-sdk/blob/v13.7.0/CHANGELOG.md)
 includes LinkKit 7.5.0 with the corrected purpose and Android SDK 6.4.0.
 Before upgrading again, review both native packages, the Android merged
-manifest and the declarations above. Test that new live connections stay
-paused and returning owners can still review saved history, reconnect an
-eligible account and disconnect. The SDK update grants no new access.
+manifest and the declarations above. Verify that neither live setup nor
+live repair opens Link. Owners can still review saved history and disconnect.
+Use an operator-confirmed Sandbox household for a successful test connection
+or repair. The SDK update grants no new access.
 
 Before submission, generate the Xcode privacy report from the corresponding
 release archive. Review which required-reason APIs the app, widget, and
