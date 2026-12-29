@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import * as nativeTabIntent from '../apps/mintea/lib/nativeTabIntent.ts';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import * as React from 'react';
 import ts from 'typescript';
 
 import * as csv from '../packages/core/src/domain/csvImport.ts';
@@ -23,6 +24,7 @@ import { movePickerRadioFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import { accountAccessFingerprint, createAccountFormReceipt, createStatementDestinationSetup } from '../apps/mintea/lib/accountAccess.ts';
 import { webConnectBank, webConnectBankRow } from './support/webConnect.mjs';
+import { mountDomFixture } from './support/mountDomFixture.mjs';
 
 const account = {
   id: 'manual-checking', name: 'Travel checking', currency: 'USD', type: 'depository', is_manual: true,
@@ -57,7 +59,7 @@ const { simplefinAccountLabel } = loadModule('apps/mintea/components/SimplefinCo
   './PublicResources': {}, './ui': {},
 });
 
-function workflow(accounts = [account], csvText = statement, dimensions = { width: 390, fontScale: 1 }, os = 'web', importSource) {
+function workflow(accounts = [account], csvText = statement, dimensions = { width: 390, fontScale: 1 }, os = 'web', importSource, mountedHost) {
   const slots = [];
   const receipt = createAccountFormReceipt();
   const scope = (householdId = 'home') => accountAccessFingerprint('reader', [{ user_id: 'reader', household_id: householdId, role: 'owner' }],
@@ -154,6 +156,11 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   const same = (previous, deps) => deps && previous.deps && deps.length === previous.deps.length &&
     deps.every((value, index) => Object.is(value, previous.deps[index]));
   const react = {
+    useInsertionEffect(effect) {
+      // Activity preserves insertion effects. A real remount calls cleanup.
+      const index = cursor++;
+      if (!(index in slots)) effects.push(() => { slots[index] = { cleanup: effect() }; });
+    },
     useEffect(effect, deps) {
       const index = cursor++;
       const previous = slots[index];
@@ -188,9 +195,10 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     },
     getState: () => previousRoute == null ? undefined : ({ index: 1, routes: [{ key: previousRoute }, { key: routeKey }] }),
   };
+  const hooks = mountedHost ? React : { ...react, useLayoutEffect: react.useEffect };
   const common = {
-    react,
-    'react/jsx-runtime': { jsx: render, jsxs: render, Fragment: 'Fragment' },
+    react: hooks,
+    'react/jsx-runtime': { jsx: mountedHost ?? render, jsxs: mountedHost ?? render, Fragment: 'Fragment' },
     'react-native': {
       Pressable: 'Pressable', Text: 'Text', View: 'View', useWindowDimensions: () => dimensions,
       Platform: { OS: os }, Keyboard: { dismiss() {} },
@@ -212,13 +220,13 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       usePathname: () => '/import',
       useRoute: () => ({ key: routeKey }),
       useIsFocused: () => routeFocused,
-      useFocusEffect: (effect) => react.useEffect(effect, [effect]),
+      useFocusEffect: (effect) => hooks.useEffect(effect, [effect]),
     },
   };
   const draftExit = loadModule('apps/mintea/components/useDraftExit.tsx', {
-    ...common, react: { ...react, useLayoutEffect: react.useEffect },
+    ...common,
     'expo-router/react-navigation': {
-      usePreventRemove: (blocked, callback) => react.useEffect(() => {
+      usePreventRemove: (blocked, callback) => hooks.useEffect(() => {
         removeGuard = blocked ? callback : null;
         return () => { removeGuard = null; };
       }, [blocked, callback]),
@@ -232,7 +240,6 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   const { Import } = loadModule('apps/mintea/app/import/index.tsx', {
     ...common,
     'expo-crypto': { randomUUID },
-    react: { ...react, useLayoutEffect: react.useEffect },
     '@tanstack/react-query': {
       useQuery: (options) => {
         const { queryKey } = options;
@@ -318,6 +325,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     return node?.props ? [node, ...elements(node.props.header), ...elements(node.props.children)] : [];
   }
   return {
+    Import,
     requests,
     backend,
     receipt,
@@ -387,6 +395,10 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     expireSourcePicker() { recoverSourcePicker(); },
     back() { return [...hardware].reverse().some((listener) => listener()); },
     background() { for (const listener of appState) listener('background'); },
+    changeAppState(status) {
+      common['react-native'].AppState.currentState = status;
+      for (const listener of appState) listener(status);
+    },
     blurWindow() { browser.dispatchEvent(new Event('blur')); },
     blurRoute() { routeEvents.dispatchEvent(new Event('blur')); },
     setFocused(focused) { routeFocused = focused; },
@@ -1820,6 +1832,249 @@ test('no posting check appears before an approval can reach the server or after 
     view.blurWindow();
     const result = view.show();
     assert.equal(result.button('Check import receipt'), undefined, outcome);
+  }
+});
+
+const reviewerFile = {
+  name: 'review.csv',
+  text: readFileSync(new URL('../docs/store/apple-review-statement.csv', import.meta.url), 'utf8'),
+};
+
+test('React Activity reconnects a mounted Android import after the system picker returns while hidden', async (t) => {
+  const { root, visibleNodes } = mountDomFixture(t);
+  let open;
+  // Exercise real React state, insertion and layout effects inside the
+  // existing fixture, with in-memory controls instead of native views.
+  const view = workflow([account], undefined, undefined, 'android', undefined, (type, props, key) => {
+    if (type.name === 'ImportWorkflow') return React.createElement(type, { ...props, key });
+    if (type === 'Button' && props.label === 'Choose statement file') open = props.onPress;
+    if (type.name === 'SectionHeading' && props.title === 'Statement file') return React.createElement('h2', { key }, props.detail);
+    return React.createElement(React.Fragment, { key }, ...[props.children].flat());
+  });
+  const display = (mode) => React.act(() => root.render(React.createElement(React.Activity, { mode },
+    React.createElement(view.Import))));
+  const title = () => visibleNodes().find((node) => node.tagName === 'H2')?.textContent;
+  const file = Promise.withResolvers();
+  view.choose(file.promise);
+  await display('visible');
+  assert.match(title(), /Download or Export/);
+  let result;
+  await React.act(() => { result = open(); });
+  await React.act(() => { view.changeAppState('background'); view.setAccessStatus('checking'); });
+  await display('hidden');
+  await React.act(async () => { file.resolve(reviewerFile); await result; });
+  assert.equal(title(), undefined);
+  assert.deepEqual(view.focus, []);
+  await React.act(() => { view.changeAppState('active'); view.setAccessStatus('ready'); });
+  await display('visible');
+  assert.equal(title(), reviewerFile.name);
+  assert.deepEqual(view.focus, ['file']);
+  assert.deepEqual(view.requests, []);
+});
+
+test('a native statement returned under the access cover reaches review once, with or without a destination', async () => {
+  for (const os of ['android', 'ios']) for (const preselect of [false, true]) {
+    const view = workflow([account], undefined, undefined, os);
+    if (preselect) view.show().accountPicker.onSelect(account);
+    const file = Promise.withResolvers();
+    view.choose(file.promise);
+    const selection = view.show().button('Choose statement file').onPress();
+    assert.equal(view.show().button('Choose statement file').loading, true);
+    view.changeAppState('background');
+    view.setAccessStatus('checking');
+    view.cover();
+    file.resolve(reviewerFile);
+    await selection;
+    assert.deepEqual(view.focus, []);
+    view.changeAppState('active');
+    view.setAccessStatus('ready');
+    view.show();
+    const result = view.show();
+    assert.equal(result.section('Statement file').detail, reviewerFile.name, os);
+    assert.equal(result.accountPicker.selectedId, preselect ? account.id : null);
+    assert.equal(result.button('Preview import'), undefined);
+    assert.deepEqual(view.focus, ['file']);
+    view.cover();
+    view.show();
+    assert.deepEqual(view.focus, ['file']);
+    assert.deepEqual(view.requests, []);
+    if (!preselect) view.show().accountPicker.onSelect(account);
+    view.show().singleAccount.onPress();
+    view.show().control('positive-inflow').onChange('positive-inflow');
+    view.show().button('Preview import').onPress();
+    assert.deepEqual(view.requests[0].input.rows.map((row) => row.amountCents), [-1875, -425]);
+    assert.equal(view.requests[0].approval, undefined);
+  }
+});
+
+test('a native statement waits for foreground and verified access in either order', async () => {
+  for (const first of ['foreground', 'access', 'rechecking']) {
+    const view = workflow([account], undefined, undefined, 'android');
+    const file = Promise.withResolvers();
+    view.choose(file.promise);
+    const selection = view.show().button('Choose statement file').onPress();
+    view.changeAppState('background');
+    view.setAccessStatus('checking');
+    if (first === 'foreground') view.changeAppState('active');
+    else view.setAccessStatus('ready');
+    file.resolve(reviewerFile);
+    await selection;
+    view.show();
+    assert.deepEqual(view.focus, []);
+    if (first === 'rechecking') {
+      // The external store can change before React commits its new status.
+      view.setAccessStatus('checking');
+      view.changeAppState('active');
+      view.show();
+      assert.deepEqual(view.focus, []);
+    }
+    view.setAccessStatus('ready');
+    view.changeAppState('active');
+    view.show();
+    assert.equal(view.show().section('Statement file').detail, reviewerFile.name, first);
+    assert.deepEqual(view.focus, ['file']);
+    assert.deepEqual(view.requests, []);
+  }
+});
+
+test('a native statement returned to an unverifiable household is discarded before review', async () => {
+  for (const change of ['profile', 'foreign account']) {
+    const view = workflow([account], undefined, undefined, 'android');
+    view.choose(reviewerFile);
+    const selection = view.show().button('Choose statement file').onPress();
+    view.cover();
+    await selection;
+    if (change === 'profile') view.profile.isPaused = true;
+    else view.accountRead.data = [{ ...account, household_id: 'other' }];
+    assert.equal(view.show().button('Choose statement file').disabled, true);
+    view.profile.isPaused = false;
+    view.accountRead.data = [account];
+    view.show();
+    assert.equal(view.show().button('Choose statement file')?.loading, false, change);
+    assert.deepEqual(view.focus, [], change);
+    assert.deepEqual(view.requests, [], change);
+  }
+});
+
+test('a native statement return cannot cross login, household, access, route or destination changes', async () => {
+  for (const change of ['session', 'reader', 'household', 'revision', 'route', 'focus', 'destination']) {
+    const view = workflow([account], undefined, undefined, 'android');
+    view.show().accountPicker.onSelect(account);
+    const file = Promise.withResolvers();
+    view.choose(file.promise);
+    const selection = view.show().button('Choose statement file').onPress();
+    view.cover();
+    file.resolve(reviewerFile);
+    await selection;
+    if (change === 'session') view.replaceReader('reader');
+    if (change === 'reader') view.replaceReader('someone-else');
+    if (change === 'household') view.profile.data.household_id = 'someone-else';
+    if (change === 'revision') view.rotateAccess();
+    if (change === 'route') view.setRouteKey('new-import');
+    if (change === 'focus') view.setFocused(false);
+    if (change === 'destination') view.accountRead.data = [{ ...account, name: 'Changed' }];
+    view.show();
+    view.setFocused(true);
+    view.accountRead.data = [account];
+    view.show();
+    const next = view.show();
+    assert.ok(next.button('Choose statement file'), change);
+    assert.deepEqual(view.focus, [], change);
+    assert.deepEqual(view.requests, [], change);
+  }
+});
+
+test('a late native statement result cannot interrupt a later pick after a route or access change', async () => {
+  for (const change of ['focus', 'access', 'session']) {
+    const view = workflow([account], undefined, undefined, 'android');
+    const first = Promise.withResolvers();
+    const second = Promise.withResolvers();
+    view.choose(first.promise);
+    const original = view.show().button('Choose statement file').onPress();
+    view.show();
+    view.cover();
+    if (change === 'focus') view.setFocused(false);
+    if (change === 'access') view.rotateAccess();
+    if (change === 'session') view.replaceReader('reader');
+    view.show();
+    view.setFocused(true);
+    view.choose(second.promise);
+    const replacement = view.show().button('Choose statement file').onPress();
+    first.resolve({ name: 'earlier.csv', text: statement });
+    await original;
+    assert.equal(view.show().button('Choose statement file').loading, true, change);
+    assert.deepEqual(view.focus, []);
+    second.resolve(reviewerFile);
+    await replacement;
+    assert.equal(view.show().section('Statement file').detail, reviewerFile.name);
+    assert.deepEqual(view.focus, ['file']);
+    assert.deepEqual(view.requests, []);
+  }
+});
+
+test('a native statement keeps header confirmation and malformed file feedback after a device lock cover', async () => {
+  const view = workflow([account], undefined, undefined, 'android');
+  for (const text of ['Date,Description,Amount', bankLetterhead]) {
+    view.choose({ name: 'new.csv', text });
+    const selection = view.show().button('Choose statement file').onPress();
+    view.cover();
+    await selection;
+    view.show();
+    const resumed = view.show();
+    if (text === bankLetterhead) {
+      assert.equal(resumed.error, undefined);
+      assert.doesNotMatch(resumed.text, /Private account|123456789/);
+      resumed.button('Use line 4 as the header').onPress();
+      assert.equal(view.show().section('Statement file').detail, 'new.csv');
+    } else {
+      assert.match(resumed.error.message, /header and at least one transaction/);
+      assert.equal(resumed.button('Choose statement file').loading, false);
+    }
+  }
+  assert.deepEqual(view.focus, ['response', 'header', 'file']);
+  assert.deepEqual(view.requests, []);
+});
+
+test('a native statement cancel or read failure under cover releases the picker without replacing a draft', async () => {
+  for (const canceled of [true, false]) {
+    const view = workflow([account], undefined, undefined, 'android');
+    await view.show().button('Choose statement file').onPress();
+    view.show().accountPicker.onSelect(account);
+    view.show().control('mdy').onChange('mdy');
+    view.show().control('positive-inflow').onChange('positive-inflow');
+    view.show().button('Preview import').onPress();
+    const rows = view.requests[0].input.rows;
+    await view.complete({ plan: { toImport: rows, duplicates: [], possibleMatches: [], pendingMatches: [], rows },
+      imported: 0, changed: false });
+    const file = Promise.withResolvers();
+    view.choose(file.promise);
+    const selection = view.show().button('Choose another file').onPress();
+    view.cover();
+    if (canceled) file.resolve(null);
+    else file.reject(new Error('Could not read the selected CSV file.'));
+    await selection;
+    view.show();
+    const returned = view.show();
+    assert.equal(returned.section('Statement file').detail, 'travel.csv');
+    assert.equal(returned.button('Choose another file').loading, false);
+    if (canceled) {
+      assert.equal(returned.error, undefined);
+      assert.equal(returned.button('Import 2 transactions').disabled, false);
+      assert.equal(view.focus.at(-1), 'picker');
+    } else {
+      assert.match(returned.error.message, /Could not read.*previous file is still selected/);
+      assert.equal(returned.button('Import 2 transactions'), undefined);
+      assert.equal(view.focus.at(-1), 'response');
+    }
+    view.choose(reviewerFile);
+    const replacement = returned.button('Choose another file').onPress();
+    view.cover();
+    await replacement;
+    view.show();
+    assert.equal(view.show().confirmation.title, 'Discard changes?');
+    view.show().button('Keep editing').onPress();
+    assert.equal(view.show().section('Statement file').detail, 'travel.csv');
+    assert.equal(view.requests.length, 1);
   }
 });
 

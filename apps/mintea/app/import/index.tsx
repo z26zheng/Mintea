@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref, type RefObject } from 'react';
+import { useEffect, useId, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref, type RefObject } from 'react';
 import { AccessibilityInfo, AppState, Keyboard, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { useIsFocused, useLocalSearchParams, useNavigation, useRoute, useRouter, type Href } from 'expo-router';
 import type { NavigationProp, ParamListBase } from 'expo-router/react-navigation';
@@ -50,10 +50,23 @@ import { useInlineFocus } from '../../lib/useInlineFocus';
 import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
 import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
 import { useReportingDate } from '../../lib/useReportingDate';
-import { canPickCsvFiles, pickStatementFile } from '../../lib/pickCsvFile';
+import { canPickCsvFiles, pickStatementFile, type PickedStatementFile } from '../../lib/pickCsvFile';
 
 type StatementFile = Omit<StatementSource, 'name' | 'revision'>;
 type HeaderReview = { file: StatementFile; name: string; line: number; attempt: string };
+type StatementPick = {
+  attempt: string;
+  opener: Element | null;
+  sessionScope: object;
+  routeKey: string;
+  monitor: ReturnType<typeof useStatementSetup>['monitor'];
+  revision: number;
+  scope: string | undefined;
+};
+type StatementSelection = {
+  request: StatementPick;
+  result: { file: PickedStatementFile | null } | { error: unknown };
+};
 
 const dateOrders: Array<{ value: DateOrder; label: string }> = [
   { value: 'mdy', label: 'Month first' },
@@ -358,7 +371,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const pendingSourceChange = useRef<SourceChange | null>(null);
   const [sourceValue, setSourceValue] = useState<string | undefined>(resumed?.sourceValue);
   const [confirmedSingleAccount, setConfirmedSingleAccount] = useState(resumed?.confirmedSingleAccount ?? false);
-  const [choosingFile, setChoosingFile] = useState(false);
+  const [fileSelection, setFileSelection] = useState<'picking' | StatementSelection | null>(null);
+  const choosingFile = fileSelection === 'picking';
   const [headerReview, setHeaderReview] = useState<HeaderReview | null>(null);
   const pendingHeader = useRef<HeaderReview | null>(null);
   const headerDiscardReturn = useRef<HeaderReview | null>(null);
@@ -392,7 +406,12 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const [confirmedSimplefinMatches, setConfirmedSimplefinMatches] = useState<string | null>(null);
   const liveSimplefinReview = useRef<{ key: string; confirmed: boolean } | null>(null);
   const [reviewRevision, setReviewRevision] = useState(0);
-  const activeRequest = useRef(false);
+  const activeRequest = useRef<'import' | StatementPick | null>(null);
+  // As in the receipt picker, a temporary Activity cover disconnects layout
+  // effects. Only a real unmount should retire the outstanding file request.
+  useInsertionEffect(() => () => {
+    if (activeRequest.current !== 'import') activeRequest.current = null;
+  }, []);
   const importController = useRef<AbortController | null>(null);
   // Reuse the exact request for a lost reply. A confirmed receipt becomes
   // the predecessor for the remaining rows in this statement review.
@@ -436,7 +455,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       interruptedRequest.current = !coveredBridge.current;
       currentReview.current = null;
       importController.current = null;
-      activeRequest.current = false;
+      activeRequest.current = null;
       controller.abort();
     };
   }, []);
@@ -1082,7 +1101,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     onSettled: (_result, _error, request) => {
       if (request && importController.current !== request.controller) return;
       importController.current = null;
-      activeRequest.current = false;
+      activeRequest.current = null;
     },
     gcTime: 0,
   });
@@ -1515,17 +1534,70 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     applyFile(candidate.file, candidate.name, candidate.attempt, focus.captureOrigin());
   }
 
+  const fileAccessBlocked = Platform.OS !== 'web' && (!verifiedAccess || !scope || profileUnavailable || destinations.scopeChanged);
+
   async function chooseFile() {
     if (pendingHeader.current || activeRequest.current || pendingSourceChange.current || activeBridgeEditor.current || bridgeBusy || bridge ||
         currentReview.current !== reviewAttempt || !isCurrentSession()) return;
+    if (Platform.OS !== 'web' && (fileAccessBlocked || !bridgeAccessIsCurrent() || AppState.currentState !== 'active')) return;
     openSimplefinOnArrival.current = false;
-    activeRequest.current = true;
-    const attempt = reviewAttempt;
-    const opener = focus.captureOrigin();
-    setChoosingFile(true);
+    const request = { attempt: reviewAttempt, opener: focus.captureOrigin(), sessionScope, routeKey, monitor, revision, scope };
+    activeRequest.current = request;
+    setFileSelection('picking');
+    let result: StatementSelection['result'];
     try {
-      const picked = await pickStatementFile();
-      if (currentReview.current !== attempt || !isCurrentSession()) return;
+      result = { file: await pickStatementFile() };
+    } catch (error) {
+      result = { error };
+    }
+    if (activeRequest.current !== request) return;
+    // Android can deliver the picker result before the app resumes. React
+    // Activity disconnects the review's layout effect while access is checked.
+    // Keep only this screen's result until its visible commit restores the guard.
+    if (Platform.OS !== 'web' && (currentReview.current === null || AppState.currentState !== 'active' ||
+        monitor.getSnapshot().status !== 'ready')) {
+      setFileSelection({ request, result });
+      return;
+    }
+    finishFileSelection({ request, result });
+  }
+
+  useLayoutEffect(() => {
+    if (Platform.OS === 'web' || !fileSelection || !verifiedAccess) return;
+    const request = activeRequest.current;
+    if (!request || request === 'import' || monitor.getSnapshot().status !== 'ready') return;
+    if (fileAccessBlocked || !isCurrentPick(request)) {
+      activeRequest.current = null;
+      setFileSelection(null);
+      return;
+    }
+    if (fileSelection === 'picking') return;
+    if (AppState.currentState === 'active') {
+      finishFileSelection(fileSelection);
+      return;
+    }
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && monitor.getSnapshot().status === 'ready') finishFileSelection(fileSelection);
+    });
+    return () => subscription.remove();
+  });
+
+  function isCurrentPick(request: StatementPick) {
+    if (currentReview.current !== request.attempt || !isCurrentSession()) return false;
+    if (Platform.OS === 'web') return true;
+    return navigation.isFocused() &&
+      request.sessionScope === sessionScope && request.routeKey === routeKey && request.monitor === monitor &&
+      request.revision === revision && request.revision === monitor.getSnapshot().revision &&
+      request.scope === monitor.verifiedScope();
+  }
+
+  function finishFileSelection({ request, result }: StatementSelection) {
+    if (activeRequest.current !== request) return;
+    const { attempt, opener } = request;
+    try {
+      if (!isCurrentPick(request)) return;
+      if ('error' in result) throw result.error;
+      const picked = result.file;
       if (!picked) {
         focus.request('picker', opener);
         return;
@@ -1587,8 +1659,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       }
       focus.request('response', opener);
     } finally {
-      activeRequest.current = false;
-      setChoosingFile(false);
+      activeRequest.current = null;
+      setFileSelection(null);
     }
   }
 
@@ -1640,7 +1712,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       if (commit && isAppleCardImport(input)) statement.submitted = true;
     }
     if (Platform.OS !== 'web') Keyboard.dismiss();
-    activeRequest.current = true;
+    activeRequest.current = 'import';
     focus.request('response');
     setError(null);
     const controller = new AbortController();
@@ -1958,7 +2030,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                 {showReceiptPreview ? <Button label="Preview again" variant="secondary" {...previewAccessibility}
                   onPress={() => submit(false)} loading={run.isPending} disabled={!canPreview || busy} /> : null}
                 {!prioritizeNextAccount ? chooseAnotherAccount : null}
-                {bridgeActions ?? <Button ref={pickerFocus} label="Import another file" variant="secondary" onPress={chooseFile} loading={choosingFile} disabled={busy || exitBusy} />}
+                {bridgeActions ?? <Button ref={pickerFocus} label="Import another file" variant="secondary" onPress={chooseFile} loading={choosingFile} disabled={busy || exitBusy || fileAccessBlocked} />}
               </View>
               {canPlanNextImport ? (
                 <PersonalCheckInCalendar purpose="statement" viewer={readerId} sessionScope={sessionScope}
@@ -1987,7 +2059,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   {transfersOnly ? <ImportPreview key={source?.revision} rows={[]} skipped={transferProblems} plan={null}
                     approvedRows={[]} overrides={[]} currency={fileStatement?.currency} bankStatement simplefin={false}
                     busy={busy} /> : null}
-                  {bridgeActions ?? <Button ref={pickerFocus} label={source ? 'Choose another file' : 'Choose statement file'} variant={source ? 'secondary' : 'primary'} onPress={chooseFile} loading={choosingFile} disabled={run.isPending || bridgeBusy} />}
+                  {bridgeActions ?? <Button ref={pickerFocus} label={source ? 'Choose another file' : 'Choose statement file'} variant={source ? 'secondary' : 'primary'} onPress={chooseFile} loading={choosingFile} disabled={run.isPending || bridgeBusy || fileAccessBlocked} />}
                   {!source ? <Text className={detailText}>If your bank only offers PDFs, record transactions by hand in Activity. Add a manual account if you need one.</Text> : null}
                   {!source ? <SimplefinConnection disabled={!!bridgeEditor || exitBusy || profileUnavailable || !!exit.confirmation}
                     headingRef={simplefinHeading} openOnArrival={openSimplefinOnArrival}
