@@ -1,4 +1,6 @@
+import { timeoutManager } from '@tanstack/react-query';
 import { readAccountPages } from '../domain/accountPages';
+import { ensurePageReadActive } from '../domain/exportPages';
 import { invokeFunction, unwrap, type MinteaClient } from './client';
 import { fetchAccounts, fetchPlaidItems, attachInstitutions } from './accounts';
 import { fetchProfile } from './session';
@@ -29,6 +31,12 @@ import type { AccountAlertRuleRow, AccountRow, Database, NotificationRow, Notifi
 
 type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
 const DEFAULT_DERIVED_DISMISSAL_MS = 24 * 60 * 60 * 1000;
+const OPTIONAL_ALERT_WAIT_MS = 4_000;
+
+// Web and native supply the controller. Core uses the SDK signal type.
+const { AbortController } = globalThis as unknown as {
+  AbortController: new () => { signal: RequestSignal; abort: () => void };
+};
 
 export type NotificationEvaluationResult = {
   evaluated: true;
@@ -68,9 +76,11 @@ export function dispatchNotificationEmails(
 export async function fetchNotificationStates(
   client: MinteaClient,
   scope?: NotificationStateScope,
+  signal?: RequestSignal,
 ): Promise<NotificationStateRow[]> {
-  const query = client.from('notification_states').select('*').order('updated_at', { ascending: false });
-  return unwrap(await (scope ? query.eq('user_id', scope.userId).eq('household_id', scope.householdId) : query));
+  let query = client.from('notification_states').select('*').order('updated_at', { ascending: false });
+  if (scope) query = query.eq('user_id', scope.userId).eq('household_id', scope.householdId);
+  return unwrap(await (signal ? query.abortSignal(signal) : query));
 }
 
 /** Reads durable alerts visible in the recipient's current household. */
@@ -78,12 +88,13 @@ export async function fetchStoredNotifications(
   client: MinteaClient,
   householdId?: string,
   recipientId?: string,
+  signal?: RequestSignal,
 ): Promise<StoredNotification[]> {
   let query = client.from('notifications').select('*').is('resolved_at', null)
     .order('occurred_at', { ascending: false });
   if (householdId) query = query.eq('household_id', householdId);
   if (recipientId) query = query.eq('recipient_user_id', recipientId);
-  const rows: NotificationRow[] = unwrap(await query);
+  const rows: NotificationRow[] = unwrap(await (signal ? query.abortSignal(signal) : query));
 
   return rows.map((row) => ({
     id: row.id,
@@ -148,8 +159,9 @@ export async function fetchOptionalEmailConsentOffer(client: MinteaClient, signa
     disclosure: OPTIONAL_EMAIL_DISCLOSURE };
 }
 
-async function fetchInAppAlertPreferences(client: MinteaClient, userId: string) {
-  return unwrap(await client.from('notification_preferences').select('notification_kind,in_app_enabled').eq('user_id', userId));
+async function fetchInAppAlertPreferences(client: MinteaClient, userId: string, signal?: RequestSignal) {
+  const request = client.from('notification_preferences').select('notification_kind,in_app_enabled').eq('user_id', userId);
+  return unwrap(await (signal ? request.abortSignal(signal) : request));
 }
 
 export type AlertQuietHoursUpdate = {
@@ -300,10 +312,13 @@ export async function saveAccountAlertSettings(client: MinteaClient, rule: Accou
   if (!data) throw new Error('These thresholds changed or are unavailable. Reload them before saving.');
 }
 
-async function findBillReminderCandidates(client: MinteaClient, profile: ProfileRow, accounts: AccountRow[], now: Date) {
+async function findBillReminderCandidates(
+  client: MinteaClient, profile: ProfileRow, accounts: AccountRow[], now: Date, signal: RequestSignal,
+) {
   const today = toIsoDateInTimeZone(now, profile.timezone);
   const end = addBillDays(today, 3);
-  const tracking = await fetchBillTracking(client, { userId: profile.id, householdId: profile.household_id });
+  const tracking = await fetchBillTracking(client, { userId: profile.id, householdId: profile.household_id }, signal);
+  ensurePageReadActive(signal);
   const visibleAccounts = accounts.filter((account) => !account.is_hidden && !account.deleted_at && !account.merged_into_account_id);
   const visibleIds = new Set(visibleAccounts.map((account) => account.id));
   const plans = tracking.plans.filter((plan) => plan.state === 'tracked' && (!plan.account_id || visibleIds.has(plan.account_id)) &&
@@ -318,7 +333,7 @@ async function findBillReminderCandidates(client: MinteaClient, profile: Profile
   if (!due.length) return { candidates: [], today, end };
 
   const accountIds = [...new Set(due.flatMap(({ bill }) => bill.accountId && !bill.plan.card_account_id ? [bill.accountId] : []))];
-  const history = accountIds.length ? await fetchRecurringHistory(client, scope, accountIds) : null;
+  const history = accountIds.length ? await fetchRecurringHistory(client, scope, accountIds, signal) : null;
   const workspace = history && !history.truncated
     ? buildRecurringWorkspace({ ...snapshots, detected: history.bills, ledger: history.payments, paymentRevisions: history.paymentRevisions })
     : scheduled;
@@ -329,26 +344,28 @@ async function findBillReminderCandidates(client: MinteaClient, profile: Profile
 
 async function confirmBillReminderAlerts(
   client: MinteaClient, { candidates, today, end }: Awaited<ReturnType<typeof findBillReminderCandidates>>,
+  signal: RequestSignal,
 ) {
   const checked = new Set<string>();
   for (let index = 0; index < candidates.length; index += 100) {
+    ensurePageReadActive(signal);
     const batch = candidates.slice(index, index + 100);
     const confirmed = unwrap(await client.rpc('confirm_bill_reminder_candidates', {
       p_candidates: batch.map(({ bill, nominalDate, date, override }) => ({
         plan_id: bill.plan.id, nominal_date: nominalDate, due_date: date,
         plan_revision: bill.plan.updated_at, occurrence_revision: override?.updated_at ?? null, reporting_date: today,
       })),
-    }));
+    }).abortSignal(signal));
     for (const { plan_id, nominal_date, due_date } of confirmed) checked.add(`${plan_id}:${nominal_date}:${due_date}`);
   }
   return buildBillDueAlerts(candidates.filter(({ bill, nominalDate, date }) =>
     checked.has(`${bill.plan.id}:${nominalDate}:${date}`)), today, end);
 }
 
-async function fetchBudgetReminderAlerts(client: MinteaClient, profile: ProfileRow) {
+async function fetchBudgetReminderAlerts(client: MinteaClient, profile: ProfileRow, signal: RequestSignal) {
   const rows = unwrap(await client.rpc('current_irregular_budget_reminders', {
     p_household_id: profile.household_id, p_viewer_id: profile.id,
-  }));
+  }).abortSignal(signal));
   return rows.flatMap((row) => {
     const target = parseBudgetReminderTarget({ targetId: row.target_id, categoryId: row.category_id, dueOn: row.due_on });
     if (!target || !isBudgetReminderKind(row.kind)) return [];
@@ -363,59 +380,85 @@ export type InAppNotificationInbox = {
   incomplete: boolean;
 };
 
-async function readOptionalAlerts<T>(read: () => Promise<T>): Promise<T | null> {
-  try {
-    return await read();
-  } catch {
-    return null;
-  }
+function optionalAlertReads(parentSignal?: RequestSignal) {
+  const controller = new AbortController();
+  let finish!: (value: null) => void;
+  const expired = new Promise<null>((resolve) => { finish = resolve; });
+  const stop = () => {
+    finish(null);
+    controller.abort();
+  };
+  if (parentSignal?.aborted) stop();
+  else parentSignal?.addEventListener('abort', stop, { once: true });
+  const timer = timeoutManager.setTimeout(stop, OPTIONAL_ALERT_WAIT_MS);
+
+  return {
+    async read<T>(request: (signal: RequestSignal) => Promise<T>): Promise<T | null> {
+      if (controller.signal.aborted) return null;
+      try {
+        // Stop waiting even when a transport ignores abort.
+        return await Promise.race([expired, request(controller.signal)]);
+      } catch {
+        return null;
+      }
+    },
+    close() {
+      timeoutManager.clearTimeout(timer);
+      parentSignal?.removeEventListener('abort', stop);
+      stop();
+    },
+  };
 }
 
 /** Evaluate ephemeral conditions only from data the recipient can still read. */
 export async function fetchInAppNotificationInbox(
   client: MinteaClient,
   now = new Date(),
+  signal?: RequestSignal,
 ): Promise<InAppNotificationInbox> {
-  const profile = await fetchProfile(client);
-  const preferences = await fetchInAppAlertPreferences(client, profile.id);
+  const profile = await fetchProfile(client, signal);
+  const preferences = await fetchInAppAlertPreferences(client, profile.id, signal);
   const includeConnections = isAlertEnabled('connection-health', preferences);
   const includeDuplicates = isAlertEnabled('duplicate-accounts', preferences);
   const includeBills = isAlertEnabled('bill-due', preferences);
   const includeBudgetReminders = isAlertEnabled('budget-funding-due', preferences) || isAlertEnabled('budget-expense-due', preferences);
 
-  // Materialize the weekly reminder and collect bill candidates concurrently.
-  // Read the stored notices after refreshing the weekly reminder.
-  const [weeklyReady, proposedBills] = await Promise.all([
-    isAlertEnabled('weekly-review', preferences) ? readOptionalAlerts(async () => {
-      const { error } = await client.rpc('refresh_my_weekly_review_notification', {});
-      return !error;
-    }) : true,
-    includeBills ? readOptionalAlerts(async () => {
-      const accounts = await fetchAccounts(client);
-      return findBillReminderCandidates(client, profile,
-        accounts.filter((account) => account.household_id === profile.household_id), now);
-    }) : null,
-  ]);
+  // One deadline covers optional reads, including both phases of bill checks.
+  const scope = { userId: profile.id, householdId: profile.household_id };
+  const optional = optionalAlertReads(signal);
+  const weekly = isAlertEnabled('weekly-review', preferences) ? optional.read(async (requestSignal) => {
+    const { error } = await client.rpc('refresh_my_weekly_review_notification', {}).abortSignal(requestSignal);
+    return !error;
+  }) : Promise.resolve(true);
+  const confirmedBills = includeBills ? optional.read(async (requestSignal) => {
+    const accounts = await fetchAccounts(client, requestSignal);
+    ensurePageReadActive(requestSignal);
+    const proposed = await findBillReminderCandidates(client, profile,
+      accounts.filter((account) => account.household_id === profile.household_id), now, requestSignal);
+    return confirmBillReminderAlerts(client, proposed, requestSignal);
+  }) : [];
 
   // A source failure hides only the derived alerts that need that source.
-  // Keep durable alerts and their interaction state scoped to this reader.
-  const scope = { userId: profile.id, householdId: profile.household_id };
-  const [accounts, items, states, stored, personal, bills, budgetReminders] = await Promise.all([
-    includeDuplicates ? readOptionalAlerts(() => fetchAccounts(client)) : [],
+  // Read stored notices after the weekly reminder has had a chance to refresh.
+  const [accounts, items, states, stored, personal, bills, budgetReminders, weeklyReady] = await Promise.all([
+    includeDuplicates ? optional.read((requestSignal) => fetchAccounts(client, requestSignal)) : [],
     includeConnections || includeDuplicates
-      ? readOptionalAlerts(() => fetchPlaidItems(client, undefined, { includeEnvironment: true })) : [],
-    fetchNotificationStates(client, scope),
-    fetchStoredNotifications(client, scope.householdId, scope.userId),
-    readOptionalAlerts(async () => unwrap(await client.rpc('current_account_alert_details'))),
-    proposedBills ? readOptionalAlerts(() => confirmBillReminderAlerts(client, proposedBills)) : [],
-    includeBudgetReminders ? readOptionalAlerts(() => fetchBudgetReminderAlerts(client, profile)) : [],
-  ]);
+      ? optional.read((requestSignal) => fetchPlaidItems(client, requestSignal, { includeEnvironment: true })) : [],
+    fetchNotificationStates(client, scope, signal),
+    weekly.then(() => fetchStoredNotifications(client, scope.householdId, scope.userId, signal)),
+    optional.read(async (requestSignal) => unwrap(await client.rpc('current_account_alert_details').abortSignal(requestSignal))),
+    confirmedBills,
+    includeBudgetReminders ? optional.read((requestSignal) => fetchBudgetReminderAlerts(client, profile, requestSignal)) : [],
+    weekly,
+  ]).finally(() => optional.close());
+  ensurePageReadActive(signal);
   // A reader or household change while a secondary source was outstanding
   // must retire the entire inbox, even when that source failed.
   const [currentProfile, currentPreferences] = await Promise.all([
-    fetchProfile(client),
-    fetchInAppAlertPreferences(client, scope.userId),
+    fetchProfile(client, signal),
+    fetchInAppAlertPreferences(client, scope.userId, signal),
   ]);
+  ensurePageReadActive(signal);
   if (currentProfile.id !== profile.id || currentProfile.household_id !== profile.household_id ||
       currentProfile.timezone !== profile.timezone) {
     throw new Error('Your alert scope changed. Refresh to check current alerts.');
@@ -452,7 +495,7 @@ export async function fetchInAppNotificationInbox(
     scope,
     notices,
     incomplete: !weeklyReady || accounts === null || items === null || personal === null ||
-      (includeBills && (!proposedBills || bills === null)) || budgetReminders === null,
+      bills === null || budgetReminders === null,
   };
 }
 

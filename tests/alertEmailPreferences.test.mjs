@@ -3,9 +3,11 @@ import { readFileSync } from 'node:fs';
 import { setImmediate as settle } from 'node:timers/promises';
 import test from 'node:test';
 import ts from 'typescript';
+import { timeoutManager } from '@tanstack/react-query';
 import { webAuthTask } from '../apps/mintea/lib/authFlow.ts';
 import * as alerts from '../packages/core/src/domain/notifications.ts';
 import { isValidTimeZone } from '../packages/core/src/domain/dates.ts';
+import { ensurePageReadActive } from '../packages/core/src/domain/exportPages.ts';
 
 const choiceVersion = (number) => `a1000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
 const reviewId = choiceVersion(80);
@@ -190,6 +192,8 @@ test('only a missing choice-version column falls back to reader-scoped delivery 
 test('the inbox keeps both in-app preference reads compatible with the old schema', async () => {
   const profile = { id: 'first', household_id: 'home', timezone: 'UTC' };
   const { fetchInAppNotifications } = load(notificationsCode, {
+    '@tanstack/react-query': { timeoutManager },
+    '../domain/exportPages': { ensurePageReadActive },
     './client': clientModule, './session': { fetchProfile: async () => profile }, '../domain/notifications': alerts,
   });
   const preferenceReads = [];
@@ -212,7 +216,7 @@ test('the inbox keeps both in-app preference reads compatible with the old schem
         then(resolve) { return Promise.resolve({ data: data[table], error: null }).then(resolve); },
       };
     },
-    rpc: async () => ({ data: [], error: null }),
+    rpc: () => ({ abortSignal: async () => ({ data: [], error: null }) }),
   };
   assert.deepEqual((await fetchInAppNotifications(client, new Date('2026-12-28T13:00:00Z'))).map(({ title }) => title), ['Family changes']);
   assert.deepEqual(preferenceReads, ['notification_kind,in_app_enabled', 'notification_kind,in_app_enabled']);
@@ -941,7 +945,7 @@ test('notification links select Preferences with only the known query and preser
       queryKeys, buildAlertInbox: () => [], countUnreadNotifications: () => 0, toIsoDateInTimeZone() {},
       notificationsQuery: (_client, enabled = true) => { inboxReads.push(enabled); return {}; }, profileQuery: () => ({ data: reader }),
     },
-    '../../lib/auth': { useAuth: () => ({ session: { user: reader }, sessionScope }) },
+    '../../lib/auth': { useAuth: () => ({ session: { user: reader }, sessionScope, isCurrentSession: () => true }) },
     '../../lib/useEvidenceFocus': { useEvidenceFocus: () => ({}) },
     '../../components/AppNavigation': named('ProfileShortcut'), '../../components/AlertPreferences': named('AlertPreferences'),
     '../../components/ui': named('EmptyState', 'ErrorNotice', 'IconButton', 'Loading', 'Screen', 'SegmentedControl', 'Title'),
