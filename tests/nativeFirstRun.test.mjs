@@ -2426,6 +2426,35 @@ test('a signed-out recovery retains email entry, invitation context, public guid
   assert.deepEqual(form.calls, [['dismissTo', { pathname: '/(auth)/sign-in', params: { resume: 'family' } }]]);
 });
 
+test('password reset guides Apple relay users and keeps the same conditional result for any address', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const inputs = ['relay@example.test', 'other@example.test'];
+    const requests = [];
+    const results = [];
+    for (const email of inputs) {
+      const form = view('app/(auth)/forgot-password.tsx', {
+        platform, width: 320, fontScale: 1.6,
+        auth: { providers: [], passwordResetDraft: '', requestPasswordReset: async address => requests.push(address) },
+      });
+      assert.match(form.render(), /Enter the email on your Mintea account.*If you used Apple’s Hide My Email, enter the relay address Apple shared with Mintea/);
+      assert.deepEqual(requests, inputs.slice(0, results.length));
+      form.fields.get('Email address').onChangeText(email);
+      form.render();
+      await form.actions.get('Send reset link').onPress();
+
+      const confirmation = form.render().replace(email, '[address]');
+      const destination = platform === 'web' ? /in this browser/ : /in Mintea on this device/;
+      assert.match(confirmation, /Check your inbox.*If a Mintea account uses.*check your inbox for a reset link/);
+      assert.match(confirmation, destination);
+      assert.match(confirmation, /If it doesn’t arrive, check spam or use Help for account support/);
+      assertAuthResources(form);
+      results.push(confirmation);
+    }
+    assert.deepEqual(requests, inputs);
+    assert.equal(results[0], results[1]);
+  }
+});
+
 for (const platform of ['ios', 'android']) {
   test(`${platform} can leave an unfinished reset-mail request without applying its late reply`, async () => {
     const reply = Promise.withResolvers();
@@ -2485,7 +2514,7 @@ for (const [platform, label, status] of [
     const draft = 'Fixture Password!';
     screen.fields.get('New password').onChangeText(draft);
     screen.actions.get(label).onPress();
-    assert.match(screen.render(), /reader@example\.test.*discard your password draft/);
+    assert.match(screen.render(), /reader@example\.test.*lose your password draft.*savings goals or scenarios kept only for this session.*Request a new reset link/);
     assert.equal(screen.fields.size, 0);
     assert.deepEqual(actions, []);
     screen.focusCurrentRoute();

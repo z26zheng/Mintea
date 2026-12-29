@@ -31,7 +31,12 @@ const resources = {
   '/help': {
     title: 'Mintea support',
     homeLink: 'Help',
-    sections: [['How do I get back into my account?', 'If you use a Mintea password, choose Forgot your password?']],
+    sections: [
+      ['How do I get back into my account?', 'If you use a Mintea password, choose Forgot your password?',
+        'If you used Hide My Email, look for Mintea under Sign in with Apple'],
+      ['How do I bring in a statement?', 'Preview sends the selected account details',
+        'Only transactions you approve are added to Activity.'],
+    ],
     contact: 'Account support',
   },
 };
@@ -115,6 +120,8 @@ async function assertResource(page, origin, path, { javaScriptEnabled, answers =
     if (!javaScriptEnabled) assert.equal(await scope.locator('time').getAttribute('datetime'), '2026-12-28');
   }
   if (path === '/delete-account') {
+    await scope.getByText('If forwarding fails, you can request deletion by email without signing in.', { exact: false })
+      .first().waitFor({ state: 'visible' });
     const review = scope.getByRole('link', { name: /open (?:the signed-in )?deletion review/i });
     await review.waitFor({ state: 'visible' });
     assert.equal(await review.getAttribute('href'), reviewPath);

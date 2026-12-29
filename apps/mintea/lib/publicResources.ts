@@ -130,6 +130,7 @@ export const deletionSections = [
     paragraphs: [
       'If you use a Mintea password, choose Forgot your password? on the sign-in screen. If you used Google or Apple, choose Continue with Google or Sign in with Apple when available, then select the same account you used before.',
       'If Continue with Google is unavailable, choose Previously used Google? on the web or Used Google on the web? in the iOS or Android app. Enter the verified email address you used with Google and choose Send reset link. Open the newest link in the browser or on the device that requested it to set a Mintea password for your existing account.',
+      'If Sign in with Apple is unavailable, choose Forgot your password? and enter the exact email on your Mintea account. For Hide My Email, open Sign in with Apple in your Apple Account settings and use the relay address for Mintea. Open the newest link in the browser or Mintea app where you requested it. If forwarding fails, you can request deletion by email without signing in.',
       'If you enabled two-factor sign-in, use an enrolled authenticator.',
       'If you confirmed deletion and lost the reply, open Check a recent deletion in the app or website within seven days. Use the same tab or device before signing in again. A new sign-in can remove the saved receipt. If you can still sign in, reopen the review or choose Check account deletion status when it appears.',
     ],

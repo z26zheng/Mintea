@@ -82,6 +82,9 @@ for (const [engine, enabled, executablePath] of [
       await form.address.fill(first);
       await form.address.press('Enter');
       await page.getByRole('heading', { name: 'Check your inbox' }).waitFor();
+      await page.getByText('Open the newest link in this browser. If it doesn’t arrive, check spam or use Help for account support.', {
+        exact: false,
+      }).waitFor();
       assert.equal(await page.getByRole('button', { name: /^Resend in \d+s$/ }).isDisabled(), true);
       assert.deepEqual(requests, [{ email: first, pkce: true, recovery: true }]);
       assert.deepEqual(await page.evaluate(() => ({

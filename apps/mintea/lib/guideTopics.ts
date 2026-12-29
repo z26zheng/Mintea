@@ -55,6 +55,7 @@ const help: readonly GuideTopic[] = [
     exactAliases: ['duplicate refund', 'duplicate card payment', 'duplicate deposit', 'double counted refund', 'double counted deposit', 'bank posted twice'],
     paragraphs: [
       'File imports are free and work without bank linking. In Activity, choose Import or open Actions → Import transactions. You can also choose Import statements in Overview or from an account.',
+      'Mintea reads the file on your device. Preview sends the selected account details and the dates, amounts and descriptions of included rows to Mintea’s server to check for matches. Only transactions you approve are added to Activity.',
       'Use a transaction CSV from your bank, Monarch Money or Rocket Money. For a file with several accounts, match and review one account at a time. Add a manual account while the file is open if you need one. You can keep matching categories after preview. Notes and tags stay in your file. Enter balances separately in Accounts.',
       'You can also use a single bank or card statement in OFX, QFX or QuickBooks Web Connect (.qbo) format. Mintea reads CAMT.053 XML for one bank account (camt.053.001.08 and camt.053.001.10).',
       'For Apple Card, open the card in Wallet on iPhone. Tap Card Balance, select a monthly statement, then choose Export Transactions and CSV. Choose a USD credit card you own in Mintea. Refresh linked cards first and skip entries your bank can still send. Check transaction and clearing dates, purchases, refunds, payments and who can see the account. The Purchased By column stays out of Mintea. This is a file import. Repeat it for each month you want to add.',
@@ -313,11 +314,12 @@ const help: readonly GuideTopic[] = [
   },
   {
     id: 'sign-in', group: 'Sign-in and access', title: 'How do I get back into my account?',
-    aliases: 'login forgot password reset locked out signup confirmation email recovery link verify 2fa mfa two factor code',
+    aliases: 'login forgot password reset locked out signup confirmation email recovery link verify 2fa mfa two factor code apple relay forwarding hide my email',
     paragraphs: [
       'If you use a Mintea password, choose Forgot your password? on the sign-in screen. To change your Mintea password while signed in, open Settings → Access → Password and sign-in and choose Email me a reset link. Stay signed in and open the newest link in the browser or on the device that requested it.',
       'If you used Google or Apple, choose Continue with Google or Sign in with Apple when available, then select the same account you used before. If sign-in fails while opening the iOS or Android app, choose Home when it appears to return to Welcome.',
       'If Continue with Google is unavailable, choose Previously used Google? on the web or Used Google on the web? in the iOS or Android app. Enter the verified email address you used with Google and choose Send reset link. Open the newest link in the browser or on the device that requested it to set a Mintea password for your existing account.',
+      'If Sign in with Apple is unavailable, choose Forgot your password? and enter the exact email on your Mintea account. If you used Hide My Email, look for Mintea under Sign in with Apple in your Apple Account settings and use the relay address shown there. Open the newest link in the browser or Mintea app where you requested it. If the link doesn’t arrive, check spam or use Account support below without signing in.',
       'If your confirmation email never arrived, check spam or choose Resend confirmation on the sign-in screen. If a link expired, was already used, or failed after opening inside your mail app, request a fresh confirmation or password reset. Open the newest link in the browser or Mintea app where you made the request.',
       'If Mintea can’t send account email, try the sign-in method you used before. If you still need help, use Account support on this page. You can email without signing in. Never share passwords, verification codes or sign-in links.',
       'If you enabled two-factor sign-in, use an enrolled authenticator. A password reset still requires that second step.',
@@ -336,10 +338,10 @@ const help: readonly GuideTopic[] = [
     aliases: 'unsubscribe opt out stop notifications quiet optional reminders inbox preferences',
     paragraphs: [
       'Open Alerts → Preferences to review Connection health, Budget updates, Family membership and Weekly review reminder. New optional email signups and delivery are paused. All four start off. You can turn off one topic or choose Turn off optional alert emails. Your in-app choices stay the same.',
-      'Use Quiet hours to pause delivery of those four optional emails and matching phone notifications you’ve enabled. Saving records your household’s current time zone and uses it for your personal schedule when you travel. Your topic choices still apply, and you can check your Alerts inbox anytime. Requested messages, account security emails and Family access notices can still arrive during Quiet hours.',
+      'Use Quiet hours to pause delivery of those four optional emails and matching phone notifications you’ve enabled. Saving records your household’s current time zone and uses it for your personal schedule when you travel. Your topic choices still apply, and you can check your Alerts inbox anytime. Requested messages and account security emails can still arrive during Quiet hours. Family access notices in Alerts are always available.',
       'Where email delivery is available, these topics share a limit of one email in any 24 hours and three in any seven days. Weekly review reminders can start on Monday at 9 AM in your household’s time zone. Importing purchases won’t email you about each transaction.',
       'Use the link in a past optional alert email or choose Unsubscribe in your inbox. Eligible links work without signing in for at least 60 days after the email was sent to your current address. This stops topics that have stayed on since the email. Some older links were already removed. If the link is unavailable or you want to change a later choice, open Alerts → Preferences. If you can’t sign in, use Account support on this page.',
-      'You can still receive messages you request, account security emails and Family access notices. Alerts always shows when your Family role changes or a new member gains access to accounts you share. If you don’t recognize a change, review Family → People and contact support.',
+      'Alerts shows when your Family role changes or a new member gains access to accounts you share. Where available, Family access emails are separate from optional alerts and Quiet hours. If you don’t recognize a change, review Family → People and contact support.',
     ], command: 'alert-preferences',
   },
   {
@@ -376,6 +378,7 @@ const help: readonly GuideTopic[] = [
       'Open Profile in the sidebar or More → Profile on a phone. Choose Sign out or Switch account next to your name. Check the email and confirm. You can also find both actions in Settings → Access.',
       'If Mintea is locked on your phone, choose Switch account or Sign out on the lock screen. You can leave without unlocking the previous account.',
       'If Mintea takes a while to check account access, you can choose Switch account or Sign out on that screen. You can sign out offline. Sign in again when you have a connection.',
+      'Signing out or switching accounts clears savings goals and scenarios kept only for this session. You keep synced goals. In the iOS or Android app, use Save on this device in Plan before signing out to keep local goals and scenarios for your next sign-in.',
       'On a shared computer, sign out before you leave. This signs you out in all tabs at the same Mintea web address. If you signed in at another Mintea web address, sign out there too. If you no longer have access to that computer, use Sign out other devices from a device you trust.',
       'Switch account signs you out here and opens sign-in. Enter the other account’s email and password or use a sign-in provider shown on that screen. When you see Choose a Google account, use it to select the other account. Other devices stay signed in and your bank connections stay in place.',
     ], command: 'session',
@@ -457,7 +460,7 @@ const privacy: readonly GuideTopic[] = [
     aliases: 'log off logout logoff signout switch accounts user users change different here phone computer browser web address',
     paragraphs: [
       'On a shared device, open Profile or Settings → Access. Choose Sign out or Switch account, check the current email address, and confirm. Switch account opens sign-in so you can use another Mintea account.',
-      'On the web, this signs you out in all tabs at the same Mintea web address. In the mobile app, it signs you out on this device. Mintea stays signed in elsewhere. Banks stay connected. You’ll lose unsaved drafts and scenarios on this device. Files you downloaded remain where you saved them.',
+      'On the web, this signs you out in all tabs at the same Mintea web address. In the mobile app, it signs you out on this device. Mintea stays signed in elsewhere. Banks stay connected. You’ll lose unsaved drafts and any savings goals or scenarios kept only for this session. You keep synced goals and plans saved on this device. Files you downloaded remain where you saved them.',
     ], command: 'session',
   },
   {
@@ -528,9 +531,10 @@ const privacy: readonly GuideTopic[] = [
   },
   {
     id: 'property-services', group: 'Data and services', title: 'What do address lookup and property estimates share?',
-    aliases: 'photon komoot census geocoder rentcast valuation property type bedrooms bathrooms square footage',
+    aliases: 'photon komoot census geocoder rentcast valuation property type bedrooms bathrooms square footage canadian property cad other asset',
     paragraphs: [
       'External address searches and property estimates are paused. You can enter an address and value manually. Open the property to turn off monthly estimates or save a manual value. Stopping estimates doesn’t erase earlier valuations or recall a request already sent.',
+      'Add property accepts U.S. addresses and USD values. For a Canadian property, choose Accounts → Add manual account → Other asset and set the currency to CAD. This records a balance without an address or estimates.',
       'Earlier address searches could send the text you typed to Photon by Komoot and, if it returned no usable match or was disabled, to the U.S. Census Geocoder. Older property records can include coordinates.',
       'An earlier RentCast estimate could share the address and any property type, bedroom count, bathroom count and square footage you provided. Monthly estimates could repeat that request.',
     ],
@@ -586,8 +590,8 @@ const privacy: readonly GuideTopic[] = [
       'Open Alerts → Preferences to manage in-app alerts and turn off optional emails. New optional email signups, optional delivery and phone notifications are paused. Previously enabled phone notifications used a device token with Expo and your platform’s notification service.',
       'Mintea saves which alerts you read, snooze or dismiss so your inbox stays in sync across devices. This works even with email and phone notifications off. Opening a weekly review from a phone notification can also save when you opened it and stop a pending reminder.',
       'Where available, Resend processes your verified email address, the message and a delivery reference for optional alerts and Family access notices. The reference helps Mintea match a failed delivery or complaint, even if your address changes. A permanent bounce or spam complaint can stop these messages to that address.',
-      'To honor signed-out unsubscribe requests, Mintea keeps a record of the covered choices and a link to the receiving address. Unused links are eligible for cleanup 75 days after the last send attempt or a later confirmed delay or delivery. A used link retires immediately. Mintea keeps proof of your choice while it’s active and schedules it for cleanup 90 days after it ends, once no delivery still needs it. An accepted delivery can stay on file for 90 days or longer while its sent alert remains. Blocked addresses are tracked separately to prevent more sends.',
-      'Turning off optional emails leaves requested messages, account security emails and Family access notices separate. A role change or a new member gaining access to your shared accounts always appears in Alerts and may also reach your verified inbox.',
+      'To honor signed-out unsubscribe requests, Mintea keeps a record of the covered choices and a link to the receiving address. Unused links are eligible for cleanup 75 days after the last send attempt or a later verified report of sending, delay or delivery. A report that a message was sent does not confirm it reached your inbox. A used link retires immediately. Mintea keeps proof of your choice while it’s active and schedules it for cleanup 90 days after it ends, once no delivery still needs it. An accepted delivery can stay on file for 90 days or longer while its sent alert remains. Blocked addresses are tracked separately to prevent more sends.',
+      'Turning off optional emails leaves requested messages, account security emails and Family access notices separate. A role change or a new member gaining access to your shared accounts always appears in Alerts. When Family access email is available, Mintea may also notify your verified inbox.',
     ], command: 'alert-preferences',
   },
   {

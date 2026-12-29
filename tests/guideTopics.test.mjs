@@ -171,6 +171,7 @@ test('the public import guide explains what a migration CSV brings over', () => 
   const answer = topic.paragraphs.join(' ');
   assert.match(answer, /Plan next import.*Monthly for 6 months.*Review the dates and import the calendar file yourself/);
   assert.match(answer, /File imports are free and work without bank linking.*transaction CSV from your bank, Monarch Money or Rocket Money/);
+  assert.match(answer, /Preview sends the selected account details.*dates, amounts and descriptions.*server to check for matches.*Only transactions you approve/);
   assert.match(answer, /review one account at a time.*keep matching categories after preview.*Notes and tags stay in your file.*Enter balances separately/);
   assert.equal(workspaceCommands.find(({ id }) => id === topic.command)?.href, '/import');
 });
@@ -332,7 +333,7 @@ test('Help explains how to end both the other sessions and the current sign-in',
   assert.equal(result.command, 'other-sessions');
 });
 
-test('sign-in recovery guidance names both Google recovery controls and keeps the existing account', () => {
+test('Help and account deletion explain how to recover an existing Google or Apple sign-in', () => {
   const signIn = guideTopic('help', 'sign-in');
   for (const query of ['Continue with Google', 'Previously used Google?', 'Used Google on the web?']) {
     assert.equal(guideResults('help', query)[0], signIn, query);
@@ -344,6 +345,7 @@ test('sign-in recovery guidance names both Google recovery controls and keeps th
     assert.match(copy, /Continue with Google or Sign in with Apple when available, then select the same account/);
     assert.match(copy, /If Continue with Google is unavailable, choose Previously used Google\? on the web or Used Google on the web\? in the iOS or Android app/);
     assert.match(copy, /Enter the verified email address you used with Google and choose Send reset link.*newest link in the browser or on the device that requested it.*Mintea password for your existing account/);
+    assert.match(copy, /If Sign in with Apple is unavailable, choose Forgot your password\?.*exact email on your Mintea account.*Hide My Email.*Apple Account settings.*relay address.*browser or Mintea app where you requested it/);
     assert.match(copy, /If you enabled two-factor sign-in, use an enrolled authenticator/);
   }
   assert.match(help, /If sign-in fails while opening the iOS or Android app, choose Home when it appears to return to Welcome/);
@@ -351,6 +353,11 @@ test('sign-in recovery guidance names both Google recovery controls and keeps th
     assert.equal(guideResults('help', query)[0], signIn, query);
   }
   assert.match(help, /Resend confirmation on the sign-in screen.*link expired, was already used, or failed after opening inside your mail app.*fresh confirmation or password reset.*newest link in the browser or Mintea app where you made the request/);
+  for (const query of ['Apple relay recovery', 'Hide My Email', 'Apple relay forwarding']) {
+    assert.equal(guideResults('help', query)[0], signIn, query);
+  }
+  assert.match(help, /check spam or use Account support below without signing in/);
+  assert.match(deletion, /If forwarding fails, you can request deletion by email without signing in/);
   assert.match(guideTopic('help', 'session').paragraphs.join(' '), /When you see Choose a Google account, use it to select the other account/);
 });
 
@@ -376,6 +383,7 @@ test('everyday help follows current search, account and recovery controls', () =
   assert.match(help('find amount currency', 'find-amount'), /CHF -12.34.*Across currencies.*clears the previous currency filter/);
   assert.match(help('check update', 'category-update'), /Actions → Categorize.*Check update.*does not send the edit again.*Undo/);
   assert.match(help('switch account locked', 'session'), /Switch account or Sign out on the lock screen/);
+  assert.match(help('switch account', 'session'), /clears savings goals and scenarios kept only for this session.*keep synced goals.*Save on this device/);
   assert.match(guideTopic('help', 'session').paragraphs.join(' '), /check account access.*Switch account or Sign out.*sign out offline/);
   assert.match(help('cancel reading receipt', 'receipt-prices'), /uploads and scanning are paused.*Paste receipt text/);
   assert.match(help('view accounts chart', 'worth'), /View accounts below the chart/);
@@ -394,7 +402,7 @@ test('privacy search routes local sign-out and account switches to the session c
   const topic = guideTopic('privacy', 'device-session');
   const text = topic.paragraphs.join(' ');
   assert.match(text, /Profile or Settings → Access.*Sign out or Switch account.*check the current email address/);
-  assert.match(text, /all tabs at the same Mintea web address.*Mintea stays signed in elsewhere.*unsaved drafts.*Files you downloaded remain/);
+  assert.match(text, /all tabs at the same Mintea web address.*Mintea stays signed in elsewhere.*unsaved drafts.*savings goals or scenarios kept only for this session.*synced goals and plans saved on this device.*Files you downloaded remain/);
   assert.deepEqual(workspaceCommands.find((command) => command.id === topic.command)?.href,
     { pathname: '/(tabs)/settings', params: { section: 'access', task: 'session' } });
 });
@@ -616,7 +624,11 @@ test('email opt-out searches open the same reviewable preferences on web and mob
   assert.match(copy, /Eligible links work without signing in for at least 60 days.*current address/);
   assert.match(copy, /stops topics that have stayed on since the email.*older links were already removed/);
   assert.match(copy, /link is unavailable.*later choice, open Alerts → Preferences.*can’t sign in, use Account support/);
-  assert.match(copy, /account security emails and Family access notices/);
+  assert.match(copy, /Where available, Family access emails are separate from optional alerts and Quiet hours/);
+  const privacy = guideTopic('privacy', 'alerts').paragraphs.join(' ');
+  assert.match(privacy, /75 days after the last send attempt or a later verified report of sending, delay or delivery/);
+  assert.match(privacy, /sent does not confirm it reached your inbox/);
+  assert.match(privacy, /always appears in Alerts.*When Family access email is available/);
   assert.equal(guideResults('privacy', 'alert emails')[0]?.id, 'alerts');
   assert.match(guideTopic('privacy', 'alerts').paragraphs.join(' '),
     /saves which alerts you read, snooze or dismiss.*across devices.*notifications off.*weekly review.*stop a pending reminder/);
@@ -648,7 +660,7 @@ test('quiet hours searches explain the personal schedule and open Alerts prefere
   const copy = topic.paragraphs.join(' ');
   assert.match(copy, /Connection health, Budget updates, Family membership and Weekly review reminder.*delivery are paused.*Quiet hours to pause delivery of those four optional emails and matching phone notifications/);
   assert.match(copy, /records your household’s current time zone.*personal schedule when you travel/);
-  assert.match(copy, /topic choices still apply.*check your Alerts inbox anytime.*Requested messages, account security emails and Family access notices can still arrive/);
+  assert.match(copy, /topic choices still apply.*check your Alerts inbox anytime.*Requested messages and account security emails can still arrive.*Family access notices in Alerts are always available/);
 });
 
 test('privacy explains invitation address retention even when an invitee never joins', () => {
@@ -701,6 +713,7 @@ test('privacy search explains optional property providers and the SimpleFIN prev
   }
   const propertyText = property.paragraphs.join(' ');
   assert.match(propertyText, /External address searches and property estimates are paused.*typed to Photon.*no usable match.*U\.S\. Census Geocoder.*coordinates/);
+  assert.match(propertyText, /U\.S\. addresses and USD values.*Canadian property.*Add manual account → Other asset.*CAD.*without an address or estimates/);
   assert.match(propertyText, /turn off monthly estimates.*RentCast estimate.*address and any property type, bedroom count, bathroom count and square footage/);
   const simplefin = guideTopic('privacy', 'simplefin-data');
   assert.equal(guideResults('privacy', 'SimpleFIN Bridge')[0], simplefin);
