@@ -86,11 +86,12 @@ notices have separate safeguards and do not count toward the optional limit.
 **Release order for email.** Keep working sign-in providers available.
 Check the [sender settings](AUTH_EMAIL.md#production-configuration) and verify
 authenticated delivery with the current compatible return links. Prove [provider-only and relay recovery](AUTH_EMAIL.md#before-changing-sign-in-options)
-on both sites and the signed apps before changing sign-in choices. If a
-return is missing, first review a compatible deployment that preserves
-existing access. Rehearse fresh requests from earlier supported versions
-separately from links already in inboxes. Verify the [confirmation page](AUTH_EMAIL.md#protect-one-time-links)
-before syncing the new templates, then recheck delivery. Test a mailbox
+on the current sites and installed apps. A failed return requires a
+separately reviewed path that preserves existing access. Rehearse the
+candidate in isolation, including fresh requests, earlier unexpired links
+and signed app upgrades. Follow the [web promotion order](RELEASE.md#preserve-provider-only-access-before-changing-sign-in).
+Immediately recheck both newly served sites and the [confirmation page](AUTH_EMAIL.md#protect-one-time-links)
+before publishing dependent templates or store builds. Recheck delivery after each change. Test a mailbox
 preview, expired action and a rate-limited resend on each client. Require
 a deliberate confirmation. Test a rejected signup resend, a lost reply
 after signup or resend and a reset retry after reloading. Confirm that

@@ -132,25 +132,34 @@ sender setup, working recovery and template publication as separate checks.
    client, complete the change and MFA, sign out and return. Verify the
    same user, membership and private history and no second account. Record
    pass or fail privately without storing the address, codes or links.
-3. If the current flow cannot complete the test, retain provider access.
-   Review a compatibility release that serves the missing return pages
-   while keeping prior access intact. Rehearse it first. Do not publish
-   new templates that depend on a missing page or hide a working provider
-   in the hope that a later email change will restore access.
-4. Before syncing global templates, use the [isolated Auth rehearsal](#local-rehearsal)
-   to exercise **fresh** confirmation and recovery requests from each supported
-   client version with the proposed templates. Check both web hosts and each
-   installed build. A direct link issued earlier can still work while a fresh
-   link from the same build fails. See [earlier returns](RELEASE.md#auth-return-allowlist).
-   If a current client still requires a return with no attempt, an unprefixed
-   attempt or three native slashes, keep the compatible templates and that
-   client's existing access until the transition is reviewed and tested.
-   A redirect allowlist alone cannot prove the client can finish.
-5. After the [protected page](#protect-one-time-links) is verified and
-   template publication is approved, check the new messages again. Recheck
-   old unexpired links, recovery and MFA before changing public sign-in
-   choices. A local capture or an HTTP success cannot establish inbox
-   delivery or prove that a reader can sign back in.
+3. If the currently served sites or installed apps cannot recover the
+   account, keep provider access and stop promotion. A compatibility build
+   that retains Google needs a separate reviewed release or staging path.
+   The official production check for this candidate requires email-only
+   sign-in. Preserve the current templates and existing return rules.
+4. Before approving a web change, use the [isolated Auth rehearsal](#local-rehearsal)
+   with the exact candidate. Test fresh confirmation and recovery requests
+   on both simulated hosts and each supported client version, separately
+   from links issued earlier. Test the signed app upgrade on a controlled
+   track. A redirect allowlist cannot prove that a client finishes.
+   If any supported version still requires a return with no attempt, an
+   unprefixed attempt or three native slashes, keep its compatible templates
+   and access. See [earlier returns](RELEASE.md#auth-return-allowlist).
+5. Follow the [web promotion order](RELEASE.md#preserve-provider-only-access-before-changing-sign-in).
+   Immediately after the sites change, verify both real hosts with current
+   messages, previous unexpired links and MFA. Check the [protected page](#protect-one-time-links)
+   and active return routes before publishing dependent templates or
+   releasing a signed app. After approved template publication, repeat the
+   full delivery and return checks with new mail. Stop on a failed return.
+
+**Upgrades in progress.** The [local client tests](../tests/authProvider.test.mjs)
+cover a matching Google return started before the change on either web
+origin. The initiating browser can finish it. The email-only iOS and
+Android apps do not exchange a pending provider code after an upgrade.
+A signed-out reader with a matching, unexpired attempt and a valid return
+sees guidance to sign in by email or reset their password. An existing
+session or a newer reset stays in place. Test these outcomes with actual
+signed builds and controlled provider and relay accounts before distribution.
 
 ### Protect one-time links
 

@@ -2028,25 +2028,36 @@ release checks reject that default. They inspect the active web entry,
 including each legacy return, and the native submission settings. Those
 checks cannot establish access to a mailbox.
 
-1. Keep existing providers available while testing. Follow the
+1. **Before authorizing promotion**, follow the
    [controlled recovery sequence](AUTH_EMAIL.md#before-changing-sign-in-options)
-   on every supported client and both hosts. Verify actual delivery and
-   return to the same existing identity, household and MFA state. Test each
-   provider-only and relay address path in use. If a reader cannot recover,
-   keep the affected release on hold and retain their current sign-in.
-2. Leave the production switch unset while that evidence is missing.
-   The normal Vercel preview is an offline demo. It cannot confirm recovery.
-   The official production check refuses to remove the Google entry point
-   unless the operator has explicitly selected the email-only build. There
-   is no pause between the last automated check and the alias change.
-   Record recovery results privately **before** setting
-   `EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN=false`
-   for the reviewed build. Repeat the controlled checks on the candidate
-   and signed apps before public promotion. Keep the provider enabled
-   upstream for existing clients. Verify pending links and callbacks again.
-3. To offer Google publicly, review a separate release after the consent
-   screen shows `support@mintea-ai.app`, the audience is approved and
-   returning accounts work. The current checks must change with that review.
+   on both sites as currently served and each supported installed client.
+   Keep existing providers enabled. Verify actual delivery and return to
+   the same identity, household and MFA state for each provider-only or
+   relay address path in use. Record results privately.
+2. **Rehearse the candidate separately.** Use an isolated, revision-matched
+   web build and test signed candidate apps on a controlled distribution
+   track. Check fresh requests, pending links and an upgrade during provider
+   sign-in. The ordinary Vercel preview is an offline demo. Neither that
+   preview nor a simulated client can prove real recovery. If the current
+   flow cannot recover an account, keep its existing sign-in and stop.
+   A compatibility release retaining Google needs a separately reviewed
+   implementation or staging path. This production check requires Google off.
+3. **Authorize the exact web build only after those checks.** Until then,
+   keep the current setting. Review the Vercel Git integration and the
+   CLI pipeline before selecting `EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIGN_IN=false`.
+   The CLI has no manual pause between its last automated check and moving
+   the aliases. Vercel Git can publish independently.
+4. **Immediately after promotion**, verify the served revision and repeat
+   controlled recovery, pending returns and MFA on both newly served hosts.
+   Check both even if the deploy command reported an error. On failure,
+   stop distribution, follow the approved rollback plan and restore the
+   working sign-in path. Before publishing dependent templates or releasing
+   store builds, verify the protected confirmation page and all required
+   return routes. Repeat recovery after each change.
+5. Keep the upstream providers enabled for existing clients. To offer
+   Google publicly, review a separate release after the consent screen
+   shows `support@mintea-ai.app`, the audience is approved and returning
+   accounts work. The current checks must change with that review.
 
 A reader who previously used Google can choose **Previously used Google?**, enter their existing verified
 email and select **Send reset link**. Opening the link in the initiating

@@ -31,8 +31,12 @@ actual installed version and current operators separately.
   A password sign-in and renewal need no new signup or reset request.
   Test pending confirmations, provider returns, MFA and mail delivery separately.
   Verify [provider-only and relay recovery](AUTH_EMAIL.md#before-changing-sign-in-options)
-  before moving to the email-only candidate. A failed check leaves existing
-  providers available and blocks promotion.
+  on the current sites and supported installed builds. Rehearse the exact
+  candidate in isolation and check signed upgrades before authorizing the
+  [web change](RELEASE.md#preserve-provider-only-access-before-changing-sign-in).
+  Recheck both real hosts immediately after promotion. Hold dependent
+  templates and store releases until recovery and return routes work.
+  A failed check requires preserving or restoring the working access path.
 - **Database operator** reviews the [hold query](../scripts/release/launch-scope.mjs).
   It reads only settings and returns one Boolean. Verify both registration
   switches off, receipt hold on, no active or future optional sender approval,
