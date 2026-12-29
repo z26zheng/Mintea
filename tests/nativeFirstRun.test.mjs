@@ -454,12 +454,12 @@ test('native sample, welcome and sign-in controls have device-sized tap targets 
 
     const preview = view('components/sample/NativeSampleHousehold.tsx', options);
     preview.render();
-    for (const label of ['Exit sample', 'Start free', 'Sign in', 'Categorize a purchase']) assertTarget(preview, label);
+    for (const label of ['Exit sample', 'Check signup status', 'Sign in', 'Categorize a purchase']) assertTarget(preview, label);
     assertTarget(preview, 'Mark a bill paid').onPress();
     preview.render();
     preview.actions.get('View calendar').onPress();
     preview.render();
-    for (const label of ['Back to Sample household', 'Sign in', 'Start free', 'Previous month', 'Next month']) assertTarget(preview, label);
+    for (const label of ['Back to Sample household', 'Sign in', 'Check signup status', 'Previous month', 'Next month']) assertTarget(preview, label);
 
     const signIn = view('app/(auth)/sign-in.tsx', options);
     signIn.render();
@@ -606,32 +606,64 @@ test('categorizing a native sample purchase updates the local budget and can be 
   assert.match(screen.render(), /Sample restored.*Categorize a purchase/);
 });
 
-test('native sample separates existing sign-in dismissal from the free account path', () => {
+test('native sample keeps existing sign-in and signup status routes separate', () => {
   const authored = view('components/sample/NativeSampleHousehold.tsx', { params: { from: 'sign-in' }, canGoBack: true });
   authored.render();
   authored.actions.get('Back to sign in').onPress();
-  authored.actions.get('Start free').onPress();
+  authored.actions.get('Check signup status').onPress();
   assert.deepEqual(authored.calls, [['back'], ['dismissTo', { pathname: '/(auth)/sign-in', params: { mode: 'sign-up' } }]]);
 
   const signup = view('components/sample/NativeSampleHousehold.tsx', { params: { from: 'sign-up' }, canGoBack: true });
   signup.render();
-  signup.actions.get('Back to account setup').onPress();
+  signup.actions.get('Back to signup screen').onPress();
   signup.actions.get('Sign in').onPress();
   assert.deepEqual(signup.calls, [['back'], ['dismissTo', { pathname: '/(auth)/sign-in', params: { mode: 'sign-in' } }]]);
 
   const homeDemo = view('components/sample/NativeSampleHousehold.tsx', { canGoBack: true });
   homeDemo.render();
   homeDemo.actions.get('Sign in').onPress();
-  homeDemo.actions.get('Start free').onPress();
+  homeDemo.actions.get('Check signup status').onPress();
   assert.deepEqual(homeDemo.calls, [
     ['dismissTo', { pathname: '/(auth)/sign-in', params: { mode: 'sign-in' } }],
     ['dismissTo', { pathname: '/(auth)/sign-in', params: { mode: 'sign-up' } }],
   ]);
+});
 
-  const offline = view('components/sample/NativeSampleHousehold.tsx', { configured: false, platform: 'android' });
-  assert.doesNotMatch(offline.render(), /Start free|Sign in/);
-  offline.actions.get('Exit sample').onPress();
-  assert.deepEqual(offline.calls, [['replace', '/']]);
+test('held native sample offers signup status while the unconfigured sample offers no account actions', async () => {
+  for (const platform of ['ios', 'android']) {
+    const home = view('components/landing/LandingPage.tsx', { platform });
+    home.render();
+    home.actions.get('Explore a sample household').onPress();
+    assert.deepEqual(home.calls, [['push', '/preview']]);
+
+    const preview = view('components/sample/NativeSampleHousehold.tsx', { platform, canGoBack: true });
+    assert.match(preview.render(), /Sign in.*Check signup status/);
+    assert.doesNotMatch(preview.render(), /Start free|Create account/);
+    preview.actions.get('Check signup status').onPress();
+    assert.deepEqual(preview.calls, [['dismissTo', { pathname: '/(auth)/sign-in', params: { mode: 'sign-up' } }]]);
+
+    const status = view('app/(auth)/sign-in.tsx', {
+      platform, params: preview.calls[0][1].params, readRegistration: async () => false,
+    });
+    await settleSignupCheck(status);
+    assert.match(status.render(), /New accounts are paused/);
+    assert.equal(status.fields.size, 0);
+    assert.ok(status.actions.has('Sign in'));
+    status.actions.get('Explore a sample household').onPress();
+
+    const returnPreview = view('components/sample/NativeSampleHousehold.tsx', {
+      platform, params: status.calls.at(-1)[1].params, canGoBack: true,
+    });
+    assert.match(returnPreview.render(), /Back to signup screen.*Sign in/);
+    assert.equal(returnPreview.actions.has('Check signup status'), false);
+    returnPreview.actions.get('Back to signup screen').onPress();
+    assert.deepEqual(returnPreview.calls, [['back']]);
+
+    const offline = view('components/sample/NativeSampleHousehold.tsx', { configured: false, platform });
+    assert.doesNotMatch(offline.render(), /Check signup status|Start free|Sign in|Open app/);
+    offline.actions.get('Exit sample').onPress();
+    assert.deepEqual(offline.calls, [['replace', '/']]);
+  }
 });
 
 test('native sample detours preserve the guarded sign-in and signup destination without copying form data', async () => {
@@ -665,10 +697,10 @@ test('native sample detours preserve the guarded sign-in and signup destination 
     const preview = view('components/sample/NativeSampleHousehold.tsx', { params: screen.calls[0][1].params, canGoBack: true });
     assert.doesNotMatch(preview.render(), /first@example\.test|fixture-password/);
     if (mode === nextMode) {
-      preview.actions.get(mode === 'sign-up' ? 'Back to account setup' : 'Back to sign in').onPress();
+      preview.actions.get(mode === 'sign-up' ? 'Back to signup screen' : 'Back to sign in').onPress();
       assert.deepEqual(preview.calls, [['back']]);
     } else {
-      preview.actions.get(nextMode === 'sign-up' ? 'Start free' : 'Sign in').onPress();
+      preview.actions.get(nextMode === 'sign-up' ? 'Check signup status' : 'Sign in').onPress();
       assert.deepEqual(preview.calls, [['dismissTo', { pathname: '/(auth)/sign-in', params: { mode: nextMode } }]]);
     }
     const returned = await fillForm(nextMode);
@@ -685,9 +717,9 @@ test('native sample detail panels keep sign-in and signup available outside a dr
       platform, width: 320, height: 568, fontScale: 2,
       params: { section: 'report', basket: '1', monthly: '80000', from }, canGoBack: true,
     });
-    assert.match(demo.render(), /Sign in.*Start free.*June cash flow/);
+    assert.match(demo.render(), /Sign in.*Check signup status.*June cash flow/);
     demo.actions.get('Sign in').onPress();
-    demo.actions.get('Start free').onPress();
+    demo.actions.get('Check signup status').onPress();
     assert.deepEqual(demo.calls, ['sign-in', 'sign-up'].map((mode) => from === mode
       ? ['back'] : ['dismissTo', { pathname: '/(auth)/sign-in', params: { mode } }]));
   }
@@ -695,11 +727,11 @@ test('native sample detail panels keep sign-in and signup available outside a dr
   const demo = view('components/sample/NativeSampleHousehold.tsx', {
     params: { section: 'budget', basket: '1', monthly: '80000', from: 'sign-up' }, canGoBack: true,
   });
-  assert.match(demo.render(), /Sign in.*Start free.*June budget/);
+  assert.match(demo.render(), /Sign in.*Check signup status.*June budget/);
   [...demo.actions].find(([label]) => label.startsWith('Groceries,'))[1].onPress();
-  assert.doesNotMatch(demo.render(), /Start free|Sign in/);
+  assert.doesNotMatch(demo.render(), /Check signup status|Sign in/);
   demo.fields.get('Groceries limit (USD)').onChangeText('888');
-  assert.doesNotMatch(demo.render(), /Start free|Sign in/);
+  assert.doesNotMatch(demo.render(), /Check signup status|Sign in/);
   demo.actions.get('Cancel').onPress();
   demo.render();
   [...demo.actions].find(([label]) => label.startsWith('Groceries,'))[1].onPress();
@@ -707,7 +739,7 @@ test('native sample detail panels keep sign-in and signup available outside a dr
   assert.equal(demo.fields.get('Groceries limit (USD)').value, '550.00');
   demo.actions.get('Cancel').onPress();
   demo.render();
-  demo.actions.get('Start free').onPress();
+  demo.actions.get('Check signup status').onPress();
   assert.deepEqual(demo.calls, [['back']]);
 
   const authenticated = view('components/sample/NativeSampleHousehold.tsx', {
@@ -729,16 +761,16 @@ test('native demos can be used and exited while a saved sign-in is restoring', (
     const demo = view('app/preview.native.tsx', { platform, auth });
     assert.match(demo.render(), /Exit sample.*Sample household/);
     assert.equal(demo.actions.has('Sign in'), false);
-    assert.equal(demo.actions.has('Start free'), false);
+    assert.equal(demo.actions.has('Check signup status'), false);
     assert.equal(demo.actions.has('Open app'), false);
     demo.actions.get('Exit sample').onPress();
     assert.deepEqual(demo.calls, [['replace', '/']]);
 
     auth.isLoading = false;
     auth.signInRestore = { canForget: true };
-    assert.doesNotMatch(demo.render(), /Sign in|Start free|Open app/);
+    assert.doesNotMatch(demo.render(), /Sign in|Check signup status|Open app/);
     auth.signInRestore = null;
-    assert.match(demo.render(), /Sign in.*Start free/);
+    assert.match(demo.render(), /Sign in.*Check signup status/);
     auth.isRecoveringPassword = true;
     demo.render();
     assert.deepEqual(demo.calls.at(-1), ['redirect', '/(auth)/reset-password']);
@@ -3070,13 +3102,13 @@ test('warm native preview links replace the panel and its draft while keeping th
   assert.match(screen.receiveLink({ section: 'review', entry: '2' }), /Review a transaction.*Maple Coffee/);
   assert.match(screen.receiveLink({ section: 'review', entry: '4' }), /Review a transaction.*Northstar Studio.*counts toward June income/);
   screen.actions.get('Back to Sample household').onPress();
-  assert.match(screen.render(), /Back to account setup/);
+  assert.match(screen.render(), /Back to signup screen/);
   assert.match(screen.receiveLink({ section: 'review', entry: '4' }), /Review a transaction.*Northstar Studio/);
   screen.actions.get('Back to Sample household').onPress();
   screen.render();
   screen.actions.get('Reset sample').onPress();
   screen.render();
-  assert.match(screen.render(), /Back to account setup.*Sample restored.*Categorize a purchase/);
+  assert.match(screen.render(), /Back to signup screen.*Sample restored.*Categorize a purchase/);
   assert.deepEqual(screen.calls, [['setParams', { section: undefined, entry: undefined, limit: undefined, basket: undefined, monthly: undefined, paid: undefined }]]);
 });
 

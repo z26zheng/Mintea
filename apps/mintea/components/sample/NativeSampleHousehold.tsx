@@ -381,7 +381,7 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
     go('overview', 'Sample restored.');
   }
 
-  const backLabel = page !== 'overview' ? `Back to ${pages[previous]}` : startedAtAuth === 'sign-up' ? 'Back to account setup'
+  const backLabel = page !== 'overview' ? `Back to ${pages[previous]}` : startedAtAuth === 'sign-up' ? 'Back to signup screen'
     : startedAtAuth === 'sign-in' ? 'Back to sign in' : 'Exit sample';
   const showAccountActions = configured && !authPending && !selectedPlan;
   const showMainAction = showAccountActions && (signedIn || page !== 'overview' || startedAtAuth !== 'sign-up');
@@ -418,7 +418,7 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
               {showMainAction || showSignIn ? (
                 <View className="min-w-0 max-w-full flex-row flex-wrap items-center gap-x-1">
                   {showSignIn ? <AuthTextButton label="Sign in" onPress={() => exitToAccount('sign-in')} /> : null}
-                  {showMainAction ? <AuthTextButton label={signedIn ? 'Open app' : 'Start free'}
+                  {showMainAction ? <AuthTextButton label={signedIn ? 'Open app' : 'Check signup status'}
                     onPress={() => exitToAccount('sign-up')} /> : null}
                 </View>
               ) : <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden><MinteaMark size={32} /></View>}
