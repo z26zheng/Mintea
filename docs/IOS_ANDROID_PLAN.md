@@ -29,7 +29,19 @@ After returning to the same verified session and account, the file should appear
 Choosing it must leave Preview and Import to the reader. Confirm the single
 account and select **Deposits positive**. Preview should show two purchases
 totaling $23.00. Canceling a replacement keeps the original selection.
-Switching accounts must discard the pending file. On the web, reload the
+Switching accounts must discard the pending file.
+
+**Interrupted import.** With a fictional account, drop the reply after
+the server commits. Separately test a timeout on a reused connection and
+an interruption before a commit. Compare actions, full requests received
+and ledger changes. One approved import must never post a second copy.
+Use **Check for imported rows** to send the included details for comparison
+again without approving a save. Verify both matches and zero additional
+entries. Repeat the check, then open Activity and confirm the same two
+purchases. Use Activity alone to inspect the result without sending the
+statement rows again.
+
+**Keyboard recovery.** On the web, reload the
 sign-in form and check that Enter still opens the focused recovery action
 even when the page finishes loading after the button receives focus.
 

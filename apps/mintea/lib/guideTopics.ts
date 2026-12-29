@@ -17,6 +17,7 @@ export type GuideTopic = {
 };
 
 const statementPreview = 'Mintea reads statement files on your device. Preview sends the selected account details and currency to Mintea’s server to check for matches. For each included row, Mintea sends dates, amount and descriptions, including original statement text, plus any hidden, transfer or card payment flags. Apple Card includes both transaction and clearing dates. Only transactions you approve are added to Activity.';
+const statementFollowUp = 'Import sends the included rows again with your choices, even if you skipped some rows after preview. If the result is uncertain, Check for imported rows sends those details again for matching, without approval to save. This check adds no transactions. To review the account without sending the rows again, open Activity instead.';
 const statementOmissions = 'To omit rows that may contain sensitive numbers, choose Skip flagged rows when offered. To leave out other entries, use a narrower export or remove the entry from a copy of your CSV. With Apple Card you can also deselect individual entries before previewing.';
 const bankCoverageHelp = 'When Mintea’s support address is configured, Settings → Banks → Can’t find your bank? offers Prepare bank coverage email. Fill in the institution’s public name, country or market, and account type in your email app. Review the draft before sending and leave out personal financial details.';
 const simplefinReceiptPrivacy = 'For each posting you import, Mintea keeps a private receipt with comparison references for the source, posting and reported details. It also records which Mintea account received the transaction and links to the saved entry while it exists. The receipt stays after you delete the transaction or forget the connection. Mintea removes the receipt when your membership in that household ends, including when you delete your Mintea account.';
@@ -54,10 +55,11 @@ const help: readonly GuideTopic[] = [
   {
     id: 'import', group: 'Getting started', title: 'How do I bring in a statement?',
     aliases: 'upload csv ofx qfx qbo quickbooks quick books web connect camt camt053 iso 20022 xml excel monarch money rocket rocketmoney mint apple card wallet monthly statement file duplicates switch duplicate payment overlap',
-    exactAliases: ['Mint CSV', 'import statements', 'transaction file', 'transactions file', 'duplicate refund', 'duplicate card payment', 'duplicate deposit', 'double counted refund', 'double counted deposit', 'bank posted twice'],
+    exactAliases: ['Mint CSV', 'import statements', 'transaction file', 'transactions file', 'duplicate refund', 'duplicate card payment', 'duplicate deposit', 'double counted refund', 'double counted deposit', 'check for imported rows', 'check an import', 'import result uncertain', 'bank posted twice'],
     paragraphs: [
       'File imports are free and work without bank linking. In Activity, choose Import or open Actions → Import transactions. You can also choose Import statements in Overview or from an account.',
       statementPreview,
+      statementFollowUp,
       statementOmissions,
       'Use a transaction CSV from your bank, Monarch Money or Rocket Money. For a file with several accounts, match and review one account at a time. Add a manual account while the file is open if you need one. You can keep matching categories after preview. Notes and tags stay in your file. Enter balances separately in Accounts.',
       'You can also use a single bank or card statement in OFX, QFX or QuickBooks Web Connect (.qbo) format. Mintea reads CAMT.053 XML for one bank account (camt.053.001.08 and camt.053.001.10).',
@@ -471,6 +473,8 @@ const privacy: readonly GuideTopic[] = [
   },
   {
     id: 'device-session', group: 'What others can see', title: 'How do I end my Mintea session?',
+    exactAliases: ['sign out', 'log out', 'logout', 'log off', 'switch account', 'switch accounts', 'switch user',
+      'sign out of this browser', 'log out of this browser', 'sign out at this web address', 'log out on my phone'],
     aliases: 'log off logout logoff signout switch accounts user users change different here phone computer browser web address',
     paragraphs: [
       'On a shared device, open Profile or Settings → Access. Choose Sign out or Switch account, check the current email address, and confirm. Switch account opens sign-in so you can use another Mintea account.',
@@ -495,6 +499,7 @@ const privacy: readonly GuideTopic[] = [
     paragraphs: [
       'Vercel hosts the website. Mintea uses Supabase for sign-in and to store your profile, accounts, transactions, synced goals and other records you save online. We use these records to provide the features you choose, protect access to your account and answer support requests.',
       statementPreview,
+      statementFollowUp,
       'A description can include an account or reference number. Skipping a row after preview does not undo sending it for matching.',
       statementOmissions,
       'If you choose Google or Apple sign-in where available, that provider handles sign-in and gives Supabase your account identifier, email and available profile details. Apple may provide a relay email address. Family members can see your sign-in email and any display name.',

@@ -172,6 +172,8 @@ test('the public import guide explains what a migration CSV brings over', () => 
   assert.match(answer, /Plan next import.*Monthly for 6 months.*Review the dates and import the calendar file yourself/);
   assert.match(answer, /File imports are free and work without bank linking.*transaction CSV from your bank, Monarch Money or Rocket Money/);
   assert.match(answer, /Preview sends the selected account details and currency.*server to check for matches.*dates, amount and descriptions.*original statement text.*hidden, transfer or card payment flags.*transaction and clearing dates.*Only transactions you approve/);
+  assert.equal(guideResults('help', 'Check for imported rows')[0]?.id, 'import');
+  assert.match(answer, /Import sends the included rows again.*skipped some rows after preview.*Check for imported rows sends those details again.*no transactions.*open Activity instead/);
   assert.match(answer, /Skip flagged rows when offered.*narrower export.*copy of your CSV.*Apple Card.*deselect individual entries before previewing/);
   assert.match(answer, /review one account at a time.*keep matching categories after preview.*Notes and tags stay in your file.*Enter balances separately/);
   assert.equal(workspaceCommands.find(({ id }) => id === topic.command)?.href, '/import');
@@ -703,9 +705,10 @@ test('privacy search finds policy notice, site storage and signed-out rights gui
     }
   }
   const filePrivacy = guideTopic('privacy', 'storage').paragraphs;
-  for (const guidance of guideTopic('help', 'import').paragraphs.filter(line => /Preview sends|Skip flagged rows/.test(line))) {
+  for (const guidance of guideTopic('help', 'import').paragraphs.filter(line => /Preview sends|Import sends the included rows|Skip flagged rows/.test(line))) {
     assert.ok(filePrivacy.includes(guidance));
   }
+  assert.match(filePrivacy.join(' '), /Check for imported rows sends those details again.*adds no transactions.*open Activity instead/);
   assert.match(filePrivacy.join(' '), /reads statement files on your device.*Preview sends.*original statement text.*account or reference number.*after preview does not undo sending it.*copy of your CSV/);
   const request = guideTopic('privacy', 'privacy-request');
   for (const query of ['privacy rights', 'correct my data', 'withdraw consent', 'privacy complaint']) {
