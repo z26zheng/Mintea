@@ -2194,7 +2194,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   <SectionHeading title="Review the import" headingRef={plan && !error && !busy ? focus.target('response', reviewHeading, 'heading') : undefined}
                     detail={plan && selected
                     ? `${reviewSourceName ? `${reviewSourceName} → ` : 'Destination: '}${selectedLabel} · ${selected.currency}.`
-                    : 'Preview checks your selected account for existing matches before you import.'} />
+                    : bridge ? 'Preview checks your selected account for existing matches before you import.'
+                      : 'Mintea reads the file on this device.'} />
                   {activeReview?.verification ? (
                     <Text accessibilityLiveRegion="polite" aria-live="polite"
                       className="rounded-xl bg-mint-50 p-3 text-sm font-medium leading-5 text-mint-950 dark:bg-mint-950 dark:text-mint-100">
@@ -2403,6 +2404,11 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                     <>
                       {previewHelp ? (
                         <Text accessibilityLiveRegion="polite" aria-live="polite" className={detailText}>{previewHelp}</Text>
+                      ) : null}
+                      {!bridge ? (
+                        <Text className={detailText}>
+                          Preview sends the selected account details and each included row’s dates, amounts and descriptions to Mintea’s server for matching. Only transactions you approve are added to Activity.
+                        </Text>
                       ) : null}
                       <Button label="Preview import" onPress={() => submit(false)}
                         loading={run.isPending && run.variables?.approval === undefined} disabled={!canPreview || busy} />

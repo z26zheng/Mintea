@@ -543,6 +543,39 @@ test('only a verified iOS import start offers a separate Wallet review without p
   assert.deepEqual(view.requests, []);
 });
 
+const filePreviewNotice = /Preview sends the selected account details and each included row’s dates, amounts and descriptions to Mintea’s server for matching\. Only transactions you approve are added to Activity\./;
+
+test('file preview explains the match request before sending any rows and waits for separate approval', async () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const view = workflow([account], statement, undefined, os);
+    await view.show().button('Choose statement file').onPress();
+    view.show().accountPicker.onSelect(account);
+    view.show().control('positive-inflow').onChange('positive-inflow');
+    view.show().control('mdy').onChange('mdy');
+    const ready = view.show();
+    assert.equal(ready.button('Preview import').disabled, false, os);
+    assert.match(ready.text, filePreviewNotice, os);
+    assert.deepEqual(view.requests, [], os);
+    ready.button('Preview import').onPress();
+    assert.equal(view.requests.length, 1, os);
+    const [{ input, approval }] = view.requests;
+    assert.equal(input.accountId, account.id);
+    assert.equal(input.currency, 'USD');
+    assert.deepEqual(input.rows.map(({ date, amountCents, description }) => [date, amountCents, description]), [
+      ['2026-03-04', -5405, 'Purchase at home'], ['2026-04-05', -1980, 'Possible second purchase'],
+    ]);
+    assert.equal(approval, undefined);
+    const [first, second] = input.rows;
+    await view.complete({ plan: { rows: input.rows, toImport: [first], duplicates: [second],
+      possibleMatches: [], pendingMatches: [] }, imported: 0, changed: false });
+    const reviewed = view.show();
+    assert.doesNotMatch(reviewed.text, filePreviewNotice);
+    assert.equal(view.requests.length, 1);
+    reviewed.button('Import 1 transaction').onPress();
+    assert.deepEqual(view.requests[1].approval.approved, [first.line]);
+  }
+});
+
 test('the bank setup shortcut can open SimpleFIN and an ordinary file choice retires the shortcut', async () => {
   assert.equal(workflow().show().bridge.openOnArrival.current, false);
   assert.equal(workflow(undefined, undefined, undefined, 'web', ['simplefin']).show().bridge.openOnArrival.current, false);
@@ -703,6 +736,7 @@ test('SimpleFIN previews select only matching member-owned manual accounts and r
     view.show().accountPicker.onSelect(family);
     assert.match(view.show().text, /Family members with account access/);
     view.show().singleAccount.onPress();
+    assert.doesNotMatch(view.show().text, filePreviewNotice);
     view.show().button('Preview import').onPress();
     const request = view.requests.at(-1);
     assert.equal(request.approval, undefined);
@@ -1828,6 +1862,7 @@ test('Apple Card reviews the signed totals, visibility and original line numbers
     view.show().singleAccount.onPress();
     assert.equal(view.requests.length, 0);
     const confirmed = view.show();
+    assert.match(confirmed.text, filePreviewNotice);
     assert.match(confirmed.previewText(), /Purchase.*Refund or credit.*Card payment/s);
     assert.match(confirmed.previewText(), /2026-12-16\s+· Line\s+2\s+· Transaction date 2026-12-15/);
     assert.match(confirmed.text, /payments count as transfers and stay out of income.*link each payment.*bank withdrawal/);
@@ -2118,6 +2153,8 @@ test('OFX, QFX and XML QBO card statements require confirmation and preserve rev
     view.show().singleAccount.onPress();
     const confirmed = view.show();
     assert.equal(confirmed.button('Preview import').disabled, false);
+    assert.match(confirmed.text, filePreviewNotice);
+    assert.deepEqual(view.requests, []);
     confirmed.button('Preview import').onPress();
     const input = view.requests.at(-1).input;
     assert.equal(input.accountId, 'private-card');
@@ -2438,6 +2475,8 @@ test('CAMT.053 keeps statement signs and requires the original bank account in t
     const confirmed = view.show();
     assert.equal(confirmed.overlaps.suggestedAccountId, account.id);
     assert.equal(confirmed.button('Preview import').disabled, false);
+    assert.match(confirmed.text, filePreviewNotice);
+    assert.deepEqual(view.requests, []);
     confirmed.button('Preview import').onPress();
     const { input } = view.requests.at(-1);
     assert.equal(input.accountId, account.id);
