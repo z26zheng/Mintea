@@ -17,21 +17,34 @@ def probe(path):
     p = json.loads(run(["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(path)]))
     v = next(s for s in p["streams"] if s["codec_type"] == "video")
     a = next(s for s in p["streams"] if s["codec_type"] == "audio")
-    return [
-        v.get(k)
-        for k in (
-            "width",
-            "height",
-            "pix_fmt",
-            "avg_frame_rate",
-            "start_time",
-            "duration",
-            "color_space",
-            "color_primaries",
-            "color_transfer",
-            "color_range",
-        )
-    ] + [a.get(k) for k in ("sample_rate", "channels", "start_time", "duration")]
+    return (
+        [
+            v.get(k)
+            for k in (
+                "width",
+                "height",
+                "pix_fmt",
+                "avg_frame_rate",
+                "start_time",
+                "duration",
+                "color_space",
+                "color_primaries",
+                "color_transfer",
+                "color_range",
+                "sample_aspect_ratio",
+                "display_aspect_ratio",
+            )
+        ]
+        + [
+            v.get("tags", {}).get("rotate"),
+            [
+                data
+                for data in v.get("side_data_list", [])
+                if data.get("side_data_type") == "Display Matrix"
+            ],
+        ]
+        + [a.get(k) for k in ("sample_rate", "channels", "start_time", "duration")]
+    )
 
 
 def audio(path, copy):

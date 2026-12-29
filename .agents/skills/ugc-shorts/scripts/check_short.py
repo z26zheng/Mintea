@@ -10,14 +10,43 @@ import sys
 from fractions import Fraction
 from pathlib import Path
 
-import cv2
-import numpy as np
-
-cv2.setNumThreads(2)
-
 
 def probe(src, *args):
     return json.loads(sp.check_output(["ffprobe", "-v", "error", *args, "-of", "json", str(src)]))
+
+
+def check_display_aspect(stream, failures, review):
+    """Calculate playback geometry from the coded size, pixel shape and rotation."""
+    sample = stream.get("sample_aspect_ratio")
+    display = stream.get("display_aspect_ratio")
+    unknown = (None, "", "N/A", "0:1")
+    try:
+        aspect = Fraction(stream["width"], stream["height"])
+        if sample not in unknown:
+            aspect *= Fraction(sample.replace(":", "/"))
+        elif display not in unknown:
+            aspect = Fraction(display.replace(":", "/"))
+        else:
+            review.append("Unknown pixel shape. Check playback assuming square pixels.")
+        if aspect <= 0:
+            raise ValueError("Invalid display aspect")
+
+        rotation = next(
+            (side["rotation"] for side in stream.get("side_data_list", []) if "rotation" in side),
+            stream.get("tags", {}).get("rotate", 0),
+        )
+        angle = float(rotation) % 360
+        if angle in (90, 270):
+            aspect = 1 / aspect
+        elif angle not in (0, 180):
+            raise ValueError("Non-orthogonal rotation")
+    except (ValueError, ZeroDivisionError, TypeError, AttributeError):
+        failures.append("Invalid display aspect or unsupported rotation")
+        return None
+
+    if abs(aspect - Fraction(9, 16)) > 0.001:
+        failures.append("Display aspect is not 9:16")
+    return f"{aspect.numerator}:{aspect.denominator}"
 
 
 def stamp(t):
@@ -52,6 +81,8 @@ def check_srt(path, dur, fail, warn):
 
 
 def icon_fit(frame, icon):
+    import cv2
+
     w = frame.shape[1]
     top = (-1, None, None)
     for side in range(int(w * 0.12), int(w * 0.57), 2):
@@ -69,6 +100,10 @@ def icon_fit(frame, icon):
 
 
 def main():
+    import cv2
+    import numpy as np
+
+    cv2.setNumThreads(2)
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("video", type=Path)
     p.add_argument("--out", type=Path, default=Path("review"))
@@ -119,8 +154,7 @@ def main():
     hold = max(0, len(times) - math.ceil(args.hold * fps - 1e-9))
     if (w, h) != (1080, 1920):
         flags.append("Check delivery resolution")
-    if abs(w / h - 9 / 16) > 0.001:
-        fail.append("Aspect is not 9:16")
+    display_aspect = check_display_aspect(v, fail, flags)
     if v["codec_name"] != "h264" or v.get("pix_fmt") != "yuv420p" or a["codec_name"] != "aac":
         flags.append("Review platform codec support")
     color = {
@@ -244,6 +278,8 @@ def main():
     res = {
         "file": src.name,
         "size": [w, h],
+        "sample_aspect_ratio": v.get("sample_aspect_ratio"),
+        "display_aspect_ratio": display_aspect,
         "fps": round(fps, 5),
         "frames": counter,
         "duration_s": round(dur, 4),

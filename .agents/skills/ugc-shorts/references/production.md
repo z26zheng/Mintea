@@ -61,7 +61,7 @@ python3 scripts/check_short.py cut.mp4 --shots 0,1,1.96,4.5,8 --out review
 python3 scripts/check_short.py cut.mp4 --srt cut.en.srt --icon icon.png --hold 1.48 --out review
 ```
 
-Check the export’s actual color matrix, primaries, transfer and range. On one edit the encoder wrote the Rec. 709 matrix and dropped both primaries and transfer, although the command requested all three. If a tag is missing, confirm the source and output transform before fixing the declaration. Recheck Apple playback after muxing. A metadata-only repair should leave decoded frame, audio and timestamp checksums unchanged. Do not blindly relabel HDR or wide-gamut footage.
+Check the display aspect ratio after pixel shape and rotation. A 1080 × 1920 video tagged with 2:1 pixels displays as 9:8. Use square pixels for a standard vertical export. Check the export’s actual color matrix, primaries, transfer and range. On one edit the encoder wrote the Rec. 709 matrix and dropped both primaries and transfer, although the command requested all three. If a tag is missing, confirm the source and output transform before fixing the declaration. Recheck Apple playback after muxing. A metadata-only repair should leave decoded frame, audio and timestamp checksums unchanged. Do not blindly relabel HDR or wide-gamut footage.
 
 A nonzero exit signals an error. Check the JSON `review` list even after a successful exit. For example, requesting a 1.60 s icon check on a 1.48 s ending flags the missing portion for inspection. A deliberate pause, white screen or static end card may be valid. Icon correlation looks for the actual image at several scales. It is a conservative flag, not a trademark or legibility check. The tool cannot judge lip sync, hair, natural acting, button placement, product claims, platform overlays or conversion. Review these separately. To inspect a passage in sync, make a 0.5× copy with `ffmpeg -i cut.mp4 -vf setpts=2*PTS -af atempo=0.5 -r 25 review-half.mp4` using the source rate.
 
@@ -73,7 +73,7 @@ Use a closed keyframe at the exact transition after which both edits should agre
 python3 scripts/compare_openings.py A.mp4 B.mp4 --same-from 44 --out pair.json
 ```
 
-The example uses frame 44 at 25 fps, or 1.76 seconds. The command uses FFmpeg and FFprobe, compares decoded 24-bit audio, checks frame timing and color metadata, and hashes every decoded picture. Matching decoded frames can look different when the color matrix, primaries, transfer function or range differ. Different encodes of visually identical content may produce different hashes. Inspect any mismatches before describing the two versions as identical after the cut. If the experiment changes the image and the text layout, its effect concerns the opening treatment as a whole. Do not claim it isolates the presence of a person.
+The example uses frame 44 at 25 fps, or 1.76 seconds. The command uses FFmpeg and FFprobe, compares decoded 24-bit audio, checks frame timing, pixel shape, orientation and color metadata, and hashes every decoded picture. Matching decoded frames can look different when the color matrix, primaries, transfer function or range differ. Different encodes of visually identical content may produce different hashes. Inspect any mismatches before describing the two versions as identical after the cut. If the experiment changes the image and the text layout, its effect concerns the opening treatment as a whole. Do not claim it isolates the presence of a person.
 
 ### Human pass
 
