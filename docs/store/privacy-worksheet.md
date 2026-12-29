@@ -152,6 +152,12 @@ export, withdrawal and erasure with solo and Family fixtures.
 
 Verify that deletion disconnects Plaid, removes private receipt objects,
 completes the account's database cleanup and removes its Auth identity.
+Check [removal and recovery separately from erasure](../RIGHTS_OPERATIONS.md#distinguish-removal-from-erasure).
+The deadline to restore a manual account can pass while the account,
+transaction descriptions, notes and linked statement retry records remain.
+Compare the review count with removed and merged accounts as well as the
+current list. Open the retention link before confirming and verify that
+returning requires a new confirmation.
 Check provider-side cleanup independently, including held or unresolved
 bank connections, saved SimpleFIN access, and any outstanding transfer,
 credit or assistance case. Review payer departure, Stripe closure and

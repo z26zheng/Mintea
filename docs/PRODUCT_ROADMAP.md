@@ -19,6 +19,9 @@ establish that scope.
 
 1. **Existing accounts first.** Verify signed-out support and privacy,
    recovery, withdrawal, export and deletion on both hosts and signed clients.
+   Check [what remains after removal](RIGHTS_OPERATIONS.md#distinguish-removal-from-erasure)
+   when an undo or restore window ends. Verify linked statement records,
+   deletion totals and the surviving Family's history.
    Preserve records and existing access while [new processing is paused](LAUNCH_SCOPE.md).
 2. **Review each market separately.** Record the operating entity, audience,
    applicable rules, service providers, retention decisions and complaint

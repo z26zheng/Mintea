@@ -890,7 +890,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
               <>
                 <Text className={title}>{removalOutcome === 'processing' ? 'Receipt removal is pending.' : `Remove ${receiptLabel(panel.receipt)}?`}</Text>
                 <Text className={detail}>{removalOutcome === 'present' ? 'This receipt is still in the refreshed list. You can try again.'
-                  : 'This permanently removes this receipt from the transaction.'}</Text>
+                  : 'Mintea removes the attachment and its description from this transaction. Copies you downloaded or shared can remain.'}</Text>
               </>
             )}
             <View className="flex-row flex-wrap gap-2">

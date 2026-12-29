@@ -759,6 +759,25 @@ test('native management-only Help retains free imports and existing access contr
   }
 });
 
+test('Help and Privacy separate recovery windows from erasure and describe the scope of statement retries', () => {
+  const help = guideTopic('help', 'restore').paragraphs.join(' ');
+  assert.match(help, /up to 30 days.*Recently removed.*Review removed accounts.*Restore privately.*leaves Recently removed.*history and import records.*Privacy contact/);
+  const retention = guideTopic('privacy', 'retention');
+  for (const phrase of ['removed manual account', 'removed transactions', 'import records', 'restore window']) {
+    assert.equal(guideResults('privacy', phrase)[0], retention, phrase);
+  }
+  const text = retention.paragraphs.join(' ');
+  assert.match(text, /30-day window.*restore.*descriptions and notes.*after an undo or restore deadline passes/);
+  assert.match(text, /OFX, QFX, QBO, CAMT\.053 or Apple Card.*links your profile and the destination account.*saved line numbers/);
+  assert.match(text, /digital fingerprint.*rows you skipped after preview.*can remain after you remove/);
+  assert.match(text, /Family invitation.*email address.*billing reference/);
+  assert.match(guideTopic('privacy', 'receipt-storage').paragraphs.join(' '), /account ID and the upload request ID.*delayed retry.*no longer contains the receipt ID or the file fingerprint/);
+  assert.match(guideTopic('privacy', 'delete').paragraphs.join(' '), /removed or merged accounts.*disconnects Plaid.*SimpleFIN credential.*revoke access there separately/);
+  assert.match(guideTopic('privacy', 'delete').paragraphs.join(' '), /Check a recent deletion.*Choose Check deletion status.*seven days.*Check before signing in again.*workspace won’t open.*Check account deletion status.*Resume deletion.*type DELETE again/);
+  const deletion = deletionSections.flatMap(({ paragraphs }) => paragraphs).join(' ');
+  assert.match(deletion, /active systems.*shared history.*manual accounts you previously removed.*30-day restore window/);
+});
+
 test('public account deletion explains support for lockouts and records that may remain', () => {
   assert.match(guideTopic('privacy', 'delete').paragraphs.join(' '), /public Delete account page in a browser.*can’t sign in or finish.*request account deletion by email/);
   const retention = guideTopic('privacy', 'retention');

@@ -1179,7 +1179,7 @@ test('the signed-out public guides show the configured contact on web and native
       [createElement(DeleteAccount), 'Request account deletion by email'],
     ]) {
       const html = renderToStaticMarkup(screen);
-      if (privacyPolicy) assert.match(html, /<h1>Privacy <p>policy<\/p><\/h1>.*Policy revision December 28, 2026/);
+      if (privacyPolicy) assert.match(html, /<h1>Privacy <p>policy<\/p><\/h1>.*Policy revision December 29, 2026/);
       if (!support) {
         assert.doesNotMatch(html, /Published by|mailto:|Open email app/);
         continue;

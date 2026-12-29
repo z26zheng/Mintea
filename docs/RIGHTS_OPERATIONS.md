@@ -59,6 +59,38 @@ Obtain independent evidence for processor copies and for anything that
 cannot be erased from an active store. A request for access to a copy is
 different from a request to erase it. Confirm the narrower scope before acting.
 
+## Distinguish removal from erasure
+
+Removing an entry or a manual account takes it out of ordinary views.
+The ten-minute Undo on eligible transactions and the 30-day restore
+window on eligible manual accounts limit recovery. Neither deadline
+starts an automatic purge. Include removed and merged accounts when
+reconciling the deletion review with what the requester can see.
+
+1. Use a fictional solo household and a departing member with another
+   member's records as a control. Keep the launch restrictions in place.
+   Review an import with a possible match and a new row. Check the raw
+   description and memo separately from the row shown in Activity.
+2. On a statement save, check the reader, account, request, saved lines
+   and input and approval digests in the retry record. A digest can cover
+   reviewed rows omitted at approval. Treat linked records as potentially
+   identifying. Check CSV and each statement format independently.
+3. Remove the entry and the account. After the restore window, check
+   remaining records, including any removal and import receipts. Confirm
+   the outcome of the scoped database deletion and preservation of the
+   other member's history. Repeat Auth, provider and file checks separately.
+   [Local regression](../tests/manualAccountRecoveryMigration.test.mjs)
+4. Include surviving Family invitation addresses, provider and billing
+   references, mail suppression, logs and recovery copies in the response.
+   Distinguish Plaid disconnection from deleting a saved SimpleFIN credential.
+   The user revokes access separately in SimpleFIN.
+5. Check the receipt object and attachment description separately from
+   the upload request. After removal the request can still identify the
+   owner and attempt. Verify the receipt ID and file fingerprint are
+   cleared and the request disappears after Auth deletion. Include saved
+   archives, private credit exports and device copies in the explanation.
+   [Receipt removal regression](../tests/receiptMigration.test.mjs)
+
 ## Rehearse maintenance and recovery
 
 - Set a review cadence that runs even when nobody signs in or requests

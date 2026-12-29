@@ -1834,6 +1834,8 @@ test('removing the last score leaves a mounted heading for dialog focus return',
   const scores = workspace();
   scores.props.commit = async () => { scores.props.journal = { ...initial, entries: [] }; };
   await scores.press('Pressable', 'Remove score 700 on 2026-12-01');
+  assert.ok(findProps(scores.render(), ({ type, props }) => type === 'Text' &&
+    /from your Credit center.*can’t undo.*Copies you exported can remain/.test(String(props.children))));
   const { fallback } = scores.query('DialogFocusReturn', undefined);
   assert.equal(fallback, scores.query('Text', 'Your scores').ref);
   await scores.press('Button', 'Remove score');

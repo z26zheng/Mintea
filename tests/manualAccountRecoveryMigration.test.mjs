@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { asUser, card, cash, home, linked, member, outsider, owner, property, rows, scenario } from './support/household.mjs';
+import { asUser, card, cash, home, linked, member, otherHome, outsider, owner, property, rows, scenario } from './support/household.mjs';
 
 const migration = '20261221027000_review_recent_manual_account_recovery.sql';
 const preview = (db, account = cash, reader = owner) => asUser(db, reader, async () =>
@@ -127,6 +127,65 @@ test('expiration, archived edits, MFA and membership loss fail closed', () => sc
   assert.deepEqual(await recent(db), []);
   await assert.rejects(restore(db, cashEvidence), { code: '42501' });
 }));
+
+test('restore expiry retains removed entries and statement references until scoped account cleanup', () => scenario(async (db) => {
+  const control = await asUser(db, owner, () => entry(db, card, 'Other member’s entry', -237));
+  for (const [reader, household, outcome] of [[member, home, 'left-household'], [outsider, otherHome, 'household-deleted']]) {
+    const [{ id: account }] = await rows(db, `insert into accounts
+      (household_id, owner_user_id, name, type, visibility, is_manual, currency)
+      values ($1, $2, 'Personal', 'depository', 'private', true, 'CAD') returning id`, [household, reader]);
+    const destination = { name: 'Personal', owner_user_id: reader, household_id: household, visibility: 'private',
+      type: 'depository', is_manual: true, plaid_item_id: null, plaid_account_id: null };
+    const statement = [
+      { line: 2, date: '2026-12-12', amount_cents: -801, description: 'Earlier purchase', original_description: 'Skipped label' },
+      { line: 3, date: '2026-12-12', amount_cents: -934, description: 'New purchase', original_description: 'Saved label' },
+    ];
+    const [{ request }] = await rows(db, 'select gen_random_uuid() as request');
+    const receipts = () => rows(db, `select reader_id, request_id, inserted_lines from mintea_statement_import.receipts
+      where account_id=$1`, [account]);
+    const entries = () => rows(db, 'select original_description, notes from transactions where account_id=$1 order by amount_cents', [account]);
+    const removal = () => rows(db, 'select id from manual_account_removal_receipts where account_id=$1', [account]);
+    await asUser(db, reader, async () => {
+      await db.query(`insert into transactions(household_id,account_id,date,description,amount_cents,currency)
+        values ($1,$2,'2026-12-12','Earlier purchase',-801,'CAD')`, [household, account]);
+      const check = async approved => (await rows(db, `select * from import_reviewed_bank_statement(
+        $1,'CAD',$2::jsonb,'ofx',$3,$4,$5::jsonb,$6::integer[],array[2],array[]::integer[],array[]::integer[])`,
+      [account, JSON.stringify(statement), reader, request, JSON.stringify(destination), approved]))[0];
+      const plan = await check(null);
+      assert.deepEqual(plan.new_lines, [3]);
+      assert.deepEqual(plan.possible_match_lines, [2]);
+      assert.deepEqual(await receipts(), []);
+      assert.equal((await entries()).length, 1);
+      assert.equal((await check([3])).inserted_count, 1);
+      const [{ id }] = await rows(db, "update transactions set notes='Saved note' where account_id=$1 and amount_cents=-934 returning id", [account]);
+      await db.query('select soft_delete_transaction($1)', [id]);
+    });
+
+    const approved = await preview(db, account, reader);
+    assert.equal(approved.recovery_window_days, 30);
+    await remove(db, approved, account, reader);
+    const [recoverable] = await recent(db, reader);
+    assert.ok(recoverable);
+    const [aged] = await rows(db, "update accounts set deleted_at=now()-interval '31 days' where id=$1 returning deleted_at::text, updated_at::text", [account]);
+    await db.query('update manual_account_removal_receipts set removed_at=$2, account_revision=$3 where account_id=$1',
+      [account, aged.deleted_at, aged.updated_at]);
+    assert.deepEqual(await recent(db, reader), []);
+    assert.deepEqual(await removal(), [{ id: recoverable.id }]);
+    assert.deepEqual(await entries(), [{ original_description: 'Saved label', notes: 'Saved note' }, { original_description: null, notes: null }]);
+    assert.deepEqual(await receipts(), [{ reader_id: reader, request_id: request, inserted_lines: [3] }]);
+
+    // Only the database portion of account deletion. Auth and provider cleanup have separate checks.
+    const [{ review }] = await rows(db, 'select review_account_deletion($1) as review', [reader]);
+    assert.equal(review.blockedReason, null);
+    await db.query('select prepare_reviewed_account_deletion($1,$2)', [reader, review.reviewRevision]);
+    const [{ result }] = await rows(db, 'select finish_account_deletion($1) as result', [reader]);
+    assert.equal(result.outcome, outcome);
+    assert.deepEqual(await entries(), []);
+    assert.deepEqual(await receipts(), []);
+    assert.deepEqual(await removal(), []);
+    assert.deepEqual(await rows(db, 'select description from transactions where id=$1', [control.id]), [{ description: 'Other member’s entry' }]);
+  }
+}, { launchHold: true }));
 
 test('older clients and accounts with provider history or notification dependencies get no recovery receipt', () => scenario(async (db) => {
   assert.equal(await preview(db, property), undefined);
