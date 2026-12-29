@@ -57,7 +57,8 @@ Keep the details behind sign-in. Free works without routine emails.
 Imported purchases stay in the app. New optional email must offer a
 [free signed-out stop](OPTIONAL_EMAIL_WITHDRAWAL.md) for at least 60 full
 days from sending. Local checks cover a lost provider reply, cleanup on
-day 46 before a signed report, and a stop 60 days after the reported event.
+day 46 before a signed report and a day-100 delivery after an earlier
+delay. Both allow withdrawal 60 days after the reported event.
 Changing the destination turns optional email off, even if the previous
 address returns. Verify the [actual send window](OPTIONAL_EMAIL_WITHDRAWAL.md#timing-and-cleanup),
 sender identity, monitored contact, consent evidence and real inbox results
@@ -77,7 +78,7 @@ notices have separate safeguards and do not count toward the optional limit.
 
 | When | Engineering work | Exit check |
 |---|---|---|
-| Current release candidate | Review the [19 examples](AUTH_EMAIL.md), the opt-out on web, iOS and Android and the limit of one optional email per 24 hours and three per seven days across topics, including weekly review. | Narrow and desktop previews, 55 local Auth messages across twelve scenarios, [native opt-out and quiet hours](roadmap/P11-notifications.md#personal-quiet-hours), simultaneous dispatch, priority, lost replies, signed feedback and renewed consent passed locally. Repeat in real inboxes. |
+| Current release candidate | Review the [19 examples](AUTH_EMAIL.md), the opt-out on web, iOS and Android and the shared limit across all four topics, including weekly review. Mintea can start one new optional email per 24 hours and three per seven days. Messages already on their way can arrive later. | Narrow and desktop previews, 55 local Auth messages across twelve scenarios, [native opt-out and quiet hours](roadmap/P11-notifications.md#personal-quiet-hours), simultaneous dispatch, priority, lost replies, signed feedback and renewed consent passed locally. Repeat in real inboxes. |
 | Before opening Free signup | Verify sign-in, recovery, account changes, invitations, deletion and support. Review role changes and new readers of shared Family accounts separately from ordinary membership alerts. | Use controlled inboxes to prove each required notice reaches the right person. Check signed-in recovery, permanent bounce handling, receipt cleanup, the protected Family schedule and in-app history with routine emails off. |
 | Before enabling optional delivery | Verify fresh opt-in, weekly timing, [personal Quiet hours](roadmap/P11-notifications.md#personal-quiet-hours), expiry, one-click unsubscribe, complaints and delayed provider replies. [Check Monday peak demand](roadmap/P11-notifications.md#size-a-free-pilot) after reserving recovery, security and Family capacity. | Verify that handled items stop pending reminders, a bank warning can become urgent once and the queue cannot cause a burst. Check the [mail health report](roadmap/P11-notifications.md#check-mail-volume) daily during the first week. Keep product sending paused until these checks pass. |
 | Before each paid or financial service opens | Assign one sender and a support owner per required notice for Mintea via Stripe, Apple, Google, transfers, credit and assisted bills. | [Reconcile actual deliveries](FINANCIAL_NOTICES.md) to authoritative events and recipients. For each purchase channel, pair receipts with sales, refunds and settlement. All six examples correctly block release without real evidence. |

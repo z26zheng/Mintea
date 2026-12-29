@@ -19,6 +19,13 @@ Review the topics again in Preferences. In-app settings and quiet hours stay
 unchanged. Earlier clients can still opt out. Their saved switches alone
 cannot authorize a send.
 
+The [address-change migration](../supabase/migrations/20261229012000_coordinate_optional_email_changes.sql)
+updates preferences before closing any remaining consent records. An older
+app and the inbox Unsubscribe action can each update several topics, then
+create missing choices. Both keep the same address throughout those steps.
+If the address changes first, the old link cannot turn off a new choice
+on the replacement inbox.
+
 Every new optional alert contains a free signed-out link in its HTML and text
 and supports the inbox Unsubscribe action. Opening the link does not read
 preferences. The reader confirms on one standalone page. The page keeps the
@@ -39,7 +46,11 @@ provider request may already have been made when the reader withdraws.
 The [recipient and feedback checks](../supabase/migrations/20261229000500_recheck_optional_email_recipient.sql)
 keep a signed-out stop available for 75 continuous days from the latest
 authorized attempt or a later matched send, delay or delivery event.
-Routine pruning uses this same deadline.
+Routine pruning uses this same deadline. An unused link can stay valid
+past the ordinary 90-day receipt window. For example, a matched delay
+on day 60 moves the deadline to day 135. A matched day-100 delivery or
+send report received on day 102 moves it to day 175. A late report
+cannot bring an expired or consumed link back into use.
 
 - Creating a queue entry starts no clock. The private handoff records the
   authorized attempt just before the worker contacts the provider. An API
@@ -65,8 +76,7 @@ Routine pruning uses this same deadline.
   monitoring and signed feedback establish this bound. Keep the endpoint
   available during a pause and investigate unmatched sends privately.
 
-A legacy token already
-removed by the earlier 45-day policy cannot be restored from remaining
+A legacy token already removed by the earlier 45-day policy cannot be restored from remaining
 receipt data. Route those requests to the monitored contact or signed-in
 preferences.
 
@@ -131,11 +141,15 @@ retries, a revoked login, days 44, 45, 46, 59 and 60, the expiry margin and
 signed delayed delivery after pruning. The loopback test also drops the
 API response, prunes at day 46, applies a signed event from day 40 and
 checks the saved setting at day 100. A separate day-46 event is checked
-at day 106. The signed-out page and inbox action exercise both success
-and expiration from the event’s time.
+at day 106. The longer case applies a day-60 delay and a day-100 send or
+delivery after cleanup. Both the page and the inbox action exercise the
+updated deadline. A separate concurrency test holds a preference change
+during an address update. Check the current app, an older app and
+one-click opt-out. All three must leave every optional topic off.
 
 ```sh
 node --experimental-strip-types --test --test-concurrency=1 tests/optionalEmailWithdrawal.test.mjs
+MINTEA_LOCAL_LEDGER_QA=1 node --experimental-strip-types --test --test-concurrency=1 tests/optionalAddressLocal.test.mjs
 MINTEA_LOCAL_OPTIONAL_WITHDRAWAL=1 MINTEA_LOCAL_MAIL_WORKERS=1 \
   node --experimental-strip-types --test --test-concurrency=1 \
   tests/optionalEmailWithdrawalLocal.test.mjs tests/notificationWorkersLocal.test.mjs

@@ -46,6 +46,11 @@ const withdrawalApplied = `exists (select 1 from supabase_migrations.schema_migr
 const withdrawalChanges = new Set(['prune_handoffs', 'unsubscribe_notification_email']);
 const recipientChanges = new Set([...withdrawalChanges, 'optional_withdrawal_until', 'record_notification_email_outcome',
   'consent_optional_notification_email', 'end_optional_consent']);
+const mailChangesRelease = '20261229012000';
+const mailChangesMigration = mailChangesRelease + '_coordinate_optional_email_changes.sql';
+const mailChangesApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${mailChangesRelease}')`;
+const mailChanges = new Set(['end_optional_consent', 'legacy_email_choice', 'unsubscribe_notification_email',
+  'record_notification_email_outcome']);
 const replacements = new Map([
   ['assign_consent', [choiceApplied, choiceMigration]],
   ['begin_notification_email_handoff', [choiceApplied, choiceMigration]],
@@ -178,9 +183,12 @@ export function notificationEmailGuard(migrationDigest) {
     const byWithdrawal = withdrawalChanges.has(name)
       ? `case when ${withdrawalApplied} then '${migrationDigest(withdrawalMigration, name, schema)}' else ${byWaiting} end`
       : byWaiting;
-    const digest = recipientChanges.has(name)
+    const byRecipient = recipientChanges.has(name)
       ? `case when ${recipientApplied} then '${migrationDigest(recipientMigration, name, schema)}' else ${byWithdrawal} end`
       : byWithdrawal;
+    const digest = mailChanges.has(name)
+      ? `case when ${mailChangesApplied} then '${migrationDigest(mailChangesMigration, name, schema)}' else ${byRecipient} end`
+      : byRecipient;
     const definer = name === 'legacy_email_choice'
       || (schema === 'public' && file !== nativePush && name !== 'native_push_source_status');
     const stable = file === nativePush || file === oldStatus || file === scope || (file === weekly && result !== 'trigger')
@@ -221,6 +229,8 @@ export function notificationEmailGuard(migrationDigest) {
     and (split_part(public.mintea_release_version(), '@', 1) < '${waitingRelease}' or ${waitingApplied})
     and (split_part(public.mintea_release_version(), '@', 1) < '${optionalEmailRelease}' or ${withdrawalApplied})
     and (split_part(public.mintea_release_version(), '@', 1) < '${recipientRelease}' or ${recipientApplied})
+    and (split_part(public.mintea_release_version(), '@', 1) < '${mailChangesRelease}' or ${mailChangesApplied})
+    and (not ${mailChangesApplied} or ${recipientApplied})
     and (not ${recipientApplied} or (${withdrawalApplied} and (${recipientSchemaSql})))
     and (not ${withdrawalApplied} or (${waitingApplied} and (${optionalEmailSchemaSql})))
     and (not ${waitingApplied} or ${handoffApplied})

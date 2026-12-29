@@ -17,9 +17,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261229002000` and the exact build
-revision on the schema and Edge Functions. A clean database has 342 migration
-records. A project with the [Family preview](#family-preview-history) has 345.
+The current candidate requires contract `20261229012000` and the exact build
+revision on the schema and Edge Functions. A clean database has 343 migration
+records. A project with the [Family preview](#family-preview-history) has 346.
 
 Keep [new accounts on hold](ACCOUNT_ELIGIBILITY.md) at the Auth service and
 in both database markets. Verify returning sign-in separately. Follow the
@@ -1009,8 +1009,9 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    | `20261228090000` | [Optional mail](OPTIONAL_EMAIL_WITHDRAWAL.md) has no active or future sender review. Prune before a signed-out stop on day 60, retry it and verify the saved choice with the test owner. |
    | `20261229000500` | [Email recipient and delivery checks](OPTIONAL_EMAIL_WITHDRAWAL.md) reject an old opt-in after an address change. Test an exact signed event after a lost API response and cleanup, followed by withdrawal 60 days after sending. |
    | `20261229002000` | [Distribution check](#recheck-launch-settings-after-deployment) requires the current revision and all holds in one read. Exercise a switch changed after publication and a reset revision. |
+   | `20261229012000` | [Optional email changes](OPTIONAL_EMAIL_WITHDRAWAL.md) turn off saved topics before closing remaining grants. Check simultaneous opt-out and address change, plus a signed event after day 90 while the link is still valid. |
 
-   Require `20261229002000` and a cleared deployment revision before
+   Require `20261229012000` and a cleared deployment revision before
    deploying workers. The [publication checks](../scripts/release/launch-scope.mjs)
    test the closed settings after schema verification and in the final
    revision write. Web and store checks also require Auth signup and
@@ -1229,7 +1230,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    all 20 Edge preflights. The push scheduler and email feedback handler
    return the release header on an empty response without reading credentials,
    processing an event or sending anything. Each result must equal
-   `20261229002000@<full commit SHA>` for the exact build.
+   `20261229012000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The final read verifies [current launch
    settings](#recheck-launch-settings-after-deployment) on that same revision.

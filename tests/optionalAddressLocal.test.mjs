@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fixtureReplyTo, mailReviewId, withNotificationMailFixture } from './support/notificationMailCapacity.mjs';
 import { dispatchRecipient } from '../supabase/functions/notification-dispatch/delivery.ts';
 
@@ -119,4 +120,105 @@ test('an optional alert refreshes a stale address without reusing earlier consen
     assert.deepEqual(member.requests, [{ to: readers.member.email, key: memberOriginal.idempotency_key }]);
     assert.deepEqual(await member.handoffs(), admitted, 'the uncertain handoff retains only its original admission');
   }, signal, { serviceAccess: true, fixtureSql });
+});
+
+// Stop inside the real preference UPDATE, after acquiring the preference row
+// but before its consent trigger runs. Wait for the concurrent Auth update to
+// reach that row. A reversed consent -> preference order now deadlocks.
+const concurrentAddressSql = `
+  create function public.fixture_before_consent_end() returns trigger
+  language plpgsql security definer set search_path = '' as $$
+  declare
+    deadline timestamptz := clock_timestamp() + interval '10 seconds';
+  begin
+    -- Nested updates come from the Auth trigger, not the opt-out.
+    if pg_trigger_depth() <> 1 then return new; end if;
+    perform pg_advisory_xact_lock(91,708);
+    while not exists (
+      select from pg_locks w where not w.granted and pg_backend_pid() = any(pg_blocking_pids(w.pid))
+    ) loop
+      if clock_timestamp() > deadline then raise exception 'Address update did not overlap opt-out'; end if;
+      perform pg_sleep(0.01);
+    end loop;
+    return new;
+  end;
+  $$;
+  create trigger fixture_before_consent_end after update of email_enabled on public.notification_preferences
+    for each row when (old.email_enabled and not new.email_enabled)
+    execute function public.fixture_before_consent_end();
+  create function public.fixture_choice_locked() returns boolean
+  language sql security definer set search_path = '' as $$
+    select not pg_try_advisory_xact_lock(91,708);
+  $$;
+  create function public.fixture_open_consent_count(p_user uuid) returns integer
+  language sql security definer set search_path = '' as $$
+    select count(*)::int from mintea_mail.optional_consent where recipient_id = p_user and ended_at is null;
+  $$;
+  revoke all on function public.fixture_before_consent_end(),public.fixture_choice_locked(),
+    public.fixture_open_consent_count(uuid) from public,anon,authenticated;
+  grant execute on function public.fixture_choice_locked(),public.fixture_open_consent_count(uuid) to service_role;
+`;
+
+test('a concurrent opt-out and verified address change both commit without retaining optional consent', {
+  skip: process.env.MINTEA_LOCAL_LEDGER_QA !== '1', timeout: 120_000,
+}, async (t) => {
+  const { signal } = t;
+  await withNotificationMailFixture(async ({ service, client, readers }) => {
+    for (const [mode, owner] of [
+      ['topic', readers.owner], ['all topics', readers.outsider],
+      ['installed client', readers.member], ['one-click', readers.newcomer],
+    ]) {
+      await t.test(mode, async () => {
+        const reader = client(owner);
+        const scope = data(await reader.from('profiles').select('household_id').eq('id', owner.id).single());
+        const who = { p_user_id: owner.id, p_household_id: scope.household_id };
+        const active = () => service.rpc('fixture_open_consent_count', { p_user: owner.id }).then(data);
+        // For the filtered opt-outs leave Budget absent. They have to retire
+        // the visible choice and also invalidate an earlier empty form.
+        const topics = mode === 'topic' ? ['family-membership', 'budget'] : ['family-membership'];
+        for (const p_kind of topics) {
+          data(await reader.rpc('consent_optional_notification_email', {
+            ...who, p_kind, p_expected: null, p_disclosure: 'optional-alerts-v1',
+            p_review_id: mailReviewId, p_expected_email: owner.email,
+          }));
+        }
+        assert.equal(await active(), topics.length);
+        let request;
+        if (mode === 'one-click') {
+          const notice = await optionalNotice(service, owner);
+          const { id } = await notice.state();
+          const token = 'a4'.repeat(32);
+          assert.equal(data(await service.rpc('begin_notification_email_handoff', {
+            p_delivery_id: id, p_recipient_user_id: owner.id, p_household_id: scope.household_id,
+            p_version: 1, p_attempt: 1, p_email: owner.email, p_token_digest: token,
+            p_payload_digest: 'b3'.repeat(32), p_sender_review_id: mailReviewId,
+          })), 'ready');
+          request = service.rpc('unsubscribe_notification_email', { p_token_digest: token });
+        } else if (mode === 'installed client') {
+          request = reader.from('notification_preferences').update({ email_enabled: false })
+            .eq('user_id', owner.id).eq('email_enabled', true);
+        } else {
+          request = reader.rpc('set_alert_email_preference', {
+            ...who, p_kind: mode === 'topic' ? 'family-membership' : null, p_enabled: false, p_expected: null,
+          });
+        }
+        const optOut = request.then(result => result);
+        for (let i = 0; !data(await service.rpc('fixture_choice_locked')); i++) {
+          assert.ok(i < 250, 'the preference update did not reach its consent trigger');
+          await delay(10, undefined, { signal });
+        }
+        const [off, changed] = await Promise.all([optOut, service.rpc('fixture_change_optional_address', {
+          p_user: owner.id, p_email: 'changed-' + owner.email,
+        })]);
+        data(off);
+        if (mode === 'one-click') assert.equal(off.data, true);
+        data(changed);
+        assert.equal(await active(), 0);
+        const preferences = data(await reader.from('notification_preferences')
+          .select('email_enabled,email_consent_id,email_choice_version').eq('user_id', owner.id));
+        assert.equal(preferences.length, 4);
+        assert.ok(preferences.every(p => !p.email_enabled && !p.email_consent_id && p.email_choice_version));
+      });
+    }
+  }, signal, { serviceAccess: true, reviewedConsentFixture: false, fixtureSql: fixtureSql + concurrentAddressSql });
 });

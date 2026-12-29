@@ -4,7 +4,7 @@
 
 **Release status.** Alerts includes a private inbox, per-reader delivery
 preferences, bill reminders and free account thresholds. The candidate uses
-backend contract `20261229002000`. Keep both product email senders and their
+backend contract `20261229012000`. Keep both product email senders and their
 schedules off in production pending the separate delivery checks below.
 New optional email requires [reviewed consent and a signed-out opt-out](../OPTIONAL_EMAIL_WITHDRAWAL.md).
 No current or scheduled sender approval is permitted at launch. Keep
@@ -901,8 +901,11 @@ that threshold through the full 75-day window above. A successful stop
 clears its digest and snapshot immediately. The cleanup removes ended
 consent evidence after 90 days once no handoff still references it.
 After 90 days, retain an accepted receipt while its withdrawal window is
-open or the exact sent version still exists. Remove outcome details once
-both the 90-day threshold and the active withdrawal window have passed. Its provider ID and
+open or the exact sent version still exists. While the link is active,
+a verified send, delay or delivery can still extend it. Exercise a
+[day-100 report](../OPTIONAL_EMAIL_WITHDRAWAL.md#timing-and-cleanup)
+after cleanup. Remove outcome details once both the 90-day threshold
+and the withdrawal window have passed. The retained provider ID and
 address binding remain available for bounce and complaint correlation.
 Removing an Auth identity removes its receipt history. Keep aggregate
 counts private and exclude full callbacks, addresses, links and tokens from logs.

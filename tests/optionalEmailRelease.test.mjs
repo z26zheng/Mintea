@@ -22,6 +22,7 @@ const movedHandoff = 'mintea_mail.begin_notification_email_handoff(uuid,uuid,uui
 const newHandoff = 'public.begin_notification_email_handoff(uuid,uuid,uuid,integer,integer,text,text,text,uuid)';
 const authorization = 'public.consent_optional_notification_email(uuid,uuid,text,uuid,text,uuid,text)';
 const recipientRelease = '20261229000500';
+const changesRelease = '20261229012000';
 
 test('the notification release probe follows the supported upgrade and rejects optional mail schema or function drift', () =>
   scenario(async (db, install) => {
@@ -34,12 +35,21 @@ test('the notification release probe follows the supported upgrade and rejects o
       if (version === '20261228084000') {
         assert.equal(await guarded(db), true, 'the 08-series worker still uses its public eight-argument signature');
       }
+      if (version === changesRelease) assert.equal(await guarded(db), true, 'the address and feedback changes match');
       if (version === recipientRelease) assert.equal(await guarded(db), true, 'address and send evidence match');
       if (version === optionalEmailRelease) assert.equal(await guarded(db), true, 'the new worker and private legacy handoff both match');
     });
 
     for (const [reason, drift] of [
       ['migration marker', `delete from supabase_migrations.schema_migrations where version = '${optionalEmailRelease}'`],
+      ['feedback and address lock marker', `delete from supabase_migrations.schema_migrations where version = '${changesRelease}'`],
+      ['legacy choice ordering', `create or replace function mintea_mail.legacy_email_choice()
+         returns trigger language plpgsql security definer set search_path = '' as $$ begin return null; end; $$`],
+      ['address lock order', `create or replace function mintea_mail.end_optional_consent()
+         returns trigger language plpgsql security definer set search_path = '' as $$ begin return new; end; $$`],
+      ['event matching', `create or replace function public.record_notification_email_outcome(
+          p_provider_id uuid, p_email text, p_outcome text, p_occurred_at timestamptz, p_reference text
+        ) returns text language plpgsql security definer set search_path = '' as $$ begin return 'acknowledged'; end; $$`],
       ['recipient marker', `delete from supabase_migrations.schema_migrations where version = '${recipientRelease}'`],
       ['send event default', 'alter table mintea_mail.handoffs alter column provider_sent_at set default now()'],
       ['extension constraint', 'alter table mintea_mail.handoffs drop constraint mail_withdrawal_extension'],
