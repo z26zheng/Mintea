@@ -17,9 +17,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261228090000` and the exact build
-revision on the schema and Edge Functions. A clean database has 340 migration
-records. A project with the [Family preview](#family-preview-history) has 343.
+The current candidate requires contract `20261229000500` and the exact build
+revision on the schema and Edge Functions. A clean database has 341 migration
+records. A project with the [Family preview](#family-preview-history) has 344.
 
 Keep [new accounts on hold](ACCOUNT_ELIGIBILITY.md) at the Auth service and
 in both database markets. Verify returning sign-in separately. Follow the
@@ -993,8 +993,9 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    | `20261228085600` | Verify older clients cannot add Family members or expand an account audience. Revoke an old invitation, narrow access, and leave. |
    | `20261228085700` | [Receipt intake](RECEIPT_LAUNCH_PRIVACY.md) blocks legacy and gallery reservations, pending object writes and activation. Preserve owner downloads and removal. |
    | `20261228090000` | [Optional mail](OPTIONAL_EMAIL_WITHDRAWAL.md) has no active or future sender review. Prune before a signed-out stop on day 60, retry it and verify the saved choice with the test owner. |
+   | `20261229000500` | [Email recipient and delivery checks](OPTIONAL_EMAIL_WITHDRAWAL.md) reject an old opt-in after an address change. Test an exact signed event after a lost API response and cleanup, followed by withdrawal 60 days after sending. |
 
-   Require `20261228090000` and a cleared deployment revision before
+   Require `20261229000500` and a cleared deployment revision before
    deploying workers. The [publication checks](../scripts/release/launch-scope.mjs)
    test the closed settings after schema verification and in the final
    revision write. Web and store checks also require Auth signup and
@@ -1213,7 +1214,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    all 20 Edge preflights. The push scheduler and email feedback handler
    return the release header on an empty response without reading credentials,
    processing an event or sending anything. Each result must equal
-   `20261228090000@<full commit SHA>` for the exact build.
+   `20261229000500@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait

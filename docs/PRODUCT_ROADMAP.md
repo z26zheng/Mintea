@@ -51,14 +51,17 @@ or local rehearsal alone cannot qualify a client for distribution.
 
 ## Before release · Customer email
 
-**Local verification, December 28 UTC. Hosted delivery pending.** Give
+**Local verification, December 29 UTC. Hosted delivery pending.** Give
 each person one clear explanation of important account or money changes.
 Keep the details behind sign-in. Free works without routine emails.
 Imported purchases stay in the app. New optional email must offer a
 [free signed-out stop](OPTIONAL_EMAIL_WITHDRAWAL.md) for at least 60 full
-days. Local checks cover pruning first, a suspended login, delayed delivery
-and repeated clicks. Keep the sender off until the identity, contact and
-consent evidence and real inbox results are approved.
+days from sending. Local checks cover a lost provider reply, cleanup on
+day 46 before a signed report, and a stop 60 days after the reported event.
+Changing the destination turns optional email off, even if the previous
+address returns. Verify the [actual send window](OPTIONAL_EMAIL_WITHDRAWAL.md#timing-and-cleanup),
+sender identity, monitored contact, consent evidence and real inbox results
+before enabling delivery.
 
 In the [sample week](AUTH_EMAIL.md#local-rehearsal), a reader requested a
 password reset and their Family role changed. With optional mail off,

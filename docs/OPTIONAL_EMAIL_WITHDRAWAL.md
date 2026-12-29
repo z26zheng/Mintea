@@ -10,10 +10,14 @@ closed for live sends.
 
 Alerts → Preferences shows the reviewed sender, postal address, and contact
 before the reader turns on an optional topic. The choice is bound to the
-verified address and sender. Changing the address, including changing it
-back, ends authorization for that grant. To receive that topic again, turn it
-off and make a fresh choice. Choices saved by an earlier app remain
-withdrawable and need a reviewed choice before delivery.
+verified address and sender. The server compares the address displayed
+when choosing with the current verified inbox. The consent record stores a
+binding instead of another copy of the address. An address change turns
+off all four email topics and retires any open opt-in forms, even for a
+topic without a previous setting. Changing back does not restore permission.
+Review the topics again in Preferences. In-app settings and quiet hours stay
+unchanged. Earlier clients can still opt out. Their saved switches alone
+cannot authorize a send.
 
 Every new optional alert contains a free signed-out link in its HTML and text
 and supports the inbox Unsubscribe action. Opening the link does not read
@@ -30,9 +34,38 @@ topics that are off. A choice made independently after the email stays in
 effect. Replaying the link leaves subsequent choices alone. An in-flight
 provider request may already have been made when the reader withdraws.
 
-The receipt lasts 75 continuous days from the most recent authorized attempt.
-A later signed delivery or delay associated with the same receipt can extend
-the deadline. Routine pruning uses the same deadline. A legacy token already
+## Timing and cleanup
+
+The [recipient and feedback checks](../supabase/migrations/20261229000500_recheck_optional_email_recipient.sql)
+keep a signed-out stop available for 75 continuous days from the latest
+authorized attempt or a later matched send, delay or delivery event.
+Routine pruning uses this same deadline.
+
+- Creating a queue entry starts no clock. The private handoff records the
+  authorized attempt just before the worker contacts the provider. An API
+  reply records acceptance. The outbox `sent_at` can reflect reconciliation
+  after a lost reply and cannot prove when a message was transmitted.
+- Resend’s signed `email.sent` event reports a successful send request.
+  Its original event time can extend a live link. It does not prove inbox
+  delivery. Signed `email.delivery_delayed` and `email.delivered` events
+  can independently extend that link. Neither callback arrival time nor a
+  later failure resets the clock. Replays cannot revive a consumed or
+  expired link.
+- A lost provider reply requires an exact signed delivery tag and the
+  original address. A different provider ID cannot replace an existing
+  match. A valid optional link keeps that correlation available past day 45.
+  The shorter 45-day limit still applies to missing acceptance evidence for
+  Family access notices and used links. Known provider matches can still
+  support later complaints. Stops and expiration cleanup clear the extension
+  times, choice snapshot and token together.
+- Before enabling delivery, verify that no actual send can occur more than
+  15 days after the latest recorded attempt without a matching event reaching
+  Mintea before expiry. Otherwise there is no evidence of 60 full days from
+  sending. Keep optional delivery paused until the provider’s retry policy,
+  monitoring and signed feedback establish this bound. Keep the endpoint
+  available during a pause and investigate unmatched sends privately.
+
+A legacy token already
 removed by the earlier 45-day policy cannot be restored from remaining
 receipt data. Route those requests to the monitored contact or signed-in
 preferences.
@@ -95,7 +128,11 @@ The synthetic tests run without a hosted database, real address or mail
 provider. The database cases check fresh and stale approvals, verified
 address changes and restorations, role isolation, a later choice, exact
 retries, a revoked login, days 44, 45, 46, 59 and 60, the expiry margin and
-signed delayed delivery after pruning.
+signed delayed delivery after pruning. The loopback test also drops the
+API response, prunes at day 46, applies a signed event from day 40 and
+checks the saved setting at day 100. A separate day-46 event is checked
+at day 106. The signed-out page and inbox action exercise both success
+and expiration from the event’s time.
 
 ```sh
 node --experimental-strip-types --test --test-concurrency=1 tests/optionalEmailWithdrawal.test.mjs

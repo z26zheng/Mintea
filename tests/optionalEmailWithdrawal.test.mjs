@@ -26,9 +26,9 @@ async function choices(db, user = owner) {
     from public.notification_preferences where user_id=$1 order by notification_kind`, [user]);
 }
 
-async function consent(db, { topic = 'family-membership', expected = null, review = mailReviewId, disclosure = 'optional-alerts-v1' } = {}) {
-  await asUser(db, owner, () => db.query('select public.consent_optional_notification_email($1,$2,$3,$4,$5,$6)',
-    [owner, home, topic, expected, disclosure, review]));
+async function consent(db, { topic = 'family-membership', expected = null, review = mailReviewId, disclosure = 'optional-alerts-v1', email = 'owner@example.test' } = {}) {
+  await asUser(db, owner, () => db.query('select public.consent_optional_notification_email($1,$2,$3,$4,$5,$6,$7)',
+    [owner, home, topic, expected, disclosure, review, email]));
 }
 
 async function queue(db) {
@@ -91,16 +91,19 @@ test('review, scoped opt-in evidence and a continuous verified address are requi
     assert.ok(proof.granted_at);
     assert.equal(proof.ended_at, null);
 
+    const pending = await queue(db);
+    const original = (await choices(db))[0];
     await db.query("update auth.users set email='new@example.test' where id=$1", [owner]);
-    const changed = await queue(db);
-    assert.equal(await admit(db, changed, digest(), { email: 'new@example.test' }), 'suppressed');
+    const changed = await choices(db);
+    assert.equal(changed.filter(choice => choice.enabled).length, 0);
+    assert.equal((await rows(db, 'select status from public.notification_deliveries where id=$1', [pending]))[0].status, 'suppressed');
     await db.query("update auth.users set email='owner@example.test' where id=$1", [owner]);
-    const restored = await queue(db);
-    assert.equal(await admit(db, restored, digest()), 'suppressed');
+    const restored = (await choices(db)).find(choice => choice.topic === original.topic);
+    assert.equal(restored.enabled, false);
+    assert.notEqual(restored.revision, original.revision);
     assert.ok((await rows(db, 'select ended_at from mintea_mail.optional_consent'))[0].ended_at);
 
-    await asUser(db, owner, () => db.query("select public.set_alert_email_preference($1,$2,'family-membership',false,null)", [owner, home]));
-    await consent(db, { expected: (await choices(db))[0].revision });
+    await consent(db, { expected: restored.revision });
     const current = await queue(db);
     assert.equal(await admit(db, current, digest()), 'ready');
     const restartReview = randomUUID();
@@ -150,7 +153,8 @@ test('pruning preserves every signed-out withdrawal day, address scope and later
       await db.query(`update mintea_mail.handoffs set first_at=now()-($2+1)*interval '24 hours',
           last_at=now()-$2*interval '24 hours', provider_id=$3,
           provider_outcome=case when $4 then 'delivered' end,
-          provider_outcome_at=case when $4 then now()-interval '72 days' end where delivery_id=$1`,
+          provider_outcome_at=case when $4 then now()-interval '72 days' end,
+          withdrawal_extended_at=case when $4 then now()-interval '72 days' end where delivery_id=$1`,
         [issued, age, deliveryMark, delayed]);
       if (age === 46) {
         const pending = await queue(db);
@@ -173,4 +177,150 @@ test('pruning preserves every signed-out withdrawal day, address scope and later
       if (age === 59) await db.query("insert into auth.sessions (id,user_id,aal) values ($1,$2,'aal1')", [session, owner]);
     }
     assert.equal((await choices(db, member))[0].enabled, true);
+  }));
+
+test('the address and choice seen on screen must both be current, including absent topics and a restored address', () =>
+  scenario(async db => {
+    await signedIn(db);
+    await db.exec(notificationMailCapacitySql + notificationMailReviewSql());
+    const original = 'owner@example.test';
+    const next = 'changed@example.test';
+    const change = email => db.query('update auth.users set email=$1 where id=$2', [email, owner]);
+    const version = async topic => (await choices(db)).find(row => row.topic === topic)?.revision ?? null;
+    await asUser(db, owner, () => db.query("select public.set_alert_email_preference($1,$2,'budget',false,null)", [owner, home]));
+    await db.query(`update public.notification_preferences set in_app_enabled=false, quiet_hours_start='21:00',
+      quiet_hours_end='06:00', timezone='America/New_York' where user_id=$1 and notification_kind='budget'`, [owner]);
+    const before = await version('budget');
+    assert.ok(before);
+    assert.equal(await version('family-membership'), null);
+    await change(original);
+    assert.equal(await version('budget'), before, 'unrelated updates do not invalidate the open form');
+    await change(next);
+    const after = await version('budget');
+    assert.ok(after && before !== after);
+    const inserted = await version('family-membership');
+    assert.ok(inserted);
+    for (const request of [
+      { topic: 'budget', expected: before, email: next },
+      { topic: 'budget', expected: after, email: original },
+      { topic: 'budget', expected: after, email: null },
+      { expected: null, email: next },
+      { expected: inserted, email: original },
+    ]) await assert.rejects(consent(db, request), { code: '40001' });
+    await change(original);
+    for (const request of [{ topic: 'budget', expected: before }, { topic: 'budget', expected: after }, {}, { expected: inserted }]) {
+      await assert.rejects(consent(db, request), { code: '40001' });
+    }
+    assert.deepEqual(await rows(db, 'select topic from mintea_mail.optional_consent'), []);
+    assert.deepEqual(await rows(db, `select in_app_enabled, quiet_hours_start, quiet_hours_end, timezone
+      from public.notification_preferences where user_id=$1 and notification_kind='budget'`, [owner]),
+    [{ in_app_enabled: false, quiet_hours_start: '21:00:00', quiet_hours_end: '06:00:00', timezone: 'America/New_York' }]);
+    assert.deepEqual(await choices(db, member), []);
+    await consent(db, { expected: await version('family-membership'), email: original.toUpperCase() });
+    assert.equal(await admit(db, await queue(db), digest()), 'ready');
+    await change(next);
+    assert.ok((await choices(db)).every(row => !row.enabled));
+    await consent(db, { topic: 'weekly-review', expected: await version('weekly-review'), email: next });
+    assert.deepEqual((await choices(db)).filter(row => row.enabled).map(row => row.topic), ['weekly-review']);
+  }));
+
+test('lost acceptance, mismatched feedback, out-of-order corrections and retries preserve one bounded withdrawal window', () =>
+  scenario(async db => {
+    await signedIn(db);
+    await db.exec(notificationMailCapacitySql + notificationMailReviewSql());
+    const age = (id, days) => db.query(`update mintea_mail.handoffs
+      set first_at=first_at-$2*interval '24 hours', last_at=last_at-$2*interval '24 hours',
+          provider_sent_at=provider_sent_at-$2*interval '24 hours',
+          withdrawal_extended_at=withdrawal_extended_at-$2*interval '24 hours',
+          provider_outcome_at=provider_outcome_at-$2*interval '24 hours'
+      where delivery_id=$1`, [id, days]);
+    const inspect = async id => (await rows(db, `select feedback_reference as tag, provider_id, provider_outcome,
+      provider_sent_at, withdrawal_extended_at, mintea_mail.optional_withdrawal_until(h) as deadline,
+      token_digest is not null as usable from mintea_mail.handoffs h where delivery_id=$1`, [id]))[0];
+    const prune = () => worker(db, () => db.query('select public.prune_notification_email_history()'));
+    const issue = async () => {
+      const previous = (await choices(db)).find(row => row.topic === 'family-membership');
+      await consent(db, { expected: previous?.revision ?? null });
+      const id = await queue(db);
+      const token = digest();
+      assert.equal(await admit(db, id, token), 'ready');
+      return { id, token, provider: randomUUID(), tag: (await inspect(id)).tag };
+    };
+    const outcome = async ({ provider, tag }, type, at, email = 'owner@example.test') =>
+      worker(db, () => rows(db, 'select public.record_notification_email_outcome($1,$2,$3,$4,$5)', [provider, email, type, at, tag]));
+    const first = await issue();
+    await age(first.id, 46);
+    await prune();
+    const time = days => new Date(Date.now() - days * 86400_000);
+    const sent = time(8), delivered = time(6);
+    const initial = await inspect(first.id);
+    for (const request of [
+      [first, 'sent', sent, 'other@example.test'],
+      [{ ...first, tag: digest() }, 'delivered', delivered],
+      [{ ...first, tag: null }, 'sent', sent],
+      [first, 'sent', time(49)],
+      [first, 'sent', time(-1)],
+    ]) {
+      await outcome(...request);
+      assert.deepEqual(await inspect(first.id), initial);
+    }
+    await outcome(first, 'sent', sent);
+    const reported = await inspect(first.id);
+    assert.equal(reported.provider_id, first.provider);
+    assert.equal(reported.provider_outcome, null, 'provider reported send is separate from inbox delivery');
+    assert.equal(reported.provider_sent_at.valueOf(), sent.valueOf());
+    await outcome({ ...first, provider: randomUUID() }, 'delivered', delivered);
+    assert.deepEqual(await inspect(first.id), reported);
+    await outcome(first, 'delivered', delivered);
+    const received = await inspect(first.id);
+    assert.equal(received.provider_outcome, 'delivered');
+    assert.equal(received.deadline.valueOf(), delivered.valueOf() + 75 * 86400_000);
+    await outcome(first, 'failed', time(4));
+    await outcome(first, 'sent', sent);
+    await outcome(first, 'delivered', delivered);
+    await outcome(first, 'delayed', time(7));
+    const corrected = await inspect(first.id);
+    assert.equal(corrected.provider_outcome, 'failed');
+    assert.equal(corrected.deadline.valueOf(), received.deadline.valueOf());
+    await age(first.id, 54);
+    await prune();
+    assert.equal(await withdraw(db, first.token), true);
+    const consumed = await inspect(first.id);
+    assert.ok(!consumed || (!consumed.usable && !consumed.provider_sent_at && !consumed.withdrawal_extended_at));
+    const next = await issue();
+    await age(next.id, 46);
+    await prune();
+    const complaint = target => worker(db, () => db.query(`select public.record_tagged_notification_email_feedback(
+      $1, 'owner@example.test','complaint',$2)`, [target.provider, target.tag]));
+    await complaint({ ...next, tag: digest() });
+    assert.deepEqual(await rows(db, 'select reason from public.notification_email_suppressions'), []);
+    await complaint(next);
+    await complaint(next);
+    assert.deepEqual(await rows(db, 'select reason from public.notification_email_suppressions'), [{ reason: 'complaint' }]);
+    assert.equal(await withdraw(db, first.token), false);
+    assert.equal((await choices(db)).find(row => row.topic === 'family-membership').enabled, true);
+    assert.equal(await withdraw(db, next.token), true);
+  }));
+
+test('an expired but unpruned link cannot gain time from later send or delivery reports', () =>
+  scenario(async db => {
+    await signedIn(db);
+    await db.exec(notificationMailCapacitySql + notificationMailReviewSql());
+    await consent(db);
+    const id = await queue(db);
+    const token = digest();
+    const provider = randomUUID();
+    assert.equal(await admit(db, id, token), 'ready');
+    const [{ tag }] = await rows(db, `update mintea_mail.handoffs set first_at=now()-interval '76 days',
+      last_at=now()-interval '76 days', provider_id=$2 where delivery_id=$1 returning feedback_reference as tag`, [id, provider]);
+    for (const event of ['sent','delivered','delayed']) {
+      await worker(db, () => db.query(`select public.record_notification_email_outcome(
+        $1,'owner@example.test',$2,now(),$3)`, [provider,event,tag]));
+      assert.equal(await withdraw(db, token), false);
+    }
+    assert.equal((await choices(db))[0].enabled, true);
+    await worker(db, () => db.query('select public.prune_notification_email_history()'));
+    assert.deepEqual(await rows(db, `select token_digest,provider_sent_at,withdrawal_extended_at
+      from mintea_mail.handoffs where delivery_id=$1`, [id]),
+    [{ token_digest: null, provider_sent_at: null, withdrawal_extended_at: null }]);
   }));

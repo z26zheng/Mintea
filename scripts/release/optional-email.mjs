@@ -88,6 +88,9 @@ export const optionalEmailSchemaSql = `
         and c.confrelid = to_regclass('auth.users') and c.contype = 'f' and c.convalidated and not c.condeferrable
         and c.confdeltype = 'c' and c.confupdtype = 'a' and c.confmatchtype = 's'
         and c.conkey = array[source.attnum] and c.confkey = array[target.attnum]
+        and exists (select from pg_catalog.pg_trigger g where g.tgconstraint = c.oid
+          and g.tgrelid = c.confrelid and g.tgisinternal and g.tgtype = 9 and g.tgenabled in ('O','A'))
+        and not exists (select from pg_catalog.pg_trigger g where g.tgconstraint = c.oid and g.tgenabled not in ('O','A'))
     ))
     and not exists (select 1 from (values
         ('optional_consent_recipient',2,'recipient_id','topic','(ended_at IS NULL)'),
@@ -127,3 +130,19 @@ export const optionalEmailHeldSql = `not exists (
   -- A future-dated approval could open after deployment without another review.
   where review.approved_until > statement_timestamp()
 )`;
+
+export const recipientRelease = '20261229000500';
+export const recipientMigration = recipientRelease + '_recheck_optional_email_recipient.sql';
+export const recipientApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${recipientRelease}')`;
+export const recipientSchemaSql = `not exists (select from (values
+    ('provider_sent_at','mail_sent_time'), ('withdrawal_extended_at','mail_withdrawal_extension')
+  ) expected(name,rule) where not exists (
+    select from pg_catalog.pg_attribute a join pg_catalog.pg_constraint c on c.conrelid = a.attrelid
+      where a.attrelid = to_regclass('mintea_mail.handoffs') and a.attname = expected.name
+        and a.attnum > 0 and not a.attisdropped and a.atttypid = 'timestamptz'::regtype and a.atttypmod = -1
+        and not a.attnotnull and not a.atthasdef and a.attgenerated = '' and a.attidentity = ''
+        and c.contype = 'c' and c.convalidated and c.conname = expected.rule
+        and pg_get_constraintdef(c.oid) = format(
+          'CHECK (((%I IS NULL) OR ((token_digest IS NOT NULL) AND (provider_id IS NOT NULL) AND isfinite(%I))))',
+          expected.name, expected.name)
+  ))`;

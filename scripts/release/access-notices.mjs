@@ -1,4 +1,6 @@
 // Inspect the private queue and scheduler boundary without reading a single notice.
+import { recipientApplied, recipientMigration } from './optional-email.mjs';
+
 const release = '20261228067000';
 const migration = release + '_confirm_family_access_changes.sql';
 const applied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${release}')`;
@@ -38,7 +40,9 @@ export function accessNoticeGuard(migrationDigest) {
         : name === 'prune_notification_email_history' || name === 'access_notice_page'
           ? `case when ${capacityApplied} then '${migrationDigest(capacityMigration, name, schema)}' else ${original} end`
           : original;
-    const digest = name === 'queue_family_member_joined_notification'
+    const digest = name === 'record_tagged_notification_email_feedback'
+      ? `case when ${recipientApplied} then '${migrationDigest(recipientMigration, name, schema)}' else ${previous} end`
+      : name === 'queue_family_member_joined_notification'
       ? `case when ${choiceApplied} then '${migrationDigest(choiceMigration, name, schema)}' else ${previous} end`
       : previous;
     return `('${schema}.${name}(${args})','${names}','${result}'::regtype,${worker},${name !== 'queue_access'},${digest})`;

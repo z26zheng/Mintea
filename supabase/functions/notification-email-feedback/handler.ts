@@ -14,8 +14,9 @@ const EVENT_TIME = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d{1,6})?(?:Z|\+0
 const LOCAL_PART = /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/i;
 const DOMAIN_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
 
-type DeliveryOutcome = 'delivered' | 'delayed' | 'failed' | 'suppressed';
+type DeliveryOutcome = 'sent' | 'delivered' | 'delayed' | 'failed' | 'suppressed';
 const deliveryOutcomes = new Map<string, DeliveryOutcome>([
+  ['email.sent', 'sent'],
   ['email.delivered', 'delivered'],
   ['email.delivery_delayed', 'delayed'],
   ['email.failed', 'failed'],

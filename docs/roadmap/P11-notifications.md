@@ -4,7 +4,7 @@
 
 **Release status.** Alerts includes a private inbox, per-reader delivery
 preferences, bill reminders and free account thresholds. The candidate uses
-backend contract `20261228090000`. Keep both product email senders and their
+backend contract `20261229000500`. Keep both product email senders and their
 schedules off in production pending the separate delivery checks below.
 New optional email requires [reviewed consent and a signed-out opt-out](../OPTIONAL_EMAIL_WITHDRAWAL.md).
 No current or scheduled sender approval is permitted at launch. Keep
@@ -207,6 +207,11 @@ admission reserves a slot. After admission, a mismatch with the original
 address holds the job. Reconcile ambiguous sends in both queues before
 deploying new email links or changing the sender, origin, template or secret.
 
+A slow optional source gets at most four seconds in a shared read window
+for the inbox. During a same-session retry of a partial result, keep
+verified Family access notices visible. Recheck after a session change,
+return to the app or household switch before showing the inbox again.
+
 The optional alert headers use [RFC 8058](https://www.rfc-editor.org/rfc/rfc8058).
 A POST to `/functions/v1/notification-email-feedback/unsubscribe` needs the
 original opaque query token and one-click marker. Exclude query strings
@@ -214,8 +219,11 @@ from gateway and proxy logs. New links must work for at least 60 full days
 after sending while the receiving address is still the sign-in address.
 The [withdrawal migration](../../supabase/migrations/20261228090000_control_optional_email_withdrawal.sql)
 keeps unused credentials for 75 continuous days from the latest authorized
-attempt or a later signed delivery or delay. Review provider delays before
-opening delivery. A stop covers all continuous choices in that message.
+attempt or a later signed send, delivery or delay. The [recipient check](../OPTIONAL_EMAIL_WITHDRAWAL.md#timing-and-cleanup)
+keeps this window when the API reply is lost. Address changes turn off
+the four optional topics and require new choices for that inbox. A restored
+address does not restore the earlier authorization. Check the provider's
+actual sending delay and signed events before opening delivery. A stop covers all continuous choices in that message.
 Replays preserve later choices. Check the saved state after cleanup on days
 44, 45, 46, 59, 60 and 61. A successful HTTP response alone proves nothing
 about a particular choice. Previously pruned links need support or Preferences.
@@ -821,9 +829,9 @@ needs somewhere to appear.
 
 ## Resend feedback setup
 
-On contract `20261228090000`, use `notification-email-feedback` in the same
+On contract `20261229000500`, use `notification-email-feedback` in the same
 project as the product dispatcher. In staging, subscribe the webhook at
-`/functions/v1/notification-email-feedback` to `email.delivered`,
+`/functions/v1/notification-email-feedback` to `email.sent`, `email.delivered`,
 `email.delivery_delayed`, `email.failed`, `email.suppressed`, `email.bounced`
 and `email.complained`. Set `RESEND_NOTIFICATION_WEBHOOK_SECRET` in the
 Edge environment. Keep feedback and unsubscribe reachable during a sending
@@ -835,7 +843,7 @@ Use controlled recipients for both product email channels. Verify a single
 reference and the lifecycle event’s signed `created_at` in UTC. Verify
 permanent bounces through `data.bounce.type`. A valid exact tag and original
 address can recover a missing acceptance response for 45 days after the last
-handoff. Untagged callbacks need an already matched provider ID and address.
+handoff and throughout a longer, active optional withdrawal window. Untagged callbacks need an already matched provider ID and address.
 Keep the channel off until controlled provider events confirm that the tag
 survives a lost acceptance response.
 Pre-upgrade bounce or complaint receipts without a binding need the current
@@ -844,7 +852,10 @@ bounces cannot suppress an address. [Resend tags](https://resend.com/docs/dashbo
 
 [Delivery outcomes](../../supabase/migrations/20261228080000_track_notification_delivery_outcomes.sql)
 keep the latest effective outcome and event time on the private handoff.
-Provider acceptance and reported delivery are distinct. A delay cannot
+The provider's `email.sent` report has a separate timestamp while an
+optional link is active. It records a send request and cannot prove inbox
+delivery. The queue timestamp and the receipt's acceptance time cannot
+establish actual sending time. A delay cannot
 erase a later-stage outcome. Newer terminal evidence can correct an earlier
 result, and a timestamp tie favors failure, then suppression, then delivery.
 Permanent bounces and complaints are the only webhook events that add a

@@ -20,7 +20,8 @@ async function registerAppliedMigrations(db, before) {
 
 const movedHandoff = 'mintea_mail.begin_notification_email_handoff(uuid,uuid,uuid,integer,integer,text,text,text)';
 const newHandoff = 'public.begin_notification_email_handoff(uuid,uuid,uuid,integer,integer,text,text,text,uuid)';
-const authorization = 'public.consent_optional_notification_email(uuid,uuid,text,uuid,text,uuid)';
+const authorization = 'public.consent_optional_notification_email(uuid,uuid,text,uuid,text,uuid,text)';
+const recipientRelease = '20261229000500';
 
 test('the notification release probe follows the supported upgrade and rejects optional mail schema or function drift', () =>
   scenario(async (db, install) => {
@@ -33,11 +34,21 @@ test('the notification release probe follows the supported upgrade and rejects o
       if (version === '20261228084000') {
         assert.equal(await guarded(db), true, 'the 08-series worker still uses its public eight-argument signature');
       }
+      if (version === recipientRelease) assert.equal(await guarded(db), true, 'address and send evidence match');
       if (version === optionalEmailRelease) assert.equal(await guarded(db), true, 'the new worker and private legacy handoff both match');
     });
 
     for (const [reason, drift] of [
       ['migration marker', `delete from supabase_migrations.schema_migrations where version = '${optionalEmailRelease}'`],
+      ['recipient marker', `delete from supabase_migrations.schema_migrations where version = '${recipientRelease}'`],
+      ['send event default', 'alter table mintea_mail.handoffs alter column provider_sent_at set default now()'],
+      ['extension constraint', 'alter table mintea_mail.handoffs drop constraint mail_withdrawal_extension'],
+      ['legacy opt-in', `create function public.consent_optional_notification_email(uuid,uuid,text,uuid,text,uuid)
+        returns void language plpgsql as $$ begin return; end; $$`],
+      ['private timing helper', 'grant execute on function mintea_mail.pending_acceptance_current(mintea_mail.handoffs,timestamptz) to authenticated'],
+      ['disabled consent cascade', 'alter table auth.users disable trigger all'],
+      ['disabled receipt checks', 'alter table mintea_mail.handoffs disable trigger all'],
+      ['disabled consent checks', 'alter table mintea_mail.optional_consent disable trigger all'],
       ['receipt persistence', 'alter table mintea_mail.handoffs set unlogged'],
       ['receipt role access', 'grant select (token_digest) on mintea_mail.handoffs to authenticated'],
       ['receipt token shape', 'alter table mintea_mail.handoffs drop constraint mail_consent'],

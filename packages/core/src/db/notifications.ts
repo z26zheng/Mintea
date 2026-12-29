@@ -149,8 +149,14 @@ type OptionalEmailConsentOffer = { review_id: string; legal_name: string; reply_
   disclosure: typeof OPTIONAL_EMAIL_DISCLOSURE };
 
 export async function fetchOptionalEmailConsentOffer(client: MinteaClient, signal?: RequestSignal): Promise<OptionalEmailConsentOffer | null> {
-  const request = client.rpc('read_optional_email_consent_offer', {});
-  const { data, error } = await (signal ? request.abortSignal(signal) : request);
+  // Opt-out and in-app settings must not wait indefinitely for an optional
+  // sender disclosure. An unavailable offer can only disable new opt-ins.
+  const optional = optionalAlertReads(signal);
+  const result = await optional.read(async requestSignal =>
+    await client.rpc('read_optional_email_consent_offer', {}).abortSignal(requestSignal)
+  ).finally(() => optional.close());
+  if (!result) return null;
+  const { data, error } = result;
   // Older backends and inactive or unavailable offers still allow opt-out.
   if (error || !data || typeof data !== 'object' || Array.isArray(data) || data.disclosure !== OPTIONAL_EMAIL_DISCLOSURE ||
       typeof data.review_id !== 'string' || typeof data.legal_name !== 'string' || typeof data.reply_to !== 'string' ||
@@ -220,6 +226,7 @@ type AlertEmailPreferenceUpdate = {
   enabled: boolean;
   expected: AlertPreference['email_choice_version'];
   reviewId?: string;
+  expectedEmail?: string;
 };
 
 async function changeAlertEmailPreference(
@@ -234,15 +241,15 @@ async function changeAlertEmailPreference(
 
 export async function setAlertEmailPreference(
   client: MinteaClient,
-  { userId, householdId, kind, enabled, expected, reviewId }: AlertEmailPreferenceUpdate,
+  { userId, householdId, kind, enabled, expected, reviewId, expectedEmail }: AlertEmailPreferenceUpdate,
   signal?: RequestSignal,
 ): Promise<void> {
   if (!isOptionalAlertEmailKind(kind)) throw new Error('This alert does not have an optional email setting.');
   if (enabled) {
-    if (!reviewId) throw new Error('Turning on optional alert emails is temporarily unavailable.');
+    if (!reviewId || !expectedEmail) throw new Error('Turning on optional alert emails is temporarily unavailable.');
     const request = client.rpc('consent_optional_notification_email', {
       p_user_id: userId, p_household_id: householdId, p_kind: kind, p_expected: expected,
-      p_disclosure: OPTIONAL_EMAIL_DISCLOSURE, p_review_id: reviewId,
+      p_disclosure: OPTIONAL_EMAIL_DISCLOSURE, p_review_id: reviewId, p_expected_email: expectedEmail,
     });
     const { error } = await (signal ? request.abortSignal(signal) : request);
     if (error) throw new Error('Could not save the alert email preference.');

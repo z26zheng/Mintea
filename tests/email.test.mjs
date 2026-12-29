@@ -22,7 +22,7 @@ import { authEmailTemplatePatch } from '../scripts/sync-auth-email-templates.mjs
 
 test('deployed notices require the same exact public sender and reply address, independently of delivery flags', () => {
   const approved = { from: 'Mintea <support@mintea-ai.app>', replyTo: 'support@mintea-ai.app' };
-  const published = '20261228090000@' + 'a'.repeat(40);
+  const published = '20261229000500@' + 'a'.repeat(40);
   assert.equal(approvedDeliverySender(approved, published), true);
   for (const changed of [
     { from: 'Other <support@mintea-ai.app>' }, { from: 'Mintea <fixture@mintea-ai.app>' },

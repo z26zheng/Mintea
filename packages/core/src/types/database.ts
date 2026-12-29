@@ -1675,7 +1675,7 @@ export type Database = {
       };
       consent_optional_notification_email: {
         Args: { p_user_id: string; p_household_id: string; p_kind: string; p_expected: string | null;
-          p_disclosure: string; p_review_id: string };
+          p_disclosure: string; p_review_id: string; p_expected_email: string };
         Returns: undefined;
       };
       set_alert_quiet_hours: {
