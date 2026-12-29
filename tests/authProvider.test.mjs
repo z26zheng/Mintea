@@ -6159,6 +6159,80 @@ test('a committed iOS provider return retains its MFA invitation when the auth r
   assert.equal(signedIn.session.user.id, 'apple-reader');
 });
 
+test('held native upgrades ignore a pending provider return and can recover the existing account', async (t) => {
+  for (const [configuration, provider] of [[android, 'google'], [ios, 'google'], [ios, 'apple']]) {
+    await t.test(`${configuration.platform} ${provider}`, async () => {
+      const oldBuild = authProvider('/', null, null, configuration);
+      oldBuild.render();
+      await tick();
+      const opening = oldBuild.render().signInWithProvider(provider);
+      let installedStorage;
+      let providerReturn;
+      try {
+        await tick();
+        const [{ options }] = oldBuild.authorizations;
+        const pending = `${oldBuild.key}-native-oauth`;
+        const attempt = JSON.parse(oldBuild.items.get(pending));
+        assert.equal(attempt.provider, provider);
+        assert.ok(attempt.expiresAt > Date.now());
+        assert.equal(oldBuild.items.get(`${oldBuild.key}-code-verifier`), 'fixture-verifier');
+        providerReturn = `${options.redirectTo}&code=fixture-provider-return`;
+        assert.deepEqual(native.readNativeOAuthReturn(providerReturn), { attempt: attempt.id, code: 'fixture-provider-return' });
+        // The upgraded process opens the storage left while the old browser
+        // attempt was still active. Cancel the discarded fixture afterward.
+        installedStorage = new Map(oldBuild.items);
+      } finally {
+        oldBuild.browserOpen.resolve({ type: 'cancel' });
+        await opening;
+      }
+
+      const existing = knownSession('returning-reader');
+      const retainedProvider = authProvider('/', null, existing, {
+        ...configuration, initialUrl: providerReturn, stored: installedStorage,
+      });
+      retainedProvider.render();
+      await tick();
+      assert.deepEqual(retainedProvider.storedCodeExchanges, [['fixture-provider-return', 'fixture-verifier']]);
+      assert.equal(retainedProvider.render().session?.user.id, existing.user.id);
+
+      const recoveryVerifier = 'fixture-recovery-verifier/recovery';
+      const held = authProvider('/', null, existing, {
+        platform: configuration.platform, flags: { androidGoogle: false, iosGoogleAndApple: false },
+        familyScope: launchFamily, initialUrl: providerReturn, stored: installedStorage, resetVerifier: recoveryVerifier,
+      });
+      held.render();
+      await tick();
+      const signedOut = held.render();
+      assert.equal(signedOut.isLoading, false);
+      assert.equal(signedOut.session, null);
+      assert.equal(signedOut.isRecoveringPassword, false);
+      assert.deepEqual(signedOut.providers, []);
+      assert.deepEqual(held.authorizations, []);
+      assert.deepEqual(held.storedCodeExchanges, []);
+      assert.equal(held.items.has(held.key), false);
+
+      await signedOut.requestPasswordReset(existing.user.email);
+      assert.equal(held.calls.length, 1);
+      const [[address, redirect]] = held.calls;
+      assert.equal(address, existing.user.email);
+      const recoveryReturn = new URL(redirect);
+      assert.equal(recoveryReturn.protocol, 'mintea:');
+      assert.equal(recoveryReturn.hostname, 'reset-password');
+      assert.equal(recoveryReturn.searchParams.get('flow'), 'recovery');
+      assert.match(recoveryReturn.searchParams.get('attempt'), /^mail\./);
+      assert.equal(held.items.has(`${held.key}-native-oauth`), false);
+
+      recoveryReturn.searchParams.set('code', 'fixture-recovery-return');
+      held.link(recoveryReturn.href);
+      await tick();
+      assert.deepEqual(held.storedCodeExchanges, [['fixture-recovery-return', recoveryVerifier]]);
+      const recovered = held.render();
+      assert.equal(recovered.session?.user.id, existing.user.id);
+      assert.equal(recovered.isRecoveringPassword, true);
+    });
+  }
+});
+
 test('Google sign-in completes as soon as the matching Android URL arrives after dismissal', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const view = authProvider('/', null, knownSession('google-reader'), android);
