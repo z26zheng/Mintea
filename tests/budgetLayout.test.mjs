@@ -312,7 +312,7 @@ test('Plan puts one New goal next to the active savings heading, ahead of first-
   view.render(props);
   assert.equal(view.getDialog().title, 'New synced goal');
   view.buttons.get('Cancel').onPress();
-  const local = { ...props, synced: false, storageLabel: 'Saved on this device' };
+  const local = { ...props, synced: false, remembered: true };
   assert.match(view.render(local), /Local savings goals<\/h2>New goal<h3>No local goals yet/);
   view.buttons.get('New goal').onPress();
   view.render(local);
@@ -334,6 +334,46 @@ test('Plan puts one New goal next to the active savings heading, ahead of first-
   view.unmount();
   populated.unmount();
   client.clear();
+});
+
+test('goal creation discloses the current session limit before saving on web and phones', async () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  const cases = [
+    { platform: 'web', storage: {}, subtitle: 'This session only', label: 'Save for this session' },
+    { platform: 'ios', storage: {}, subtitle: 'This session only', label: 'Save for this session' },
+    { platform: 'android', storage: {}, subtitle: 'This session only', label: 'Save for this session' },
+    { platform: 'ios', storage: { remembered: true }, subtitle: 'Saved on this device', label: 'Save goal' },
+    { platform: 'android', storage: { synced: true }, subtitle: 'Private sync', label: 'Save synced goal' },
+  ];
+  for (const { platform, storage, subtitle, label } of cases) {
+    const client = new QueryClient();
+    const view = privateSavingsView(client, { platform, width: 320, fontScale: 1.7 });
+    const saves = [];
+    const props = { ...privateSavingsProps, synced: false, ...storage, goals: [], onSave: async (goal) => saves.push(goal) };
+    view.render(props);
+    view.buttons.get('New goal').onPress();
+    const editor = view.render(props);
+    assert.equal(view.getDialog().subtitle, `${subtitle} · USD`);
+    const save = view.buttons.get(label);
+    assert.ok(save, platform);
+    if (label === 'Save for this session') {
+      assert.match(editor, /clears when you sign out, switch accounts|Signing out or switching accounts clears/);
+      if (platform === 'web') assert.ok(editor.includes(`id="${save.describedBy}">This goal clears when you sign out`));
+      else assert.equal(save.accessibilityHint, 'Signing out or switching accounts clears this goal.');
+    } else {
+      assert.doesNotMatch(editor, /Save for this session|clears this goal|This goal clears/);
+      assert.equal(save.describedBy, undefined);
+      assert.equal(save.accessibilityHint, undefined);
+    }
+    assert.deepEqual(saves, []);
+    view.fields.get('Goal name').onChangeText('Travel fund');
+    view.fields.get('Target amount').onChange('150.00');
+    view.render(props);
+    await view.buttons.get(label).onPress();
+    assert.deepEqual(saves.map(({ name, targetCents }) => [name, targetCents]), [['Travel fund', 15000]]);
+    view.unmount();
+    client.clear();
+  }
 });
 
 test('an unconfirmed synced goal keeps the draft and offers a status check before retrying', async () => {

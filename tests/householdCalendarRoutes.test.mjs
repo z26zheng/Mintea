@@ -410,7 +410,7 @@ test('Plan keeps the offline Local workspace separate from unverified Synced and
   assert.deepEqual(view.paramChanges.at(-1), { goalLocation: 'local' });
   assert.equal(view.limitControls.get('local goals').active, true);
   assert.deepEqual(view.limitControls.get('local goals').goals, [localGoal]);
-  assert.equal(view.limitControls.get('local goals').storageLabel, 'Saved on this device');
+  assert.equal(view.limitControls.get('local goals').remembered, true);
   assert.equal(view.limitControls.get('synced goals').active, false);
 
   view.setParams({ section: 'goals', goalLocation: 'family' });
