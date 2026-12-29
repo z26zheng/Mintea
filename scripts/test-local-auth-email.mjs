@@ -509,6 +509,30 @@ async function runProviderReturn(fixture, edge, requestLocal, follow, setStage) 
   await signIn();
   check(!mail.history.length);
 
+  if (fixture.providerClient) {
+    // Use the real client for the password change and the next sign-in.
+    // The SMTP parser already checked the protected link and its target.
+    const returned = await fixture.providerClient({
+      address: providerAddress, requestLocal, localOrigin: origin,
+      user: original.user, household: original.household,
+      readLedger: (url, headers) => {
+        check(['/rest/v1/profiles', '/rest/v1/household_members', '/rest/v1/households', '/rest/v1/accounts'].includes(url.pathname));
+        return edge.transport(edge.origin + url.pathname + url.search, { headers });
+      },
+      followRecovery: async () => {
+        check(mail.queue.length === 1 && mail.queue[0].to === providerAddress);
+        const landing = await follow(mail.queue.shift().link);
+        check(landing.pathname === '/reset-password' && landing.searchParams.get('code') && !landing.hash);
+        return landing;
+      },
+    });
+    await sameReader(returned);
+    await signIn();
+    const after = await fixture.providerHousehold();
+    check(after.user === original.user && after.household === original.household && after.hasPassword === true);
+    return;
+  }
+
   setStage('provider-only account recovery via signed-out PKCE');
   const recovery = emailAttempt(origin, true);
   const request = await post('recover' + recovery.redirect, { email: providerAddress, ...recovery.challenge });
@@ -536,12 +560,12 @@ async function runProviderReturn(fixture, edge, requestLocal, follow, setStage) 
   check(after.user === original.user && after.household === original.household && after.hasPassword === true);
 }
 
-async function rehearse(mode, executable, stop, withLedgerFixture, setStage) {
+async function rehearse(mode, executable, stop, withLedgerFixture, setStage, providerClient) {
   setStage('fixture setup');
   const signupHeld = mode === 'HELD_RETURN' || mode === 'HELD_PROVIDER';
   // Both native clients wait out the real one-minute recovery interval.
   const signal = AbortSignal.any([stop, AbortSignal.timeout(mode === 'NATIVE' ? 270_000 : 150_000)]);
-  const fixture = { mode, templates: await authEmailTemplatePatch(canonicalMinteaOrigin),
+  const fixture = { mode, providerClient, templates: await authEmailTemplatePatch(canonicalMinteaOrigin),
     help: canonicalMinteaOrigin + '/help', capturePath: '/capture/' + randomUUID() };
   const gateway = authGateway(fixture, signal);
   const mail = captureMail(fixture);
@@ -605,6 +629,13 @@ async function rehearse(mode, executable, stop, withLedgerFixture, setStage) {
     gateway.close();
     mail.close();
   }
+}
+
+export async function rehearseProviderClient(signal, providerClient) {
+  check(typeof providerClient === 'function' && process.env.MINTEA_LOCAL_AUTH_EMAIL_QA === '1');
+  const { withLedgerFixture } = await import('./local-ledger-fixture.mjs');
+  return rehearse('HELD_PROVIDER', resolve(process.env.MINTEA_LOCAL_AUTH_GOTRUE), signal,
+    withLedgerFixture, () => {}, providerClient);
 }
 
 async function main() {

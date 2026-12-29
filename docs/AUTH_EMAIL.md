@@ -120,6 +120,19 @@ password setup. Only the requested link and the password-change notice
 were sent. The simulation cannot prove Google account eligibility, Apple
 private relay forwarding, delivery to a real mailbox or signed-app returns.
 
+The [browser rehearsal](PUBLIC_PRIVACY_RELEASE_CHECKS.md#run-against-a-local-export)
+also runs the compiled email-only client in Chromium and WebKit on each
+simulated site. A local GitLab identity stands in for a provider-only
+user. The test chooses **Previously used Google?** and requests a link.
+The captured message must pass the protected-link parser. The exported
+confirmation page uses a dummy action, intercepted before any outside
+request. After the reader confirms, local Auth redeems the captured link.
+The app completes the exchange, sets a password and opens Overview.
+A new browser session signs in with that password. Both sessions read the
+original profile, membership and household through local PostgREST. The
+original provider login must still work. This checks the candidate flow
+without contacting Google or sending an external message.
+
 A two-second lifetime on an isolated instance confirmed that an
 expired signup link could not create a session. Accepting an invitation
 led to instructions for a fresh password reset. Reusing the invitation

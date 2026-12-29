@@ -61,6 +61,20 @@ and 320-pixel widths. It never submits an address. Set
 `MINTEA_EMAIL_WEBKIT` for a non-default executable. Verify actual inbox
 and returning-account outcomes separately.
 
+To follow the complete sign-in path with a fictional provider-only user,
+reuse this export and the [local Auth tools](AUTH_EMAIL.md#local-rehearsal).
+Use the same local PostgreSQL and PostgREST settings as the mail rehearsal.
+The test runs in fresh databases on both simulated sites. It verifies that
+the browser can read the same owner, profile and household after recovery
+and again in a fresh browser session. Unrelated cards and services stay
+offline. Use a real, approved test account separately for hosted proof.
+
+```sh
+MINTEA_PRIVACY_WEB_DIST="$PWD/apps/mintea/dist" MINTEA_LOCAL_AUTH_EMAIL_QA=1 \
+  MINTEA_LOCAL_AUTH_GOTRUE="$LOCAL_GOTRUE_EXE" MINTEA_EMAIL_WEBKIT_QA=1 \
+  node --experimental-strip-types --test --test-concurrency=1 tests/providerRecoveryBrowser.test.mjs
+```
+
 For signed-in deletion review, reuse the export and configure the
 [local PostgreSQL and PostgREST binaries](../CONTRIBUTING.md#optional-local-ledger-integration-check).
 The check prepares a pending request for a fictional Family member in a
