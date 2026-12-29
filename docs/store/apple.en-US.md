@@ -67,7 +67,9 @@ Explore a fictional household without signing in. Sign in with an existing Minte
 ```text
 From the welcome screen, tap Explore a sample household. The sample uses fictional data, opens without sign-in, and resets when you leave. Under Try a change, reviewers can categorize a purchase, adjust a budget limit, or mark a bill paid. Choose Try a savings contribution to compare how different monthly amounts change the projected goal date.
 
-New account registration is paused. For the signed-in experience, use the dedicated email and password in the secure App Review fields. Open Settings > Tools > Import transactions, choose the fictional CSV supplied for review, and select the synthetic checking account. Tap Preview import, review the rows, and confirm the import. Open that account from Accounts to record a separate purchase using Record activity. Review Budget and create a goal under Plan, which opens from More on a phone or the sidebar on a tablet.
+New account registration is paused. Sign in with the dedicated email and password in the secure App Review fields. Open Settings > Tools > Import transactions. Choose the supplied fictional CSV and select the review checking account. Check “This file contains transactions for one account” and select “Deposits positive” before tapping Preview import. The two purchases total $23.00. Tap Import 2 transactions. If the rows already match, check the existing purchases in Activity.
+
+Open the checking account from Accounts to record a separate purchase using Record activity. Review Budget and create a goal under Plan, which opens from More on a phone or the sidebar on a tablet.
 
 Open Credit center from More on a phone or the sidebar on a tablet. Add fictional scores, switch histories by bureau and model beside the chart, and edit an entry. Under Free U.S. reports, choose a bureau and save a past review date. Signed-out Help also links to AnnualCreditReport.com, where consumers request and receive reports directly. The credit journal stores scores and dates entered by the user. Bills includes self-service guides for working directly with providers.
 
