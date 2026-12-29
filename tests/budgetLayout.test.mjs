@@ -457,11 +457,12 @@ test('stopping a checked removal keeps the open goal draft and dismisses removal
   view.fields.get('Goal name').onChangeText('Keep this draft');
   view.buttons.get('Remove goal').onPress();
   const review = view.render(props);
-  assert.match(review, /Remove Emergency savings\?.*permanently removes the goal, its contribution history, and its transfer receipts.*bank accounts, transactions, and balances stay the same/);
+  assert.match(review, /Remove Emergency savings\?.*removes this synced goal, its contribution history and its transfer receipts from your account.*schedule for this goal will end.*bank accounts, transactions, and balances stay the same/);
+  assert.doesNotMatch(review, /from all your devices/);
   const removal = view.buttons.get('Permanently remove goal');
   assert.equal(removal.disabled, false);
   assert.ok(removal.describedBy);
-  assert.ok(review.includes(`<span id="${removal.describedBy}">This permanently removes the goal, its contribution history, and its transfer receipts`));
+  assert.ok(review.includes(`<span id="${removal.describedBy}">Mintea removes this synced goal, its contribution history and its transfer receipts`));
   assert.equal(removal.accessibilityHint, undefined);
   view.buttons.get('Keep goal').onPress();
   view.render(props);
@@ -500,7 +501,8 @@ test('native permanent goal removal announces the loss of contribution history a
     view.render(privateSavingsProps);
     const confirmation = view.buttons.get('Permanently remove goal');
     assert.equal(confirmation.describedBy, undefined);
-    assert.match(confirmation.accessibilityHint, /permanently removes the goal, its contribution history, and its transfer receipts/);
+    assert.match(confirmation.accessibilityHint, /removes this synced goal, its contribution history and its transfer receipts from your account.*saved archives can remain/);
+    assert.doesNotMatch(confirmation.accessibilityHint, /from all your devices/);
     view.unmount();
     client.clear();
   }

@@ -21,6 +21,8 @@ const resources = {
       ['How does Mintea use Plaid and bank data?', 'Enter any bank username, password or verification code only in the Plaid or bank sign-in flow.',
         'Mintea keeps an access token on its server to sync the connection.'],
       ['How do I correct data, withdraw permission or make a privacy request?', 'You can ask about a Family invitation even if you never joined Mintea.'],
+      ['How long does Mintea keep my records?', 'The 30-day window for eligible manual accounts only limits how long you can restore them.',
+        'The fingerprint also covers rows you skipped after preview.'],
     ],
     contact: 'Privacy contact',
   },
@@ -36,6 +38,7 @@ const resources = {
     sections: [
       ['How do I get back into my account?', 'If you use a Mintea password, choose Forgot your password?',
         'If you used Hide My Email, look for Mintea under Sign in with Apple'],
+      ['Where did my manual account go?', 'After 30 days the account leaves Recently removed.'],
       ['How do I bring in a statement?', 'Preview sends the selected account details and currency',
         'hidden, transfer or card payment flags', 'Only transactions you approve are added to Activity.',
         'Skip flagged rows when offered', 'deselect individual entries before previewing.'],
@@ -119,10 +122,11 @@ async function assertResource(page, origin, path, { javaScriptEnabled, answers =
   assert.equal(await support.getAttribute('href'), `mailto:${mailbox}`);
   await scope.getByText('Never send sign-in or reset links.', { exact: false }).waitFor({ state: 'visible' });
   if (path === '/privacy') {
-    await scope.getByText('Policy revision December 28, 2026', { exact: true }).waitFor({ state: 'visible' });
-    if (!javaScriptEnabled) assert.equal(await scope.locator('time').getAttribute('datetime'), '2026-12-28');
+    await scope.getByText('Policy revision December 29, 2026', { exact: true }).waitFor({ state: 'visible' });
+    if (!javaScriptEnabled) assert.equal(await scope.locator('time').getAttribute('datetime'), '2026-12-29');
   }
   if (path === '/delete-account') {
+    await scope.getByText('even after the 30-day restore window ends.', { exact: false }).first().waitFor({ state: 'visible' });
     await scope.getByText('If forwarding fails, you can request deletion by email without signing in.', { exact: false })
       .first().waitFor({ state: 'visible' });
     const review = scope.getByRole('link', { name: /open (?:the signed-in )?deletion review/i });
@@ -226,6 +230,13 @@ test('public privacy routes deliver distinct, accessible content in isolated Chr
         await policy.press('Enter');
         await page.waitForURL(origin + '/privacy');
         await assertResource(page, origin, '/privacy', { javaScriptEnabled });
+        await open(page, origin + '/privacy?topic=retention');
+        const retention = page.getByRole('button', { name: 'How long does Mintea keep my records?', exact: true });
+        await retention.waitFor({ state: 'visible' });
+        assert.equal(await retention.getAttribute('aria-expanded'), 'true');
+        await page.locator('#root').getByText('The fingerprint also covers rows you skipped after preview.', { exact: false })
+          .waitFor({ state: 'visible' });
+        assert.equal(registrationReads(), 1);
       });
     });
     await t.test(`${new URL(origin).host} initial signup outage keeps the public deletion route available`, async () => {

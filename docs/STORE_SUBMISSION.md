@@ -476,13 +476,13 @@ payments profile. Both contact mailboxes passed verification. Play
 Console showed **Submitted** for the organization certificate and
 **Trader** in account details. Search Console verified the domain through
 DNS. Play then confirmed **Website verified** and kept that status on reload.
-On December 28 UTC, after a reload, the only remaining account setup
-item shown was **Verify your phone numbers**. Both contact mailboxes
-showed as verified. The private contact line accepted a request for an
-SMS code. Complete that check and the public developer line check if
-still required. Reload the organization account and confirm **Create app**
-is available before preparing the listing. Use the existing application,
-declaration and payment profile.
+The release engineer later verified both the private contact phone
+and the public developer phone. Play Console offered **Create app**.
+Check for an existing Mintea app under the verified organization before
+creating a listing. Keep the existing declaration and payment profile.
+Use the approved role mailbox for public support and keep private
+verification contacts separate. The phone checks do not establish
+package ownership, signed upload, review approval or distribution.
 Keep all identity documents and verification links outside this repository.
 
 #### Verify the organization website

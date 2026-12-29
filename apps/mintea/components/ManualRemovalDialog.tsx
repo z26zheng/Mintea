@@ -81,8 +81,8 @@ export function ManualRemovalDialog({ account, accountLabel, busy, failure, onRe
       ) : review ? (
         <View className="my-1 gap-2 rounded-2xl bg-ink-50 p-3 dark:bg-ink-950">
           <Text className={detail}>{review.recovery_window_days
-            ? `For ${review.recovery_window_days} days you can review a private restoration in Accounts → Recently removed. Previously hidden items stay hidden. Sharing and transfer links stay cleared.`
-            : 'This account is ineligible for recovery in Mintea.'}</Text>
+            ? `You can restore this account privately from Accounts for up to ${review.recovery_window_days} days. Its history and import records can remain in Mintea after that deadline. Previously hidden items stay hidden. Sharing and transfer links stay cleared.`
+            : 'You can’t restore this account. Its history and import records can remain in Mintea after removal.'}</Text>
           <Count label="Posted transactions" count={review.posted_count} />
           <Count label="Pending transactions" count={review.pending_count} />
           {review.hidden_count ? <Text className={detail}>Includes {review.hidden_count.toLocaleString()} hidden.</Text> : null}

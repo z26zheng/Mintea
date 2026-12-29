@@ -673,8 +673,8 @@ export function SavingsGoals({
     : 'Signing out or switching accounts clears this goal.';
   const removalWarningId = useId();
   const removalWarning = synced
-    ? 'This permanently removes the goal, its contribution history, and its transfer receipts from all your devices. Any automated savings schedule for this goal will end. Your bank accounts, transactions, and balances stay the same.'
-    : 'This permanently removes this local goal and its tracked savings.';
+    ? 'Mintea removes this synced goal, its contribution history and its transfer receipts from your account. Any automated savings schedule for this goal will end. Your bank accounts, transactions, and balances stay the same. Copies in saved archives can remain.'
+    : 'This removes the local goal and the amount you entered on this device. Your actual savings stay the same.';
   const { width, fontScale } = useWindowDimensions();
   const spacious = Platform.OS === 'web' && goals.length === 1 && width / Math.max(1, fontScale) >= 1024;
   const fundingAccess = usePlanAccounts(synced && active && visible && goals.some(({ funding }) =>

@@ -1,5 +1,12 @@
 # Android receipt scanning
 
+**Release status.** The current [receipt hold](RECEIPT_LAUNCH_PRIVACY.md)
+pauses new attachments and recognition, including scans of saved pictures.
+Owners can still open, download or remove existing files and enter prices
+manually. First verify those actions and the absence of new scans on the
+signed build. The steps below describe the separate recognition rehearsal
+with fictional receipts in a test build.
+
 Open an eligible, unsplit posted purchase in your own account. Choose
 **Receipts** and either open a saved JPEG or PNG, or choose a picture under
 **Add a receipt**. Opening a saved file needs a connection and current access.

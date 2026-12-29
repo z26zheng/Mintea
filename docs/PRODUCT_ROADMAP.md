@@ -10,13 +10,18 @@ The weekly check-in is the test. Can I tell what changed, whether I have room in
 
 ## Market and privacy clearance
 
-**Registration stays closed in both the United States and Canada.** The
-current candidate is for verification and existing account access. Québec
-remains outside the proposed initial scope. An app-store country choice or
-a declared residence alone cannot establish that scope.
+**This candidate keeps registration closed in the United States and Canada.**
+The existing service runs an earlier release. Verify the [hosted signup
+setting and returning access](LAUNCH_SCOPE.md#2-verify-the-proposed-deployment)
+before relying on the pause. Québec remains outside the proposed initial
+scope. An app-store country choice or a declared residence alone cannot
+establish that scope.
 
 1. **Existing accounts first.** Verify signed-out support and privacy,
    recovery, withdrawal, export and deletion on both hosts and signed clients.
+   Check [what remains after removal](RIGHTS_OPERATIONS.md#distinguish-removal-from-erasure)
+   when an undo or restore window ends. Verify linked statement records,
+   deletion totals and the surviving Family's history.
    Preserve records and existing access while [new processing is paused](LAUNCH_SCOPE.md).
 2. **Review each market separately.** Record the operating entity, audience,
    applicable rules, service providers, retention decisions and complaint
@@ -41,8 +46,8 @@ release decision. Their implementation and testing can proceed in parallel.
 |---|---|---|
 | 1 | Fund and protect Free | Confirm business hosting eligibility, a funded signup limit, tested recovery and the deployment permissions. Rehearse the populated Family upgrade, withdrawal, interrupted saves and deletion with fictional records. [Release procedure](RELEASE.md#before-the-first-upgrade) |
 | 2 | Upgrade the backend | Run the authorized worker drain and write hold. Verify migration history, access controls, the release marker and all 20 workers against one revision. Keep new paid and restricted operations off. Recheck the revision and live settings together before distributing web or mobile builds. [Backend checks](RELEASE.md#inspect-the-deployed-integrations) |
-| 3 | Publish and verify web | Verify both hosts, real Help, Privacy, Terms and deletion pages, support replies, email delivery and sign-in returns. Exercise signup at capacity, a reviewed import, exports, logout, switching and deletion. [Public URLs](STORE_SUBMISSION.md#public-urls) |
-| 4 | Test and submit iOS and Android independently | Resolve Apple membership and Play identity in parallel. Check the signed app and widget, TestFlight and Play internal testing, device behavior, declarations, synthetic review access and the verified web and backend deployment. [Mobile plan](IOS_ANDROID_PLAN.md#release-gates) |
+| 3 | Publish and verify web | First prove existing sign-in and recovery. Verify both hosts, Help, Privacy, Terms, deletion, support replies and email returns after promotion. Test closed signup, a reviewed import, exports, logout, switching and deletion. Rehearse signup at capacity in isolation. [Public URLs](STORE_SUBMISSION.md#public-urls) |
+| 4 | Test and submit iOS and Android independently | Resolve Apple membership and verify the Play listing under the existing organization. Check the signed app and widget, TestFlight and Play internal testing, device behavior, declarations, synthetic review access and the verified web and backend deployment. [Mobile plan](IOS_ANDROID_PLAN.md#release-gates) |
 | 5 | Open optional services individually | Verify each partner, price, consent, retention, support, recovery and reversal path. Before the first sale, prove purchase, entitlement, renewal, refund and payout reconciliation for that channel. [Integration evidence](PRODUCTION_INTEGRATIONS.md) |
 
 The December 27 hosted preflight left production unchanged. The installed
@@ -303,14 +308,15 @@ available funds.
 The bill partner acknowledged an inquiry. No staffed service is active.
 Plaid remains the only automatic bank feed. [Coverage checks](INSTITUTION_COVERAGE.md)
 
-**What happens when live bank setup is paused?** The updated app offers
-free statement import and manual entry before a new Link session. If a
-bank authorization already started, open **Bank connections** to check
-it before another attempt. Keep existing sync, repairs and removal available.
-The [pilot budget](PLAID_PILOT_BUDGET.md) limits new production work.
-Ordinary refreshes use cached balances. Reconnecting spends no [live balance
-request](PLAID_BALANCE_COSTS.md). A future live request needs per-bank
-confirmation and both monthly budgets. These changes require the new backend.
+**What happens when live bank setup is paused?** Use **Import statements**
+or enter a balance manually. Check an earlier attempt in **Bank connections**.
+The [updated workers](PLAID_TRANSPORT.md#bank-connections-during-the-market-review)
+keep authorized updates, saved history and disconnection available. They
+pause new Production connections, completion of a saved authorization
+and repair, which could expand the accounts Mintea can read. The
+[pilot budget](PLAID_PILOT_BUDGET.md) cannot lift that pause.
+Ordinary refreshes use cached balances. A future [live balance request](PLAID_BALANCE_COSTS.md)
+needs per-bank confirmation and both monthly budgets.
 
 **Can Mintea connect a real bank through Mastercard?** No. On December 27,
 the Open Finance project showed **Sandbox ready** and **Production not
@@ -323,9 +329,9 @@ covers verified coverage gaps, consent, data accuracy and revocation.
 Support acknowledged one inquiry about the [original organization enrollment](STORE_SUBMISSION.md#verify-the-organization-record).
 The membership decision is pending. Google Play verified the contact
 mailboxes and organization website, received the organization certificate
-and saved the Trader declaration. On December 28 UTC Play showed phone
-verification as the remaining account setup item. Verify both contact
-entries and check that the console allows app creation.
+and saved the Trader declaration. The release engineer confirmed that both
+Play phone checks passed and **Create app** was available. Check for an
+existing listing under the verified organization before creating one.
 Both stores still need signed builds and approval. Preview and simulator
 checks are tracked separately in the [mobile plan](IOS_ANDROID_PLAN.md).
 
@@ -336,16 +342,18 @@ see all categories. Refunds that exceed purchases show a net credit.
 
 **Can I continue after trying the demo?** On a narrow screen with sign-in
 enabled, **Check signup availability** and **Sign in** appear before the sample tasks.
-The web app checks capacity before requesting credentials. When new accounts
+The web app checks registration status and eligibility before asking
+for new credentials. When new accounts
 are paused, you can still sign in, resend a confirmation or use the demo.
 Browser Back restores focus to the link you used. Your sample changes
 stay separate from a new account.
 
-**Before sending anyone a store link**, verify the signed-out website in
-a browser. On December 27 both production addresses still served the earlier
-home page at Help, Privacy, Delete account and the signed-in deletion
-review. The development site has separate public guides. A successful
-HTTP response alone can still open the wrong page.
+**Before sending anyone a store link**, verify the signed-out website
+on both domains with and without JavaScript. On December 29 the initial HTML
+at Help, Privacy, Terms, Delete account and the confirmation page still
+matched Home. The signed-out unsubscribe page returned 404. Test each
+destination after publication, including the visible page, contact and
+return path. A successful HTTP response alone can still open the wrong page.
 [Public listing checks](STORE_SUBMISSION.md#public-urls)
 
 **Where do I start without linking a bank?** In the updated Overview,
@@ -354,8 +362,8 @@ to bring in activity. You can add a destination even before choosing a
 file. On wide screens, you can start a budget alongside account setup.
 Look for **Download transactions** or **Export** at your bank. A PDF
 statement requires manual entry in Activity.
-Search for “alternative to Plaid” to compare the free file options with
-SimpleFIN Bridge, a separate paid service for existing subscribers.
+The [SimpleFIN pause](SIMPLEFIN_ACTIVITY.md) covers new setup, previews and
+saving an earlier preview. Readers can check or forget a saved connection.
 [Bank coverage](INSTITUTION_COVERAGE.md)
 
 **Where do I sign out?** In the earlier public build, open **Settings →
@@ -364,8 +372,8 @@ Session**. In the development build, the compact shortcut reads **Profile
 then choose **Switch account** or **Sign out**. Wait for sign-in to appear
 before handing over the device. A browser signs out all Mintea tabs at
 that web address. If you also signed in at another address, sign out there
-separately. If the browser stalls at **Opening Google…**, choose
-**Cancel sign-in** to return to the sign-in form.
+separately. On a build that offers Google, choose **Cancel sign-in**
+if the browser stalls at **Opening Google…**.
 
 **What about my old phone?** Search for “sign out on another phone” to
 review other sessions. Confirming keeps this session open. Search for
@@ -640,8 +648,11 @@ The current sign-in stays active. To finish here as well, choose **Sign out
 here too**, then review and confirm this sign-out separately. Access on
 other devices may continue until their current access expires.
 
-Before expanding a service, verify the following tasks on a phone and a
-laptop. Use two unrelated fictional households and start one of them empty.
+Follow the [launch checklist](LAUNCH_SCOPE.md) first. A paused feature
+should stay unavailable on the candidate, including after an upgrade.
+Use an isolated test build for later feature rehearsals. Verify the
+following tasks with two unrelated fictional households on a phone and
+a laptop. Start one household empty.
 Repeat the [first-session checks](PRODUCT_REVIEW.md#profile-and-first-balance-december-23),
 [shared-device checks](PRODUCT_REVIEW.md#shared-device-checks-december-23),
 [exit and recovery checks](PRODUCT_REVIEW.md#exits-and-recovery-december-23)
@@ -667,14 +678,14 @@ after changes to sign-in, navigation or saved drafts.
 | Use the intended account | Activity carries a single eligible account into a new transaction. If that account is hidden or unavailable, the form asks you to choose one. | Keep only Savings visible. Open Activity for hidden Checking and start an expense. Confirm no amount can post to Savings without a choice. |
 | Keep a private file on the right device | Web downloads recheck the original sign-in before the browser takes the file. | Pause a prepared download, switch in another tab and release the request. Verify that no file downloads. Repeat after closing Export and after refreshing the original login. |
 | Find pages in a short window | Use **More links** above Profile to reveal more destinations. Enter or Space moves keyboard focus into the new links. | Reach the last link and return to the top. Resize and verify that Profile remains visible. |
-| Start or return to Welcome | On narrow web screens, the email form stays first in sign-in and signup. Browser Back from a same-tab sample or account form returns focus to the original Welcome link when it is still available. | At 320 pixels and enlarged text, open the sample, sign-in and signup from different links. Check wrapping, keyboard order and focus after Back. [Pre-release checks](PRODUCT_REVIEW.md#first-use-and-account-comparison) |
+| Start or return to Welcome | The sample household, existing sign-in and signup status are separate choices. Closed or unavailable signup must keep new credentials out of the form. | At 320 pixels and enlarged text, try each choice. Check wrapping, keyboard order and focus after Back. [Pre-release checks](PRODUCT_REVIEW.md#first-use-and-account-comparison) |
 | Recover a statement import | Choose a CSV, OFX, QFX, QBO or CAMT.053 file, confirm the destination and review the eligible postings. **Check for imported rows** checks the last selection after a missing reply. A bank authorization date can flag a duplicate. | Drop the reply after saving and check the original request. Repeat after a destination or audience change. Verify the approved purchase appears once. [Statement review](roadmap/P8-connectivity.md#review-a-bank-statement) |
 | Check whether two balances represent the same account | In **Duplicate accounts**, choose a manual account and a compatible linked account you own. The comparison shows possible overlap from recent posted purchases and opens both activity lists for review. | Change access during the read and exercise a partial history. Verify the comparison leaves balances and activity as recorded. [Comparison limits](roadmap/P0-data-trust.md#compare-a-manual-and-linked-account) |
 | Correct a due date | Use **Review moved date** to reach a bill that left Upcoming. **Review move** also works on settled or skipped dates. | Restore the original date. Verify the mark or bank posting and return to the previous Upcoming window. |
 | Plan around payday | Add multiple expected paychecks, or adjust a specific estimate in **Review estimates**. Changes belong to the current forecast. | Replace one deposit. Check that the chart, **Before payday** and the purchase preview all count it once. Remove the adjustment and verify the original date. |
 | Verify a bill mark | If a payment update stalls, use **Check payment status** for that bill and date. | Delay the response after saving. Check the mark, open **Review payment** and undo once. Change the due date in a second session while the first request is waiting. Verify that the old date is unavailable unless the calendar kept a marked occurrence. |
 | Leave a shared Family | Use the [separation review](roadmap/P6-family-accounts.md) to check eligibility and keep eligible personal plans. | Change sign-ins before a delayed departure reply. Verify that the new sign-in stays on its current page. |
-| Return from sign-in help | During verification, open Help and choose **Continue sign-in verification**. **Stop waiting** leaves a slow registration. | Keep a Family invitation in the original flow. Inspect the Help address for private data. Let a delayed registration return after another login. |
+| Return from sign-in help | During verification, open Help and choose **Continue sign-in verification**. | Check the Help address for private data. An old Family link must not enroll the reader. Test a delayed reply after a different login. |
 | Open a reset email after a connection problem | Check the inbox and spam folder. Open the newest link in the requesting browser profile or private window, or on the phone that requested it. Stay signed in after a request from Settings. | Drop the reply after accepting the email and test the delivered link. Reject a repeat request for the same address and check the earlier link. A different action, address or login must never inherit it. |
 | [Find a purchase](roadmap/P1-smart-transactions.md#find-a-purchase) | Activity puts the latest recorded entry first within a transaction date. Ordinary lists and saved searches use the same order. Split allocations retain the original purchase’s position when entered later. | Enter two purchases on the same date. Check both sides of the page boundary with a text filter and a saved search. A backdated purchase belongs under its transaction date. |
 | Find everyday numbers | On phones, **Add transaction** and **Weekly review** are labeled. An eligible balance update is above the chart. On larger screens recent activity sits beside net worth when both fit. Help stays beside Appearance in the fixed desktop sidebar. | Resize across the tablet and desktop layouts. Check that Profile remains visible, that long bill names leave room for cents and currency, and that closing Help returns keyboard focus. |
@@ -717,7 +728,7 @@ after changes to sign-in, navigation or saved drafts.
 | Choose a bank connection | Accounts, Settings and disconnect review distinguish repeated institution names. Owners see unique phone endings where available. Other matches have numbered labels. Search finds visible accounts across currencies without changing the net-worth currency. | Try two connections at one institution, matching account masks and a second reader. Verify the selected connection before removing it. |
 | Check a saved entry | Use **Record activity** in the account. Confirm the signed amount, date and account on a direct save. Activity links to the saved entry and eligible balances. **View moved transaction** opens the entry even when the original account filter excludes it. | Use two accounts with the same name. Try a transfer, a refund and a session change during a save. |
 | Find a first purchase | After recording the first purchase from an empty Review queue, choose **View Activity** to see it. | Open Review from Search, create a manual account and record one expense. After Done, find it in Activity and verify it was saved once. |
-| Review an invitation | Open **Family → Join a family**. Confirm the recipient and choose **Switch account** if needed. After a lost join response, choose **Check join status**. | Switch to the invited reader and verify that membership stays unchanged until confirmation. Delay a join reply, leave the page and start a different login. The new screen should stay open. |
+| Review an invitation | Existing members can review access. Owners can revoke a pending invitation. Joining and issuing new invitations stay paused. | Check an old invitation after account switching, a lost reply and password recovery. Verify no new member or reader is added. |
 | Find a purchase from anywhere | Open **Search**. Type a merchant or amount and choose **Search transactions**. Enter opens the highlighted option. | Delay access by more than five seconds. The original search should arrive once and stay out of the address bar. Repeat after switching users. |
 | Check a transaction edit | Choose **Check saved transaction** after a lost response. **View updated transaction** opens a corrected entry that left the current filter. | Drop a request before the server receives it, then drop a response after a save. Verify that checking never sends a second edit. |
 | Find a balance on a phone | Search appears directly above account groups. Credit center and card usage follow the balances. | At 320 × 530, check that the whole first row responds to taps with and without a card. |
@@ -729,8 +740,8 @@ after changes to sign-in, navigation or saved drafts.
 | Restore a bank value | Under **Bank import**, compare and restore one verified date or amount on an eligible edited purchase. The other edits stay in place. | Update the bank value between review and confirmation. Reject the stale review and require a fresh decision. [Scope](roadmap/P1-smart-transactions.md#reviewing-bank-values) |
 | Record a refund | Use **Refund** for a new return or **Categorize as refund** on eligible posted money in. Choose the original expense category and check the preview. | Compare income, spending and net cash before and after the correction. Try Undo and verify a new credit against the same category. |
 | Explain a deposit | **Review uncategorized inflows** opens the posted credits in the displayed income figure. The category preview explains how a return changes spending. | Check a refund in Overview, Reports and a recent-income estimate. Repeat with a transfer and a budget-excluded category. |
-| Split a new receipt | On Android or iPhone, read a new photo and reveal each selected price. To attach the image too, choose **Save receipt** before adding the items. | Review nine prices. Retry a failed upload with the same edits. Confirm one file after retry and zero files if you only added the items. |
-| Read a saved receipt | Open a saved JPEG or PNG in **Receipts** on an eligible purchase you own. Choose **Read item prices on this device**, check items and review the allocation. | Match the purchase to the cent. Verify the original attachment count and check the split in Activity and Reports. |
+| Split a purchase | Type or paste prices, check the items and assign categories. | Verify the parts match the total in Activity and Reports. A stale attachment link must not start an upload. |
+| Review a saved receipt | The owner can open, download or remove a saved file. [Scanning is paused](RECEIPT_LAUNCH_PRIVACY.md). | Verify access after a reader change and removal after an interrupted reply. Check that neither new nor saved pictures start recognition. |
 | Recover an interrupted goal edit | **Check goal status** verifies a private save or removal. **Check later** keeps a new goal’s request for the same session. | Lose the reply after saving. Confirm one goal. Switch households before saving an edit and verify the new household is unchanged. |
 | Change recurring savings | Review the oldest due contribution before changing the plan. Stopping the plan preserves the history. | Try changing the amount just after midnight. Record one due date, skip the next and verify one addition. |
 | Resume a paused savings goal | Choose **Update balance** on an eligible manual account. Confirm an unchanged amount or edit it. **Manage account link** changes the source. | Test two same-day observations and another reader. Verify one observation for the date and no new transaction. |
@@ -750,11 +761,11 @@ after changes to sign-in, navigation or saved drafts.
 | Divide a purchase | Switch between amounts and percentages. When a draft is unfinished or rounding would change a cent, review the parts before saving. | Try an incomplete split, a negative offset and a large purchase. Confirm the saved parts still add up to the exact total. |
 | Export dated balances | **Balance history** exports all snapshots for one account with exact cents. Unknown currencies stay blank. One database snapshot checks the final file. | Change a value without adding a row. Verify that the old CSV is blocked. Close during verification and check that no file appears. Try again with an amount owed and an overpayment. Verify signs and household privacy. |
 | Take data with you | CSV rechecks the prepared rows, their labels and their tag assignments. The archive also checks for new Family attributions on included transactions. | Select each of two matching account names. Change a tag or a Family attribution after preview and verify that the stale file cannot be saved. |
-| Manage phone reminders | In a configured native build, **Settings → Access** shows this device’s notification status and checks permission again after returning from system settings. | Change permission while a retry is pending. Verify consent and actual delivery separately on a configured device. |
+| Manage phone reminders | In-app Alerts stay available. Existing users can remove a registered device while [push is paused](NATIVE_PUSH_LAUNCH_HOLD.md). | Check removal after a lost reply. Verify no new permission prompt, registration, dispatch or receipt check. |
 
 ## What works in the development branch
 
-If **Reconnect** reports a bank outage, retry or choose **Import statements**.
+If bank setup or repair is unavailable, choose **Import statements**.
 Starting from an eligible bank or credit card account suggests that account.
 Starting from Bank connections leaves the choice open. The new
 [institution comparison](INSTITUTION_COVERAGE.md) checks which account
@@ -924,17 +935,17 @@ before release. Physical testing is deferred.
 | Area | Implemented locally | Remaining work |
 |---|---|---|
 | [P0 · Data trust](roadmap/P0-data-trust.md) | Connection health, dated card usage by currency, owner-edited manual limits, statement checks and protected account drafts, per-date CSV corrections, reviewed removal and 30-day private recovery for eligible manual accounts, read-only manual-to-linked account comparison, reviewed linked-account merges with optional currency recovery for matching balances, property consent, guarded deletion, optional authenticator verification, CSV and a reviewed version 2 archive | Verify comparison on configured clients. Rehearse provider failures, archive upgrades, recovery after lost factors and merge undo |
-| [P1 · Transactions](roadmap/P1-smart-transactions.md) | Keyboard merchant selection, account-scoped and private saved searches, same-day recorded-time order for purchases and splits, separate posted and pending totals, purchase checks with linked evidence, single-field bank restores, reviewed edits and Undo, reversible bulk categorization with a read-only update check, private receipt galleries, and reviewed iOS and Android receipt scans | Verify hosted legacy-client behavior, bulk Undo focus and mobile scanning on physical devices. [Bulk categorization](roadmap/P1-smart-transactions.md#change-categories-for-selected-transactions) · [Android receipts](ANDROID_RECEIPTS.md) |
+| [P1 · Transactions](roadmap/P1-smart-transactions.md) | Keyboard merchant selection, account-scoped and private saved searches, same-day recorded-time order for purchases and splits, separate posted and pending totals, purchase checks with linked evidence, single-field bank restores, reviewed edits and Undo, reversible bulk categorization with a read-only update check, existing private receipt galleries and manual splits. Uploads and scans are paused. | Verify older clients, receipt removal and bulk Undo focus. Treat recognition as a separate [release decision](RECEIPT_LAUNCH_PRIVACY.md). [Bulk categorization](roadmap/P1-smart-transactions.md#change-categories-for-selected-transactions) · [Android receipts](ANDROID_RECEIPTS.md) |
 | [P2 · Reports](roadmap/P2-reports.md) | Cash flow with paired period comparisons, linked posted evidence and bank corrections applied to the original income or expense, day and week calendar, linked trend selection and numbered Sankey drilldowns, private and Family views, Ask Mintea questions about cash movements, changes by category or merchant, purchase counts and days with no recorded purchases that exclude automatic split corrections, personal report images that hide exact amounts by default, and tagged business or rental statements with CSV | Hosted saved-view recovery and withdrawal checks, more supported questions and bookkeeper review of statement exports |
 | [P3 · Budget](roadmap/P3-budgeting.md) | First-limit guidance, USD fixed and flexible limits, current-month purchase previews that open the daily cash forecast, an upcoming target calendar, exact deadlines and private funding checks, weekly pacing, cap reviews, carry on new and existing limits, exclusions, history resets, private tag caps, a savings preview, a daily allowance compared with the current plan before spending, a refill calculator and opt-in reminders for funding and due dates | Test reminders across time zones. A personal refill calculation is temporary |
 | [P4 · Bills](roadmap/P4-recurring-bills.md) | Agendas with a preview count and separate currency totals, calendar and reviewed private payment matches for manual bills and unambiguous detected renewals, monthly posted subscription spending, renewal and duplicate checks, an optional final one-time bill that reopens from the cancellation, read-only review of post-cancellation and unusually high charges, first-year cost comparisons with separate charge dates, opt-in Family schedules, cancellation and negotiation guides with a generic calendar follow-up, and private request history | Verify posted history with changed prices, removed matches, and canceled renewals on the release environment. Check browser download, native sharing, and manual calendar import. Verify scheduled reminders on staging separately. Advisory concierge starts disabled pending provider and operator approval. [Assisted bills](ASSISTED_BILLS.md) |
 | [P5 · Goals](roadmap/P5-goals.md) | Private or shared goals, linked balances, deadline pacing, interrupted save recovery, due-date checks, contribution receipts and reviewed Undo of the latest eligible private manual or planned contribution, private transfer receipts and debt strategy comparisons. Test-only automated schedules use synthetic accounts. Dwolla Sandbox verified a fictional customer | Obtain Open Banking and balance access, verify two synthetic funding sources and test the transfer lifecycle. Reconcile linked savings across institutions and obtain live transfer approval. [Automated savings](AUTOMATED_SAVINGS.md) |
-| [P6 · Households](roadmap/P6-family-accounts.md) | Invitation review, roles, shared summaries, withdrawable reports, named readers for eligible bills, participant-only goals, assignments, attribution, reviewed readers on account creation, owner-only visibility history, private recovery of removed accounts and a two-step exit for eligible non-owners without dependent data | Account moves between populated households, ownership transfers and more history of shared changes |
+| [P6 · Households](roadmap/P6-family-accounts.md) | Existing member roles, invitation revocation, shared summaries, withdrawable reports, named readers for eligible bills, participant-only goals, assignments, attribution, reviewed readers on account creation, owner-only visibility history, private recovery of removed accounts and a two-step exit for eligible non-owners without dependent data | Keep invitations, joining and audience expansion paused. Check revocation and exit with older clients. Review account moves and the history of shared changes separately. |
 | [P7 · Investments](roadmap/P7-investments.md) | Manual positions, reviewed CSV, cross-account overlap and allocation comparisons, private open purchase lots, statement sales with reviewed lot reconciliation and gains where basis is known, private annual sales CSV, allocation, price and quantity changes, gains on positions with known basis, checked cash-flow history, Modified Dietz, time-weighted account returns with a manually entered benchmark, and a same-currency comparison of two accounts over common verified dates | Verify partial results and access changes. Verified quotes, fund contents, benchmark feeds and provider reconciliation |
-| [P8 · Connectivity](roadmap/P8-connectivity.md) | Plaid and manual entry, first-run CSV import, partial balance warnings, reviewed Apple Card CSV, OFX, QFX, QBO and CAMT.053 files, a gated on-demand SimpleFIN Bridge preview with posting receipts, opt-in category matching, masked account labels, a choice before sending flagged descriptions, protected drafts, validation of currency, split and transfer evidence, pending-match holds, late purchase, refund and card payment review with Undo, balance histories, resumable setup, paged sync, owner review of removed transfer entries, automatic recovery on eligible exact reposts and reviewed split corrections | Verify late postings and provider recovery in Plaid Sandbox. Keep SimpleFIN gated pending an approved test, then validate setup, preview, cooldown and revocation. Use the [institution snapshot](INSTITUTION_RELIABILITY.md) and missing-bank feedback to evaluate another automatic aggregator |
+| [P8 · Connectivity](roadmap/P8-connectivity.md) | Existing authorized Plaid updates and manual entry, first-run CSV import, partial balance warnings, reviewed Apple Card CSV, OFX, QFX, QBO and CAMT.053 files, paused SimpleFIN Bridge imports with prior posting receipts, opt-in category matching, masked account labels, a choice before sending flagged descriptions, protected drafts, validation of currency, split and transfer evidence, pending-match holds, late purchase, refund and card payment review with Undo, balance histories, resumable setup, paged sync, owner review of removed transfer entries, automatic recovery on eligible exact reposts and reviewed split corrections | Verify late postings and connection recovery in Plaid Sandbox. Keep live setup and repair paused. Validate SimpleFIN setup, preview, cooldown and revocation in a separate approved test. Use the [institution snapshot](INSTITUTION_RELIABILITY.md) and missing-bank feedback to evaluate another automatic aggregator |
 | [P9 · Planning and usability](roadmap/P9-advanced-planning.md) | Linked sample decisions with Back and focus recovery, reduced-motion scrolling, web pages loaded on demand with per-page recovery, responsive navigation, sign-in return to requested pages, keyboard search and a skip link, Settings with private draft search and conflict review, a configurable Overview with a per-reader detail switch, first-day history guidance and dated changes by account, cash-flow bars and the 30-day bill total by currency, weekly review, purchase tests with a daily shortfall breakdown and alternative amounts and dates against a minimum cash balance, a before-payday low balance, manual pay dates, explicit forecast omissions and custom cash cushions, unlinked bills in Weekly review even without a matching account, five local scenarios, native shortcuts and launcher widgets | Inspect widget links and locked-app behavior on hardware and test with assistive technology |
 | [P10 · Currency](roadmap/P10-multi-currency.md) | Optional current and recent net worth in 25 display currencies with source-history links and separate changes for original balances, exchange rates and newly represented accounts | Hosted rate imports, longer history, freshness monitoring and a household planning currency |
-| [P11 · Notifications](roadmap/P11-notifications.md) | Private Alerts, Family access changes, weekly review, shared limits on four optional email topics, one-click unsubscribe, signed feedback and separately authorized push | Verify each sender and schedule, real inbox delivery, suppression, retention and device consent |
+| [P11 · Notifications](roadmap/P11-notifications.md) | Private Alerts, Family access changes, weekly review, shared limits on four optional email topics, signed-out unsubscribe and provider feedback | Keep optional mail, standalone welcome and [push](NATIVE_PUSH_LAUNCH_HOLD.md) off. Verify each sender, schedule, real delivery, suppression, retention and consent separately. |
 | [P14 · Pricing and profitability](roadmap/P14-pricing.md) | Free workflows, US pricing research, cost simulator, [checkout and bank limits](CONNECT_BILLING.md), opening and renewal funding checks | Commission the three channels, verify contracts, funding and adoption, then reconcile [actuals](PRICING_ACTUALS.md) before expansion |
 | [P12 · Billing infrastructure](roadmap/P12-subscriptions.md) and [P13 · Billing screens](roadmap/P13-subscription-experience.md) | Charging remains off | Verify entitlement, renewal, restore, cancellation and free access after lapse before enabling purchases |
 | [Credit center](CREDIT_CENTER.md) | Private manual scores with a date, bureau and model, report review dates, JSON export and links to official U.S. report, dispute, freeze and fraud resources. [Free card check-ins](CREDIT_CENTER.md#plan-card-check-ins) export a year of personal calendar events. Mintea sends no notifications or payments for them. New external test reports are paused. | Verify actual calendar import, sharing on signed iOS and Android builds, and external Sandbox recovery and cleanup when available. Live reports, supplied scores and ongoing monitoring require provider and operational approval. |
@@ -991,8 +1002,8 @@ distribution requirements.
 2. **Prepare the hosted upgrade.** Confirm the recovery plan, follow the [release procedure](RELEASE.md) and recheck the [upgrade cases](#upgrade-checks). Verify the served schema and worker revision against the approved Git commit.
 3. **Check the data services.** Apply the ordered migrations before publishing clients. Follow the [ECB procedure](roadmap/P10-multi-currency.md#p101--rate-source-and-release-procedure) for combined estimates. Verify the bank and chart functions. Keep push and both email schedules disabled until each passes its [delivery checks](RELEASE.md#delivery-settings). Exercise cleanup while sending is off.
 4. **Validate the whole first week.** Repeat the browser checks with disposable test identities on an isolated deployment. Try the [sample household](../apps/mintea/app/preview.tsx). Start with a manual balance, import a statement, review a refund, set a monthly plan and check the next bill. Repeat with a shared account, then hide it from the other member.
-5. **Verify service boundaries.** Exercise hosted sign-in, recovery, bank consent, delivery suppression and interrupted deletion on staging. Check the approved public domain across authentication, Family invitations, welcome emails and alert links. Keep SimpleFIN and concierge gated. In-app credit requests and automated transfers remain restricted to authorized tests.
-6. **Finish native and store verification.** Test the signed build, receipt capture and sharing, local storage, accessibility and Plaid return paths. Check the public support, privacy and deletion URLs, publisher contact and store declarations. [Mobile plan](IOS_ANDROID_PLAN.md) · [Store builds](STORE_BUILDS.md) · [Submission checklist](STORE_SUBMISSION.md)
+5. **Verify service boundaries.** Rehearse sign-in, recovery, withdrawal and interrupted deletion on an isolated deployment. Check both public domains and repeat approved returning-user checks on the actual release. Confirm new Family invitations, welcome mail, optional sends, SimpleFIN imports, live credit reports, transfers and concierge intake stay unavailable.
+6. **Finish native and store verification.** Test signed upgrades, sharing, local storage, accessibility, approved sign-in returns and access to existing receipts. Verify new uploads, scans and live bank repair remain paused. Check the public support, privacy and deletion URLs, publisher contact and store declarations. [Mobile plan](IOS_ANDROID_PLAN.md) · [Store builds](STORE_BUILDS.md) · [Submission checklist](STORE_SUBMISSION.md)
 7. **Validate the weekly review.** Inspect both entries behind a possible duplicate charge or a purchase above the earlier high. Repeat with too little history, repeated amounts, shared accounts and unequal access.
 8. **Check route recovery.** Interrupt a page download and keep a draft open on a different tab. Confirm the other tab still works before reloading. Verify the signed-out homepage, preview, sign-in and private deep links after upgrading a cached deployment.
 9. **Check the assumptions behind comparisons.** Try a cost before and after payday with the same cash minimum. Compare two time-weighted returns over the same dates and currency. Verify that missing or changed evidence clears an earlier result.

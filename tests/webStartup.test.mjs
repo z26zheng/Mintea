@@ -278,7 +278,9 @@ test('static public pages use escaped build-time publisher details and a blank s
   for (const route of ['help', 'privacy', 'delete-account']) {
     assert.match(resource(route), /verify your identity.*Wait for instructions before sending any documents.*Never send sign-in or reset links/);
   }
-  assert.match(resource('privacy'), /<p>Policy revision <time datetime="2026-12-28">December 28, 2026<\/time><\/p>/);
+  assert.match(resource('privacy'), /<p>Policy revision <time datetime="2026-12-29">December 29, 2026<\/time><\/p>/);
+  assert.match(resource('privacy'), /30-day window.*fingerprint also covers rows you skipped after preview/s);
+  assert.match(resource('delete-account'), /active systems.*even after the 30-day restore window ends/s);
   assert.match(resource('privacy'), /Before a material change.*what is changing, why and when.*notify affected account holders/s);
   assert.match(resource('privacy'), /bank username, password or verification code only in the Plaid or bank sign-in flow.*access token on its server/s);
   const terms = resource('terms');

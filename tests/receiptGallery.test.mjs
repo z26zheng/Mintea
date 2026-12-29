@@ -552,6 +552,7 @@ test('Close still waits for a receipt write to settle', async () => {
   const view = gallery({ items: [savedReceipt], remove: () => removal.promise });
   view.connect();
   view.render()('Button', 'Remove').onPress();
+  assert.match(view.render().textContent(), /attachment and its description.*Copies you downloaded or shared can remain/);
   view.render()('Button', 'Remove receipt').onPress();
   const pending = view.render();
   assert.equal(pending('Button', 'Remove receipt').loading, true);

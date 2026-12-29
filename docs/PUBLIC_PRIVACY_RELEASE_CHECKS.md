@@ -61,6 +61,21 @@ and 320-pixel widths. It never submits an address. Set
 `MINTEA_EMAIL_WEBKIT` for a non-default executable. Verify actual inbox
 and returning-account outcomes separately.
 
+For signed-in deletion review, reuse the export and configure the
+[local PostgreSQL and PostgREST binaries](../CONTRIBUTING.md#optional-local-ledger-integration-check).
+The check prepares a pending request for a fictional Family member in a
+disposable database. It also opens a solo review. Both browsers should
+open the retention answer, return focus to the original button and leave
+confirmation empty. At a 320-pixel width and 200% text size, type again.
+Verify all six letters fit at once and the final button wraps between
+words. The browser can request previews only.
+
+```sh
+MINTEA_PRIVACY_WEB_DIST="$PWD/apps/mintea/dist" MINTEA_LOCAL_LEDGER_QA=1 \
+  MINTEA_EMAIL_WEBKIT_QA=1 node --experimental-strip-types --test \
+  --test-concurrency=1 tests/deletionReviewBrowser.test.mjs
+```
+
 The browser fixtures intercept all navigation and API requests. Use the
 fictional HTTPS project above so the standalone page has a valid target.
 The separate withdrawal check exercises a keyboard confirmation and a

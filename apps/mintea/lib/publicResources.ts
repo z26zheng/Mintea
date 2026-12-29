@@ -9,8 +9,8 @@ export const publicWebSignInMode = process.env.EXPO_PUBLIC_MINTEA_WEB_GOOGLE_SIG
 export const landingSiteTitle = 'Mintea — Free budgeting and personal finance';
 
 export const privacyPolicyRevision = {
-  date: '2026-12-28',
-  displayDate: 'December 28, 2026',
+  date: '2026-12-29',
+  displayDate: 'December 29, 2026',
 } as const;
 
 export const publicResources = {
@@ -119,10 +119,11 @@ export const deletionSections = [
   {
     title: 'What Mintea removes',
     paragraphs: [
-      'For a solo household, deletion removes your sign-in and household records. If others remain, Mintea removes your sign-in, private accounts and personal records. It disconnects your bank connections and removes receipt files you attached. Your Family keeps its shared history and other members’ records.',
+      'For a solo household, deletion removes your sign-in and household records from Mintea’s active systems. If others remain, Mintea removes your sign-in, private accounts and personal records from those systems. Your Family keeps its shared history and other members’ records.',
+      'Mintea disconnects your Plaid connections and removes receipt files you attached. Deletion also covers manual accounts you previously removed, even after the 30-day restore window ends. The review total can include removed or merged accounts that no longer appear in Accounts.',
       'The review shows any ownership, credit test cleanup or pending test transfer steps you need to resolve first. Deletion removes any saved SimpleFIN credential from Mintea. Revoke SimpleFIN authorization separately in SimpleFIN.',
       'If your household joins a bank connection pilot, limited records of connection attempts and removals remain after deletion to track provider charges. If a bank sign-in was interrupted, Mintea may need to verify that access has ended before deletion can finish. Check Bank connections or contact support for help.',
-      'Information may remain in service logs, backups or records held by providers after Mintea removes it from your active account. Copies already downloaded or shared outside Mintea may remain. For retention questions, see the privacy policy.',
+      'A Family invitation can still contain your email address after deletion. Information may remain in service logs, backups or records held by providers after Mintea removes it from your active account. Copies already downloaded or shared outside Mintea may remain. For retention questions, see the privacy policy.',
     ],
   },
   {

@@ -140,6 +140,7 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
   const openRouteModal = useRouteModal();
   const titleRef = useRef<Text>(null);
   const deletionHelpOpener = useRef<View>(null);
+  const retentionOpener = useRef<View>(null);
   const creditOpener = useRef<View>(null);
   const familyOpener = useRef<View>(null);
   const exportOpener = useRef<View>(null);
@@ -515,9 +516,9 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
   return (
     <Screen standalone>
       <ModalHeader title={title} titleRef={titleRef} closeDisabled={busy} onClose={() => { if (!busy) dismiss(); }} />
-      <ScrollView contentContainerClassName="gap-3 p-5 sm:p-7" keyboardShouldPersistTaps="handled"
+      <ScrollView contentContainerClassName="gap-3 px-[16px] py-5 sm:p-7" keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
-        <Card className="gap-4 p-5">
+        <Card className="gap-4 px-[16px] py-5 sm:p-5">
           {completed ? (
             <>
               <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-700 dark:text-ink-200">
@@ -598,8 +599,8 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
                 <>
                   <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
                     {preview.outcome === 'left-household'
-                      ? 'Your sign-in, accounts, personal records and bank connections will be permanently removed, including accounts still available to restore. Other members keep their accounts and shared household history.'
-                      : 'Your sign-in and entire household will be deleted, including transactions, properties, goals, bills, reports and settings.'}
+                      ? 'Mintea will delete your sign-in and remove your private accounts and records from its active systems. Other members keep their accounts and shared household history.'
+                      : 'Mintea will delete your sign-in and remove your household from its active systems. This includes transactions, properties, goals, bills, reports and settings.'}
                   </Text>
                   {preview.outcome === 'left-household' ? (
                     <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
@@ -609,6 +610,19 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
                   <Text className="text-sm font-semibold leading-5 text-ink-900 dark:text-ink-50">
                     This review covers {preview.ownedAccounts} {preview.ownedAccounts === 1 ? 'account' : 'accounts'} and {preview.connections} bank {preview.connections === 1 ? 'connection' : 'connections'}.
                   </Text>
+                  {preview.ownedAccounts > 0 ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+                    This total can include removed or merged accounts that no longer appear in Accounts.
+                  </Text> : null}
+                  <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
+                    Mintea disconnects Plaid and deletes any saved SimpleFIN credential. If you used SimpleFIN, revoke access there separately.
+                  </Text>
+                  <View className="gap-1">
+                    <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+                      Mintea may keep limited records such as your email address on a past Family invitation and billing references. Copies can also remain in logs, backups, provider systems and files you downloaded or shared.
+                    </Text>
+                    <Button ref={retentionOpener} label="What records can remain?" variant="ghost" disabled={busy} className="self-start"
+                      onPress={() => openReviewDestination({ pathname: '/privacy', params: { topic: 'retention' } }, retentionOpener.current)} />
+                  </View>
                   {process.env.EXPO_PUBLIC_MINTEA_CONNECT === 'true' ? (
                     <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
                       If you pay for Connect, deletion ends household access. Mintea requests cancellation for web purchases. Cancel App Store or Google Play subscriptions in the original store to stop future charges.
@@ -618,7 +632,7 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
                   {!preview.inProgress && !resumeOnly ? <>
                     {preview.ownedAccounts > 0 || preview.connections > 0 ? (
                       <View className="gap-1">
-                        <Text className="text-sm text-ink-600 dark:text-ink-300">Use the links below to review individual records, then return here to confirm.</Text>
+                        <Text className="text-sm text-ink-600 dark:text-ink-300">Review your current accounts and bank connections, then return here to confirm.</Text>
                         {preview.ownedAccounts > 0 ? <Button label="View accounts" variant="ghost" disabled={busy} className="self-start"
                           onPress={() => openReviewDestination(accounts)} /> : null}
                         {preview.connections > 0 ? <Button label="View bank connections" variant="ghost" disabled={busy} className="self-start"
@@ -662,7 +676,7 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
               <View className="flex-row flex-wrap justify-end gap-2">
                 <Button label="Cancel" variant="secondary" disabled={busy} onPress={dismiss} />
                 {!review.isError && canConfirmDeletion(preview, 'DELETE', resumeOnly) ? (
-                  <Button label={deletionAction} variant="danger" loading={busy}
+                  <Button label={deletionAction} variant="danger" className="!px-[12px] sm:!px-5" loading={busy}
                     disabled={busy || statusPending || review.isFetching || !canConfirmDeletion(preview, confirmationText, resumeOnly)}
                     onPress={confirmDeletion} />
                 ) : null}

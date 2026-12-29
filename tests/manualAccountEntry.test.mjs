@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { setImmediate as flushReceiptReads } from 'node:timers/promises';
+import * as React from 'react';
+import * as jsxRuntime from 'react/jsx-runtime';
 import ts from 'typescript';
+import { mountDomFixture } from './support/mountDomFixture.mjs';
 import { canConfirmManualAccountBalance, isManualAccountCurrency, manualAccountContribution, manualActivityAccounts, parseManualAccountAmount, manualAccountAmountInput, reviewAccountEdits, reviewManualCardLimit } from '../packages/core/src/domain/manualAccounts.ts';
 
 import { hasCardLimit } from '../packages/core/src/domain/cardUsage.ts';
@@ -104,6 +107,35 @@ function load(file, modules, environment = {}) {
   new Function('require', 'exports', ...Object.keys(environment), outputText)((id) => modules[id], exports, ...Object.values(environment));
   return exports;
 }
+
+test('manual removal keeps the retention warning visible with and without a restore period', async (t) => {
+  const { document, root } = mountDomFixture(t);
+  const client = {};
+  const account = { id: 'private', updated_at: 'revision', visibility: 'private' };
+  const { ManualRemovalDialog } = load('components/ManualRemovalDialog.tsx', {
+    react: React, 'react/jsx-runtime': jsxRuntime,
+    'react-native': { Platform: { OS: 'android' }, Text: 'span', View: 'div' },
+    '../lib/auth': { useClient: () => client },
+    './LedgerActionDialog': { LedgerActionDialog: ({ children }) => children },
+    './ui': { Button: ({ label }) => label, ErrorNotice: () => 'Error', Loading: () => 'Loading' },
+    '@mintea/core': { previewManualAccountRemoval: async (_, id) => ({
+      account_updated_at: 'revision', recovery_window_days: id === 'private' ? 30 : null,
+      posted_count: 1, pending_count: 0, balance_point_count: 1,
+    }) },
+  });
+  for (const id of ['private', 'unrecoverable']) {
+    await React.act(async () => root.render(React.createElement(ManualRemovalDialog, {
+      key: id, account: { ...account, id }, accountLabel: 'Travel', busy: false, failure: null,
+    })));
+    const text = document.body.textContent;
+    assert.match(text, /history and import records can remain in Mintea/);
+    if (id === 'private') assert.match(text, /restore this account privately from Accounts for up to 30 days.*after that deadline/);
+    else {
+      assert.match(text, /can’t restore this account/);
+      assert.doesNotMatch(text, /30 days|Recently removed/);
+    }
+  }
+});
 
 function recoveryStorage() {
   const records = new Map();
