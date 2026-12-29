@@ -146,7 +146,16 @@ function importFailureMessage(error: Error, approval: boolean, pending: boolean)
   const unavailable = error instanceof ImportConnectionError ||
     /^(?:(?:TypeError|FetchError|NetworkError):\s*)?(?:failed to fetch|fetch failed|load failed|network request failed|networkerror when attempting to fetch resource|the internet connection appears to be offline)\b/i.test(error.message);
   if (unavailable) {
-    if (pending) return approval ? checkImportMessage : 'Mintea couldn’t check for imported rows. Check your connection and account access, then try again.';
+    if (pending && approval) return checkImportMessage;
+    if (error instanceof ImportConnectionError && error.httpStatus === 413) {
+      return pending ? 'Mintea couldn’t check for imported rows. The statement is too large. Check Activity before importing again.'
+        : 'The statement is too large. Try a smaller file or a shorter date range.';
+    }
+    if (error instanceof ImportConnectionError && error.httpStatus === 429) {
+      return pending ? 'Mintea couldn’t check for imported rows. Wait a moment before checking again.'
+        : 'Too many preview requests. Wait a moment and try again.';
+    }
+    if (pending) return 'Mintea couldn’t check for imported rows. Check your connection and account access, then try again.';
     if (approval) return 'Mintea couldn’t check the destination account. No import started. Check your connection and account access, then retry the preview.';
     return 'Mintea couldn’t load the preview. Check your connection and account access, then try again.';
   }

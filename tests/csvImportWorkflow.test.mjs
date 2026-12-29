@@ -5514,7 +5514,7 @@ test('a repeated CSV approval can find every selected row without proving who sa
       const lines = args.p_rows.map(row => row.line);
       return { single: async () => ({ data: {
         new_lines: approval ? [] : lines, exact_match_lines: approval ? lines : [],
-        possible_match_lines: [], pending_match_lines: [], possible_match_evidence: {},
+        possible_match_lines: [], pending_match_lines: [], pending_match_deadlines: {}, possible_match_evidence: {},
         inserted_count: 0, preview_changed: Boolean(approval),
       } }) };
     } }, input, approval);
@@ -5714,6 +5714,108 @@ test('gateway timeouts on preview, import and comparison keep approvals separate
     assertFilePreviewDescription(retry, 'Check for imported rows', os);
     assert.deepEqual(calls, [['POST', 2, 0], ['POST', 2, 2], ['POST', 2, 0]]);
     for (const state of [preview, lost, retry]) assert.doesNotMatch(state.error.message, /private gateway|html/);
+  }
+});
+
+test('statement gateways never supply on-screen copy, even with a database code or an HTTP 4xx response', async () => {
+  for (const [status, response] of [
+    [413, '<html>private diagnostic</html>'], [429, ''], [429, JSON.stringify({ error: 'private diagnostic' })],
+    [403, '<html>private diagnostic</html>'], [403, JSON.stringify({ code: '42501', message: 'Denied: <b>private diagnostic</b>' })],
+    [400, JSON.stringify({ code: '22023', message: '  ' })],
+    [400, JSON.stringify({ code: '22023', message: { detail: 'private diagnostic' } })],
+    [500, JSON.stringify({ code: '40001', message: 'Upstream &lt;html&gt;private diagnostic' })],
+    [400, JSON.stringify({ code: 'gateway', message: 'private diagnostic' })],
+  ]) {
+    const fixture = createClient('https://fictional.example.test', 'fixture-only', {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      global: { fetch: async () => new Response(response, { status }) },
+    });
+    const input = { accountId: account.id, currency: 'USD',
+      rows: [{ line: 2, date: '2026-12-01', description: 'Coffee', amountCents: -425 }] };
+    await assert.rejects(prepareCsvImport(fixture, input), ImportConnectionError);
+  }
+});
+
+test('all reviewed import formats require complete finite matches and an exact posting count', async () => {
+  const rows = [2, 6].map(line => ({ line, date: '2026-12-01', description: 'Fictional purchase', amountCents: -425 }));
+  const approval = { approved: [2, 6], reviewedPossible: [], reviewedPending: [], overrides: [] };
+  for (const format of [null, 'ofx', 'qfx', 'camt', 'apple-card', 'simplefin']) {
+    const statement = format ? { format, readerId: 'reader', requestId: randomUUID(), destination: account,
+      simplefinReviewId: randomUUID() } : undefined;
+    const input = { accountId: account.id, currency: 'USD', rows, bankStatement: statement };
+    const clean = { new_lines: [2, 6], exact_match_lines: [], possible_match_lines: [], pending_match_lines: [],
+      pending_match_deadlines: {}, preview_changed: false, inserted_count: 0,
+      ...(format ? { statement_saved: false } : { possible_match_evidence: {} }),
+      ...(format === 'simplefin' ? { changed_posting_lines: [] } : {}) };
+    const call = (data, approved) => prepareCsvImport({ rpc: () => ({ single: async () => ({ data, status: 200 }) }) },
+      input, approved);
+    const committed = { ...clean, inserted_count: 2, ...(format ? { statement_saved: true } : {}) };
+    assert.equal((await call(clean)).plan.toImport.length, 2);
+    assert.equal((await call(committed, approval)).imported, 2);
+    const invalid = format === 'simplefin' ? /confirm.*SimpleFIN/ : ImportConnectionError;
+    for (const patch of [{ inserted_count: 1 }, { inserted_count: undefined }, { inserted_count: 2.5 },
+      { inserted_count: Infinity }, { inserted_count: NaN }, { inserted_count: '2' }, { preview_changed: undefined },
+      { preview_changed: 'false' }, { preview_changed: true }, { exact_match_lines: [2] }, { new_lines: [2] },
+      { new_lines: [2, 7] }, { new_lines: '26' }, { new_lines: ['2', 6] }, { possible_match_lines: {} },
+      { new_lines: [2], pending_match_lines: [6] }, { pending_match_deadlines: [] },
+      { pending_match_deadlines: { 2: 'invalid' } }]) {
+      await assert.rejects(call({ ...committed, ...patch }, approval), invalid);
+    }
+    await assert.rejects(call({ ...clean, preview_changed: true }), invalid);
+    await assert.rejects(call({ ...clean, inserted_count: 1 }), invalid);
+    await assert.rejects(call({ ...committed, inserted_count: 0 }, approval), invalid);
+    const changed = { ...clean, new_lines: [], exact_match_lines: [2, 6], preview_changed: true };
+    assert.equal((await call(changed, approval)).changed, true);
+    if (format) {
+      const prior = { ...changed, statement_saved: true, preview_changed: false };
+      assert.equal((await call(prior)).statementSaved, true);
+      assert.equal((await call({ ...prior, inserted_count: 2 }, approval)).imported, 2);
+      await assert.rejects(call({ ...changed, statement_saved: true }, approval), /confirm.*statement receipt/);
+    } else {
+      await assert.rejects(call({ possible_match_evidence: {} }, approval), invalid);
+      await assert.rejects(call({ ...committed, new_lines: [], exact_match_lines: [2, 6] }, approval), invalid);
+    }
+  }
+});
+
+test('a rate limit or an incomplete receipt never looks like a successful save', async () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const view = await openReviewCsv(os);
+    const responses = [
+      new Response('<html>private diagnostic</html>', { status: 413 }),
+      new Response('', { status: 429 }),
+      Response.json({ possible_match_evidence: {} }),
+      new Response('', { status: 429 }),
+    ];
+    const calls = [];
+    const fixture = createClient('https://fictional.example.test', 'fixture-only', {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      global: { fetch: async (_url, options) => {
+        calls.push(JSON.parse(options.body).p_approved_lines?.length ?? 0);
+        return responses.shift();
+      } },
+    });
+    view.backend.import = (_, input, approval, signal) => prepareCsvImport(fixture, input, approval, signal);
+    view.show().button('Preview import').onPress();
+    await view.runRequest();
+    assert.match(view.show().error.message, /too large.*smaller/i);
+    view.show().button('Retry preview').onPress();
+    await view.runRequest();
+    assert.match(view.show().error.message, /wait a moment/i);
+    view.show().button('Retry preview').onPress();
+    const rows = view.requests[0].input.rows;
+    await view.complete({ plan: { rows, duplicates: [], possibleMatches: [], pendingMatches: [], toImport: rows },
+      imported: 0, changed: false });
+    view.show().button('Import 2 transactions').onPress();
+    await view.runRequest();
+    assert.match(view.show().error.message, /couldn’t confirm the import/);
+    assert.equal(view.show().button('Done'), undefined);
+    assert.equal(view.show().button('Import 2 transactions'), undefined);
+    view.show().button('Check for imported rows').onPress();
+    await view.runRequest();
+    assert.match(view.show().error.message, /couldn’t check for imported rows.*wait a moment/i);
+    assert.ok(view.show().button('Check account activity'));
+    assert.deepEqual(calls, [0, 0, 2, 0]);
   }
 });
 
