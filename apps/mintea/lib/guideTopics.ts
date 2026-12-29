@@ -16,6 +16,8 @@ export type GuideTopic = {
   creditReportLinkLabel?: string;
 };
 
+const statementPreview = 'Mintea reads statement files on your device. Preview sends the selected account details and currency to Mintea’s server to check for matches. For each included row, Mintea sends dates, amount and descriptions, including original statement text, plus any hidden, transfer or card payment flags. Apple Card includes both transaction and clearing dates. Only transactions you approve are added to Activity.';
+const statementOmissions = 'To omit rows that may contain sensitive numbers, choose Skip flagged rows when offered. To leave out other entries, use a narrower export or remove the entry from a copy of your CSV. With Apple Card you can also deselect individual entries before previewing.';
 const bankCoverageHelp = 'When Mintea’s support address is configured, Settings → Banks → Can’t find your bank? offers Prepare bank coverage email. Fill in the institution’s public name, country or market, and account type in your email app. Review the draft before sending and leave out personal financial details.';
 const simplefinReceiptPrivacy = 'For each posting you import, Mintea keeps a private receipt with comparison references for the source, posting and reported details. It also records which Mintea account received the transaction and links to the saved entry while it exists. The receipt stays after you delete the transaction or forget the connection. Mintea removes the receipt when your membership in that household ends, including when you delete your Mintea account.';
 
@@ -52,13 +54,14 @@ const help: readonly GuideTopic[] = [
   {
     id: 'import', group: 'Getting started', title: 'How do I bring in a statement?',
     aliases: 'upload csv ofx qfx qbo quickbooks quick books web connect camt camt053 iso 20022 xml excel monarch money rocket rocketmoney mint apple card wallet monthly statement file duplicates switch duplicate payment overlap',
-    exactAliases: ['duplicate refund', 'duplicate card payment', 'duplicate deposit', 'double counted refund', 'double counted deposit', 'bank posted twice'],
+    exactAliases: ['Mint CSV', 'import statements', 'transaction file', 'transactions file', 'duplicate refund', 'duplicate card payment', 'duplicate deposit', 'double counted refund', 'double counted deposit', 'bank posted twice'],
     paragraphs: [
       'File imports are free and work without bank linking. In Activity, choose Import or open Actions → Import transactions. You can also choose Import statements in Overview or from an account.',
-      'Mintea reads the file on your device. Preview sends the selected account details and the dates, amounts and descriptions of included rows to Mintea’s server to check for matches. Only transactions you approve are added to Activity.',
+      statementPreview,
+      statementOmissions,
       'Use a transaction CSV from your bank, Monarch Money or Rocket Money. For a file with several accounts, match and review one account at a time. Add a manual account while the file is open if you need one. You can keep matching categories after preview. Notes and tags stay in your file. Enter balances separately in Accounts.',
       'You can also use a single bank or card statement in OFX, QFX or QuickBooks Web Connect (.qbo) format. Mintea reads CAMT.053 XML for one bank account (camt.053.001.08 and camt.053.001.10).',
-      'For Apple Card, open the card in Wallet on iPhone. Tap Card Balance, select a monthly statement, then choose Export Transactions and CSV. Choose a USD credit card you own in Mintea. Refresh linked cards first and skip entries your bank can still send. Check transaction and clearing dates, purchases, refunds, payments and who can see the account. The Purchased By column stays out of Mintea. This is a file import. Repeat it for each month you want to add.',
+      'For Apple Card, open the card in Wallet on iPhone. Tap Card Balance, select a monthly statement, then choose Export Transactions and CSV. Choose a USD credit card you own in Mintea. If your bank still sends updates, refresh the card first and skip entries that may arrive later. Check transaction and clearing dates, purchases, refunds, payments and who can see the account. The Purchased By column stays out of Mintea. This is a file import. Repeat it for each month you want to add.',
       'Imported card payments count as transfers even if you have no checking account in Mintea. You can link each card payment to its bank withdrawal in Activity. Refunds and credits reduce spending. Choose the original purchase category in Activity to reduce spending in that category. The import does not update your balance.',
       'If a bank posts a second copy, choose Review overlaps in Import transactions. You can compare purchases, refunds and card payments, plus some deposits and refunds in linked checking and savings accounts. If no match appears, check Activity. Compare both entries with your statement before hiding an extra copy. The bank entry stays visible. You can undo a hide.',
       'Choose the original account in the statement’s currency. For CSV, match the columns and check the dates and amount signs. Review possible duplicates and charges that may still be pending before importing.',
@@ -476,10 +479,13 @@ const privacy: readonly GuideTopic[] = [
   {
     id: 'storage', group: 'Data and services', title: 'Where does Mintea keep my information?',
     aliases: 'privacy data security hosting server supabase vercel browser cloud apple google session sign in smtp email delivery',
-    exactAliases: ['account email', 'password reset email', 'email delivery', 'security email'],
+    exactAliases: ['account email', 'password reset email', 'email delivery', 'security email',
+      'statement data', 'how is my statement processed', 'statement privacy', 'what does preview send'],
     paragraphs: [
       'Vercel hosts the website. Mintea uses Supabase for sign-in and to store your profile, accounts, transactions, synced goals and other records you save online. We use these records to provide the features you choose, protect access to your account and answer support requests.',
-      'Mintea reads statement files on your device. If you preview an import, Mintea sends transaction details to its server to look for matches. It saves entries you approve online. If a description contains an account or reference number, you can leave out that row before previewing.',
+      statementPreview,
+      'A description can include an account or reference number. Skipping a row after preview does not undo sending it for matching.',
+      statementOmissions,
       'If you choose Google or Apple sign-in where available, that provider handles sign-in and gives Supabase your account identifier, email and available profile details. Apple may provide a relay email address. Family members can see your sign-in email and any display name.',
       'Supabase handles account email for sign-up, password resets, address changes and security alerts. When Mintea uses Resend for delivery, Resend processes the recipient address, message and delivery status. Turning off reminders does not stop account email.',
       'Email to Mintea support is forwarded through ImprovMX to a Gmail inbox. These services handle your address, message and anything you attach. Keep financial details, passwords and verification links out of support email.',

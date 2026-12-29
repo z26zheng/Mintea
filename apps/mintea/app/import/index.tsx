@@ -71,7 +71,7 @@ const amountFormats: Array<{ value: CsvAmountFormat; label: string }> = [
 const formatGroupGap = 16;
 const noRocketConfirmations: ReadonlySet<number> = new Set();
 const detailText = 'max-w-full text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]';
-const fileMatchNotice = 'Preview sends the destination account and currency, plus each included row’s dates, amount, descriptions (including original statement text), and any hidden or transfer flags to Mintea’s server for matching. Only transactions you approve are added to Activity.';
+const fileMatchNotice = 'Preview sends the destination account and currency, plus each included row’s dates, amount, descriptions (including original statement text), and any hidden, transfer or card payment flags to Mintea’s server for matching. Only transactions you approve are added to Activity.';
 const csvTransferReview = 'For a single transfer entry, choose a transfer category in Activity. To link both entries, open either one and choose Match transfer in Actions when a match is available.';
 const sourceFieldLabels: Record<CsvSourceField, string> = {
   category: 'Categories', note: 'Notes', tag: 'Tags', reportExclusion: 'Report exclusions',

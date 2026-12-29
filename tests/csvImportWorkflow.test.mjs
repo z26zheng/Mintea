@@ -545,7 +545,7 @@ test('only a verified iOS import start offers a separate Wallet review without p
   assert.deepEqual(view.requests, []);
 });
 
-const filePreviewNotice = /Preview sends the destination account and currency, plus each included row’s dates, amount, descriptions \(including original statement text\), and any hidden or transfer flags to Mintea’s server for matching\. Only transactions you approve are added to Activity\./;
+const filePreviewNotice = /Preview sends the destination account and currency, plus each included row’s dates, amount, descriptions \(including original statement text\), and any hidden, transfer or card payment flags to Mintea’s server for matching\. Only transactions you approve are added to Activity\./;
 
 function assertFilePreviewDescription(view, label, os) {
   const button = view.button(label);

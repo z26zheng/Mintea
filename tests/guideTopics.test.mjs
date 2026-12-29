@@ -21,7 +21,7 @@ test('help finds common tasks, including privacy questions, using only published
     ['unrecognized charge', 'wrong-charge'], ['mfa', 'sign-in'], ['receipt files', 'sharing'], ['export archive', 'export'],
   ]) assert.equal(guideResults('help', query)[0]?.id, result, query);
   assert.equal(guideResults('help', 'SimpleFIN Bridge')[0]?.id, 'simplefin');
-  for (const query of ['Monarch Money', 'Rocket Money', 'rocketmoney', 'Mint CSV', 'import from Monarch', 'OFX', 'QFX', 'QBO', 'QuickBooks Web Connect',
+  for (const query of ['import my statements', 'transactions file', 'Monarch Money', 'Rocket Money', 'rocketmoney', 'Mint CSV', 'import from Monarch', 'OFX', 'QFX', 'QBO', 'QuickBooks Web Connect',
     'CAMT.053', 'camt.053.001.08', 'camt.053.001.10', 'ISO 20022 XML']) {
     assert.equal(guideResults('help', query)[0]?.id, 'import', query);
   }
@@ -171,7 +171,8 @@ test('the public import guide explains what a migration CSV brings over', () => 
   const answer = topic.paragraphs.join(' ');
   assert.match(answer, /Plan next import.*Monthly for 6 months.*Review the dates and import the calendar file yourself/);
   assert.match(answer, /File imports are free and work without bank linking.*transaction CSV from your bank, Monarch Money or Rocket Money/);
-  assert.match(answer, /Preview sends the selected account details.*dates, amounts and descriptions.*server to check for matches.*Only transactions you approve/);
+  assert.match(answer, /Preview sends the selected account details and currency.*server to check for matches.*dates, amount and descriptions.*original statement text.*hidden, transfer or card payment flags.*transaction and clearing dates.*Only transactions you approve/);
+  assert.match(answer, /Skip flagged rows when offered.*narrower export.*copy of your CSV.*Apple Card.*deselect individual entries before previewing/);
   assert.match(answer, /review one account at a time.*keep matching categories after preview.*Notes and tags stay in your file.*Enter balances separately/);
   assert.equal(workspaceCommands.find(({ id }) => id === topic.command)?.href, '/import');
 });
@@ -696,7 +697,16 @@ test('privacy search finds policy notice, site storage and signed-out rights gui
   assert.match(storage.paragraphs.join(' '), /does not add advertising trackers.*same sign-in and preference storage.*Do Not Track/);
   assert.match(storage.paragraphs.join(' '), /browser storage.*appearance preferences.*keep you signed in.*clearing Mintea’s site data.*device secure storage/i);
   assert.match(storage.paragraphs.join(' '), /network, device and delivery information.*whether a message bounced.*does not sell your financial records or use them for targeted advertising/);
-  assert.match(guideTopic('privacy', 'storage').paragraphs.join(' '), /reads statement files on your device.*preview an import.*sends transaction details to its server.*leave out that row before previewing/);
+  for (const kind of ['help', 'privacy']) {
+    for (const query of ['statement data', 'how is my statement processed?', 'statement privacy', 'what does preview send?']) {
+      assert.equal(guideResults(kind, query)[0]?.id, 'storage', query);
+    }
+  }
+  const filePrivacy = guideTopic('privacy', 'storage').paragraphs;
+  for (const guidance of guideTopic('help', 'import').paragraphs.filter(line => /Preview sends|Skip flagged rows/.test(line))) {
+    assert.ok(filePrivacy.includes(guidance));
+  }
+  assert.match(filePrivacy.join(' '), /reads statement files on your device.*Preview sends.*original statement text.*account or reference number.*after preview does not undo sending it.*copy of your CSV/);
   const request = guideTopic('privacy', 'privacy-request');
   for (const query of ['privacy rights', 'correct my data', 'withdraw consent', 'privacy complaint']) {
     assert.equal(guideResults('privacy', query)[0], request);

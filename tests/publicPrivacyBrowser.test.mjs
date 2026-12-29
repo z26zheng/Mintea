@@ -14,7 +14,9 @@ const resources = {
     homeLink: 'Privacy policy',
     sections: [
       ['How will I know if this policy changes?', 'Before a material change to how Mintea collects, uses or shares personal information takes effect'],
-      ['Where does Mintea keep my information?', 'Mintea uses Supabase for sign-in and to store your profile'],
+      ['Where does Mintea keep my information?', 'Mintea uses Supabase for sign-in and to store your profile',
+        'including original statement text', 'Skipping a row after preview does not undo sending it for matching.',
+        'use a narrower export or remove the entry from a copy of your CSV.'],
       ['What does Mintea use site storage and service data for?', 'Clearing Mintea’s site data in your browser can remove your saved sign-in and preferences there.'],
       ['How does Mintea use Plaid and bank data?', 'Enter any bank username, password or verification code only in the Plaid or bank sign-in flow.',
         'Mintea keeps an access token on its server to sync the connection.'],
@@ -34,8 +36,9 @@ const resources = {
     sections: [
       ['How do I get back into my account?', 'If you use a Mintea password, choose Forgot your password?',
         'If you used Hide My Email, look for Mintea under Sign in with Apple'],
-      ['How do I bring in a statement?', 'Preview sends the selected account details',
-        'Only transactions you approve are added to Activity.'],
+      ['How do I bring in a statement?', 'Preview sends the selected account details and currency',
+        'hidden, transfer or card payment flags', 'Only transactions you approve are added to Activity.',
+        'Skip flagged rows when offered', 'deselect individual entries before previewing.'],
     ],
     contact: 'Account support',
   },
