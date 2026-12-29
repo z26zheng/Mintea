@@ -97,7 +97,8 @@ for (const engine of ['chromium', 'webkit']) {
             const entry = origin + '/security/delete-account' + (resume ? '?resume=1' : '');
             await page.goto(entry, { waitUntil: 'domcontentloaded' });
             await field.fill('DELETE');
-            const confirm = button(resume ? 'Resume deletion' : 'Delete permanently');
+            const action = resume ? 'Resume deletion' : 'Delete permanently';
+            const confirm = button(action);
             assert.equal(await confirm.isEnabled(), true);
             const opener = button('What records can remain?');
             await opener.press('Enter');
@@ -114,6 +115,26 @@ for (const engine of ['chromium', 'webkit']) {
             assert.equal(await field.inputValue(), '');
             assert.equal(await confirm.isDisabled(), true);
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+            // A narrow display with large text must still show all six
+            // characters of the decision and wrap the action between words.
+            await page.setViewportSize({ width: 320, height: 678 });
+            await page.addStyleTag({ content: 'html { font-size: 200% !important }' });
+            await page.evaluate(() => document.fonts.ready);
+            await field.fill('DELETE');
+            assert.equal(await field.evaluate(input =>
+              parseFloat(getComputedStyle(input).fontSize) >= 32 &&
+              input.scrollWidth <= input.clientWidth + 1 && Math.abs(input.scrollLeft) <= 1), true);
+            const split = await page.getByText(action, { exact: true }).evaluate(el => {
+              const text = el.firstChild;
+              const range = document.createRange();
+              return [...text.textContent.matchAll(/\S+/g)].some(word => {
+                range.setStart(text, word.index);
+                range.setEnd(text, word.index + word[0].length);
+                return range.getClientRects().length > 1;
+              });
+            });
+            assert.equal(split, false, action);
+            assert.equal(await confirm.isEnabled(), true);
             assert.ok(activity.previews > 0);
             assert.equal(activity.blocked, 0, 'Unexpected submission or outside request');
           } finally {

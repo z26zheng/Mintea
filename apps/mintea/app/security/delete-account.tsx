@@ -516,9 +516,9 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
   return (
     <Screen standalone>
       <ModalHeader title={title} titleRef={titleRef} closeDisabled={busy} onClose={() => { if (!busy) dismiss(); }} />
-      <ScrollView contentContainerClassName="gap-3 p-5 sm:p-7" keyboardShouldPersistTaps="handled"
+      <ScrollView contentContainerClassName="gap-3 px-[16px] py-5 sm:p-7" keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
-        <Card className="gap-4 p-5">
+        <Card className="gap-4 px-[16px] py-5 sm:p-5">
           {completed ? (
             <>
               <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-700 dark:text-ink-200">
@@ -676,7 +676,7 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
               <View className="flex-row flex-wrap justify-end gap-2">
                 <Button label="Cancel" variant="secondary" disabled={busy} onPress={dismiss} />
                 {!review.isError && canConfirmDeletion(preview, 'DELETE', resumeOnly) ? (
-                  <Button label={deletionAction} variant="danger" loading={busy}
+                  <Button label={deletionAction} variant="danger" className="!px-[12px] sm:!px-5" loading={busy}
                     disabled={busy || statusPending || review.isFetching || !canConfirmDeletion(preview, confirmationText, resumeOnly)}
                     onPress={confirmDeletion} />
                 ) : null}
