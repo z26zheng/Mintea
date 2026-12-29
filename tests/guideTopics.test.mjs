@@ -356,7 +356,7 @@ test('Help and account deletion explain how to recover an existing Google or App
   for (const query of ['Apple relay recovery', 'Hide My Email', 'Apple relay forwarding']) {
     assert.equal(guideResults('help', query)[0], signIn, query);
   }
-  assert.match(help, /check spam or use Account support below without signing in/);
+  assert.match(help, /check spam or use Account support on this page without signing in/);
   assert.match(deletion, /If forwarding fails, you can request deletion by email without signing in/);
   assert.match(guideTopic('help', 'session').paragraphs.join(' '), /When you see Choose a Google account, use it to select the other account/);
 });
