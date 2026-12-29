@@ -15,6 +15,10 @@ on:
         description: After verifying recovery, enter the full current main SHA to authorize an unpublished backend rollout
         type: string
         required: false
+      backup_deferred_revision:
+        description: Instead, enter the full current main SHA to accept possible data loss and upgrade without a verified backup
+        type: string
+        required: false
 
 concurrency:
   group: ci-${{ inputs.backend_preflight && 'preflight-' || '' }}${{ github.ref }}
@@ -282,7 +286,7 @@ jobs:
     name: Deploy Supabase backend
     environment: mintea-backend
     # Never push a schema whose history has diverged from what already ran.
-    needs: [build, migrations]
+    needs: [build, migrations, mobile]
     outputs:
       deployed: ${{ steps.rollout.outputs.deployed }}
     if: inputs.backend_preflight != true && github.ref == 'refs/heads/main' && github.ref_protected && github.event_name != 'pull_request'
@@ -307,6 +311,10 @@ jobs:
             ${{ github.event_name == 'workflow_dispatch' && github.ref_protected &&
                 github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
                 inputs.recovery_revision || '' }}
+          MINTEA_BACKUP_DEFERRED_REVISION: >-
+            ${{ github.event_name == 'workflow_dispatch' && github.ref_protected &&
+                github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+                inputs.backup_deferred_revision || '' }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
           EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}

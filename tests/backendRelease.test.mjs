@@ -1309,7 +1309,7 @@ const closedAuth = { disable_signup: true, mailer_autoconfirm: false, external: 
 function harness({ populated = true, upgraded = false, fenced = upgraded, published = upgraded, fail, compatible = true,
   signupReply, publicClient = env,
   hook = true, postgres17 = true, activityCollation = true, agentEnvelope = false, recoveryRevision = revision,
-  mainMovesAfter, through, runAttempt = '1', pauseNames = published ? bankCutoverFunctions : legacyFunctions } = {}) {
+  mainMovesAfter, through, runAttempt = '1', workflow, pauseNames = published ? bankCutoverFunctions : legacyFunctions } = {}) {
   const order = [];
   const temps = [];
   const queryFiles = [];
@@ -1531,7 +1531,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
   const checkMain = () => {
     if (order.includes(mainMovesAfter)) throw new Error('The deployment checkout is no longer the current main revision.');
   };
-  const deployment = { ...env, ...publicClient, MINTEA_RECOVERY_REVISION: recoveryRevision, GITHUB_RUN_ATTEMPT: runAttempt };
+  const deployment = { ...env, ...publicClient, MINTEA_RECOVERY_REVISION: recoveryRevision, GITHUB_RUN_ATTEMPT: runAttempt, ...workflow };
   const reads = [];
   const request = async (url, options) => {
     const path = url.slice(origin.length);
@@ -1614,7 +1614,7 @@ test('the full release query fits the Linux CLI and its private files are remove
   }
 });
 
-test('a merge preflights an original installation without maintenance until recovery is checked for this revision', async () => {
+test('a merge preflights an original installation without maintenance until the owner decides for this revision', async () => {
   const merged = harness({ recoveryRevision: '' });
   assert.equal(await merged.run(), false);
   assert.deepEqual(merged.order, ['link', 'dry-run']);
@@ -1627,6 +1627,45 @@ test('a merge preflights an original installation without maintenance until reco
     const ordinary = harness({ ...options, recoveryRevision: '' });
     assert.equal(await ordinary.run(), true);
     assert.equal(ordinary.order.at(-1), 'confirm-revision');
+  }
+});
+
+test('only a fresh owner dispatch for the exact protected main revision can defer a backup', async () => {
+  const workflow = {
+    GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF_PROTECTED: 'true', GITHUB_REF_TYPE: 'branch',
+    GITHUB_REF: 'refs/heads/main', GITHUB_REPOSITORY_OWNER: 'operator', GITHUB_ACTOR: 'operator',
+    GITHUB_TRIGGERING_ACTOR: 'operator', MINTEA_BACKUP_DEFERRED_REVISION: revision,
+  };
+  for (const change of [
+    { GITHUB_EVENT_NAME: 'push' }, { GITHUB_EVENT_NAME: 'pull_request' }, { GITHUB_REF_PROTECTED: 'false' },
+    { GITHUB_REF: 'refs/heads/preview' }, { GITHUB_REF_TYPE: 'tag' }, { GITHUB_RUN_ATTEMPT: '2' },
+    { GITHUB_RUN_ATTEMPT: undefined }, { GITHUB_ACTOR: 'reviewer' }, { GITHUB_TRIGGERING_ACTOR: 'reviewer' },
+    { GITHUB_REPOSITORY_OWNER: undefined }, { MINTEA_BACKUP_DEFERRED_REVISION: '1' },
+    { MINTEA_BACKUP_DEFERRED_REVISION: revision.slice(0, 8) }, { MINTEA_BACKUP_DEFERRED_REVISION: 'a'.repeat(40) },
+    { MINTEA_RECOVERY_REVISION: revision },
+  ]) {
+    const denied = harness({ recoveryRevision: '', workflow: { ...workflow, ...change } });
+    await assert.rejects(denied.run(), /fresh owner dispatch|only one recovery decision/);
+    assert.deepEqual(denied.order, []);
+    assert.deepEqual(denied.reads, []);
+  }
+  for (const options of [{ populated: false }, { upgraded: true }]) {
+    const denied = harness({ ...options, recoveryRevision: '', workflow });
+    await assert.rejects(denied.run(), /unpublished populated database/);
+    assert.deepEqual(denied.order, ['link', 'dry-run', ...(options.upgraded ? ['check-publication'] : [])]);
+  }
+  const unsafe = harness({ workflow, recoveryRevision: '', signupReply: () => Response.json({ ...closedAuth, disable_signup: false }) });
+  await assert.rejects(unsafe.run(), /verify the signup pause/);
+  assert.deepEqual(unsafe.order, ['link', 'dry-run']);
+  for (const options of [{}, { upgraded: true, published: false, pauseNames: [...legacyFunctions, 'connect-balance', ...addedLaunchWorkers] }]) {
+    const original = harness(options);
+    const deferred = harness({ ...options, workflow, recoveryRevision: '' });
+    assert.equal(await original.run(), true);
+    assert.equal(await deferred.run(), true);
+    assert.deepEqual(deferred.order, original.order);
+    assert.deepEqual(deferred.reads.map(item => item.url), original.reads.map(item => item.url));
+    assert.equal(deferred.order.at(-1), 'confirm-revision');
+    assert.equal(deferred.clean(), true);
   }
 });
 

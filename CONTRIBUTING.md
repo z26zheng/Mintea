@@ -590,8 +590,10 @@ with green CI. Force-pushes and deletion of `main` are blocked too.
 **Merging to `main` starts release checks.** Follow the [release procedure](docs/RELEASE.md).
 For a populated database, merges deploy automatically only while a backend
 revision is recorded. The first upgrade and any retry that starts without
-a published revision need a separate owner run on the current revision after
-verifying recovery. The initial upgrade pauses legacy workers, protects old
+a published revision need a fresh owner run on the exact final main revision
+with [verified recovery or explicit backup deferral](docs/RELEASE.md#start-the-initial-upgrade).
+Deferral accepts the possibility of irreversible data loss. Keep both fields
+empty for preflight and staging. The initial upgrade pauses legacy workers, protects old
 writes and applies the ordered migrations. The web production build checks the compiled client,
 schema and Edge endpoints before promotion. Use the deployment workflow for
 the shared installation. A standalone database push would skip the drain.

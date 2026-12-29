@@ -17,8 +17,10 @@ actual installed version and current operators separately.
 
 ## 2. Verify the proposed deployment
 
-- **Release operator** records the approved host, funded Free capacity, tested
-  recovery, candidate revision and rollback contacts. Follow the
+- **Release operator** records the approved host, funded Free capacity,
+  [verified recovery or the owner's explicit acceptance of backup risk](RELEASE.md#start-the-initial-upgrade),
+  candidate revision and repair contacts. A deferral is specific to the
+  approved upgrade. It does not establish recovery or open a market. Follow the
   [upgrade procedure](RELEASE.md#what-runs-on-main). Stop new Auth users and
   anonymous creation before the cutover. Keep email sign-in and confirmation
   enabled for existing accounts. In **Supabase → Authentication → Sign In /

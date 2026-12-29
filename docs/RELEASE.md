@@ -14,7 +14,7 @@ Production runs the public site and the Supabase project named in
 to main runs tests and builds. On a populated installation without a
 published backend revision, a merge runs preflight and leaves production in
 its current state. The owner authorizes the [upgrade or retry](#start-the-initial-upgrade)
-after checking recovery. Normal main deployments resume automatically while
+with a recorded recovery decision. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
 The current candidate requires contract `20261229012000` and the exact build
@@ -133,12 +133,12 @@ link, migration dry run and catalog read. It never holds writes, applies
 migrations, changes the revision or deploys workers. Check the preflight
 job itself succeeded. A skipped job is inconclusive. When backup metadata
 is unavailable, the job can still check the hosted schema and migration plan.
-Verify the recovery point separately, including an isolated restore.
+The preflight cannot establish a usable recovery point or accept risk.
 [Preflight](../scripts/check-hosted-backend.mjs)
 
-While recovery remains unverified, use this read-only preflight for the hosted
-project and continue upgrade and restore rehearsals on isolated fixtures.
-Leave `recovery_revision` empty until the recovery checklist is complete.
+For preflight, staging and every intermediate merge leave both rollout
+inputs empty. Rehearse on isolated fixtures. Keep `recovery_revision` empty
+unless the [recovery checklist](#start-the-initial-upgrade) is complete.
 
 The same preflight checks the linked SQL role's schema usage, sequence and
 table privileges, and effective RLS in `public`, `auth`, `storage`,
@@ -156,7 +156,7 @@ independently.
 
 - Use an isolated populated database to rehearse from the 19 original
   migrations. Follow the [upgrade checks](PRODUCT_ROADMAP.md#upgrade-checks).
-  Confirm the hosted project's recovery point and how to restore it. Keep
+  Check the hosted recovery options and record any gaps. Keep
   existing bank connections and credentials out of test fixtures.
 - Check how far the hosted project has progressed and how it got there.
   If a manual database push or a restore skipped a drain, inspect activity
@@ -184,7 +184,7 @@ independently.
   integration, Vercel and the backend deployment run independently.
   A failed frontend configuration check in Vercel will stop promotion
   there, but the backend upgrade can continue in GitHub Actions. Confirm
-  both targets and the restore procedure before the upgrade. After a timeout,
+  both targets and the recovery decision before the upgrade. After a timeout,
   compare the served version with the merged commit before retrying.
 - Allow for a maintenance window. Bank setup, disconnection and account
   deletion pause during the authorization cutover. The original schema
@@ -221,8 +221,8 @@ The deployment table can exist before worker verification. With a missing or
 `NULL` revision, a populated database still requires owner approval.
 Keep the scheduled backup, private export and restore evidence under
 operator control. Never put records, secrets or export links in a PR or workflow input.
-On a free project without a managed backup, use this recovery checklist before
-authorizing the upgrade. For PostgreSQL 17 with an empty Storage object
+For a verified recovery point on a free project without a managed backup,
+use the checklist below. For PostgreSQL 17 with an empty Storage object
 catalog, the [private archive procedure](RECOVERY_ARCHIVE.md) includes
 an offline rehearsal and comparison against the source.
 
@@ -246,12 +246,23 @@ an offline rehearsal and comparison against the source.
   write guard only covers application tables and API roles. Confirm that the
   remaining window meets the agreed RPO before dispatching CI.
 
-After verifying recovery and the target, the repository owner can run **CI**
-on protected `main`. Leave **Check the hosted database** off and supply the
-current full main commit as `recovery_revision`. This records the operator’s
-decision for the first attempt of that dispatch. For a recovery-sensitive
-retry, recheck the recovery point and start a new owner dispatch. A
-different revision fails before linking on the first attempt. The job
+After staging, approval and target checks, the repository owner starts a
+**new CI run** on the final protected `main`. Leave the hosted check off.
+Supply the full current 40-character main commit in **exactly one** field.
+
+| Field | Owner decision |
+| --- | --- |
+| `recovery_revision` | Recovery and coverage of later writes were verified as described above. |
+| `backup_deferred_revision` | The owner explicitly accepts possible irreversible data loss for this upgrade without a verified backup. Record the decision, repair owner and stop conditions privately. The job emits a warning. A disposable rehearsal cannot recover production records. |
+
+Deferral is limited to an unpublished, populated target. It cannot authorize
+an empty or already published database. Neither decision changes the
+signup pause, migration order, maintenance checks, write protection or
+publication checks. Without a decision the unpublished upgrade stops after
+preflight. Do not supply both fields, reuse a previous run or dispatch on
+an intermediate commit. For an interrupted upgrade, check the applied
+state, reassess recovery and start a new owner dispatch. A different
+revision fails before linking on the first attempt. The job
 repeats the target and migration checks. It verifies the remote main tip
 before maintenance, after the drain before any write hold or migration push, and
 before deploying workers and recording their verified revision. If main
@@ -1320,8 +1331,8 @@ found 22 migration records through `20260809000600`, including the three
 historical Family versions. No completed managed backup was reported.
 A separate [main run](https://github.com/z26zheng/Mintea/actions/runs/51940143148)
 also completed read-only checks. [The next main check](https://github.com/z26zheng/Mintea/actions/runs/51962912982)
-confirmed that the upgrade remains deferred. Verify a hosted recovery point, a restore
-and coverage of writes made after that snapshot before starting the upgrade.
+confirmed that the upgrade remains deferred. Follow the
+[owner decision procedure](#start-the-initial-upgrade) before starting the upgrade.
 The [main check at 746ff0d2](https://github.com/z26zheng/Mintea/actions/runs/51977552826)
 also deferred the rollout. Both production hosts served the previous
 home page to signed-out Chrome at the help, privacy and deletion paths.
@@ -2277,11 +2288,12 @@ Native push requires separate configuration and consent.
 
 - **Before maintenance**, fix the failed preflight. No cutover has begun.
 - **After maintenance starts**, check which functions report the maintenance
-  header and which migrations have run. Fix the cause and review whether the
-  verified recovery point still covers the deployment. If the populated
+  header and which migrations have run. Fix the cause and review whether a
+  verified recovery point still covers the deployment. Without one, assess
+  forward repair and potential data loss before proceeding. If the populated
   database has no published revision, the repository owner starts
   [CI on the reviewed main commit](#start-the-initial-upgrade) with its exact
-  `recovery_revision`. This also applies after a later rollout clears its revision
+  revision and a fresh recovery decision. This also applies after a later rollout clears its revision
   and stops before publishing the next one. In both cases the run repeats the
   legacy worker drain, including Connect balance when present. It
   reinstalls the write guard only when the verified
