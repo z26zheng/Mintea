@@ -34,7 +34,9 @@ export function SignInEmailSettings(props: Props) {
       </Text> : null}
       <Text className={body}>Family members can see your sign-in email in People, even if you set a display name.</Text>
       {eligible ? <ChangeEmail key={panel.revision} {...props} /> : !retainingSession ? (
-        <Text className={body}>Email changes aren’t available here. If you use Google or Apple, manage your address with that provider.</Text>
+        <Text className={body}>
+          Email changes aren’t available here. When available, this feature requires a Mintea account that signs in only with email.
+        </Text>
       ) : null}
     </>
   );
@@ -102,7 +104,10 @@ function ChangeEmail({ disabled: settingsBusy, draft, onDraft }: Props) {
     <>
       <Text className={body}>
         Confirm from both inboxes. Keep using your current address until both confirmations are complete.
-        After the change, ask for outstanding Family invitations to be sent to your new address.
+      </Text>
+      <Text className={body}>
+        Once your address changes, all four optional alert email topics turn off. They stay off if you change back.
+        Review them in Alerts → Preferences.
       </Text>
       {status?.pendingEmail ? (
         <View className="gap-1 rounded-2xl bg-mint-50 p-3 dark:bg-mint-950">

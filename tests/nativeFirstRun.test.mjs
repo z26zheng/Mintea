@@ -463,7 +463,8 @@ test('native sample, welcome and sign-in controls have device-sized tap targets 
 
     const signIn = view('app/(auth)/sign-in.tsx', options);
     signIn.render();
-    for (const label of ['Home', 'Show password', 'Forgot your password?', 'Help', 'Privacy policy']) assertTarget(signIn, label);
+    for (const label of ['Home', 'Show password', 'Forgot your password?', 'Help', 'Privacy policy', 'Connect terms']) assertTarget(signIn, label);
+    assert.ok(signIn.links.some(({ href, asChild }) => href === '/terms' && asChild));
   }
 });
 
@@ -481,7 +482,9 @@ test('Expo Router selects the native sample route on iOS and Android and the cur
 test('native welcome offers a sample, existing account sign-in and a separate signup status', () => {
   for (const platform of ['ios', 'android']) {
     const phone = view('components/landing/LandingPage.tsx', { platform, width: 320, height: 568, fontScale: 1.7 });
-    assert.match(phone.render(), /Explore a sample household.*fictional data.*No sign-in needed.*Sign in.*New accounts are paused.*Check signup status.*Delete account/);
+    const welcome = phone.render();
+    assert.match(welcome, /^Sign in.*Explore a sample household.*fictional data.*No sign-in needed.*New accounts are paused.*Check signup status.*Delete account/s);
+    assert.equal(welcome.match(/Sign in/g)?.length, 1);
     phone.actions.get('Explore a sample household').onPress();
     phone.actions.get('Sign in').onPress();
     phone.actions.get('Check signup status').onPress();
@@ -498,14 +501,16 @@ test('native welcome offers a sample, existing account sign-in and a separate si
 
   const standard = view('components/landing/LandingPage.tsx');
   assert.match(standard.render(), /Your money,\s*in focus\./);
-  assert.match(standard.render(), /Sample net worth\$76,502\.68\+\$9,392\.27 since Dec 20, 2025.*Explore a sample household/);
+  const portrait = standard.render();
+  assert.match(portrait, /^Sign in.*Sample net worth\$76,502\.68\+\$9,392\.27 since Dec 20, 2025.*Explore a sample household/s);
+  assert.equal(portrait.match(/Sign in/g)?.length, 1);
   const pixels = view('components/landing/LandingPage.tsx', {
     platform: 'android', width: 469, height: 1044, insets: { top: 51, bottom: 56 },
   });
   assert.match(pixels.render(), /Sample net worth.*5 accounts · Jun 20, 2026.*Explore a sample household/);
 
   const landscape = view('components/landing/LandingPage.tsx', { width: 844, height: 390, insets: { left: 42, right: 42 } });
-  landscape.render();
+  assert.equal(landscape.render().match(/Sign in/g)?.length, 1);
   assert.equal(landscape.classes.includes('flex-row items-center gap-7'), true);
 });
 
@@ -1715,6 +1720,7 @@ test('a full pilot leaves returning and pending-confirmation users a clear path 
     assert.equal(screen.fields.has('Create password'), false);
     assert.equal(screen.actions.has('Create account'), false);
     assertAuthResources(screen);
+    assert.equal(screen.links.some(({ href, asChild }) => href === '/terms' && asChild), platform !== 'web');
     screen.actions.get('Explore a sample household').onPress();
     assert.deepEqual(screen.calls.at(-1), ['push', { pathname: '/preview', params: { from: 'sign-up' } }]);
     screen.actions.get('Resend confirmation').onPress();

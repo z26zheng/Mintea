@@ -300,12 +300,13 @@ export function AuthResourceLinks({ disabled = false, helpHref = '/help' }: {
     <View className="flex-row flex-wrap justify-center gap-x-3">
       <AuthResourceLink href={helpHref} label="Help" disabled={disabled} />
       <AuthResourceLink href="/privacy" label="Privacy policy" disabled={disabled} />
+      {Platform.OS !== 'web' ? <AuthResourceLink href="/terms" label="Connect terms" disabled={disabled} /> : null}
       <AuthResourceLink href="/delete-account" label="Delete account" disabled={disabled} />
     </View>
   );
 }
 
-type AuthResourceHref = '/help' | '/privacy' | '/delete-account' | {
+type AuthResourceHref = '/help' | '/privacy' | '/terms' | '/delete-account' | {
   pathname: '/help';
   params: { topic: 'authenticator' | 'restore-sign-in' | 'sign-in'; from?: 'verification'; task?: string };
 };
