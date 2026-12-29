@@ -22,6 +22,17 @@ statement import. [Package checks](STORE_BUILDS.md) and the
 [privacy worksheet](store/privacy-worksheet.md) track the evidence needed
 before either store submission.
 
+**Statement picker and recovery.** On Android, open the [review statement](store/apple-review-statement.csv)
+from both Recent and Downloads. Repeat from Files on iOS. Select a destination
+before and after choosing the file. Let the screen lock during selection.
+After returning to the same verified session and account, the file should appear once.
+Choosing it must leave Preview and Import to the reader. Confirm the single
+account and select **Deposits positive**. Preview should show two purchases
+totaling $23.00. Canceling a replacement keeps the original selection.
+Switching accounts must discard the pending file. On the web, reload the
+sign-in form and check that Enter still opens the focused recovery action
+even when the page finishes loading after the button receives focus.
+
 Local iOS and Android release builds kept device plans private when switching
 readers. A lost account deletion reply paused device saving across a cold
 launch. Pending, malformed and failed status checks kept it paused. Both
