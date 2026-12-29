@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
-import { createRequire } from 'node:module';
+import { createRequire, stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -56,7 +56,10 @@ test('Android prebuild calls for review on a new package, another factory or a c
 
 test('one-shot requests cover the current statement matchers and exclude receipt reads', async () => {
   const client = await readFile(new URL('../packages/core/src/db/import.ts', import.meta.url), 'utf8');
-  const matchers = [...new Set([...client.matchAll(/'(import_reviewed_[a-z0-9_]+)'/g)].map(m => m[1]))];
+  // The shared result type refers to the v3 schema. Count only names that
+  // remain in the shipped JavaScript, including calls chosen by format.
+  const runtime = stripTypeScriptTypes(client);
+  const matchers = [...new Set([...runtime.matchAll(/['"`](import_reviewed_[a-z0-9_]+)['"`]/g)].map(m => m[1]))];
   const paths = [...source.matchAll(/case "([^"]+)":/g)].map(m => m[1]);
   assert.equal(matchers.length, 4);
   assert.deepEqual(paths.sort(), matchers.map(rpc => '/rest/v1/rpc/' + rpc).sort());
