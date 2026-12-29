@@ -70,9 +70,10 @@ See the [roadmap](docs/PRODUCT_ROADMAP.md), [product review](docs/PRODUCT_REVIEW
 The [mobile checks](docs/IOS_ANDROID_PLAN.md), [store builds](docs/STORE_BUILDS.md)
 and [store submission drafts](docs/STORE_SUBMISSION.md) cover distribution readiness.
 
-**Contributing?** [CONTRIBUTING.md](CONTRIBUTING.md) covers onboarding, test
+**Contributing?** [AGENTS.md](AGENTS.md) is the single guide — onboarding, test
 accounts (Plaid sandbox), E2E testing, the PR workflow, and how credentials are
-stored and accessed.
+stored and accessed. It is the guide for people as well as agents;
+[CONTRIBUTING.md](CONTRIBUTING.md) points there.
 
 ## Worktree-first development
 
@@ -567,114 +568,14 @@ open page. Stop the server with Ctrl+C.
 
 ## End-to-end testing
 
-### Choose the right test identity
+Covered in **[AGENTS.md](AGENTS.md)** — choosing a test identity, the Plaid
+sandbox credentials, the fixture lifecycle commands, disposable sandbox users,
+and native E2E on the Android emulator and iOS simulator.
 
-Mintea sign-in and Plaid Link sign-in are separate. Plaid's `user_good` /
-`pass_good` (and MFA `1234`) are entered inside Plaid Link; they cannot sign anyone
-into Mintea.
+It lives there rather than being repeated here so there is exactly one copy to
+keep correct.
 
-- **Personal Mintea account:** this creates an isolated household. It cannot see the
-  shared E2E fixture because RLS separates household data. After a maintainer confirms
-  `households.plaid_environment = 'sandbox'`, linking with Plaid's sandbox credentials
-  creates a fresh set of fake accounts and transactions for that household.
-- **Shared E2E fixture:** the shared development project uses the disposable,
-  passwordless identity `mintea-e2e@example.com` for tests that need its existing
-  fixture dataset. It has no password. The current web client requires a
-  PKCE return from the browser that started a sign-in. A separately generated
-  admin link has no such attempt. Use a
-  [fresh Sandbox user](#fresh-disposable-sandbox-users-maintainers)
-  for browser and app sign-in. Never paste a token hash or session into
-  the app or browser console.
-
-Do not run `clone` or `teardown` merely to sign in to an existing fixture. Those are
-fixture-lifecycle commands: `clone` creates and populates the disposable account, and
-`teardown` destroys it.
-
-### E2E fixture lifecycle (maintainers)
-
-Use fictional data in a disposable development project. The legacy copy
-tool duplicates a household, including financial rows. Only run it for
-explicitly authorized fixture maintenance. Keep real household data out
-of the shared development project.
-
-```bash
-python3 scripts/e2e_household.py clone      # create the test user and copy into it
-python3 scripts/e2e_household.py login      # write an approved private link
-python3 scripts/e2e_household.py status     # what exists right now
-python3 scripts/e2e_household.py teardown   # remove the user and its household
-```
-
-Only use `login` for a compatible test harness. It uses the linked
-Supabase project and CLI credentials. Get explicit approval for the
-secure delivery destination before generating a link. Set
-`E2E_LOGIN_LINK_FILE` to the canonical absolute path of a new file in
-a private local directory owned by you (mode 0700) outside repositories
-and synced folders. On macOS, resolve any directory symlinks first.
-The command writes the link once with owner-only permissions. Read it
-directly from the file in the approved harness and remove it after use.
-Keep links, token hashes and credentials out of commits, PRs, issues,
-chat, screenshots and logs.
-
-`plaid_item_secrets` is deliberately not copied. It holds Plaid access tokens under RLS
-with no policies, so copying it would let the test household drive real syncs against
-live Items. The copied `plaid_items` therefore carry no secret and any sync fails
-cleanly. Two columns are prefixed rather than copied — `plaid_items.plaid_item_id` and
-`transactions.plaid_transaction_id` are unique across the whole table rather than per
-household, so a verbatim copy collides.
-
-Linking a new institution with Plaid's sandbox credentials later creates a new
-sandbox Item and access token normally; the no-token rule applies only to Items copied
-from the source fixture.
-
-Run `teardown` when you are done. `clone` refuses to run while a test user already
-exists, and `teardown` refuses to touch a household shared with another user.
-
-### Fresh disposable Sandbox users (maintainers)
-
-Use a fresh Sandbox user when the test needs to exercise authentication, RLS,
-Plaid Link, account exchange, sync, or any flow that creates data. The clone
-fixture above contains realistic copied rows but deliberately has no Plaid access
-tokens, so it cannot test a new Plaid connection.
-
-The general fixture script creates one or more confirmed Mintea users with empty
-households, marks every household as `sandbox`, and prints the emails and
-household IDs without printing the password:
-
-```bash
-export E2E_SANDBOX_PASSWORD="$(openssl rand -base64 24)"
-python3 scripts/e2e_sandbox.py create --run-id smoke-20260809 --count 2
-python3 scripts/e2e_sandbox.py status --run-id smoke-20260809 --count 2
-```
-
-Keep `E2E_SANDBOX_PASSWORD` in the local shell only. Never commit it, put it in
-the vault, or paste it into chat or logs. The script uses the Supabase CLI's
-service-role access internally and never prints that key. Run it only against a
-disposable development project.
-
-Start the app with `npm run web`, sign in to one of the printed users with the
-local password, and open Plaid Link. In Plaid Sandbox, `user_good` / `pass_good`
-(and MFA `1234` if requested) belong inside Link, not in the Mintea sign-in form.
-A direct Sandbox institution such as **First Platypus Bank** is easiest for
-browser testing; OAuth institutions may open a separate provider handoff. Plaid
-then creates fake checking, savings, credit, investment, loan, and transaction
-data for that household. Sign in to additional users when the scenario needs
-multiple isolated identities; all users created by one run use the local
-`E2E_SANDBOX_PASSWORD`.
-
-Before cleanup, disconnect every Plaid institution from the app so Plaid Items
-are revoked externally. Then remove the disposable records:
-
-```bash
-python3 scripts/e2e_sandbox.py teardown --run-id smoke-20260809 --count 2
-```
-
-Teardown refuses to remove a household that still has Plaid Items or members
-outside the requested run. It deletes households before auth users because
-account ownership is intentionally protected by a foreign key. If a test is
-interrupted, use `status` first and do not reuse the run ID until teardown has
-reported zero remaining users.
-
-### Notes
+## Notes
 
 - Local Supabase (`supabase start`) needs Docker. Without it, develop against a hosted
   project — the flow above assumes that.
