@@ -99,6 +99,15 @@ Append one or more scenario names to narrow a local investigation.
 | `IDENTITY` | 3 | Signup, linking and unlinking a local identity provider |
 | `EXPIRY` | 2 | An expired signup link and its working replacement |
 
+For the cutover rehearsal, `HELD_RETURN` and `HELD_PROVIDER` sign in
+fictional users before switching off upstream signup. Before applying the
+enrollment migrations, both verify that a new account is refused and the
+existing session still works, renews and can sign in again without mail.
+The renewed session must survive the migration. Check both registration
+status functions afterward. The email case also finishes a pending
+confirmation. The provider case checks the original identity and household.
+This uses the isolated pre-enrollment schema, not a snapshot of a hosted project.
+
 The December 28 UTC rehearsal verified all 55 messages across twelve
 scenarios with fictional recipients. In `HELD_RETURN`, Auth refused
 new users and both signup checks were closed. Only the pending address

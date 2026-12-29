@@ -302,6 +302,48 @@ async function beforeSignupHold(fixture, signal, serviceToken) {
   fixture.pending = { id: pending.id, password, signup };
 }
 
+// The operator closes upstream signup before applying the enrollment SQL.
+// Verify continuity on that older schema too, then carry the renewed session
+// through the migration. All identities and mail stay inside this fixture.
+async function holdBeforeEnrollment(fixture, signal, serviceToken, setStage) {
+  if (fixture.mode === 'HELD_RETURN') await beforeSignupHold(fixture, signal, serviceToken);
+  else await beforeProviderHold(fixture, signal, setStage);
+  const existing = fixture.returning ?? fixture.returningProvider;
+  const id = existing.session.user.id;
+  const request = localAuth(fixture, signal);
+  const post = (path, body) => request(path, { method: 'POST', body });
+  const before = await (await request('settings')).json();
+  check(before.disable_signup === false && before.external?.email === true);
+  const messages = fixture.mail.history.length;
+  setStage('upstream signup pause before enrollment migrations');
+  await fixture.hold();
+  const after = await (await request('settings')).json();
+  check(after.disable_signup === true && after.mailer_autoconfirm === false &&
+    after.external?.email === true && after.external?.anonymous_users === false);
+  const denied = await post('signup', { email: 'closed-before-migration@example.test', password: randomUUID() });
+  check([400, 403, 422].includes(denied.status) && (await denied.json()).error_code === 'signup_disabled');
+  setStage('existing access and renewal before enrollment migrations');
+  const current = await request('user', { token: existing.session.access_token });
+  check(current.ok && (await current.json()).id === id);
+  const renewal = await post('token?grant_type=refresh_token', { refresh_token: existing.session.refresh_token });
+  check(renewal.ok);
+  const renewed = await renewal.json();
+  check(renewed.access_token && renewed.refresh_token && renewed.user?.id === id);
+  existing.session = renewed;
+  if (fixture.returning) {
+    const result = await post('token?grant_type=password', existing.credentials);
+    check(result.ok && (await result.json()).user?.id === id);
+  } else {
+    const { landing, verifier } = await gitLabReturn(fixture.origin, request);
+    const fresh = await exchangePkce(request, landing, verifier);
+    check(fresh.user.id === id && providerIdentity(fresh.user) === existing.identity);
+    const state = await fixture.providerHousehold();
+    check(state.household === existing.original.household && state.user === id && !state.hasPassword);
+  }
+  check(fixture.mail.history.length === messages);
+  setStage('apply enrollment migrations with upstream signup already paused');
+}
+
 async function runScenario(fixture, edge, signal, setStage) {
   const { origin, mode, mail } = fixture;
   const requestLocal = localAuth(fixture, signal);
@@ -520,8 +562,7 @@ async function rehearse(mode, executable, stop, withLedgerFixture, setStage) {
     }
   };
   try {
-    const beforeEnrollment = mode === 'HELD_RETURN' ? serviceToken => beforeSignupHold(fixture, signal, serviceToken)
-      : mode === 'HELD_PROVIDER' ? () => beforeProviderHold(fixture, signal, setStage)
+    const beforeEnrollment = signupHeld ? serviceToken => holdBeforeEnrollment(fixture, signal, serviceToken, setStage)
       : mode === 'INVITATION' ? async serviceToken => {
       const response = await fetch(fixture.upstream + '/invite', {
         method: 'POST', signal, redirect: 'error', headers: {
@@ -534,8 +575,7 @@ async function rehearse(mode, executable, stop, withLedgerFixture, setStage) {
     await withLedgerFixture(async ({ edge, client }) => {
       fixture.anon = edge.anonToken;
       if (signupHeld) {
-        setStage('upstream signup hold');
-        await fixture.hold();
+        setStage('both signup paths closed after enrollment migrations');
         for (const name of ['mintea_signup_open', 'mintea_registration_available']) {
           const result = await client(null).rpc(name);
           check(!result.error && result.data === false);
