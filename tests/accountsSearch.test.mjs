@@ -569,24 +569,22 @@ test('the hidden-account shortcut reveals verified accounts across currencies an
   assert.equal(page.visits.at(-1), '/account/new');
 });
 
-test('Accounts keeps manual entry and imports available for a pause before Link, but blocks them during post-Link review', () => {
+test('Accounts keeps manual entry and statement review available during a paused Link review', () => {
   const page = accountsPage([account('Cash')]);
   page.render().tree.find(({ props }) => props.label === 'Add account').props.onPress();
   const labels = ['Add manual account', 'Import statements'];
   page.setEnrollmentPause(null);
   const actions = labels.map(label => page.render().addAction(label));
-  assert.deepEqual(actions.map(action => action.disabled), [false, false]);
+  assert.ok(actions.every(action => !action.disabled));
   page.setEnrollmentPause({ phase: 'unconfirmed' });
   for (const old of actions) old.onPress();
+  assert.deepEqual(page.visits, []);
   for (const label of labels) {
     const action = page.render().addAction(label);
-    assert.equal(action.disabled, true);
+    assert.ok(!action.disabled);
     action.onPress();
   }
-  assert.deepEqual(page.visits, []);
-  page.setEnrollmentPause(null);
-  page.render().addAction('Import statements').onPress();
-  assert.deepEqual(page.visits, ['/import']);
+  assert.deepEqual(page.visits, ['/account/new', '/import']);
 });
 
 test('a single account has the same search and clear path', () => {
