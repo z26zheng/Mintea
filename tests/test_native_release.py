@@ -246,7 +246,7 @@ class TestAndroidRelease(unittest.TestCase):
 
     def test_rejects_library_permissions_including_sdk_limited_entries(self):
         for name in (
-            "ACCESS_WIFI_STATE", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE", "RECORD_AUDIO",
+            "ACCESS_WIFI_STATE", "READ_BASIC_PHONE_STATE", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE", "RECORD_AUDIO",
             "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "SYSTEM_ALERT_WINDOW",
         ):
             for key in ("uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m"):

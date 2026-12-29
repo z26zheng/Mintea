@@ -203,7 +203,7 @@ iOS verification requires macOS and the Xcode tools. App Store Connect
 requires builds made with Xcode 26 or later and the iOS 26 SDK or later.
 [Apple submission requirements][apple-sdk]
 
-To test the Android name check without signing credentials, use JDK 21,
+To check Android labels and Plaid image access without signing credentials, use JDK 21,
 Android SDK Platform 36, Build Tools 36.0.0 and the bundletool JAR. Run
 this from the repository root.
 
@@ -211,9 +211,47 @@ this from the repository root.
 python3 scripts/test-android-labels.py --sdk "$ANDROID_HOME" --bundletool "$BUNDLETOOL_JAR"
 ```
 
-The test builds ten small, temporary unsigned bundles. It checks labels on
-the application, the launcher activity, aliases, intent filters and translated
-resources. Run the signed package checks below on the actual production file.
+The test builds 17 temporary unsigned bundles. Ten check labels on the
+application, launcher activity, aliases, intent filters and translated
+resources. Seven check the Plaid provider's compiled XML, including an
+alternate resource and a platform-specific override. Run the signed package
+checks below on the actual production file.
+
+**Android statement requests.** Use the release build’s OkHttp, Okio JVM
+and Kotlin standard library JARs as the classpath below. Use the resolved
+versions in the Android release dependency report. The December 29
+rehearsal used 4.12.0, 3.16.0 and 2.3.10 respectively. Run from the repo
+root after prebuild. The test listens only on loopback and uses fake rows.
+
+```sh
+(
+  set -eu
+  classes=$(mktemp -d)
+  trap 'find "$classes" -type f -name "*.class" -delete && find "$classes" -depth -type d -empty -delete' EXIT
+  source_dir=apps/mintea/android/app/src/main/java/com/mintea/app
+  cmp apps/mintea/plugins/MinteaStatementRequests.java "$source_dir/MinteaStatementRequests.java"
+  javac -proc:none -cp "$MINTEA_ANDROID_HTTP_CLASSPATH" -d "$classes" \
+    "$source_dir/MinteaStatementRequests.java" scripts/release/TestStatementRequests.java
+  java -cp "$classes:$MINTEA_ANDROID_HTTP_CLASSPATH" com.mintea.app.TestStatementRequests
+)
+```
+
+Check that the generated application installs the factory before React
+Native starts. Expo fetch and React Native networking share this hook. The
+factory keeps React Native’s cookie container and timeout defaults. It uses
+the builder without an HTTP disk cache across those clients, including
+clients that previously used the context’s default cache. Check cold and
+offline behavior, sign-in, file access and ordinary reads after an upgrade.
+This does not remove prior cache files or change the app’s session storage.
+
+Only the four reviewed statement POST paths mark their bodies single-use.
+The test checks 24 cases across fresh and reused connections with dropped
+replies and HTTP 408 and 503 responses. Twelve controls retain ordinary
+transport behavior. Recheck the installed build with the
+[interrupted import](IOS_ANDROID_PLAN.md#current-state) exercise. Verify
+one complete request per action and no automatic second approval after a
+lost reply. Keep the server’s duplicate checks for other clients, concurrent
+reviews and separately submitted requests.
 
 Supply the production `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`,
 publisher name, support email and `EXPO_PUBLIC_MINTEA_SITE_URL` used by the build
@@ -283,6 +321,16 @@ declares camera permission and keeps camera hardware and autofocus optional.
 Verify the held release exposes no receipt-capture control or camera prompt.
 In the Play device catalog, check that the manifest includes devices that
 support manual entry and the system file picker without camera hardware.
+
+The reviewed Android Link SDK removes the old `READ_BASIC_PHONE_STATE`
+permission. Keep it out of the merged package. The SDK adds a non-exported
+`com.plaid.internal.webview.PlaidFileProvider` with a package-specific
+authority and temporary URI grants. The AAB check follows the manifest's
+resource ID to its compiled XML. It permits only `plaid-sdk/images/` in
+the app cache, with the name `plaid_images`. Recheck on the delivered app.
+Verify actual grants and file lifetime separately during approved Sandbox
+tests. A declared directory alone does not show that a file was shared.
+
 The iOS check validates the signed app and widget, approved team, App Store
 provisioning profiles, entitlements, versions, and permission descriptions.
 The main app must use the default `EXExpoAppSceneDelegate` application scene.
@@ -299,10 +347,56 @@ The iOS package check requires `PrivacyInfo.xcprivacy` at the root of the
 main app bundle. It compares Mintea’s tracking and collected-data declarations
 with the same source used by iOS store prebuild. The signed app must include
 the device identifier declaration when the push entitlement and embedded push
-project match the enabled configuration. The checker also reads every nested
-widget, framework, and resource manifest. It checks their structure and the
-format of required-reason API declarations. The Mintea package must include
-at least one declared API reason.
+project match the enabled configuration. The checker also reads each nested
+widget, framework and resource manifest. Collected data purposes must use
+Apple's exact identifiers, including in third-party manifests.
+
+Inspect these three files in the app inside the archive. The checker
+requires each SDK's own file even when CocoaPods also aggregates its reasons
+into the main manifest.
+
+| File in the app | Reviewed declarations |
+| --- | --- |
+| `ExpoFileSystem_privacy.bundle/PrivacyInfo.xcprivacy` | File timestamps `0A2A.1` and `3B52.1`, disk space `E174.1` and `85F4.1`. No collected data or tracking. |
+| `Frameworks/LinkKit.framework/PrivacyInfo.xcprivacy` | User defaults `CA92.1`, linked User ID for App Functionality, no tracking. |
+| `SDWebImage.bundle/PrivacyInfo.xcprivacy` | File timestamps `C617.1`. No collected data or tracking. |
+
+Use a clean prebuild after changing native dependencies. Apple autolinking
+builds `expo-file-system` from source because its 57.0.7 precompiled pod
+produced an empty privacy bundle. It also builds `expo-image-manipulator`
+57.0.23 from source. Its precompiled frameworks omitted the
+[SDWebImage manifest](https://github.com/SDWebImage/SDWebImage/blob/5.21.1/WebImage/PrivacyInfo.xcprivacy).
+The [upstream Core pod](https://github.com/SDWebImage/SDWebImage/blob/5.21.1/SDWebImage.podspec)
+packages that file in its own resource bundle.
+
+Compare the generated `Podfile.lock` and `Pods/Manifest.lock` with the iOS
+pins in `app.json`. SDWebImage 5.21.1 and SDWebImageWebPCoder 0.14.6 match
+Expo's `spm.config.json`. The [coder pod](https://github.com/SDWebImage/SDWebImageWebPCoder/blob/0.14.6/SDWebImageWebPCoder.podspec)
+uses libwebp 1.x. The reviewed CocoaPods build pins 1.6.0. The older
+precompiled iOS coder reported 1.1.0. Verify static linkage, an unchanged
+iOS 16.4 minimum and the receipt checks below. The archive checker rejects
+leftover ExpoImageManipulator, SDWebImage or SDWebImageWebPCoder frameworks
+even if the new bundle is present.
+
+During `pod install`, the Mintea post-integration hook copies the complete
+CocoaPods notices into `Settings.bundle/MinteaPods.plist`. Verify that
+**Settings → Apps → Mintea → Acknowledgements** opens the read-only list
+on the installed app. The package checker verifies the link and compares the
+three image notices to [SDWebImage](https://github.com/SDWebImage/SDWebImage/blob/5.21.1/LICENSE),
+[SDWebImageWebPCoder](https://github.com/SDWebImage/SDWebImageWebPCoder/blob/0.14.6/LICENSE)
+and [libwebp](https://github.com/webmproject/libwebp/blob/v1.6.0/COPYING).
+When upgrading a pin, review its upstream text before updating the UTF-8
+SHA-256 digest. Collapse whitespace runs to one space and trim both ends.
+Check the other distributed dependencies separately.
+
+Keep the vendor's signed LinkKit intact.
+The [Plaid 13.7.0 package](https://github.com/plaid/react-native-plaid-link-sdk/blob/v13.7.0/CHANGELOG.md)
+includes LinkKit 7.5.0 with the corrected purpose and Android SDK 6.4.0.
+Before upgrading again, review both native packages, the Android merged
+manifest and the declarations above. Verify that neither live setup nor
+live repair opens Link. Owners can still review saved history and disconnect.
+Use an operator-confirmed Sandbox household for a successful test connection
+or repair. The SDK update grants no new access.
 
 Before submission, generate the Xcode privacy report from the corresponding
 release archive. Review which required-reason APIs the app, widget, and
@@ -310,10 +404,18 @@ dependencies use, verify that the correct bundles declare them with
 applicable Apple-approved reasons, and confirm the collected-data and tracking
 declarations against the App Privacy answers. Check Apple's SDK list against
 the build's dependency inventory and verify vendor signatures where required.
+Identify libraries by origin. React Native's `hermes-engine` comes from
+Meta (`com/facebook/hermes/hermes-ios`). The [upstream report of Apple's
+clarification](https://github.com/meta/hermes/issues/1216#issuecomment-2044092710)
+identifies Imgur's Hermes as the listed SDK. Include Meta's actual API use
+in the required-reason review.
 [Privacy worksheet](store/privacy-worksheet.md) · [Apple privacy manifests](https://developer.apple.com/documentation/bundleresources/privacy-manifest-files) · [Apple third-party SDK requirements](https://developer.apple.com/support/third-party-SDK-requirements/)
 
-Run `python3 -m unittest discover -s tests -p test_store_build.py` after
-changing the artifact checks.
+Run `npm ci` and then `python3 -m unittest discover -s tests -p test_store_build.py`
+after changing the artifact checks. The tests inspect Expo source selection,
+the image library pins, Expo FileSystem and both LinkKit slices. CocoaPods
+supplies the actual SDWebImage resource during native preparation. Repeat
+the package check on the exact signed build to catch missing resources.
 
 The [submission check](STORE_SUBMISSION.md) also requests the account
 deletion review URL on the approved public host without a session. It checks

@@ -53,7 +53,7 @@ does not need an account. [Apple purpose and collection definitions](https://dev
 | --- | --- | --- |
 | Returning account access via Supabase Auth. Email, display name, account/household IDs, roles, optional authenticator state and legacy signup data. Sessions use OS secure storage on mobile. The iOS store configuration is email/password. If the Android configuration allows returning Google users, Google processes the system-browser login and passes identifiers, email and available profile details to Auth. | Contact Info → Email Address, Name, Identifiers → User ID. Check Auth request and SDK data. | Personal info → Email address, Name, User IDs and applicable authentication or device data. |
 | Public support, privacy and deletion intake. A person can send an email to the monitored public mailbox, supplying their address and what they choose to include. Review the support processor, separate verification workflow and retention. | Email Address, User Content → Customer Support as applicable. | Email address, Messages → Emails as applicable. Optional. |
-| Manual activity and finances. Account labels, notes, transactions, bills, budgets, goals, credit journal scores and report-review dates, holdings, net worth and reports can sync. Mintea parses statement files on the device. Before final approval, preview sends the selected account, currency and included rows to the server for matching. Rows include dates, amounts, display and original descriptions when present, and applicable hidden, transfer and card payment flags. Only approved entries are added to Activity. Manual property details can include a full address and value. Public U.S. credit-report links pass no Mintea ID or journal fields. | Other Financial Info, Purchases → Purchase History, Credit Info, Contact Info → Physical Address where identifying, User Content → Other User Content. | Other financial info, Purchase history, Credit score, Personal info → Address and App activity → Other user-generated content. Review optionality for entries and imports. |
+| Manual activity and finances. Account labels, notes, transactions, bills, budgets, goals, credit journal scores and report-review dates, holdings, net worth and reports can sync. Mintea parses statement files on the device. Before final approval, preview sends the selected account, currency and included rows to the server for matching. Rows include dates, amounts, display and original descriptions when present, and applicable hidden, transfer and card payment flags. Import resends the included rows with the selection. Each **Check for imported rows** resends the details for matching without posting. Only approved entries are added to Activity. Manual property details can include a full address and value. Public U.S. credit-report links pass no Mintea ID or journal fields. | Other Financial Info, Purchases → Purchase History, Credit Info, Contact Info → Physical Address where identifying, User Content → Other User Content. | Other financial info, Purchase history, Credit score, Personal info → Address and App activity → Other user-generated content. Review optionality for entries and imports. |
 | Retained property coordinates. Older versions could save latitude and longitude returned by a property provider. Existing property reads still return those columns to people with access to the property. Review records, exports and backups for any remaining coordinates. Current address and estimate adapters discard provider coordinates, and current manual property creation sends no coordinates. | Review Location → Precise Location if the retained property coordinates describe a user or device location under Apple's definition. | Review Location → Precise location against Play's definition and the actual retained data. Distinguish property coordinates from device location. |
 | Existing bank connections. Approved scoped sync, saved bank and account names, bank/account identifiers and masks, balances, activity, and server-held Plaid access tokens. Plaid and the institution handle bank authentication. Owners can review incomplete attempts, disconnect and delete. **Settings → Banks → Edit phone** edits an optional private label in Mintea. | Other Financial Info, Purchase History, Phone Number, User ID as applicable. Review Payment Info against actual account data. | Other financial info, Purchase history, User payment info as applicable, User IDs, optional Phone number. Review sharing by flow. |
 | Existing Family membership and previously shared accounts, history and views remain available under their existing audience rules. Existing members can leave and owners can withdraw sharing or remove eligible members. Invitation records can hold a non-user's address and token digest after expiry, revocation or account deletion. | Email Address, User ID and applicable content and financial types. | Email address, User IDs and applicable content and financial types. Review Contacts or Other info if applicable to retained invite metadata. |
@@ -65,6 +65,13 @@ does not need an account. [Apple purpose and collection definitions](https://dev
 
 ## Providers and SDK checks
 
+- **Permission before sharing.** For each enabled service and market,
+  record the publisher's eligibility and any applicable license. Separately
+  verify what the reader sees and agrees to before personal data goes to a
+  third party. Check returning accounts, statement previews, subsequent
+  comparisons and any enabled AI service. Document the recipient, purpose,
+  details sent, withdrawal path and behavior after a reader declines.
+  [Apple App Review Guidelines, 3.2.1(viii), 5.1.1(ix) and 5.1.2(i)](https://developer.apple.com/app-store/review/guidelines/)
 - **Statement preview.** Use a fictional file to check file selection,
   preview, cancellation, failed requests, retries and a partial import.
   Check the account ID and currency, row numbers, dates, amounts, display
@@ -75,6 +82,13 @@ does not need an account. [Apple purpose and collection definitions](https://dev
   linked bank identifiers). Compare the preview to the save request, which
   resends reviewed rows and records approved lines and any review choices.
   Check rows omitted before preview separately from those skipped afterward.
+  After a lost save response, compare each **Check for imported rows** with
+  the original preview. The check sends the included row details again
+  without an approval. Opening Activity instead should send no import rows.
+  Distinguish a SimpleFIN receipt lookup by request ID from comparing a file.
+  Count user actions, complete body transmissions, requests received and
+  rows inserted separately, including on a reused Android connection.
+  A second request can send the original rows even when it adds nothing.
   Trace any unsaved previews through request bodies,
   server and processor logs, diagnostics, retention and backup settings.
   Check access, deletion and restore behavior before claiming that preview
@@ -88,15 +102,31 @@ does not need an account. [Apple purpose and collection definitions](https://dev
   and can save a label in Mintea. Editing a private label on an existing
   connection changes the Mintea record only. Check retained provider
   access, product scope, bank-return routes, device/network data and exact
-  Link SDK behavior even while intake is closed. Owners can check or
+  Link SDK behavior even while intake is closed. Compare LinkKit's linked
+  User ID declaration and FileSystem's required API reasons with the
+  archived iOS privacy report. On Play, confirm the old basic phone-state
+  permission is absent. Check the non-exported Plaid image provider, its
+  cache scope, temporary grants, deletion and actual file use separately
+  from Mintea receipt capture. [Signed package checks](../STORE_BUILDS.md)
+  Owners can check or
   forget existing SimpleFIN access where supported. Local credential
   removal and provider-side revocation need separate verification.
   [Bank hold and transport](../PLAID_TRANSPORT.md#bank-connections-during-the-market-review) · [Plaid Link request](../../supabase/functions/plaid-link-token/index.ts) · [SimpleFIN activity](../SIMPLEFIN_ACTIVITY.md)
 - **Billing.** Verify payer-only details, correct provider management,
   store restore, Stripe closure and evidence retention. Inspect RevenueCat
   and the packaged store frameworks when native management or restore
-  remains available. Confirm optional diagnostics and automatic device
-  identifiers stay off and inspect actual provider traffic. Bank sign-in
+  remains available. In the Free build verify the absence of billing
+  keys in the signed bundles and confirm that the SDK stays inactive
+  during startup, account switching and restore attempts. Opening the
+  store's subscription manager does not require SDK setup.
+  If a build enables RevenueCat, check iOS Device ID separately from push.
+  In RevenueCat 5.105.0, turning automatic identifier collection off selects
+  functional mode, which can still send an available identifier for vendor
+  (IDFV). Check actual initialization and traffic, including prior purchases
+  and restores. Verify the purpose, linkage and retention beyond the request
+  with the provider before deciding the App Privacy answers. Reconcile the
+  app and SDK manifests with that evidence before submission. An IDFV alone
+  does not establish tracking. Keep optional diagnostics off. Bank sign-in
   credentials, Plaid access tokens, balances and ledger history belong
   outside billing payloads. [Billing controls](../CONNECT_BILLING.md)
 - **Existing optional records.** Keep the property address and values
@@ -107,8 +137,10 @@ does not need an account. [Apple purpose and collection definitions](https://dev
   revocation and cleanup in the rights inventory. [Property consent](../PROPERTY_ESTIMATE_CONSENT.md) · [Credit](../CREDIT_CENTER.md) · [Transfers](../AUTOMATED_SAVINGS.md) · [Assisted bills](../ASSISTED_BILLS.md)
 - **Receipts and devices.** Verify both legacy and current receipt uploads
   are held at the backend. Older installed binaries can retain offline
-  OCR. The current iOS configuration still declares camera and photo-library
-  usage descriptions. The Android package check requires camera permission
+  OCR. Compare SDWebImage's bundled file timestamp reason with the
+  archived iOS report and verify that viewing an existing receipt works
+  without starting new capture. The iOS configuration still declares camera
+  and photo-library usage descriptions. The Android package check requires camera permission
   and rejects broad media and storage permissions. Verify the held paths show
   no camera or photo-library prompt, and review remaining file access and
   Android backup settings in the signed packages. Push needs zero enabled

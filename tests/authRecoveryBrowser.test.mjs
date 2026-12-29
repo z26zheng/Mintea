@@ -67,14 +67,32 @@ for (const [engine, enabled, executablePath] of [
       await page.goto(origin + '/notifications?pane=preferences');
       const prompt = page.getByText('Sign in to open Alerts preferences.', { exact: true });
       await prompt.waitFor();
+      await page.getByRole('heading', { name: 'Sign in to Mintea', exact: true }).and(page.locator(':focus')).waitFor();
+      const setup = engine === 'webkit';
+      const helpLabel = setup ? 'Previously used Google?' : 'Forgot your password?';
+      // A keyboard user can reach a control before the screen's first
+      // animation frame. Reproduce that ordering on reload in both engines.
+      await page.addInitScript(label => {
+        if (location.pathname !== '/sign-in') return;
+        const observer = new MutationObserver(() => {
+          const help = Array.from(document.querySelectorAll('[role="button"], button'))
+            .find(button => button.textContent === label);
+          if (!help) return;
+          observer.disconnect();
+          help.focus();
+        });
+        observer.observe(document, { childList: true, subtree: true });
+      }, helpLabel);
       await page.reload();
       await prompt.waitFor();
       const entry = new URL(page.url()).searchParams.get('task');
       assert.ok(entry);
-      const setup = engine === 'webkit';
-      await page.getByRole('button', {
-        name: setup ? 'Previously used Google?' : 'Forgot your password?', exact: true,
-      }).press('Enter');
+      const help = page.getByRole('button', { name: helpLabel, exact: true });
+      await help.waitFor();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await help.evaluate(button => button === document.activeElement), true,
+        'The sign-in heading must not take focus back from the selected recovery action.');
+      await page.keyboard.press('Enter');
       await page.getByRole('heading', { name: setup ? 'Set a Mintea password' : 'Reset your password' }).waitFor();
       assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams),
         { task: entry, ...(setup ? { setup: 'google' } : {}) });

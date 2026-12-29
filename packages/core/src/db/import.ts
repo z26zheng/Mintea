@@ -1,7 +1,7 @@
 import type { MinteaClient } from './client';
 import { CSV_IMPORT_ROW_LIMIT, type ImportPlan, type ParsedRow } from '@mintea/core/domain/csvImport';
 import type { DateRange } from '../domain/dates';
-import type { AccountRow, AccountVisibility, Json } from '../types/database';
+import type { AccountRow, AccountVisibility, Database, Json } from '../types/database';
 
 type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
 
@@ -56,10 +56,59 @@ function readCsvOverrideEvidence(value: unknown, lines: readonly number[]): Read
 // A missing HTTP reply has a different recovery path from a declined import.
 // PostgREST represents a fetch failure with status 0, including on native.
 export class ImportConnectionError extends Error {
-  constructor() {
+  readonly httpStatus?: number;
+
+  constructor(httpStatus?: number) {
     super('Mintea couldn’t reach the import service.');
     this.name = 'ImportConnectionError';
+    this.httpStatus = httpStatus;
   }
+}
+
+type ImportResult = Database['public']['Functions']['import_reviewed_csv_transactions_v3']['Returns'][number];
+
+// The four matchers share the same line partition and all-or-nothing count.
+// A partial JSON reply must never turn an uncertain save into a receipt.
+function validateImportResult(data: ImportResult, input: CsvImportInput, approval?: CsvImportApproval) {
+  const simplefin = input.bankStatement?.format === 'simplefin';
+  const invalid = () => simplefin
+    ? new Error('Could not confirm the SimpleFIN results. Check Activity before continuing.')
+    : new ImportConnectionError();
+  const committed = approval && !data.preview_changed;
+  if (typeof data.preview_changed !== 'boolean' || (!approval && data.preview_changed) ||
+      data.inserted_count !== (committed ? approval.approved.length : 0)) throw invalid();
+
+  const changed = simplefin ? ('changed_posting_lines' in data ? data.changed_posting_lines : null) : [];
+  if (!Array.isArray(changed)) throw invalid();
+  const remaining = new Set(input.rows.map(({ line }) => line));
+  if (remaining.size !== input.rows.length || (committed && (
+    !approval.approved.length || new Set(approval.approved).size !== approval.approved.length ||
+    approval.approved.some(line => !remaining.has(line))))) throw invalid();
+  for (const group of [data.new_lines, data.exact_match_lines, data.possible_match_lines, data.pending_match_lines, changed]) {
+    if (!Array.isArray(group)) throw invalid();
+    for (const line of group) {
+      if (!Number.isSafeInteger(line) || line < 1 || !remaining.delete(line)) throw invalid();
+    }
+  }
+  if (remaining.size) throw invalid();
+  const pending = new Set(data.pending_match_lines);
+  const deadlines = data.pending_match_deadlines;
+  if (!deadlines || typeof deadlines !== 'object' || Array.isArray(deadlines) ||
+      Object.entries(deadlines).some(([key, value]) => !pending.has(Number(key)) || String(Number(key)) !== key ||
+        typeof value !== 'string' || !Number.isFinite(Date.parse(value)))) throw invalid();
+  const changedPostings = new Set<number>(changed);
+  if (committed) {
+    if (approval.approved.some(line => pending.has(line) || changedPostings.has(line))) throw invalid();
+    // A statement with an existing receipt may return its posted lines as
+    // exact matches. CSV has no such receipt and must match this approval.
+    if (!input.bankStatement) {
+      const possible = new Set(data.possible_match_lines);
+      if (approval.overrides.some(line => !possible.has(line))) throw invalid();
+      const selected = new Set([...data.new_lines, ...approval.overrides]);
+      if (selected.size !== approval.approved.length || approval.approved.some(line => !selected.has(line))) throw invalid();
+    }
+  }
+  return changedPostings;
 }
 
 /** Preview and commit both use the account-scoped, atomic database matcher. */
@@ -143,8 +192,18 @@ export async function prepareCsvImport(
     });
   const { data, error, status } = await (signal ? request.abortSignal(signal) : request).single();
   if (signal?.aborted) throw new Error('Import canceled.');
+  if (simplefin && error?.code === 'PT503') {
+    throw new Error('SimpleFIN imports are paused. Check Activity for earlier saves. When access resumes, refresh your preview.');
+  }
+  // A timeout can arrive after commit. Gateways can even return HTML with
+  // status 200. Preserve the matcher's explicit conflict and limit refusals
+  // that PostgREST reports as HTTP 500.
+  const refused = status === 500 && ['40001', '54000', '55000'].includes(error?.code ?? '');
+  if (status === 0 || status === 408 || status === 413 || status === 429 ||
+      (status >= 500 && !refused) || (error && status >= 200 && status < 300) || (!error && status >= 300)) {
+    throw new ImportConnectionError(status);
+  }
   if (error) {
-    if (status === 0 || (!error.code && [502, 503, 504].includes(status))) throw new ImportConnectionError();
     if (statement && ['PGRST202', '42883'].includes(error.code)) {
       throw new Error('Reviewed statement imports are currently unavailable. Your import was not saved.');
     }
@@ -152,44 +211,23 @@ export async function prepareCsvImport(
       throw new Error('Reviewed CSV imports are currently unavailable. Your import was not saved.');
     }
     if (simplefin) {
-      if (error.code === 'PT503') {
-        throw new Error('SimpleFIN imports are paused. Check Activity for earlier saves. When access resumes, refresh your preview.');
-      }
       if (error.code === '40001') throw new Error('The SimpleFIN preview or destination changed. Refresh your preview and check the account.');
       throw new Error('Could not verify this SimpleFIN review. Check Activity and refresh your preview.');
     }
+    // Only explicit matcher refusals contain customer-facing text. A proxy
+    // can return an empty body, a diagnostic or markup even on HTTP 4xx.
+    if (!['22023', '42501', 'P0002', '40001', '54000', '55000'].includes(error.code) ||
+        typeof error.message !== 'string' || !error.message.trim() || /[<>]|&(?:lt|gt);/i.test(error.message)) {
+      throw new ImportConnectionError(status);
+    }
     throw new Error(error.message);
   }
-  const changedPostings = new Set<number>();
-  if (simplefin) {
-    // A partially upgraded backend must not turn a held posting into an
-    // editable match or silently omit it from review.
-    const invalid = () => new Error('Could not confirm the SimpleFIN results. Check Activity before continuing.');
-    if (!data || typeof data !== 'object' || !('changed_posting_lines' in data) ||
-        !Array.isArray(data.changed_posting_lines) || typeof data.preview_changed !== 'boolean' ||
-        (!approval && data.preview_changed) || data.inserted_count !== (approval && !data.preview_changed ? approval.approved.length : 0)) {
-      throw invalid();
-    }
-    const remaining = new Set(input.rows.map(({ line }) => line));
-    if (remaining.size !== input.rows.length || (approval && !data.preview_changed && (
-      !approval.approved.length || new Set(approval.approved).size !== approval.approved.length ||
-      approval.approved.some(line => !remaining.has(line))))) throw invalid();
-    for (const group of [data.new_lines, data.exact_match_lines, data.possible_match_lines,
-      data.pending_match_lines, data.changed_posting_lines]) {
-      if (!Array.isArray(group)) throw invalid();
-      for (const line of group) if (!remaining.delete(line)) throw invalid();
-    }
-    if (remaining.size) throw invalid();
-    for (const line of data.changed_posting_lines) changedPostings.add(line);
-    if (approval && !data.preview_changed) {
-      const held = new Set([...changedPostings, ...data.pending_match_lines]);
-      if (approval.approved.some(line => held.has(line))) throw invalid();
-    }
-  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new ImportConnectionError();
   const saved = 'statement_saved' in data ? data.statement_saved : undefined;
-  if (statement && (typeof saved !== 'boolean' || (approval && !data.preview_changed && !saved))) {
-    throw new Error('Could not confirm the statement receipt. Check Activity before continuing.');
-  }
+  const missingReceipt = 'Could not confirm the statement receipt. Check Activity before continuing.';
+  if (statement && typeof saved !== 'boolean') throw new Error(missingReceipt);
+  const changedPostings = validateImportResult(data, input, approval);
+  if (statement && approval && (data.preview_changed ? saved : !saved)) throw new Error(missingReceipt);
   const possibleMatchEvidence = !statement && 'possible_match_evidence' in data
     ? readCsvOverrideEvidence(data.possible_match_evidence, approval && !data.preview_changed ? [] : data.possible_match_lines) : null;
   if (!statement && !possibleMatchEvidence) {

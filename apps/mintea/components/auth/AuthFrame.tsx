@@ -51,7 +51,10 @@ export function AuthFrame({ title, headingNotice, description, announceDescripti
       if (!heading.current) return;
       if (Platform.OS === 'web') {
         const active = document.activeElement;
-        if (form.current instanceof HTMLElement && active?.matches('input, textarea') && form.current.contains(active)) return;
+        // The first frame may run after a reader has already focused a field,
+        // button or link. Moving focus then would send Enter to the heading.
+        if (form.current instanceof HTMLElement && active instanceof HTMLElement &&
+            form.current.contains(active) && (active.tabIndex >= 0 || active.matches('input, textarea'))) return;
         (webFocus?.current ?? heading.current).focus();
       } else AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
     });

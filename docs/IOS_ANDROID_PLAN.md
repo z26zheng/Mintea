@@ -13,6 +13,47 @@ be paused. Test the [held build](STORE_SUBMISSION.md#verify-the-held-release)
 before distribution. Neither a bundle export nor Play account verification
 establishes store approval.
 
+**Before signing the next candidate**, regenerate both native projects
+with Plaid 13.7.0. Verify the iOS FileSystem, LinkKit and SDWebImage
+privacy manifests inside the app. Check the source-built image libraries
+and confirm existing receipt images still open with uploads paused.
+Verify Android has no basic phone-state permission.
+Inspect the packaged Plaid image cache and the upgrade from each earlier
+build. Exercise both paused bank actions, saved history, disconnect and
+statement import. [Package checks](STORE_BUILDS.md) and the
+[privacy worksheet](store/privacy-worksheet.md) track the evidence needed
+before either store submission.
+
+**Statement picker and recovery.** On Android, open the [review statement](store/apple-review-statement.csv)
+from both Recent and Downloads. Repeat from Files on iOS. Select a destination
+before and after choosing the file. Let the screen lock during selection.
+After returning to the same verified session and account, the file should appear once.
+Choosing it must leave Preview and Import to the reader. Confirm the single
+account and select **Deposits positive**. Preview should show two purchases
+totaling $23.00. Canceling a replacement keeps the original selection.
+Switching accounts must discard the pending file.
+
+**Interrupted import.** With a fictional account, drop the reply after
+the server commits. Separately test a timeout on a reused connection and
+an interruption before a commit. Compare actions, full requests received
+and ledger changes. One approved import must never post a second copy.
+Use **Check for imported rows** to send the included details for comparison
+again without approving a save. Verify both matches and zero additional
+entries. Repeat the check, then open Activity and confirm the same two
+purchases. Use Activity alone to inspect the result without sending the
+statement rows again.
+
+Repeat with an empty timeout, a rate limit, an oversized statement and
+an incomplete success response. A preview failure should explain what
+to change. After submitting an approval, an incomplete receipt must leave
+the outcome unconfirmed. Compare the included rows or check Activity
+before considering another import. Confirm that the app never displays
+gateway markup or a success count from an incomplete reply.
+
+**Keyboard recovery.** On the web, reload the
+sign-in form and check that Enter still opens the focused recovery action
+even when the page finishes loading after the button receives focus.
+
 Local iOS and Android release builds kept device plans private when switching
 readers. A lost account deletion reply paused device saving across a cold
 launch. Pending, malformed and failed status checks kept it paused. Both

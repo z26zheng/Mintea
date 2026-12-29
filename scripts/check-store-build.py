@@ -3,6 +3,7 @@
 
 import argparse
 from datetime import datetime, timezone
+from hashlib import sha256
 from io import StringIO
 import json
 import os
@@ -33,6 +34,37 @@ FINANCEKIT_ENTITLEMENT = "com.apple.developer.financekit"
 WALLET_PICKER_ENTITLEMENT = f"{FINANCEKIT_ENTITLEMENT}.transaction-picker"
 WALLET_PICKER_MARKER = "MinteaWalletPickerEnabled"
 IOS_PRIVACY_MANIFEST = "PrivacyInfo.xcprivacy"
+# Xcode's NSPrivacyCollectedDataTypePurposesClass uses the raw identifiers,
+# even for a vendor's embedded manifest. Display labels are not valid here.
+IOS_PRIVACY_PURPOSES = {
+    "NSPrivacyCollectedDataTypePurposeAnalytics",
+    "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+    "NSPrivacyCollectedDataTypePurposeDeveloperAdvertising",
+    "NSPrivacyCollectedDataTypePurposeOther",
+    "NSPrivacyCollectedDataTypePurposeProductPersonalization",
+    "NSPrivacyCollectedDataTypePurposeThirdPartyAdvertising",
+}
+# The locked SDKs ship in every iOS build, including existing-account-only
+# builds. Neither the app's aggregated reasons nor another bundle can replace
+# their own declarations. Review these expectations on dependency changes.
+EXPO_FILESYSTEM_PRIVACY = Path("ExpoFileSystem_privacy.bundle") / IOS_PRIVACY_MANIFEST
+LINKKIT_PRIVACY = Path("Frameworks/LinkKit.framework") / IOS_PRIVACY_MANIFEST
+SDWEBIMAGE_PRIVACY = Path("SDWebImage.bundle") / IOS_PRIVACY_MANIFEST
+IOS_SDK_REASONS = {
+    EXPO_FILESYSTEM_PRIVACY: {
+        "NSPrivacyAccessedAPICategoryFileTimestamp": ["0A2A.1", "3B52.1"],
+        "NSPrivacyAccessedAPICategoryDiskSpace": ["85F4.1", "E174.1"],
+    },
+    LINKKIT_PRIVACY: {"NSPrivacyAccessedAPICategoryUserDefaults": ["CA92.1"]},
+    SDWEBIMAGE_PRIVACY: {"NSPrivacyAccessedAPICategoryFileTimestamp": ["C617.1"]},
+}
+# SHA-256 of the upstream LICENSE or COPYING text at the three image Pod
+# pins, with whitespace collapsed to allow for plist serialization.
+IOS_IMAGE_LICENSE_DIGESTS = {
+    "SDWebImage": "99458126ececeb6fa9bc956904b0bcd2a1e8309766f89a088ee0828ca708f1af",
+    "SDWebImageWebPCoder": "1bddc1ce524cc7ea924cb8db6d58ce20ea636f35a4461edb242ad4e04e28a9a0",
+    "libwebp": "652429988d8b219a15988e0e453a5824bc27dd658be2b332330409a5c69e4468",
+}
 POST_NOTIFICATIONS_PERMISSION = "android.permission.POST_NOTIFICATIONS"
 PLAY_BILLING_PERMISSION = "com.android.vending.BILLING"
 
@@ -43,7 +75,7 @@ REQUIRED_PERMISSIONS = {
 OPTIONAL_PERMISSIONS = {
     "android.permission.CHANGE_NETWORK_STATE", "android.permission.DETECT_SCREEN_CAPTURE",
     POST_NOTIFICATIONS_PERMISSION, PLAY_BILLING_PERMISSION, "android.permission.READ_APP_BADGE",
-    "android.permission.READ_BASIC_PHONE_STATE", "android.permission.RECEIVE_BOOT_COMPLETED",
+    "android.permission.RECEIVE_BOOT_COMPLETED",
     "android.permission.USE_FINGERPRINT", "android.permission.VIBRATE", "android.permission.WAKE_LOCK",
     "com.google.android.c2dm.permission.RECEIVE",
     "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE",
@@ -202,6 +234,27 @@ def check_android_launcher(application, package):
     require(False, "The packaged Android launcher is missing its browsable Mintea callback intent filter.")
 
 
+def check_android_plaid(application, package):
+    """Match the reviewed Link module and its one app-scoped image provider."""
+    pinned = json.loads((ROOT / "apps/mintea/package.json").read_text())["dependencies"]["react-native-plaid-link-sdk"]
+    versions = [entry.get(ANDROID + "value") for entry in application.findall("meta-data")
+                if entry.get(ANDROID + "name") == "com.plaid.link.react_native"]
+    require(versions == [pinned], "The AAB must contain the reviewed Plaid module version.")
+    name = "com.plaid.internal.webview.PlaidFileProvider"
+    authority = f"{package}.{name}"
+    providers = [entry for entry in application.findall("provider") if entry.get(ANDROID + "name") == name
+                 or authority in entry.get(ANDROID + "authorities", "").split(";")]
+    require(len(providers) == 1, "Expected one Plaid image provider in the AAB.")
+    provider = providers[0]
+    require(provider.get(ANDROID + "name") == name and provider.get(ANDROID + "authorities") == authority
+            and provider.get(ANDROID + "exported") == "false" and provider.get(ANDROID + "enabled", "true") == "true"
+            and provider.get(ANDROID + "grantUriPermissions") == "true" and len(provider) == 1
+            and provider[0].tag == "meta-data"
+            and provider[0].get(ANDROID + "name") == "android.support.FILE_PROVIDER_PATHS"
+            and provider[0].get(ANDROID + "resource") and ANDROID + "value" not in provider[0].attrib,
+            "The Plaid image provider must be non-exported and scoped to this package.")
+
+
 def check_android_manifest(manifest, build_number, *, push=False, billing=False):
     root = ElementTree.fromstring(manifest)
     package = APP["android"]["package"]
@@ -219,6 +272,7 @@ def check_android_manifest(manifest, build_number, *, push=False, billing=False)
             and app.get(ANDROID + "networkSecurityConfig") is None,
             "Android store builds require the release network policy and a production application.")
     check_android_launcher(app, package)
+    check_android_plaid(app, package)
     declarations = [tag for tag in root if tag.tag.startswith("uses-permission")]
     permissions = {tag.get(ANDROID + "name") for tag in declarations}
     allowed = REQUIRED_PERMISSIONS | OPTIONAL_PERMISSIONS | {f"{package}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}
@@ -306,6 +360,9 @@ def check_android(bundle, bundletool, build_number, url, key):
     run([*command, "validate", bundle_arg], "bundletool rejected the AAB.")
     manifest = run([*command, "dump", "manifest", bundle_arg], "Could not read the base AAB manifest.")
     check_android_manifest(manifest.stdout.decode(), build_number, push=push, billing=billing)
+    run(["java", "--class-path", str(bundletool), str(SCRIPTS / "release/VerifyPlaidFilePaths.java"),
+         str(bundle), APP["android"]["package"]],
+        "The AAB must limit Plaid image sharing to the reviewed cache directory.")
     run(["java", "--class-path", str(bundletool), str(SCRIPTS / "release/VerifyAndroidLabels.java"),
          str(bundle), APP["android"]["package"], APP_NAME],
         "The AAB must use the Mintea application and launcher labels in every configuration.")
@@ -415,15 +472,24 @@ def check_ios_privacy_manifests(app, *, push):
     def nonblank_string(value):
         return isinstance(value, str) and bool(value) and value == value.strip()
 
+    # The reviewed CocoaPods route links these from source. An old Expo
+    # framework can survive a stale build alongside the new resource bundle.
+    for framework in app.rglob("*.framework"):
+        require(framework.stem not in {"ExpoImageManipulator", "SDWebImage", "SDWebImageWebPCoder"},
+                f"Unexpected precompiled image framework {framework.relative_to(app)}. Use a clean iOS prebuild.")
+
     main_manifest = app / IOS_PRIVACY_MANIFEST
-    require(main_manifest.is_file() and not main_manifest.is_symlink(),
+    # A literal glob can return the requested spelling on case-insensitive
+    # volumes. Inspect the actual resource names that will be archived.
+    manifests = sorted(path for path in app.rglob("*.xcprivacy") if path.name == IOS_PRIVACY_MANIFEST)
+    require(main_manifest in manifests and main_manifest.is_file() and not main_manifest.is_symlink(),
             "The main iOS app bundle must contain its own PrivacyInfo.xcprivacy manifest.")
     expected = expected_ios_store_privacy(push)
     type_key = "NSPrivacyCollectedDataType"
-    manifests = sorted(app.rglob(IOS_PRIVACY_MANIFEST))
-    has_required_reasons = False
     for path in manifests:
         source = path.relative_to(app)
+        require(path.is_file() and not path.is_symlink(),
+                f"Expected a regular iOS privacy manifest file at {source}.")
         try:
             manifest = plistlib.loads(path.read_bytes())
         except (OSError, ValueError, ExpatError):
@@ -444,8 +510,9 @@ def check_ios_privacy_manifests(app, *, push):
                     and isinstance(entry.get("NSPrivacyCollectedDataTypeTracking"), bool),
                     f"Malformed collected data declaration in {source}.")
             purposes = entry.get("NSPrivacyCollectedDataTypePurposes")
-            require(isinstance(purposes, list) and purposes and all(nonblank_string(purpose) for purpose in purposes),
-                    f"A collected data declaration is missing valid purposes in {source}.")
+            require(isinstance(purposes, list) and purposes and all(
+                isinstance(purpose, str) and purpose in IOS_PRIVACY_PURPOSES for purpose in purposes
+            ), f"A collected data declaration is missing valid purposes in {source}.")
 
         if path == main_manifest:
             require(manifest.get("NSPrivacyTracking") is expected["NSPrivacyTracking"]
@@ -466,8 +533,60 @@ def check_ios_privacy_manifests(app, *, push):
             require(isinstance(reasons, list) and reasons and all(
                 isinstance(reason, str) and re.fullmatch(r"[A-Z0-9]{4}\.[0-9]+", reason) for reason in reasons
             ), f"Missing or malformed required-reason API codes in {source}.")
-            has_required_reasons = True
-    require(has_required_reasons, "The Mintea iOS build must include required-reason API declarations.")
+
+        if source in IOS_SDK_REASONS:
+            approved = IOS_SDK_REASONS[source]
+            declared = {
+                entry["NSPrivacyAccessedAPIType"]: sorted(entry["NSPrivacyAccessedAPITypeReasons"])
+                for entry in apis
+            }
+            require(len(apis) == len(approved) and declared == approved,
+                    f"Missing or changed required-reason API declarations in {source}.")
+            collected = [{
+                "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeUserID",
+                "NSPrivacyCollectedDataTypeLinked": True,
+                "NSPrivacyCollectedDataTypeTracking": False,
+                "NSPrivacyCollectedDataTypePurposes": ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
+            }] if source == LINKKIT_PRIVACY else []
+            require(not manifest.get("NSPrivacyTracking", False) and not domains and data_types == collected,
+                    f"Unexpected SDK tracking or collected data declarations in {source}.")
+
+    for source in IOS_SDK_REASONS:
+        require((app / source) in manifests, f"The Mintea iOS build must include {source}.")
+
+
+def check_ios_acknowledgements(app):
+    settings = app / "Settings.bundle"
+    require(settings in app.iterdir() and settings.is_dir() and not settings.is_symlink(),
+            "Missing iOS Settings.bundle.")
+
+    def entries(filename):
+        source = settings / filename
+        require(source in settings.iterdir() and source.is_file() and not source.is_symlink(),
+                f"Missing regular iOS Settings resource {filename}.")
+        try:
+            contents = plistlib.loads(source.read_bytes())
+        except (OSError, ValueError, ExpatError):
+            raise SystemExit(f"Could not read iOS Settings resource {filename}.") from None
+        items = contents.get("PreferenceSpecifiers") if isinstance(contents, dict) else None
+        require(isinstance(items, list) and all(isinstance(item, dict) for item in items),
+                f"Expected iOS Settings entries in {filename}.")
+        require(not re.search(r"/(?:Users|Volumes|private/var|var/folders|home|tmp)/|@mintea-ai\.app\b",
+                              str(contents), re.I),
+                f"Remove build paths or Mintea contacts from {filename}.")
+        return items
+
+    panes = [item for item in entries("Root.plist") if item.get("File") in ("MinteaPods", "MinteaPods.plist")]
+    require(panes == [{"Type": "PSChildPaneSpecifier", "Title": "Acknowledgements", "File": "MinteaPods"}],
+            "Expected one link to the iOS Acknowledgements pane.")
+    notices = entries("MinteaPods.plist")
+    require(all(item.get("Type") == "PSGroupSpecifier" for item in notices),
+            "The iOS Acknowledgements pane must contain only read-only groups.")
+    for name, digest in IOS_IMAGE_LICENSE_DIGESTS.items():
+        texts = [item.get("FooterText") for item in notices if item.get("Title") == name]
+        require(len(texts) == 1 and isinstance(texts[0], str)
+                and sha256(" ".join(texts[0].split()).encode()).hexdigest() == digest,
+                f"Missing or changed iOS acknowledgement for {name}. Review the pinned upstream license.")
 
 
 def check_financekit_entitlements(entitlements, wallet_picker, source):
@@ -595,6 +714,7 @@ def check_ios_app(app, build_number, url, key):
     check_native_simplefin(config, os.environ)
     push = check_native_push_config(config, os.environ)
     check_ios_privacy_manifests(app, push=push)
+    check_ios_acknowledgements(app)
     check_bundle((app / "main.jsbundle").read_bytes(), url, key, "ios")
 
 

@@ -295,9 +295,31 @@ test('weekly email preferences reflow at double text size and confirm one opt-ou
       await page.getByText('Optional alert emails are off.', { exact: true }).waitFor();
       assert.ok(await page.evaluate(() => document.activeElement.textContent === 'Optional alert emails are off.'));
       await review.setWeeklyEmail(true);
+      // The same refresh also updates the navigation badge, which rechecks
+      // the profile and preferences after reading the inbox. The preference
+      // heading can settle first. Don't reload in the middle of those reads.
+      const pending = new Set();
+      let started = 0;
+      page.on('request', request => {
+        if (new URL(request.url()).origin === authOrigin) {
+          started++;
+          pending.add(request);
+        }
+      });
+      const finished = request => pending.delete(request);
+      page.on('requestfinished', finished);
+      page.on('requestfailed', finished);
       await refresh();
       await page.getByText('1 of 4 saved', { exact: true }).waitFor();
       assert.ok(await page.evaluate(() => document.activeElement.textContent === 'Your email choices changed. Review the topics above.'));
+      // Include reads started as a consequence of an earlier response.
+      const deadline = Date.now() + 5000;
+      let prior;
+      do {
+        prior = started;
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      } while ((pending.size || started !== prior) && Date.now() < deadline);
+      assert.ok(started > 0 && started === prior && !pending.size, 'The refresh must finish before reloading saved choices.');
       await review.setWeeklyEmail(false);
       await page.reload({ waitUntil: 'domcontentloaded' });
       await page.getByText('All topics off', { exact: true }).waitFor();
