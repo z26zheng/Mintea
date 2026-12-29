@@ -7,6 +7,7 @@ import {
   type CreditJournal, type JournalChange,
 } from '@mintea/core';
 import { CardPaymentWhatIf } from '../components/accounts/CardPaymentWhatIf';
+import { CardActivityPlanner, type CardActivityDraft, type CardActivityDraftState } from '../components/cardSchedules/CardActivityPlanner';
 import { CreditReportSession } from '../components/credit/CreditReportSession';
 import { CreditReports } from '../components/credit/CreditReports';
 import { CreditScoreHelp, CreditScores } from '../components/credit/CreditScores';
@@ -44,9 +45,11 @@ function isCreditForeground() {
     : AppState.currentState === 'active';
 }
 
-function CreditWorkspace({ viewer, navigation, helpTarget, draft }: {
+function CreditWorkspace({ viewer, navigation, helpTarget, draft, calendarDraft, calendarVisit }: {
   viewer: string; navigation: CreditNavigation; helpTarget: React.RefObject<View | null>;
   draft: ReturnType<typeof createCreditDraft>;
+  calendarDraft: CardActivityDraftState;
+  calendarVisit: React.RefObject<number>;
 }) {
   const { client, isCurrentSession } = useAuth();
   const access = useAccountAccess();
@@ -95,6 +98,17 @@ function CreditWorkspace({ viewer, navigation, helpTarget, draft }: {
   }, [profileUpdatedAt, verifiedZone]);
   useLayoutEffect(() => { currentSession.current = isCurrentSession; }, [isCurrentSession]);
   const isCurrent = useCallback(() => active.current && currentSession.current(), []);
+  function prepareCalendarHandoff() {
+    // A pending file must still belong to this visit after waiting to open it.
+    const visit = calendarVisit.current;
+    const resume = device?.getSnapshot().nativeResumeGeneration;
+    return () => {
+      const lock = device?.getSnapshot();
+      return calendarVisit.current === visit && isCurrent() && route.isFocused() && isCreditForeground() &&
+        (!lock || (lock.appState === 'active' && lock.nativeResumeGeneration === resume &&
+          !deviceLockCoversSession(lock, viewer)));
+    };
+  }
   const reveal = useCallback((element: Text | null, focus = false) => {
     if (Platform.OS === 'web' || !element || !content.current) return;
     element.measureLayout(content.current, (_left, top) => {
@@ -377,9 +391,9 @@ function CreditWorkspace({ viewer, navigation, helpTarget, draft }: {
           <CreditScoreHelp target={helpTarget} />
           {!twoColumns ? <Button label="Free reports and disputes" className="!px-2" variant="ghost" onPress={jumpToReports} /> : null}
         </View>
-        {journal && readState === 'stale' ? <ErrorNotice message="Showing your last checked history. Refresh before making changes or exporting."
+        {journal && readState === 'stale' ? <ErrorNotice message="Showing your last checked history. Refresh before changing or exporting your saved history."
           onRetry={!busy && !reading ? refresh : undefined} /> : null}
-        {!verifiedZone && !profile.isFetching && !profile.isPending ? <ErrorNotice message="Couldn’t verify your reporting time zone. Refresh before making changes or exporting."
+        {!verifiedZone && !profile.isFetching && !profile.isPending ? <ErrorNotice message="Couldn’t verify your reporting time zone. Refresh before changing or exporting your saved history."
           onRetry={!busy && !reading ? refresh : undefined} /> : null}
         <View ref={content} collapsable={false} className={twoColumns ? 'flex-row items-start gap-5' : 'gap-4'}>
           <View className={twoColumns ? 'min-w-0 flex-[1.35] gap-4' : 'gap-4'}>
@@ -390,6 +404,7 @@ function CreditWorkspace({ viewer, navigation, helpTarget, draft }: {
                 ? <ErrorNotice message="Your score history couldn’t load. The score guide and official report links are still available." onRetry={refresh} />
                 : verifiedZone || profile.isFetching || profile.isPending ? <Loading label="Opening your credit history…" /> : null}
             <CardPaymentWhatIf key={viewer} />
+            <CardActivityPlanner draftState={calendarDraft} prepareHandoff={prepareCalendarHandoff} />
           </View>
           <View className={twoColumns ? 'min-w-0 flex-1 gap-4' : 'gap-4'}>
             <CreditReports key={journal ? 'private' : 'public'} journal={journal} navigation={navigation} commit={run} checkLatest={checkLatest} busy={busy}
@@ -409,6 +424,10 @@ function CreditAccess() {
   const helpTarget = useRef<View>(null);
   const { isCurrentSession, queryViewer, retainingSession, session, sessionScope } = useAuth();
   const [scene, setScene] = useState(() => creditScene(sessionScope));
+  // The Credit workspace is remounted after backgrounding, including when an OS share target opens.
+  const calendarDraft = useState<CardActivityDraft | null>(null);
+  const [calendar, setCalendar] = calendarDraft;
+  const calendarVisit = useRef(0);
   const device = useDeviceLock();
   const access = useAccountAccess();
   const monitor = access?.managed ? access.monitor : undefined;
@@ -416,7 +435,13 @@ function CreditAccess() {
   const [tabGeneration, setTabGeneration] = useState(0);
   const { draft } = scene;
   useLayoutEffect(() => {
-    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const discard = () => {
+      calendarVisit.current++;
+      draft.clear();
+      setCalendar(null);
+    };
+    const blur = route.addListener('blur', discard);
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return blur;
     const visibility = () => {
       const visible = isCreditForeground();
       if (!visible) {
@@ -445,15 +470,13 @@ function CreditAccess() {
     // Capture the last verified revision before the account boundary pauses on hide.
     document.addEventListener('visibilitychange', visibility, true);
     setForeground(isCreditForeground());
-    const discard = () => draft.clear();
-    const blur = route.addListener('blur', discard);
     window.addEventListener('pagehide', discard);
     return () => {
       blur();
       document.removeEventListener('visibilitychange', visibility, true);
       window.removeEventListener('pagehide', discard);
     };
-  }, [device, draft, isCurrentSession, monitor, queryViewer, retainingSession, route, session?.user.id]);
+  }, [device, draft, isCurrentSession, monitor, queryViewer, retainingSession, route, session?.user.id, setCalendar]);
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -463,14 +486,17 @@ function CreditAccess() {
   }, []);
   if (scene.scope !== sessionScope) {
     draft.clear();
+    setCalendar(null);
     setScene(creditScene(sessionScope, scene.generation + 1));
     return null;
   }
+  if (!focused && calendar) setCalendar(null);
   const locked = device && (device.appState !== 'active' || deviceLockCoversSession(device, session?.user.id ?? null));
   if (!focused || locked || retainingSession || !queryViewer || queryViewer !== session?.user.id || !isCurrentSession() ||
       access?.status === 'unavailable') draft.clear();
   return focused && foreground && !locked && queryViewer && !retainingSession && queryViewer === session?.user.id && isCurrentSession()
     ? <CreditWorkspace viewer={queryViewer} navigation={scene.navigation} helpTarget={helpTarget} draft={draft}
+      calendarDraft={calendarDraft} calendarVisit={calendarVisit}
       key={`${scene.generation}:${tabGeneration}:${device?.nativeResumeGeneration ?? 0}`} /> : null;
 }
 

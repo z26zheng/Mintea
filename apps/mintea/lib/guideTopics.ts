@@ -242,6 +242,16 @@ const help: readonly GuideTopic[] = [
     ], command: 'credit',
   },
   {
+    id: 'card-check-ins', group: 'Accounts and activity', title: 'How do I set free card check-ins?',
+    exactAliases: ['card check-ins', 'card reminders', 'card reminder calendar', 'plan free reminders', 'card activity reminders'],
+    aliases: 'card credit calendar reminder reminders check-in activity planned purchase autopay download share organizer',
+    paragraphs: [
+      'Open Credit center → Card check-ins → Plan free reminders. Choose a first date and a frequency. Preview one year of dates before saving. Planning is free and Mintea makes no charges or payments.',
+      'Choose Download reminders on the web or Save or share reminders on iOS and Android. Import the calendar file once. If your phone can’t import it, open the file on a computer. Mintea sends no notifications. Set alerts or change imported dates in your calendar.',
+      'Each all-day event is named “Personal check-in”. Choose a private calendar if others can see your events. An online calendar may sync the dates and titles to its provider. Your calendar provider controls sharing, storage and alerts after import.',
+    ], command: 'credit',
+  },
+  {
     id: 'free-credit-reports', group: 'Accounts and activity', title: 'Where can I get a free U.S. credit report?',
     aliases: 'get free credit reports request download find check access annualcreditreport bureau equifax experian transunion',
     paragraphs: [
