@@ -70,6 +70,10 @@ See the [roadmap](docs/PRODUCT_ROADMAP.md), [product review](docs/PRODUCT_REVIEW
 The [mobile checks](docs/IOS_ANDROID_PLAN.md), [store builds](docs/STORE_BUILDS.md)
 and [store submission drafts](docs/STORE_SUBMISSION.md) cover distribution readiness.
 
+For TikTok and YouTube Shorts, use the [UGC Shorts skill](.agents/skills/ugc-shorts/SKILL.md)
+with `$ugc-shorts` in Codex. The [Mintea do’s and don’ts](.agents/skills/ugc-shorts/references/mintea.md)
+cover presenter movement, lip sync, product demos and the closing icon.
+
 **Contributing?** [CONTRIBUTING.md](CONTRIBUTING.md) covers onboarding, test
 accounts (Plaid sandbox), E2E testing, the PR workflow, and how credentials are
 stored and accessed.
