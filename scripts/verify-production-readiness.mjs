@@ -7,7 +7,7 @@ import { checkProductionClientTarget } from './check-client-export.mjs';
 import { metadata } from './release/public-metadata.mjs';
 import project from './production-supabase.json' with { type: 'json' };
 
-export const release = '20261229000500';
+export const release = '20261229002000';
 export const origin = 'https://' + project.projectRef + '.supabase.co';
 // Every worker on the original installation needs the one-time drain.
 export const legacyFunctions = [
@@ -83,19 +83,19 @@ export async function checkWorkers(names, expected, request = fetch, region, { p
 
 async function publishedRelease(request, apiKey) {
   const result = await probe(request, origin + '/rest/v1/rpc/mintea_release_version', {
-    headers: { apikey: apiKey },
+    method: 'GET', headers: { apikey: apiKey }, credentials: 'omit',
   });
   if (!result) return null;
-  if (!result.ok) {
+  if (result.status !== 200 || result.redirected) {
     await result.body?.cancel().catch(() => {});
     if ([401, 403].includes(result.status)) throw new Error('The production project rejected the public client configuration.');
     return null;
   }
   // A gateway timeout can also interrupt the response after headers arrived.
-  return result.json().catch(() => null);
+  return metadata(result).catch(() => null);
 }
 
-async function registrationValue(request, apiKey, path) {
+async function publicValue(request, apiKey, path) {
   const result = await probe(request, origin + path, {
     method: 'GET', headers: { apikey: apiKey }, credentials: 'omit',
   });
@@ -112,7 +112,7 @@ async function registrationValue(request, apiKey, path) {
 
 const flag = value => typeof value === 'boolean' ? value : null;
 async function authFlags(request, apiKey) {
-  const settings = await registrationValue(request, apiKey, '/auth/v1/settings');
+  const settings = await publicValue(request, apiKey, '/auth/v1/settings');
   return {
     email: flag(settings?.external?.email),
     google: flag(settings?.external?.google),
@@ -138,8 +138,8 @@ export async function upstreamSignupHeld(request, apiKey) {
 export async function inspectPublicSignup(request, apiKey) {
   const auth = await authFlags(request, apiKey);
   const signup = {
-    currentOpen: flag(await registrationValue(request, apiKey, '/rest/v1/rpc/mintea_signup_open')),
-    legacyOpen: flag(await registrationValue(request, apiKey, '/rest/v1/rpc/mintea_registration_available')),
+    currentOpen: flag(await publicValue(request, apiKey, '/rest/v1/rpc/mintea_signup_open')),
+    legacyOpen: flag(await publicValue(request, apiKey, '/rest/v1/rpc/mintea_registration_available')),
   };
   const signupHeld = held(auth) && signup.currentOpen === false && signup.legacyOpen === false;
   return { auth, signup, signupHeld };
@@ -149,7 +149,7 @@ export async function publicSignupHeld(request, apiKey) {
   return (await inspectPublicSignup(request, apiKey)).signupHeld;
 }
 
-export async function ready(env, request = fetch, plaidCallbacks = {}) {
+export async function readyForDistribution(env, request = fetch, plaidCallbacks = {}) {
   checkProductionClientTarget(env);
   const expected = release + '@' + releaseRevision(env);
   const currentRelease = () => publishedRelease(request, env.EXPO_PUBLIC_SUPABASE_ANON_KEY);
@@ -158,8 +158,15 @@ export async function ready(env, request = fetch, plaidCallbacks = {}) {
   return await currentRelease() === expected &&
     await checkWorkers(clientFunctions, expected, request, undefined, plaidCallbacks) &&
     await publicSignupHeld(request, env.EXPO_PUBLIC_SUPABASE_ANON_KEY) &&
-    await currentRelease() === expected;
+    await currentRelease() === expected &&
+    // The final snapshot must match the same revision with every private
+    // launch switch still closed, even when a public allowance is exhausted.
+    await publicValue(request, env.EXPO_PUBLIC_SUPABASE_ANON_KEY, '/rest/v1/rpc/mintea_distribution_version') === expected;
 }
+
+// Preserve the existing programmatic entry. The store verifier imports the
+// new name so a checkout predating this check cannot satisfy it.
+export { readyForDistribution as ready };
 
 export async function waitForRelease(check, attempts, wait = delay, now = Date.now) {
   const deadline = now() + 35 * 60 * 1000;
@@ -174,7 +181,7 @@ export async function waitForRelease(check, attempts, wait = delay, now = Date.n
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     console.log('Checking the deployed schema and Edge Functions before publishing Mintea.');
-    await waitForRelease(() => ready(process.env), 141);
+    await waitForRelease(() => readyForDistribution(process.env), 141);
     console.log('The matching Mintea backend is available.');
   } catch (error) {
     console.error(error.message);

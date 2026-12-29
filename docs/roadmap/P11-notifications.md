@@ -4,7 +4,7 @@
 
 **Release status.** Alerts includes a private inbox, per-reader delivery
 preferences, bill reminders and free account thresholds. The candidate uses
-backend contract `20261229000500`. Keep both product email senders and their
+backend contract `20261229002000`. Keep both product email senders and their
 schedules off in production pending the separate delivery checks below.
 New optional email requires [reviewed consent and a signed-out opt-out](../OPTIONAL_EMAIL_WITHDRAWAL.md).
 No current or scheduled sender approval is permitted at launch. Keep
@@ -829,7 +829,7 @@ needs somewhere to appear.
 
 ## Resend feedback setup
 
-On contract `20261229000500`, use `notification-email-feedback` in the same
+Starting with contract `20261229000500`, use `notification-email-feedback` in the same
 project as the product dispatcher. In staging, subscribe the webhook at
 `/functions/v1/notification-email-feedback` to `email.sent`, `email.delivered`,
 `email.delivery_delayed`, `email.failed`, `email.suppressed`, `email.bounced`

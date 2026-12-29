@@ -1,3 +1,4 @@
+import { migrationDigest } from './migration-digest.mjs';
 import { optionalEmailHeldSql, optionalEmailRelease } from './notification-email.mjs';
 import { receiptPrivacyHeld } from './receipt-budget.mjs';
 
@@ -25,7 +26,47 @@ const conditions = [
   ...approvals.map(([table, active]) =>
     `(not pg_catalog.row_security_active('${table}'::regclass) and not exists (select from ${table} where ${active}))`),
 ];
-export const launchHoldSql = `select (${conditions.join('\n  and ')}) is true as held`;
+const held = conditions.join('\n  and ');
+const distributionRelease = '20261229002000';
+const distributionFile = distributionRelease + '_require_current_launch_holds.sql';
+// Keep the anonymous decision and the deployment role's direct check identical.
+// A change to either requires an accompanying reviewed migration.
+const distributionDigest = migrationDigest(distributionFile, 'mintea_distribution_version', 'public', body => {
+  const expected = `
+  select contract || '@' || revision
+  from mintea_deploy.backend
+  where singleton and revision is not null and (
+    ${held.replaceAll('\n', '\n    ')}
+  ) is true
+`;
+  if (body !== expected) throw new Error('The distribution and publication hold checks disagree.');
+  return body;
+});
+
+// Check the routine without executing it under the deployment identity.
+const projection = `exists (
+  select from pg_catalog.pg_proc p join pg_catalog.pg_language l on l.oid = p.prolang
+  join pg_catalog.pg_namespace n on n.nspname = 'mintea_deploy'
+  where p.oid = to_regprocedure('public.mintea_distribution_version()') and p.proowner = n.nspowner
+    and p.prokind = 'f' and l.lanname = 'sql' and p.provolatile = 's' and p.prosecdef
+    and not p.proretset and not p.proleakproof and not p.proisstrict and p.proparallel = 'u'
+    and p.prorettype = 'text'::regtype and p.proargnames is null
+    and p.proconfig = array['search_path=""', 'row_security=off']
+    and encode(sha256(convert_to(replace(p.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${distributionDigest}'
+    and not exists (select from pg_catalog.pg_proc other
+      where other.pronamespace = p.pronamespace and other.proname = p.proname and other.oid <> p.oid)
+    and has_function_privilege('anon', p.oid, 'EXECUTE')
+    and not has_function_privilege('authenticated', p.oid, 'EXECUTE')
+    and not has_function_privilege('service_role', p.oid, 'EXECUTE')
+    and not exists (select from pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f',p.proowner))) a
+      where a.grantee <> p.proowner and (a.grantee <> 'anon'::regrole or a.is_grantable))
+)`;
+export const distributionGuardSql = `exists (
+  select 1 from supabase_migrations.schema_migrations where version = '${distributionRelease}'
+) and ${projection}`;
+
+export const launchHoldSql = `select (${held}
+  and ${projection}) is true as held`;
 
 // Older workers can still admit new work, even for an already issued link,
 // saved permission or queued job. Also repeat the drain after an interrupted

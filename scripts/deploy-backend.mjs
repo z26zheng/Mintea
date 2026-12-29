@@ -25,7 +25,7 @@ import { plaidExchangeGuard, plaidPilotGuard } from './release/plaid-exchange.mj
 import { monthlyConsentRelease, plaidCutoverRelease } from './release/privacy-guards.mjs';
 import { capacityRelease, notificationEmailGuard } from './release/notification-email.mjs';
 import { receiptBudgetGuard, receiptPrivacyGuard } from './release/receipt-budget.mjs';
-import { launchCutoverWorkers, launchHoldSql } from './release/launch-scope.mjs';
+import { distributionGuardSql, launchCutoverWorkers, launchHoldSql } from './release/launch-scope.mjs';
 import { registrationBudgetGuard } from './release/registration-budget.mjs';
 import { serviceConsentGuard } from './release/service-consent.mjs';
 import { subscriptionRateReviewGuard } from './release/subscription-rate-review.mjs';
@@ -462,6 +462,7 @@ const deletionRecoveryMigration = '20261226231500_fence_interrupted_native_accou
 export const releasedSchemaSql = `
   select public.mintea_release_version() as contract,
     to_regprocedure('public.mintea_hold_upgrade_writes()') is null as released,
+    (${distributionGuardSql}) as distribution_guard,
     (${registrationBudgetGuard(migrationDigest)}) as registration_budget_guard,
     ((${receiptBudgetGuard(migrationDigest)}) and (${receiptPrivacyGuard(migrationDigest)})) as receipt_budget_guard,
     (${connectBalanceGuard(migrationDigest)}) as connect_balance_guard,
@@ -2085,6 +2086,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   if (schema.length !== 1 || schema[0]?.contract !== release || schema[0]?.released !== true
       || schema[0]?.bill_guard !== true || schema[0]?.deletion_guard !== true || schema[0]?.capture_guard !== true) {
     throw new DeploymentError('The expected Mintea schema was not released. Keep the current workers in place.');
+  }
+  if (schema[0].distribution_guard !== true) {
+    throw new DeploymentError('Could not verify the distribution check. Keep the current workers in place.');
   }
   if (schema[0].registration_budget_guard !== true) {
     throw new DeploymentError('Could not verify the registration allowance and status permissions. Keep the current workers in place.');

@@ -35,7 +35,9 @@ requests, and prior permissions during the authorized [backend rollout](RELEASE.
 Stop promotion if a held path can start or an existing-account rights path
 fails. Record the [database settings check](RELEASE.md#recheck-launch-settings-after-deployment)
 at the approved backend revision alongside the public and package checks.
-The signed-file verifier has no access to private operator settings.
+The combined submission check requires a fresh public result for the
+revision and database holds. It cannot inspect individual settings,
+provider permissions or scheduled jobs.
 
 | Area | Evidence required before submission |
 | --- | --- |
@@ -209,7 +211,12 @@ IDs, build number and mobile revision in the release record. Use that exact
 file for the intended TestFlight or Play testing track. To recheck the same
 candidate before submission or resubmission, add
 `--artifact-sha256 "$APPROVED_ARTIFACT_SHA256"` to the command above, using
-the platform's digest from the retained release record. A replacement binary
+the platform's digest from the retained release record. Run the combined
+check again immediately before public release and each staged rollout.
+A console approval or an earlier upload cannot establish current settings.
+Use the current submission verifier and an approved backend checkout that
+supports the [distribution check](RELEASE.md#recheck-launch-settings-after-deployment).
+A replacement binary
 needs a new candidate record and its own device checks. The standalone
 signed-package and listing checks remain available offline.
 

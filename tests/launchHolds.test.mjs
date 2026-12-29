@@ -3,6 +3,7 @@ import test from 'node:test';
 import { confirmRevision } from '../scripts/deploy-backend.mjs';
 import { publishedLaunchSql } from '../scripts/check-hosted-backend.mjs';
 import { launchHoldSql } from '../scripts/release/launch-scope.mjs';
+import { release } from '../scripts/verify-production-readiness.mjs';
 import { home, owner, rows, scenario } from './support/household.mjs';
 import { notificationMailReviewSql } from './support/notificationMailCapacity.mjs';
 
@@ -16,6 +17,23 @@ test('every paused intake blocks publication, including late enablement, without
     }, { GITHUB_SHA: revision });
     const held = () => rows(db, launchHoldSql);
     const published = () => rows(db, publishedLaunchSql({ GITHUB_SHA: revision }));
+    const distribution = async () => {
+      await db.exec('set role anon');
+      try {
+        return (await rows(db, 'select public.mintea_distribution_version() as version'))[0].version;
+      } finally {
+        await db.exec('reset role');
+      }
+    };
+    assert.equal(await distribution(), null, 'no publication');
+    for (const role of ['service_role', 'authenticated']) {
+      await db.exec('set role ' + role);
+      try {
+        await assert.rejects(rows(db, 'select public.mintea_distribution_version()'), { code: '42501' });
+      } finally {
+        await db.exec('reset role');
+      }
+    }
     assert.deepEqual(await held(), [{ held: true }]);
     assert.deepEqual(await published(), [{ published_hold: false }], 'not yet published');
 
@@ -59,6 +77,9 @@ test('every paused intake blocks publication, including late enablement, without
         // preflight must not accept the marker alone or clear it on failure.
         await db.query('update mintea_deploy.backend set revision = $1', [revision]);
         assert.deepEqual(await published(), [{ published_hold: false }], change);
+        assert.equal(await distribution(), null, change);
+        assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'),
+          [{ version: release + '@' + revision }], 'operator diagnostic remains available');
         assert.deepEqual(await rows(db, 'select revision from mintea_deploy.backend'), [{ revision }]);
       } finally {
         await db.exec('rollback');
@@ -68,6 +89,7 @@ test('every paused intake blocks publication, including late enablement, without
     await db.exec('begin read only');
     try {
       assert.deepEqual(await published(), [{ published_hold: true }]);
+      assert.equal(await distribution(), release + '@' + revision);
       assert.deepEqual(await rows(db, publishedLaunchSql({ GITHUB_SHA: 'b'.repeat(40) })), [{ published_hold: false }]);
     } finally {
       await db.exec('rollback');
